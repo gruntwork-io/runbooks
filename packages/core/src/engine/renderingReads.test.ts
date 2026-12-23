@@ -357,7 +357,7 @@ interface Options {
   readonly providers?: Readonly<Record<string, () => ScriptedProvider>>
   readonly calls?: ProviderCall[]
   readonly database?: MemorySessionDatabase
-  readonly servicePrincipalTenants?: "ignore"
+  readonly machineLoginTargets?: "ignore"
 }
 
 const withEngine = <A, E>(
@@ -1057,7 +1057,7 @@ describe("a run that needs a role whose id renders", () => {
           yield* open
           expect([(yield* Fiber.join(running))._tag, ran.length]).toEqual(["Started", 1])
         }),
-        { providers: { cloud: reaching(kind) }, servicePrincipalTenants: "ignore" },
+        { providers: { cloud: reaching(kind) }, machineLoginTargets: "ignore" },
       )
     })
 
@@ -1074,7 +1074,7 @@ describe("a run that needs a role whose id renders", () => {
             [],
           ])
         }),
-        { providers: { cloud: reaching(kind) }, servicePrincipalTenants: "ignore" },
+        { providers: { cloud: reaching(kind) }, machineLoginTargets: "ignore" },
       )
     })
   }
@@ -1099,7 +1099,7 @@ describe("a run that needs a role whose id renders", () => {
           yield* settle
           expect([running.pollUnsafe() !== undefined, ran.length]).toEqual([true, 1])
         }),
-        { providers: { cloud: reaching(kind) }, servicePrincipalTenants: "ignore" },
+        { providers: { cloud: reaching(kind) }, machineLoginTargets: "ignore" },
       )
     })
 })

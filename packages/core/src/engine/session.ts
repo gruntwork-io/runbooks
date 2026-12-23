@@ -2797,7 +2797,7 @@ const openSession = Effect.fnUntraced(function* (
       timeLimitMillis: number,
     ) => Effect.Effect<TimedRender>
     readonly envPrefixes: ReadonlyMap<BlockId, EnvPrefix>
-    readonly servicePrincipalTenants: "check" | "ignore"
+    readonly machineLoginTargets: "check" | "ignore"
     readonly agents: Effect.Effect<{ readonly access: boolean; readonly confirm: boolean }>
     readonly autoAccept: Effect.Effect<boolean>
     readonly instructionMode: Effect.Effect<boolean>
@@ -3842,7 +3842,7 @@ const openSession = Effect.fnUntraced(function* (
       .filter((wait) => !armTakesNoRead(slot, wait))
       .filter((wait) => !enteredInPlace(slot, wait))
       .map((wait) => wait.blocker)
-    const tenants = tenantBlockersOf(slot).filter(
+    const targets = targetBlockersOf(slot).filter(
       (blocker) =>
         blocker._tag !== "WaitingFor" ||
         !waiting.some(
@@ -3853,7 +3853,7 @@ const openSession = Effect.fnUntraced(function* (
       ...(trust._tag === "Trusted" || decidingAsTrusted ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
-      ...tenants,
+      ...targets,
       ...exclusiveOf(slot),
     ]
   }
@@ -3891,10 +3891,10 @@ const openSession = Effect.fnUntraced(function* (
     return signIn === undefined || wanted.length === 0 ? undefined : { signIn, wanted }
   }
 
-  const ignoresTenantsOf = (state: { readonly identity: { readonly kind: string } }): boolean =>
-    options.servicePrincipalTenants === "ignore" && state.identity.kind === "servicePrincipal"
+  const ignoresTargetsOf = (state: { readonly identity: { readonly kind: string } }): boolean =>
+    options.machineLoginTargets === "ignore" && state.identity.kind === "servicePrincipal"
 
-  const tenantBlockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
+  const targetBlockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
     const needed = rolesNeededBy(slot)
     if (needed === undefined) return []
     const { signIn, wanted } = needed
@@ -3905,7 +3905,7 @@ const openSession = Effect.fnUntraced(function* (
       const read = reads.find(({ role }) => roleKey(role.role) === roleKey(name))
       if (read === undefined) return []
       const unreachable = {
-        _tag: "TenantUnreachable" as const,
+        _tag: "TargetUnreachable" as const,
         block: signIn.id,
         role: read.role.role,
       }
@@ -3930,7 +3930,7 @@ const openSession = Effect.fnUntraced(function* (
         }
         case "Own":
         case "Known": {
-          if (ignoresTenantsOf(state)) return []
+          if (ignoresTargetsOf(state)) return []
           const row = (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(name))
           return row !== undefined && holdsRun(row.status) ? [unreachable] : []
         }
@@ -3938,7 +3938,7 @@ const openSession = Effect.fnUntraced(function* (
     })
   }
 
-  const recheckTenants = (slot: Slot): Effect.Effect<void> =>
+  const recheckTargets = (slot: Slot): Effect.Effect<void> =>
     Effect.suspend(() => {
       const needed = rolesNeededBy(slot)
       if (
@@ -3948,7 +3948,7 @@ const openSession = Effect.fnUntraced(function* (
       )
         return Effect.void
       const state = credentials.stateOf(needed.signIn.index)
-      if (state?._tag === "Ready" && ignoresTenantsOf(state)) return Effect.void
+      if (state?._tag === "Ready" && ignoresTargetsOf(state)) return Effect.void
       return credentials.recheck(needed.signIn.index, needed.wanted)
     })
 
@@ -7867,7 +7867,7 @@ const openSession = Effect.fnUntraced(function* (
             Deferred.await(wait.stopped),
           )
         }
-        if (stopped() === undefined) yield* recheckTenants(named)
+        if (stopped() === undefined) yield* recheckTargets(named)
         return yield* lock.withPermit(
           Effect.gen(function* () {
             yield* notClosing
@@ -8246,7 +8246,7 @@ const openSession = Effect.fnUntraced(function* (
             return held?.asked._tag === "run"
               ? Effect.andThen(
                   rendersEnd(() => readsRendering(held.slot.id)),
-                  recheckTenants(held.slot),
+                  recheckTargets(held.slot),
                 )
               : Effect.void
           }),

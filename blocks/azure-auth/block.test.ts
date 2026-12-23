@@ -1258,7 +1258,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.own).toEqual({ _tag: "Idle" })
     expect(seen.refused).toEqual({
       _tag: "Blocked",
-      by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "billing" }],
+      by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "billing" }],
     })
     expect(seen.ready).toEqual({ _tag: "Idle" })
   })
@@ -1289,12 +1289,12 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       _tag: "Refused",
       reason: {
         _tag: "Blocked",
-        by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
+        by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "landing zone" }],
       },
     })
     expect(seen.view.status).toEqual({
       _tag: "Blocked",
-      by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
+      by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "landing zone" }],
     })
     expect(seen.view.outputs).toEqual({})
     expect(seen.after.slice(seen.before)).toEqual([{ level: "tenant", ids: [CONTOSO] }])
@@ -1335,7 +1335,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     )
     expect(seen.view.status).toEqual({
       _tag: "Blocked",
-      by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
+      by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "landing zone" }],
     })
     expect(seen.view.outputs).toEqual({})
     expect(seen.view.approval).toBeUndefined()
@@ -1480,7 +1480,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
           _tag: "Refused",
           reason: {
             _tag: "Blocked",
-            by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "billing" }],
+            by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "billing" }],
           },
         })
         expect(seen.asked.every((id) => id === CONTOSO)).toBe(true)
@@ -1566,7 +1566,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
         _tag: "Refused",
         reason: {
           _tag: "Blocked",
-          by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
+          by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "landing zone" }],
         },
       })
       expect(seen.asked).toEqual([])
@@ -2024,7 +2024,7 @@ describe("a role that is not optional, whose id comes to nothing", () => {
           asTask,
           (v) =>
             v.status._tag === "Blocked" &&
-            v.status.by.some((blocker) => blocker._tag === "TenantUnreachable"),
+            v.status.by.some((blocker) => blocker._tag === "TargetUnreachable"),
         )
         return {
           row: view.credential?._tag === "Ready" ? view.credential.reach?.[0] : undefined,
@@ -2038,7 +2038,7 @@ describe("a role that is not optional, whose id comes to nothing", () => {
     expect(seen.row?.message).toContain("optional")
     expect(seen.status).toEqual({
       _tag: "Blocked",
-      by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "billing" }],
+      by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "billing" }],
     })
   })
 })

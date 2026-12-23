@@ -247,7 +247,7 @@ export interface EngineOptions<R extends Registry> {
   readonly blockTimeLimits?: "apply" | "ignore"
   readonly formValues?: FormValues
   readonly envPrefixes?: ReadonlyMap<BlockId, EnvPrefix>
-  readonly servicePrincipalTenants?: "check" | "ignore"
+  readonly machineLoginTargets?: "check" | "ignore"
   /** What an agent opening a runbook that is open already gets: a session of its own, or that one. */
   readonly agentOpens?: "apart" | "shared"
 }
@@ -829,7 +829,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             reloadsOnSave: reloadsRunbook(watch),
             formValues: options.formValues ?? "afterSubmit",
             envPrefixes: options.envPrefixes ?? new Map(),
-            servicePrincipalTenants: options.servicePrincipalTenants ?? "check",
+            machineLoginTargets: options.machineLoginTargets ?? "check",
             renderValue: (template, variables, timeLimitMillis) =>
               renderer
                 .renderPreview(template, variables, {

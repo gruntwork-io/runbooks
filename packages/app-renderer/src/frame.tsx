@@ -948,12 +948,12 @@ function Blockers({
         })
         break
       }
-      case "TenantUnreachable": {
+      case "TargetUnreachable": {
         const { block, role } = blocker
         waiting.push({
-          key: `${block} tenant ${role}`,
+          key: `${block} target ${role}`,
           block,
-          reason: <TenantWaited block={block} role={role} />,
+          reason: <TargetWaited block={block} role={role} />,
         })
         break
       }
@@ -1047,7 +1047,7 @@ function ValuesWaited({
   )
 }
 
-function TenantWaited({
+function TargetWaited({
   block,
   role,
 }: {

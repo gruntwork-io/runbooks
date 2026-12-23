@@ -236,7 +236,7 @@ function waitingFor(blocker: Blocker): string {
       return `a value for ${shortened(blocker.input)} in ${blocker.block}`
     case "Exclusive":
       return `${blocker.block} to finish`
-    case "TenantUnreachable":
+    case "TargetUnreachable":
       return `${blocker.block} to reach its ${blocker.role} tenant`
     default: {
       const unhandled: never = blocker
@@ -247,7 +247,7 @@ function waitingFor(blocker: Blocker): string {
 
 const waitingWords = (s: Session, blocker: Blocker) =>
   Effect.gen(function* () {
-    if (blocker._tag !== "TenantUnreachable") return waitingFor(blocker)
+    if (blocker._tag !== "TargetUnreachable") return waitingFor(blocker)
     const view = yield* s.client.GetBlock({ session: s.session, block: blocker.block })
     const state = view.class === "credential" ? view.credential : undefined
     const row =
@@ -994,7 +994,7 @@ export const engineFor = <R extends Registry>(
     blockTimeLimits: "ignore",
     formValues: "live",
     envPrefixes,
-    servicePrincipalTenants: "ignore",
+    machineLoginTargets: "ignore",
   }).pipe(
     Layer.provideMerge(DefaultSettings),
     Layer.provide(options.credentialProviders),

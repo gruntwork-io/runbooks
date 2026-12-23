@@ -1429,10 +1429,10 @@ describe("a block's frame, as the engine has the block", () => {
         view("deploy", {
           _tag: "Blocked",
           by: [
-            { _tag: "TenantUnreachable", block: "azure", role: "billing" },
-            { _tag: "TenantUnreachable", block: "azure", role: "audit" },
-            { _tag: "TenantUnreachable", block: "azure", role: "denied" },
-            { _tag: "TenantUnreachable", block: "azure", role: "nowhere" },
+            { _tag: "TargetUnreachable", block: "azure", role: "billing" },
+            { _tag: "TargetUnreachable", block: "azure", role: "audit" },
+            { _tag: "TargetUnreachable", block: "azure", role: "denied" },
+            { _tag: "TargetUnreachable", block: "azure", role: "nowhere" },
           ],
         }),
         view(
