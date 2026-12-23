@@ -37,6 +37,17 @@ describe("the kit's popover", () => {
     expect(screen.queryByText("Options")).toBeNull()
   })
 
+  it("leaves a closing list no animation when its caller asks for none", () => {
+    render(
+      <Popover open>
+        <PopoverContent className="data-[state=closed]:animate-none">Options</PopoverContent>
+      </Popover>,
+    )
+    const classes = screen.getByText("Options").className.split(" ")
+    expect(classes).toContain("data-[state=closed]:animate-none")
+    expect(classes).not.toContain("data-[state=closed]:animate-out")
+  })
+
   it("leaves the page's scroll alone: it is not modal, which a CSP that refuses its style element would break", async () => {
     const user = userEvent.setup()
     render(<Pick />)
