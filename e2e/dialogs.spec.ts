@@ -1,0 +1,300 @@
+import fs from "node:fs"
+import path from "node:path"
+import type { Locator, Page } from "@playwright/test"
+import { saveSessions } from "./bridge.ts"
+import {
+  clickMenuItem,
+  dialogPicks,
+  expect,
+  expectFirstDraw,
+  INSECURE_SESSION_KEY,
+  type LaunchOptions,
+  test,
+  sizeWindow,
+  zoomTo200,
+} from "./fixtures.ts"
+
+const TLS = path.resolve(import.meta.dirname, "..", "testdata/test-fixtures/tls")
+const GAP = 16
+const FOCUS_RING_PX = 4
+
+const ACCESS_ON: LaunchOptions = {
+  env: { RUNBOOKS_TEST_AGENT_PORT: "0" },
+  settings: { agentAccess: true },
+}
+
+const bodyOf = (dialog: Locator) => dialog.locator('[data-slot="dialog-body"]')
+
+const closeOf = (dialog: Locator) => dialog.getByRole("button", { name: "Close", exact: true })
+
+const menuItem = async (page: Page, name: string) => {
+  await page.getByRole("button", { name: "Menu" }).click()
+  await page.getByRole("menuitem", { name }).click()
+}
+
+const settled = (dialog: Locator) =>
+  dialog.evaluate((element) => Promise.all(element.getAnimations().map((each) => each.finished)))
+
+async function openAgentAccess(page: Page): Promise<Locator> {
+  await menuItem(page, "AI Agent Access…")
+  const dialog = page.getByRole("dialog", { name: "AI Agent Access" })
+  await expect(dialog.getByRole("button", { name: "Copy HTTP configuration" })).toBeAttached()
+  await settled(dialog)
+  return dialog
+}
+
+const edges = (dialog: Locator) =>
+  dialog.evaluate((element) => {
+    const { top, bottom } = element.getBoundingClientRect()
+    return { top: Math.round(top), bottom: Math.round(bottom) }
+  })
+
+async function expectToFill(page: Page, dialog: Locator) {
+  const height = await page.evaluate(() => window.innerHeight)
+  await settled(dialog)
+  await expect.poll(() => edges(dialog)).toEqual({ top: GAP, bottom: height - GAP })
+  await expect(closeOf(dialog)).toBeInViewport({ ratio: 1 })
+}
+
+async function expectToFit(page: Page, dialog: Locator) {
+  const height = await page.evaluate(() => window.innerHeight)
+  await expect.poll(async () => (await edges(dialog)).top).toBeGreaterThanOrEqual(GAP)
+  await expect.poll(async () => (await edges(dialog)).bottom).toBeLessThanOrEqual(height - GAP)
+  await expect(closeOf(dialog)).toBeInViewport({ ratio: 1 })
+}
+
+const scrolls = (box: Locator) =>
+  box.evaluate((element) => element.scrollHeight > element.clientHeight)
+
+async function scrollToItsEnd(dialog: Locator) {
+  const close = closeOf(dialog)
+  const before = await close.boundingBox()
+  await bodyOf(dialog).evaluate((element) => (element.scrollTop = element.scrollHeight))
+  await expect(dialog.getByRole("button", { name: "Copy HTTP configuration" })).toBeInViewport({
+    ratio: 1,
+  })
+  await expect(close).toBeInViewport({ ratio: 1 })
+  expect(await close.boundingBox()).toEqual(before)
+  expect(
+    await close.evaluate((button) => {
+      const { x, y, width, height } = button.getBoundingClientRect()
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    }),
+  ).toBe(true)
+}
+
+const focused = (page: Page) =>
+  page.evaluate(() => {
+    const element = document.activeElement
+    if (element === null) return ""
+    const label = element.closest("label")?.querySelector("strong")?.textContent
+    return element.getAttribute("aria-label") ?? label ?? element.textContent ?? ""
+  })
+
+const ringInView = (page: Page) =>
+  page.evaluate((ring) => {
+    const element = document.activeElement
+    const dialog = element?.closest('[data-slot="dialog-content"]')
+    if (!element || !dialog) return false
+    const box = element.closest('[data-slot="dialog-body"]') ?? dialog
+    const control = element.getBoundingClientRect()
+    const within = box.getBoundingClientRect()
+    return (
+      control.top - ring >= within.top &&
+      control.bottom + ring <= within.bottom &&
+      control.left - ring >= within.left &&
+      control.right + ring <= within.right
+    )
+  }, FOCUS_RING_PX)
+
+async function expectTabOrder(page: Page, order: ReadonlyArray<string>) {
+  for (const name of order) {
+    await expect.poll(() => focused(page)).toBe(name)
+    await expect.poll(() => ringInView(page), name).toBe(true)
+    await page.keyboard.press("Tab")
+  }
+}
+
+const AGENT_ORDER = [
+  "Allow AI agents to connect",
+  "Ask me before an agent runs a block or uses a login",
+  "Copy Claude Code command",
+  "Copy HTTP configuration",
+  "Close",
+]
+
+test.describe("a dialog taller than the window", () => {
+  test("leaves 16px above and below it, keeps its close button while it scrolls, at 100% and 200% zoom", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch(ACCESS_ON)
+    await sizeWindow(app, page, 1024, 600)
+    const dialog = await openAgentAccess(page)
+    await expectToFill(page, dialog)
+    await expect(dialog.getByRole("heading", { name: "AI Agent Access" })).toBeInViewport({
+      ratio: 1,
+    })
+    await expect(closeOf(dialog)).toHaveCSS("opacity", "1")
+    await expect(closeOf(dialog)).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+    await scrollToItsEnd(dialog)
+
+    await sizeWindow(app, page, 1280, 900)
+    await zoomTo200(app, page)
+    await expectToFill(page, dialog)
+    await bodyOf(dialog).evaluate((element) => (element.scrollTop = 0))
+    await expect(dialog.getByRole("heading", { name: "AI Agent Access" })).toBeInViewport({
+      ratio: 1,
+    })
+    await scrollToItsEnd(dialog)
+  })
+
+  test("takes the focus and Tab as before, scrolls from the keyboard, and clips neither a focus ring nor what floats over it", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch(ACCESS_ON)
+    await sizeWindow(app, page, 1280, 900)
+    const dialog = await openAgentAccess(page)
+    await expectTabOrder(page, [...AGENT_ORDER, AGENT_ORDER[0] as string])
+
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
+    await openAgentAccess(page)
+    await zoomTo200(app, page)
+    const box = bodyOf(dialog)
+    await expect.poll(() => scrolls(box)).toBe(true)
+    await expectTabOrder(page, [...AGENT_ORDER, ...AGENT_ORDER])
+    for (const name of [...AGENT_ORDER].reverse()) {
+      await page.keyboard.press("Shift+Tab")
+      await expect.poll(() => focused(page)).toBe(name)
+      await expect.poll(() => ringInView(page), name).toBe(true)
+    }
+
+    for (const key of ["PageDown", "ArrowDown"]) {
+      await box.evaluate((element) => (element.scrollTop = 0))
+      await dialog.getByTestId("agent-access-enabled").focus()
+      await page.keyboard.press(key)
+      await expect.poll(() => box.evaluate((element) => element.scrollTop), key).toBeGreaterThan(0)
+    }
+
+    expect(
+      await box.evaluate((element) => {
+        const floating = document.createElement("div")
+        floating.style.cssText = "position: fixed; top: -12px; left: 0; width: 8px; height: 8px"
+        element.append(floating)
+        const { x, y } = floating.getBoundingClientRect()
+        const seen = document.elementFromPoint(x + 4, y + 4) === floating
+        floating.remove()
+        return seen
+      }),
+    ).toBe(true)
+  })
+
+  test("Sessions with 20 sessions shrinks its list, and nothing else of it scrolls", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await launch({ env: INSECURE_SESSION_KEY })
+    await saveSessions(page, testInfo, 20)
+    await page.reload()
+    await expectFirstDraw(page)
+    await sizeWindow(app, page, 1024, 600)
+    await clickMenuItem(app, ["File", "Switch Session…"])
+    const dialog = page.getByRole("dialog", { name: "Sessions" })
+    const list = dialog.locator(".sessions-groups")
+    await expect(list.getByRole("listitem")).toHaveCount(20)
+
+    const expectOnlyTheListToScroll = async () => {
+      await expectToFit(page, dialog)
+      await expect(dialog.getByRole("heading", { name: "Sessions" })).toBeInViewport({ ratio: 1 })
+      await expect(dialog.getByRole("searchbox")).toBeInViewport({ ratio: 1 })
+      await expect.poll(() => scrolls(list)).toBe(true)
+      await expect.poll(() => scrolls(bodyOf(dialog))).toBe(false)
+    }
+    await expectOnlyTheListToScroll()
+    await sizeWindow(app, page, 1280, 900)
+    await zoomTo200(app, page)
+    await expectOnlyTheListToScroll()
+  })
+
+  test("Open from URL with an error and Custom CA Certificate fit, the certificates alone scrolling", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const { app, page } = await launch()
+    await sizeWindow(app, page, 1024, 600)
+    await clickMenuItem(app, ["File", "Open from URL…"])
+    const url = page.getByRole("dialog", { name: "Open from URL" })
+    await url.getByRole("textbox", { name: "Runbook URL" }).fill("not-a-link")
+    await page.keyboard.press("Enter")
+    await expect(url.getByRole("alert")).toBeVisible()
+    await expectToFit(page, url)
+    await page.keyboard.press("Escape")
+
+    const bundle = path.join(userDataDir, "two-certificates.pem")
+    fs.writeFileSync(
+      bundle,
+      ["ca.pem", "localhost-cert.pem"]
+        .map((file) => fs.readFileSync(path.join(TLS, file), "utf8"))
+        .join(""),
+    )
+    await dialogPicks(app, bundle)
+    await menuItem(page, "Custom CA Certificate…")
+    const ca = page.getByRole("dialog", { name: "Custom CA Certificate" })
+    await ca.getByRole("button", { name: "Choose File…" }).click()
+    await expect(ca.getByRole("listitem")).toHaveCount(2)
+    await expectToFit(page, ca)
+
+    await sizeWindow(app, page, 1280, 900)
+    await zoomTo200(app, page)
+    await expectToFit(page, ca)
+    await expect.poll(() => scrolls(ca.getByRole("list"))).toBe(true)
+    await expect.poll(() => scrolls(bodyOf(ca))).toBe(false)
+    await expect(ca.getByRole("button", { name: "Done" })).toBeInViewport({ ratio: 1 })
+  })
+})
+
+test("the palette is the size and in the place it was, with no scroll box of a dialog's", async ({
+  launch,
+}) => {
+  const { app, page } = await launch()
+  const palette = page.getByRole("dialog", { name: "Command Palette" })
+  for (const { width, height, at } of [
+    { width: 1024, height: 600, at: { x: 256, y: 107.5, width: 512, height: 385 } },
+    { width: 1280, height: 900, at: { x: 384, y: 257.5, width: 512, height: 385 } },
+  ]) {
+    await sizeWindow(app, page, width, height)
+    await page.keyboard.press("ControlOrMeta+k")
+    await expect.poll(() => palette.boundingBox()).toEqual(at)
+    await expect(bodyOf(palette)).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(palette).toBeHidden()
+  }
+})
+
+for (const { system, chosen } of [
+  { system: "dark", chosen: "light" },
+  { system: "light", chosen: "dark" },
+] as const)
+  test(`the page, menus, dialogs and lists take the ${chosen} theme's color scheme on a ${system} system`, async ({
+    launch,
+  }) => {
+    const { page } = await launch()
+    await page.emulateMedia({ colorScheme: system })
+    await page.getByRole("button", { name: "Menu" }).click()
+    await page.getByRole("menuitemradio", { name: chosen === "dark" ? "Dark" : "Light" }).click()
+    await expect(page.locator("html")).toHaveCSS("color-scheme", chosen)
+    await page.getByRole("button", { name: "Menu" }).click()
+    await expect(page.getByRole("menu")).toHaveCSS("color-scheme", chosen)
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("menu")).toBeHidden()
+    await page.keyboard.press("ControlOrMeta+k")
+    const palette = page.getByRole("dialog", { name: "Command Palette" })
+    await expect(palette.locator("[cmdk-list]")).toHaveCSS("color-scheme", chosen)
+    await settled(palette)
+    await page.keyboard.press("Escape")
+    await expect(palette).toBeHidden()
+    await menuItem(page, "Custom CA Certificate…")
+    await expect(page.getByRole("dialog", { name: "Custom CA Certificate" })).toHaveCSS(
+      "color-scheme",
+      chosen,
+    )
+  })

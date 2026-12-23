@@ -110,7 +110,7 @@
     @apply rounded border border-border bg-muted px-1 font-sans text-[10px] leading-4;
   }
   .app-main {
-    @apply flex flex-1 flex-col overflow-y-auto px-4 pt-3 pb-3 dark:scheme-dark;
+    @apply flex flex-1 flex-col overflow-y-auto px-4 pt-3 pb-3;
   }
   .runbook,
   .welcome,
@@ -1517,9 +1517,8 @@
   .form-choices-popover [cmdk-input] {
     @apply flex h-10 w-full border-b border-border bg-transparent px-3 py-3 text-sm outline-hidden placeholder:text-muted-foreground;
   }
-  /* Under <body>, outside every container that sets color-scheme: it sets its own. */
   .form-choices-popover [cmdk-list] {
-    @apply max-h-[300px] overflow-x-hidden overflow-y-auto p-1 dark:scheme-dark;
+    @apply max-h-[300px] overflow-x-hidden overflow-y-auto p-1;
   }
   .form-choices-popover [cmdk-item] {
     @apply relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 font-mono text-xs outline-hidden select-none;
@@ -1551,7 +1550,7 @@
     @apply bg-primary/60;
   }
   .files-panel {
-    @apply hidden min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain border-l border-border bg-bg-default px-4 pt-3 pb-3 dark:scheme-dark;
+    @apply hidden min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain border-l border-border bg-bg-default px-4 pt-3 pb-3;
   }
   .files-panel-header {
     @apply mb-3 flex items-center justify-between;
@@ -2121,6 +2120,9 @@
   }
   .sessions-groups {
     @apply max-h-[60vh] space-y-4 overflow-y-auto;
+  }
+  .sessions-groups:has(li) {
+    @apply min-h-16;
   }
   .sessions-groups ul {
     @apply mt-1 space-y-1;

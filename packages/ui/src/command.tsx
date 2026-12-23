@@ -58,7 +58,7 @@ function CommandDialog({
   shouldFilter?: boolean
 }) {
   return (
-    <AppModal {...props} className={cn("overflow-hidden p-0", className)}>
+    <AppModal {...props} ownLayout className={cn("overflow-hidden p-0", className)}>
       <DialogHeader className="sr-only">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>

@@ -10,7 +10,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test"
-import { readFromMain, runInMain } from "./main-process.ts"
+import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import {
   APP_PAGES,
   CONSOLE_ERRORS_OPTION,
@@ -458,6 +458,30 @@ export async function recordReceivedByPage(
     launched.page.evaluate(() =>
       (Reflect.get(window, "receivedByPage") as { read: () => ReceivedByPage }).read(),
     )
+}
+
+export async function sizeWindow(
+  app: ElectronApplication,
+  page: Page,
+  width: number,
+  height: number,
+) {
+  await resizeMainWindow(app, width, height)
+  await expect
+    .poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight]), {
+      message: `This test needs a ${width}x${height} window, which this screen may be too small for.`,
+    })
+    .toEqual([width, height])
+}
+
+export async function zoomTo200(app: ElectronApplication, page: Page) {
+  const width = await page.evaluate(() => window.innerWidth)
+  await runInMain(
+    app,
+    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(2),
+    undefined,
+  )
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width / 2)
 }
 
 const DRAG_THRESHOLD = 4

@@ -100,6 +100,7 @@ export function Maximized({
       backdrop="maximized-log-backdrop"
       aria-describedby={undefined}
       showCloseButton={false}
+      ownLayout
       onOpenAutoFocus={(event) => {
         event.preventDefault()
         onOpen()

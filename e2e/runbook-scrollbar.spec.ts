@@ -203,7 +203,7 @@ test.describe("runbook scrollbar", () => {
         expect(m.scrollbarWidth, at).toBeGreaterThan(0)
         expect(m.boxRight, at).toBeLessThanOrEqual(m.scrollbarRight - m.scrollbarWidth + 1)
         expectSymmetricBox(m, label)
-        expect(m.colorScheme, at).toBe(theme === "dark" ? "dark" : "normal")
+        expect(m.colorScheme, at).toBe(theme)
       }
     }
 
@@ -253,7 +253,7 @@ test.describe("runbook scrollbar", () => {
         expect(Math.abs(m.scrollbarRight - divider), at).toBeLessThanOrEqual(1)
         expect(m.boxRight, at).toBeLessThanOrEqual(m.scrollbarRight - m.scrollbarWidth + 1)
         expectSymmetricBox(m, label, divider)
-        expect(m.colorScheme, at).toBe(theme === "Dark" ? "dark" : "normal")
+        expect(m.colorScheme, at).toBe(theme.toLowerCase())
       }
     }
 

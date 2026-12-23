@@ -40,13 +40,7 @@ export function OpenFromUrlDialog({
   const open = useSyncExternalStore(commands.openFromUrl.subscribe, commands.openFromUrl.get)
   const close = () => commands.setOpenFromUrl(false)
   return (
-    <AppModal
-      open={open}
-      onClose={close}
-      backdrop="open-from-url-backdrop"
-      {...FIND_IGNORE}
-      className="grid-cols-[minmax(0,1fr)]"
-    >
+    <AppModal open={open} onClose={close} backdrop="open-from-url-backdrop" {...FIND_IGNORE}>
       <OpenFromUrlForm engine={engine} close={close} />
     </AppModal>
   )

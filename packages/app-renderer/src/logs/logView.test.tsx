@@ -536,6 +536,12 @@ describe("a task's log and the Edit menu's Find items", () => {
 })
 
 describe("a task's maximized log", () => {
+  it("lays itself out, with no dialog scroll box around its parts", () =>
+    withLog(APPLY, async () => {
+      await userEvent.setup().click(button("Maximize logs"))
+      expect(screen.getByRole("dialog").querySelector('[data-slot="dialog-body"]')).toBeNull()
+    }))
+
   it("is titled with a terminal icon, Logs, a dash and the block's id", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()

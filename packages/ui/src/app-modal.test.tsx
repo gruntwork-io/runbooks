@@ -9,6 +9,7 @@ const { useRef, useState } = await import("react")
 const { flushSync } = await import("react-dom")
 const { AppModal } = await import("./app-modal.tsx")
 const { DialogTitle } = await import("./dialog.tsx")
+const { CommandDialog } = await import("./command.tsx")
 afterEach(cleanup)
 
 const BACKDROP = "modal-backdrop"
@@ -153,5 +154,46 @@ describe("the window's dialog", () => {
     await settle()
     expect(backs).toBe(1)
     expect(document.activeElement).not.toBe(button("Open"))
+  })
+})
+
+describe("a dialog's scroll box", () => {
+  const BOX = '[data-slot="dialog-body"]'
+  const shown = (props: { readonly ownLayout?: boolean; readonly bodyClassName?: string }) => {
+    render(
+      <AppModal onClose={() => {}} aria-describedby={undefined} {...props}>
+        <DialogTitle>Settings</DialogTitle>
+        <button type="button">First</button>
+      </AppModal>,
+    )
+    return screen.getByRole("dialog")
+  }
+
+  it("holds the content, with the close button after it, outside it and last in the Tab order", async () => {
+    const content = shown({ bodyClassName: "flex" })
+    const box = content.querySelector(BOX)
+    const close = button("Close")
+    expect(box?.contains(button("First"))).toBe(true)
+    expect(box?.contains(close)).toBe(false)
+    expect(content.lastElementChild).toBe(close)
+    expect(box?.getAttribute("tabindex")).toBe("-1")
+    expect(box?.classList.contains("flex")).toBe(true)
+
+    const user = userEvent.setup()
+    await settle()
+    expect(document.activeElement).toBe(button("First"))
+    await user.tab()
+    expect(document.activeElement).toBe(close)
+  })
+
+  it("is left out of a dialog that lays itself out", () => {
+    const content = shown({ ownLayout: true })
+    expect(content.querySelector(BOX)).toBeNull()
+    expect(button("First").parentElement).toBe(content)
+  })
+
+  it("is left out of the palette", () => {
+    render(<CommandDialog onClose={() => {}}>rows</CommandDialog>)
+    expect(screen.getByRole("dialog").querySelector(BOX)).toBeNull()
   })
 })

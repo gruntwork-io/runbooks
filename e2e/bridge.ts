@@ -1,4 +1,5 @@
-import type { Page } from "@playwright/test"
+import fs from "node:fs"
+import type { Page, TestInfo } from "@playwright/test"
 
 export const BRIDGE = "engine"
 
@@ -35,4 +36,16 @@ export function call(
       }),
     { name: BRIDGE, sent: request(id, tag, payload) },
   )
+}
+
+export async function saveSessions(page: Page, testInfo: TestInfo, count: number): Promise<void> {
+  for (let n = 0; n < count; n++) {
+    const folder = testInfo.outputPath(`saved-${n}`)
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(`${folder}/runbook.mdx`, `# Saved ${n}\n`)
+    const opened = (await call(page, `open-${n}`, "OpenSession", {
+      path: `${folder}/runbook.mdx`,
+    })) as { readonly value: { readonly session: { readonly session: string } } }
+    await call(page, `close-${n}`, "CloseSession", { session: opened.value.session.session })
+  }
 }
