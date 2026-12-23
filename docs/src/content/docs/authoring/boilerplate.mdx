@@ -727,7 +727,7 @@ The picker then waits for that block, and each value picked must be one of the o
 
 ### `x-suggest`
 
-Suggests values from a cloud sign-in in the runbook, for a `string` variable or for each entry of a `list`: the AWS accounts, Google Cloud projects or Azure subscriptions the login can use. The field still takes any text, so nobody has to pick from the list.
+Suggests values from a cloud sign-in in the runbook, for a `string` variable or for each entry of a `list`: the AWS accounts, Google Cloud projects or Azure subscriptions the login can use, or the regions they have. The field still takes any text, so nobody has to pick from the list.
 
 ```yaml
 variables:
@@ -753,24 +753,27 @@ variables:
 |-----|--------------|
 | `from` | The provider, `aws`, `google` or `azure`, and one of its lists, such as `aws/account`. Required. |
 | `value` | What the field takes: the item's `id`, the default, or its `name`. |
-| `parent` | Lists what is under this item of the list above, by its ID, such as the roles of one account. It can read another field or a block's output. Left out, the list is read under the item the user chose when signing in. |
+| `parent` | Lists what is under this item of the list above, by its ID, such as the roles of one account. It can read another field or a block's output. Left out, the list is read under the item the user chose when signing in, but for `google/zone`, which then lists every region's zones. |
 | `prefill` | `current` starts the field with the login's own item, such as the project it uses. Only for a `string` with no `default`. |
 
 `from` can name these:
 
 | `from` | What it suggests | `prefill: current` starts with |
 |--------|------------------|--------------------------------|
-| `aws/account` | The accounts the login can use | |
-| `aws/role` | The roles it can use in an account | |
-| `aws/region` | | The sign-in's region |
+| `aws/account` | The accounts the login can use | The account |
+| `aws/role` | The roles it can use in an account | The role |
+| `aws/region` | The regions the account has on | The sign-in's region |
+| `aws/principal` | | Who signed in |
 | `google/project` | The projects the login can use | The project |
-| `google/region`, `google/zone` | | The sign-in's region or zone |
+| `google/region` | Compute Engine's regions in the project | The sign-in's region |
+| `google/zone` | The zones of a region, or of every region with no `parent` | The sign-in's zone |
 | `google/principal` | | Who signed in |
 | `azure/tenant` | The tenants the login can use | The tenant |
 | `azure/subscription` | The subscriptions of a tenant | The subscription |
+| `azure/location` | The locations the subscription can use | |
 | `azure/principal` | | Who signed in |
 
-A row that suggests nothing has no list: its field takes what is typed. A row with nothing in the last column takes no `prefill`: one there is a configuration error.
+A row that suggests nothing has no list: its field takes what is typed. `azure/location` takes no `prefill`: one there is a configuration error.
 
 For anything else, such as the VPCs of an account, list the values with a `<Command>` and give them to the field as [options from a block's output](#options-from-a-blocks-output).
 

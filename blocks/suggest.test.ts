@@ -297,7 +297,17 @@ describe("what a form suggests from the cloud its sign-in block is signed in to"
     ))
 
   it.each([
+    ["aws", "account", "id", awsSso, "111111111111"],
+    ["aws", "account", "name", awsSso, "fake-production"],
+    ["aws", "role", "id", awsSso, "Admin"],
     ["aws", "region", "id", awsSso, "us-east-1"],
+    [
+      "aws",
+      "principal",
+      "id",
+      awsSso,
+      "arn:aws:sts::111111111111:assumed-role/AWSReservedSSO_Admin_fake/fake-sso@example.com",
+    ],
     ["google", "project", "id", googleCli, "fake-project-dev"],
     ["google", "project", "name", googleCli, "Fake Development"],
     ["google", "region", "id", googleCli, ""],

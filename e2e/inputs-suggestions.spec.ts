@@ -62,6 +62,14 @@ test.describe("a form's suggestions in the window", () => {
     await aws.getByRole("button", { name: "Admin" }).click()
     await expect(aws.getByText("Signed in.")).toBeVisible()
 
+    await expect(fieldOf(page, "AccountName").getByRole("group")).toHaveText("fake-production")
+    await expect(fieldOf(page, "Owner").getByRole("group")).toHaveText(
+      /^arn:aws:sts::111111111111:assumed-role\//,
+    )
+    await cleared(page, "Region")
+    await expect(rowsOf(page).filter({ hasText: /^eu-west-1/ })).toBeVisible()
+    await pressed(boxOf(page, "Region"), "Escape")
+
     const role = boxOf(page, "Role")
     await role.click()
     await expect(page.locator('[data-slot="popover-content"]')).toHaveText("Waiting for Account.")

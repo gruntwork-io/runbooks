@@ -7,6 +7,8 @@ tests:
     inputs:
       config.Account: "123456789012"
       config.Region: eu-west-1
+      config.AccountName: my-account
+      config.Owner: arn:aws:iam::123456789012:user/me
       config.Project: my-project
       config.Tenant: my-tenant
       config.Subscription: my-subscription
