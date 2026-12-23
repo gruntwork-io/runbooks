@@ -1151,6 +1151,7 @@ function Picker({
         describedBy={describedBy}
         search={picker.search}
         noMatch={picker.noMatch}
+        selected={named?.value.trim() ?? NO_ROW}
         closed={
           picked === "" ? (
             <span className="auth-picker-empty">{placeholder}</span>
@@ -1190,7 +1191,7 @@ function Picker({
                 aria-label={markedOneLine(`${choice.value} ${choice.label}`)}
                 aria-checked={choice.value === picked}
                 onSelect={() => {
-                  pick(choice.value)
+                  if (choice.value !== picked) pick(choice.value)
                   close()
                 }}
               >
@@ -1243,6 +1244,7 @@ function ChoiceList({
         describedBy={[reasonId, describedBy].filter(Boolean).join(" ") || undefined}
         search="Search…"
         noMatch="Nothing matches."
+        selected={JSON.stringify(row?.value ?? "")}
         filter={holdsTyped}
         closed={
           <span className="auth-picker-picked">
@@ -1270,8 +1272,10 @@ function ChoiceList({
               )}
               aria-checked={each === row}
               onSelect={() => {
-                setPicked(each.value)
-                keep(each.value)
+                if (each !== row) {
+                  setPicked(each.value)
+                  keep(each.value)
+                }
                 close()
               }}
             >
@@ -1304,6 +1308,9 @@ function ChoiceList({
   )
 }
 
+/** No row's value: cmdk trims each one. An empty value would highlight the first row. */
+const NO_ROW = " "
+
 function SearchPopover({
   id,
   label,
@@ -1311,6 +1318,7 @@ function SearchPopover({
   closed,
   search: placeholder,
   noMatch,
+  selected,
   filter,
   renderRows,
 }: {
@@ -1320,6 +1328,7 @@ function SearchPopover({
   readonly closed: ReactNode
   readonly search: string
   readonly noMatch: string
+  readonly selected: string
   readonly filter?: typeof holdsTyped
   readonly renderRows: (close: () => void) => ReactNode
 }) {
@@ -1344,6 +1353,11 @@ function SearchPopover({
           role="combobox"
           aria-describedby={describedBy}
           className="form-choices-picker"
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown") return
+            event.preventDefault()
+            setOpen(true)
+          }}
         >
           {closed}
           <ChevronsUpDown aria-hidden="true" />
@@ -1356,7 +1370,11 @@ function SearchPopover({
           sideOffset={4}
           aria-label={label}
         >
-          <CommandRoot label={`Search ${label}`} {...(filter === undefined ? {} : { filter })}>
+          <CommandRoot
+            label={`Search ${label}`}
+            defaultValue={selected}
+            {...(filter === undefined ? {} : { filter })}
+          >
             <CommandInput placeholder={placeholder} value={search} onValueChange={setSearch} />
             {/* Workaround: cmdk 1.1.1 sorts rows before new matches mount, so key the list (https://github.com/dip/cmdk/pull/425). */}
             <CommandList key={search} label={label} onPointerMoveCapture={ignoreStillPointer()}>

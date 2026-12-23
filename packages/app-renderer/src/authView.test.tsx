@@ -496,11 +496,11 @@ describe("the common auth view", () => {
       ["us-west-2US West (Oregon)", "false"],
       ["eu-west-1Europe (Ireland)", "true"],
     ])
-    const last = screen.getByRole("option", { name: "eu-west-1 Europe (Ireland)" })
-    const still = createEvent.pointerMove(last)
+    const other = screen.getByRole("option", { name: "us-west-2 US West (Oregon)" })
+    const still = createEvent.pointerMove(other)
     Object.defineProperties(still, { movementX: { value: 0 }, movementY: { value: 0 } })
-    fireEvent(last, still)
-    expect(last.getAttribute("aria-selected")).toBe("false")
+    fireEvent(other, still)
+    expect(other.getAttribute("aria-selected")).toBe("false")
     await user.type(search, "oregon")
     expect(options()).toEqual([["us-west-2US West (Oregon)", "false"]])
     await user.clear(search)
@@ -967,7 +967,7 @@ describe("the common auth view", () => {
       await user.click(list())
       await user.click(screen.getByRole("option", { name: /^stage/ }))
       await user.click(list())
-      await user.keyboard("{ArrowDown}{Enter}")
+      await user.keyboard("{Home}{ArrowDown}{Enter}")
       expect(screen.queryByRole("dialog")).toBeNull()
       expect(list().textContent).toBe("No configuration")
       await click("Authenticate")
@@ -1152,6 +1152,123 @@ describe("the common auth view", () => {
       await click("Authenticate")
       expect(signedIn(sent)).toEqual([{ configuration: "prod" }, { configuration: "prod" }])
     })
+  })
+
+  describe("a list with a search", () => {
+    type Kind = "picker" | "choices"
+    const DEEP = [
+      { value: "dev", label: "dev" },
+      { value: "", label: "No configuration" },
+      { value: "prod", label: "prod" },
+      { value: "stage", label: "stage", detail: "d" },
+    ]
+    const method = (kind: Kind, value: string | undefined) =>
+      kind === "picker"
+        ? {
+            ...CREDENTIALS,
+            fields: CREDENTIALS.fields.filter((field) => field.name === "defaultRegion"),
+            defaults: value === undefined ? {} : { defaultRegion: value },
+            look: {
+              help: [],
+              fields: { defaultRegion: { placeholder: "Select region...", picker: PICKER } },
+            },
+          }
+        : {
+            name: "gcloud",
+            label: "gcloud Config",
+            fields: [
+              {
+                name: "configuration",
+                label: "gcloud configuration",
+                required: false,
+                secret: false,
+                choices: DEEP,
+              },
+            ],
+            defaults: value === undefined ? {} : { configuration: value },
+          }
+    const opened = (kind: Kind, value?: string) => {
+      const sent = drawn({ _tag: "SignedOut", methods: [method(kind, value)] })
+      const field = screen.getByRole("combobox", {
+        name: kind === "picker" ? /^Default Region/ : /^gcloud configuration/,
+      })
+      return { sent, field }
+    }
+    const searching = () => screen.getByRole("combobox", { name: /^Search / })
+    const highlighted = () =>
+      screen
+        .queryAllByRole("option", { selected: true })
+        .map((option) => option.getAttribute("aria-label"))
+    const sentFields = async (sent: ReadonlyArray<ViewRequest>) => {
+      await click("Authenticate")
+      const [request] = sent
+      if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+        throw new Error("No sign-in was sent.")
+      return Object.fromEntries(
+        Object.entries(request.action.fields).map(([name, field]) => [name, Redacted.value(field)]),
+      )
+    }
+
+    it.each([
+      ["picker", "its first row", "us-east-1", ["us-east-1 US East (N. Virginia)"]],
+      ["picker", "a row further down", "eu-west-1", ["eu-west-1 Europe (Ireland)"]],
+      ["picker", "nothing", undefined, []],
+      ["picker", "a value no row has", "ap-nowhere-9", []],
+      ["choices", "its first row", undefined, ["dev"]],
+      ["choices", "a row further down", "stage", ["stage, d"]],
+    ] as const)(
+      "%s with %s picked highlights that on opening, and Enter changes nothing",
+      async (kind, _case, value, expected) => {
+        const user = userEvent.setup()
+        const { sent, field } = opened(kind, value)
+        const before = field.textContent
+        await user.click(field)
+        expect(highlighted()).toEqual([...expected])
+        await user.keyboard("{Enter}")
+        expect(field.textContent).toBe(before)
+        expect(screen.queryByRole("dialog") === null).toBe(expected.length > 0)
+        await user.keyboard("{Escape}")
+        const name = kind === "picker" ? "defaultRegion" : "configuration"
+        expect((await sentFields(sent))[name]).toBe(
+          kind === "picker" || value !== undefined ? value : undefined,
+        )
+      },
+    )
+
+    it.each([
+      ["picker", "eu-west-1", "eu-west-1 Europe (Ireland)"],
+      ["choices", "stage", "stage, d"],
+    ] as const)(
+      "%s opens on ArrowDown, its picked row highlighted, without scrolling the page",
+      async (kind, value, row) => {
+        const { field } = opened(kind, value)
+        field.focus()
+        const press = createEvent.keyDown(field, { key: "ArrowDown" })
+        await inReact(async () => {
+          fireEvent(field, press)
+        })
+        expect(press.defaultPrevented).toBe(true)
+        expect(highlighted()).toEqual([row])
+      },
+    )
+
+    it.each([
+      ["picker", "eu-west-1", "us"],
+      ["choices", "stage", "d"],
+    ] as const)(
+      "%s picks the first match on Enter once something is typed",
+      async (kind, value, typed) => {
+        const user = userEvent.setup()
+        const { field } = opened(kind, value)
+        await user.click(field)
+        await user.type(searching(), typed)
+        const first = screen.getAllByRole("option")[0] as HTMLElement
+        const text = first.textContent
+        expect(first.getAttribute("aria-selected")).toBe("true")
+        await user.keyboard("{Enter}")
+        expect(field.textContent).toBe(text)
+      },
+    )
   })
 
   it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {
