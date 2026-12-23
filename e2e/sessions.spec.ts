@@ -1825,6 +1825,98 @@ test.describe("Saved sessions", () => {
     }
   })
 
+  /** Holds back what says where the steps of a session stand, from the next one opened on. */
+  const holdStates = (app: Launched["app"]) =>
+    runInMain(
+      app,
+      ({ BrowserWindow }, tag) => {
+        const contents = BrowserWindow.getAllWindows()[0]!.webContents
+        const asked = new Set<string>()
+        const held: Array<() => void> = []
+        const heard = (_event: unknown, message: string) => {
+          const read = JSON.parse(message) as { _tag: string; id: string; tag: string }
+          if (read._tag === "Request" && read.tag === tag) asked.add(String(read.id))
+        }
+        contents.ipc.on("engine:from-page", heard)
+        const send = contents.send
+        contents.send = (channel: string, message: string) => {
+          const { requestId } = JSON.parse(message) as { requestId?: string }
+          if (channel === "engine:to-page" && asked.has(String(requestId)))
+            held.push(() => contents.send(channel, message))
+          else send.call(contents, channel, message)
+        }
+        const release = () => {
+          contents.ipc.off("engine:from-page", heard)
+          contents.send = send
+          for (const go of held) go()
+        }
+        Object.assign(globalThis, { releaseStates: release })
+      },
+      "GetBlock",
+    )
+  const releaseStates = (app: Launched["app"]) =>
+    runInMain(app, () => (Reflect.get(globalThis, "releaseStates") as () => void)(), undefined)
+
+  test("what a person asks for while a started session opens is done, and the next step doesn't take the focus from it", async ({
+    launch,
+  }) => {
+    const { name } = await fourStepsDone(launch)
+    const other = folderOf("other", titledRunbook(LOCAL, [["clone", "Clone it"]]))
+    const { app, page } = await launcher(launch)(terminalDir("project"), [other])
+    const opening = async () => {
+      await openFileEvent(app, path.join(other, "runbook.mdx"))
+      await expectRunbook(page, "Steps")
+      const dialog = await openSessions(page)
+      await holdStates(app)
+      await sessionButton(dialog, name).click()
+      await expect(page.getByTestId("session-name")).toHaveText(name)
+    }
+    const statesKnown = async () => {
+      await releaseStates(app)
+      await expect(countOf(page)).toHaveText("4 of 6 steps done")
+      await page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => done())
+            })
+          }),
+      )
+    }
+    try {
+      await test.step("Find, from the menu", async () => {
+        await opening()
+        await clickMenuItem(app, ["Edit", "Find in Runbook…"])
+        const field = page.getByRole("textbox", { name: "Find in runbook" })
+        await expect(field).toBeFocused()
+        await statesKnown()
+        await expect(field).toBeFocused()
+        await page.keyboard.type("preparing")
+        await expect(page.getByRole("search")).toContainText("1 of 30")
+        await page.keyboard.press("Escape")
+      })
+
+      await test.step("Next step", async () => {
+        await opening()
+        await page.keyboard.press("ControlOrMeta+j")
+        await expect(blockOf(page, "staging")).not.toBeFocused()
+        await statesKnown()
+        await atStaging(page)
+      })
+
+      await test.step("a step in Contents", async () => {
+        await opening()
+        await page.keyboard.press("ControlOrMeta+b")
+        await page.getByRole("menuitem", { name: /Tell the team/ }).click()
+        await expect(blockOf(page, "tell")).toBeFocused()
+        await statesKnown()
+        await expect(blockOf(page, "tell")).toBeFocused()
+      })
+    } finally {
+      await app.close()
+    }
+  })
+
   test("waits at its top for trust after a script changed, then goes to the step that starts over", async ({
     launch,
   }) => {

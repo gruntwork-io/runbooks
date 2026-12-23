@@ -248,6 +248,35 @@ describe("where a runbook opens", () => {
     expect(at()).toEqual(NEXT)
   })
 
+  it("shows the page for what a person asks for on it, and goes nowhere by itself after that", () => {
+    const { live, store, at, hidden } = opening()
+    store.ask()
+    expect(hidden()).toBe(false)
+    expect(store.get().known).toBe(false)
+    live.set(viewed())
+    expect(at()).toEqual({ _tag: "Stays", left: new Set() })
+  })
+
+  it("keeps Next step for once, still hidden, until the person goes on in another way", () => {
+    const { live, store, at, hidden } = opening()
+    store.askNext(true)
+    expect(hidden()).toBe(true)
+    window.dispatchEvent(key("j", { ctrlKey: true, repeat: true }))
+    live.set(viewed())
+    expect(at()).toEqual({ _tag: "Stays", left: new Set() })
+    expect([store.takeNext(), store.takeNext()]).toEqual([{ byShortcut: true }, undefined])
+    for (const goOn of [
+      () => window.dispatchEvent(key("Tab")),
+      () => window.dispatchEvent(new Event("pointerdown")),
+      () => window.dispatchEvent(new Event("wheel")),
+      () => store.ask(),
+    ]) {
+      store.askNext(false)
+      goOn()
+      expect(store.takeNext()).toBeUndefined()
+    }
+  })
+
   it.each([
     ["an error", { blocks: new Map(), ended: "The window stopped following this runbook." }],
     ["a session that ended", { blocks: new Map(), ended: "The session closed." }],

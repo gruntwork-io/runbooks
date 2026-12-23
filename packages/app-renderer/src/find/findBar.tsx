@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react"
 import {
   type MouseEvent,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -13,6 +14,7 @@ import { Button } from "@runbooks/ui/button"
 import { KEEPS_FOCUS, openerLeft, openersOf } from "@runbooks/ui/openers"
 import { type Said, StatusRegion } from "../announced.tsx"
 import { useUserScrolls } from "../files/userScrolls.ts"
+import { OpeningContext } from "../following.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
 import { onJumped } from "../jumps.ts"
 import { onMac } from "../palette/shortcut.ts"
@@ -75,6 +77,7 @@ export function FindBar({
   readonly onRow?: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const opening = useContext(OpeningContext)
   const [ownWords] = useState(() => makeStore(""))
   const { subscribe, get, set: setQuery } = words ?? ownWords
   const query = useSyncExternalStore(subscribe, get, get)
@@ -135,6 +138,8 @@ export function FindBar({
       page.opening()
     }
     flushSync(() => {
+      // A field that isn't drawn can't take the focus.
+      opening.ask()
       setOpen(true)
       setScroller(runbookPage())
       if (text !== undefined) setQuery(text)
