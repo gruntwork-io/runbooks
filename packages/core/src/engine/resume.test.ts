@@ -5036,6 +5036,66 @@ describe("resuming a credential", () => {
     expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toEqual([])
   })
 
+  it("links a field to the sign-in's current item again, as the session left it", async () => {
+    const registry = {
+      ...REGISTRY,
+      CloudLogin: {
+        ...REGISTRY.CloudLogin,
+        suggests: () => ({
+          lists: { account: { from: "targets" as const, current: { id: "account" } } },
+        }),
+      },
+    }
+    const account = {
+      name: "account",
+      value: Redacted.make("111"),
+      sensitive: false,
+      to: ["output" as const],
+      file: false,
+    }
+    const naming = (provider: () => ScriptedProvider) => ({
+      cloud: () => ({
+        ...provider(),
+        env: Effect.succeed({ ...CLOUD_ENV, values: [...CLOUD_ENV.values, account] }),
+      }),
+    })
+    const suggest = { provider: "cloud", list: "account", value: "id", prefill: "current" }
+    const fields = JSON.stringify([{ name: "Account", type: "string", suggest }])
+    const on = machine(
+      `${PINNED}\n\n<Form id="form" suggestFrom={["cloud"]}>\n\`\`\`yaml\n${fields}\n\`\`\`\n</Form>`,
+    )
+    const [first, resumed] = [
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("cloud", "Ready")
+          yield* rb.run("form")
+          return yield* rb.form("form")
+        }),
+        { registry, providers: naming(inEnvironment) },
+      ),
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.until("cloud", "Ready")
+          return yield* rb.form("form")
+        }),
+        { registry, providers: naming(inSavedValues) },
+      ),
+    ]
+    expect(first.fields).toEqual([
+      expect.objectContaining({
+        linkedDefault: true,
+        resolvedValue: { _tag: "Shown", value: "111" },
+      }),
+    ])
+    expect(resumed.fields).toEqual(first.fields)
+    expect(resumed.status).toEqual({ _tag: "Done", outcome: "success" })
+  })
+
   it("brings back with no click a login the person confirmed for a block that pins nothing", async () => {
     const on = machine('<CloudLogin id="cloud" />')
     await start(

@@ -144,7 +144,7 @@ import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
 import { tickedItemsIn, tickedTree } from "../document/ticks.ts"
 import { nearest } from "../document/nearest.ts"
-import { signInFor, suggestsOfSignIn } from "../document/suggestFrom.ts"
+import { prefillOf, signInFor, suggestsOfSignIn } from "../document/suggestFrom.ts"
 import { noListOf } from "../document/suggestParents.ts"
 import { blockName } from "../document/graph.ts"
 import {
@@ -167,6 +167,7 @@ import {
   type Template,
   templateOf,
   valueAt,
+  writtenOf,
 } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
@@ -264,6 +265,7 @@ import {
   heldValuesOf,
   readValuesOf,
   fieldOutputsOf,
+  fieldsToPrefill,
   readByForm,
   sameEntered,
   linkedFieldsOf,
@@ -1258,6 +1260,11 @@ const stillReadForm = (
   )
 }
 
+const prefilled = (document: RunbookDocument, { shared }: BlockNode, field: Field): Field => {
+  const current = prefillOf(document.blocks, shared, field)
+  return current === undefined ? field : { ...field, default: `{{ ${writtenOf(current)} }}` }
+}
+
 const readForm = (
   document: RunbookDocument,
   node: BlockNode,
@@ -1265,20 +1272,23 @@ const readForm = (
 ): Effect.Effect<BlockRead> =>
   Effect.match(fields, {
     onSuccess: (spec) =>
-      Result.match(makeForm(spec), {
-        onSuccess: (form) => ({
-          node,
-          form: Option.some(form),
-          props: Option.none(),
-          problems: [],
-        }),
-        onFailure: (problems) => ({
-          node,
-          form: Option.none(),
-          props: Option.none(),
-          problems: problems.map((problem) => openProblem(document, node, problem)),
-        }),
-      }),
+      Result.match(
+        makeForm({ ...spec, fields: spec.fields.map((field) => prefilled(document, node, field)) }),
+        {
+          onSuccess: (form) => ({
+            node,
+            form: Option.some(form),
+            props: Option.none(),
+            problems: [],
+          }),
+          onFailure: (problems) => ({
+            node,
+            form: Option.none(),
+            props: Option.none(),
+            problems: problems.map((problem) => openProblem(document, node, problem)),
+          }),
+        },
+      ),
     onFailure: (errors) => ({
       node,
       form: Option.none(),
@@ -3880,6 +3890,7 @@ const openSession = Effect.fnUntraced(function* (
       ...(trust._tag === "Trusted" || decidingAsTrusted ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
+      ...(slot.node.class === "form" ? [] : ownInputsHeld(slot, fieldsToPrefill)),
       ...targets,
       ...exclusiveOf(slot),
     ]
@@ -3987,6 +3998,18 @@ const openSession = Effect.fnUntraced(function* (
     if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
     const fields = needsInput(slot.index)
     return fields.length > 0 ? { _tag: "NeedsInput", fields } : undefined
+  }
+
+  const ownInputsHeld = (
+    { index, id: block }: Slot,
+    held: (form: Form, sources: FormSources) => ReadonlyArray<string>,
+  ): ReadonlyArray<Blocker> => {
+    const form = formNowAt(index)
+    return (form === undefined ? [] : held(form, formSourcesOf(index))).map((input) => ({
+      _tag: "EmptyInput",
+      block,
+      input,
+    }))
   }
 
   const stillRendering = (

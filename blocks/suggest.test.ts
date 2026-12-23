@@ -5,7 +5,7 @@ import { blocksOf } from "@runbooks/blocks-core/registry"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import type { CredentialAction } from "@runbooks/core/credential/lifecycle"
 import { serveEngine } from "@runbooks/core/handlers"
-import type { SuggestReply } from "@runbooks/core/protocol"
+import type { FieldView, SuggestReply } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { once, openTrusted } from "@runbooks/core/test-utils/credentialSession"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -45,14 +45,25 @@ interface Form {
     query?: string,
     block?: string,
   ) => Effect.Effect<SuggestReply, unknown>
+  readonly run: (block: string) => Effect.Effect<unknown, unknown>
+  readonly status: (block: string) => Effect.Effect<unknown, unknown>
+  readonly typeIn: (
+    block: string,
+    values: Readonly<Record<string, string>>,
+  ) => Effect.Effect<unknown, unknown>
+  readonly shows: (field: string, block?: string) => Effect.Effect<FieldView | undefined, unknown>
   readonly type: (values: Readonly<Record<string, string>>) => Effect.Effect<unknown, unknown>
   readonly act: (action: CredentialAction, state: string) => Effect.Effect<unknown, unknown>
 }
+
+const startOf = (shown: FieldView | undefined) =>
+  shown?.resolvedValue?._tag === "Shown" ? shown.resolvedValue.value : shown?.unresolved
 
 const withForm = (
   provider: string,
   fields: ReadonlyArray<string>,
   use: (form: Form) => Effect.Effect<void, unknown>,
+  linked = "",
 ): Promise<void> => {
   const config = `variables:\n${fields.join("\n")}\n`
   const runbook = [
@@ -61,6 +72,7 @@ const withForm = (
     `<${TEMPLATE} id="files" path="files" suggestFrom="login" />`,
     `<${TEMPLATE} id="inherits" path="files" inputsId="form" suggestFrom="login" />`,
     `<${RUNS} id="make" command="make" outputs={["region"]} />`,
+    `<${TEMPLATE} id="linked" path="linked" />`,
   ].join("\n\n")
   return Effect.runPromise(
     Effect.scoped(
@@ -70,8 +82,16 @@ const withForm = (
         const form = { session: session.session, block: blockId("form") }
         yield* once(session, "login", "SignedOut")
         yield* use({
+          run: (block) => client.RunBlock({ ...form, block: blockId(block) }),
+          status: (block) =>
+            Effect.map(session.view(block), (view) => ("status" in view ? view.status : undefined)),
+          typeIn: (block, values) => client.SetValues({ ...form, block: blockId(block), values }),
           asks: (name, query = "", block = "form") =>
             client.Suggest({ ...form, block: blockId(block), field: name, query }),
+          shows: (name, block = "form") =>
+            Effect.map(session.view(block), (view) =>
+              "fields" in view ? view.fields?.find((each) => each.name === name) : undefined,
+            ),
           type: (values) => client.SetValues({ ...form, values }),
           act: (action, state) =>
             Effect.andThen(
@@ -100,11 +120,14 @@ const withForm = (
       Effect.provide(
         Layer.succeed(
           FileSystem,
-          testFileSystem({ [RUNBOOK]: runbook, "/rb/files/boilerplate.yml": config }, [
-            "/rb",
-            "/rb/files",
-            "/state",
-          ]),
+          testFileSystem(
+            {
+              [RUNBOOK]: runbook,
+              "/rb/files/boilerplate.yml": config,
+              "/rb/linked/boilerplate.yml": `variables:\n  - name: Linked\n    default: "${linked}"\n`,
+            },
+            ["/rb", "/rb/files", "/rb/linked", "/state"],
+          ),
         ),
       ),
     ),
@@ -233,5 +256,76 @@ describe("what a form suggests from the cloud its sign-in block is signed in to"
             message: "Sign in to Fake Fabrikam to use it: this sign-in holds no account there.",
           })
         }),
+    ))
+
+  it.each([
+    ["aws", "region", "id", awsSso, "us-east-1"],
+    ["google", "project", "id", googleCli, "fake-project-dev"],
+    ["google", "project", "name", googleCli, "Fake Development"],
+    ["google", "region", "id", googleCli, ""],
+    ["google", "principal", "id", googleCli, "fake-gcloud@example.com"],
+    ["azure", "tenant", "id", azureCli, CONTOSO],
+    ["azure", "subscription", "id", azureCli, WORKLOAD],
+  ] as const)(
+    "starts a field with the %s sign-in's current %s, its %s, once signed in, and empty where it has none",
+    (provider, list, value, signIn, current) => {
+      const settings = `${value === "id" ? "" : `, value: ${value}`}, prefill: current`
+      return withForm(
+        provider,
+        [field("Started", `${provider}/${list}`, settings)],
+        ({ act, shows }) =>
+          Effect.gen(function* () {
+            expect(startOf(yield* shows("Started"))).toEqual([
+              expect.stringContaining("Waits for login"),
+            ])
+            yield* signIn(act)
+            expect(startOf(yield* shows("Started"))).toBe(current)
+          }),
+      )
+    },
+  )
+
+  it("holds a template until its own field, or the form's it takes, has what the sign-in gives, and never the form", () =>
+    withForm(
+      "google",
+      [
+        field("Project", "google/project", ", prefill: current"),
+        "  - name: Named\n    type: bool",
+        `${field("ProjectName", "google/project", ", prefill: current")}\n    x-show-when: { Named: "true" }`,
+      ],
+      ({ act, run, shows, status, typeIn }) =>
+        Effect.gen(function* () {
+          const heldBy = (by: object) => ({ _tag: "Blocked", by: [by] })
+          const own = heldBy({ _tag: "EmptyInput", block: "files", input: "Project" })
+          const form = heldBy({ _tag: "WaitingFor", block: "form", capability: "values" })
+          expect(yield* status("files")).toEqual(own)
+          expect(yield* status("linked")).toEqual(
+            heldBy({ _tag: "WaitingFor", block: "login", capability: "run" }),
+          )
+          yield* run("form")
+          expect(yield* status("form")).toEqual({ _tag: "Done", outcome: "success" })
+          expect(yield* status("inherits")).toEqual(form)
+          yield* googleCli(act)
+          expect(yield* status("files")).toEqual({ _tag: "Idle" })
+          expect(yield* status("inherits")).toEqual({ _tag: "Idle" })
+          expect(yield* shows("Project", "inherits")).toMatchObject({
+            readOnly: "inherited",
+            value: { _tag: "Shown", value: "fake-project-dev" },
+          })
+          yield* act({ _tag: "SignOut" }, "SignedOut")
+          expect(yield* status("files")).toEqual(own)
+          expect(yield* status("inherits")).toEqual(form)
+          yield* typeIn("files", { Project: "typed" })
+          expect(yield* status("files")).toEqual({ _tag: "Idle" })
+          expect(yield* status("inherits")).toEqual(form)
+          yield* typeIn("form", { Project: "from-form" })
+          yield* run("form")
+          yield* googleCli(act)
+          expect(yield* status("inherits")).toEqual({ _tag: "Idle" })
+          expect(yield* shows("Project", "inherits")).toMatchObject({
+            value: { _tag: "Shown", value: "from-form" },
+          })
+        }),
+      "{{ .outputs.login.GOOGLE_CLOUD_PROJECT }}",
     ))
 })

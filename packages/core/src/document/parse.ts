@@ -113,6 +113,7 @@ import { markedOneLine, ONE_LINE_CHARACTER } from "./invisible.ts"
 import { cutText } from "../cut-text.ts"
 import { nearest } from "./nearest.ts"
 import { noListOf, parentsIn, splitParents } from "./suggestParents.ts"
+import { prefillOf } from "./suggestFrom.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
 import {
@@ -560,7 +561,7 @@ class Parse {
     const refused = new Set<string>()
     const edges = referenceGraph(
       blocks,
-      this.toCheck(),
+      this.toCheck(blocks, texts),
       this.registry,
       this.options.file,
       (code, message, span, more) => {
@@ -1434,7 +1435,10 @@ class Parse {
     if (walked !== undefined) this.blocks[named.index] = { ...walked, inputs: [...inputs.values()] }
   }
 
-  private *toCheck(): Generator<WrittenReference> {
+  private *toCheck(
+    blocks: ReadonlyArray<Walked>,
+    files: ReadonlyMap<number, RunbookTexts>,
+  ): Generator<WrittenReference> {
     yield* this.references
     for (const { named, texts } of this.templateFiles) {
       for (const { path: relative, text } of texts) {
@@ -1456,6 +1460,23 @@ class Parse {
               inFile,
               ...(shown ? { shown } : {}),
             }
+      }
+    }
+    for (const reader of blocks) {
+      const written = this.suggestAt.get(reader.index)
+      if (written === undefined) continue
+      for (const field of this.formFields(reader, files) ?? []) {
+        const current = prefillOf(blocks, reader.shared, field)
+        if (current === undefined) continue
+        yield {
+          from: reader.index,
+          prop: "suggestFrom",
+          target: current.block,
+          targetAsWritten: current.blockAsWritten,
+          source: { _tag: "Output", key: current.key, guarded: false },
+          span: written.span,
+          loopsOnly: true,
+        }
       }
     }
   }

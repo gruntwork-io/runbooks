@@ -35,12 +35,12 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { asCredential } from "../test-utils/views.ts"
+import { asCredential, asForm } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
 import { EngineHandlers } from "./handlers.ts"
 import { hold } from "./held.ts"
 import { makeInProcessClient } from "./inProcess.ts"
-import { type EngineClient, Forbidden, LIMITS, SuggestRefused } from "./protocol.ts"
+import { type EngineClient, type FieldView, Forbidden, LIMITS, SuggestRefused } from "./protocol.ts"
 import { type Login, makeSuggestions } from "./suggestions.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -50,7 +50,7 @@ const blockId = Schema.decodeSync(BlockId)
 const SIGN_IN = { _tag: "SignIn" as const, block: blockId("cloud") }
 
 const LISTS: { readonly [list: string]: SuggestList } = {
-  account: { from: "targets", current: { id: "account" } },
+  account: { from: "targets", current: { id: "account", name: "accountName" } },
   role: { from: "targets", under: "account" },
   team: { from: "targets" },
   region: { from: "choices", under: "account" },
@@ -79,7 +79,11 @@ const registry = {
   CloudLogin: {
     ...TOY_REGISTRY.CloudLogin,
     envNames: ["CLOUD_TOKEN"],
-    outputs: () => ({ principal: { sensitive: false }, account: { sensitive: false } }),
+    outputs: () => ({
+      principal: { sensitive: false },
+      account: { sensitive: false },
+      accountName: { sensitive: false },
+    }),
     suggests: () => ({ lists: LISTS, principal: "principal" }),
   },
 }
@@ -191,6 +195,8 @@ const PAGE = pageOf(FIELDS)
 interface Page {
   readonly calls: ReadonlyArray<ProviderCall>
   readonly trust: Effect.Effect<unknown, unknown>
+  readonly field: (name: string, as?: "agent") => Effect.Effect<FieldView, unknown>
+  readonly block: (id: string, as?: "agent") => Effect.Effect<unknown, unknown>
   readonly asks: (field: string, query?: string, block?: string, more?: { refresh: true }) => Asked
   readonly save: (text: string) => Effect.Effect<unknown, unknown>
   readonly type: (values: Readonly<Record<string, string>>) => Effect.Effect<unknown, unknown>
@@ -205,7 +211,12 @@ type Asked = ReturnType<EngineClient["Suggest"]>
 const withPage = <A, E>(
   script: ScriptedProvider,
   use: (page: Page) => Effect.Effect<A, E>,
-  options: { readonly page?: string; readonly instructionMode?: true; readonly as?: "agent" } = {},
+  options: {
+    readonly page?: string
+    readonly registry?: typeof registry
+    readonly instructionMode?: true
+    readonly as?: "agent"
+  } = {},
 ): Promise<A> => {
   const calls: ProviderCall[] = []
   return Effect.runPromise(
@@ -233,6 +244,18 @@ const withPage = <A, E>(
         return yield* use({
           calls,
           trust: person.TrustSession({ session, hash: trust.hash }),
+          block: (id, as) =>
+            (as === "agent" ? agent : person).GetBlock({ session, block: blockId(id) }),
+          field: (name, as) =>
+            Effect.gen(function* () {
+              const view = yield* (as === "agent" ? agent : person).GetBlock({
+                session,
+                block: blockId("form"),
+              })
+              const shown = asForm(view).fields?.find((each) => each.name === name)
+              if (shown === undefined) throw new Error(`the form shows no ${name}`)
+              return shown
+            }),
           asks: (field, query = "", block = "form", more) =>
             (options.as === "agent" ? agent : person).Suggest({
               session,
@@ -269,7 +292,7 @@ const withPage = <A, E>(
           EngineHandlers.pipe(
             Layer.provideMerge(
               Engine.layer({
-                registry,
+                registry: options.registry ?? registry,
                 appVersion: "0.36.0",
                 workingFolders: "/work",
                 stateFolders: "/state",
@@ -1056,4 +1079,162 @@ describe("a hidden value", () => {
         ])}`,
       },
     ))
+})
+
+describe("a field that starts with the sign-in's current item", () => {
+  const PREFILLED = pageOf([
+    { name: "Account", type: "string", suggest: suggests("account", { prefill: "current" }) },
+    {
+      name: "AccountName",
+      type: "string",
+      suggest: suggests("account", { value: "name", prefill: "current" }),
+    },
+    { name: "Who", type: "string", suggest: suggests("principal", { prefill: "current" }) },
+    {
+      name: "Elsewhere",
+      type: "string",
+      suggest: { ...suggests("account", { prefill: "current" }), provider: "other" },
+    },
+  ])
+  const shownIn = ({ unresolved, value, resolvedValue }: FieldView) => ({
+    unresolved: unresolved?.length ?? 0,
+    value: value?._tag === "Shown" ? value.value : value?._tag,
+    resolved: resolvedValue?._tag === "Shown" ? resolvedValue.value : resolvedValue?._tag,
+  })
+  const linked = "{{ .outputs.cloud.account }}"
+  const waiting = { unresolved: 1, value: linked, resolved: undefined }
+
+  const following = (): ScriptedProvider => {
+    let at = "111"
+    return {
+      ...signedInAt("111"),
+      select: ({ account }) =>
+        Effect.sync(() => {
+          at = account ?? at
+          return identityAt(at)
+        }),
+      env: Effect.sync(() => envOf({ principal: "ada@example.com", account: at })),
+    }
+  }
+
+  it("waits for the sign-in, follows the target it changes to, waits again once signed out, and asks the provider nothing", () =>
+    withPage(
+      following(),
+      ({ act, calls, field, signIn, until }) =>
+        Effect.gen(function* () {
+          const untrusted = yield* field("Account")
+          expect(shownIn(untrusted)).toEqual(waiting)
+          expect(untrusted.parts).toMatchObject([
+            { value: [{ _tag: "Part", state: { _tag: "Waiting", block: "cloud" } }] },
+          ])
+          yield* signIn
+          for (const as of [undefined, "agent"] as const)
+            expect(yield* field("Account", as)).toMatchObject({
+              default: linked,
+              linkedDefault: true,
+              suggest: { block: "cloud", list: "account", prefill: "current" },
+              resolvedValue: { _tag: "Shown", value: "111" },
+              unresolved: [],
+            })
+          expect(shownIn(yield* field("Who")).resolved).toBe("ada@example.com")
+          expect(listCalls(calls)).toEqual([])
+          yield* act({ _tag: "ChangeTarget", level: "account" })
+          yield* until("ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "account", id: "222" })
+          yield* until("ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "role", id: "Admin" })
+          yield* until("Ready")
+          expect(shownIn(yield* field("Account")).resolved).toBe("222")
+          yield* act({ _tag: "SignOut" })
+          yield* until("SignedOut")
+          expect(shownIn(yield* field("Account"))).toEqual(waiting)
+        }),
+      { page: PREFILLED },
+    ))
+
+  it("is empty, with nothing to wait for, once the sign-in is done and gives no current item or an empty one", async () => {
+    for (const values of [{ account: "111" }, { account: "111", accountName: "" }])
+      await withPage(
+        { ...signedInAt("111"), env: Effect.succeed(envOf(values)) },
+        ({ field, signIn }) =>
+          Effect.gen(function* () {
+            yield* signIn
+            expect(shownIn(yield* field("AccountName"))).toMatchObject({
+              unresolved: 0,
+              resolved: "",
+            })
+          }),
+        { page: PREFILLED },
+      )
+  })
+
+  it("keeps the value a person types over it, until the field is set back to its default", () =>
+    withPage(
+      following(),
+      ({ field, signIn, type }) =>
+        Effect.gen(function* () {
+          yield* type({ Account: "333" })
+          yield* signIn
+          const shown = shownIn(yield* field("Account"))
+          expect(shown).toEqual({ unresolved: 0, value: "333", resolved: undefined })
+          yield* type({ Account: linked })
+          expect(shownIn(yield* field("Account")).resolved).toBe("111")
+        }),
+      { page: PREFILLED },
+    ))
+
+  it("starts empty where the block names no sign-in of its provider", () =>
+    withPage(
+      signedInAt("111"),
+      ({ field, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          expect(yield* field("Elsewhere")).not.toHaveProperty("default")
+        }),
+      { page: PREFILLED },
+    ))
+
+  const HELD = {
+    ...registry,
+    CloudLogin: {
+      ...registry.CloudLogin,
+      outputs: () => ({ ...registry.CloudLogin.outputs(), account: { sensitive: true } }),
+    },
+  }
+  const plain = (account: string): CredentialEnv => envOf({ account })
+  const marked = (account: string): CredentialEnv => ({
+    ...plain(account),
+    values: plain(account).values.map((value) => ({ ...value, sensitive: true })),
+  })
+
+  it.each([
+    ["a value the sign-in was given, which its output holds as hidden", registry, plain, SECRET],
+    ["an output that is sensitive", HELD, marked, "hidden-account-0002"],
+  ] as const)(
+    "shows the person and the agent nothing of %s, in the field or a block that reads it",
+    (_, blocks, env, value) =>
+      withPage(
+        {
+          ...signedInAt("111"),
+          detect: () =>
+            Effect.succeed(Option.some({ identity: identityAt("111"), source: "keys" })),
+          env: Effect.succeed(env(`x-${value}`)),
+        },
+        ({ block, field, signInFromKeys }) =>
+          Effect.gen(function* () {
+            yield* signInFromKeys()
+            for (const as of [undefined, "agent"] as const) {
+              const shown = yield* field("Account", as)
+              expect(shown.unresolved).toEqual([])
+              expect(shown.resolvedValue).toMatchObject({ _tag: "Hidden" })
+              expect(JSON.stringify(shown)).not.toContain(value)
+              expect(JSON.stringify(yield* block("reads", as))).not.toContain(value)
+            }
+          }),
+        {
+          registry: blocks,
+          page: `${PREFILLED.replace("detect={false}", 'keysFrom="keys"')}\n<Run id="reads" inputsId="form" command="echo {{ .inputs.Account }}" />\n`,
+        },
+      ),
+  )
 })

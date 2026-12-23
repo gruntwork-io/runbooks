@@ -6,6 +6,7 @@ import {
   LengthRule,
   MAX_PATTERN_CHARS,
   MAX_VALUE_DEPTH,
+  suggestOf,
 } from "@runbooks/blocks-core/form"
 import { parseYaml, yamlData } from "../../document/yamlData.ts"
 import { goRegexRule } from "./goRegex.ts"
@@ -1321,6 +1322,18 @@ describe("prefilled values", () => {
       { ...plain("Count", "int"), default: 3 },
     ])
     expect(withPrefilled(spec, undefined)).toBe(spec)
+  })
+
+  it("win over a field's `prefill: current`, and leave its suggestions", () => {
+    const { spec: suggesting } = read(
+      "variables:\n  - { name: Account, x-suggest: { from: aws/account, prefill: current } }\n  - { name: Other, x-suggest: { from: aws/account, prefill: current } }",
+    )
+    const suggest = { provider: "aws", list: "account", value: "id" as const }
+    const { fields } = withPrefilled(suggesting, { Account: "111" })
+    expect(fields.map((field) => [field.default, suggestOf(field)])).toEqual([
+      ["111", suggest],
+      [undefined, { ...suggest, prefill: "current" }],
+    ])
   })
 
   it("name only fields the form has, a near name suggested", () => {

@@ -303,6 +303,8 @@ const followsLink = ({ field, value }: Entry): boolean =>
   value !== undefined &&
   sameValue(reveal(value), field.default)
 
+const isPrefilled = (field: Field): boolean => suggestOf(field)?.prefill !== undefined
+
 type Holds = "default" | "typed"
 
 function holdsOf(entry: Entry): Holds | undefined {
@@ -350,6 +352,11 @@ function templatesOf(
       return sources.sensitive?.(source) ?? false
     },
   }
+  /** A sign-in may have no current item, which leaves the field empty. */
+  const currentLookup: LinkLookup = {
+    ...lookup,
+    output: (block, key) => sources.output(block, key) ?? hold(false, ""),
+  }
   return (entry, holds, asked) => {
     const { field } = entry
     const key = `${holds}:${asked}:${field.name}`
@@ -369,7 +376,9 @@ function templatesOf(
     linking.push({ name: field.name, holds })
     const read =
       holds === "default"
-        ? readTemplate(field, field.default!, lookup, { entered })
+        ? readTemplate(field, field.default!, isPrefilled(field) ? currentLookup : lookup, {
+            entered,
+          })
         : readTemplate(field, reveal(entry.value!), lookup, { entered, typed: true })
     linking.pop()
     done.set(key, read)
@@ -755,6 +764,11 @@ export const isReadable = (form: Form, sources: FormSources): boolean =>
 export const renderingFieldsOf = (form: Form, sources: FormSources): ReadonlyArray<string> =>
   check(form, sources).flatMap(({ field, gives }) =>
     gives._tag === "Rendering" ? [field.name] : [],
+  )
+
+export const fieldsToPrefill = (form: Form, sources: FormSources): ReadonlyArray<string> =>
+  check(form, sources).flatMap(({ asked, field, waits }) =>
+    asked && isPrefilled(field) && waits.length > 0 ? [field.name] : [],
   )
 
 export function fieldsReading(form: Form, names: ReadonlySet<string>): ReadonlySet<string> {
