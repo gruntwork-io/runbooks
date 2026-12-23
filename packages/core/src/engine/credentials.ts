@@ -233,6 +233,8 @@ interface Credential {
   spare: Array<Opened>
   looking: boolean
   sourceSecrets: ReadonlySet<string>
+  acting: boolean
+  actedAt: number | undefined
 }
 
 const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<Method> =>
@@ -1151,6 +1153,7 @@ export interface Credentials {
   readonly taken: (index: number) => ReadonlyArray<CredentialAction["_tag"]>
   readonly handle: (index: number) => CredentialHandle
   readonly sourceSecrets: (index: number) => ReadonlySet<string>
+  readonly actedAt: (index: number) => number | undefined
   readonly outputs: (index: number) => ReadonlyMap<string, Held<string>> | undefined
   readonly reload: (
     next: ReadonlyArray<CredentialSlot>,
@@ -1162,6 +1165,28 @@ export interface Credentials {
   readonly roleEnv: (index: number) => ReadonlyMap<string, string>
   readonly recheck: (index: number, roles: ReadonlyArray<string>) => Effect.Effect<void>
 }
+
+const ACTS: Record<CredentialAction["_tag"], boolean> = {
+  Confirm: true,
+  SignIn: true,
+  ChooseTarget: true,
+  ChangeTarget: true,
+  Switch: true,
+  SignInTo: true,
+  CheckAgain: false,
+  Cancel: false,
+  Decline: false,
+  SignOut: false,
+}
+
+const ENDS_UNACCEPTED: ReadonlyArray<CredentialStateTag> = [
+  "SignedOut",
+  "Expired",
+  "Unavailable",
+  "RequirementNotMet",
+  "Found",
+  "Switching",
+]
 
 export function makeCredentials(
   first: ReadonlyArray<CredentialSlot>,
@@ -1200,7 +1225,14 @@ export function makeCredentials(
     spare: [],
     looking: false,
     sourceSecrets: new Set(),
+    acting: false,
+    actedAt: undefined,
   })
+  let actions = 0
+  const acted = (credential: Credential) => {
+    credential.acting = false
+    credential.actedAt = ++actions
+  }
   const credentials = new Map<number, Credential>(slots.map((slot) => [slot.index, fresh(slot)]))
   const at = (index: number): Credential => {
     const credential = credentials.get(index)
@@ -1545,6 +1577,8 @@ export function makeCredentials(
       state = found
     } else state = next
     credential.state = state
+    if (state._tag === "Ready" && credential.acting) acted(credential)
+    if (ENDS_UNACCEPTED.includes(state._tag)) credential.acting = false
     const signedInAnew =
       from?._tag === "SigningIn" &&
       (next._tag === "Ready" || (next._tag === "ChoosingTarget" && next.identity !== undefined))
@@ -2621,13 +2655,15 @@ export function makeCredentials(
         yield* host.update(() => {
           if (credential.turn !== turn) return
           if (Result.isSuccess(finished)) credential.askAll = true
-          else
+          else {
+            credential.acting = false
             credential.answers.set(roleKey(row.role), {
               id: row.realId,
               ...(row.name === undefined ? {} : { name: row.name }),
               status: row.status,
               message: `Signing in to it did not finish: ${shownWords(finished.failure.message, scrubberOf(credential))}`,
             })
+          }
         })
         return yield* backTo(credential, opened, from)
       }),
@@ -2713,9 +2749,10 @@ export function makeCredentials(
       )
       const moved = movedSince(credential, state)
       if (moved !== undefined) return moved
-      yield* host.update((emit) =>
-        move(credential, signedOut(credential, opened, failed ?? why), emit),
-      )
+      yield* host.update((emit) => {
+        if (why === undefined) acted(credential)
+        move(credential, signedOut(credential, opened, failed ?? why), emit)
+      })
       return accepted
     })
 
@@ -3386,12 +3423,15 @@ export function makeCredentials(
     asked: CredentialAction,
     open: OpenProvider,
     origin: Origin,
-  ): Effect.Effect<ActResult> =>
-    Effect.gen(function* () {
+  ): Effect.Effect<ActResult> => {
+    let marked = false
+    return Effect.gen(function* () {
       const action = unmaskedAction(credential, asked)
       const refused = refusalOf(credential, action, origin)
       if (refused !== undefined) return refused
       if (action._tag !== "SignInTo" || "role" in action) credential.again = undefined
+      credential.acting = ACTS[action._tag]
+      marked = true
       if (action._tag === "CheckAgain") {
         if (credential.state?._tag === "Ready") return yield* checkReady(credential)
         const picked = pickedIn(action)
@@ -3422,7 +3462,10 @@ export function makeCredentials(
         }
         case "Decline":
           yield* stop(credential)
-          yield* host.update((emit) => move(credential, signedOut(credential, provider), emit))
+          yield* host.update((emit) => {
+            acted(credential)
+            move(credential, signedOut(credential, provider), emit)
+          })
           return accepted
         case "SignIn": {
           const offered = offeredMethod(provider, action.method)
@@ -3587,7 +3630,14 @@ export function makeCredentials(
           return yield* signOut(credential, provider, state, undefined)
       }
       return yield* bugInRunbooks(`${state._tag} took ${action._tag}, which TAKEN_IN does not list`)
-    })
+    }).pipe(
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          if (marked && result._tag !== "Accepted") credential.acting = false
+        }),
+      ),
+    )
+  }
 
   return {
     stateOf: (index) => at(index).state,
@@ -3648,6 +3698,7 @@ export function makeCredentials(
     handle: (index) => ({ env: readEnv(at(index)) }),
 
     sourceSecrets: (index) => savedSecretsOf(at(index)),
+    actedAt: (index) => at(index).actedAt,
 
     reload: (next, kept) => {
       const before = new Map(Array.from(credentials.values(), (c) => [c.slot.id, c] as const))

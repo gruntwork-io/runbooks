@@ -124,6 +124,22 @@ test.describe("Command palette", () => {
     await expect(menu).toBeFocused()
   })
 
+  test("opened again while it fades out, gives the focus back to the Menu button", async () => {
+    const menu = page.getByRole("button", { name: "Menu" })
+    await menu.focus()
+    await page.keyboard.press("Enter")
+    await page.getByRole("menuitem", { name: /^Command Palette…/ }).focus()
+    await page.keyboard.press("Enter")
+    await expect(palette(page).getByRole("combobox")).toBeFocused()
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("ControlOrMeta+k")
+    await expect(palette(page)).toHaveCount(1)
+    await expect(palette(page).getByRole("combobox")).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(palette(page)).toHaveCount(0)
+    await expect(menu).toBeFocused()
+  })
+
   test("Jump to section scrolls the runbook to the chosen heading", async () => {
     const runbook = page.getByRole("main")
     const verify = runbookHeading(page, "Verify")

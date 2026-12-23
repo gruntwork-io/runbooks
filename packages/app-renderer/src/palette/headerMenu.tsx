@@ -1,5 +1,5 @@
 import { ChevronDown, ListChecks, SquareTerminal, Zap } from "lucide-react"
-import { useRef, useSyncExternalStore } from "react"
+import { useEffect, useRef, useSyncExternalStore } from "react"
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -12,6 +12,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
+import { ignoreHeldKey } from "../heldKey.ts"
 import {
   type Action,
   AUTO_ACCEPT_NAME,
@@ -30,6 +31,21 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
   const published = useSyncExternalStore(commands.published.subscribe, commands.published.get)
   const afterClose = useRef<(() => void) | undefined>(undefined)
   const button = useRef<HTMLButtonElement>(null)
+  const themes = useRef<HTMLDivElement>(null)
+  const themeAsked = useSyncExternalStore(commands.themeAsked.subscribe, commands.themeAsked.get)
+  const theme = settings?.theme
+  useEffect(() => {
+    if (!open || !themeAsked || theme === undefined) return
+    const afterMenuTakesFocus = requestAnimationFrame(() => {
+      const inUse = themes.current?.querySelector<HTMLElement>('[aria-checked="true"]')
+      if (!inUse) return
+      commands.themeAsked.set(false)
+      ignoreHeldKey()
+      inUse.focus({ preventScroll: true })
+      inUse.scrollIntoView({ block: "nearest" })
+    })
+    return () => cancelAnimationFrame(afterMenuTakesFocus)
+  }, [commands, open, themeAsked, theme])
   const now = { ...commands.now(), settings, ...published }
   const actions = commands
     .commands(now)
@@ -49,15 +65,14 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
           if (then === undefined) return
           afterClose.current = undefined
           event.preventDefault()
+          ignoreHeldKey()
+          button.current?.focus({ preventScroll: true })
           then()
         }}
       >
         <DropdownMenuItem
           onSelect={() => {
-            afterClose.current = () => {
-              button.current?.focus({ preventScroll: true })
-              commands.setPalette(true)
-            }
+            afterClose.current = () => commands.setPalette(true)
           }}
         >
           <SquareTerminal className="size-4" />
@@ -70,7 +85,7 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
             ? []
             : [
                 <DropdownMenuSeparator key={section} />,
-                ...inSection.map(({ id, label, icon: Icon, disabled, run }) => (
+                ...inSection.map(({ id, label, icon: Icon, shortcut, disabled, run }) => (
                   <DropdownMenuItem
                     key={id}
                     disabled={disabled === true}
@@ -80,6 +95,9 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
                   >
                     <Icon className="size-4" />
                     {label}
+                    {shortcut === undefined ? null : (
+                      <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>
+                    )}
                   </DropdownMenuItem>
                 )),
               ]
@@ -87,10 +105,11 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
         <DropdownMenuSeparator />
         <DropdownMenuLabel>Theme</DropdownMenuLabel>
         <DropdownMenuRadioGroup
+          ref={themes}
           value={settings?.theme ?? ""}
           onValueChange={(value) => {
-            const theme = THEMES.find((each) => each.value === value)
-            if (theme !== undefined) now.changeSettings({ theme: theme.value })
+            const choice = THEMES.find((each) => each.value === value)
+            if (choice !== undefined) now.changeSettings({ theme: choice.value })
           }}
         >
           {THEMES.map(({ value, name, icon: Icon }) => (

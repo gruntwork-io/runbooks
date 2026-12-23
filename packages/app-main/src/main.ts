@@ -78,7 +78,7 @@ import {
 import { PAGE_SCHEME } from "./schemes.ts"
 import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from "./sessionCipher.ts"
 import { serveAppCommands } from "./system/appCommands.ts"
-import { serveApplicationMenu } from "./system/applicationMenu.ts"
+import { runbookReloader, serveApplicationMenu } from "./system/applicationMenu.ts"
 import { cliActions } from "./system/cliInstallDialogs.ts"
 import { shellFolderOpener } from "./system/folderOpener.ts"
 import { dialogPathPicker } from "./system/pathPicker.ts"
@@ -340,8 +340,10 @@ if (firstInstance)
         yield* serveCustomCa(trust, (line) => console.warn(line))
         const run = yield* FiberSet.makeRuntimePromise<EngineServed | FileSystem>()
         const person = yield* makeInProcessClient("person")
+        const reloadRunbook = yield* runbookReloader(appWindow, (line) => console.error(line))
         yield* serveAppCommands(
           {
+            reloadRunbook: () => reloadRunbook("cached"),
             chooseCustomCa: () =>
               void run(Effect.scoped(chooseCustomCa({ window: appWindow, dialog, trust }))),
             openRunbook: () =>

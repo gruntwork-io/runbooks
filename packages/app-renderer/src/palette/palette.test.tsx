@@ -273,14 +273,16 @@ describe("the palette's dialog", () => {
 })
 
 describe("the palette's commands with no runbook open", () => {
-  it("are Open Runbook…, Open from URL…, the theme, instruction mode, auto-accept, the choice for a file the person changed, the runbooks command and help, by group, and none of the menus' own", async () => {
+  it("are Open Runbook…, Open from URL…, Switch Session…, Find in page…, the theme, instruction mode, auto-accept, the choice for a file the person changed, the runbooks command and help, by group, and none that needs a runbook", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     await user.keyboard("{Control>}k{/Control}")
-    expect(groups()).toEqual(["Runbook", "Appearance", "Command line", "Help"])
+    expect(groups()).toEqual(["Runbook", "Navigate", "Appearance", "Command line", "Help"])
     expect(options()).toEqual([
       "Open Runbook…Ctrl+O",
       "Open from URL…Ctrl+Shift+O",
+      "Switch Session…",
+      "Find in page…Ctrl+F",
       "Theme: Light",
       "Theme: Dark",
       "Theme: System",
@@ -952,6 +954,7 @@ async function chaptersWindow(title = "Chapters") {
     </ViewsContext>,
   )
   await screen.findByRole("heading", { name: "Name the app" })
+  return main
 }
 
 const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in page" })
@@ -1023,6 +1026,75 @@ describe("the palette in the window, over a runbook in chapters", () => {
     expect(palette()?.getAttribute("aria-describedby")).not.toBeNull()
     expect(findTextRanges(globalThis.document.body, "Command Palette").length).toBe(0)
     expect(findTextRanges(globalThis.document.body, "Search for a command").length).toBe(0)
+  })
+})
+
+describe("the palette's runbook and session commands", () => {
+  const appCommands = (main: FakeMain) =>
+    main.asked.filter(({ tag }) => tag === "SendAppCommand").map(({ payload }) => payload)
+
+  it("opens the find bar with Find in page… and Ctrl+F on the start screen", async () => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("find in page{Enter}")
+    await waitFor(() => expect(globalThis.document.activeElement === findBox()).toBe(true))
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("search")).toBeNull())
+    await user.keyboard("{Control>}f{/Control}")
+    expect(globalThis.document.activeElement === findBox()).toBe(true)
+  })
+
+  it("lists, over a runbook, Reload, Switch Session…, Rename Session, Reset Session and Close Runbook, and all but Reload and Close Runbook for session", async () => {
+    const user = userEvent.setup()
+    await chaptersWindow()
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    expect(rowsOf("Runbook")).toEqual([
+      "Open Runbook…Ctrl+O",
+      "Open from URL…Ctrl+Shift+O",
+      "ReloadCtrl+R",
+      "Switch Session…",
+      "Rename Session",
+      "Reset Session",
+      "Close RunbookCtrl+Shift+W",
+    ])
+    await user.keyboard("session")
+    expect(rowsOf("Runbook")).toHaveLength(3)
+    expect(rowsOf("Runbook")).toEqual(
+      expect.arrayContaining(["Rename Session", "Reset Session", "Switch Session…"]),
+    )
+  })
+
+  it.each(["reload", "refresh"])(
+    "asks main to reload once for %s and Enter, though Enter is held",
+    async (typed) => {
+      const user = userEvent.setup()
+      const main = await chaptersWindow()
+      await user.keyboard("{Control>}k{/Control}")
+      await focused()
+      await user.keyboard(`${typed}{Enter>}`)
+      await waitFor(() => expect(appCommands(main)).toEqual([{ command: "reloadRunbook" }]))
+      expect(
+        fireEvent.keyDown(globalThis.document.activeElement!, { key: "Enter", repeat: true }),
+      ).toBe(false)
+      expect(appCommands(main)).toEqual([{ command: "reloadRunbook" }])
+    },
+  )
+
+  it("leaves the keyboard in the session's name field on Rename Session, where the held Enter does nothing", async () => {
+    const user = userEvent.setup()
+    await chaptersWindow()
+    await closingAnimated(async () => {
+      await user.keyboard("{Control>}k{/Control}")
+      await focused()
+      await user.keyboard("rename{Enter>}")
+      const field = await screen.findByRole("textbox", { name: "Session name" })
+      await fadeOut()
+      expect(globalThis.document.activeElement === field).toBe(true)
+      expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(false)
+    })
   })
 })
 
@@ -1302,7 +1374,7 @@ describe("the palette's highlighted row, when rows change and the text doesn't",
       showHidden: () => false,
     }
     await openBy(commands)
-    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}")
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}")
     expect(highlighted()).toEqual(["Theme: Dark"])
 
     act(() => commands.publish("navigation", navigation))
@@ -1311,7 +1383,7 @@ describe("the palette's highlighted row, when rows change and the text doesn't",
     await streamSettings(main, { theme: "dark" })
     expect(highlighted()).toEqual(["Theme: Darkcurrent"])
 
-    await user.keyboard("{ArrowUp}{ArrowUp}")
+    await user.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}")
     const [place] = highlighted()
     expect(rowsOf("Navigate")).toContain(place ?? "")
     act(() => commands.publish("navigation", undefined))

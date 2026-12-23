@@ -991,6 +991,7 @@ export const Resumed = Schema.Struct({
   lastUsed: Schema.DateTimeUtc,
   problems: Schema.Array(ResumeProblem),
   finishedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  unsaved: Schema.optionalKey(Schema.Literal(true)),
 })
 export type Resumed = typeof Resumed.Type
 
@@ -1019,7 +1020,10 @@ export type ReloadHeld = typeof ReloadHeld.Type
 export const Unwatched = Schema.Struct({ message: Schema.String })
 export type Unwatched = typeof Unwatched.Type
 
-export const NotSaved = Schema.Struct({ message: Schema.String })
+export const NotSaved = Schema.Struct({
+  message: Schema.String,
+  unencrypted: Schema.optionalKey(Schema.Literal(true)),
+})
 export type NotSaved = typeof NotSaved.Type
 
 export const SessionView = Schema.Struct({
@@ -1305,7 +1309,7 @@ export const SavedSessionSummary = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   usedAt: Schema.DateTimeUtc,
   finishedAt: Schema.optionalKey(Schema.DateTimeUtc),
-  open: Schema.Boolean,
+  openedBy: Schema.optionalKey(Origin),
   runbookFound: Schema.Boolean,
 })
 export type SavedSessionSummary = typeof SavedSessionSummary.Type
@@ -1327,6 +1331,8 @@ export const DeleteResult = Schema.Union([
   Schema.TaggedStruct("Deleted", {}),
   Schema.TaggedStruct("SessionOpen", {}),
   Schema.TaggedStruct("NotTrashed", { message: Schema.String }),
+  Schema.TaggedStruct("FolderKept", { path: Schema.String, message: Schema.String }),
+  Schema.TaggedStruct("RowKept", {}),
 ])
 export type DeleteResult = typeof DeleteResult.Type
 
@@ -2449,6 +2455,7 @@ export const APP_COMMANDS = [
   "uninstallCli",
   "chooseCustomCa",
   "closeRunbook",
+  "reloadRunbook",
 ] as const
 export const AppCommand = Schema.Literals(APP_COMMANDS)
 export type AppCommand = typeof AppCommand.Type

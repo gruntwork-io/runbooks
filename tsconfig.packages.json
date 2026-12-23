@@ -77,6 +77,7 @@
       "@runbooks/ui/command": ["./packages/ui/src/command.tsx"],
       "@runbooks/ui/copy-path": ["./packages/ui/src/copy-path.tsx"],
       "@runbooks/ui/dialog": ["./packages/ui/src/dialog.tsx"],
+      "@runbooks/ui/held-key": ["./packages/ui/src/held-key.ts"],
       "@runbooks/ui/dropdown-menu": ["./packages/ui/src/dropdown-menu.tsx"],
       "@runbooks/ui/lookup": ["./packages/ui/src/lookup.ts"],
       "@runbooks/ui/markdown-children": ["./packages/ui/src/markdown-children.tsx"],

@@ -42,7 +42,7 @@ export function makeRecentChanges(
           }
           notify()
         }),
-      removed: Effect.sync(notify),
+      changed: Effect.sync(notify),
     }),
     onChange: (listener) => {
       listeners.add(listener)

@@ -3,7 +3,7 @@ import { installDom } from "./test-utils/test-dom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { useRef, useState } = await import("react")
 const { flushSync } = await import("react-dom")
@@ -154,6 +154,65 @@ describe("the window's dialog", () => {
     await settle()
     expect(backs).toBe(1)
     expect(document.activeElement).not.toBe(button("Open"))
+  })
+})
+
+/** An animation as it closes keeps it on the page, as the fade does. */
+function Fading({ anew }: { readonly anew: boolean }) {
+  const [shown, setShown] = useState({ open: false, openings: 0, fades: true })
+  const again = (fades: boolean) => setShown({ open: true, openings: shown.openings + 1, fades })
+  return (
+    <>
+      <button type="button" onClick={() => again(true)}>
+        Open
+      </button>
+      <AppModal
+        key={anew ? shown.openings : 0}
+        open={shown.open}
+        onClose={() => setShown({ ...shown, open: false })}
+        aria-describedby={undefined}
+        showCloseButton={false}
+        style={{ animationName: shown.open ? "enter" : shown.fades ? "exit" : "none" }}
+      >
+        <DialogTitle>Settings</DialogTitle>
+        <button type="button" onClick={() => again(false)}>
+          Again
+        </button>
+      </AppModal>
+    </>
+  )
+}
+
+describe("a dialog opened again while the last one fades out", () => {
+  it.each([
+    ["the same dialog", false],
+    ["a new one in its place, as the palette is", true],
+  ])("gives the focus back to what the first was opened from: %s", async (_, anew) => {
+    const user = await opened(<Fading anew={anew} />)
+    const closing = dialog()!
+    await user.keyboard("{Escape}")
+    expect(closing.getAttribute("data-state")).toBe("closed")
+    expect(closing.contains(document.activeElement)).toBe(true)
+    // As ⌘K does: the focus stays in the closing dialog until the next one takes it.
+    act(() => within(closing).getByRole("button", { name: "Again", hidden: true }).click())
+    await settle()
+    await user.keyboard("{Escape}")
+    await settle()
+    expect(dialog()).toBeNull()
+    expect(document.activeElement).toBe(button("Open"))
+  })
+})
+
+describe("a key held as a dialog moves the focus", () => {
+  const repeat = (on: Element) => fireEvent.keyDown(on, { key: "Enter", repeat: true })
+
+  it("does nothing in the dialog it opened, nor on what the focus goes back to", async () => {
+    const user = await opened()
+    expect(repeat(document.activeElement!)).toBe(false)
+    await user.keyboard("{Escape}")
+    await settle()
+    expect(document.activeElement).toBe(button("Open"))
+    expect(repeat(button("Open"))).toBe(false)
   })
 })
 

@@ -166,13 +166,12 @@ const filesIn = async (bytes: Promise<ArrayBuffer>) =>
   Object.keys((await JSZip.loadAsync(await bytes)).files)
 
 describe("the logs' Download logs items", () => {
-  it("are the Header menu's first section, disabled with no runbook open, which the palette doesn't list", async () => {
+  it("are the Header menu's section after the runbook's, disabled with no runbook open, which the palette doesn't list", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     await screen.findByRole("heading", { name: "Open a runbook to get started." })
     await user.click(screen.getByRole("button", { name: "Menu" }))
-    expect(menuItems().slice(0, 5)).toEqual([
-      "Command Palette…Ctrl+K",
+    expect(menuItems().slice(7, 11)).toEqual([
       "separator",
       "Download logs (Raw) (disabled)",
       "Download logs (JSON) (disabled)",
@@ -188,7 +187,7 @@ describe("the logs' Download logs items", () => {
     await windowOver(runbookMain([]))
     await screen.findByRole("heading", { name: "Deploy" })
     await user.click(screen.getByRole("button", { name: "Menu" }))
-    expect(menuItems().slice(2, 4)).toEqual([
+    expect(menuItems().slice(8, 10)).toEqual([
       "Download logs (Raw) (disabled)",
       "Download logs (JSON) (disabled)",
     ])

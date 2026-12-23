@@ -10,13 +10,18 @@ class NoResizeObserver {
 
 declare const setImmediate: (run: () => void) => unknown
 
-const REACT_TURNS = 100
+const TURNS = 100
+const TIMERS_DUE_IN_MS = 2
 
-async function reactRunsItsQueue(): Promise<void> {
-  for (let turn = 0; turn < REACT_TURNS; turn++)
+async function eventLoopTurns(): Promise<void> {
+  for (let turn = 0; turn < TURNS; turn++)
     await new Promise<void>((resolve) => {
       setImmediate(resolve)
     })
+}
+
+function untilTimersAreDue(): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, TIMERS_DUE_IN_MS)
 }
 
 export function installDom(): () => Promise<void> {
@@ -47,7 +52,9 @@ export function installDom(): () => Promise<void> {
   // React's `act` warns unless the test environment says it uses it.
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
   return async () => {
-    await reactRunsItsQueue()
+    await eventLoopTurns()
+    untilTimersAreDue()
+    await eventLoopTurns()
     for (const key of [...added, "IS_REACT_ACT_ENVIRONMENT"])
       Reflect.deleteProperty(globalThis, key)
     for (const [key, own] of replaced) Reflect.set(globalThis, key, own)

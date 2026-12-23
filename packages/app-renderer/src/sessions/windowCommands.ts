@@ -1,4 +1,4 @@
-import { History, Pencil, RotateCcw, X } from "lucide-react"
+import { History, Pencil, RefreshCw, RotateCcw, X } from "lucide-react"
 import type { CommandSource } from "../palette/commands.ts"
 import { shortcutOf } from "../palette/shortcut.ts"
 import { sendAppCommand } from "../system/commands.ts"
@@ -8,11 +8,23 @@ export const sessionCommands: CommandSource = ({ engine, sessions, navigation })
   return [
     {
       _tag: "Action",
+      id: "reloadRunbook",
+      group: "Runbook",
+      label: "Reload",
+      icon: RefreshCw,
+      keywords: ["refresh"],
+      shortcut: shortcutOf("R"),
+      unlisted: noRunbook,
+      headerMenu: "Runbook",
+      disabled: noRunbook,
+      run: () => sendAppCommand(engine, "reloadRunbook"),
+    },
+    {
+      _tag: "Action",
       id: "switchSession",
       group: "Runbook",
       label: "Switch Session…",
       icon: History,
-      unlisted: true,
       headerMenu: "Session",
       run: sessions.switchSession,
     },
@@ -22,7 +34,7 @@ export const sessionCommands: CommandSource = ({ engine, sessions, navigation })
       group: "Runbook",
       label: "Rename Session",
       icon: Pencil,
-      unlisted: true,
+      unlisted: noRunbook,
       headerMenu: "Session",
       disabled: noRunbook,
       run: sessions.renameSession,
@@ -33,7 +45,7 @@ export const sessionCommands: CommandSource = ({ engine, sessions, navigation })
       group: "Runbook",
       label: "Reset Session",
       icon: RotateCcw,
-      unlisted: true,
+      unlisted: noRunbook,
       headerMenu: "Session",
       disabled: noRunbook,
       run: sessions.resetSession,
@@ -46,7 +58,7 @@ export const sessionCommands: CommandSource = ({ engine, sessions, navigation })
       icon: X,
       shortcut: shortcutOf("W", { shift: true }),
       unlisted: noRunbook,
-      headerMenu: "Session",
+      headerMenu: "Runbook",
       disabled: noRunbook,
       run: () => sendAppCommand(engine, "closeRunbook"),
     },

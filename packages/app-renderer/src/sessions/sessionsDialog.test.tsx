@@ -10,7 +10,8 @@ afterAll(uninstall)
 const { Sessions } = await import("./sessionsDialog.tsx")
 const { findTextRanges } = await import("../find/matches.ts")
 const { makeSessionRequests } = await import("./requests.ts")
-const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { flushSync } = await import("react-dom")
 
@@ -46,21 +47,23 @@ const saved = (
   path,
   createdAt: hoursAgo(48),
   usedAt: hoursAgo(1),
-  open: false,
   runbookFound: true,
   ...fields,
 })
 
 const LISTED = {
   sessions: [
-    saved(SHOWN, "brave-badger", DEPLOY, { open: true, usedAt: hoursAgo(0) }),
+    saved(SHOWN, "brave-badger", DEPLOY, { openedBy: "person", usedAt: hoursAgo(0) }),
     saved(OTHER, "calm-cedar", "/work/network/runbook.mdx", { usedAt: hoursAgo(2) }),
     saved(OLDER, "quiet-otter", DEPLOY, { usedAt: hoursAgo(3), finishedAt: hoursAgo(4) }),
     saved(GONE, "swift-heron", "/work/moved/runbook.mdx", {
       runbookFound: false,
       usedAt: hoursAgo(5),
     }),
-    saved(AGENTS, "lucky-comet", "/work/network/runbook.mdx", { open: true, usedAt: hoursAgo(6) }),
+    saved(AGENTS, "lucky-comet", "/work/network/runbook.mdx", {
+      openedBy: "agent",
+      usedAt: hoursAgo(6),
+    }),
   ],
   more: false,
 }
@@ -165,7 +168,8 @@ describe("the Sessions dialog", () => {
       within(groups[0]!)
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual(["brave-badgerOpenUsed just now", "quiet-otterFinishedUsed 3 hours ago"])
+    ).toEqual(["brave-badgerOn screenUsed just now", "quiet-otterFinishedUsed 3 hours ago"])
+    expect(row("lucky-comet").textContent).toBe("lucky-cometOpen in an AI agentUsed 6 hours ago")
     expect(row("calm-cedar").textContent).toBe("calm-cedarUsed 2 hours ago")
     expect(row("swift-heron").textContent).toContain("Its runbook is gone, so it can't be opened.")
     expect(findTextRanges(document.body, "calm-cedar")).toEqual([])
@@ -714,6 +718,266 @@ describe("the Sessions dialog", () => {
     await nothingFollows()
     expect(screen.queryByRole("dialog")).toBeNull()
     expect(main.asked).toEqual([])
+  })
+})
+
+describe("a row in the Sessions dialog", () => {
+  const ON_SCREEN = "Switch to another session to delete this one"
+  const BEHIND = "Switch to this session, then to another, to delete it"
+  const AGENT = "An AI agent has this session open, so it can't be deleted"
+  const GONE_LINE = "Its runbook is gone, so it can't be opened."
+
+  const only = async (
+    session: string,
+    fields: Record<string, unknown>,
+    shown: SessionSummary | null = current,
+  ) => {
+    const listed = { sessions: [saved(session, "brave-badger", DEPLOY, fields)], more: false }
+    const dialogOf = await sessionsOf({ ListSavedSessions: () => listed }, shown)
+    await dialogOf.open()
+    const bin = within(dialog()).getByRole("button", { name: "Delete brave-badger" })
+    return { ...dialogOf, bin }
+  }
+
+  it.each([
+    ["on screen", SHOWN, { openedBy: "person" }, "On screen", false, false, ON_SCREEN],
+    ["open behind", OTHER, { openedBy: "person" }, "", true, false, BEHIND],
+    [
+      "open behind with its runbook file gone",
+      OTHER,
+      { openedBy: "person", runbookFound: false },
+      "",
+      true,
+      false,
+      BEHIND,
+    ],
+    ["open in an agent", AGENTS, { openedBy: "agent" }, "Open in an AI agent", false, false, AGENT],
+    [
+      "open in an agent with its runbook file gone",
+      AGENTS,
+      { openedBy: "agent", runbookFound: false },
+      "Open in an AI agent",
+      false,
+      false,
+      AGENT,
+    ],
+    ["not open", OTHER, {}, "", true, true, "Delete session"],
+    [
+      "not open with its runbook file gone",
+      GONE,
+      { runbookFound: false },
+      "",
+      false,
+      true,
+      "Delete session",
+    ],
+  ])(
+    "for a session %s has its tag, whether it can be chosen and what its bin says",
+    async (_, session, fields, tag, chosen, deletable, says) => {
+      const { bin } = await only(session, fields)
+      const gone = "runbookFound" in fields && !("openedBy" in fields)
+      expect(row("brave-badger").textContent).toBe(
+        `brave-badger${tag}Used 1 hour ago${gone ? GONE_LINE : ""}`,
+      )
+      expect(row("brave-badger")).toHaveProperty("disabled", !chosen)
+      expect(bin).toHaveProperty("disabled", !deletable)
+      expect(bin.getAttribute("title")).toBe(says)
+    },
+  )
+
+  it.each([
+    ["on screen", SHOWN, { openedBy: "person" }, "On screen"],
+    ["open in an agent", AGENTS, { openedBy: "agent" }, "Open in an AI agent"],
+    ["open behind", OTHER, { openedBy: "person" }, ""],
+  ])("keeps Finished beside the tag of a session %s", async (_, session, fields, tag) => {
+    await only(session, { ...fields, finishedAt: hoursAgo(4) })
+    expect(row("brave-badger").textContent).toBe(`brave-badger${tag}FinishedUsed 1 hour ago`)
+  })
+
+  it("is not on screen while the start screen shows", async () => {
+    await only(SHOWN, { openedBy: "person" }, null)
+    expect(row("brave-badger").textContent).toBe("brave-badgerUsed 1 hour ago")
+    expect(row("brave-badger")).toHaveProperty("disabled", false)
+  })
+
+  it("can't be chosen or deleted while another is being opened", async () => {
+    const user = userEvent.setup()
+    const { open } = await sessionsOf({
+      ListSavedSessions: () => ({
+        ...LISTED,
+        sessions: [...LISTED.sessions, saved(OTHER2, "steady-owl", DEPLOY, { openedBy: "person" })],
+      }),
+      ResumeSession: () => new Promise(() => {}),
+    })
+    await open()
+    await user.click(row("steady-owl"))
+    for (const name of ["steady-owl", "calm-cedar", "quiet-otter"])
+      expect(row(name)).toHaveProperty("disabled", true)
+    expect(within(dialog()).getByRole("button", { name: "Delete calm-cedar" })).toHaveProperty(
+      "disabled",
+      true,
+    )
+  })
+})
+
+describe("the keyboard in the Sessions dialog", () => {
+  const button = (name: string) => within(dialog()).getByRole("button", { name })
+  const bin = (name: string) => button(`Delete ${name}`)
+  const focused = () => document.activeElement
+  const heldDoesNothing = () =>
+    expect(fireEvent.keyDown(focused()!, { key: "Enter", repeat: true })).toBe(false)
+  const later = () => {
+    let answer: (value: unknown) => void = () => {}
+    const promise = new Promise((resolve) => {
+      answer = resolve
+    })
+    return { promise, answer }
+  }
+  const opening = async (answers: Answers = {}) => {
+    const user = userEvent.setup()
+    const session = await sessionsOf(answers)
+    act(() => session.requests.switchSession())
+    await within(dialog()).findAllByRole("listitem")
+    const confirm = async (name: string) => {
+      act(() => bin(name).focus())
+      await user.keyboard("{Enter}")
+      act(() => button("Delete").focus())
+      await user.keyboard("{Enter}")
+    }
+    return { ...session, user, confirm }
+  }
+
+  it("is on Cancel, which is described by the question, once the bin is pressed, and on the bin again after Cancel", async () => {
+    const { user } = await opening()
+    act(() => bin("quiet-otter").focus())
+    await user.keyboard("{Enter}")
+    expect(focused()).toBe(button("Cancel"))
+    const question = document.getElementById(focused()!.getAttribute("aria-describedby") ?? "")
+    expect(question?.textContent).toBe("Delete it? Its files go to the trash.")
+    heldDoesNothing()
+    await user.keyboard("{Enter}")
+    expect(focused()).toBe(bin("quiet-otter"))
+    heldDoesNothing()
+  })
+
+  it("stays on the row while the session is deleted, then goes to the row that takes its place", async () => {
+    const deletion = later()
+    const { user, confirm, main } = await opening({ DeleteSavedSession: () => deletion.promise })
+    await confirm("calm-cedar")
+    expect(focused()).toBe(button("Deleting…"))
+    await user.keyboard("{Enter}")
+    await user.click(button("Cancel"))
+    expect(button("Deleting…")).toBeDefined()
+    expect(asked(main, "DeleteSavedSession")).toEqual([{ session: OTHER }])
+    act(() => button("Deleting…").focus())
+    deletion.answer({ _tag: "Deleted" })
+    await waitFor(() => expect(within(dialog()).queryByText("calm-cedar") === null).toBe(true))
+    expect(focused()).toBe(bin("swift-heron"))
+    heldDoesNothing()
+  })
+
+  it("goes to the filter once no row is left that takes it", async () => {
+    const { confirm } = await opening()
+    await confirm("swift-heron")
+    await waitFor(() => expect(focused() === row("calm-cedar")).toBe(true))
+    cleanup()
+    const only = await opening({
+      ListSavedSessions: () => ({ sessions: [LISTED.sessions[1]], more: false }),
+    })
+    await only.confirm("calm-cedar")
+    await waitFor(() =>
+      expect(focused() === screen.getByRole("searchbox", { name: "Filter sessions" })).toBe(true),
+    )
+  })
+
+  it("goes to the row's bin when the delete fails", async () => {
+    const { confirm } = await opening({
+      DeleteSavedSession: () => ({ _tag: "NotTrashed", message: "The trash is full." }),
+    })
+    await confirm("calm-cedar")
+    await within(dialog()).findByRole("alert")
+    expect(focused()).toBe(bin("calm-cedar"))
+    heldDoesNothing()
+  })
+
+  it.each([
+    ["deleted", { _tag: "Deleted" }],
+    ["kept", { _tag: "NotTrashed", message: "The trash is full." }],
+  ])("stays where the person put it meanwhile when the session is %s", async (_, result) => {
+    const deletion = later()
+    const { confirm } = await opening({ DeleteSavedSession: () => deletion.promise })
+    await confirm("calm-cedar")
+    const filter = screen.getByRole("searchbox", { name: "Filter sessions" })
+    act(() => filter.focus())
+    deletion.answer(result)
+    await nothingFollows()
+    expect(within(dialog()).queryByRole("button", { name: "Deleting…" })).toBeNull()
+    expect(focused()).toBe(filter)
+  })
+
+  it("leaves a session being deleted out of the dialog opened again, and brings it back with why once that fails", async () => {
+    const deletion = later()
+    const { user, confirm, requests, open } = await opening({
+      DeleteSavedSession: () => deletion.promise,
+    })
+    await confirm("calm-cedar")
+    await user.keyboard("{Escape}")
+    await open()
+    expect(within(dialog()).queryByText("calm-cedar")).toBeNull()
+    deletion.answer({ _tag: "NotTrashed", message: "The trash is full." })
+    await waitFor(() => expect(row("calm-cedar")).toBeDefined())
+    expect(within(dialog()).getByRole("alert").textContent).toBe("The trash is full.")
+    await user.keyboard("{Escape}")
+    act(() => requests.switchSession())
+    await within(dialog()).findByText("calm-cedar")
+    expect(within(dialog()).queryByRole("alert")).toBeNull()
+  })
+
+  it.each([
+    ["its row", { _tag: "RowKept" }],
+    ["its state folder", { _tag: "FolderKept", path: "/data/state/s", message: "Device busy" }],
+  ])(
+    "keeps a session whose delete left %s listed, the keyboard on its bin, to be deleted again",
+    async (_, answer) => {
+      const deletion = later()
+      const { user, confirm, requests, main } = await opening({
+        DeleteSavedSession: () => deletion.promise,
+      })
+      const deletions: SessionId[] = []
+      requests.onSessionDeleted((session) => deletions.push(session))
+      await confirm("calm-cedar")
+      deletion.answer(answer)
+      await waitFor(() => expect(focused() === bin("calm-cedar")).toBe(true))
+      expect(within(dialog()).getByRole("alert").textContent).toContain("still listed")
+      expect(deletions).toEqual([])
+      await user.keyboard("{Escape}")
+      act(() => requests.switchSession())
+      await within(dialog()).findByText("calm-cedar")
+      await confirm("calm-cedar")
+      expect(asked(main, "DeleteSavedSession")).toHaveLength(2)
+    },
+  )
+
+  it("keeps why a delete failed for the next opening when the dialog is closed at that moment", async () => {
+    const deletion = later()
+    const { user, confirm, open } = await opening({ DeleteSavedSession: () => deletion.promise })
+    await confirm("calm-cedar")
+    await user.keyboard("{Escape}")
+    deletion.answer({ _tag: "NotTrashed", message: "The trash is full." })
+    await nothingFollows()
+    await open()
+    expect(within(dialog()).getByRole("alert").textContent).toBe("The trash is full.")
+  })
+
+  it("doesn't list a session deleted after the dialog opened again, though the engine still listed it", async () => {
+    const deletion = later()
+    const { user, confirm, open } = await opening({ DeleteSavedSession: () => deletion.promise })
+    await confirm("calm-cedar")
+    await user.keyboard("{Escape}")
+    await open()
+    deletion.answer({ _tag: "Deleted" })
+    await nothingFollows()
+    expect(within(dialog()).queryByText("calm-cedar")).toBeNull()
   })
 })
 

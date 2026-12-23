@@ -7,7 +7,7 @@ export class RecentSessions extends Context.Service<
   RecentSessions,
   {
     readonly opened: (runbook: string) => Effect.Effect<void>
-    readonly removed: Effect.Effect<void>
+    readonly changed: Effect.Effect<void>
   }
 >()("@runbooks/core/domain/system/RecentSessions") {}
 

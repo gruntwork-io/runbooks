@@ -17,7 +17,6 @@ export const agentAccessCommands =
       group: "Help",
       label: "AI Agent Access…",
       icon: Bot,
-      unlisted: true,
       headerMenu: "Connections",
       run: control.open,
     },

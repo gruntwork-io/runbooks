@@ -108,14 +108,14 @@ export const test = base.extend<{
           `${JSON.stringify({ version: SETTINGS_VERSION, settings })}\n`,
         )
       }
-      const added = { ...defaultUserData?.env, ...env }
+      const added = { ...INSECURE_SESSION_KEY, ...defaultUserData?.env, ...env }
       const switches = switchesOf(defaultUserData ? undefined : userDataDir, args)
       // On Linux, Playwright adds --no-sandbox unless it's told to keep Chromium's sandbox.
       const app = await electron.launch({
         ...(packagedApp === undefined
           ? { args: ["-r", START_GATE, MAIN, ...switches] }
           : { executablePath: packaged(packagedApp), args: switches }),
-        ...(Object.keys(added).length > 0 && { env: { ...definedEnvironment(), ...added } }),
+        env: { ...definedEnvironment(), ...added },
         ...(cwd !== undefined && { cwd }),
         chromiumSandbox: true,
       })
@@ -229,7 +229,7 @@ export const test = base.extend<{
             packagedApp === undefined ? [MAIN, ...switches] : switches,
             {
               stdio: ["ignore", "pipe", "pipe"],
-              env: definedEnvironment(),
+              env: { ...definedEnvironment(), ...INSECURE_SESSION_KEY },
               ...(options.cwd !== undefined && { cwd: options.cwd }),
             },
           )
@@ -299,6 +299,22 @@ export function clickMenuItem(app: ElectronApplication, labels: readonly string[
       item.click(undefined, win, win.webContents)
     },
     labels,
+  )
+}
+
+/** The event macOS emits when Finder opens a file with the app; a click in Finder shows only in a packaged app. */
+export async function openFileEvent(app: ElectronApplication, file: string): Promise<void> {
+  await runInMain(
+    app,
+    ({ app: electronApp }, opened) => {
+      const event = new Event("open-file", { cancelable: true })
+      electronApp.emit("open-file", event, opened)
+      const earlier: unknown = Reflect.get(globalThis, "openFilePrevented")
+      Object.assign(globalThis, {
+        openFilePrevented: [...(Array.isArray(earlier) ? earlier : []), event.defaultPrevented],
+      })
+    },
+    file,
   )
 }
 
@@ -570,6 +586,8 @@ export async function renewing(block: Locator, action: () => Promise<unknown>): 
 
 /** Lets Linux's hardcoded key encrypt, where there is no secret service. */
 export const INSECURE_SESSION_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
+
+export const NO_SESSION_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "" }
 
 /** Makes the OS's open dialog, which can't be driven, pick `picked` at each open from now on. */
 export const dialogPicks = (app: ElectronApplication, picked: string) =>

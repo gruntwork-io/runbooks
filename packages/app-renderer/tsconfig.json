@@ -28,6 +28,7 @@
       "@runbooks/ui/command": ["../ui/src/command.tsx"],
       "@runbooks/ui/copy-path": ["../ui/src/copy-path.tsx"],
       "@runbooks/ui/dialog": ["../ui/src/dialog.tsx"],
+      "@runbooks/ui/held-key": ["../ui/src/held-key.ts"],
       "@runbooks/ui/dropdown-menu": ["../ui/src/dropdown-menu.tsx"],
       "@runbooks/ui/lookup": ["../ui/src/lookup.ts"],
       "@runbooks/ui/markdown-children": ["../ui/src/markdown-children.tsx"],

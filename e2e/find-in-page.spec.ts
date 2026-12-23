@@ -463,6 +463,24 @@ test.describe("Find in page", () => {
     await expect(page.getByRole("link", { name: "first link" })).toBeFocused()
   })
 
+  test("a match's text has the focus again after a dialog opened over it, and Tab goes on after the match", async ({
+    launch,
+  }, testInfo) => {
+    await launchOn(launch, testInfo, PLACES_RUNBOOK, "Places", "places")
+    await closeOn("middle words", "1 of 1")
+    const paragraph = page.locator(".runbook-body p[tabindex]")
+    await expect(paragraph).toBeFocused()
+    await page.keyboard.press("ControlOrMeta+k")
+    const palette = page.getByRole("dialog", { name: "Command Palette" })
+    await expect(palette.getByRole("combobox")).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(palette).toHaveCount(0)
+    await expect(paragraph).toBeFocused()
+    await page.keyboard.press("Tab")
+    await expect(page.getByRole("link", { name: "guide link" })).toBeFocused()
+    await expect(page.locator(".runbook-body p[tabindex]")).toHaveCount(0)
+  })
+
   test("closing on a match in a link focuses the link, which Enter follows", async ({
     launch,
   }, testInfo) => {

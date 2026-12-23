@@ -191,6 +191,41 @@ describe("the notice of how the session opened", () => {
     expect(heard).toEqual(["reset", "switch"])
   })
 
+  const resumed = (fields: Record<string, unknown>) =>
+    openedFrom({ resumed: { lastUsed: new Date().toISOString(), problems: [], ...fields } })
+
+  it("says last time isn't shown where it couldn't be saved, in place of saying things are as they were left", async () => {
+    await noticeOf({ name: "brave-badger", opened: resumed({ unsaved: true }) })
+    expect(notice()?.textContent).toContain(
+      "Last used just now. Runbooks couldn't save what you did last time, so it isn't shown. The session's files are still here.",
+    )
+    expect(notice()?.textContent).not.toContain("as you left")
+  })
+
+  it.each([
+    [
+      ["deploy"],
+      "Runbooks can't read your saved progress for this step right now: deploy. It comes back once your progress can be saved again, unless you do the step again first.",
+    ],
+    [
+      ["form", "deploy"],
+      "Runbooks can't read your saved progress for these steps right now: form and deploy. It comes back once your progress can be saved again, except for steps you do again first.",
+    ],
+  ] as const)(
+    "says %j comes back while the app can't encrypt, and that it starts over only while it can",
+    async (blocks, locked) => {
+      const { store } = await noticeOf({
+        name: "brave-badger",
+        opened: resumed({ problems: [{ _tag: "Unreadable", blocks }] }),
+        notSaved: { message: "for agents", unencrypted: true },
+      })
+      const item = () => screen.getByRole("list", { name: "Not resumed" }).textContent
+      expect(item()).toBe(locked)
+      act(() => store.set({ ...store.get(), notSaved: { message: "the disk is full" } }))
+      expect(item()).toContain("could not be decrypted, so they start over.")
+    },
+  )
+
   it("goes when dismissed, and is not there for a session that opened new, or before the window read it", async () => {
     const user = userEvent.setup()
     await noticeOf({

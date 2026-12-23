@@ -19,7 +19,11 @@ import {
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
-import { testCiphertext, testPlaintext } from "../test-utils/TestSessionCipher.ts"
+import {
+  type TestCipherOptions,
+  testCiphertext,
+  testPlaintext,
+} from "../test-utils/TestSessionCipher.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -332,6 +336,7 @@ const withEngine = <A, E>(
   stubs: {
     readonly boilerplate?: Parameters<typeof makeTestBoilerplate>[0]
     readonly providers?: Parameters<typeof testCredentialProviders>[0]
+    readonly cipher?: TestCipherOptions
   } = {},
 ): Promise<A> =>
   Effect.runPromise(
@@ -349,7 +354,7 @@ const withEngine = <A, E>(
       Effect.provide(testSettingsStore({ autoAccept: false, ...settings })),
       Effect.provide(makeTestBoilerplate(stubs.boilerplate)),
       Effect.provide(makeTestGitClient()),
-      Effect.provide(testSessionStore({ database: machine.database })),
+      Effect.provide(testSessionStore({ database: machine.database, cipher: stubs.cipher ?? {} })),
       Effect.provide(Layer.succeed(FileSystem, machine.files)),
       Effect.provideService(Caller, { origin: "person" }),
     ),
@@ -5535,6 +5540,228 @@ describe("auto-accept", () => {
         machine,
       )
       expect<unknown>(seen).toEqual([waits, 0, "one\n"])
+    })
+  })
+
+  describe("a block whose run a session the app cannot encrypt forgot", () => {
+    const generate = (rb: Commands) =>
+      Effect.gen(function* () {
+        yield* rb.set({ extra: "e", token: "t" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+      })
+
+    /** Generates, then runs again once the app can no longer encrypt, and edits one file. */
+    const forgotten = async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      let available = true
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* generate(rb)
+          available = false
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.write("main.txt", "mine\n")
+          yield* rb.close
+        }),
+        {},
+        machine,
+        { cipher: { available: () => available } },
+      )
+      expect(genRows(machine, "run")).toEqual([])
+      expect(genRows(machine, "owned")).toHaveLength(1)
+      return machine
+    }
+
+    it.each(CHOICES)(
+      "comes back reset, knowing its files, and under %s treats each as before",
+      async (choice) => {
+        const machine = await forgotten()
+        const seen = await withEngine(
+          RUNBOOK_TEXT,
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            yield* rb.set({ main: "two", extra: "", token: "u" })
+            const next = yield* settled(rb, yield* rb.state)
+            const read = (file: string) =>
+              Effect.flatMap(rb.exists(file), (there) =>
+                there ? rb.read(file) : Effect.succeed(undefined),
+              )
+            const files = Effect.all([read("main.txt"), read("extra.txt"), read("token.txt")])
+            const status = (yield* rb.wait).status._tag
+            const before = yield* files
+            yield* rb.start(next.version)
+            yield* rb.wait
+            return {
+              status,
+              before,
+              marks: next.files.map(({ path, change, edited, state }) => [
+                path,
+                change,
+                edited,
+                state,
+              ]),
+              waits: next.waits,
+              after: yield* files,
+            }
+          }),
+          { autoAccept: true, editedFiles: choice },
+          machine,
+        )
+        const forgot = ["mine\n", "e\n", "t\n"]
+        const listed = (state?: string) =>
+          [
+            ["extra.txt", "deleted"],
+            ["main.txt", "modified"],
+            ["token.txt", "modified"],
+          ].map(([path, change]) => [path, change, "untracked", state])
+        expect<unknown>(seen).toEqual({
+          status: "Idle",
+          before: forgot,
+          ...{
+            template: {
+              marks: listed(),
+              waits: "blockReset",
+              after: ["two\n", undefined, "u\n"],
+            },
+            mine: { marks: listed("kept"), waits: undefined, after: forgot },
+            ask: { marks: listed(), waits: "blockReset", after: forgot },
+          }[choice],
+        })
+      },
+    )
+
+    it.each([
+      ["is of an older version", { version: 1 }],
+      ["was saved before its script changed", { runbookHash: "another" }],
+    ] as const)("comes back as new where its saved run %s", async (_, change) => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* generate(rb)
+          yield* rb.close
+        }),
+        {},
+        machine,
+      )
+      for (const row of machine.database.events())
+        if (row.block === "gen" && row.kind === "run") machine.database.put({ ...row, ...change })
+      const seen = await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.set({ extra: "" })
+          const status = (yield* rb.wait).status._tag
+          const shown = yield* rb.state
+          yield* rb.start()
+          yield* rb.wait
+          return { status, shown, extra: yield* rb.exists("extra.txt") }
+        }),
+        { autoAccept: false },
+        machine,
+      )
+      expect(seen).toEqual({ status: "Idle", shown: undefined, extra: true })
+    })
+  })
+
+  describe("an agent's change waiting where the block's saved run is gone", () => {
+    const AGENTS: SettingsChange = {
+      autoAccept: true,
+      editedFiles: "template",
+      agentAccess: true,
+      confirmAgentRuns: false,
+    }
+
+    const waiting = async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          yield* asAgent(rb.set({ main: "agent" }))
+          yield* rb.rendered()
+          yield* rb.close
+        }),
+        AGENTS,
+        machine,
+      )
+      return machine
+    }
+
+    const reopened = (machine: Machine) =>
+      withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.set({ extra: "person" })
+          const next = yield* settled(rb, yield* rb.state)
+          return [next.waits, yield* rb.read("main.txt"), yield* rb.runs]
+        }),
+        AGENTS,
+        machine,
+      )
+
+    it("still waits after a session the app cannot encrypt forgot the run", async () => {
+      const machine = await waiting()
+      let available = true
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* opened()
+          available = false
+          yield* engine.markDone({ session: rb.session, block: blockId("gen"), done: true })
+          yield* rb.close
+        }),
+        AGENTS,
+        machine,
+        { cipher: { available: () => available } },
+      )
+      expect(genRows(machine, "run")).toEqual([])
+      expect<unknown>(await reopened(machine)).toEqual(["agentChange", "one\n", 0])
+    })
+
+    it("asks for nothing more where the saved run is left out because its script changed", async () => {
+      const machine = await waiting()
+      for (const row of machine.database.events())
+        if (row.block === "gen" && row.kind === "run")
+          machine.database.put({ ...row, runbookHash: "another" })
+      const seen = await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* opened()
+          yield* Effect.yieldNow
+          const block = asTask(
+            yield* engine.getBlock({ session: rb.session, block: blockId("gen") }),
+          )
+          const shown = yield* rb.state
+          yield* rb.start()
+          yield* rb.wait
+          return {
+            status: block.status._tag,
+            approval: block.approval,
+            shown,
+            main: yield* rb.read("main.txt"),
+          }
+        }),
+        AGENTS,
+        machine,
+      )
+      expect(seen).toEqual({
+        status: "Idle",
+        approval: undefined,
+        shown: undefined,
+        main: "agent\n",
+      })
     })
   })
 

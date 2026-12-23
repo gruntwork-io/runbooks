@@ -113,7 +113,11 @@ describe("the palette's commands that main runs", () => {
   it("list Open Runbook… under Runbook with its shortcut, before Open from URL…, which asks main for a runbook as File > Open Runbook… does", async () => {
     const main = welcomeMain()
     const user = await paletteOver(main)
-    expect(groupRows("Runbook")).toEqual(["Open Runbook…Ctrl+O", "Open from URL…Ctrl+Shift+O"])
+    expect(groupRows("Runbook")).toEqual([
+      "Open Runbook…Ctrl+O",
+      "Open from URL…Ctrl+Shift+O",
+      "Switch Session…",
+    ])
     await user.keyboard("folder{Enter}")
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(sent(main)).toEqual(["openRunbook"]))
@@ -236,26 +240,30 @@ describe("Close Runbook", () => {
     return user
   }
 
-  it("is the Header menu's last session item, disabled with no runbook open, and the palette doesn't list it then", async () => {
+  it("is the last of the Header menu's first group, disabled with no runbook open, and the palette doesn't list it then", async () => {
     const user = await windowOver(welcomeMain(), WELCOME)
     await user.click(screen.getByRole("button", { name: "Menu" }))
     const items = menuItems()
-    const at = items.indexOf("Close Runbook (disabled)")
+    const at = items.indexOf("Close RunbookCtrl+Shift+W (disabled)")
     expect(items.slice(at - 1, at + 2)).toEqual([
-      "Reset Session (disabled)",
-      "Close Runbook (disabled)",
+      "ReloadCtrl+R (disabled)",
+      "Close RunbookCtrl+Shift+W (disabled)",
       "separator",
     ])
     await user.keyboard("{Escape}")
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Runbook")).toEqual(["Open Runbook…Ctrl+O", "Open from URL…Ctrl+Shift+O"])
+    expect(groupRows("Runbook")).toEqual([
+      "Open Runbook…Ctrl+O",
+      "Open from URL…Ctrl+Shift+O",
+      "Switch Session…",
+    ])
   })
 
   it("after a switch, from the Header menu, asks main to close the shown runbook, as File > Close Runbook does, and closes none itself", async () => {
     const main = switchingMain()
     const user = await switched(main)
     await user.click(screen.getByRole("button", { name: "Menu" }))
-    await user.click(screen.getByRole("menuitem", { name: "Close Runbook" }))
+    await user.click(screen.getByRole("menuitem", { name: "Close RunbookCtrl+Shift+W" }))
     await waitFor(() => expect(sent(main)).toEqual(["closeRunbook"]))
     expect(closes(main)).toEqual([])
   })
@@ -267,6 +275,10 @@ describe("Close Runbook", () => {
     expect(groupRows("Runbook")).toEqual([
       "Open Runbook…Ctrl+O",
       "Open from URL…Ctrl+Shift+O",
+      "ReloadCtrl+R",
+      "Switch Session…",
+      "Rename Session",
+      "Reset Session",
       "Close RunbookCtrl+Shift+W",
     ])
     await user.keyboard("close{Enter}")
@@ -291,7 +303,7 @@ describe("Close Runbook", () => {
     try {
       const user = await windowOver(main, "Deploy")
       await user.click(screen.getByRole("button", { name: "Menu" }))
-      await user.click(screen.getByRole("menuitem", { name: "Close Runbook" }))
+      await user.click(screen.getByRole("menuitem", { name: "Close RunbookCtrl+Shift+W" }))
       await waitFor(() =>
         expect(
           logged.some((line) =>

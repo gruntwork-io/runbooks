@@ -3,7 +3,105 @@ import { Effect, Exit, Fiber, Schema } from "effect"
 import { type EngineClient, SavedSessionSummary, SessionId } from "@runbooks/core/protocol"
 import { type EngineBridge, makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
-import { groupByRunbook, scriptRunning } from "./savedSessions.ts"
+import { deleting, focusAfterDelete, groupByRunbook, scriptRunning } from "./savedSessions.ts"
+
+const rowOf = (
+  name: string,
+  fields: { openedBy?: "person" | "agent"; runbookFound?: boolean } = {},
+) => ({
+  session: Schema.decodeSync(SessionId)(name),
+  runbookFound: true,
+  ...fields,
+})
+
+describe("what a delete that stops halfway says", () => {
+  const target = { name: "calm-cedar", session: Schema.decodeSync(SessionId)("s1") }
+  const saidFor = (answer: unknown, platform: "darwin" | "win32") =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(makeEngineClient(fakeMain(() => answer).bridge), (client) =>
+          deleting(client, target, platform),
+        ),
+      ),
+    ).then((said) => said?.message)
+  const rowKept = { _tag: "RowKept" }
+  const folderKept = {
+    _tag: "FolderKept",
+    path: "/data/sessions/state/s\u{202e}1",
+    message: "EACCES: permission denied,\nunlink",
+  }
+
+  it("says the session couldn't be deleted when its row is kept", async () => {
+    expect(await saidFor(rowKept, "darwin")).toBe(
+      "calm-cedar's files are in the Trash, but the session couldn't be deleted, so it is still listed. Delete it again.",
+    )
+    expect(await saidFor(rowKept, "win32")).toBe(
+      "calm-cedar's files are in the Recycle Bin, but the session couldn't be deleted, so it is still listed. Delete it again.",
+    )
+  })
+
+  it("names the folder kept and why, with each character a reader doesn't see as its code point", async () => {
+    expect(await saidFor(folderKept, "darwin")).toBe(
+      "calm-cedar's files are in the Trash, but its folder /data/sessions/state/s[U+202E]1, which may hold sign-in files, couldn't be deleted: EACCES: permission denied,[U+000A]unlink. The session is still listed. Delete it again.",
+    )
+    expect(await saidFor(folderKept, "win32")).toStartWith(
+      "calm-cedar's files are in the Recycle Bin, but its folder ",
+    )
+  })
+})
+
+describe("where the focus goes after a delete", () => {
+  const after = (rows: ReadonlyArray<ReturnType<typeof rowOf>>, deleted: string) => {
+    const to = focusAfterDelete(
+      rows,
+      Schema.decodeSync(SessionId)(deleted),
+      Schema.decodeSync(SessionId)("shown"),
+    )
+    return to === undefined ? "filter" : `${to.session} ${to.part}`
+  }
+  const [a, b, c, d] = [rowOf("a"), rowOf("b"), rowOf("c"), rowOf("d")]
+
+  it.each([
+    ["the row that takes its place, across headings", [a, b, c], "a", "b row"],
+    ["the row before the last one", [a, b, c], "c", "b row"],
+    ["the filter once the list is empty", [a], "a", "filter"],
+    ["a row's bin when it can't be chosen", [a, rowOf("b", { runbookFound: false })], "a", "b bin"],
+    [
+      "the row past the session on screen",
+      [a, rowOf("shown", { openedBy: "person" }), c],
+      "a",
+      "c row",
+    ],
+    [
+      "a session open behind, though its runbook file is gone",
+      [a, rowOf("b", { openedBy: "person", runbookFound: false }), c],
+      "a",
+      "b row",
+    ],
+    [
+      "the row before when only an agent's is left",
+      [a, b, rowOf("c", { openedBy: "agent" })],
+      "b",
+      "a row",
+    ],
+    [
+      "an earlier row past several that take neither",
+      [a, rowOf("b", { openedBy: "agent" }), c, rowOf("shown", { openedBy: "person" })],
+      "c",
+      "a row",
+    ],
+    ["the filter when no row takes either", [rowOf("a", { openedBy: "agent" }), b], "b", "filter"],
+    ["the filter for a row that isn't listed", [a, b], "d", "filter"],
+  ])("is %s", (_, rows, deleted, expected) => {
+    expect(after(rows, deleted)).toBe(expected)
+  })
+
+  it("leaves the list it was given as it was", () => {
+    const rows = [a, b, c, d]
+    after(rows, "c")
+    expect(rows).toEqual([a, b, c, d])
+  })
+})
 
 const at = "2026-11-29T10:00:00.000Z"
 const saved = (session: string, name: string, path: string) =>
@@ -13,7 +111,6 @@ const saved = (session: string, name: string, path: string) =>
     path,
     createdAt: at,
     usedAt: at,
-    open: false,
     runbookFound: true,
   })
 

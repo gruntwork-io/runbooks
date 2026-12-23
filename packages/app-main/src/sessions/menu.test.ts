@@ -78,7 +78,6 @@ describe("the Open Recent submenu", () => {
     path: runbook,
     createdAt: DateTime.makeUnsafe("2026-12-01T09:00:00.000Z"),
     usedAt: DateTime.makeUnsafe("2026-12-01T10:00:00.000Z"),
-    open: false,
     runbookFound: true,
   })
 

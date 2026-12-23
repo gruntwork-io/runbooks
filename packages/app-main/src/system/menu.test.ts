@@ -709,6 +709,9 @@ describe("the runbook the window shows", () => {
     expect(asked[0]?.parent).toBe(window)
     expect(asked[0]?.options.defaultPath).toBe(path.join(folder, "second"))
     expect(asked[0]?.options.properties).toEqual(["openFile", "openDirectory"])
+    expect(asked[0]?.options.filters).toEqual([
+      { name: "Runbook files", extensions: ["mdx", "md"] },
+    ])
     expect(launches).toEqual([{ argument: chosen, startedIn: undefined, inPlace: true }])
     expect(logged).toEqual([])
   })

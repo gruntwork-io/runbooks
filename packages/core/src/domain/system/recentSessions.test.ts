@@ -39,7 +39,6 @@ describe("recentSessionsOf", () => {
     path: `/work/r${n}/runbook.mdx`,
     createdAt: DateTime.makeUnsafe("2026-12-01T09:00:00Z"),
     usedAt: DateTime.makeUnsafe("2026-12-01T10:00:00Z"),
-    open: false,
     runbookFound,
   })
 

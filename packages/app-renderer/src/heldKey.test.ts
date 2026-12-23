@@ -3,7 +3,7 @@ import { installDom } from "./testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { ignoreHeldKey } = await import("./heldKey.ts")
+const { ignoreHeldKey, sendKey } = await import("./heldKey.ts")
 
 const press = (key: string, repeat = false): boolean =>
   document.body.dispatchEvent(
@@ -34,6 +34,21 @@ describe("ignoreHeldKey", () => {
       press("a")
     },
   )
+
+  it("goes on after a key the app sends itself, which the page still hears", () => {
+    const heard: string[] = []
+    const hear = (event: KeyboardEvent) => heard.push(event.key)
+    document.addEventListener("keydown", hear)
+    try {
+      ignoreHeldKey()
+      sendKey(document.body, "Home")
+      expect(heard).toEqual(["Home"])
+      expect(press("Enter", true)).toBe(false)
+      press("a")
+    } finally {
+      document.removeEventListener("keydown", hear)
+    }
+  })
 
   it("ends at a new press, which goes through with no release seen, also after two calls", () => {
     ignoreHeldKey()

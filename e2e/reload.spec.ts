@@ -745,6 +745,43 @@ test.describe("Reload keeps your place", () => {
     await expect(rollback).toBeFocused()
   })
 
+  test("the Menu's Reload is held back with the same notice while a step runs, and then comes back to the place with the keyboard on it, though Enter is held", async ({
+    launch,
+  }, testInfo) => {
+    const go = testInfo.outputPath("go")
+    const folder = written(testInfo.outputPath("chaptered"), chaptered(), go)
+    const { page } = await open(launch, folder, "Chaptered runbook")
+    const fromMenu = async () => {
+      const loaded = page.waitForEvent("domcontentloaded")
+      await page.getByRole("button", { name: "Menu", exact: true }).click()
+      await page.getByRole("menuitem", { name: /^Reload/ }).focus()
+      await page.keyboard.down("Enter")
+      await loaded
+    }
+    const repeatThenRelease = async () => {
+      for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
+      await page.keyboard.up("Enter")
+      await nextFrame(page)
+    }
+
+    await goToChapter(page, "Operate")
+    await runningWait(page)
+    save(folder, chaptered({ note: "second" }))
+    await fromMenu()
+    await expectHeldAtTop(page, heldNotice(page), "Chapter 4 of 5")
+    await repeatThenRelease()
+
+    fs.writeFileSync(go, "")
+    await expect(page.locator(".reload-held")).toHaveCount(0)
+    await trust(page)
+    const rollback = await atRollbackPlan(page)
+    await fromMenu()
+    await expect(rollback).toBeFocused()
+    await repeatThenRelease()
+    await expect(rollback).toBeFocused()
+    await expectJustUnderTheBar(page, rollback)
+  })
+
   test("Enter held down across the reload runs nothing on the step that gets the focus", async ({
     launch,
   }, testInfo) => {

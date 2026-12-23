@@ -866,13 +866,17 @@ test.describe("GitAuth in the window", () => {
         { timeout: AFTER_STORE_READ },
       )
       await expect(refused).toContainText(
-        "Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store, then Check again or sign in again.",
+        "Add your organization's CA certificate with Custom CA Certificate…, in the Menu at the top right of the window, or install it in the system's trust store, then Check again or sign in again.",
       )
       expect(forge.received).toEqual([])
+      const [, item = "", button = ""] =
+        /certificate with (.+), in the (\S+) at the top right of the window/.exec(
+          await refused.innerText(),
+        ) ?? []
 
       await dialogPicks(app, forge.ca)
-      await page.getByRole("button", { name: "Menu" }).click()
-      await page.getByRole("menuitem", { name: "Custom CA Certificate…" }).click()
+      await page.getByRole("button", { name: button, exact: true }).click()
+      await page.getByRole("menuitem", { name: item, exact: true }).click()
       const customCa = page.getByRole("dialog", { name: "Custom CA Certificate" })
       await customCa.getByRole("button", { name: "Choose File…" }).click()
       await expect(customCa.getByText("Runbooks TLS Test Fixture CA")).toBeVisible()

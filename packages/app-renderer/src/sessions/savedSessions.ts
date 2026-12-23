@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import type {
   EngineClient,
   OpenResult,
+  Origin,
   ResumeResult,
   RunbookUnreadable,
   SavedSessionSummary,
@@ -10,9 +11,11 @@ import type {
   SessionId,
   SessionsUnreadable,
   SessionSummary,
+  ShellPlatform,
 } from "@runbooks/core/protocol"
 import { markedInvisible, markedOneLine, scriptRunningIn } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
+import { hostPlatform } from "../system/pathCopying.ts"
 
 export interface RunbookSessions {
   readonly path: string
@@ -40,6 +43,42 @@ export function groupByRunbook(
   const open = ordered.findIndex(({ path }) => path === openPath)
   if (open > 0) ordered.unshift(...ordered.splice(open, 1))
   return ordered
+}
+
+type Row = Pick<SavedSessionSummary, "session" | "openedBy" | "runbookFound">
+
+export type RowState = "onScreen" | "behind" | "agent" | "closed"
+
+const OPEN_AWAY: Readonly<Record<Origin, RowState>> = { person: "behind", agent: "agent" }
+
+export const rowState = ({ session, openedBy }: Row, onScreen: SessionId | undefined): RowState => {
+  if (session === onScreen) return "onScreen"
+  return openedBy === undefined ? "closed" : OPEN_AWAY[openedBy]
+}
+
+export const canChoose = (state: RowState, runbookFound: boolean): boolean =>
+  state === "behind" || (state === "closed" && runbookFound)
+
+export interface FocusTarget {
+  readonly session: SessionId
+  readonly part: "row" | "bin"
+}
+
+export function focusAfterDelete(
+  rows: ReadonlyArray<Row>,
+  deleted: SessionId,
+  onScreen: SessionId | undefined,
+): FocusTarget | undefined {
+  const at = rows.findIndex(({ session }) => session === deleted)
+  if (at < 0) return undefined
+  const targetOf = (row: Row): FocusTarget | undefined => {
+    const state = rowState(row, onScreen)
+    if (canChoose(state, row.runbookFound)) return { session: row.session, part: "row" }
+    return state === "closed" ? { session: row.session, part: "bin" } : undefined
+  }
+  return [...rows.slice(at + 1), ...rows.slice(0, at).reverse()]
+    .map(targetOf)
+    .find((target) => target !== undefined)
 }
 
 export interface Said {
@@ -157,10 +196,12 @@ export const resetting = (engine: EngineClient, shown: Shown): Effect.Effect<Swi
 
 export const deleting = (
   engine: EngineClient,
-  target: SavedSessionSummary,
+  target: Pick<SavedSessionSummary, "session" | "name">,
+  platform: ShellPlatform = hostPlatform(),
 ): Effect.Effect<Said | undefined> => {
   const so = `, so ${target.name} was not deleted`
   const NOT_DELETED = failureLines(so)
+  const gone = `${target.name}'s files are in ${platform === "win32" ? "the Recycle Bin" : "the Trash"}`
   return engine.DeleteSavedSession({ session: target.session }).pipe(
     Effect.map((result) => {
       switch (result._tag) {
@@ -171,7 +212,15 @@ export const deleting = (
             `${target.name} is open, so it can't be deleted. Switch to another session first.`,
           )
         case "NotTrashed":
-          return said(result.message)
+          return said(markedInvisible(result.message))
+        case "FolderKept":
+          return said(
+            `${gone}, but its folder ${markedOneLine(result.path)}, which may hold sign-in files, couldn't be deleted: ${markedOneLine(result.message)}. The session is still listed. Delete it again.`,
+          )
+        case "RowKept":
+          return said(
+            `${gone}, but the session couldn't be deleted, so it is still listed. Delete it again.`,
+          )
       }
     }),
     Effect.catchTags({

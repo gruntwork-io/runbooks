@@ -70,14 +70,14 @@ describe("the recent documents the app keeps", () => {
     expect(logged[0]).not.toContain(OVERRIDE)
   })
 
-  it("tells the listeners when a saved session is forgotten, and none once one has stopped listening", () => {
+  it("tells the listeners when the saved sessions change, and none once one has stopped listening", () => {
     const { changes } = kept()
     let told = 0
     const stop = changes.onChange(() => void told++)
-    Effect.runSync(changes.service.removed)
+    Effect.runSync(changes.service.changed)
     expect(told).toBe(1)
     stop()
-    Effect.runSync(changes.service.removed)
+    Effect.runSync(changes.service.changed)
     Effect.runSync(changes.service.opened("/work/x/runbook.mdx"))
     expect(told).toBe(1)
   })
@@ -96,11 +96,11 @@ describe("what the engine says opened", () => {
   const withEngine = <A>(
     use: (
       client: EngineClient,
-      told: { readonly opened: string[]; removed: number },
+      told: { readonly opened: string[]; changed: number },
     ) => Effect.Effect<A, unknown, Scope.Scope | EngineServed>,
     remoteRunbooks?: Layer.Layer<RemoteRunbooks>,
   ) => {
-    const told = { opened: [] as string[], removed: 0 }
+    const told = { opened: [] as string[], changed: 0 }
     return Effect.runPromise(
       Effect.flatMap(makeInProcessClient("person"), (client) => use(client, told)).pipe(
         Effect.scoped,
@@ -108,7 +108,7 @@ describe("what the engine says opened", () => {
           testEngine(folder, {
             recentSessions: {
               opened: (runbook) => Effect.sync(() => void told.opened.push(runbook)),
-              removed: Effect.sync(() => void told.removed++),
+              changed: Effect.sync(() => void told.changed++),
             },
             ...(remoteRunbooks === undefined ? {} : { remoteRunbooks }),
           }),
@@ -186,7 +186,7 @@ describe("what the engine says opened", () => {
         yield* client.DeleteSavedSession({ session: saved.session })
       }),
     )
-    expect(told.removed).toBe(1)
+    expect(told.changed).toBe(2)
   })
 })
 

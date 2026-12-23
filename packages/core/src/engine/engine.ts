@@ -150,6 +150,7 @@ import {
   type Session,
 } from "./session.ts"
 import {
+  logStoreError,
   problemOf,
   resumeOf,
   reviewedOf,
@@ -313,24 +314,50 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const previews = yield* PreviewParser
         const trash = yield* Effect.serviceOption(Trash)
         const recents = yield* Effect.serviceOption(RecentSessions)
+        const whyOf = ({ cause }: { readonly cause: unknown }) =>
+          cause instanceof Error ? cause.message : String(cause)
         const dropFolders = (id: SessionId) =>
           Effect.gen(function* () {
             const working = path.join(workingFolders, id)
-            if (Option.isSome(trash)) yield* trash.value.move(working)
-            else yield* files.rm(working, { recursive: true, force: true })
-            yield* files.rm(path.join(stateFolders, id), { recursive: true, force: true })
-          }).pipe(
-            Effect.as(undefined),
-            Effect.catch((error) =>
-              Effect.succeed(
-                `its folder ${error.path} could not be ${error._tag === "TrashError" ? "moved to the trash" : "deleted"}: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`,
-              ),
-            ),
-          )
+            yield* Effect.gen(function* () {
+              if (Option.isSome(trash)) yield* trash.value.move(working)
+              else yield* files.rm(working, { recursive: true, force: true })
+            }).pipe(
+              Effect.mapError((error) => ({
+                _tag: "NotTrashed" as const,
+                message: `its folder ${error.path} could not be ${error._tag === "TrashError" ? "moved to the trash" : "deleted"}: ${whyOf(error)}`,
+              })),
+            )
+            const state = path.join(stateFolders, id)
+            yield* files.rm(state, { recursive: true, force: true }).pipe(
+              Effect.mapError((error) => ({
+                _tag: "FolderKept" as const,
+                path: state,
+                message: whyOf(error),
+              })),
+            )
+          })
         for (const expired of yield* store.expired) {
-          const kept = yield* dropFolders(expired)
-          if (kept === undefined) yield* store.forget(expired)
-          else yield* Effect.logWarning(`Session ${expired} was kept: ${kept}`)
+          yield* dropFolders(expired).pipe(
+            Effect.matchEffect({
+              onFailure: (kept) =>
+                Effect.logWarning(
+                  kept._tag === "NotTrashed"
+                    ? `Session ${expired} was kept: ${kept.message}`
+                    : `Session ${expired} is still saved: its folder ${kept.path} could not be deleted: ${kept.message}`,
+                ),
+              onSuccess: () =>
+                store
+                  .forget(expired)
+                  .pipe(
+                    Effect.catch((error) =>
+                      Effect.logWarning(
+                        `Session ${expired} is still saved, though its folders are gone. ${problemOf(error)}`,
+                      ),
+                    ),
+                  ),
+            }),
+          )
         }
         const systemTrust = yield* Effect.serviceOption(SystemTrust)
         const rereadTrust = Option.match(systemTrust, {
@@ -489,6 +516,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           Array.from(entries.values()).flatMap((entry) =>
             entry._tag === "Open" || entry._tag === "Replacing" ? [entry.open] : [],
           )
+        const showLast = (session: SessionId) => {
+          const entry = entries.get(session)
+          if (entry === undefined) return
+          entries.delete(session)
+          entries.set(session, entry)
+        }
         const remoteRunbooks = new Map<string, string>()
         const keepRemote = (file: string, source: string) => {
           remoteRunbooks.delete(file)
@@ -539,8 +572,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           if (answer === undefined) return undefined
           const [id, open] = answer
           if (asker === "agent") return open.session
-          entries.delete(id)
-          entries.set(id, { _tag: "Open", open })
+          showLast(id)
           return open.session
         })
         const refusal = (session: SessionId, entry: SessionEntry | undefined) =>
@@ -577,11 +609,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             }),
           )
 
+        const recentsChanged = Option.match(recents, {
+          onNone: () => Effect.void,
+          onSome: ({ changed }) => changed,
+        })
+
         const closing = (session: SessionId, found: Session) =>
           Effect.ensuring(
             found.close,
-            Effect.sync(() => {
+            Effect.suspend(() => {
               if (found.closing() && openOf(session)?.session === found) entries.delete(session)
+              return recentsChanged
             }),
           )
 
@@ -850,8 +888,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             ? Option.some(held)
             : Option.flatMap(saved, (found) => found.trusted)
           if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
-          if (opener === "person" && Option.isSome(recents) && !remoteRunbooks.has(file))
-            yield* recents.value.opened(file)
+          if (Option.isSome(recents))
+            yield* opener === "person" && !remoteRunbooks.has(file)
+              ? recents.value.opened(file)
+              : recents.value.changed
           return { _tag: "Opened", session: session.view() } as const
         })
 
@@ -975,10 +1015,22 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           )
         })
 
+        const placeAtQuit = ({ session, opener }: OpenEntry): number =>
+          session.closing() ? 2 : opener === "person" ? 0 : 1
+
         yield* Effect.addFinalizer(() =>
-          Effect.forEach(openEntries(), ({ session }) => session.close, {
-            concurrency: "unbounded",
-            discard: true,
+          Effect.gen(function* () {
+            const open = Array.from(openEntries())
+              .reverse()
+              .sort((a, b) => placeAtQuit(a) - placeAtQuit(b))
+            const now = yield* Clock.currentTimeMillis
+            let saves = true
+            for (const [place, { session }] of open.entries())
+              saves = yield* session.markUsed(now + open.length - place, saves)
+            yield* Effect.forEach(open, ({ session }) => session.close, {
+              concurrency: "unbounded",
+              discard: true,
+            })
           }),
         )
 
@@ -1131,6 +1183,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 if (inUse(name) || (yield* store.namesTaken([name])).length > 0)
                   return { _tag: "NameTaken" } as const
                 yield* found.rename(name)
+                yield* recentsChanged
                 return { _tag: "Renamed", name } as const
               }),
             )
@@ -1156,8 +1209,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               if (Option.isNone(last)) return nothing
               const { id, runbook, finishedAt } = last.value
               const open = yield* openToShow(id)
-              if (open !== undefined && open.opener !== "agent")
+              if (open !== undefined && open.opener !== "agent") {
+                showLast(id)
                 return { _tag: "Opened", session: open.session.view() } as const
+              }
               if (!(yield* files.exists(runbook))) return nothing
               if (Option.isSome(finishedAt) || open !== undefined)
                 return yield* openRunbook(runbook, watch, "person", from)
@@ -1185,10 +1240,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               rows,
               (row) =>
                 Effect.map(files.exists(row.runbook), (runbookFound) => {
-                  const open = openOf(row.id)?.session
+                  const open = openOf(row.id)
                   return {
                     session: row.id,
-                    name: open?.name() ?? row.name,
+                    name: open?.session.name() ?? row.name,
                     path: row.runbook,
                     createdAt: DateTime.makeUnsafe(row.createdAt),
                     usedAt: DateTime.makeUnsafe(row.usedAt),
@@ -1196,7 +1251,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                       onNone: () => ({}),
                       onSome: (at) => ({ finishedAt: DateTime.makeUnsafe(at) }),
                     }),
-                    open: open !== undefined,
+                    ...(open === undefined ? {} : { openedBy: open.opener }),
                     runbookFound,
                   }
                 }),
@@ -1213,11 +1268,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               const open = yield* openToShow(session)
               if (open !== undefined && session !== replacing && open.opener === "agent")
                 return { _tag: "SessionOpen" } as const
-              if (open !== undefined)
+              if (open !== undefined) {
+                showLast(session)
                 return yield* replace(
                   { _tag: "Opened", session: open.session.view() } as const,
                   replaced,
                 )
+              }
               return yield* replace(yield* resumeSaved(session, appWatch, Option.none()), replaced)
             })
             return yield* replacing === undefined || replacing === session
@@ -1265,12 +1322,24 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   if (!taken) return { _tag: "SessionOpen" } as const
                   const row = yield* store.find(session).pipe(Effect.mapError(sessionsUnreadable))
                   if (Option.isNone(row)) return yield* new UnknownSession({ session })
-                  const kept = yield* dropFolders(row.value.id)
-                  if (kept !== undefined)
-                    return { _tag: "NotTrashed", message: `The session was kept: ${kept}` } as const
-                  yield* store.forget(row.value.id)
-                  if (Option.isSome(recents)) yield* recents.value.removed
-                  return { _tag: "Deleted" } as const
+                  return yield* dropFolders(row.value.id).pipe(
+                    Effect.matchEffect({
+                      onFailure: (kept) =>
+                        Effect.succeed(
+                          kept._tag === "NotTrashed"
+                            ? { ...kept, message: `The session was kept: ${kept.message}` }
+                            : kept,
+                        ),
+                      onSuccess: () =>
+                        store.forget(row.value.id).pipe(
+                          Effect.andThen(recentsChanged),
+                          Effect.as({ _tag: "Deleted" } as const),
+                          Effect.catch((error) =>
+                            Effect.as(logStoreError(error), { _tag: "RowKept" } as const),
+                          ),
+                        ),
+                    }),
+                  )
                 }),
               (taken) => (taken ? release(session, "Deleting") : Effect.void),
             )

@@ -1,6 +1,6 @@
 import { DateTime, Effect } from "effect"
 import { CheckCircle2, Loader2, Trash2, X } from "lucide-react"
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import type {
   EngineClient,
   SavedSessions,
@@ -14,16 +14,37 @@ import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
+import { ignoreHeldKey } from "../heldKey.ts"
 import { ago } from "./ago.ts"
+import { focusRecentPlace, recentPlaceOf } from "./recentSessions.tsx"
 import type { SessionRequests } from "./requests.ts"
 import {
+  canChoose,
   deleting,
+  focusAfterDelete,
+  type FocusTarget,
   groupByRunbook,
   listing,
   resetting,
   resuming,
+  rowState,
+  type RowState,
   scriptRunning,
 } from "./savedSessions.ts"
+
+const TAGS: Readonly<Record<RowState, string | undefined>> = {
+  onScreen: "On screen",
+  agent: "Open in an AI agent",
+  behind: undefined,
+  closed: undefined,
+}
+
+const BIN_TITLES: Readonly<Record<RowState, string>> = {
+  onScreen: "Switch to another session to delete this one",
+  behind: "Switch to this session, then to another, to delete it",
+  agent: "An AI agent has this session open, so it can't be deleted",
+  closed: "Delete session",
+}
 
 type Stopping =
   | {
@@ -51,6 +72,8 @@ export function Sessions({
   const [switching, setSwitching] = useState<SessionId | undefined>(undefined)
   const [said, setSaid] = useState<string | undefined>(undefined)
   const [resetSaid, setResetSaid] = useState<string | undefined>(undefined)
+  const [leaving, setLeaving] = useState<ReadonlySet<SessionId>>(new Set<SessionId>())
+  const recentPlace = useRef<number | undefined>(undefined)
   const asked = useRef(0)
   const beingReplaced = useRef<SessionId | undefined>(undefined)
 
@@ -58,7 +81,14 @@ export function Sessions({
     beingReplaced.current = undefined
   }, [current?.session])
 
-  useEffect(() => requests.onSwitchSession(() => setOpen(true)), [requests])
+  useEffect(
+    () =>
+      requests.onSwitchSession(() => {
+        recentPlace.current = recentPlaceOf(document.activeElement)
+        setOpen(true)
+      }),
+    [requests],
+  )
 
   const close = () => {
     asked.current += 1
@@ -94,6 +124,21 @@ export function Sessions({
           setSwitching(undefined)
           if (typeof result === "string")
             return setStopping({ _tag: "Switch", target, from, check: result })
+          setSaid(result.message)
+        }),
+      ),
+    )
+  }
+
+  const remove = (target: SavedSessionSummary, answered: (deleted: boolean) => void) => {
+    setSaid(undefined)
+    setLeaving((before) => new Set(before).add(target.session))
+    Effect.runFork(
+      Effect.flatMap(deleting(engine, target), (result) =>
+        Effect.sync(() => {
+          answered(result === undefined)
+          if (result === undefined) return requests.sessionDeleted(target.session)
+          setLeaving((before) => new Set([...before].filter((each) => each !== target.session)))
           setSaid(result.message)
         }),
       ),
@@ -163,7 +208,12 @@ export function Sessions({
           said={said}
           onSay={setSaid}
           onSwitch={(target) => switchTo(target, false)}
-          onDeleted={requests.sessionDeleted}
+          leaving={leaving}
+          onRemove={remove}
+          onFocusBack={(opener) => {
+            if (opener?.isConnected === true) opener.focus({ preventScroll: true })
+            else if (recentPlace.current !== undefined) focusRecentPlace(recentPlace.current)
+          }}
           onClose={close}
         >
           {confirm}
@@ -182,7 +232,9 @@ function SessionsList({
   said,
   onSay,
   onSwitch,
-  onDeleted,
+  leaving,
+  onRemove,
+  onFocusBack,
   onClose,
   children,
 }: {
@@ -192,7 +244,9 @@ function SessionsList({
   readonly said: string | undefined
   readonly onSay: (message: string | undefined) => void
   readonly onSwitch: (target: SavedSessionSummary) => void
-  readonly onDeleted: (session: SessionId) => void
+  readonly leaving: ReadonlySet<SessionId>
+  readonly onRemove: (target: SavedSessionSummary, answered: (deleted: boolean) => void) => void
+  readonly onFocusBack: (opener: HTMLElement | null) => void
   readonly onClose: () => void
   readonly children: ReactNode
 }) {
@@ -202,6 +256,26 @@ function SessionsList({
   const [confirming, setConfirming] = useState<SessionId | undefined>(undefined)
   const [removing, setRemoving] = useState<SessionId | undefined>(undefined)
   const live = useRef(true)
+  const filter = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const moving = useRef<{ readonly to: FocusTarget | undefined } | undefined>(undefined)
+
+  const rowOf = (session: SessionId) =>
+    list.current?.querySelector(`[data-session="${session}"]`) ?? null
+
+  const moveFocus = (to: FocusTarget | undefined) => {
+    ignoreHeldKey()
+    moving.current = { to }
+  }
+
+  useLayoutEffect(() => {
+    if (moving.current === undefined) return
+    const { to } = moving.current
+    moving.current = undefined
+    if (to === undefined) return filter.current?.focus()
+    const button = to.part === "row" ? ".sessions-row-open" : ".sessions-icon"
+    rowOf(to.session)?.querySelector<HTMLElement>(button)?.focus()
+  })
 
   useEffect(() => {
     live.current = true
@@ -220,38 +294,30 @@ function SessionsList({
     }
   }, [engine, onSay])
 
-  const remove = (target: SavedSessionSummary) => {
-    onSay(undefined)
-    setRemoving(target.session)
-    Effect.runFork(
-      Effect.flatMap(deleting(engine, target), (result) =>
-        Effect.sync(() => {
-          if (result === undefined) onDeleted(target.session)
-          if (!live.current) return
-          setRemoving(undefined)
-          setConfirming(undefined)
-          if (result !== undefined) return onSay(result.message)
-          setListed((before) =>
-            before === undefined
-              ? before
-              : {
-                  ...before,
-                  sessions: before.sessions.filter((s) => s.session !== target.session),
-                },
-          )
-        }),
-      ),
-    )
-  }
-
   const busy = switching !== undefined || removing !== undefined
-  const groups = groupByRunbook(listed?.sessions ?? [], query, current?.path)
+  const sessions =
+    listed?.sessions.filter(({ session }) => session === removing || !leaving.has(session)) ?? []
+  const groups = groupByRunbook(sessions, query, current?.path)
+
+  const remove = (target: SavedSessionSummary) => {
+    const rows = groups.flatMap((group) => group.sessions)
+    const next = focusAfterDelete(rows, target.session, current?.session)
+    setRemoving(target.session)
+    onRemove(target, (deleted) => {
+      if (!live.current) return
+      if (rowOf(target.session)?.contains(document.activeElement) === true)
+        moveFocus(deleted ? next : { session: target.session, part: "bin" })
+      setRemoving(undefined)
+      setConfirming(undefined)
+    })
+  }
   return (
     <AppModal
       className="sessions-dialog"
       bodyClassName="flex flex-col"
       backdrop="sessions-backdrop"
       onClose={onClose}
+      onFocusBack={onFocusBack}
       {...FIND_IGNORE}
     >
       <DialogHeader>
@@ -261,6 +327,7 @@ function SessionsList({
         </DialogDescription>
       </DialogHeader>
       <input
+        ref={filter}
         type="search"
         className="sessions-filter"
         value={query}
@@ -273,14 +340,14 @@ function SessionsList({
           {said}
         </p>
       )}
-      <div className="sessions-groups">
+      <div className="sessions-groups" ref={list}>
         {listed === undefined ? (
           said === undefined ? (
             <p className="sessions-quiet">
               <Loader2 aria-hidden className="animate-spin" /> Loading sessions…
             </p>
           ) : null
-        ) : listed.sessions.length === 0 ? (
+        ) : sessions.length === 0 ? (
           <p className="sessions-quiet">No saved sessions yet.</p>
         ) : groups.length === 0 ? (
           <p className="sessions-quiet">No sessions match {query.trim()}.</p>
@@ -295,15 +362,22 @@ function SessionsList({
                   <SessionRow
                     key={session.session}
                     session={session}
+                    state={rowState(session, current?.session)}
                     now={now}
                     busy={busy}
                     switching={switching === session.session}
                     confirming={confirming === session.session}
                     removing={removing === session.session}
                     onSwitch={() => onSwitch(session)}
-                    onDelete={() => setConfirming(session.session)}
+                    onDelete={() => {
+                      ignoreHeldKey()
+                      setConfirming(session.session)
+                    }}
                     onConfirm={() => remove(session)}
-                    onCancel={() => setConfirming(undefined)}
+                    onCancel={() => {
+                      moveFocus({ session: session.session, part: "bin" })
+                      setConfirming(undefined)
+                    }}
                   />
                 ))}
               </ul>
@@ -312,7 +386,7 @@ function SessionsList({
         )}
         {listed?.more === true ? (
           <p className="sessions-quiet">
-            These are the {listed.sessions.length} sessions you used most recently.
+            These are the {sessions.length} sessions you used most recently.
           </p>
         ) : null}
       </div>
@@ -323,6 +397,7 @@ function SessionsList({
 
 function SessionRow({
   session,
+  state,
   now,
   busy,
   switching,
@@ -334,6 +409,7 @@ function SessionRow({
   onCancel,
 }: {
   readonly session: SavedSessionSummary
+  readonly state: RowState
   readonly now: number
   readonly busy: boolean
   readonly switching: boolean
@@ -344,18 +420,21 @@ function SessionRow({
   readonly onConfirm: () => void
   readonly onCancel: () => void
 }) {
-  const { name, open, finishedAt, runbookFound } = session
+  const { name, finishedAt, runbookFound } = session
+  const tag = TAGS[state]
+  const question = useId()
+  const waiting = "aria-disabled:pointer-events-none aria-disabled:[&>svg]:opacity-40"
   return (
-    <li className="sessions-row">
+    <li className="sessions-row" data-session={session.session}>
       <button
         type="button"
         className="sessions-row-open"
-        disabled={open || !runbookFound || busy}
+        disabled={!canChoose(state, runbookFound) || busy}
         onClick={onSwitch}
       >
         <span className="sessions-row-name">
           <span>{name}</span>
-          {open ? <span className="sessions-badge">Open</span> : null}
+          {tag === undefined ? null : <span className="sessions-badge">{tag}</span>}
           {finishedAt === undefined ? null : (
             <span className="sessions-badge sessions-badge-finished">
               <CheckCircle2 aria-hidden />
@@ -372,30 +451,32 @@ function SessionRow({
         <span className="sessions-row-used">
           Used {ago(DateTime.toEpochMillis(session.usedAt), now)}
         </span>
-        {runbookFound ? null : (
+        {state !== "closed" || runbookFound ? null : (
           <span className="sessions-row-gone">Its runbook is gone, so it can't be opened.</span>
         )}
       </button>
       {confirming ? (
         <span className="sessions-row-confirm">
-          <span>Delete it? Its files go to the trash.</span>
+          <span id={question}>Delete it? Its files go to the trash.</span>
           <button
             type="button"
-            className="sessions-icon sessions-icon-delete"
+            className={`sessions-icon sessions-icon-delete aria-disabled:bg-destructive-fill/40 ${waiting}`}
             aria-label={removing ? "Deleting…" : "Delete"}
             title={`Delete ${name}`}
-            disabled={removing}
-            onClick={onConfirm}
+            aria-disabled={removing}
+            onClick={removing ? undefined : onConfirm}
           >
             {removing ? <Loader2 aria-hidden className="animate-spin" /> : <Trash2 aria-hidden />}
           </button>
           <button
             type="button"
-            className="sessions-icon"
+            className={`sessions-icon ${waiting}`}
             aria-label="Cancel"
+            aria-describedby={question}
+            autoFocus
             title="Keep this session"
-            disabled={removing}
-            onClick={onCancel}
+            aria-disabled={removing}
+            onClick={removing ? undefined : onCancel}
           >
             <X aria-hidden />
           </button>
@@ -405,8 +486,8 @@ function SessionRow({
           type="button"
           className="sessions-icon"
           aria-label={`Delete ${name}`}
-          title={open ? "Switch to another session to delete this one" : "Delete session"}
-          disabled={open || busy}
+          title={BIN_TITLES[state]}
+          disabled={state !== "closed" || busy}
           onClick={onDelete}
         >
           <Trash2 aria-hidden />

@@ -2787,9 +2787,13 @@ describe("engine protocol", () => {
       createdAt: "2026-11-20T09:00:00.000Z",
       usedAt: "2026-11-24T12:00:00.000Z",
       finishedAt: "2026-11-24T11:00:00.000Z",
-      open: false,
+      openedBy: "agent",
       runbookFound: true,
     }
+    const { openedBy: _openedBy, ...notOpen } = saved
+    expect(
+      Schema.decodeUnknownSync(list)({ sessions: [notOpen], more: false }).sessions[0],
+    ).not.toHaveProperty("openedBy")
     const decoded = Schema.decodeUnknownSync(list)({ sessions: [saved], more: true })
     expect(JSON.parse(JSON.stringify(Schema.encodeSync(list)(decoded)))).toEqual({
       sessions: [saved],

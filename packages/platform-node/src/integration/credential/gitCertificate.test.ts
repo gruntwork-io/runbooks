@@ -105,7 +105,7 @@ describe("GitAuth's git provider, at a host whose certificate is untrusted", () 
     expect(reads).toBe(1)
     expect(failure.kind).toBe("tlsError")
     expect(failure.message).toStartWith(
-      "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store, then Check again or sign in again.",
+      "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Menu at the top right of the window, or install it in the system's trust store, then Check again or sign in again.",
     )
     expect(failure.message).toEndWith(
       "Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",

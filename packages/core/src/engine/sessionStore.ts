@@ -378,6 +378,7 @@ export interface SavedSession {
   readonly finishedAt: Option.Option<number>
   readonly launchedFrom: Option.Option<string>
   readonly events: ReadonlyArray<SavedEvent>
+  readonly unsaved?: true
 }
 
 export interface SavedRow extends Pick<
@@ -393,6 +394,8 @@ export type LatestSession =
   | { readonly _tag: "None" }
 
 const SESSION_STATES = ""
+
+const UNSAVED_KIND = "unsaved"
 
 export function savedReviewIn(saved: SavedSession): Option.Option<SavedReview> {
   for (const { block, content } of saved.events)
@@ -425,6 +428,7 @@ export interface Resume {
   readonly owned: ReadonlyMap<BlockId, SavedOwned>
   readonly credentials: ReadonlyMap<BlockId, SavedCredential>
   readonly ticks: ReadonlyMap<TickKey, boolean>
+  readonly ownedAlone: ReadonlyMap<BlockId, SavedOwned>
   readonly resumed: Resumed
 }
 
@@ -471,6 +475,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
   const older = new Map<number, Set<BlockId>>()
   const newer = new Map<number, Set<BlockId>>()
   const changed = new Set<BlockId>()
+  const ran = new Set(saved.events.flatMap(({ block, kind }) => (kind === "run" ? [block] : [])))
   const unreadable = new Set<BlockId>()
   const add = (by: Map<number, Set<BlockId>>, version: number, block: BlockId) =>
     by.set(version, (by.get(version) ?? new Set<BlockId>()).add(block))
@@ -561,9 +566,11 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
     owned,
     credentials,
     ticks: savedTicksIn(saved),
+    ownedAlone: new Map(Array.from(owned).filter(([block]) => !ran.has(block))),
     resumed: {
       lastUsed: DateTime.makeUnsafe(saved.usedAt),
       problems,
+      ...(saved.unsaved ? { unsaved: true as const } : {}),
       ...Option.match(saved.finishedAt, {
         onNone: () => ({}),
         onSome: (at) => ({ finishedAt: DateTime.makeUnsafe(at) }),
@@ -572,20 +579,28 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
   }
 }
 
+export type SaveOutcome = "saved" | "locked"
+
 export interface SessionSaver {
   readonly saveRow: Effect.Effect<void, SessionDatabaseError>
+  readonly locked: () => boolean
   readonly put: (
     block: BlockId,
     saved: Saved,
     files: Readonly<Record<string, string>>,
-  ) => Effect.Effect<void, SessionDatabaseError>
+  ) => Effect.Effect<SaveOutcome, SessionDatabaseError>
   readonly drop: (block: BlockId, kind: SavedKind) => Effect.Effect<void, SessionDatabaseError>
-  readonly review: (saved: SavedReview) => Effect.Effect<void, SessionDatabaseError>
-  readonly ticks: (saved: SavedTicks) => Effect.Effect<void, SessionDatabaseError>
+  readonly forsake: (
+    block: string,
+    kinds: ReadonlyArray<SavedKind>,
+  ) => Effect.Effect<void, SessionDatabaseError>
+  readonly review: (saved: SavedReview) => Effect.Effect<SaveOutcome, SessionDatabaseError>
+  readonly ticks: (saved: SavedTicks) => Effect.Effect<SaveOutcome, SessionDatabaseError>
   readonly trust: (hash: ContentHash) => Effect.Effect<void, SessionDatabaseError>
   readonly untrust: Effect.Effect<void, SessionDatabaseError>
   readonly runbookChanged: (hash: ContentHash) => Effect.Effect<void>
   readonly finish: (at: number) => Effect.Effect<void, SessionDatabaseError>
+  readonly markUsed: (at: number, save: boolean) => Effect.Effect<void, SessionDatabaseError>
   readonly close: (nextSequence: number) => Effect.Effect<void, SessionDatabaseError>
   readonly rename: (name: string) => Effect.Effect<void, SessionDatabaseError>
 }
@@ -603,7 +618,7 @@ export interface SessionStoreShape {
     readonly launchedFrom?: Option.Option<string>
   }) => Effect.Effect<SessionSaver>
   readonly expired: Effect.Effect<ReadonlyArray<SessionId>>
-  readonly forget: (id: SessionId) => Effect.Effect<void>
+  readonly forget: (id: SessionId) => Effect.Effect<void, SessionDatabaseError>
   readonly namesTaken: (names: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>>
   readonly list: (
     limit: number,
@@ -642,6 +657,12 @@ export const notSavedOf = (error: SessionDatabaseError): NotSaved => ({
   message: `This session is not being saved. ${problemOf(error)}. Runbooks tries again at the session's next change; until then, opening this runbook again brings it back as it was last saved.`,
 })
 
+export const UNENCRYPTED_NOT_SAVED: NotSaved = {
+  message:
+    "Your progress isn't being saved. Runbooks will forget what you do here when you close this runbook, switch sessions or quit. The session's files are kept.",
+  unencrypted: true,
+}
+
 export const sessionsUnreadable = (error: SessionDatabaseError): SessionsUnreadable =>
   new SessionsUnreadable({ message: problemOf(error) })
 
@@ -649,6 +670,13 @@ const make = Effect.gen(function* () {
   const db = yield* SessionDatabase
   const cipher = yield* SessionCipher
   let warnedUnencrypted = false
+  const warnUnencrypted = Effect.suspend(() => {
+    if (warnedUnencrypted) return Effect.void
+    warnedUnencrypted = true
+    return Effect.logWarning(
+      "This system offers no encryption now, so sessions are saved without their values, runs or credentials.",
+    )
+  })
 
   const readEvent = (row: EventRow): Effect.Effect<SavedEvent> => {
     const { block, kind, version, runbookHash, fileHashes } = row
@@ -683,8 +711,15 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const id = sessionIdOf(row.id)
       if (Option.isNone(id)) return NONE
-      const events = yield* Effect.forEach(yield* db.events(row.id), readEvent)
+      const rows = yield* db.events(row.id)
+      const isUnsaved = ({ block, kind }: EventRow) =>
+        block === SESSION_STATES && kind === UNSAVED_KIND
+      const events = yield* Effect.forEach(
+        rows.filter((event) => !isUnsaved(event)),
+        readEvent,
+      )
       const session: SavedSession = {
+        ...(rows.some(isUnsaved) ? { unsaved: true as const } : {}),
         id: id.value,
         name: row.name,
         runbook: row.runbook,
@@ -736,6 +771,7 @@ const make = Effect.gen(function* () {
         launchedFrom,
       }
       let rowSaved = false
+      let markedUsed: number | undefined
       const rowWrites = yield* Semaphore.make(1)
       const changeRow = (change: (saved: SessionRow) => SessionRow) =>
         rowWrites.withPermit(
@@ -749,28 +785,54 @@ const make = Effect.gen(function* () {
         )
       yield* Effect.ignore(changeRow((first) => first))
       let currentHash = runbookHash
+      let locked = Option.isNone(yield* cipher.encrypt(Redacted.make("Runbooks")))
 
       const drop = (block: string, kind: SavedKind) => db.deleteEvent(id, block, kind)
 
+      if (locked) yield* warnUnencrypted
+      else yield* db.deleteEvent(id, SESSION_STATES, UNSAVED_KIND).pipe(Effect.catch(logStoreError))
+
+      let markedUnsaved = false
+      const markUnsaved = Effect.suspend(() =>
+        markedUnsaved
+          ? Effect.void
+          : Effect.flatMap(Clock.currentTimeMillis, (at) =>
+              db.putEvent({
+                session: id,
+                block: SESSION_STATES,
+                kind: UNSAVED_KIND,
+                version: SAVED_SESSION_VERSION,
+                at,
+                runbookHash: currentHash,
+                fileHashes: {},
+                payload: new Uint8Array(0),
+              }),
+            ),
+      ).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            markedUnsaved = true
+          }),
+        ),
+      )
+
       const put = (block: string, saved: Saved, files: Readonly<Record<string, string>>) =>
         Effect.gen(function* () {
+          if (locked) return "locked" as const
           const json = encodePayload(saved)
           if (json.length > MAX_SAVED_PAYLOAD_CHARS) {
             const whose = block === SESSION_STATES ? "The session" : `${block}'s`
             yield* Effect.logWarning(
               `${whose} ${saved.kind} was not saved: its ${json.length} characters are over the ${MAX_SAVED_PAYLOAD_CHARS} a saved state may hold.`,
             )
-            return yield* drop(block, saved.kind)
+            yield* drop(block, saved.kind)
+            return "saved" as const
           }
           const payload = yield* cipher.encrypt(Redacted.make(json))
           if (Option.isNone(payload)) {
-            if (!warnedUnencrypted) {
-              warnedUnencrypted = true
-              yield* Effect.logWarning(
-                "This system offers no encryption now, so sessions are saved without their values, runs or credentials.",
-              )
-            }
-            return yield* drop(block, saved.kind)
+            locked = true
+            yield* warnUnencrypted
+            return "locked" as const
           }
           yield* db.putEvent({
             session: id,
@@ -782,16 +844,23 @@ const make = Effect.gen(function* () {
             fileHashes: files,
             payload: payload.value,
           })
+          return "saved" as const
         })
 
       return {
         saveRow: Effect.suspend(() => (rowSaved ? Effect.void : changeRow((unsaved) => unsaved))),
+        locked: () => locked,
         put,
         drop,
+        forsake: (block, kinds) =>
+          Effect.andThen(
+            markUnsaved,
+            Effect.forEach(kinds, (kind) => drop(block, kind), { discard: true }),
+          ),
         review: (saved) => put(SESSION_STATES, { kind: "review", payload: saved }, {}),
         ticks: (saved) =>
           Object.keys(saved.ticks).length === 0
-            ? drop(SESSION_STATES, "ticks")
+            ? Effect.as(drop(SESSION_STATES, "ticks"), "saved" as const)
             : put(SESSION_STATES, { kind: "ticks", payload: saved }, {}),
         trust: (hash) => changeRow((saved) => ({ ...saved, trusted: Option.some(hash) })),
         untrust: rowWrites.withPermit(
@@ -813,15 +882,23 @@ const make = Effect.gen(function* () {
                   finishedAt: Option.orElse(saved.finishedAt, () => Option.some(at)),
                 })),
           ),
+        markUsed: (at, save) =>
+          rowWrites.withPermit(
+            Effect.suspend(() => {
+              markedUsed = at
+              row = { ...row, usedAt: at }
+              return save && rowSaved ? db.putSession(row) : Effect.void
+            }),
+          ),
         close: (nextSequence) =>
-          Effect.flatMap(Clock.currentTimeMillis, (usedAt) =>
-            changeRow((saved) => ({ ...saved, usedAt, nextSequence })),
+          Effect.flatMap(Clock.currentTimeMillis, (now) =>
+            changeRow((saved) => ({ ...saved, usedAt: markedUsed ?? now, nextSequence })),
           ),
         rename: (next) => changeRow((saved) => ({ ...saved, name: next })),
       } satisfies SessionSaver
     })
 
-  const forget = (id: string) => db.deleteSession(id).pipe(Effect.catch(logStoreError))
+  const forget = (id: string) => db.deleteSession(id)
 
   const expired = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis
@@ -942,14 +1019,17 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
   keep: () =>
     Effect.succeed({
       saveRow: Effect.void,
-      put: () => Effect.void,
+      locked: () => false,
+      put: () => Effect.succeed("saved" as const),
       drop: () => Effect.void,
-      review: () => Effect.void,
-      ticks: () => Effect.void,
+      forsake: () => Effect.void,
+      review: () => Effect.succeed("saved" as const),
+      ticks: () => Effect.succeed("saved" as const),
       trust: () => Effect.void,
       untrust: Effect.void,
       runbookChanged: () => Effect.void,
       finish: () => Effect.void,
+      markUsed: () => Effect.void,
       close: () => Effect.void,
       rename: () => Effect.void,
     }),

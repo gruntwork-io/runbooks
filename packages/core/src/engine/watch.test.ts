@@ -1394,6 +1394,24 @@ describe("a session's watcher", () => {
       expect(watching.calls).toEqual([DEPTH_0, FOLDER_WATCH])
     })
 
+    it.each(["resumed with nothing open", "resumed in place of another", "reset"] as const)(
+      "is watched in a session %s in an engine in `runbookAndFiles`, so the next run gets a save",
+      async (way) => {
+        const { result, watching } = await withWatch(
+          Effect.gen(function* () {
+            const rb = yield* TAKEN_UP[way]("off")
+            yield* rb.trust
+            yield* rb.write("/rb/lib.sh", "v2\n")
+            yield* tick(DEBOUNCE)
+            return ranWith(asTask((yield* rb.run("copy")).block))
+          }),
+          { appWatch: "runbookAndFiles", runbook: COPIES, files: COPY_FILES },
+        )
+        expect(result).toEqual({ _tag: "Shown", value: "v2\n" })
+        expect(watching.calls).toEqual([DEPTH_0, FOLDER_WATCH])
+      },
+    )
+
     it("is watched beside the folder of a script file in a folder a copy leaves out", async () => {
       const { watching } = await withWatch(opened("runbookAndFiles"), {
         runbook: runbookOf(

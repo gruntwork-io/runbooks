@@ -323,29 +323,73 @@ describe("saving a session", () => {
     ).toEqual(Option.some({ usedAt: 2_000, trusted: Option.some(hashOf("d")), nextSequence: 12 }))
   })
 
-  it("saves no state where the system cannot encrypt, drops what it saved before, and keeps the row", async () => {
+  it("saves no state where the system cannot encrypt, keeps what it saved before, and keeps the row", async () => {
     const database = memorySessionDatabase()
     await withStore(
       Effect.flatMap(keep(), (saver) => saver.put(blockId("form"), values({ a: "1" }), {})),
       { database },
     )
-    expect(database.events()).toHaveLength(1)
-    const { warnings } = await withStore(
+    const before = database.events()
+    expect(before).toHaveLength(1)
+    const { result, warnings } = await withStore(
       Effect.gen(function* () {
         const saver = yield* keep()
-        yield* saver.put(blockId("form"), values({ token: "form-SECRET" }), {})
-        yield* saver.put(blockId("cloud"), LOGIN, {})
+        const outcomes = [
+          yield* saver.put(blockId("form"), values({ token: "form-SECRET" }), {}),
+          yield* saver.put(blockId("cloud"), LOGIN, {}),
+        ]
         yield* saver.trust(hashOf("d"))
+        return { locked: saver.locked(), outcomes }
       }),
       { database, cipher: { available: false } },
     )
-    expect(database.events()).toEqual([])
+    expect(result).toEqual({ locked: true, outcomes: ["locked", "locked"] })
+    expect(database.events()).toEqual(before)
     expect(database.sessions().map((session) => session.trusted)).toEqual([
       Option.some(hashOf("d")),
     ])
     expect(warnings).toEqual([
       "This system offers no encryption now, so sessions are saved without their values, runs or credentials.",
     ])
+  })
+
+  it("marks a forsaken block with a row that holds nothing, until a save can encrypt again", async () => {
+    const database = memorySessionDatabase()
+    await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        yield* saver.put(blockId("form"), values({ a: "1" }), {})
+        yield* saver.put(blockId("deploy"), DONE, {})
+      }),
+      { database },
+    )
+    const rows = () =>
+      database.events().map(({ block, kind, payload }) => [block, kind, payload.length > 0])
+    const latest = Effect.flatMap(SessionStore, (store) => store.latest(RUNBOOK))
+    await withStore(
+      Effect.flatMap(keep(), (saver) => saver.forsake("form", ["values", "run"])),
+      { database, cipher: { available: false } },
+    )
+    expect(rows()).toEqual([
+      ["deploy", "run", true],
+      ["", "unsaved", false],
+    ])
+    const locked = await withStore(latest, { database, cipher: { available: false } })
+    expect(Option.getOrUndefined(resumable(locked.result))?.unsaved).toBe(true)
+    await withStore(keep(), { database, cipher: { available: false } })
+    expect(rows()).toHaveLength(2)
+
+    const open = await withStore(
+      Effect.gen(function* () {
+        const found = resumable(yield* latest)
+        const saver = yield* keep()
+        return { found, locked: saver.locked() }
+      }),
+      { database },
+    )
+    expect(Option.getOrUndefined(open.result.found)?.unsaved).toBe(true)
+    expect(open.result.locked).toBe(false)
+    expect(rows()).toEqual([["deploy", "run", true]])
   })
 
   it("saves a form's values at the most a form may hold (`LIMITS.maxValuesChars`)", async () => {
@@ -412,7 +456,11 @@ describe("saving a session", () => {
       "SessionDatabaseError putSession",
     ])
     expect(result.latest).toEqual({ _tag: "None" })
-    expect(warnings).toEqual(["The session store could not latest: disk error"])
+    // The first is the row for unsaved changes, which opening with encryption takes away.
+    expect(warnings).toEqual([
+      "The session store could not deleteEvent: disk error",
+      "The session store could not latest: disk error",
+    ])
   })
 
   it("saves the session's row the database refused at first once asked again, and then a block's state", async () => {
@@ -2045,6 +2093,7 @@ describe("resuming a saved session", () => {
         [blockId("check"), FAILED.payload],
       ]),
       owned: new Map(),
+      ownedAlone: new Map(),
       credentials: new Map([[blockId("cloud"), LOGIN.payload]]),
       ticks: new Map(),
       resumed: { lastUsed: DateTime.makeUnsafe(86_400_000), problems: [] },

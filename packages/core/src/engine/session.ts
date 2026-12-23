@@ -351,12 +351,14 @@ import {
   type SavedFiles,
   type SavedEntered,
   type SavedKind,
+  type SaveOutcome,
   type SavedOutputs,
   savedTicksOf,
   type SavedReview,
   type SavedOwned,
   type SavedRun,
   type SessionSaver,
+  UNENCRYPTED_NOT_SAVED,
 } from "./sessionStore.ts"
 import { makeWindow, type Window, type WindowBounds } from "./window.ts"
 
@@ -1931,6 +1933,7 @@ interface SavedBlock {
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
   readonly kept: string | undefined
+  readonly actedAt: number | undefined
   readonly entered: EnteredOutputs | undefined
   readonly markedDone: boolean | undefined
 }
@@ -1954,9 +1957,33 @@ const NOTHING_SAVED: SavedBlock = {
   credential: undefined,
   env: undefined,
   kept: undefined,
+  actedAt: undefined,
   entered: undefined,
   markedDone: undefined,
 }
+
+/** A framed page fills its form as it loads, so only a reset of one is surely a person's. */
+const formChanged = (last: SavedBlock, now: SavedBlock): boolean => {
+  const byView =
+    now.form !== undefined &&
+    now.form.length > 0 &&
+    now.form.every(({ field }) => field.setBy === "view")
+  if (byView) return now.submitted !== last.submitted && now.submitted === "reset"
+  return (
+    (last.form !== undefined && now.form !== last.form) ||
+    (now.submitted ?? "never") !== (last.submitted ?? "never")
+  )
+}
+
+const somebodyChanged = (last: SavedBlock, now: SavedBlock): boolean =>
+  formChanged(last, now) ||
+  (now.run ?? null) !== (last.run ?? null) ||
+  now.wrote?.run !== last.wrote?.run ||
+  now.entered !== last.entered ||
+  (now.markedDone ?? false) !== (last.markedDone ?? false) ||
+  now.actedAt !== last.actedAt
+
+const FORSAKEN_KINDS = SAVED_BLOCK_KINDS.filter((kind) => kind !== "owned")
 
 const savedEnteredOf = (entered: EnteredOutputs): SavedEntered => ({
   outputs: Object.fromEntries(
@@ -2138,6 +2165,20 @@ const savedResetOf = (wrote: Wrote): SavedRun => ({
     wrote.filesTruncated,
   ),
 })
+
+/** No hashes: an unsaved run may have written any of these, so no difference is known to be anyone's. */
+const wroteFromOwned = (owned: SavedOwned): Wrote | undefined => {
+  if (owned.output === "") return undefined
+  const paths = [...owned.files, ...(owned.kept ?? [])].map(([at]) =>
+    nodePath.join(owned.output, at),
+  )
+  return {
+    run: crypto.randomUUID(),
+    files: new Map(paths.map((file) => [file, "created" as const])),
+    filesTruncated: owned.cut === true,
+    written: { seeded: paths },
+  }
+}
 
 const restoredWrote = (saved: SavedRun, owned: SavedOwned | undefined): Wrote | undefined => {
   if (saved._tag !== "Reset") return undefined
@@ -2566,6 +2607,7 @@ export interface Session {
   readonly instructionModeChanged: Effect.Effect<void>
   readonly outputs: () => Record<string, Record<string, OutputView>>
   readonly repositories: () => ReadonlyArray<RepositoryRef>
+  readonly markUsed: (at: number, save: boolean) => Effect.Effect<boolean>
   readonly close: Effect.Effect<void>
   readonly closing: () => boolean
   /** Told who asks for each step that changes the session, before anything judges it. */
@@ -2670,7 +2712,7 @@ const openSession = Effect.fnUntraced(function* (
     | undefined
   let heldShown: ReloadHeld | undefined
   let unwatched: Unwatched | undefined
-  let notSaved: NotSaved | undefined
+  let notSaved: NotSaved | undefined = saver.locked() ? UNENCRYPTED_NOT_SAVED : undefined
   let finishedBy: { readonly finished: Finished; logged: boolean } | undefined
   let documentView = documentViewOf(document, opening.props, texts)
   let slots = slotsOf(document)
@@ -2989,6 +3031,19 @@ const openSession = Effect.fnUntraced(function* (
       record.entered = restoredEntered(entered)
     if (resume?.markedDone.has(slot.id) === true && blockIndices.get(slot.id) === slot.index)
       record.markedDone = true
+    const owned = resume?.owned.get(slot.id)
+    if (slot.node.class === "task") {
+      const alone = resume?.ownedAlone.get(slot.id)
+      if (alone !== undefined) record.wrote = wroteFromOwned(alone)
+      if (owned?.agentChange === true)
+        record.readsChanged = {
+          seen: "",
+          sources: [],
+          repository: undefined,
+          signIns: new Map(),
+          by: new Set<Origin>(["agent"]),
+        }
+    }
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
     if (slot.node._tag === "Configured" && slot.node.class === "form" && form !== undefined)
@@ -3006,17 +3061,8 @@ const openSession = Effect.fnUntraced(function* (
           break
       }
     if (slot.node.class === "task") {
-      const owned = resume?.owned.get(slot.id)
       record.run = restoredRun(slot, saved, owned)
       record.wrote = restoredWrote(saved, owned)
-      if (owned?.agentChange === true)
-        record.readsChanged = {
-          seen: "",
-          sources: [],
-          repository: undefined,
-          signIns: new Map(),
-          by: new Set<Origin>(["agent"]),
-        }
     }
   }
 
@@ -3045,7 +3091,7 @@ const openSession = Effect.fnUntraced(function* (
     state: CredentialState | undefined,
     env: CredentialEnv | undefined,
     files: Readonly<Record<string, string>>,
-  ): Effect.Effect<void, SessionDatabaseError> | undefined => {
+  ): Effect.Effect<SaveOutcome | void, SessionDatabaseError> | undefined => {
     switch (state?._tag) {
       case "Ready":
         return env === undefined
@@ -3075,180 +3121,229 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const persist: Effect.Effect<void> = Effect.uninterruptible(
-    saving.withPermit(
+  const forsaken = new Map<string, ReadonlyArray<SavedKind>>()
+
+  const savedNow = (slot: Slot): SavedBlock => {
+    const blockRecord = records.get(slot.index)
+    const run = blockRecord?.run
+    const task = slot.node.class === "task"
+    const credential = credentialSlotAt.has(slot.index)
+    const login = credential ? credentials.stateOf(slot.index) : undefined
+    return {
+      form: blockRecord?.form?.now,
+      submitted: slot.node.class === "form" ? submitStateOf(slot.index) : undefined,
+      run: task ? (run?.state ?? null) : undefined,
+      wrote: task && run === undefined ? blockRecord?.wrote : undefined,
+      written: task
+        ? ((run === undefined ? blockRecord?.wrote?.written : run.written) ?? null)
+        : undefined,
+      agentChange: task ? blockRecord?.readsChanged?.by.has("agent") === true : undefined,
+      credential: login,
+      env: credential ? store.get(slot.id) : undefined,
+      // A value newly kept masked changes what a login saves, not its state.
+      kept:
+        login?._tag === "Ready"
+          ? JSON.stringify(Array.from(credentials.sourceSecrets(slot.index)))
+          : undefined,
+      actedAt: credential ? credentials.actedAt(slot.index) : undefined,
+      entered: blockRecord?.entered,
+      markedDone: blockRecord?.markedDone === true,
+    }
+  }
+
+  const savePass: Effect.Effect<void> = Effect.suspend(() => {
+    const locked = saver.locked()
+    let runbookChanged: Effect.Effect<void> = Effect.void
+    if (savedRunbook !== document.hash.runbook) {
+      savedRunbook = document.hash.runbook
+      runbookChanged = saver.runbookChanged(savedRunbook)
+    }
+    const problems = new Set<string>()
+    const warnOf = (error: SessionDatabaseError) =>
       Effect.suspend(() => {
-        let runbookChanged: Effect.Effect<void> = Effect.void
-        if (savedRunbook !== document.hash.runbook) {
-          savedRunbook = document.hash.runbook
-          runbookChanged = saver.runbookChanged(savedRunbook)
-        }
-        const problems = new Set<string>()
-        const warnOf = (error: SessionDatabaseError) =>
-          Effect.suspend(() => {
-            const problem = problemOf(error)
-            const told = refusalsWarned.has(problem) || problems.has(problem)
-            problems.add(problem)
-            return told ? Effect.void : Effect.logWarning(problem)
-          })
-        let lastRefusal: SessionDatabaseError | undefined
-        const noteRefusal = (error: SessionDatabaseError) =>
-          Effect.suspend(() => {
-            lastRefusal = error
-            return warnOf(error)
-          })
-        const writes: Array<Effect.Effect<void>> = []
-        const write = (save: Effect.Effect<void, SessionDatabaseError>, done: () => void) =>
-          writes.push(save.pipe(Effect.andThen(Effect.sync(done)), Effect.catch(noteRefusal)))
-        const record = saved
-        if (trust._tag === "Trusted" && trust.chosen && !record.trust)
-          write(saver.trust(document.hash.combined), () => {
-            record.trust = true
-          })
-        if (finishedBy !== undefined)
-          write(saver.finish(DateTime.toEpochMillis(finishedBy.finished.at)), () => {})
-        if (sessionName !== savedName) {
-          const name = sessionName
-          writes.push(
-            saver.rename(name).pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  savedName = name
-                }),
-              ),
-              Effect.catch(warnOf),
-            ),
-          )
-        }
-        if (review !== undefined && review !== savedReview) {
-          const reviewed = review
-          write(saver.review(reviewed), () => {
-            savedReview = reviewed
-          })
-        }
-        if (ticks !== savedTicks) {
-          const ticked = ticks
-          write(saver.ticks(savedTicksOf(ticked)), () => {
-            savedTicks = ticked
-          })
-        }
-        for (const block of removedSaved)
-          write(
-            Effect.forEach(SAVED_BLOCK_KINDS, (kind) => saver.drop(block, kind), {
-              discard: true,
-            }),
-            () => {
-              removedSaved.delete(block)
-              const back = slots.find((slot) => slot.id === block)
-              if (back !== undefined) record.blocks.delete(back.index)
-            },
-          )
-        let marks = writes.length
-        for (const slot of slots) {
-          if (blockIndices.get(slot.id) !== slot.index) continue
-          const last = record.blocks.get(slot.index) ?? NOTHING_SAVED
-          const mark = (part: Partial<SavedBlock>) => () => {
-            record.blocks.set(slot.index, {
-              ...(record.blocks.get(slot.index) ?? NOTHING_SAVED),
-              ...part,
-            })
-          }
-          const files = fileHashes.get(slot.id) ?? {}
-          const form = formNowAt(slot.index)
-          if (form !== undefined && form !== last.form)
-            write(
-              saver.put(slot.id, { kind: "values", payload: savedValuesOf(form) }, files),
-              mark({ form }),
-            )
-          const submitState = submitStateOf(slot.index)
-          if (slot.node.class === "form" && submitState !== last.submitted)
-            write(
-              submitState === "submitted"
-                ? saver.put(slot.id, SUBMITTED, files)
-                : submitState === "reset"
-                  ? saver.put(slot.id, RESET_AFTER_SUBMIT, files)
-                  : saver.drop(slot.id, "run"),
-              mark({ submitted: submitState }),
-            )
-          const run = runAt(slot.index)
-          const state = run?.state ?? null
-          const wrote = run === undefined ? records.get(slot.index)?.wrote : undefined
-          if (slot.node.class === "task" && (state !== last.run || wrote !== last.wrote))
-            write(
-              run !== undefined
-                ? saver.put(slot.id, { kind: "run", payload: savedRunOf(run) }, files)
-                : wrote !== undefined
-                  ? saver.put(slot.id, { kind: "run", payload: savedResetOf(wrote) }, files)
-                  : saver.drop(slot.id, "run"),
-              mark({ run: state, wrote }),
-            )
-          const written =
-            (run === undefined ? records.get(slot.index)?.wrote?.written : run.written) ?? null
-          const agentChange = records.get(slot.index)?.readsChanged?.by.has("agent") === true
-          if (
-            slot.node.class === "task" &&
-            (written !== last.written || agentChange !== last.agentChange)
-          ) {
-            const owned = savedWrittenOf(written, agentChange)
-            write(
-              owned === undefined
-                ? saver.drop(slot.id, "owned")
-                : saver.put(slot.id, { kind: "owned", payload: owned }, files),
-              mark({ written, agentChange }),
-            )
-            // Before any value, so a crash between two writes saves no agent's value unmarked.
-            if (agentChange) writes.splice(marks++, 0, ...writes.splice(-1))
-          }
-          const entered = records.get(slot.index)?.entered
-          if (entered !== last.entered)
-            write(
-              entered === undefined
-                ? saver.drop(slot.id, "entered")
-                : saver.put(slot.id, { kind: "entered", payload: savedEnteredOf(entered) }, files),
-              mark({ entered }),
-            )
-          const markedDone = records.get(slot.index)?.markedDone === true
-          if (markedDone !== (last.markedDone ?? false))
-            write(
-              markedDone
-                ? saver.put(slot.id, { kind: "markedDone", payload: {} }, files)
-                : saver.drop(slot.id, "markedDone"),
-              mark({ markedDone }),
-            )
-          const credential = credentialSlotAt.get(slot.index)
-          const login = credential === undefined ? undefined : credentials.stateOf(slot.index)
-          const env = store.get(slot.id)
-          // A value newly kept masked changes what a login saves, not its state.
-          const kept =
-            login?._tag === "Ready"
-              ? JSON.stringify(Array.from(credentials.sourceSecrets(slot.index)))
-              : undefined
-          if (
-            credential !== undefined &&
-            (login !== last.credential || env !== last.env || kept !== last.kept)
-          ) {
-            const loginWrite = credentialWrite(credential, login, env, files)
-            const marked = mark({ credential: login, env, kept })
-            if (loginWrite === undefined) marked()
-            else write(loginWrite, marked)
-          }
-        }
-        return runbookChanged.pipe(
-          Effect.andThen(saver.saveRow),
-          Effect.matchEffect({
-            onFailure: noteRefusal,
-            onSuccess: () => Effect.all(writes, { discard: true }),
+        const problem = problemOf(error)
+        const told = refusalsWarned.has(problem) || problems.has(problem)
+        problems.add(problem)
+        return told ? Effect.void : Effect.logWarning(problem)
+      })
+    let lastRefusal: SessionDatabaseError | undefined
+    const noteRefusal = (error: SessionDatabaseError) =>
+      Effect.suspend(() => {
+        lastRefusal = error
+        return warnOf(error)
+      })
+    const writes: Array<Effect.Effect<void>> = []
+    const write = (save: Effect.Effect<unknown, SessionDatabaseError>, done: () => void) =>
+      writes.push(save.pipe(Effect.andThen(Effect.sync(done)), Effect.catch(noteRefusal)))
+    const writeState = (
+      save: Effect.Effect<SaveOutcome | void, SessionDatabaseError>,
+      done: () => void,
+    ) =>
+      writes.push(
+        Effect.suspend(() => (saver.locked() ? Effect.succeed("locked" as const) : save)).pipe(
+          Effect.map((outcome) => {
+            if (outcome !== "locked") done()
           }),
+          Effect.catch(noteRefusal),
+        ),
+      )
+    const record = saved
+    if (trust._tag === "Trusted" && trust.chosen && !record.trust)
+      write(saver.trust(document.hash.combined), () => {
+        record.trust = true
+      })
+    if (finishedBy !== undefined)
+      write(saver.finish(DateTime.toEpochMillis(finishedBy.finished.at)), () => {})
+    if (sessionName !== savedName) {
+      const name = sessionName
+      writes.push(
+        saver.rename(name).pipe(
           Effect.andThen(
-            Effect.suspend(() => {
-              refusalsWarned = problems
-              return sayNotSaved(lastRefusal === undefined ? undefined : notSavedOf(lastRefusal))
+            Effect.sync(() => {
+              savedName = name
             }),
           ),
+          Effect.catch(warnOf),
+        ),
+      )
+    }
+    if (locked) {
+      savedReview = review
+      if (ticks !== savedTicks) {
+        savedTicks = ticks
+        forsaken.set("", ["ticks"])
+      }
+      removedSaved.clear()
+      for (const slot of slots) {
+        if (blockIndices.get(slot.id) !== slot.index) continue
+        const last = record.blocks.get(slot.index)
+        const now = savedNow(slot)
+        if (last !== undefined && somebodyChanged(last, now)) forsaken.set(slot.id, FORSAKEN_KINDS)
+        record.blocks.set(slot.index, now)
+      }
+      for (const [block, kinds] of forsaken)
+        write(saver.forsake(block, kinds), () => forsaken.delete(block))
+    } else {
+      if (review !== undefined && review !== savedReview) {
+        const reviewed = review
+        writeState(saver.review(reviewed), () => {
+          savedReview = reviewed
+        })
+      }
+      if (ticks !== savedTicks) {
+        const ticked = ticks
+        writeState(saver.ticks(savedTicksOf(ticked)), () => {
+          savedTicks = ticked
+        })
+      }
+      for (const block of removedSaved)
+        writeState(
+          Effect.forEach(SAVED_BLOCK_KINDS, (kind) => saver.drop(block, kind), {
+            discard: true,
+          }),
+          () => {
+            removedSaved.delete(block)
+            const back = slots.find((slot) => slot.id === block)
+            if (back !== undefined) record.blocks.delete(back.index)
+          },
         )
+      let marks = writes.length
+      for (const slot of slots) {
+        if (blockIndices.get(slot.id) !== slot.index) continue
+        const last = record.blocks.get(slot.index) ?? NOTHING_SAVED
+        const now = savedNow(slot)
+        const mark = (part: Partial<SavedBlock>) => () => {
+          record.blocks.set(slot.index, {
+            ...(record.blocks.get(slot.index) ?? NOTHING_SAVED),
+            ...part,
+          })
+        }
+        const files = fileHashes.get(slot.id) ?? {}
+        const { form, submitted, run: state, wrote, written, agentChange } = now
+        if (form !== undefined && form !== last.form)
+          writeState(
+            saver.put(slot.id, { kind: "values", payload: savedValuesOf(form) }, files),
+            mark({ form }),
+          )
+        if (submitted !== undefined && submitted !== last.submitted)
+          writeState(
+            submitted === "submitted"
+              ? saver.put(slot.id, SUBMITTED, files)
+              : submitted === "reset"
+                ? saver.put(slot.id, RESET_AFTER_SUBMIT, files)
+                : saver.drop(slot.id, "run"),
+            mark({ submitted }),
+          )
+        const run = runAt(slot.index)
+        if (slot.node.class === "task" && (state !== last.run || wrote !== last.wrote))
+          writeState(
+            run !== undefined
+              ? saver.put(slot.id, { kind: "run", payload: savedRunOf(run) }, files)
+              : wrote !== undefined
+                ? saver.put(slot.id, { kind: "run", payload: savedResetOf(wrote) }, files)
+                : saver.drop(slot.id, "run"),
+            mark({ run: state, wrote }),
+          )
+        if (
+          written !== undefined &&
+          agentChange !== undefined &&
+          (written !== last.written || agentChange !== last.agentChange)
+        ) {
+          const owned = savedWrittenOf(written, agentChange)
+          writeState(
+            owned === undefined
+              ? saver.drop(slot.id, "owned")
+              : saver.put(slot.id, { kind: "owned", payload: owned }, files),
+            mark({ written, agentChange }),
+          )
+          // Before any value, so a crash between two writes saves no agent's value unmarked.
+          if (agentChange) writes.splice(marks++, 0, ...writes.splice(-1))
+        }
+        const { entered, markedDone } = now
+        if (entered !== last.entered)
+          writeState(
+            entered === undefined
+              ? saver.drop(slot.id, "entered")
+              : saver.put(slot.id, { kind: "entered", payload: savedEnteredOf(entered) }, files),
+            mark({ entered }),
+          )
+        if (markedDone !== (last.markedDone ?? false))
+          writeState(
+            markedDone
+              ? saver.put(slot.id, { kind: "markedDone", payload: {} }, files)
+              : saver.drop(slot.id, "markedDone"),
+            mark({ markedDone }),
+          )
+        const credential = credentialSlotAt.get(slot.index)
+        const { credential: login, env, kept, actedAt } = now
+        if (
+          credential !== undefined &&
+          (login !== last.credential || env !== last.env || kept !== last.kept)
+        ) {
+          const loginWrite = credentialWrite(credential, login, env, files)
+          const marked = mark({ credential: login, env, kept, actedAt })
+          if (loginWrite === undefined) marked()
+          else writeState(loginWrite, marked)
+        }
+      }
+    }
+    return runbookChanged.pipe(
+      Effect.andThen(saver.saveRow),
+      Effect.matchEffect({
+        onFailure: noteRefusal,
+        onSuccess: () => Effect.all(writes, { discard: true }),
       }),
-    ),
-  )
+      Effect.andThen(
+        Effect.suspend(() => {
+          if (!locked && saver.locked()) return savePass
+          refusalsWarned = problems
+          if (saver.locked()) return sayNotSaved(UNENCRYPTED_NOT_SAVED)
+          return sayNotSaved(lastRefusal === undefined ? undefined : notSavedOf(lastRefusal))
+        }),
+      ),
+    )
+  })
+  const persist: Effect.Effect<void> = Effect.uninterruptible(saving.withPermit(savePass))
 
   const sayNotSaved = (next: NotSaved | undefined): Effect.Effect<void> =>
     Effect.suspend(() => {
@@ -7935,6 +8030,11 @@ const openSession = Effect.fnUntraced(function* (
     },
 
     closing,
+    markUsed: (at, save) =>
+      saver.markUsed(at, save).pipe(
+        Effect.as(save),
+        Effect.catch((error) => Effect.as(logStoreError(error), false)),
+      ),
     close: lock.withPermit(
       Effect.uninterruptible(
         Effect.gen(function* () {

@@ -50,13 +50,9 @@ describe("the Custom CA Certificate menu item", () => {
       ])
   })
 
-  it("is where a certificate failure's words send the person: the app menu, Runbooks, on macOS, and Help on Windows and Linux", () => {
+  it("is named as a certificate failure's words name the window's Menu item", () => {
     const [mac] = customCaMenu("darwin")
-    expect(CUSTOM_CA_ITEM).toStartWith(`${mac?.item.label}, in the Runbooks menu on macOS`)
-    expect(mac?.menu).toBe("app")
-    expect(CUSTOM_CA_ITEM).toEndWith("or the Help menu on Windows and Linux")
-    for (const platform of ["linux", "win32"] as const)
-      expect(customCaMenu(platform)[0]?.menu).toBe("Help")
+    expect(CUSTOM_CA_ITEM).toBe(`${mac?.item.label}, in the Menu at the top right of the window`)
   })
 })
 

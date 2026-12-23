@@ -720,6 +720,7 @@ describe("resolveRemoteRunbook (real git)", () => {
     nodeFs.writeFileSync(nodePath.join(repo, "README.md"), "readme\n")
     nodeFs.writeFileSync(nodePath.join(repo, "runbooks", "vpc", "runbook.mdx"), "# VPC\n")
     nodeFs.writeFileSync(nodePath.join(repo, "docs", "guide.md"), "# guide\n")
+    nodeFs.writeFileSync(nodePath.join(repo, "docs", "todo.txt"), "# todo\n")
     nodeFs.symlinkSync(nodePath.join(root, "outside"), nodePath.join(repo, "runbooks", "escape"))
     git(repo, "init", "-b", "main")
     git(repo, "add", ".")
@@ -790,6 +791,35 @@ describe("resolveRemoteRunbook (real git)", () => {
     expect(nodePath.basename(nodePath.dirname(runbook))).toBe("repo")
     expect(nodeFs.readFileSync(runbook, "utf8")).toBe("# Aux\n")
   }, 30_000)
+
+  it.each([
+    ["a go-getter source", "git::https://git.example.com/org/repo.git//docs/todo.txt?ref=main"],
+    ["a browser URL", "https://git.example.com/org/repo/blob/main/docs/todo.txt"],
+  ])(
+    "refuses %s of a file that isn't a runbook once it is downloaded, and deletes that download only",
+    async (_kind, source) => {
+      const folder = nodeFs.mkdtempSync(nodePath.join(root, "refused-"))
+      const earlier = await openIn(
+        folder,
+        "git::https://git.example.com/org/repo.git//runbooks/vpc",
+      )
+      nodeFs.writeFileSync(nodePath.join(folder, "kept.txt"), "kept\n")
+      const before = nodeFs.readdirSync(folder).sort()
+      spawns.length = 0
+
+      const error = await openErrorIn(folder, source)
+
+      expect(error).toMatchObject({
+        _tag: "RemoteSourceError",
+        message:
+          "This isn't a runbook. A runbook is a .mdx or .md file, or a folder that has a runbook.mdx.",
+      })
+      expect(spawns.some((spawn) => spawn.args[0] === "clone")).toBe(true)
+      expect(nodeFs.readdirSync(folder).sort()).toEqual(before)
+      expect(nodeFs.readFileSync(earlier, "utf8")).toBe("# VPC\n")
+    },
+    30_000,
+  )
 
   it("clones into a folder of its own in the clones folder, readable by its owner only", async () => {
     const source = "git::https://git.example.com/org/setup-vpc.git"

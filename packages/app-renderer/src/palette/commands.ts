@@ -47,7 +47,7 @@ export const COMMAND_GROUPS = [
 ] as const
 export type CommandGroup = (typeof COMMAND_GROUPS)[number]
 
-export const HEADER_MENU_SECTIONS = ["Logs", "Session", "Connections"] as const
+export const HEADER_MENU_SECTIONS = ["Runbook", "Logs", "Session", "Connections"] as const
 export type HeaderMenuSection = (typeof HEADER_MENU_SECTIONS)[number]
 
 interface Listed {
@@ -273,7 +273,7 @@ const findCommands: CommandSource = ({ navigation }) => {
     icon: SearchIcon,
     keywords: ["search"],
     shortcut: shortcutOf("F"),
-    unlisted: !runbookOpen,
+    headerMenu: "Runbook",
     run: () => find("open"),
   }
   const typed: Search = {

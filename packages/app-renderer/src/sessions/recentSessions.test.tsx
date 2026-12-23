@@ -12,7 +12,8 @@ const { RecentSessionsList } = await import("./recentSessions.tsx")
 const { makeSessionRequests } = await import("./requests.ts")
 const { Sessions } = await import("./sessionsDialog.tsx")
 const { Welcome } = await import("../welcome.tsx")
-const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
 const TEN = 10
@@ -34,7 +35,6 @@ const saved = (n: number, name: string, path: string, fields: Record<string, unk
   path,
   createdAt: hoursAgo(48),
   usedAt: hoursAgo(n),
-  open: false,
   runbookFound: true,
   ...fields,
 })
@@ -126,7 +126,9 @@ describe("the welcome screen's recent sessions", () => {
     const [button] = await screen.findAllByRole("button")
     expect(button?.textContent).toContain("U+202E")
     expect(button?.textContent).not.toMatch(/[\u202E\u200B]/u)
-    expect(button?.getAttribute("title")).toBe("/work/in[U+202E]fra[U+200B]x/runbook.mdx")
+    expect(button?.getAttribute("title")).toBe(
+      "in[U+202E]fra[U+200B]x (brave-badger)\n/work/in[U+202E]fra[U+200B]x/runbook.mdx",
+    )
   })
 
   it("resumes the session of the row that was clicked, replacing nothing, and tells the window which opened", async () => {
@@ -376,6 +378,118 @@ describe("a session deleted in the Sessions dialog over the start screen", () =>
     expect(recentNames()).toEqual(named(1, 2, 3))
     expect(dialogNames()).toEqual(named(1, 2, 3))
     expect(reads(main)).toBe(before)
+  })
+})
+
+describe("the focus and what is said, around a deleted recent session", () => {
+  const rowNamed = (n: number) =>
+    within(screen.getByRole("region", { name: "Recent sessions" })).getByRole("button", {
+      name: new RegExp(`\\(session-${n}\\)`),
+    })
+
+  const startScreen = async (count: number) => {
+    let left = several(1, count)
+    const deletion = later()
+    const main = fakeMain((tag, payload) => {
+      if (tag === "ListSavedSessions") return { sessions: left, more: false }
+      if (tag === "ResumeSession") return { _tag: "SessionOpen" }
+      if (tag !== "DeleteSavedSession") return undefined
+      return deletion.promise.then((result) => {
+        left = left.filter(({ session }) => session !== (payload as { session: string }).session)
+        return result
+      })
+    })
+    const engine = await clientOf(main)
+    const requests = makeSessionRequests()
+    render(
+      <>
+        <Sessions engine={engine} current={undefined} onOpened={() => {}} requests={requests} />
+        <Welcome
+          engine={engine}
+          requests={requests}
+          openFromUrl={() => {}}
+          onOpened={() => {}}
+          version="0.36.0"
+        />
+      </>,
+    )
+    await screen.findByRole("heading", { name: "Recent sessions" })
+    const user = userEvent.setup()
+    const deleteFrom = async (row: number, n = row) => {
+      act(() => rowNamed(row).focus())
+      act(() => requests.switchSession())
+      const dialog = screen.getByRole("dialog", { name: "Sessions" })
+      await user.click(await within(dialog).findByRole("button", { name: `Delete session-${n}` }))
+      await user.click(within(dialog).getByRole("button", { name: "Delete" }))
+    }
+    const close = async () => {
+      await user.keyboard("{Escape}")
+      await answersArrive()
+    }
+    const deleted = async () => {
+      deletion.answer({ _tag: "Deleted" })
+      await answersArrive()
+    }
+    return { user, requests, deleteFrom, close, deleted }
+  }
+
+  const firstWay = () => document.querySelector(".welcome button")
+
+  it.each([
+    ["the row that took its place", 3, 2, () => rowNamed(3)],
+    ["the row before it, for the last", 3, 3, () => rowNamed(2)],
+    ["the first button of the start screen, for the only one", 1, 1, firstWay],
+  ])("goes from a row that is gone as the dialog closes to %s", async (_, count, n, expected) => {
+    const { deleteFrom, close, deleted } = await startScreen(count)
+    await deleteFrom(n)
+    await deleted()
+    await close()
+    expect(document.activeElement).toBe(expected())
+    expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false)
+  })
+
+  it.each([
+    ["the row that took its place", 3, 2, () => rowNamed(3)],
+    ["the first button of the start screen, for the only one", 1, 1, firstWay],
+  ])("goes on, when its row goes after the dialog closed, to %s", async (_, count, n, expected) => {
+    const { deleteFrom, close, deleted } = await startScreen(count)
+    await deleteFrom(n)
+    await close()
+    expect(document.activeElement).toBe(rowNamed(n))
+    await deleted()
+    expect(document.activeElement).toBe(expected())
+    expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false)
+  })
+
+  it("stays on a row that wasn't deleted", async () => {
+    const { deleteFrom, close, deleted } = await startScreen(3)
+    await deleteFrom(1, 2)
+    await deleted()
+    await close()
+    expect(document.activeElement).toBe(rowNamed(1))
+  })
+
+  it.each([
+    ["goes with it", 2, false],
+    ["stays when another is deleted", 3, true],
+  ])("a message about a session %s", async (_, n, stays) => {
+    const { user, deleteFrom, close, deleted } = await startScreen(3)
+    await user.click(rowNamed(2))
+    const said = "An agent has session-2 open, so it can't be opened here."
+    expect((await screen.findByRole("alert")).textContent).toBe(said)
+    await deleteFrom(n)
+    await deleted()
+    await close()
+    expect(screen.queryByText(said) !== null).toBe(stays)
+  })
+
+  it("gives the whole of a session's name on hover, after its runbook's", async () => {
+    const name = "w".repeat(63)
+    await draw(listOf([saved(1, name, "/work/in\u202Efra/runbook.mdx")]))
+    const [button] = await screen.findAllByRole("button")
+    expect(button?.getAttribute("title")).toBe(
+      `in[U+202E]fra (${name})\n/work/in[U+202E]fra/runbook.mdx`,
+    )
   })
 })
 

@@ -647,7 +647,7 @@ describe("the OS trust store, read again", () => {
       const lastError = state?._tag === "SignedOut" ? state.lastError : undefined
       expect(lastError?.kind).toBe("tlsError")
       expect(lastError?.message).toStartWith(
-        `GitHub at ${standIn.url.host}: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store, then Check again or sign in again. Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)`,
+        `GitHub at ${standIn.url.host}: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Menu at the top right of the window, or install it in the system's trust store, then Check again or sign in again. Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)`,
       )
     } finally {
       void standIn.stop(true)

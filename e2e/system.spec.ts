@@ -262,7 +262,7 @@ test.describe("the application menu", () => {
       .toEqual([
         {
           kind: "error",
-          text: `\nRunbooks could not open ${notes}\nIt isn't a runbook. Drop a .mdx or .md file, or a folder that holds runbook.mdx.`,
+          text: `\nRunbooks could not open ${notes}\nThis isn't a runbook. A runbook is a .mdx or .md file, or a folder that has a runbook.mdx.`,
         },
       ])
     await dropFile(page, empty)
