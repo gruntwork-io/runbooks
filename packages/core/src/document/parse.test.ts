@@ -100,6 +100,12 @@ const parsed = (source: string): RunbookDocument => {
   return result.document
 }
 
+const refusedParse = (source: string) => {
+  const result = parse(source)
+  if (result._tag !== "Invalid") throw new Error("the runbook was not refused")
+  return result
+}
+
 const errors = (source: string): ReadonlyArray<ConfigError> => {
   const found = configErrors(parse(source))
   if (found.length === 0) throw new Error("no errors")
@@ -2400,15 +2406,11 @@ describe("parseRunbook", () => {
       const [error, ...rest] = errors(source(over))
       expect(rest).toEqual([])
       expect(error).toMatchObject({
-        code: "badProp",
+        code: "nameTooLong",
         message: `the id "${cut}" of <Run> is 101 characters long, and can have at most 100.`,
         location: { block: { tag: "Run", id: cut }, prop: "id", span: { start: { line: 2 } } },
       })
-      expect(parsed(source(over)).blocks.map((node) => node._tag)).toEqual([
-        "Misconfigured",
-        "Configured",
-        "Configured",
-      ])
+      expect(parse(source(over))._tag).toBe("Invalid")
     })
 
     it("refuses each output a block declares, and nothing that reads one has an error of its own", () => {
@@ -2421,16 +2423,20 @@ describe("parseRunbook", () => {
       const said = (name: string) =>
         `the name of the output "${name}" of <Run> is 101 characters long, and can have at most 100.`
       expect(brief(errors(source(over)))).toEqual([
-        ["badProp", 1, said(cut)],
-        ["badProp", 1, said(`x${cut.slice(1)}`)],
+        ["nameTooLong", 1, said(cut)],
+        ["nameTooLong", 1, said(`x${cut.slice(1)}`)],
       ])
     })
 
     it("refuses a long output's name beside another wrong prop of the block", () => {
       const source = `<Run id="a" command={5} outputs={["${over}"]} />`
-      expect(errors(source).map((error) => error.message)).toEqual([
-        `the name of the output "${cut}" of <Run> is 101 characters long, and can have at most 100.`,
-        "the `command` prop of <Run>: Expected string",
+      expect(brief(errors(source))).toEqual([
+        [
+          "nameTooLong",
+          1,
+          `the name of the output "${cut}" of <Run> is 101 characters long, and can have at most 100.`,
+        ],
+        ["badProp", 1, "the `command` prop of <Run>: Expected string"],
       ])
     })
   })
@@ -3597,7 +3603,7 @@ describe("parseRunbook", () => {
     it("quotes an id as a message quotes a name, its first 60 characters, in the warning for githubAuthId and for each *AuthId, and suggests none it cut", () => {
       const long = "x".repeat(100_000)
       const cut = `${"x".repeat(60)}…`
-      const alias = parsed(
+      const alias = refusedParse(
         `<Clone id="g" url="https://example.com/r.git" githubAuthId="${long}" />\n\n<GitHubLogin id="${long}" />`,
       )
       const [aliased] = alias.warnings.filter(({ code }) => code === "deprecatedProp")
@@ -3605,7 +3611,7 @@ describe("parseRunbook", () => {
         `\`githubAuthId\` still works as \`gitAuthId\`, its generic name: gitAuthId="${cut}" names the same block.`,
       )
       expect(aliased?.suggestion).toBeUndefined()
-      const read = parsed(
+      const read = refusedParse(
         `<Run id="a" command="ls" awsAuthId="${long}" githubAuthId="gh" />\n\n<CloudLogin id="${long}" />\n\n<GitHubLogin id="gh" />`,
       )
       expect(read.warnings.map((w) => [w.message.length < 1_000, w.suggestion])).toEqual([
@@ -3758,7 +3764,7 @@ describe("parseRunbook", () => {
     })
 
     it("quotes a long id cut at 60 characters", () => {
-      const long = "x".repeat(100_000)
+      const long = "x".repeat(100)
       const [warning] = unnamed(`<GitLogin id="${long}" />\n\n${CLONE}`)
       expect(warning?.message.length).toBeLessThan(1_000)
       expect(warning?.message).toContain(`gitAuthId="${"x".repeat(60)}…"`)

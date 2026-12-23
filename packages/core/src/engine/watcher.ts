@@ -37,6 +37,7 @@ export interface Watched {
   ) => Effect.Effect<void, UnknownSession>
   readonly isGone: () => boolean
   readonly refusedAsMissing: () => boolean
+  readonly refusedInFile: () => boolean
   readonly refusedUnread: () => boolean
   readonly unwatched: (
     message: string,
@@ -194,7 +195,11 @@ export const watchSession = (
       batch.paths.clear()
       if (paths.length > 0) yield* watched.filesChanged(paths)
       if ((runbook || look || folder) && (yield* missing)) return
-      if (runbook || (look && (yield* textOnDisk) !== watched.lastRead())) yield* reload
+      if (
+        runbook ||
+        (look && (watched.refusedInFile() || (yield* textOnDisk) !== watched.lastRead()))
+      )
+        yield* reload
       else if (folder) yield* watched.folderChanged?.() ?? Effect.void
     })
 
@@ -297,7 +302,7 @@ export const watchSession = (
             const news = touched(event, watched.runbook, watched.files(), ofFolder)
             if (event.type === "unlink" && news.runbook) lost = true
             if (news.runbook) askLook()
-            return Effect.succeed({ ...news, look: false })
+            return Effect.succeed({ ...news, look: reloads && watched.refusedInFile() })
           }
           return --starting === 0
             ? Effect.andThen(Deferred.succeed(ready, undefined), lookAtAll)

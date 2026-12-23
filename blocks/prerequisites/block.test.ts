@@ -997,10 +997,18 @@ describe("a Prerequisites that cannot run", () => {
 
   it("refuses a tool whose output would have a name of more than 100 characters", () => {
     const messages = (tool: string) =>
-      errorsOf(block('id="t" title="Tools"', `tools:\n  - ${tool}`)).map((e) => e.message)
+      errorsOf(block('id="t" title="Tools"', `tools:\n  - ${tool}`)).map((e) => [
+        e.code,
+        e.location.span.start.line,
+        e.message,
+      ])
     expect(messages("x".repeat(95))).toEqual([])
     expect(messages("x".repeat(96))).toEqual([
-      `the name of the output "${"x".repeat(60)}…" of <Prerequisites> is 101 characters long, and can have at most 100.`,
+      [
+        "nameTooLong",
+        1,
+        `the name of the output "${"x".repeat(60)}…" of <Prerequisites> is 101 characters long, and can have at most 100.`,
+      ],
     ])
   })
 

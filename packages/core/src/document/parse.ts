@@ -14,7 +14,12 @@ import {
   SchemaIssue,
 } from "effect"
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
-import { boilerplateFileIn, oneValueOf } from "../domain/boilerplate/formSpec.ts"
+import {
+  boilerplateFileIn,
+  longFieldNames,
+  longFieldNamesInFile,
+  oneValueOf,
+} from "../domain/boilerplate/formSpec.ts"
 import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { keepWholeNumbers } from "../domain/boilerplate/goYaml.ts"
 import { nodeAt, parseYaml, writtenIn, yamlData } from "./yamlData.ts"
@@ -357,6 +362,8 @@ function classTakes(block: AnyBlock): {
 
 const needsId = (block: AnyBlock): boolean => classTakes(block).id
 
+const hasFields = (block: AnyBlock): boolean => classTakes(block).fields
+
 const childrenPropOf = (block: AnyBlock): string | undefined =>
   block.children.kind === "yaml" || block.children.kind === "fence"
     ? block.children.prop
@@ -431,6 +438,7 @@ interface NamedFile {
   readonly prop?: string
   readonly span: Span
   readonly noun?: string
+  readonly holdsFields?: boolean
 }
 
 /** Finds, once the runbook is read, a warning's suggestion, or what to say in place of one. */
@@ -636,6 +644,7 @@ class Parse {
       }
       texts.set(named.index, own)
       fileBytes.set(named.index, ownBytes)
+      if (named.holdsFields === true) this.longFieldNamesAt(named, textsByPath(fact.texts))
       if (script) this.scriptFileReferences(named, fact.texts)
       else this.fileReads(named, fact.texts)
     }
@@ -1490,6 +1499,17 @@ class Parse {
     })
   }
 
+  private longFieldNamesAt({ path, where, prop }: NamedFile, texts: RunbookTexts): void {
+    const config = boilerplateFileIn(texts, path)
+    if (config === undefined) return
+    for (const { line, column, message } of longFieldNamesInFile(config.file, config.text))
+      this.error("nameTooLong", message, pointSpan(line, column), {
+        block: where,
+        ...(prop === undefined ? {} : { prop }),
+        file: namedFileLocation(this.options.file, config.file),
+      })
+  }
+
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     const walked = this.blocks[named.index]
     const inputs = new Map((walked?.inputs ?? []).map((input) => [input.path, input]))
@@ -1985,7 +2005,7 @@ class Parse {
     else this.unshownBlocks(node, block.children.kind, where, index)
     const yamlRead =
       block.children.kind !== "yaml" ||
-      this.yamlChildren(node, block.children.prop, input, where, index)
+      this.yamlChildren(node, block, block.children.prop, input, where, index)
     const fence = block.children.kind === "fence" ? lastFence(node) : undefined
     if (fence !== undefined && childrenProp !== undefined) input[childrenProp] = fence.value
 
@@ -2017,7 +2037,7 @@ class Parse {
       ? { props: props.success, without: new Set() }
       : withoutWrongProps(block, input, props.failure.issue)
     if (readable !== undefined) {
-      this.longOutputs(index, block, readable.props, written, span, where)
+      this.longOutputs(block, readable.props, written, span, where)
       const known = readable.props as Readonly<Record<string, unknown>>
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
       const scriptPaths = scriptPathsOf(block, readable.props)
@@ -2031,6 +2051,7 @@ class Parse {
           span: at?.span ?? span,
           ...(prop ? { prop } : {}),
           ...(scriptPaths.includes(file) ? { noun: "script file" } : noun),
+          holdsFields: hasFields(block),
         })
       }
       const furtherOf = block.runbookFilesFrom
@@ -2262,11 +2283,12 @@ class Parse {
       if (Option.isSome(id) && typeof prop.value === "string") {
         const tooLong = nameTooLong(prop.value)
         if (tooLong !== undefined)
-          this.error("badProp", `the id "${said(prop.value)}" of <${tag}> ${tooLong}.`, prop.span, {
-            block: { tag, id: prop.value },
-            prop: "id",
-            index,
-          })
+          this.error(
+            "nameTooLong",
+            `the id "${said(prop.value)}" of <${tag}> ${tooLong}.`,
+            prop.span,
+            { block: { tag, id: prop.value }, prop: "id" },
+          )
         return { id: id.value, asWritten: prop.value }
       }
       this.error(
@@ -2295,7 +2317,6 @@ class Parse {
   }
 
   private longOutputs(
-    index: number,
     block: AnyBlock,
     props: unknown,
     written: ReadonlyMap<string, Written>,
@@ -2307,16 +2328,17 @@ class Parse {
       const tooLong = nameTooLong(name)
       if (tooLong === undefined) continue
       this.error(
-        "badProp",
+        "nameTooLong",
         `the name of the output "${said(name)}" of <${where.tag}> ${tooLong}.`,
         (prop === undefined ? undefined : written.get(prop)?.span) ?? span,
-        { block: where, ...(prop === undefined ? {} : { prop }), index },
+        { block: where, ...(prop === undefined ? {} : { prop }) },
       )
     }
   }
 
   private yamlChildren(
     node: MdxNode,
+    block: AnyBlock,
     prop: string,
     input: Record<string, unknown>,
     where: Where,
@@ -2356,7 +2378,18 @@ class Parse {
       return false
     }
     input[prop] = data.success
-    this.yamlRead.set(index, { doc, lines, start: spanOf(fence).start })
+    const start = spanOf(fence).start
+    this.yamlRead.set(index, { doc, lines, start })
+    if (hasFields(block))
+      for (const { path, message } of longFieldNames(data.success)) {
+        const { line, col } = lines.linePos(nodeAt(doc.contents, path)?.range?.[0] ?? 0)
+        this.error(
+          "nameTooLong",
+          `The YAML in <${where.tag}> isn't valid: ${message} (at ${path.map(String).join(".")}).`,
+          pointSpan(start.line + line, start.column - 1 + col),
+          { block: where, prop },
+        )
+      }
     return true
   }
 
