@@ -72,7 +72,116 @@ interface VariableCase extends Case {
 
 const NEEDS_A_NAME = "each variable in `variables` needs a `name`, its text"
 
+/** An unquoted value, and whether Boilerplate takes it as an `order` and as a setting that is text. */
+type Kind = "order" | "text" | "both" | "neither"
+
+const UNQUOTED: ReadonlyArray<readonly [kind: Kind, written: ReadonlyArray<string>]> = [
+  [
+    "neither",
+    [
+      "2.0",
+      "2.",
+      "1e3",
+      "09",
+      "9223372036854775808",
+      "18446744073709551616",
+      "99999999999999999999",
+      "0_8",
+      "1_000.5",
+      "1_0e3",
+      ".5_0",
+      ".inf",
+      ".nan",
+      "2001-12-14",
+      "2001-1-2",
+      "2001-12-14 10:00:00",
+      "2001-12-14  10:00:00",
+      "2001-12-14T10:00:00Z",
+    ],
+  ],
+  [
+    "order",
+    [
+      "1_0",
+      "1_",
+      "1__0",
+      "0b11",
+      "-0b11",
+      "-0o17",
+      "0X1F",
+      "0x_1F",
+      "1_000",
+      "0b101",
+      "010",
+      "0b+1",
+      "0b-1",
+      "0o+7",
+      "0o-7",
+    ],
+  ],
+  [
+    "text",
+    [
+      "1e400",
+      "0x10000000000000000",
+      "-0x8000000000000001",
+      "+0xFFFFFFFFFFFFFFFF",
+      "2001-13-45",
+      "2001-02-29",
+      "2001-12-14 10:00:00 -5",
+      "2001-12-14T10:00:00+25:00",
+      "_1",
+      "._5",
+      "1-2",
+      "12:30:45",
+      "yes",
+      "on",
+      "0x",
+      "0b102",
+      "1.2.3",
+      '"1_000"',
+      "'2001-12-14'",
+      '"1_0"',
+    ],
+  ],
+]
+
+const wholeNumber = 'the `order` of the field "Value" must be a whole number, such as 2'
+
+const unquoted: ReadonlyArray<VariableCase> = UNQUOTED.flatMap(([kind, written]) =>
+  written.flatMap((value): ReadonlyArray<VariableCase> => {
+    const order = kind === "order" || kind === "both"
+    const text = kind === "text" || kind === "both"
+    const quoted = `write it in quotes, as "${value}"`
+    return [
+      {
+        label: `order: ${value}`,
+        lines: ["- name: Value", `  order: ${value}`, "  default: x"],
+        valid: order,
+        ...(order ? {} : { at: [3, wholeNumber] }),
+      },
+      {
+        label: `name: ${value}`,
+        lines: [`- name: ${value}`, "  default: x"],
+        valid: text,
+        ...(text
+          ? {}
+          : { at: [2, `the \`name\` of a variable must be text, not \`${value}\`: ${quoted}`] }),
+      },
+      {
+        label: `description: ${value}`,
+        lines: ["- name: Value", `  description: ${value}`, "  default: x"],
+        valid: text,
+        ...(text
+          ? {}
+          : { at: [3, `the \`description\` of the field "Value" must be text: ${quoted}`] }),
+      },
+    ]
+  }),
+)
+
 const VARIABLES: ReadonlyArray<VariableCase> = [
+  ...unquoted,
   { label: 'name: "7"', lines: ['- name: "7"', "  default: x"], valid: true },
   {
     label: "name: 7",
@@ -117,6 +226,17 @@ const VARIABLES: ReadonlyArray<VariableCase> = [
     at: [2, NEEDS_A_NAME],
   },
   { label: "name: ''", lines: ["- name: ''", "  default: x"], valid: true, form: false },
+  {
+    label: "a name of 5,000 digits, too large for a number",
+    lines: [`- name: ${"1".repeat(5_000)}`, "  default: x"],
+    valid: true,
+  },
+  {
+    label: "a name of 5,000 digits after a point",
+    lines: [`- name: 1.${"1".repeat(5_000)}`, "  default: x"],
+    valid: false,
+    at: [2, `write it in quotes, as "1.${"1".repeat(58)}…"`],
+  },
   {
     label: 'description: "42"',
     lines: ["- name: Value", '  description: "42"', "  default: x"],
@@ -405,6 +525,77 @@ const DEPENDENCIES: ReadonlyArray<ConfigCase> = [
 
 const skipping = (...entries: string[]) => ["variables: []", "skip_files:", ...entries]
 
+const notText = (what: string, value: string) =>
+  `${what} must be text, not \`${value}\`: write it in quotes, as "${value}"`
+
+const UNQUOTED_IN_DEPENDENCIES: ReadonlyArray<ConfigCase> = ["2001-12-14", "1_000"].flatMap(
+  (value): ReadonlyArray<ConfigCase> => {
+    const refused = (
+      setting: string,
+      config: ReadonlyArray<string>,
+      line: number,
+      what: string,
+    ): ConfigCase => ({
+      label: `a dependency's ${setting}: ${value}`,
+      config,
+      valid: false,
+      at: [line, notText(what, value)],
+    })
+    const of = 'of the dependency "dep"'
+    return [
+      refused("name", withDependency({ name: value }), 3, "the `name` of a dependency"),
+      refused(
+        "template-url",
+        withDependency({ "template-url": value }),
+        4,
+        `the \`template-url\` ${of}`,
+      ),
+      refused(
+        "output-folder",
+        withDependency({ "output-folder": value }),
+        5,
+        `the \`output-folder\` ${of}`,
+      ),
+      refused("skip", withDependency({ skip: value }), 6, `the \`skip\` ${of}`),
+      refused(
+        "for_each item",
+        withDependency({ for_each: `[${value}]` }),
+        6,
+        `each item of the \`for_each\` ${of}`,
+      ),
+      refused(
+        "for_each_reference",
+        withDependency({ for_each_reference: value }),
+        6,
+        `the \`for_each_reference\` ${of}`,
+      ),
+      refused(
+        "var_files item",
+        withDependency({ var_files: `[${value}]` }),
+        6,
+        `each item of the \`var_files\` ${of}`,
+      ),
+    ]
+  },
+)
+
+const UNQUOTED_IN_SKIP_FILES: ReadonlyArray<ConfigCase> = ["2001-12-14", "1_000"].flatMap(
+  (value): ReadonlyArray<ConfigCase> =>
+    [
+      ["path", [`  - path: ${value}`], 3],
+      ["not_path", [`  - not_path: ${value}`], 3],
+      ["if", ["  - path: a.txt", `    if: ${value}`], 4],
+    ].map((entry) => {
+      const [key, lines, line] = entry as [string, ReadonlyArray<string>, number]
+      return {
+        label: `${key}: ${value}`,
+        config: skipping(...lines),
+        valid: false,
+        at: [line, notText(`the \`${key}\` of a \`skip_files\` entry`, value)],
+      }
+    }),
+)
+
 const SKIP_FILES: ReadonlyArray<ConfigCase> = [
   { label: "a path", config: skipping("  - path: a.txt"), valid: true },
   { label: "a not_path", config: skipping("  - not_path: out.txt"), valid: true },
@@ -467,8 +658,8 @@ const SKIP_FILES: ReadonlyArray<ConfigCase> = [
 ]
 
 describe.each([
-  ["a boilerplate.yml dependency's settings", DEPENDENCIES],
-  ["a boilerplate.yml skip_files entry", SKIP_FILES],
+  ["a boilerplate.yml dependency's settings", [...DEPENDENCIES, ...UNQUOTED_IN_DEPENDENCIES]],
+  ["a boilerplate.yml skip_files entry", [...SKIP_FILES, ...UNQUOTED_IN_SKIP_FILES]],
 ] as const)("%s", (_, cases) => {
   for (const { label, config, valid, at } of cases)
     it(`${label}: the CLI and the render check each ${verdictOf(valid)}`, async () => {

@@ -10,7 +10,7 @@ tests:
         error_contains: "set the root to pick a folder in"
       - block: two_roots
         expect: config_error
-        error_contains: "set `rootDir` or `gitCloneId`, not both"
+        error_contains: "set `rootDir` or `repository`, not both"
       - block: above
         expect: config_error
         error_contains: "not above the runbook's folder"

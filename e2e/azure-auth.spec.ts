@@ -389,7 +389,12 @@ test.describe("AzureAuth in the window", () => {
       args: [testdata("detect")],
       env: { ...DEV_MODE, CI_ARM_CLIENT_SECRET: SECRET },
     })
-    await expectCleanRunbook(page)
+    await expectCleanRunbook(page, {
+      warnings: [
+        /^No block names <AzureAuth id="azure">/,
+        /^No block names <AzureAuth id="created">/,
+      ],
+    })
     await trust(page)
     const azure = blockOf(page, "azure")
 

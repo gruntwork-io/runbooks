@@ -90,6 +90,8 @@ export const ConfigWarningCode = Schema.Literals([
   "referenceInScript",
   "unknownField",
   "unnamedGitCredential",
+  "unusedSignIn",
+  "unnamedRepository",
   "notCopied",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
@@ -111,6 +113,8 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   referenceInScript: "references in scripts",
   unknownField: "`env` values that read a field no form has",
   unnamedGitCredential: "blocks that name no git credential",
+  unusedSignIn: "sign-in blocks no block names",
+  unnamedRepository: "scripts that read `$REPO_FILES` and name no repository",
   notCopied: "files left out of scripts' copy of the runbook's folder",
 }
 

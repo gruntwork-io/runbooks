@@ -412,6 +412,13 @@ export const SCRUBBERS = {
     splits: false,
     fix: (how) => `make stripUrlCredentials remove a secret that is ${how}`,
   },
+  redactedUrl: {
+    label: "redactedUrl",
+    file: "packages/core/src/domain/boilerplate/redactedUrl.ts",
+    cases: SOURCE_SHAPES,
+    splits: false,
+    fix: (how) => `make redactedUrl hide a credential that is ${how}`,
+  },
   gitCredentialProvider: {
     label: "the git credential provider's sign-in error",
     file: "packages/core/src/domain/gitAuth/live.ts",

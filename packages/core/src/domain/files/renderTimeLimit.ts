@@ -1,9 +1,8 @@
 import { TaskFailed } from "@runbooks/blocks-core/contract"
-import { LIMITS } from "../../engine/protocol.ts"
 
-export const RENDER_TIME_LIMIT_MILLIS = LIMITS.previewTimeLimitMillis
+export const GENERATE_TIME_LIMIT_MILLIS = 60_000
 
-export const renderTookTooLong = (): TaskFailed =>
+export const renderTookTooLong = (millis: number): TaskFailed =>
   new TaskFailed({
-    message: `The template took over ${RENDER_TIME_LIMIT_MILLIS / 1000} seconds to render, so Runbooks stopped it.`,
+    message: `The template took over ${millis / 1000} seconds to render, so Runbooks stopped it.`,
   })

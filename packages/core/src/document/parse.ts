@@ -23,6 +23,7 @@ import {
   blocksOf,
   lookupOf,
   type Registry,
+  repositoryOutputOf,
   type Resolved,
   resolveTag,
   rolesPropOf,
@@ -89,12 +90,14 @@ import {
   type TooSlow,
 } from "./mdx.ts"
 import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
+import { redactedUrl } from "../domain/boilerplate/redactedUrl.ts"
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
 import {
   distinctOutputs,
+  outputsRead,
   referencesIn,
   rootReads,
   type TemplateReference,
@@ -330,6 +333,8 @@ class Parse {
   private readonly suggestAt = new Map<number, Written>()
   private readonly formsRead = new Map<number, ReadonlyArray<Field> | undefined>()
   private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
+  private readonly repoFilesIn = new Map<number, string>()
+  private readonly envFromIds = new Map<number, ReadonlyArray<BlockId>>()
   private readonly yamlRead = new Map<
     number,
     { readonly doc: Document.Parsed; readonly lines: LineCounter; readonly start: Span["start"] }
@@ -497,6 +502,9 @@ class Parse {
     if (this.found.refuses()) return this.invalid()
     this.envNameConflicts(blocks, edges)
     this.unnamedGitCredentials(blocks, edges)
+    this.unusedSignIns(blocks)
+    this.unnamedRepositories(blocks, edges)
+    this.sourcesOutsideRunbook(blocks, texts)
     this.roleSources(blocks, edges)
     this.unknownFields(blocks, texts)
     const sensitivity = this.sensitivity(blocks, texts)
@@ -573,6 +581,109 @@ class Parse {
           )
         }
       }
+    }
+  }
+
+  private sourcesOutsideRunbook(
+    blocks: ReadonlyArray<Walked>,
+    texts: ReadonlyMap<number, RunbookTexts>,
+  ): void {
+    for (const walked of blocks) {
+      const { block, props, index } = walked
+      if (block.class !== "task" || block.sourceFolders === undefined || props === undefined)
+        continue
+      for (const source of block.sourceFolders(props, texts.get(index) ?? new Map())) {
+        const from = this.repositoryRead(source.folder)
+        const why =
+          from === undefined
+            ? source.elsewhere &&
+              outsideRunbook(source.elsewhere.is, source.instead, source.elsewhere.where)
+            : inRepository(from, source.instead)
+        if (why === undefined) continue
+        this.error(
+          "badFile",
+          `${source.of} comes from ${saidPath(redactedUrl(source.folder))}, ${why}`,
+          pointSpan(source.line, source.column),
+          {
+            index,
+            block: whereOf(walked),
+            file: namedFileLocation(this.options.file, source.file),
+          },
+        )
+      }
+    }
+  }
+
+  private repositoryRead(path: string): Walked | undefined {
+    for (const { block, key } of outputsRead(path)) {
+      const from = this.blocks.find((walked) => walked?.id === block)
+      if (from !== undefined && repositoryOutputOf(from.block) === key) return from
+    }
+    return undefined
+  }
+
+  private unusedSignIns(blocks: ReadonlyArray<Walked>): void {
+    const suggesting = [...this.suggestAt.values()].flatMap((at) => [...idsAsWritten(at).keys()])
+    const named = new Set([...[...this.envFromIds.values()].flat(), ...suggesting])
+    const others = new Set(
+      blocks.flatMap(({ block, id }) =>
+        block.class !== "credential" && id !== undefined ? [id] : [],
+      ),
+    )
+    const scripts = blocks.filter(
+      ({ block, props, index }) =>
+        block.class === "task" &&
+        block.scripts !== undefined &&
+        (props === undefined || block.scripts(props).length > 0) &&
+        (this.envFromIds.get(index) ?? []).every((id) => others.has(id)),
+    )
+    for (const signIn of blocks) {
+      if (
+        signIn.block.class !== "credential" ||
+        (signIn.id !== undefined && named.has(signIn.id)) ||
+        this.found.hasErrorIn(signIn.index)
+      )
+        continue
+      const [first, ...more] = scripts.filter(({ index }) => index > signIn.index)
+      if (first === undefined) continue
+      const after =
+        more.length === 0
+          ? `${blockName(first)} runs`
+          : `${blockName(first)} and ${more.length} more after it run`
+      this.warn(
+        "unusedSignIn",
+        `No block names ${blockName(signIn)}, so its credentials reach no script: ${after} with your own logins. To run a script with these credentials, add envFrom={["${said(signIn.idAsWritten ?? "")}"]} to its block.`,
+        signIn.span,
+        whereOf(signIn),
+        undefined,
+      )
+    }
+  }
+
+  private unnamedRepositories(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
+    if (!blocks.some(({ block }) => provides(block, "repository"))) return
+    const naming = new Set(
+      edges.flatMap(({ from, source }) =>
+        source._tag === "Prop" && source.capability === "repository" ? [from] : [],
+      ),
+    )
+    for (const reader of blocks) {
+      const within = this.repoFilesIn.get(reader.index)
+      const prop = referenceCapabilities(reader.block).find(
+        ([, gives]) => gives === "repository",
+      )?.[0]
+      if (within === undefined || prop === undefined || naming.has(reader.index)) continue
+      if (this.found.hasErrorIn(reader.index)) continue
+      const add = this.onlyProvider("repository", reader.index, prop)
+      this.warn(
+        "unnamedRepository",
+        `${blockName(reader)} reads $REPO_FILES${within}, which is set only in a block that names a repository. This one names none, so it is unset. Add ${
+          add ?? `\`${prop}\`, with the id of the block that gives the repository`
+        }: the script then starts in that repository's folder, which $REPO_FILES names.`,
+        reader.span,
+        whereOf(reader),
+        prop,
+      )
     }
   }
 
@@ -1082,7 +1193,13 @@ class Parse {
       ...(where.id === undefined ? {} : { idAsWritten: where.id }),
     })
     const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${saidPath(named.path)}`
-    const message = `${subject}${fileProblem(named.path, fact, named.noun)}`
+    const from = fact?._tag === "Missing" ? this.repositoryRead(named.path) : undefined
+    const message =
+      from !== undefined
+        ? `${subject}, ${inRepository(from, `set \`${prop ?? "path"}\` to its path there`)}`
+        : fact?._tag === "Missing" && named.path.includes("{{")
+          ? `${subject}, which holds a \`{{ }}\`. Runbooks reads the files a block names when the runbook opens, before any value is known: name the file as it is.`
+          : `${subject}${fileProblem(named.path, fact, named.noun)}`
     this.error("badFile", message, named.span, {
       index: named.index,
       block: where,
@@ -1146,6 +1263,8 @@ class Parse {
 
   private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     for (const { path: relative, text } of texts) {
+      if (readsRepoFiles(text) && !this.repoFilesIn.has(named.index))
+        this.repoFilesIn.set(named.index, ` in ${saidPath(relative)}`)
       const reads = this.scanned.get(relative) ?? firstReads(scriptReferences(text))
       const own = this.withinFilesLimit(reads)
       this.scanned.set(
@@ -1433,6 +1552,11 @@ class Parse {
     let credentialAlias: Written | undefined
     for (const [key, prop] of written) {
       if (key === "id") continue
+      if (key === "envFrom" || key === credentialProp || ENV_FROM_ALIASES.has(key))
+        this.envFromIds.set(index, [
+          ...(this.envFromIds.get(index) ?? []),
+          ...idsAsWritten(prop).keys(),
+        ])
       const ownsKey = key !== childrenProp && (own === undefined ? !isShared(key) : own.has(key))
       if (isShared(key) && (ownsKey || takes(block, key))) shared[key] = prop.value
       else if (
@@ -1589,6 +1713,7 @@ class Parse {
       read.add(prop)
       const at = written.get(prop)?.span ?? (prop === childrenProp ? fence?.span : undefined)
       if (scriptProps.has(prop)) {
+        if (typeof value === "string" && readsRepoFiles(value)) this.repoFilesIn.set(index, "")
         if (typeof value === "string" && value.includes("RUNBOOK_SOURCE_FILES"))
           this.scriptReadsCopy = true
         this.warnEach(
@@ -2123,12 +2248,25 @@ class Parse {
   }
 
   private onlyProvider(capability: Capability, except: number, prop: string): string | undefined {
-    const providers = this.blocks.filter(
-      (walked) =>
-        walked !== undefined && walked.index !== except && provides(walked.block, capability),
-    )
-    const [only, ...more] = providers
+    const [only, ...more] = this.suggested(capability, except)
     return more.length === 0 ? idSuggestion(prop, only?.idAsWritten) : undefined
+  }
+
+  private suggested(capability: Capability, except: number): ReadonlyArray<Walked> {
+    const providers = this.blocks.flatMap((walked) =>
+      walked !== undefined && walked.index !== except && provides(walked.block, capability)
+        ? [walked]
+        : [],
+    )
+    if (capability !== "repository") return providers
+    const listed = providers.filter(
+      ({ block, props }) =>
+        block.class !== "task" ||
+        block.listsRepository === undefined ||
+        props === undefined ||
+        block.listsRepository(props),
+    )
+    return listed.length > 0 ? listed : providers
   }
 
   private propNaming(
@@ -2142,9 +2280,12 @@ class Parse {
       ? this.blocks.find((walked) => walked?.id === id.value && walked.index !== except)
       : undefined
     if (named === undefined) return undefined
-    const props = referenceCapabilities(block).filter(
-      ([prop, capability]) => !written.has(prop) && provides(named.block, capability),
-    )
+    const props = referenceCapabilities(block).filter(([prop, capability]) => {
+      if (written.has(prop) || !provides(named.block, capability)) return false
+      if (capability !== "repository" || block.class !== "task") return true
+      const [first, ...others] = this.suggested(capability, except)
+      return first === named && others.length === 0
+    })
     const [only, ...more] = props
     return only !== undefined && more.length === 0
       ? idSuggestion(only[0], named.idAsWritten)
@@ -2541,3 +2682,25 @@ function documentHash(source: string, files: ReadonlyMap<RunbookPath, ContentHas
 }
 
 const sha256 = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`
+
+const whereOf = (walked: Walked): Where => ({
+  tag: walked.tag,
+  ...(walked.idAsWritten === undefined ? {} : { id: walked.idAsWritten }),
+})
+
+const outsideRunbook = (why: string, instead: string, where = ""): string =>
+  `${why}. A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and ${instead}${where}.`
+
+const inRepository = (from: Walked, instead: string): string =>
+  outsideRunbook(`which is in the repository ${blockName(from)} makes`, instead)
+
+// These run before trust on any script, so each takes linear time: no run of spaces or lines is
+// read again from each place in it.
+const COMMENT_LINES = /^[ \t]*#.*$/gm
+const REPO_FILES_READ = /\$(?:REPO_FILES\b|\{#?REPO_FILES\b)/
+const REPO_FILES_HANDLED = /\$(?<!-z[ \t]+"?\$)\{REPO_FILES:?[-=+]|(?:^|[\s;&|(])REPO_FILES=/m
+
+function readsRepoFiles(script: string): boolean {
+  const code = script.replace(COMMENT_LINES, "")
+  return REPO_FILES_READ.test(code) && !REPO_FILES_HANDLED.test(code)
+}

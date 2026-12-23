@@ -854,7 +854,40 @@ describe("parseRunbook", () => {
         run: () => Stream.empty,
         instruction: () => [],
       })
-      const FOLDERS = { ...SCOPED, Needs, Optional }
+      const Fetch = defineTask({
+        name: "Fetch",
+        since: "0.1.0",
+        class: "task",
+        props: Schema.Struct({ hidden: Schema.optionalKey(Schema.Boolean) }),
+        children: { kind: "none" },
+        references: {},
+        runbookFiles: () => [],
+        provides: ["run"],
+        effects: [],
+        outputs: () => ({}),
+        paths: () => ({ target: { root: "working", path: "repo" } }),
+        repository: "target",
+        listsRepository: (p) => p.hidden !== true,
+        run: () => Stream.empty,
+        instruction: () => [],
+      })
+      const Copy = defineTask({
+        name: "Copy",
+        since: "0.1.0",
+        class: "task",
+        props: Schema.Struct({ repository: BlockId }),
+        children: { kind: "none" },
+        references: { repository: "repository" },
+        runbookFiles: () => [],
+        provides: ["run"],
+        effects: [],
+        outputs: () => ({}),
+        paths: () => ({ target: { root: "working", path: "copy" } }),
+        repository: "target",
+        run: () => Stream.empty,
+        instruction: () => [],
+      })
+      const FOLDERS = { ...SCOPED, Needs, Optional, Fetch, Copy }
       const checked = (source: string) => {
         const result = parseRunbook(source, FOLDERS, {
           file: "demo/runbook.mdx",
@@ -883,6 +916,12 @@ describe("parseRunbook", () => {
         expect(two.map((error) => error.suggestion)).toEqual([undefined])
       })
 
+      it("suggests to a block that gives a repository too the one another block gives, not itself", () => {
+        const [error, ...rest] = checked(`${CLONE}\n\n<Copy id="c" />`).errors
+        expect(rest).toEqual([])
+        expect(error?.suggestion).toBe('repository="infra"')
+      })
+
       it("suggests nothing for an id too long to say whole", () => {
         const long = "x".repeat(100)
         const [error] = checked(
@@ -898,6 +937,57 @@ describe("parseRunbook", () => {
         expect(rest).toEqual([])
         expect(warning).toMatchObject({ code: "unknownProp" })
         expect(warning?.suggestion).toBe('repository="infra"')
+      })
+
+      const HELPER = '<Fetch id="clone-catalog" hidden={true} />'
+      const LISTED = '<Fetch id="clone-repo" />'
+
+      it.each([
+        [
+          "a helper, named beside a listed clone",
+          [HELPER, LISTED],
+          "clone-catalog",
+          null,
+          "clone-repo",
+        ],
+        [
+          "the listed clone, beside a helper",
+          [HELPER, LISTED],
+          "clone-repo",
+          "clone-repo",
+          "clone-repo",
+        ],
+        ["one of two listed clones", [LISTED, '<Fetch id="other" />'], "clone-repo", null, null],
+        ["the one clone", [LISTED], "clone-repo", "clone-repo", "clone-repo"],
+        ["the one clone, a helper", [HELPER], "clone-catalog", "clone-catalog", "clone-catalog"],
+      ])(
+        "suggests to a task the repository the page leaves one choice of: %s",
+        (_page, clones, written, warned, refused) => {
+          const found = checked(
+            [...clones, `<Needs id="n" gitCloneId="${written}" />`].join("\n\n"),
+          )
+          const suggestion = (named: string | null) =>
+            named === null ? undefined : `repository="${named}"`
+          expect(found.warnings.map((warning) => warning.suggestion)).toEqual([suggestion(warned)])
+          expect(found.errors.map((error) => error.suggestion)).toEqual([suggestion(refused)])
+        },
+      )
+
+      it("takes a clone with a mistake in its props for no helper, so two clones leave no suggestion", () => {
+        const found = checked(
+          '<Fetch id="clone-repo" />\n\n<Fetch id="broken" hidden="yes" />\n\n<Needs id="n" />',
+        )
+        expect(found.errors.map((error) => [error.location.prop, error.suggestion])).toEqual([
+          ["hidden", undefined],
+          ["repository", undefined],
+        ])
+      })
+
+      it("suggests a form any repository, a helper too", () => {
+        const { warnings } = checked(
+          `${HELPER}\n\n${LISTED}\n\n<Picker id="p" gitCloneId="clone-catalog" />`,
+        )
+        expect(warnings.map((warning) => warning.suggestion)).toEqual(['from="clone-catalog"'])
       })
 
       it("keeps the nearest known name for an unknown prop whose block gives no repository, or whose prop is written already", () => {
@@ -3937,5 +4027,219 @@ describe("an author's name in a configuration error", () => {
     const [message] = messagesOf('<Run id="a" a\u202Eb="1" />')
     expect(message).toStartWith("Unexpected character `[U+202E]` (U+202E) in attribute name")
     expect(message).not.toMatch(/\u202E/u)
+  })
+})
+
+describe("a sign-in no block names", () => {
+  const unused = (source: string) => {
+    const result = parse(source)
+    const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+    return warnings.filter(({ code }) => code === "unusedSignIn")
+  }
+  const SIGN_IN = '<CloudLogin id="aws" />'
+  const script = (name: string, props = "") => `<Script id="${name}" command="ls" ${props} />`
+
+  it("warns at the sign-in, naming the script that runs without it", () => {
+    const [warning, ...others] = unused(`${SIGN_IN}\n\n${script("a")}`)
+    expect(others).toEqual([])
+    expect(warning?.location.span.start.line).toBe(1)
+    expect(warning?.location.block).toEqual({ tag: "CloudLogin", id: "aws" })
+    expect(warning?.location.prop).toBeUndefined()
+    expect(warning?.suggestion).toBeUndefined()
+    expect(warning?.message).toBe(
+      'No block names <CloudLogin id="aws">, so its credentials reach no script: <Script id="a"> runs with your own logins. To run a script with these credentials, add envFrom={["aws"]} to its block.',
+    )
+  })
+
+  it("warns once for a sign-in, whatever number of scripts run after it", () => {
+    const [warning, ...others] = unused(`${SIGN_IN}\n\n${script("a")}\n\n${script("b")}`)
+    expect(others).toEqual([])
+    expect(warning?.message).toContain('<Script id="a"> and 1 more after it run with your own')
+  })
+
+  it("warns at each sign-in no block names, an alias among them", () => {
+    expect(
+      unused(`${SIGN_IN}\n\n<GitHubLogin id="gh" />\n\n${script("a")}`).map(
+        ({ location }) => location.block,
+      ),
+    ).toEqual([
+      { tag: "CloudLogin", id: "aws" },
+      { tag: "GitHubLogin", id: "gh" },
+    ])
+  })
+
+  it.each([
+    ["envFrom", script("a", 'envFrom="aws"')],
+    ["a form's suggestFrom", `<Form id="f" suggestFrom="aws" />\n\n${script("a")}`],
+    ["an envFrom list", script("a", 'envFrom={["aws"]}')],
+    ["awsAuthId", script("a", 'awsAuthId="aws"')],
+    ["googleAuthId", script("a", 'googleAuthId="aws"')],
+    ["azureAuthId", script("a", 'azureAuthId="aws"')],
+    ["githubAuthId", script("a", 'githubAuthId="aws"')],
+    ["gitAuthId", script("a", 'gitAuthId="aws"')],
+    ["a clone's gitAuthId", `<Clone id="c" url="u" gitAuthId="aws" />\n\n${script("a")}`],
+    ["a clone's githubAuthId", `<Clone id="c" url="u" githubAuthId="aws" />\n\n${script("a")}`],
+    [
+      "a block whose other props have an error",
+      `<Clone id="c" gitAuthId="aws" />\n\n${script("a")}`,
+    ],
+    [
+      "a later script, when an earlier one names none",
+      `${script("a")}\n\n${script("b", 'envFrom="aws"')}`,
+    ],
+  ])("is silent when a block names it in %s", (_, blocks) => {
+    expect(unused(`${SIGN_IN}\n\n${blocks}`)).toEqual([])
+  })
+
+  it("counts a script whose envFrom names only a block that is no sign-in", () => {
+    const [warning] = unused(`${script("pick")}\n\n${SIGN_IN}\n\n${script("a", 'envFrom="pick"')}`)
+    expect(warning?.message).toContain('<Script id="a"> runs with your own logins')
+  })
+
+  it.each([
+    ["a task that runs no script", '<Script id="a" />'],
+    ["a script that names an id no block has", script("a", 'envFrom="awz"')],
+    ["no script", '<Clone id="c" url="u" />'],
+  ])("is silent after %s", (_, blocks) => {
+    expect(unused(`${SIGN_IN}\n\n${blocks}`)).toEqual([])
+  })
+
+  it("is silent about a sign-in every script is in front of", () => {
+    expect(unused(`${script("a")}\n\n${SIGN_IN}`)).toEqual([])
+  })
+
+  it("is silent about a sign-in that has an error of its own", () => {
+    expect(unused(`<CloudLogin id="aws" region="" />\n\n${script("a")}`)).toEqual([])
+  })
+
+  it("lists the first warnings and counts the rest in one line", () => {
+    const signIns = Array.from(
+      { length: MAX_WARNINGS + 1 },
+      (_, at) => `<CloudLogin id="s${at}" />`,
+    )
+    const warnings = unused([...signIns, script("a")].join("\n\n"))
+    expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+    expect(warnings.at(-1)?.message).toBe(
+      "And 1 more sign-in blocks no block names from here on, not listed one by one.",
+    )
+  })
+})
+
+describe("a script that reads $REPO_FILES and names no repository", () => {
+  const unnamed = (source: string, files?: ReadonlyMap<RunbookPath, FileFact>) => {
+    const result = parseRunbook(
+      source,
+      SCOPED,
+      { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+      files,
+    )
+    const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+    return warnings.filter(({ code }) => code === "unnamedRepository")
+  }
+  const CLONE = '<Clone id="c" url="https://example.com/r.git" />'
+  const inProp = (text: string) => `<Script id="a" command={${JSON.stringify(text)}} />`
+  const fileOf = (text: string) =>
+    new Map<RunbookPath, FileFact>([
+      [
+        toPath("run.sh"),
+        {
+          _tag: "Found",
+          hash: toHash(`sha256:${"0".repeat(64)}`),
+          texts: [{ path: "run.sh", text, bytes: new TextEncoder().encode(text), mode: 0o755 }],
+        },
+      ],
+    ])
+  const reading = (text: string) => [
+    unnamed(`${CLONE}\n\n${inProp(text)}`).length,
+    unnamed(`${CLONE}\n\n<Script id="a" path="run.sh" />`, fileOf(text)).length,
+  ]
+
+  it.each([
+    'cd "$REPO_FILES"',
+    "ls ${REPO_FILES}/x",
+    "echo ${REPO_FILES%/}",
+    'echo "${#REPO_FILES}"',
+    'cd "${REPO_FILES:?not set}"',
+    '[ -z "${REPO_FILES:-}" ] && exit 1\ncd "$REPO_FILES"',
+    "[[ -z ${REPO_FILES-} ]] && exit 1",
+    '# REPO_FILES=here\ncd "$REPO_FILES"',
+  ])("warns for %j, in a prop and in a file", (text) => {
+    expect(reading(text)).toEqual([1, 1])
+  })
+
+  it.each([
+    'cd "${REPO_FILES:-.}"',
+    '[ -n "${REPO_FILES:-}" ] && cd "$REPO_FILES"',
+    'REPO_FILES=$(git rev-parse --show-toplevel)\ncd "$REPO_FILES"',
+    'cd "$REPO_FILES"\n: && REPO_FILES=.',
+    '# cd "$REPO_FILES"',
+    '  # cd "$REPO_FILES"\r\nls',
+    "echo $REPO_FILESYSTEM",
+  ])("is silent for %j, in a prop and in a file", (text) => {
+    expect(reading(text)).toEqual([0, 0])
+  })
+
+  const READS = inProp('cd "$REPO_FILES"')
+
+  it("warns at the block and its prop, with the page's one repository to write", () => {
+    const [warning, ...others] = unnamed(`${CLONE}\n\n${READS}`)
+    expect(others).toEqual([])
+    expect(warning?.location.span.start.line).toBe(3)
+    expect(warning?.location.block).toEqual({ tag: "Script", id: "a" })
+    expect(warning?.location.prop).toBe("repository")
+    expect(warning?.suggestion).toBeUndefined()
+    expect(warning?.message).toBe(
+      `<Script id="a"> reads $REPO_FILES, which is set only in a block that names a repository. This one names none, so it is unset. Add repository="c": the script then starts in that repository's folder, which $REPO_FILES names.`,
+    )
+  })
+
+  it("names the file that reads it", () => {
+    const [warning] = unnamed(
+      `${CLONE}\n\n<Script id="a" path="run.sh" />`,
+      fileOf('cd "$REPO_FILES"'),
+    )
+    expect(warning?.message).toContain("reads $REPO_FILES in run.sh, which is set only")
+  })
+
+  it("says to name a repository when the page has two", () => {
+    const [warning] = unnamed(
+      `${CLONE}\n\n<Clone id="d" url="https://example.com/s.git" />\n\n${READS}`,
+    )
+    expect(warning?.message).toContain(
+      "Add `repository`, with the id of the block that gives the repository: the script then",
+    )
+  })
+
+  it("is silent on a page where no block gives a repository", () => {
+    expect(unnamed(READS)).toEqual([])
+  })
+
+  it("is silent about a block that names one, and about one with an error", () => {
+    expect(
+      unnamed(`${CLONE}\n\n<Script id="a" repository="c" command="cd $REPO_FILES" />`),
+    ).toEqual([])
+    expect(
+      unnamed(`${CLONE}\n\n<Script id="a" repository="nope" command="cd $REPO_FILES" />`),
+    ).toEqual([])
+    expect(
+      unnamed(`${CLONE}\n\n<Script id="a" envFrom="nope" command="cd $REPO_FILES" />`),
+    ).toEqual([])
+  })
+
+  it("lists the first warnings and counts the rest in one line", () => {
+    const scripts = Array.from(
+      { length: MAX_WARNINGS + 1 },
+      (_, at) => `<Script id="s${at}" command="cd $REPO_FILES" />`,
+    )
+    const warnings = unnamed([CLONE, ...scripts].join("\n\n"))
+    expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+    expect(warnings.at(-1)?.message).toBe(
+      "And 1 more scripts that read `$REPO_FILES` and name no repository from here on, not listed one by one.",
+    )
+  })
+
+  it("reads a script of many blank lines and spaces in a moment", () => {
+    const text = `${"\n".repeat(200_000)}${" ".repeat(200_000)}cd "$REPO_FILES"`
+    expect(unnamed(`${CLONE}\n\n<Script id="a" path="run.sh" />`, fileOf(text))).toHaveLength(1)
   })
 })

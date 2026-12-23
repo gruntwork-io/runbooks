@@ -15,6 +15,7 @@ import {
 import { resizeMainWindow } from "./main-process.ts"
 
 const GENERATE = path.join(import.meta.dirname, "..", "blocks", "template", "testdata", "generate")
+const CLONED = path.join(import.meta.dirname, "..", "blocks", "template", "testdata", "cloned")
 const SENSITIVE_NAMES = path.join(
   import.meta.dirname,
   "..",
@@ -413,5 +414,19 @@ test.describe("Template's names that read a sensitive value, in the window", () 
       "open-value.txt",
     ])
     expect(await pageHolds(page, VALUE)).toBe(false)
+  })
+
+  test("shows a configuration error on a Template whose dependency is in a repository the page clones", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [CLONED] })
+    const errors = page
+      .locator("#runbook-block-live")
+      .getByRole("list", { name: "Configuration errors" })
+      .getByRole("listitem")
+    await expect(errors).toHaveCount(1)
+    await expect(errors).toContainText(
+      'which is in the repository <GitClone id="clone-catalog"> makes',
+    )
   })
 })

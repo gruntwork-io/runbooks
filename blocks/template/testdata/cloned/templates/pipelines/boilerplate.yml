@@ -1,0 +1,6 @@
+variables:
+  - name: Owner
+dependencies:
+  - name: workflows
+    template-url: "{{ .outputs.clone_catalog.clone_path }}/templates/workflows"
+    output-folder: .github/workflows

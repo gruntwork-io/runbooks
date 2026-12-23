@@ -15,6 +15,9 @@ const scanning = (characters: string, run: boolean): RegExp =>
 
 const SCANS = new WeakMap<RegExp, RegExp>()
 
+/** Characters go-yaml and yaml read otherwise. go-yaml ends a line at a lone carriage return, U+0085, U+2028 and U+2029, skips a byte order mark at the start of any line, and reads a file as UTF-16, which holds NULs, when it starts like one. */
+export const YAML_READ_OTHERWISE = /[\0\u0085\u2028\u2029]|\r(?!\n)|(?!^)\uFEFF/
+
 export interface CharacterAt {
   readonly index: number
   readonly text: string

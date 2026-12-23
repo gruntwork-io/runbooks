@@ -635,6 +635,18 @@ export interface FormBlock<
 
 export type TaskCapability = Exclude<Capability, "run" | "git-credential" | "repository">
 
+/** A folder a run takes files from, as the author wrote it, and where. */
+export interface SourceFolder {
+  readonly folder: string
+  readonly of: string
+  readonly instead: string
+  /** What the folder is when the text alone says it can't be in the runbook's folder, and what `instead` then adds. */
+  readonly elsewhere?: { readonly is: string; readonly where?: string } | undefined
+  readonly file: string
+  readonly line: number
+  readonly column: number
+}
+
 export interface TaskBlock<
   P,
   K extends string,
@@ -660,7 +672,9 @@ export interface TaskBlock<
     files: RunbookTexts,
   ) => Result.Result<ReadonlyArray<WrittenName<P>>, PropError>
   readonly repository?: N
+  readonly repositoryOutput?: K
   readonly listsRepository?: (p: P) => boolean
+  readonly sourceFolders?: (p: P, files: RunbookTexts) => ReadonlyArray<SourceFolder>
   readonly question?: TaskQuestion<P, N, C, R>
   readonly scripts?: (p: P) => ReadonlyArray<ScriptSource<P>>
   readonly scriptLanguage?: (p: P, text: string) => string
@@ -1012,6 +1026,7 @@ export const BEFORE_TRUST = {
   exclusive: true,
   staysDone: true,
   listsRepository: true,
+  sourceFolders: true,
   checkResumed: false,
   ask: false,
   templates: true,
