@@ -36,7 +36,7 @@ Leave a blank line after the opening tag and before the closing tag, so that the
 
 The content shows while the output's value matches, and follows it as it changes: when the user picks another provider in `<GitAuth>`, the content for the old one hides and the content for the new one shows. Values are compared as text, exactly, so `GitLab` doesn't match `gitlab`.
 
-Until the output exists, because its block hasn't run, or its latest run failed, `whenUnknown` decides:
+Until the output exists, because its block hasn't run, its latest run failed, or the form field it comes from is still rendering, `whenUnknown` decides:
 
 - `whenUnknown="show"`, the default, shows the content. A reader who hasn't got that far yet sees every case, and nothing disappears that they were about to read. Write each case so it makes sense next to the others, such as starting it with "On GitHub" or "On GitLab".
 - `whenUnknown="hide"` hides the content until the output exists, for content that only makes sense once the choice is made.

@@ -54,9 +54,11 @@ export type ValueRender =
   | { readonly _tag: "Failed"; readonly error: string }
   | { readonly _tag: "OutOfTime"; readonly error: string }
 
+export type OutputGiven = Held<string> | "notRun" | "rendering" | undefined
+
 export interface LinkLookup {
   readonly field: (name: string) => Linked<Held<FieldValue>> | undefined
-  readonly output: (block: BlockId, key: string) => Held<string> | "notRun" | undefined
+  readonly output: (block: BlockId, key: string) => OutputGiven
   readonly sensitive?: (source: ReadSource) => boolean
   readonly render: (
     template: string,
@@ -392,7 +394,7 @@ function readsSecret(part: Extract<NumberedPiece, { _tag: "Part" }>, reads: Read
     outputs.some(({ block, key }) => {
       if (declared?.({ _tag: "Output", block, key }) === true) return true
       const given = reads.output(block, key)
-      return given === "notRun" || (given !== undefined && given.sensitive)
+      return given === "notRun" || given === "rendering" || (given !== undefined && given.sensitive)
     })
   )
 }
@@ -406,7 +408,7 @@ interface Reads {
     readonly read: Linked<Held<FieldValue>> | undefined
     readonly value?: FieldValue
   }
-  readonly output: (block: BlockId, key: string) => Held<string> | "notRun" | undefined
+  readonly output: (block: BlockId, key: string) => OutputGiven
 }
 
 function makeReads(lookup: LinkLookup): Reads {
@@ -414,7 +416,7 @@ function makeReads(lookup: LinkLookup): Reads {
     string,
     { read: Linked<Held<FieldValue>> | undefined; value?: FieldValue }
   >()
-  const outputs = new Map<string, Held<string> | "notRun" | undefined>()
+  const outputs = new Map<string, OutputGiven>()
   return {
     lookup,
     field: (path) => {
@@ -498,6 +500,7 @@ function partComesTo(
     for (const { block, key, guarded } of outputsIn(code)) {
       if (given.get(block)?.has(key)) continue
       const output = reads.output(block, key)
+      if (output === "rendering") return { _tag: "Rendering" }
       if (output === "notRun") {
         if (!waiting.has(block)) waiting.set(block, key)
         continue
@@ -518,7 +521,9 @@ function partComesTo(
         input: (path) => reads.field(path).value,
         output: (block, key) => {
           const output = reads.output(block, key)
-          return output === undefined || output === "notRun" ? undefined : reveal(output)
+          return output === undefined || output === "notRun" || output === "rendering"
+            ? undefined
+            : reveal(output)
         },
       },
       "boilerplate",
@@ -561,6 +566,7 @@ function readReference(
     } {
   if (reference._tag === "Output") {
     const given = reads.output(reference.block, reference.key)
+    if (given === "rendering") return { _tag: "Rendering" }
     if (given === "notRun")
       return { _tag: "Waiting", outputs: new Map([[reference.block, reference.key]]) }
     if (given === undefined)
@@ -799,6 +805,7 @@ export function linkedOptions(
   const named = describeOptionsSource(reference)
   const block = toBlockId(source.block)
   const given = output(block, source.output)
+  if (given === "rendering") return { _tag: "Rendering" }
   if (given === "notRun") return { _tag: "Waiting", outputs: new Map([[block, source.output]]) }
   if (given === undefined)
     return {

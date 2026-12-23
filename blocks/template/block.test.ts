@@ -1328,6 +1328,40 @@ describe("Template's Generate", () => {
     },
   )
 
+  it.each([`${"../".repeat(30)}rb/templates/unit`, "../rb/templates/unit"])(
+    "writes nothing outside the render's folders to preview the next files of `path` %s",
+    async (at) => {
+      const runbook = `<Template id="t" path="${at}" />`
+      const files = {
+        "templates/unit/boilerplate.yml": "variables:\n  - name: Name\n    default: web\n",
+        "templates/unit/name.txt": "{{ .Name }}\n",
+      }
+      const calls: ServiceCall[] = []
+      await withSession(
+        runbook,
+        (s) =>
+          Effect.gen(function* () {
+            expect(yield* s.run("t")).toEqual({ _tag: "Done", outcome: "success" })
+            const before = yield* nextFilesOf(s, "t")
+            calls.length = 0
+            yield* s.set("t", { Name: "api" })
+            const next = yield* nextFilesOf(s, "t", ({ version }) => version !== before.version)
+            expect(next.files.map((file) => file.path)).toEqual(["name.txt"])
+            const written = calls.filter(
+              ({ method, args }) => method !== "mkdir" || args[0] !== `/work/${s.session}`,
+            )
+            expect(written.some(({ method }) => method === "writeFile")).toBe(true)
+            expect(writtenOutside(written, `/state/${s.session}/renders`)).toEqual([])
+          }),
+        {
+          files,
+          fs: recordFileSystem(fileSystemOf(runbook, files), calls),
+          settings: { autoAccept: false },
+        },
+      )
+    },
+  )
+
   it.each([".", "../rb", "/rb"])("renders the runbook's own folder for `path` %s", async (at) => {
     const files = { "boilerplate.yml": "variables: []\n", "a.txt": "a\n" }
     const { template: from, read } = await renderedFrom(at, files)
