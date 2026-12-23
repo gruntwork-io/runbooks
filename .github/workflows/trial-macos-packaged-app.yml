@@ -1,0 +1,29 @@
+name: Temporary macOS Packaged App
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  macos-packaged-app:
+    name: Temporary macOS Packaged App
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Package the app
+        run: just package-local
+
+      - name: Check the packaged app
+        run: just check-packaged-app
+        timeout-minutes: 5
