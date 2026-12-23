@@ -81,7 +81,12 @@ import {
   viewDataOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
-import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
+import {
+  type Blocker,
+  BlockStatus,
+  finishesSessionWith,
+  type Outcome,
+} from "@runbooks/blocks-core/status"
 import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import { CredentialAction, holdsRun, targetText } from "../credential/lifecycle.ts"
 import {
@@ -5862,10 +5867,11 @@ const openSession = Effect.fnUntraced(function* (
       if (state._tag !== "Running") return
       flush(run, emit)
       if (Exit.isSuccess(exit)) {
-        if (!state.warned) finishBy(run.slot, at)
+        const outcome = state.warned ? "warning" : "success"
+        if (finishesSessionWith(outcome)) finishBy(run.slot, at)
         run.state = {
           _tag: "Done",
-          outcome: state.warned ? "warning" : "success",
+          outcome,
           ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
           outputs: state.outputs,
           env: state.env,

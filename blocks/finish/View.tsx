@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { MarkdownChildren } from "@runbooks/ui/markdown-children"
-import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { type BlockStatus, finishesSessionWith } from "@runbooks/blocks-core/status"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 import type { finish } from "./block.ts"
 
@@ -9,7 +9,7 @@ type Props = ViewPropsOf<typeof finish>
 export const FINISHED = "You finished this runbook!"
 
 export const passedIn = (status: BlockStatus | undefined): boolean | undefined =>
-  status === undefined ? undefined : status._tag === "Done" && status.outcome === "success"
+  status === undefined ? undefined : status._tag === "Done" && finishesSessionWith(status.outcome)
 
 export function FinishView({
   props,
