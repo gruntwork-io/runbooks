@@ -40,14 +40,17 @@ export const accessRefusal = (
       return `${at} answered 403: it accepted the token in ${token}, ${setAtStart}, but doesn't let it use the repository. ${check} If you set a new one there${operation === "push" ? "" : ", or none for a public repository"}, start Runbooks again. Then ${again}.`
     return `${at} answered 403: it accepted ${source === undefined ? `the token in ${token}` : "this block's token"}, but doesn't let it use the repository. ${check} Then ${again}.`
   }
+  const notFound = (): string => {
+    const opening = `${at} answered that the repository wasn't found. Check the repository's URL, and that`
+    if (own)
+      return `${opening} the token in ${token}, ${setAtStart}, has access to it. If it hasn't, set one there that has, and start Runbooks again. Then ${again}.`
+    return `${opening} this block's token has access to it. If it hasn't, ${source === undefined ? `give this block a ${token} that has` : "sign in with an account that has"} access. Then ${again}.`
+  }
   switch (failure.kind) {
     case "authenticationRefused":
       return { text: failure.forbidden ? forbidden() : refused(), ...credential }
     case "repositoryNotFound":
-      return {
-        text: `${at} answered that the repository wasn't found. Check the repository's URL, and that this block's token has access to it. If it hasn't, ${source === undefined ? `give this block a ${token} that has` : "sign in with an account that has"} access. Then ${again}.`,
-        ...credential,
-      }
+      return { text: notFound(), ...credential }
     case "stoppedByRunbooks":
     case "hostKeyNotTrusted":
     case "stalled":

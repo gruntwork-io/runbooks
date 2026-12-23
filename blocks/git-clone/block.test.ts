@@ -5942,6 +5942,9 @@ describe("a clone or a push the host refused access to", () => {
     )
     const missing = await failed("clone", NOT_FOUND, { env: { GITHUB_TOKEN: TOKEN } })
     expect(missing.message).toContain("answered that the repository wasn't found")
+    expect(missing.message).toContain(
+      "the token in GITHUB_TOKEN, which is set where Runbooks started,",
+    )
     expect(login.credential).toBeUndefined()
     expect(missing.credential).toBeUndefined()
   })

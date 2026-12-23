@@ -135,12 +135,20 @@ describe("accessRefusal, for a token of the person's own", () => {
     expect(accessRefusal(FORBIDDEN, signedIn, AGAIN, "clone")?.text).toBe(
       `${at} answered 403: it accepted this block's token, but doesn't let it use the repository. ${check}. Then run this block again.`,
     )
+    const notFound = `${at} answered that the repository wasn't found. Check the repository's URL, and that this block's token has access to it. If it hasn't, `
+    expect(accessRefusal(NOT_FOUND, env, AGAIN, "clone")?.text).toBe(
+      `${notFound}give this block a GH_TOKEN that has access. Then run this block again.`,
+    )
+    expect(accessRefusal(NOT_FOUND, signedIn, AGAIN, "clone")?.text).toBe(
+      `${notFound}sign in with an account that has access. Then run this block again.`,
+    )
   })
 
-  it("says of a repository not found what it says of any variable's token", () => {
-    expect(accessRefusal(NOT_FOUND, own, AGAIN, "clone")).toEqual(
-      accessRefusal(NOT_FOUND, access({ variable: "GH_TOKEN" }), AGAIN, "clone"),
-    )
+  it("says of a repository not found which variable the token is in and where it was set, for a clone and a push", () => {
+    for (const operation of ["clone", "push"] as const)
+      expect(accessRefusal(NOT_FOUND, own, AGAIN, operation), operation).toEqual({
+        text: `${at} answered that the repository wasn't found. Check the repository's URL, and that the token in GH_TOKEN, ${set}, has access to it. If it hasn't, set one there that has, and start Runbooks again. Then run this block again.`,
+      })
   })
 })
 
