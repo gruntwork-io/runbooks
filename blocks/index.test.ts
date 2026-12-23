@@ -17,8 +17,10 @@ import type { TreeNode } from "@runbooks/core/document/tree"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { markdownTree } from "@runbooks/core/document/markdown"
+import { parseRunbook, writtenProps } from "@runbooks/core/document/parse"
 import { PluginEntry } from "@runbooks/core/plugin/transport"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import * as fakeScripts from "./fakes.ts"
 import * as inProcessProviders from "./inProcess.ts"
@@ -434,6 +436,58 @@ describe("every credential block's envNames", () => {
         )
       }),
     ).toEqual([])
+  })
+})
+
+describe("a task's prop whose names envFrom holds now", () => {
+  const all = Object.keys(registry).flatMap((tag) =>
+    blocksOf(registry, tag).map((block) => ({ tag, block })),
+  )
+  const signIns = all.flatMap(({ tag, block }) =>
+    block.class === "credential" && block.reach?.taskPropBefore !== undefined
+      ? [{ tag, list: block.reach.prop, before: block.reach.taskPropBefore }]
+      : [],
+  )
+  const git = all.find(({ block }) => block.class === "credential" && block.scope === "git")?.tag
+  const tasks = all.flatMap(({ tag, block }) =>
+    writtenProps(registry, block).some((prop) => prop.kind === "shared" && prop.name === "envFrom")
+      ? [
+          {
+            tag,
+            git: Object.keys(block.references).find(
+              (p) => block.references[p] === "git-credential",
+            ),
+          },
+        ]
+      : [],
+  )
+
+  it("is declared by a sign-in block, and read on more than one task", () => {
+    expect(signIns).not.toEqual([])
+    expect(tasks.filter((task) => task.git !== undefined)).not.toEqual([])
+    expect(tasks.filter((task) => task.git === undefined)).not.toEqual([])
+  })
+
+  it("is an error on each task that takes envFrom, whose replacement leaves out the sign-in its git uses", () => {
+    for (const signIn of signIns)
+      for (const task of tasks) {
+        const own = task.git === undefined ? "" : `${task.git}="git"`
+        const errors = configErrors(
+          parseRunbook(
+            [
+              `<${signIn.tag} id="login" title="t" ${signIn.list}={[{ role: "billing" }]} />`,
+              `<${git} id="git" title="t" />`,
+              `<${task.tag} id="a" title="t" ${own} ${signIn.before}="billing" />`,
+            ].join("\n\n"),
+            registry,
+            { file: "/rb/runbook.mdx", appVersion: "9.9.9" },
+          ),
+        ).filter(({ location }) => location.prop === signIn.before)
+        expect([task.tag, ...errors.map(({ message }) => message)]).toEqual([
+          task.tag,
+          `\`${signIn.before}\` is part of \`envFrom\` now. In place of \`${signIn.before}\`, write envFrom={[{ id: "login", ${signIn.list}: ["billing"] }]}.`,
+        ])
+      }
   })
 })
 
