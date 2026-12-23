@@ -63,6 +63,7 @@ function recording(
       note("signOut", [])
       return script.signOut ?? Effect.void
     }),
+    ...(script.reach === undefined ? {} : { reach: script.reach }),
   }
 }
 
