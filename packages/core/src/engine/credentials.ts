@@ -133,10 +133,8 @@ export interface CredentialHost {
   ) => Effect.Effect<Exclude<SourceRun, { readonly _tag: "Pending" }>>
   readonly scope: Scope.Scope
   readonly stateFolder: string
-  readonly environment: (envNames: ReadonlyArray<string>) => ProviderConfig["environment"]
-  readonly environmentNow: (
-    envNames: ReadonlyArray<string>,
-  ) => Effect.Effect<ProviderConfig["environment"]>
+  readonly environment: () => ProviderConfig["environment"]
+  readonly environmentNow: () => Effect.Effect<ProviderConfig["environment"]>
   readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
   readonly secretsRead: (block: BlockId) => ReadonlyArray<string>
   readonly store: CredentialStore
@@ -1258,10 +1256,7 @@ export function makeCredentials(
   const secretsOf = (credential: Credential): ReadonlyArray<string> => [
     ...secretValues(
       Object.fromEntries(
-        Array.from(host.environment(credential.slot.block.envNames), ([name, value]) => [
-          name,
-          Redacted.value(value),
-        ]),
+        Array.from(host.environment(), ([name, value]) => [name, Redacted.value(value)]),
       ),
     ),
     ...host.secrets.map((secret) => Redacted.value(secret)),
@@ -1923,7 +1918,7 @@ export function makeCredentials(
       const network = yield* host.network
       const config: ProviderConfig = {
         stateDir: stateDirOf(host.stateFolder, id),
-        environment: yield* host.environmentNow(block.envNames),
+        environment: yield* host.environmentNow(),
         ...network,
         settings: revealRequest(request).settings,
       }

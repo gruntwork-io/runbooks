@@ -1,11 +1,11 @@
 import { Effect, Redacted, Result } from "effect"
 import {
+  BLOCK_ENV,
   type BlockId,
   type CredentialError,
   type RunEnv,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
-import { blocksOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { isReservedEnvName } from "../document/envName.ts"
 import { markedInvisible } from "../document/invisible.ts"
@@ -32,23 +32,12 @@ export const variableBytes = (name: string, value: string): number =>
 
 export type BaseEnvironment = ReadonlyMap<string, Redacted.Redacted<string>>
 
-export function leftOutOfBase(registry: Registry): (name: string) => boolean {
-  const credentialNames = new Set(
-    Object.keys(registry)
-      .flatMap((tag) => blocksOf(registry, tag))
-      .flatMap((block) => (block.class === "credential" ? block.envNames : [])),
-  )
-  return (name) => credentialNames.has(name) || isReservedEnvName(name)
-}
-
 export function baseEnvironment(
   processEnvironment: Readonly<Record<string, string>>,
-  registry: Registry,
 ): BaseEnvironment {
-  const leftOut = leftOutOfBase(registry)
   return new Map(
     Object.entries(processEnvironment).flatMap(([name, value]) =>
-      leftOut(name) ? [] : [[name, Redacted.make(value)]],
+      isReservedEnvName(name) ? [] : [[name, Redacted.make(value)]],
     ),
   )
 }
@@ -56,33 +45,21 @@ export function baseEnvironment(
 export function withLiveEnvironment(
   base: BaseEnvironment,
   live: Readonly<Record<string, string | undefined>>,
-  leftOut: (name: string) => boolean,
 ): BaseEnvironment {
   const env = new Map(base)
   for (const [name, value] of Object.entries(live)) {
-    if (leftOut(name)) continue
+    if (isReservedEnvName(name)) continue
     if (value === undefined) env.delete(name)
     else env.set(name, Redacted.make(value))
   }
   return env
 }
 
+export const withoutNames = (base: BaseEnvironment, names: ReadonlySet<string>): BaseEnvironment =>
+  new Map(Array.from(base).filter(([name]) => !names.has(name)))
+
 export interface PathNotRead {
   readonly message: string
-}
-
-export function providerEnvironment(
-  base: BaseEnvironment,
-  processEnvironment: Readonly<Record<string, string>>,
-  envNames: ReadonlyArray<string>,
-): BaseEnvironment {
-  const own = envNames.flatMap((name) => {
-    const value = Object.hasOwn(processEnvironment, name) ? processEnvironment[name] : undefined
-    return value === undefined || isReservedEnvName(name)
-      ? []
-      : [[name, Redacted.make(value)] as const]
-  })
-  return new Map([...base, ...own])
 }
 
 export interface Contribution {
@@ -238,9 +215,8 @@ export const buildRunEnv = Effect.fnUntraced(function* ({
     (name) => sensitive.has(name),
   )
   if (tooLarge !== undefined) return yield* Effect.fail(tooLarge)
-  const givenBy: ReadonlyMap<string, BlockId> = new Map(
-    [...setBy].filter(([name]) => !Object.hasOwn(own, name)),
-  )
+  const givenBy = new Map<string, BlockId | typeof BLOCK_ENV>(setBy)
+  for (const name of Object.keys(own)) givenBy.set(name, BLOCK_ENV)
   return { env: built, conflicts, givenBy }
 })
 

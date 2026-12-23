@@ -24,6 +24,7 @@ import {
   defineTask,
   endWithExitCode,
   ReachRole,
+  type RunEnv,
   TaskCancelled,
   type TaskError,
   type TaskEvent,
@@ -394,6 +395,7 @@ const start = <A, E>(
     providers = {},
     calls = [],
     registry = REGISTRY,
+    processEnvironment = {},
     trash,
   }: {
     cipher?: TestCipherOptions
@@ -401,6 +403,7 @@ const start = <A, E>(
     providers?: Readonly<Record<string, () => ScriptedProvider>>
     calls?: ProviderCall[]
     registry?: typeof REGISTRY
+    processEnvironment?: Readonly<Record<string, string>>
     trash?: Layer.Layer<Trash>
     settings?: SettingsChange
   } = {},
@@ -413,7 +416,7 @@ const start = <A, E>(
           appVersion: "0.31.0",
           workingFolders: "/work",
           stateFolders: "/state",
-          processEnvironment: {},
+          processEnvironment,
         }),
       ),
       Effect.provide(testCredentialProviders(providers, calls)),
@@ -5783,6 +5786,61 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     }
     expect(resumed.ran.status).toEqual({ _tag: "Done", outcome: "success" })
     expect(resumed.ran.notices).toBeUndefined()
+  })
+
+  it("asks a done run's check with the environment a new run gets, less the variables of the runbook's sign-in blocks", async () => {
+    const processEnvironment = {
+      PATH: "/usr/bin:/bin",
+      KEPT: "kept",
+      GITHUB_TOKEN: "ghp_ambient",
+      GITLAB_TOKEN: "glpat_ambient",
+    }
+    const SET_FOR_A_RUN = /^(RUNBOOK_|GENERATED_FILES$|REPO_FILES$)/
+    const namesOf = (env: RunEnv) =>
+      Object.keys(env)
+        .filter((name) => !SET_FOR_A_RUN.test(name))
+        .sort()
+    const ran: Array<ReadonlyArray<string>> = []
+    const asked: Array<ReadonlyArray<string>> = []
+    const registry = {
+      ...REGISTRY,
+      Checked: defineTask({
+        ...checked,
+        effects: ["process"],
+        run: (p, input) => {
+          ran.push(namesOf(input.env))
+          return checked.run(p, input)
+        },
+        checkResumed: (_p, { env }) =>
+          Effect.sync(() => {
+            asked.push(namesOf(env))
+            return Option.none()
+          }),
+      }),
+    }
+    for (const [signIn, names] of [
+      ['<GitLogin id="git" />', ["KEPT", "PATH"]],
+      ["", ["GITHUB_TOKEN", "GITLAB_TOKEN", "KEPT", "PATH"]],
+    ] as const) {
+      ran.length = 0
+      asked.length = 0
+      const on = machine(
+        `${signIn}\n\n<Checked id="repo" url="https://example.com/acme/infra.git" />`,
+      )
+      await start(on, runAll(["repo"]), { registry, processEnvironment })
+      await start(
+        on,
+        Effect.andThen(
+          open,
+          eventually(
+            Effect.sync(() => asked.length),
+            (count) => count > 0,
+          ),
+        ),
+        { registry, processEnvironment },
+      )
+      expect({ ran, asked }).toEqual({ ran: [names], asked: [names] })
+    }
   })
 
   it("keeps a done run whose check finds what it left changed, its outputs and repository, and says what until the block runs again", async () => {

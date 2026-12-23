@@ -358,6 +358,8 @@ const publishes = (block: (typeof CREDENTIAL_BLOCKS)[number], name: string): boo
   false
 
 const NOT_SECRETS: ReadonlySet<string> = new Set([
+  "AWS_PROFILE", // A profile's name, which grants nothing alone.
+  "AWS_DEFAULT_PROFILE", // A profile's name, which grants nothing alone.
   "AZURE_CONFIG_DIR",
   "AZURE_EXTENSION_DIR",
   "ARM_USE_CLI",

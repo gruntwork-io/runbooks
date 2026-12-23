@@ -126,7 +126,7 @@ A Command block gets an AwsAuth block's credentials only when it names the block
 <Command id="deploy" envFrom={["aws"]} command="tofu apply" />
 ```
 
-Its run gets the AWS variables the signed-in credentials hold, of these: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` and `AWS_CREDENTIAL_EXPIRATION`. Its run button waits until the AwsAuth block is signed in. A block that doesn't name it gets none of these, nor `AWS_SECURITY_TOKEN`, which the AWS SDKs for Python read ahead of `AWS_SESSION_TOKEN`, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so an `AWS_PROFILE` the environment sets stays, and `aws` in a script still reads `~/.aws`.
+Its run gets the AWS variables the signed-in credentials hold, of these: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` and `AWS_CREDENTIAL_EXPIRATION`. Its run button waits until the AwsAuth block is signed in. A block that doesn't name it gets none of these, nor `AWS_SECURITY_TOKEN`, which the AWS SDKs for Python read ahead of `AWS_SESSION_TOKEN`, nor `AWS_PROFILE` or `AWS_DEFAULT_PROFILE`, which name a login of your own, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `aws` in a script still reads `~/.aws`, its default profile included.
 
 `awsAuthId="aws"` still works, with a warning: it is `envFrom={["aws"]}`.
 

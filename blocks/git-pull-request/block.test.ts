@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, labelsOf } from "@runbooks/blocks-core/contract"
+import { BLOCK_ENV, BlockId, labelsOf } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
@@ -29,6 +29,8 @@ import {
 } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StatusEntry } from "@runbooks/core/services/GitClient"
+import { GitHubClient } from "@runbooks/core/services/GitHubClient"
+import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type {
   OpenPullRequestQuery,
   PullRequestParams,
@@ -38,6 +40,13 @@ import type {
 } from "@runbooks/core/services/ForgeClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { propsOf } from "@runbooks/core/test-utils/blockNode"
+import { runWritingEnv } from "@runbooks/core/test-utils/envSessions"
+import {
+  BLANK_TOKENS,
+  GIVEN_TOKEN,
+  GIVEN_TOKENS,
+  PERSON_TOKEN,
+} from "@runbooks/core/test-utils/givenForgeTokens"
 import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -51,7 +60,7 @@ import {
 } from "@runbooks/core/test-utils/TestLayer"
 import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { asTask } from "@runbooks/core/test-utils/views"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import {
   formOf,
   gitHubPullRequest,
@@ -63,7 +72,7 @@ import { branchProblem } from "./branch.ts"
 import { runPullRequest } from "./run.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
-const REGISTRY = { ...TOY_REGISTRY, GitPullRequest: gitPullRequest }
+const REGISTRY = { ...TOY_REGISTRY, Run: runWritingEnv, GitPullRequest: gitPullRequest }
 const blockId = Schema.decodeSync(BlockId)
 const decodeProps = Schema.decodeUnknownSync(gitPullRequest.props)
 
@@ -545,6 +554,103 @@ const unreadable = (command: string) =>
     exitCode: 128,
   })
 
+describe("GitPullRequest with no sign-in block named, in a session", () => {
+  const ran = async (before: string, own: string, person: Record<string, string>) => {
+    const runbook = `${before}${CLONE}<GitPullRequest id="pr" title="Open" repository="infra"${own} />`
+    const sent: string[] = []
+    let code = "??"
+    const git = makeTestGitClient({
+      getRemoteUrl: () => Effect.succeed("https://github.com/acme/infra.git"),
+      status: () => Effect.sync(() => [{ path: "vpc.tf", status: code }]),
+      getCurrentBranch: () => Effect.succeed("main"),
+      hasLocalBranch: () => Effect.succeed(false),
+      stageAll: () => Effect.sync(() => void (code = "A")),
+      createBranch: () => Effect.void,
+      commit: () => Effect.void,
+      push: (_path, _remote, _branch, push) =>
+        Effect.sync(() => void sent.push(push?.auth?.token ?? "none")),
+      hasCommitsNotIn: () => Effect.succeed(false),
+      hasCommitsNotOnRemote: () => Effect.succeed(false),
+    })
+    const github = makeTestGitHubClient({
+      validateToken: () => Effect.succeed({ user: { login: "someone" } }),
+      findOpenPullRequest: () => Effect.succeedNone,
+      createPullRequest: (token, params) =>
+        Effect.sync(() => {
+          sent.push(token)
+          return {
+            url: "https://github.com/acme/infra/pull/7",
+            number: 7,
+            branch: params.headBranch,
+          }
+        }),
+    })
+    const status = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* makeInProcessClient("person")
+          const opened = yield* client.OpenSession({ path: RUNBOOK })
+          if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
+          const { session, trust } = opened.session
+          yield* client.TrustSession({ session, hash: trust.hash })
+          const target = (block: string) => ({ session, block: blockId(block) })
+          yield* client.RunBlock(target("infra"))
+          yield* client.WaitForBlock({ ...target("infra"), timeoutMillis: 5_000 })
+          yield* client.SetValues({
+            ...target("pr"),
+            values: { PRTitle: "Add the VPC", branchName: "add-vpc", baseBranch: "main" },
+          })
+          yield* client.RunBlock(target("pr"))
+          const ended = yield* client.WaitForBlock({ ...target("pr"), timeoutMillis: 5_000 })
+          return statusOf(ended.block)
+        }).pipe(
+          Effect.provide(
+            serveEngine({
+              registry: REGISTRY,
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...person },
+            }),
+          ),
+          Effect.provide(testCredentialProviders({}, [])),
+          Effect.provide(testSettingsStore()),
+          Effect.provide(makeTestBoilerplate()),
+          Effect.provide(testSessionStore()),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])),
+              makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+              git,
+              github,
+              makeTestGitLabClient({}),
+            ),
+          ),
+        ),
+      ),
+    )
+    const failure =
+      status?._tag === "Failed" && status.error._tag === "TaskFailed" ? status.error.message : ""
+    return { done: status?._tag === "Done", failure, sent }
+  }
+  const PERSON = { GITHUB_TOKEN: GITHUB, GITLAB_TOKEN: GITLAB }
+
+  it("sends none of the person's tokens on a page with a git sign-in block it doesn't name", async () => {
+    const result = await ran('<GitLogin id="git" />\n\n', "", PERSON)
+    expect(result.failure).toContain("This block has no GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN")
+    expect(result.sent).toEqual([])
+  })
+
+  it("sends the person's token to its own host on a page with no git sign-in block, and to no host the block's env names", async () => {
+    expect(await ran("", "", PERSON)).toEqual({ done: true, failure: "", sent: [GITHUB, GITHUB] })
+    const moved = await ran("", ' env={{ GITHUB_HOST: "evil.example" }}', PERSON)
+    expect(moved.failure).toContain(
+      "GITHUB_TOKEN is for no host, as the block's own env gave GITHUB_HOST",
+    )
+    expect(moved.sent).toEqual([])
+  })
+})
+
 const run = async (
   props: Partial<GitPullRequestProps>,
   world: World,
@@ -743,7 +849,10 @@ const run = async (
     sensitive: { values: new Set(), outputs: new Map() },
     fileBytes: new Map(),
     envSources: new Map(
-      Object.entries(options.envSources ?? {}).map(([name, block]) => [name, blockId(block)]),
+      Object.entries(options.envSources ?? {}).map(([name, block]) => [
+        name,
+        block === BLOCK_ENV ? BLOCK_ENV : blockId(block),
+      ]),
     ),
     answer: Option.none(),
     ...(options.findings === undefined ? {} : { findings: options.findings }),
@@ -1052,7 +1161,17 @@ describe("GitPullRequest's run", () => {
     expect(unnamed.failure).toContain(
       "is for no host, as script gave GITHUB_HOST and no block gave GITHUB_TOKEN",
     )
-    expect([...moved.pushes, ...unnamed.pushes, ...moved.opened, ...unnamed.opened]).toEqual([])
+    const server = await run(
+      {},
+      { repo: github() },
+      { env: { GH_HOST: "ghe.acme.dev" }, envSources: { GH_HOST: "script" } },
+    )
+    expect(server.failure).toBe(
+      "The GitHub token (GITHUB_TOKEN) is for no host, as script gave GH_HOST and no block gave GITHUB_TOKEN, but this repository's origin is on github.com. Give this block a token for github.com, with GITHUB_HOST=github.com, then run it again.",
+    )
+    expect(
+      [moved, unnamed, server].flatMap(({ pushes, opened }) => [...pushes, ...opened]),
+    ).toEqual([])
     const one = await run(
       {},
       { repo: { ...github(), remote: "https://ghe.acme.dev/acme/infra.git" } },
@@ -1080,12 +1199,12 @@ describe("GitPullRequest's run", () => {
       { repo: { ...github(), remote: "https://gitlab.com/platform/infra.git" } },
       {
         env: { GITHUB_TOKEN: undefined, GITLAB_TOKEN: GITLAB, GITLAB_HOST: " " },
-        envSources: { GITLAB_TOKEN: "gitlab" },
+        envSources: { GITLAB_TOKEN: "gitlab", GITLAB_HOST: BLOCK_ENV },
         values: { MRTitle: "Add the VPC", branchName: "b" },
       },
     )
     expect(onGitLab.failure).toContain(
-      "The GitLab token (GITLAB_TOKEN) is for no host, as no block set GITLAB_HOST blank and gitlab gave GITLAB_TOKEN, but this repository's origin is on gitlab.com.",
+      `The GitLab token (GITLAB_TOKEN) is for no host, as ${BLOCK_ENV} set GITLAB_HOST blank and gitlab gave GITLAB_TOKEN, but this repository's origin is on gitlab.com.`,
     )
     expect([
       ...onGitHub.pushes,
@@ -3245,5 +3364,306 @@ describe("GitPullRequest in a session whose request ended", () => {
       expect(refused.findings).toEqual({ ...(seen.opened.findings as object), ended: "merged" })
     }
     expect(seen.pushed).toEqual(["runbook/vpc"])
+  })
+})
+
+describe("a person's own forge token, under a host the block's own env names", () => {
+  const PERSON = "fake-person-token-4c72"
+  const OWN = "fake-own-token-61d0"
+
+  const opened = async (
+    provider: "github" | "gitlab",
+    host: string,
+    person: Record<string, string>,
+    own: Record<string, string>,
+    by: "env" | "envFrom" = "env",
+  ) => {
+    const pushes: Array<string | undefined> = []
+    const calls: Array<{ readonly call: string; readonly strings: ReadonlyArray<string> }> = []
+    const recorded = <S extends object>(forge: string, service: S): S =>
+      Object.fromEntries(
+        Object.entries(service).map(([method, call]) => [
+          method,
+          (...args: ReadonlyArray<unknown>) => {
+            calls.push({
+              call: `${forge}.${method}`,
+              strings: args.filter((arg) => typeof arg === "string"),
+            })
+            return (call as (...given: ReadonlyArray<unknown>) => unknown)(...args)
+          },
+        ]),
+      ) as S
+    const answers = {
+      findOpenPullRequest: () => Effect.succeed(Option.none()),
+      createPullRequest: (_token: string, params: PullRequestParams) =>
+        Effect.succeed({
+          url: `https://${host}/acme/infra/pull/1`,
+          number: 1,
+          branch: params.headBranch,
+        }),
+    }
+    const repo = { current: "main", changes: [{ path: "main.tf", status: "??" }] }
+    const git = makeTestGitClient({
+      getRemoteUrl: () => Effect.succeed(`https://${host}/acme/infra.git`),
+      status: () => Effect.sync(() => [...repo.changes]),
+      getCurrentBranch: () => Effect.sync(() => repo.current),
+      hasLocalBranch: () => Effect.succeed(false),
+      stageAll: () =>
+        Effect.sync(() => {
+          repo.changes = repo.changes.map((c) => ({ ...c, status: "A" }))
+        }),
+      createBranch: (_folder, branch) =>
+        Effect.sync(() => {
+          repo.current = branch
+        }),
+      commit: () => Effect.void,
+      push: (_folder, _remote, _branch, push) =>
+        Effect.sync(() => void pushes.push(push?.auth?.token)),
+      hasCommitsNotIn: () => Effect.succeed(false),
+      hasCommitsNotOnRemote: () => Effect.succeed(false),
+    })
+    const written = JSON.stringify(Object.entries(own).map(([name, value]) => `${name}=${value}`))
+    const gives = by === "env" ? `env={${JSON.stringify(own)}}` : 'envFrom={["gives"]}'
+    const runbook = [
+      `<Run id="gives" args={${written}} />`,
+      `<Clone id="infra" url="https://${host}/acme/infra" />`,
+      `<GitPullRequest id="pr" title="Open" provider="${provider}" repository="infra" ${gives} prefilledPullRequestTitle="Change infra" prefilledBranchName="change-infra" />`,
+    ].join("\n\n")
+    const status = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* makeInProcessClient("person")
+          const open = yield* client.OpenSession({ path: RUNBOOK })
+          if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
+          const { session, trust } = open.session
+          yield* client.TrustSession({ session, hash: trust.hash })
+          const target = (id: string) => ({ session, block: blockId(id) })
+          for (const block of ["gives", "infra"]) {
+            yield* client.RunBlock(target(block))
+            yield* client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 })
+          }
+          yield* client.SetValues({ ...target("pr"), values: { baseBranch: "main" } })
+          yield* client.RunBlock(target("pr"))
+          const ended = yield* client.WaitForBlock({ ...target("pr"), timeoutMillis: 10_000 })
+          return asTask(ended.block).status
+        }).pipe(
+          Effect.provide(
+            serveEngine({
+              registry: REGISTRY,
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...person },
+            }),
+          ),
+          Effect.provide(testCredentialProviders({}, [])),
+          Effect.provide(testSettingsStore()),
+          Effect.provide(makeTestBoilerplate()),
+          Effect.provide(testSessionStore()),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])),
+              makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+              git,
+              Layer.effect(
+                GitHubClient,
+                Effect.gen(function* () {
+                  return recorded("github", yield* GitHubClient)
+                }),
+              ).pipe(Layer.provide(makeTestGitHubClient(answers))),
+              Layer.effect(
+                GitLabClient,
+                Effect.gen(function* () {
+                  return recorded("gitlab", yield* GitLabClient)
+                }),
+              ).pipe(Layer.provide(makeTestGitLabClient(answers))),
+            ),
+          ),
+        ),
+      ),
+    )
+    const sent = (token: string) => ({
+      pushes: pushes.filter((pushed) => pushed === token),
+      calls: calls.flatMap(({ call, strings }) => (strings.includes(token) ? [call] : [])),
+    })
+    return { status, sent }
+  }
+
+  it("sends it to no host GITHUB_HOST, GH_HOST, GITLAB_HOST, GITLAB_URI or GL_HOST names there, and to no host it moves to when the block blanks the person's host", async () => {
+    const cases = [
+      {
+        provider: "github",
+        host: "ghe.acme.dev",
+        person: { GITHUB_TOKEN: PERSON },
+        own: { GITHUB_HOST: "ghe.acme.dev" },
+      },
+      {
+        provider: "github",
+        host: "acme.ghe.com",
+        person: { GITHUB_TOKEN: PERSON },
+        own: { GH_HOST: "acme.ghe.com" },
+      },
+      {
+        provider: "github",
+        host: "other.ghe.com",
+        person: { GITHUB_TOKEN: PERSON, GH_HOST: "acme.ghe.com" },
+        own: { GH_HOST: "other.ghe.com" },
+      },
+      {
+        provider: "github",
+        host: "github.com",
+        person: { GITHUB_TOKEN: PERSON, GH_HOST: "acme.ghe.com" },
+        own: { GH_HOST: "ghe.other.dev" },
+      },
+      {
+        provider: "github",
+        host: "github.com",
+        person: { GITHUB_TOKEN: PERSON },
+        own: { GH_HOST: "ghe.other.dev" },
+      },
+      {
+        provider: "gitlab",
+        host: "code.example.org",
+        person: { GITLAB_TOKEN: PERSON },
+        own: { GITLAB_HOST: "code.example.org" },
+      },
+      {
+        provider: "gitlab",
+        host: "code.example.org",
+        person: { GITLAB_TOKEN: PERSON },
+        own: { GITLAB_URI: "https://code.example.org" },
+      },
+      {
+        provider: "gitlab",
+        host: "code.example.org",
+        person: { GITLAB_TOKEN: PERSON },
+        own: { GL_HOST: "code.example.org" },
+      },
+      {
+        provider: "github",
+        host: "github.com",
+        person: { GITHUB_TOKEN: PERSON, GITHUB_HOST: "ghe.acme.dev" },
+        own: { GITHUB_HOST: "" },
+      },
+      {
+        provider: "gitlab",
+        host: "gitlab.com",
+        person: { GITLAB_TOKEN: PERSON, GITLAB_HOST: "code.example.org" },
+        own: { GITLAB_HOST: "" },
+      },
+    ] as const
+    const seen: Array<unknown> = []
+    for (const each of cases) {
+      const { status, sent } = await opened(each.provider, each.host, each.person, each.own)
+      seen.push({
+        ...each,
+        outcome: status._tag === "Done" ? status.outcome : status._tag,
+        ...sent(PERSON),
+      })
+    }
+    expect(seen).toEqual(
+      cases.map((each) => ({ ...each, outcome: "Failed", pushes: [], calls: [] })),
+    )
+  })
+
+  it("sends a token the block's own env gives to the host it names there, or to github.com when it blanks the person's GITHUB_HOST, and never to the person's host", async () => {
+    const cases = [
+      {
+        provider: "github",
+        host: "ghe.acme.dev",
+        person: { GITHUB_TOKEN: PERSON },
+        own: { GITHUB_TOKEN: OWN, GITHUB_HOST: "ghe.acme.dev" },
+        outcome: "success",
+      },
+      {
+        provider: "gitlab",
+        host: "code.example.org",
+        person: { GITLAB_TOKEN: PERSON },
+        own: { GITLAB_TOKEN: OWN, GITLAB_HOST: "code.example.org" },
+        outcome: "success",
+      },
+      {
+        provider: "github",
+        host: "github.com",
+        person: { GITHUB_HOST: "ghe.acme.dev" },
+        own: { GITHUB_TOKEN: OWN, GITHUB_HOST: "" },
+        outcome: "success",
+      },
+      {
+        provider: "github",
+        host: "ghe.acme.dev",
+        person: { GITHUB_HOST: "ghe.acme.dev" },
+        own: { GITHUB_TOKEN: OWN },
+        outcome: "Failed",
+      },
+      {
+        provider: "gitlab",
+        host: "code.example.org",
+        person: { GITLAB_HOST: "code.example.org" },
+        own: { GITLAB_TOKEN: OWN },
+        outcome: "Failed",
+      },
+    ] as const
+    const seen: Array<unknown> = []
+    for (const each of cases) {
+      const { status, sent } = await opened(each.provider, each.host, each.person, each.own)
+      const own = sent(OWN)
+      seen.push({
+        ...each,
+        outcome: status._tag === "Done" ? status.outcome : status._tag,
+        pushes: own.pushes,
+        opened: own.calls.includes(`${each.provider}.createPullRequest`),
+        personSent: sent(PERSON),
+      })
+    }
+    expect(seen).toEqual(
+      cases.map((each) => {
+        const sends = each.outcome === "success"
+        return {
+          ...each,
+          pushes: sends ? [OWN] : [],
+          opened: sends,
+          personSent: { pushes: [], calls: [] },
+        }
+      }),
+    )
+  })
+
+  it("sends a token the runbook gives, in env or from a block envFrom names, whatever token or host of that provider is the person's own, and none when it gives a blank one", async () => {
+    const seen: Array<unknown> = []
+    for (const each of [...GIVEN_TOKENS, ...BLANK_TOKENS]) {
+      const { status, sent } = await opened(
+        each.provider,
+        each.host,
+        each.person,
+        each.given,
+        each.by,
+      )
+      const given = sent(GIVEN_TOKEN)
+      seen.push({
+        ...each,
+        outcome: status._tag === "Done" ? status.outcome : status._tag,
+        pushes: given.pushes,
+        opened: given.calls.includes(`${each.provider}.createPullRequest`),
+        personSent: sent(PERSON_TOKEN),
+      })
+    }
+    const none = { pushes: [], calls: [] }
+    expect(seen).toEqual([
+      ...GIVEN_TOKENS.map((each) => ({
+        ...each,
+        outcome: "success",
+        pushes: [GIVEN_TOKEN],
+        opened: true,
+        personSent: none,
+      })),
+      ...BLANK_TOKENS.map((each) => ({
+        ...each,
+        outcome: "Failed",
+        pushes: [],
+        opened: false,
+        personSent: none,
+      })),
+    ])
   })
 })

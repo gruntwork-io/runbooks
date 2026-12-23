@@ -56,7 +56,7 @@ A sign-in block looks for a login once you trust the runbook, in the places its 
 - **It uses it at once** when the block pins where it signs in: `<GitHubAuth>`, `<GitLabAuth>` and a `<GitAuth>` with a host or `hideProviderSelect`, an `<AwsAuth>` with both `ssoAccountId` and `ssoRoleName`, an `<AzureAuth>` with `tenantId` or `subscriptionId`, and a `<GoogleAuth>` with `project`.
 - **It shows it and waits for you to choose Use this login** otherwise. Until then, no block gets it.
 
-`<GitClone>` and `<GitPullRequest>` can use what is on this computer too, and the notice doesn't say so. They do it only when the step runs: with no sign-in block, they send a GitHub or GitLab token from the environment to the host it is for, and for an SSH URL git uses your SSH keys.
+`<GitClone>` and `<GitPullRequest>` can use what is on this computer too, and the notice doesn't say so. They do it only when the step runs: in a runbook with no GitAuth, GitHubAuth or GitLabAuth block, they send a GitHub or GitLab token from the environment to the host it is for, and for an SSH URL git uses your SSH keys.
 
 A runbook whose steps declare none of the six effects says "None of its steps says that it changes this computer or uses the network." Below the list, the notice says: "Trust it only if you trust its author and have reviewed its code. This window doesn't show everything a runbook can run or write, so read the runbook's own files too." For a runbook opened from a URL it adds: "This is a downloaded copy. Runbooks deletes it when it quits."
 

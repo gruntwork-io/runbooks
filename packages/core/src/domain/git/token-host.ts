@@ -1,5 +1,5 @@
 import { Redacted } from "effect"
-import type { BlockId, RunEnv } from "@runbooks/blocks-core/contract"
+import { BLOCK_ENV, type BlockId, type RunEnv } from "@runbooks/blocks-core/contract"
 import {
   DEFAULT_GITHUB_HOST,
   GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
@@ -113,17 +113,24 @@ const KINDS: ReadonlyArray<Kind> = [
   { provider: "gitlab", names: TOKEN_NAMES.gitlab, hosts: GITLAB_HOSTS, binding: gitlabBinding },
 ]
 
+type EnvSources = ReadonlyMap<string, BlockId | typeof BLOCK_ENV>
+
 const tokenOf = (
   { provider, names, hosts, binding: bindingOf }: Kind,
   env: RunEnv,
-  envSources: ReadonlyMap<string, BlockId>,
+  envSources: EnvSources,
 ): VariablesToken | undefined => {
   const variable = names.find((name) => given(env, name) !== undefined)
   const token = variable === undefined ? undefined : given(env, variable)
   const binding = bindingOf(env)
   if (variable === undefined || token === undefined || binding === undefined) return undefined
   const source = envSources.get(variable)
-  const found = { provider, variable, token: Redacted.make(token), source }
+  const found = {
+    provider,
+    variable,
+    token: Redacted.make(token),
+    source: source === BLOCK_ENV ? undefined : source,
+  }
   if ("none" in binding)
     return { ...found, host: undefined, isFor: `for no host, as ${binding.none}` }
   const before =
@@ -138,24 +145,36 @@ const tokenOf = (
       host: undefined,
       isFor: `for no host, as ${envSources.get(blanked) ?? "no block"} set ${blanked} blank and ${source ?? "no block"} gave ${variable}`,
     }
-  if (binding.variable === undefined)
-    return { ...found, host: binding.host, isFor: `for ${binding.host}` }
-  const hostSource = envSources.get(binding.variable)
+  const setBy =
+    binding.variable ??
+    (source === undefined ? hosts.find((name) => envSources.has(name)) : undefined)
+  if (setBy === undefined) return { ...found, host: binding.host, isFor: `for ${binding.host}` }
+  const hostSource = envSources.get(setBy)
   if (hostSource !== source)
     return {
       ...found,
       host: undefined,
-      isFor: `for no host, as ${hostSource ?? "no block"} gave ${binding.variable} and ${source ?? "no block"} gave ${variable}`,
+      isFor: `for no host, as ${hostSource ?? "no block"} gave ${setBy} and ${source ?? "no block"} gave ${variable}`,
     }
-  return { ...found, host: binding.host, isFor: `for ${binding.host}, as ${binding.variable} says` }
+  return { ...found, host: binding.host, isFor: `for ${binding.host}, as ${setBy} says` }
+}
+
+/** A token the runbook gives, blank too, takes the place of the person's own tokens and hosts of its provider. */
+const withoutOwn = (provider: TokenProvider, env: RunEnv, envSources: EnvSources): RunEnv => {
+  const kinds = KINDS.filter((kind) => kind.provider === provider)
+  if (!kinds.some(({ names }) => names.some((name) => envSources.has(name)))) return env
+  const variables = new Set(kinds.flatMap(({ names, hosts }) => [...names, ...hosts]))
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => envSources.has(name) || !variables.has(name)),
+  )
 }
 
 export const variablesTokens = (
   env: RunEnv,
-  envSources: ReadonlyMap<string, BlockId>,
+  envSources: EnvSources,
 ): ReadonlyArray<VariablesToken> =>
   KINDS.flatMap((kind) => {
-    const found = tokenOf(kind, env, envSources)
+    const found = tokenOf(kind, withoutOwn(kind.provider, env, envSources), envSources)
     return found === undefined ? [] : [found]
   })
 

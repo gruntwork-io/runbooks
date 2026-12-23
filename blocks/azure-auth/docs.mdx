@@ -146,7 +146,7 @@ Its run gets the Azure variables the sign-in holds, of these:
 | `AZURE_PRINCIPAL_OBJECT_ID` | The principal's object ID in the tenant |
 | `AZURE_PRINCIPAL_TYPE` | `user`, `guest` or `servicePrincipal` |
 
-Its run button waits until the AzureAuth block is signed in. A block that doesn't name it gets none of these, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `az` in a script still finds a sign-in in `~/.azure`. Nor does any run get a federated token from that environment: `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` and `ARM_OIDC_REQUEST_TOKEN` are taken out, so OpenTofu's azurerm provider can't prefer one to the sign-in. Nor does any run get `ARM_USE_MSI`, `ARM_USE_AKS_WORKLOAD_IDENTITY`, `ARM_CLIENT_SECRET_FILE_PATH`, `ARM_CLIENT_CERTIFICATE`, `ARM_CLIENT_CERTIFICATE_PASSWORD` or `AZURE_CLIENT_CERTIFICATE_PASSWORD` from it, which that provider and the Azure SDK try ahead of the Azure CLI's sign-in, nor `ARM_ACCESS_KEY` or `ARM_SAS_TOKEN`, which the `azurerm` state backend uses in place of an Azure sign-in.
+Its run button waits until the AzureAuth block is signed in. A block in the same runbook that doesn't name it gets none of these, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `az` in a script still finds a sign-in in `~/.azure`. Nor does any run in such a runbook get a federated token from that environment: `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` and `ARM_OIDC_REQUEST_TOKEN` are taken out, so OpenTofu's azurerm provider can't prefer one to the sign-in. Nor does any run there get `ARM_USE_MSI`, `ARM_USE_AKS_WORKLOAD_IDENTITY`, `ARM_CLIENT_SECRET_FILE_PATH`, `ARM_CLIENT_CERTIFICATE`, `ARM_CLIENT_CERTIFICATE_PASSWORD` or `AZURE_CLIENT_CERTIFICATE_PASSWORD` from it, which that provider and the Azure SDK try ahead of the Azure CLI's sign-in, nor `ARM_ACCESS_KEY` or `ARM_SAS_TOKEN`, which the `azurerm` state backend uses in place of an Azure sign-in.
 
 `ARM_TENANT_ID` isn't set when `ARM_USE_CLI` is. The `azurerm` state backend passes `ARM_TENANT_ID` to `az account get-access-token` as `--tenant`, beside its `subscription_id` as `--subscription`, and the Azure CLI refuses both together. The block's `AZURE_CONFIG_DIR` is already signed in to the tenant, with the subscription as its default, so `azurerm`, `azuread` and the backend get the tenant from the Azure CLI. Use `AZURE_TENANT_ID` in your own scripts.
 
@@ -485,7 +485,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 
 ## Security
 
-- No run gets a federated token (`ARM_OIDC_TOKEN` and the names with it) from the environment Runbooks started in.
+- In a runbook with an AzureAuth block, no run gets a federated token (`ARM_OIDC_TOKEN` and the names with it) from the environment Runbooks started in.
 - The client secret or federated token the user types goes to Runbooks and never comes back to the window. The window shows who signed in, the tenant and the subscription, not the credentials.
 - The secret, the certificate and the Azure CLI configuration directory are never block outputs.
 - A run gets them only from a block it names in `envFrom`. No run gets a federated token that was typed, given in `ARM_OIDC_TOKEN` or requested from a URL. A sign-in from a token file gives a run the file's path, in `AZURE_FEDERATED_TOKEN_FILE`, so the run can read the token in it.
@@ -518,4 +518,4 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - Signing in to a tenant waits for the steps that use the sign-in to end, and the steps wait while it runs.
 - Choosing a tenant that wants the user to sign in again keeps the choice open and offers **Sign in to** *tenant*. See [A tenant that wants you to sign in again](#a-tenant-that-wants-you-to-sign-in-again).
 - A sign-in to a tenant that leaves the block with no choice made asks for the choice again. See [What the window shows](#what-the-window-shows).
-- A run no longer gets `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` or `ARM_OIDC_REQUEST_TOKEN` from the environment Runbooks started in.
+- In a runbook with an AzureAuth block, a run no longer gets `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` or `ARM_OIDC_REQUEST_TOKEN` from the environment Runbooks started in.

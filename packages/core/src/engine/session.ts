@@ -291,6 +291,7 @@ import {
   ownEnv,
   type PathNotRead,
   taskSource,
+  withoutNames,
   withReserved,
 } from "./env.ts"
 import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
@@ -1892,6 +1893,11 @@ function credentialSlotsOf(slots: ReadonlyArray<Slot>): ReadonlyArray<Configured
   )
 }
 
+const signInNamesOf = (document: RunbookDocument): ReadonlySet<string> =>
+  new Set(
+    document.blocks.flatMap((node) => (node.class === "credential" ? node.block.envNames : [])),
+  )
+
 function formOutputsOf(node: BlockNode): FormOutputDecls {
   return node._tag === "Configured" && node.class === "form" ? node.block.outputs(node.props) : {}
 }
@@ -2705,10 +2711,7 @@ const openSession = Effect.fnUntraced(function* (
     readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
     readonly registry: Registry
     readonly stateFolder: string
-    readonly providerEnvironment: (envNames: ReadonlyArray<string>) => BaseEnvironment
-    readonly providerEnvironmentNow: (
-      envNames: ReadonlyArray<string>,
-    ) => Effect.Effect<BaseEnvironment>
+    readonly baseAtStart: BaseEnvironment
     readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
     readonly network: Effect.Effect<ProviderNetwork>
     readonly rereadTrust: Effect.Effect<void>
@@ -2781,6 +2784,7 @@ const openSession = Effect.fnUntraced(function* (
   let unwatched: Unwatched | undefined
   let notSaved: NotSaved | undefined = saver.locked() ? UNENCRYPTED_NOT_SAVED : undefined
   let finishedBy: { readonly finished: Finished; logged: boolean } | undefined
+  const runBase = Effect.map(baseEnvironment, (base) => withoutNames(base, signInNamesOf(document)))
   let documentView = documentViewOf(document, opening.props, texts)
   let slots = slotsOf(document)
   let blockIndices = blockIndicesOf(document)
@@ -5708,8 +5712,8 @@ const openSession = Effect.fnUntraced(function* (
       ),
     scope,
     stateFolder: options.stateFolder,
-    environment: options.providerEnvironment,
-    environmentNow: options.providerEnvironmentNow,
+    environment: () => options.baseAtStart,
+    environmentNow: () => baseEnvironment,
     secrets: options.secrets,
     store,
     network: options.network,
@@ -5796,7 +5800,7 @@ const openSession = Effect.fnUntraced(function* (
       )
       if (runsToCheck.size === 0) return Effect.void
       for (const run of runsToCheck) run.awaitsCheck = false
-      return Effect.flatMap(baseEnvironment, (base) => {
+      return Effect.flatMap(runBase, (base) => {
         const env: RunEnv = Object.fromEntries(base)
         return Effect.forEach(
           runsToCheck,
@@ -6400,7 +6404,7 @@ const openSession = Effect.fnUntraced(function* (
             : Effect.succeedNone
           if (Option.isSome(notRead)) yield* sayPathNotRead(run, notRead.value)
           const own = yield* ownEnv(run.slot.node.shared.env ?? {}, reads)
-          const base = yield* baseEnvironment
+          const base = yield* runBase
           const { env, givenBy, conflicts } = yield* buildRunEnv({ base, sources, own, sensitive })
           if (conflicts.length > 0)
             yield* update((emit) => {

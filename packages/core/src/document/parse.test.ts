@@ -4225,14 +4225,14 @@ describe("a sign-in no block names", () => {
     expect(warning?.location.prop).toBeUndefined()
     expect(warning?.suggestion).toBeUndefined()
     expect(warning?.message).toBe(
-      'No block names <CloudLogin id="aws">, so its credentials reach no script: <Script id="a"> runs with your own logins. To run a script with these credentials, add envFrom={["aws"]} to its block.',
+      `No block names <CloudLogin id="aws">, so its credentials reach no script: <Script id="a"> runs with your machine's logins, without this sign-in's variables. To run a script with these credentials, add envFrom={["aws"]} to its block.`,
     )
   })
 
   it("warns once for a sign-in, whatever number of scripts run after it", () => {
     const [warning, ...others] = unused(`${SIGN_IN}\n\n${script("a")}\n\n${script("b")}`)
     expect(others).toEqual([])
-    expect(warning?.message).toContain('<Script id="a"> and 1 more after it run with your own')
+    expect(warning?.message).toContain('<Script id="a"> and 1 more after it run with your machine')
   })
 
   it("warns at each sign-in no block names, an alias among them", () => {
@@ -4271,7 +4271,9 @@ describe("a sign-in no block names", () => {
 
   it("counts a script whose envFrom names only a block that is no sign-in", () => {
     const [warning] = unused(`${script("pick")}\n\n${SIGN_IN}\n\n${script("a", 'envFrom="pick"')}`)
-    expect(warning?.message).toContain('<Script id="a"> runs with your own logins')
+    expect(warning?.message).toContain(
+      "<Script id=\"a\"> runs with your machine's logins, without this sign-in's variables",
+    )
   })
 
   it.each([

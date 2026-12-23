@@ -90,6 +90,11 @@ const write = (
       .pipe(Effect.mapError(() => new TaskFailed({ message: `${file} could not be written.` })))
   })
 
+export const runWritingEnv = defineTask({
+  ...TOY_REGISTRY.Run,
+  run: (p, input) => Stream.fromEffectDrain(write(input, "RUNBOOK_ENV", p.args ?? [])),
+})
+
 const leave = (
   input: TaskInput<string>,
   files: ReadonlyArray<readonly [path: string, content: string]>,
@@ -316,6 +321,7 @@ export interface EnvSession {
     block: string,
     tag: CredentialStateTag,
   ) => Effect.Effect<CredentialState, unknown, Caller>
+  readonly reload: (runbook: string) => Effect.Effect<void, unknown, Caller>
   readonly close: Effect.Effect<ReadonlyArray<EventEnvelope>, unknown, Caller>
 }
 
@@ -352,6 +358,7 @@ export const withEnvSession = <A>(
   return Effect.runPromise(
     Effect.gen(function* () {
       const engine = yield* Engine
+      const files = yield* FileSystem
       const opened = yield* engine.openSession({ path: setup.file })
       if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
       const { session, trust } = opened.session
@@ -422,6 +429,13 @@ export const withEnvSession = <A>(
         view: (block) => engine.getBlock(target(block)),
         act: (block, action) => engine.actOnCredential({ ...target(block), action }),
         until,
+        reload: (runbook) =>
+          Effect.gen(function* () {
+            yield* files.writeFile(setup.file, runbook)
+            yield* engine.reloadRunbook(session, "read")
+            const reloaded = yield* engine.getSession({ session })
+            yield* engine.trustSession({ session, hash: reloaded.trust.hash })
+          }),
         close: Effect.andThen(engine.closeSession({ session }), Fiber.join(recording)),
       })
     }).pipe(
