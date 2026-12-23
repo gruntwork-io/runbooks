@@ -12,7 +12,7 @@ function written(folder: string, note: string): string {
 
 const menuButton = (page: Page) => page.getByRole("button", { name: "Menu", exact: true })
 
-const findField = (page: Page) => page.getByRole("textbox", { name: "Find in page" })
+const findField = (page: Page) => page.getByRole("textbox", { name: "Find in runbook" })
 
 test.describe("the Menu and the palette's commands", () => {
   test("the Menu's Reload, and the palette's on refresh, show the text saved since", async ({
@@ -34,24 +34,25 @@ test.describe("the Menu and the palette's commands", () => {
     await expect(page.getByText("The third draft.")).toBeVisible()
   })
 
-  test("Find in page… opens the find bar on the start screen, from the Menu, the palette, Edit > Find… and Cmd or Ctrl+F", async ({
+  test("Find in Runbook… opens the find bar from the Menu, the palette, Edit and Cmd or Ctrl+F", async ({
     launch,
-  }) => {
-    const { app, page } = await launch()
+  }, testInfo) => {
+    const { app, page } = await launch({ args: [written(testInfo.outputPath("saved"), "first")] })
+    await expect(runbookHeading(page, "Saved runbook")).toBeVisible()
 
     await menuButton(page).click()
-    await page.getByRole("menuitem", { name: /^Find in page…/ }).focus()
+    await page.getByRole("menuitem", { name: /^Find in Runbook…/ }).focus()
     await page.keyboard.press("Enter")
     await expect(findField(page)).toBeFocused()
     await page.keyboard.press("Escape")
 
     await page.keyboard.press("ControlOrMeta+k")
-    await page.getByRole("combobox").fill("find in page")
+    await page.getByRole("combobox").fill("find in runbook")
     await page.keyboard.press("Enter")
     await expect(findField(page)).toBeFocused()
     await page.keyboard.press("Escape")
 
-    await clickMenuItem(app, ["Edit", "Find…"])
+    await clickMenuItem(app, ["Edit", "Find in Runbook…"])
     await expect(findField(page)).toBeFocused()
     await page.keyboard.press("Escape")
 
@@ -79,9 +80,8 @@ test.describe("the Menu and the palette's commands", () => {
         : `Ctrl+${shift ? "Shift+" : ""}${key}`
     }
     const expected = (label: string) => {
-      const inApplicationMenu = label === "Find in page…" ? "Find…" : label
-      const accelerator = ofApplicationMenu.find(([each]) => each === inApplicationMenu)?.[1]
-      return [label, accelerator ? shown(accelerator) : `no shortcut for ${inApplicationMenu}`]
+      const accelerator = ofApplicationMenu.find(([each]) => each === label)?.[1]
+      return [label, accelerator ? shown(accelerator) : `no shortcut for ${label}`]
     }
 
     await menuButton(page).click()
@@ -93,6 +93,28 @@ test.describe("the Menu and the palette's commands", () => {
     )
     expect(rows).toHaveLength(6)
     expect(rows).toEqual(rows.map(([label]) => expected(label!)))
+  })
+
+  test("Find is off on the start screen: grey in the Menu, not in the palette, and Edit and its keys do nothing", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch()
+
+    await page.keyboard.press("ControlOrMeta+f")
+    await page.keyboard.press("ControlOrMeta+g")
+    await page.keyboard.press("ControlOrMeta+Shift+g")
+    for (const item of ["Find in Runbook…", "Find Next", "Find Previous"])
+      await clickMenuItem(app, ["Edit", item])
+
+    await menuButton(page).click()
+    await expect(page.getByRole("menuitem", { name: /^Find in Runbook…/ })).toBeDisabled()
+    await page.keyboard.press("Escape")
+
+    await page.keyboard.press("ControlOrMeta+k")
+    await page.getByRole("combobox").fill("find")
+    await expect(page.getByRole("dialog", { name: "Command Palette" })).toBeVisible()
+    await expect(page.getByRole("option", { name: /^Find / })).toHaveCount(0)
+    await expect(page.getByRole("search")).toHaveCount(0)
   })
 
   for (const theme of ["light", "dark", "system"] as const)

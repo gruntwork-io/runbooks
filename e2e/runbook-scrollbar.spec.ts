@@ -288,7 +288,7 @@ test.describe("runbook scrollbar", () => {
   })
 
   for (const [name, runbook, switches] of [
-    // --hide-scrollbars stands in for macOS overlay scrollbars, which take no width; Electron draws classic ones.
+    // --hide-scrollbars draws no scroll bar, as macOS overlay ones leave the page; Electron draws classic ones.
     ["with overlay scrollbars", LONG_RUNBOOK, ["--hide-scrollbars"]],
     ["when the runbook is too short to scroll", SHORT_RUNBOOK, []],
   ] as const) {
@@ -301,7 +301,7 @@ test.describe("runbook scrollbar", () => {
         await resize(app, page, width, height)
         const m = await measure(page)
         const at = `${width}px: ${JSON.stringify(m)}`
-        expect(m.scrollbarWidth, at).toBe(0)
+        expect(m.scrollbarWidth, `room for a scroll bar is kept, ${at}`).toBeGreaterThan(0)
         if (runbook === SHORT_RUNBOOK) {
           expect(m.scrolls, at).toBe(false)
           expect(Math.abs(m.gapBottom - m.scrollerPaddingBottom), at).toBeLessThanOrEqual(1)

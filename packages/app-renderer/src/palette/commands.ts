@@ -267,17 +267,20 @@ const findCommands: CommandSource = ({ navigation }) => {
     label: `Find ${capitalized(action)}`,
     icon: SearchIcon,
     unlisted: true,
+    disabled: !runbookOpen,
     run: () => find(action),
   }))
   const open: Action = {
     _tag: "Action",
     id: "find",
     group: "Navigate",
-    label: "Find in page…",
+    label: "Find in Runbook…",
     icon: SearchIcon,
     keywords: ["search"],
     shortcut: shortcutOf("F"),
     headerMenu: "Runbook",
+    disabled: !runbookOpen,
+    unlisted: !runbookOpen,
     run: () => find("open"),
   }
   const typed: Search = {
@@ -285,7 +288,7 @@ const findCommands: CommandSource = ({ navigation }) => {
     id: "findText",
     icon: SearchIcon,
     before: "Find",
-    after: "in page",
+    after: "in runbook",
     run: (text) => findInPage(text),
   }
   return runbookOpen ? [open, ...moves, typed] : [open, ...moves]

@@ -194,8 +194,9 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/command-palette.spec.ts",
-        test: "Find in page opens the find bar with focus",
-        asserts: 'await expect(page.getByRole("textbox", { name: "Find in page" })).toBeFocused()',
+        test: "Find in Runbook… opens the find bar with focus",
+        asserts:
+          'await expect(page.getByRole("textbox", { name: "Find in runbook" })).toBeFocused()',
       },
       {
         file: "e2e/command-palette.spec.ts",

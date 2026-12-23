@@ -1,0 +1,254 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { installDom } from "./testDom.ts"
+
+const uninstall = installDom()
+afterAll(uninstall)
+const { RunbookColumn } = await import("./runbookColumn.tsx")
+const { keepHeight } = await import("./keptHeight.ts")
+const { makeStore } = await import("./store.ts")
+const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+
+const ROW = 58
+const VIEW = 500
+
+/** What the page holds, so a taller page can't be scrolled as far. */
+const CONTENT = 2000
+
+const observers = new Set<() => void>()
+class Observer {
+  readonly notify: () => void
+  constructor(notify: () => void) {
+    this.notify = notify
+  }
+  observe(): void {
+    observers.add(this.notify)
+  }
+  disconnect(): void {
+    observers.delete(this.notify)
+  }
+}
+
+let low = false
+const lowChanged = new Set<() => void>()
+
+const tall = (element: Element): number =>
+  [...element.querySelectorAll<HTMLElement>("[data-tall]")].reduce(
+    (sum, each) => sum + Number(each.dataset.tall),
+    element.querySelector(":scope > .find-bar") === null ? 0 : ROW,
+  )
+
+const above = (page: Element): number => {
+  let sum = 0
+  for (let at = page.previousElementSibling; at !== null; at = at.previousElementSibling)
+    sum += tall(at)
+  return sum
+}
+
+const owned = {
+  rect: Element.prototype.getBoundingClientRect,
+  observer: globalThis.ResizeObserver,
+  media: window.matchMedia,
+}
+
+beforeEach(() => {
+  low = false
+  Reflect.set(globalThis, "ResizeObserver", Observer)
+  Reflect.set(window, "matchMedia", () => ({
+    get matches() {
+      return low
+    },
+    addEventListener: (_: string, changed: () => void) => lowChanged.add(changed),
+    removeEventListener: (_: string, changed: () => void) => lowChanged.delete(changed),
+  }))
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    if (this.matches(".app-main")) return DOMRect.fromRect({ y: above(this) })
+    if (this.matches(".runbook-column-notice")) return DOMRect.fromRect({ height: tall(this) })
+    return DOMRect.fromRect()
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  observers.clear()
+  lowChanged.clear()
+  Element.prototype.getBoundingClientRect = owned.rect
+  Reflect.set(globalThis, "ResizeObserver", owned.observer)
+  Reflect.set(window, "matchMedia", owned.media)
+})
+
+const Notice = ({ tall: height }: { readonly tall: number }) => (
+  <p data-testid="notice" data-tall={height}>
+    A notice
+  </p>
+)
+
+function setUp(noticeTall?: number) {
+  const words = makeStore("")
+  const column = (height: number | undefined, key = "one") => (
+    <RunbookColumn
+      key={key}
+      findWords={words}
+      notice={height === undefined ? undefined : <Notice tall={height} />}
+    >
+      <p>alpha one</p>
+    </RunbookColumn>
+  )
+  const view = render(column(noticeTall))
+  let drawn = true
+  let scrollTop = 0
+  const page = () => screen.getByRole("main")
+  const lay = () => {
+    const main = page()
+    const height = () => (drawn ? VIEW - above(main) : 0)
+    Object.defineProperties(main, {
+      clientHeight: { configurable: true, get: height },
+      scrollTop: {
+        configurable: true,
+        get: () => Math.min(scrollTop, CONTENT - height()),
+        set: (next: number) => {
+          scrollTop = Math.max(0, Math.min(next, CONTENT - height()))
+        },
+      },
+    })
+  }
+  lay()
+  return {
+    page,
+    scrolled: () => page().scrollTop,
+    scrollTo: (to: number) => {
+      page().scrollTop = to
+      fireEvent.scroll(page())
+    },
+    resized: () => act(() => observers.forEach((notify) => notify())),
+    draw: (is: boolean) => {
+      drawn = is
+    },
+    show: (height: number | undefined, key?: string) => {
+      view.rerender(column(height, key))
+      lay()
+    },
+    words,
+  }
+}
+
+const openFind = () =>
+  act(async () => {
+    const { find } = await import("./find/commands.ts")
+    find("open")
+  })
+
+const field = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
+const closeFind = () => fireEvent.keyDown(field(), { key: "Escape" })
+const inColumn = (page: HTMLElement) =>
+  [...page.parentElement!.children].map((child) => child.className)
+
+describe("the place above the page", () => {
+  it("has a notice above the page, and Find's row between the two", async () => {
+    const { page } = setUp(40)
+    await openFind()
+    expect(inColumn(page())).toEqual(["runbook-column-notice", "runbook-column-find", "app-main"])
+    expect(page().parentElement!.firstElementChild!.textContent).toBe("A notice")
+    expect(page().textContent).toBe("alpha one")
+  })
+
+  it("has the notice first in the page in a low window, with Find's row still above the page", async () => {
+    low = true
+    const { page } = setUp(40)
+    await openFind()
+    expect(inColumn(page())).toEqual(["runbook-column-find", "app-main"])
+    expect(page().firstElementChild!.textContent).toBe("A notice")
+
+    low = false
+    act(() => lowChanged.forEach((changed) => changed()))
+    expect(inColumn(page())[0]).toBe("runbook-column-notice")
+    expect(page().textContent).toBe("alpha one")
+  })
+})
+
+describe("the page's scroll as what stands above it gets taller or lower", () => {
+  it("follows Find's row, and a notice that comes, grows and goes", async () => {
+    const column = setUp()
+    column.scrollTo(300)
+    await openFind()
+    expect(column.scrolled()).toBe(300 + ROW)
+    closeFind()
+    expect(column.scrolled()).toBe(300)
+
+    column.show(40)
+    expect(column.scrolled()).toBe(340)
+    column.show(100)
+    expect(column.scrolled()).toBe(400)
+    column.show(undefined)
+    expect(column.scrolled()).toBe(300)
+  })
+
+  it("leaves the very top where it is as something comes, so the text moves down", async () => {
+    const column = setUp()
+    await openFind()
+    expect(column.scrolled()).toBe(0)
+    column.show(40)
+    expect(column.scrolled()).toBe(0)
+  })
+
+  it("goes by the scroll from before, where the browser clamped it at the page's end", async () => {
+    const column = setUp()
+    await openFind()
+    const end = CONTENT - (VIEW - ROW)
+    column.scrollTo(end)
+    closeFind()
+    expect(column.scrolled()).toBe(end - ROW)
+  })
+
+  it("follows a notice that changes by itself, also one in the page of a low window", () => {
+    for (const isLow of [false, true]) {
+      low = isLow
+      const column = setUp(40)
+      // jsdom lays nothing out until the page is given its sizes, after the first draw.
+      column.resized()
+      column.scrollTo(300)
+      screen.getByTestId("notice").dataset.tall = "100"
+      column.resized()
+      expect(column.scrolled()).toBe(360)
+      cleanup()
+    }
+  })
+
+  it("waits while the page isn't drawn, and follows once it is", async () => {
+    const column = setUp()
+    column.scrollTo(300)
+    column.draw(false)
+    await openFind()
+    column.draw(true)
+    column.resized()
+    expect(column.scrolled()).toBe(300 + ROW)
+  })
+
+  it("keeps a held element where it is on the screen, not where it is in the page", async () => {
+    const column = setUp()
+    column.scrollTo(300)
+    const held = column.page().querySelector("p")!
+    held.getBoundingClientRect = () =>
+      DOMRect.fromRect({ y: above(column.page()) + 500 - column.scrolled() })
+    const kept = keepHeight(column.page(), held, 200)
+    await openFind()
+    column.resized()
+    kept.stop()
+    expect(column.scrolled()).toBe(300 + ROW)
+  })
+})
+
+describe("Find's row over another session", () => {
+  it("is gone, moves no focus, and opens again with its words, selected", async () => {
+    const column = setUp()
+    await openFind()
+    fireEvent.change(field(), { target: { value: "alpha" } })
+
+    column.show(undefined, "two")
+
+    expect(screen.queryByRole("search")).toBeNull()
+    expect(document.activeElement).toBe(document.body)
+    await openFind()
+    expect(field().value).toBe("alpha")
+    expect([field().selectionStart, field().selectionEnd]).toEqual([0, 5])
+  })
+})

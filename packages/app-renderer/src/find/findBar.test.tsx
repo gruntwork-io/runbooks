@@ -57,7 +57,7 @@ function renderPage() {
   )
 }
 
-const input = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in page" })
+const input = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
 // Not a role query: those leave out what a modal hides, which is the failure tested.
 const barDrawn = () => document.querySelector('[role="search"]') !== null
 const status = () => within(screen.getByRole("search")).getByRole("status").textContent
@@ -82,7 +82,9 @@ describe("the find bar", () => {
     expect(activeText()).toEqual(["alpha"])
 
     type("of")
-    expect(status()).toBe("No results")
+    expect(status()).toBe(
+      "Not found in this runbook. Some parts aren't searched, such as closed logs and form fields.",
+    )
     expect(registry.get(FIND_MATCH_HIGHLIGHT)?.size).toBe(0)
 
     type(" ")
@@ -134,13 +136,48 @@ describe("the find bar", () => {
     renderPage()
     await ask("open")
     type("zzz")
-    expect(status()).toBe("No results")
+    expect(status()).toBe(
+      "Not found in this runbook. Some parts aren't searched, such as closed logs and form fields.",
+    )
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Next match" }).disabled).toBe(
       true,
     )
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Previous match" }).disabled).toBe(
       true,
     )
+  })
+
+  it.each([
+    ["a Mac", "Macintosh; Intel Mac OS X", "⇧↵", "↵"],
+    ["another platform", "X11; Linux x86_64", "Shift+Enter", "Enter"],
+  ])("names its buttons' keys as %s has them", async (_, agent, previous, next) => {
+    const own = navigator.userAgent
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: agent })
+    try {
+      renderPage()
+      await act(async () => {
+        findInPage()
+      })
+      const titleOf = (name: string) => screen.getByRole("button", { name }).title
+      expect(titleOf("Previous match")).toBe(`Previous match (${previous})`)
+      expect(titleOf("Next match")).toBe(`Next match (${next})`)
+      expect(titleOf("Close find bar")).toBe("Close (Esc)")
+    } finally {
+      Object.defineProperty(navigator, "userAgent", { configurable: true, value: own })
+    }
+  })
+
+  it("has the second sentence of no match as the count's tooltip, for a row too narrow to draw it", async () => {
+    renderPage()
+    await ask("open")
+    const second = "Some parts aren't searched, such as closed logs and form fields."
+    const counted = () => within(screen.getByRole("search")).getByRole("status")
+    type("zzz")
+    expect(counted().textContent).toBe(`Not found in this runbook. ${second}`)
+    expect(counted().title).toBe(second)
+    expect(counted().querySelector(".find-none-more")?.textContent).toBe(`. ${second}`)
+    type("alpha")
+    expect(counted().title).toBe("")
   })
 
   it("counts again as the page changes, on the current match, without scrolling", async () => {

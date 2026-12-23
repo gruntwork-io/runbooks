@@ -178,67 +178,33 @@ export function indexAtOrAfter(ranges: readonly Range[], anchor: Range): number 
   return ranges.length - 1
 }
 
-export interface Box {
-  readonly top: number
-  readonly bottom: number
-  readonly left: number
-  readonly right: number
-}
-
-function covered(rect: Box, obstruction: Box | undefined): boolean {
-  if (
-    !obstruction ||
-    obstruction.bottom <= obstruction.top ||
-    obstruction.right <= obstruction.left
-  )
-    return false
-  return (
-    rect.top < obstruction.bottom &&
-    rect.bottom > obstruction.top &&
-    rect.left < obstruction.right &&
-    rect.right > obstruction.left
-  )
-}
-
-interface Span {
-  readonly top: number
-  readonly bottom: number
-}
-
-function visibleSpan(el: Element | null, cache: Map<Element, Span>): Span {
-  if (!el) return { top: 0, bottom: window.innerHeight || document.documentElement.clientHeight }
+/** The height in the window above which a scrolling box around the element shows nothing. */
+function visibleTop(el: Element | null, cache: Map<Element, number>): number {
+  if (!el) return 0
   const cached = cache.get(el)
-  if (cached) return cached
-  const outer = visibleSpan(el.parentElement, cache)
-  let span = outer
+  if (cached !== undefined) return cached
+  let top = visibleTop(el.parentElement, cache)
   if (getComputedStyle(el).overflowY !== "visible") {
-    const top = el.getBoundingClientRect().top + el.clientTop
-    span = {
-      top: Math.max(outer.top, top + scrollPaddingTopOf(el)),
-      bottom: Math.min(outer.bottom, top + el.clientHeight),
-    }
+    const own = el.getBoundingClientRect().top + el.clientTop + scrollPaddingTopOf(el)
+    top = Math.max(top, own)
   }
-  cache.set(el, span)
-  return span
+  cache.set(el, top)
+  return top
 }
 
 function rectOf(range: Range): DOMRect | null {
   return typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : null
 }
 
-export function firstMatchInView(ranges: readonly Range[], obstruction?: Box): number {
+export function firstMatchInView(ranges: readonly Range[]): number {
   if (ranges.length === 0) return -1
-  const cache = new Map<Element, Span>()
-  let hidden = -1
+  const cache = new Map<Element, number>()
   for (const [i, range] of ranges.entries()) {
     const rect = rectOf(range)
     if (!rect) return 0
-    const span = visibleSpan(range.startContainer.parentElement, cache)
-    if (rect.bottom <= span.top) continue
-    if (!covered(rect, obstruction)) return hidden >= 0 && rect.top >= span.bottom ? hidden : i
-    if (hidden < 0) hidden = i
+    if (rect.bottom > visibleTop(range.startContainer.parentElement, cache)) return i
   }
-  return Math.max(hidden, 0)
+  return 0
 }
 
 function scrolls(el: Element, axis: "x" | "y"): boolean {
@@ -248,7 +214,7 @@ function scrolls(el: Element, axis: "x" | "y"): boolean {
   return axis === "x" ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight
 }
 
-export function scrollRangeIntoView(range: Range, obstruction?: Box): void {
+export function scrollRangeIntoView(range: Range): void {
   const parent = range.startContainer.parentElement
   if (!rectOf(range)) {
     parent?.scrollIntoView({ block: "center", inline: "nearest" })
@@ -264,7 +230,7 @@ export function scrollRangeIntoView(range: Range, obstruction?: Box): void {
     const top = box.top + el.clientTop + inset
     const height = el.clientHeight - inset
     const left = box.left + el.clientLeft
-    if (scrollY && (rect.top < top || rect.bottom > top + height || covered(rect, obstruction))) {
+    if (scrollY && (rect.top < top || rect.bottom > top + height)) {
       el.scrollTop += (rect.top + rect.bottom) / 2 - (top + height / 2)
     }
     if (scrollX && (rect.left < left || rect.right > left + el.clientWidth)) {
@@ -272,7 +238,7 @@ export function scrollRangeIntoView(range: Range, obstruction?: Box): void {
     }
   }
   const rect = range.getBoundingClientRect()
-  if (rect.top < 0 || rect.bottom > window.innerHeight || covered(rect, obstruction)) {
+  if (rect.top < 0 || rect.bottom > window.innerHeight) {
     window.scrollBy({ top: (rect.top + rect.bottom) / 2 - window.innerHeight / 2 })
   }
 }

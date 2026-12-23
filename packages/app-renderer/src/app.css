@@ -129,6 +129,26 @@
   .app-main {
     @apply flex flex-1 flex-col overflow-y-auto px-4 pt-3 pb-3;
   }
+  .runbook-column {
+    @apply flex min-h-0 min-w-0 flex-1 flex-col;
+    container: column / inline-size;
+  }
+  .runbook-column > .app-main,
+  .runbook-column > .runbook-column-notice,
+  .runbook-column-find {
+    scrollbar-gutter: stable;
+  }
+  .runbook-column > .runbook-column-notice,
+  .runbook-column-find {
+    @apply shrink-0 overflow-hidden px-4 pt-3;
+  }
+  .runbook-column-find {
+    container: find / inline-size;
+  }
+  .runbook-column-notice:empty,
+  .runbook-column-find:empty {
+    @apply hidden;
+  }
   .runbook,
   .welcome,
   .asking,
@@ -2094,9 +2114,12 @@
   }
   @media (width < 1250px) {
     .files-split {
-      @apply pt-14;
+      @apply flex-col pt-14;
     }
-    .files-split[data-narrow="files"] > .app-main {
+    .files-split[data-narrow="files"] > .runbook-column {
+      @apply flex-none;
+    }
+    .files-split[data-narrow="files"] > .runbook-column > :not(.runbook-column-find) {
       @apply hidden;
     }
     .files-split[data-narrow="files"] > .files-panel {
@@ -2117,10 +2140,11 @@
       @apply flex;
       min-width: 25rem;
     }
-    .files-split[data-files="shown"] > .app-main {
-      @apply max-w-3xl min-w-xl flex-1;
+    .files-split[data-files="shown"] > .runbook-column {
+      /* The basis is the page's padding, so the runbook and Files share the width as their padded boxes do. */
+      @apply max-w-3xl min-w-xl flex-[1_1_2rem];
     }
-    .files-split[data-files="shown"][data-sized] > .app-main {
+    .files-split[data-files="shown"][data-sized] > .runbook-column {
       @apply max-w-[calc(100%-27rem)] min-w-0 flex-none;
       width: var(--runbook-width);
     }
@@ -2209,6 +2233,38 @@
   }
   .session-notice-dismiss > svg {
     @apply size-4;
+  }
+  .runbook-column-notice > .session-notice {
+    @apply mb-0;
+  }
+  .runbook-column > .runbook-column-notice .session-notice-text {
+    max-height: calc(33vh - 1.5rem);
+    overflow-y: auto;
+  }
+  .app-main > .runbook-column-notice {
+    @apply shrink-0 pb-3;
+  }
+  @container column (width < 480px) {
+    .runbook-column-notice > .session-notice {
+      @apply flex-wrap;
+    }
+    .runbook-column-notice > .session-notice > .session-notice-text {
+      flex: 1 1 60%;
+    }
+    .runbook-column-notice > .session-notice > button:not(.session-notice-dismiss) {
+      @apply order-9 ml-7;
+    }
+  }
+  @container column (width < 240px) {
+    .runbook-column-notice > .session-notice {
+      @apply gap-2 p-2;
+    }
+    .runbook-column-notice > .session-notice > svg {
+      @apply hidden;
+    }
+    .runbook-column-notice > .session-notice > button:not(.session-notice-dismiss) {
+      @apply ml-0 h-auto max-w-full whitespace-normal;
+    }
   }
 
   .sessions-filter {

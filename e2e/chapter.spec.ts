@@ -459,7 +459,7 @@ test.describe("Chapter in the window", () => {
       await scrollTo(page, (await scrolled(page)) + top - 10)
       expect(await belowBar(page, match)).toBeLessThan(0)
       await page.keyboard.press("ControlOrMeta+f")
-      await page.getByRole("textbox", { name: "Find in page" }).fill("zeppelin")
+      await page.getByRole("textbox", { name: "Find in runbook" }).fill("zeppelin")
       await expect.poll(() => belowBar(page, match)).toBeGreaterThan(0)
       await page.keyboard.press("Escape")
     })

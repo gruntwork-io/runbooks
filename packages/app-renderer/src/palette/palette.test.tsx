@@ -261,16 +261,15 @@ describe("the palette's dialog", () => {
 })
 
 describe("the palette's commands with no runbook open", () => {
-  it("are Open Runbook…, Open from URL…, Switch Session…, Find in page…, the theme, instruction mode, auto-accept, the choice for a file the person changed, the runbooks command and help, by group, and none that needs a runbook", async () => {
+  it("are Open Runbook…, Open from URL…, Switch Session…, the theme, instruction mode, auto-accept, the choice for a file the person changed, the runbooks command and help, by group, and none that needs a runbook", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     await user.keyboard("{Control>}k{/Control}")
-    expect(groups()).toEqual(["Runbook", "Navigate", "Appearance", "Command line", "Help"])
+    expect(groups()).toEqual(["Runbook", "Appearance", "Command line", "Help"])
     expect(options()).toEqual([
       "Open Runbook…Ctrl+O",
       "Open from URL…Ctrl+Shift+O",
       "Switch Session…",
-      "Find in page…Ctrl+F",
       "Theme: Light",
       "Theme: Dark",
       "Theme: System",
@@ -422,19 +421,19 @@ describe("the palette's commands with no runbook open", () => {
         id: "findText",
         icon: SearchIcon,
         before: "Find",
-        after: "in page",
+        after: "in runbook",
         run: (text) => found.push(text),
       },
     ]
     await windowOver(welcomeMain(), [...COMMAND_SOURCES, find])
     await user.keyboard("{Control>}k{/Control}")
-    expect(options()).not.toContain('Find "" in page')
+    expect(options()).not.toContain('Find "" in runbook')
 
     await user.keyboard("  theme ")
-    expect(options().at(-1)).toBe('Find "theme" in page')
+    expect(options().at(-1)).toBe('Find "theme" in runbook')
     expect(options()[0]).toMatch(/^Theme: /)
     await user.keyboard("zzzz")
-    expect(options()).toEqual(['Find "theme zzzz" in page'])
+    expect(options()).toEqual(['Find "theme zzzz" in runbook'])
     expect(screen.queryByText("No matching commands.")).toBeNull()
     await user.keyboard("{Enter}")
     await waitFor(() => expect(palette()).toBeNull())
@@ -582,19 +581,15 @@ describe("the window commands main sends", () => {
     }
   })
 
-  it("open find in page's bar on Edit > Find…, and move through the matches on Find Next and Find Previous, with no runbook open, as the shortcuts do", async () => {
-    const user = userEvent.setup()
+  it("open no find bar on Edit > Find…, Find Next or Find Previous with no runbook open", async () => {
     const main = welcomeMain()
     await windowOver(main)
-    await send(main, "find")
-    await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
-    await user.keyboard("runbook")
-    await waitFor(() => expect(findStatus()).toBe("1 of 8"))
-    await send(main, "findNext")
-    await waitFor(() => expect(findStatus()).toBe("2 of 8"))
-    await send(main, "findPrevious")
-    await send(main, "findPrevious")
-    await waitFor(() => expect(findStatus()).toBe("8 of 8"))
+    for (const command of ["find", "findNext", "findPrevious"] as const) await send(main, command)
+    await send(main, "commandPalette")
+    await waitFor(() =>
+      expect(screen.getByRole("dialog", { name: "Command Palette" })).toBeDefined(),
+    )
+    expect(globalThis.document.querySelector('[role="search"]')).toBeNull()
   })
 })
 
@@ -949,7 +944,7 @@ async function chaptersWindow(title = "Chapters") {
   return main
 }
 
-const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in page" })
+const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
 const findStatus = () => within(screen.getByRole("search")).getByRole("status").textContent
 
 describe("the palette in the window, over a runbook in chapters", () => {
@@ -978,15 +973,15 @@ describe("the palette in the window, over a runbook in chapters", () => {
       ])
     })
   })
-  it("opens find in page's bar with the focus on Find in page…, and finds the typed text on the last row", async () => {
+  it("opens find in runbook's bar with the focus on Find in Runbook…, and finds the typed text on the last row", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
     screen.getByRole("button", { name: "Menu" }).focus()
     await closingAnimated(async () => {
       await user.keyboard("{Control>}k{/Control}")
       await focused()
-      expect(options()).toContain("Find in page…Ctrl+F")
-      await user.keyboard("find in page{Enter}")
+      expect(options()).toContain("Find in Runbook…Ctrl+F")
+      await user.keyboard("find in runbook{Enter}")
       await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
       await fadeOut()
       expect(globalThis.document.activeElement).toBe(findBox())
@@ -997,7 +992,7 @@ describe("the palette in the window, over a runbook in chapters", () => {
       await user.keyboard("{Control>}k{/Control}")
       await focused()
       await user.keyboard("chapters")
-      expect(options().at(-1)).toBe('Find "chapters" in page')
+      expect(options().at(-1)).toBe('Find "chapters" in runbook')
       await user.keyboard("{End}{Enter}")
       await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
       await fadeOut()
@@ -1025,17 +1020,15 @@ describe("the palette's runbook and session commands", () => {
   const appCommands = (main: FakeMain) =>
     main.asked.filter(({ tag }) => tag === "SendAppCommand").map(({ payload }) => payload)
 
-  it("opens the find bar with Find in page… and Ctrl+F on the start screen", async () => {
+  it("has no Find on the start screen: not in the palette, not for the text typed, and Ctrl+F and Ctrl+G do nothing", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
+    await user.keyboard("{Control>}f{/Control}{Control>}g{/Control}")
+    expect(globalThis.document.querySelector('[role="search"]')).toBeNull()
     await user.keyboard("{Control>}k{/Control}")
     await focused()
-    await user.keyboard("find in page{Enter}")
-    await waitFor(() => expect(globalThis.document.activeElement === findBox()).toBe(true))
-    await user.keyboard("{Escape}")
-    await waitFor(() => expect(screen.queryByRole("search")).toBeNull())
-    await user.keyboard("{Control>}f{/Control}")
-    expect(globalThis.document.activeElement === findBox()).toBe(true)
+    await user.keyboard("find")
+    expect(options().filter((option) => option?.startsWith("Find "))).toEqual([])
   })
 
   it("lists, over a runbook, Reload, Switch Session…, Rename Session, Reset Session and Close Runbook, and all but Reload and Close Runbook for session", async () => {
@@ -1235,8 +1228,8 @@ describe("the rows the palette lists for what is typed", () => {
     await user.keyboard("{Control>}k{/Control}")
     await focused()
     await user.keyboard("roll")
-    expect(options()).toEqual(['Find "roll" in page'])
-    expect(highlighted()).toEqual(['Find "roll" in page'])
+    expect(options()).toEqual(['Find "roll" in runbook'])
+    expect(highlighted()).toEqual(['Find "roll" in runbook'])
   })
 
   it("start with a heading that has the typed word", async () => {
@@ -1245,7 +1238,7 @@ describe("the rows the palette lists for what is typed", () => {
     runbookIn(commands, HEADINGS)
     await openBy(commands)
     await user.keyboard("roll")
-    expect(options()).toEqual(["Jump to section › Rollback plan", 'Find "roll" in page'])
+    expect(options()).toEqual(["Jump to section › Rollback plan", 'Find "roll" in runbook'])
     expect(highlighted()).toEqual(["Jump to section › Rollback plan"])
   })
 
@@ -1331,7 +1324,7 @@ describe("a row that has every typed word, however low it scores", () => {
     await user.keyboard("build test deploy")
     expect(options()).toEqual([
       "Jump to section › Build, test, deploy",
-      'Find "build test deploy" in page',
+      'Find "build test deploy" in runbook',
     ])
     await user.clear(screen.getByRole("combobox"))
     await user.keyboard("jump{Enter}build test deploy")
@@ -1366,7 +1359,7 @@ describe("the palette's highlighted row, when rows change and the text doesn't",
       showHidden: () => false,
     }
     await openBy(commands)
-    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}")
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}")
     expect(highlighted()).toEqual(["Theme: Dark"])
 
     act(() => commands.publish("navigation", navigation))

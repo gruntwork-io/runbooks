@@ -152,7 +152,9 @@ const shown = async (given: Main = {}) => {
             }
           >
             <FilesSplit engine={engine} session={SESSION}>
-              <main className="app-main">The runbook{given.runbook}</main>
+              <div className="runbook-column">
+                <main className="app-main">The runbook{given.runbook}</main>
+              </div>
             </FilesSplit>
           </WindowCommandsContext>
         </ColourerContext>
@@ -1638,7 +1640,7 @@ describe("scrolling down past the generated files' marks", () => {
 /** jsdom lays nothing out and has no pointer capture: this gives the split widths and the divider capture. */
 const laidOut = async (given: Main = {}, pane = 637, width = 1280) => {
   const split = await shown(given)
-  const runbook = split.split.querySelector<HTMLElement>(".app-main")
+  const runbook = split.split.querySelector<HTMLElement>(".runbook-column")
   const divider = screen.getByRole("separator", { name: "Resize the runbook" })
   if (runbook === null) throw new Error("no pane")
   runbook.getBoundingClientRect = () => {

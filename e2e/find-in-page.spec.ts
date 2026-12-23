@@ -1,15 +1,17 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
+import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import {
   clickMenuItem,
   expect,
   type Launched,
   type LaunchOptions,
+  sizeWindow,
   test,
   trust,
   WIDE_WINDOW,
+  zoomTo200,
 } from "./fixtures.ts"
 
 const RUNBOOK = `# Find in page
@@ -22,6 +24,9 @@ Run \`needle --version\` to check the install.
 
 The last needle is here.
 `
+
+const NOT_FOUND =
+  "Not found in this runbook. Some parts aren't searched, such as closed logs and form fields."
 
 const LONG_RUNBOOK = [
   "# Long runbook",
@@ -136,7 +141,7 @@ test.describe("Find in page", () => {
   /** The menu item only sends the page a window command, so keys typed before the page has run it miss the input. */
   async function openFind() {
     await command("find")
-    await expect(page.getByRole("textbox", { name: "Find in page" })).toBeFocused()
+    await expect(page.getByRole("textbox", { name: "Find in runbook" })).toBeFocused()
   }
 
   const highlightSize = (name: string) =>
@@ -184,7 +189,7 @@ test.describe("Find in page", () => {
     await launchOn(launch, testInfo, RUNBOOK, "Find in page")
     await openFind()
 
-    const input = page.getByRole("textbox", { name: "Find in page" })
+    const input = page.getByRole("textbox", { name: "Find in runbook" })
     const status = page.getByRole("search").getByRole("status")
 
     await page.keyboard.type("needle")
@@ -228,7 +233,7 @@ test.describe("Find in page", () => {
   test("reopens with the last query and reports no results", async ({ launch }, testInfo) => {
     await launchOn(launch, testInfo, RUNBOOK, "Find in page")
     await openFind()
-    const input = page.getByRole("textbox", { name: "Find in page" })
+    const input = page.getByRole("textbox", { name: "Find in runbook" })
     await page.keyboard.type("needle")
     await expect(input).toHaveValue("needle")
     await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 3")
@@ -240,10 +245,10 @@ test.describe("Find in page", () => {
 
     await page.keyboard.type("haystack")
     await expect(input).toHaveValue("haystack")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText("No results")
+    await expect(page.getByRole("search").getByRole("status")).toHaveText(NOT_FOUND)
 
     await input.fill("cloned repositories")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText("No results")
+    await expect(page.getByRole("search").getByRole("status")).toHaveText(NOT_FOUND)
   })
 
   test("starts at the first match in view and scrolls each match into view", async ({
@@ -271,14 +276,13 @@ test.describe("Find in page", () => {
     ["wide", WIDE_WINDOW.width],
     ["narrow", 1024],
   ] as const) {
-    test(`brings a match out from under the find bar (${layout} layout)`, async ({
+    test(`keeps each match in view, below Find's row (${layout} layout)`, async ({
       launch,
     }, testInfo) => {
       await launchOn(launch, testInfo, ROWS_RUNBOOK, "Long rows", "rows")
       await resizeMainWindow(app, width, 800)
-      await page.getByText(/^needle needle/).evaluate((p) => p.scrollIntoView({ block: "start" }))
-
       await openFind()
+      await page.getByText(/^needle needle/).evaluate((p) => p.scrollIntoView({ block: "start" }))
       await page.keyboard.type("needle")
       const status = page.getByRole("search").getByRole("status")
       await expect(status).toHaveText(`1 of ${NEEDLE_ROWS}`)
@@ -308,7 +312,7 @@ test.describe("Find in page", () => {
     await command("find")
     const input = dialog.getByRole("textbox", { name: "Find in logs" })
     await expect(input).toBeFocused()
-    await expect(page.getByRole("textbox", { name: "Find in page" })).toHaveCount(0)
+    await expect(page.getByRole("textbox", { name: "Find in runbook" })).toHaveCount(0)
 
     await page.keyboard.type("needle")
     const status = dialog.getByRole("search").getByRole("status")
@@ -342,7 +346,7 @@ test.describe("Find in page", () => {
     await block.getByRole("button", { name: "Run", exact: true }).click()
     await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
     const log = block.getByRole("region", { name: "Log output" })
-    const input = page.getByRole("textbox", { name: "Find in page" })
+    const input = page.getByRole("textbox", { name: "Find in runbook" })
     const logInput = page.getByRole("textbox", { name: "Find in logs" })
 
     const searchesThePage = async (press: () => Promise<unknown>) => {
@@ -385,7 +389,7 @@ test.describe("Find in page", () => {
 
   async function closeOn(text: string, count: string) {
     await page.keyboard.press("ControlOrMeta+f")
-    const input = page.getByRole("textbox", { name: "Find in page" })
+    const input = page.getByRole("textbox", { name: "Find in runbook" })
     await expect(input).toBeFocused()
     await input.fill(text)
     await expect(findStatus()).toHaveText(count)
@@ -413,17 +417,17 @@ test.describe("Find in page", () => {
         ["Shift+Tab", page.getByRole("link", { name: "Top link" })],
       ] as const) {
         await page.keyboard.press("ControlOrMeta+f")
-        await expect(page.getByRole("textbox", { name: "Find in page" })).toBeFocused()
-        await page.getByRole("textbox", { name: "Find in page" }).fill("nightly estimate")
+        await expect(page.getByRole("textbox", { name: "Find in runbook" })).toBeFocused()
+        await page.getByRole("textbox", { name: "Find in runbook" }).fill("nightly estimate")
         await expect(findStatus()).toHaveText("1 of 1")
         await expect.poll(currentMatchInView).toBe(true)
-        const before = await scrolledTo()
-        expect(Math.max(...before)).toBeGreaterThan(0)
+        expect(Math.max(...(await scrolledTo()))).toBeGreaterThan(0)
+        const before = (await item.boundingBox())!.y
 
         await close()
 
         await expect(item).toBeFocused()
-        expect(await scrolledTo()).toEqual(before)
+        expect((await item.boundingBox())!.y).toBeCloseTo(before, 0)
         expect(await item.evaluate((element) => element.matches(":focus-visible"))).toBe(true)
         await expect(item).not.toHaveCSS("outline-style", "none")
 
@@ -441,7 +445,8 @@ test.describe("Find in page", () => {
     const code = page.locator(".runbook-body pre")
     await page.getByRole("main").evaluate((main) => {
       const block = main.querySelector(".runbook-body pre")!.getBoundingClientRect()
-      main.scrollTop += block.bottom - main.getBoundingClientRect().top - 60
+      // Find's row takes the top of what is in view, so the last line is left below it.
+      main.scrollTop += block.bottom - main.getBoundingClientRect().top - 120
     })
     const before = await scrolledTo()
     expect(Math.max(...before)).toBeGreaterThan(0)
@@ -510,7 +515,7 @@ test.describe("Find in page", () => {
     await launchOn(launch, testInfo, PLACES_RUNBOOK, "Places", "places")
     const copy = page.getByRole("button", { name: "Copy code" })
     await copy.focus()
-    await closeOn("zzz", "No results")
+    await closeOn("zzz", NOT_FOUND)
     await expect(copy).toBeFocused()
     await closeOn("", "")
     await expect(copy).toBeFocused()
@@ -569,7 +574,7 @@ test.describe("Find in page", () => {
   }, testInfo) => {
     await launchOn(launch, testInfo, RUNBOOK, "Find in page")
     await openFind()
-    const input = page.getByRole("textbox", { name: "Find in page" })
+    const input = page.getByRole("textbox", { name: "Find in runbook" })
     await input.fill("needle")
     await page.keyboard.press("Enter")
     await expect(findStatus()).toHaveText("2 of 3")
@@ -640,13 +645,13 @@ test.describe("Find in page", () => {
     const bar = page.getByRole("navigation", { name: "Chapters", exact: true })
     await expect(bar).toContainText("Chapter 1 of 2 · Needle one")
     await openFind()
-    const input = page.getByRole("textbox", { name: "Find in page" })
+    const input = page.getByRole("textbox", { name: "Find in runbook" })
     const status = page.getByRole("search").getByRole("status")
 
     await page.keyboard.type("needle")
     await expect(status).toHaveText("1 of 2")
     await input.fill("runbooks")
-    await expect(status).toHaveText("No results")
+    await expect(status).toHaveText(NOT_FOUND)
 
     await bar.getByRole("button", { name: "Next chapter: Needle two" }).click()
     await expect(bar).toContainText("Chapter 2 of 2 · Needle two")
@@ -654,7 +659,188 @@ test.describe("Find in page", () => {
     await input.fill("second chapter")
     await expect(status).toHaveText("1 of 1")
     await input.fill("first chapter")
-    await expect(status).toHaveText("No results")
+    await expect(status).toHaveText(NOT_FOUND)
+  })
+
+  const row = () => page.getByRole("search")
+  const yOf = async (target: Locator) => (await target.boundingBox())!.y
+
+  const nextFrame = () =>
+    page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => done()))
+        }),
+    )
+
+  const scrollBy = async (by: number) => {
+    await page.getByRole("main").evaluate((main, delta) => {
+      main.scrollTop += delta
+    }, by)
+    await nextFrame()
+  }
+
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 900],
+    [1024, 600],
+  ] as const) {
+    test(`the row moves no text as it comes and goes, but at the very top, at ${width}x${height}`, async ({
+      launch,
+    }, testInfo) => {
+      await launchOn(launch, testInfo, LONG_RUNBOOK, "Long runbook", "long")
+      await sizeWindow(app, page, width, height)
+
+      const title = page.getByRole("heading", { name: "Long runbook" })
+      const atTop = await yOf(title)
+      await openFind()
+      const tall = (await row().boundingBox())!.height
+      expect(tall).toBeGreaterThan(40)
+      expect(await yOf(title)).toBeGreaterThan(atTop + tall)
+      await page.keyboard.press("Escape")
+      await expect(row()).toHaveCount(0)
+      expect(await yOf(title)).toBeCloseTo(atTop, 0)
+
+      for (const by of [700, 100_000]) {
+        await scrollBy(by)
+        const line = page.getByText("Paragraph 88.", { exact: true })
+        const near = by === 700 ? page.getByText("Paragraph 30.", { exact: true }) : line
+        const before = await yOf(near)
+        await openFind()
+        await nextFrame()
+        expect(await yOf(near), "as the row comes").toBeCloseTo(before, 0)
+        await page.keyboard.press("Escape")
+        await expect(row()).toHaveCount(0)
+        await nextFrame()
+        expect(await yOf(near), "as the row goes").toBeCloseTo(before, 0)
+      }
+
+      await openFind()
+      await nextFrame()
+      await scrollBy(100_000)
+      const last = page.getByText("Paragraph 88.", { exact: true })
+      const before = await yOf(last)
+      await page.keyboard.press("Escape")
+      await expect(row()).toHaveCount(0)
+      await nextFrame()
+      expect(await yOf(last), "as the row goes at the page's end").toBeCloseTo(before, 0)
+    })
+  }
+
+  test("the row stands above Files where Files covers the runbook", async ({
+    launch,
+  }, testInfo) => {
+    await launchOn(launch, testInfo, LONG_RUNBOOK, "Long runbook", "long")
+    await sizeWindow(app, page, 1024, 600)
+    await scrollBy(700)
+    const line = page.getByText("Paragraph 30.", { exact: true })
+    const before = await yOf(line)
+    await page.getByRole("button", { name: "Code", exact: true }).click()
+    await openFind()
+    const files = page.getByRole("complementary", { name: "Files" })
+    await expect(files).toBeVisible()
+    await expect(page.getByRole("main")).toBeHidden()
+    const bar = (await row().boundingBox())!
+    expect(bar.y + bar.height).toBeLessThanOrEqual(await yOf(files))
+    expect((await files.boundingBox())!.height).toBeGreaterThan(300)
+
+    await page.getByRole("button", { name: "Markdown", exact: true }).click()
+    await expect(line).toBeVisible()
+    await nextFrame()
+    expect(await yOf(line)).toBeCloseTo(before, 0)
+  })
+
+  async function expectWholeRow(counted: string) {
+    const bar = (await row().boundingBox())!
+    const input = page.getByRole("textbox", { name: "Find in runbook" })
+    expect((await input.boundingBox())!.width).toBeGreaterThanOrEqual(95.5)
+    for (const name of ["Previous match", "Next match", "Close find bar"]) {
+      const button = (await page.getByRole("button", { name }).boundingBox())!
+      expect(button.width, name).toBeCloseTo(32, 0)
+      expect(button.x + button.width, name).toBeLessThanOrEqual(bar.x + bar.width)
+    }
+    await expect(findStatus()).toHaveText(counted)
+    expect(await findStatus().evaluate((s) => s.scrollWidth <= s.clientWidth)).toBe(true)
+  }
+
+  /** The row is above the page, and the chapter bar, stuck or not, is below it. */
+  async function expectNothingCovered() {
+    const bar = (await row().boundingBox())!
+    for (const under of [
+      page.getByRole("main"),
+      page.getByRole("navigation", { name: "Chapters", exact: true }),
+    ])
+      expect(await yOf(under)).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5)
+  }
+
+  test("the row is as wide as the runbook and keeps its parts whole, beside Files and at 200%", async ({
+    launch,
+  }, testInfo) => {
+    await launchOn(launch, testInfo, CHAPTERS_RUNBOOK, "Chapters", "chapters")
+    const article = page.getByRole("article")
+    const sameEdges = async () => {
+      const [bar, runbook] = [(await row().boundingBox())!, (await article.boundingBox())!]
+      expect(bar.x).toBeCloseTo(runbook.x, 0)
+      expect(bar.width).toBeCloseTo(runbook.width, 0)
+    }
+    await openFind()
+    await page.keyboard.type("needle")
+    await sameEdges()
+    await expectWholeRow("1 of 2")
+    await expectNothingCovered()
+    const second = page.locator(".find-none-more")
+    await page.getByRole("textbox", { name: "Find in runbook" }).fill("zzz")
+    expect((await second.boundingBox())!.width).toBeGreaterThan(100)
+    await expectWholeRow(NOT_FOUND)
+    await page.getByRole("textbox", { name: "Find in runbook" }).fill("needle")
+
+    await page.getByRole("button", { name: "Show generated files" }).click()
+    await page.getByRole("separator", { name: "Resize the runbook" }).press("Home")
+    await sameEdges()
+    await expectWholeRow("1 of 2")
+    await page.getByRole("textbox", { name: "Find in runbook" }).fill("zzz")
+    expect((await second.boundingBox())!.width, "a narrow row's second sentence").toBeLessThan(2)
+    await expectWholeRow(NOT_FOUND)
+    await page.getByRole("textbox", { name: "Find in runbook" }).fill("needle")
+
+    await sizeWindow(app, page, 1024, 600)
+    await zoomTo200(app, page)
+    await sameEdges()
+    await expectWholeRow("1 of 2")
+    await page.getByRole("main").evaluate((main) => {
+      main.scrollTop = main.scrollHeight
+    })
+    await nextFrame()
+    await expectNothingCovered()
+    await page.getByRole("textbox", { name: "Find in runbook" }).fill("zzz")
+    await expectWholeRow(NOT_FOUND)
+  })
+
+  test("is closed by another session, and opens again there with the same words, selected", async ({
+    launch,
+  }, testInfo) => {
+    await launchOn(launch, testInfo, RUNBOOK, "Find in page")
+    const session = page.getByTestId("session-name")
+    await expect(session).toHaveText(/^[a-z]+-[a-z]+$/)
+    const first = await session.innerText()
+    await clickMenuItem(app, ["File", "Reset Session"])
+    await expect(session).not.toHaveText(first)
+    await openFind()
+    await page.keyboard.type("needle")
+    await expect(findStatus()).toHaveText("1 of 3")
+
+    await clickMenuItem(app, ["File", "Switch Session…"])
+    const dialog = page.getByRole("dialog", { name: "Sessions" })
+    await dialog.getByRole("button", { name: new RegExp(`^${first}`) }).click()
+    await expect(session).toHaveText(first)
+    await expect(row()).toHaveCount(0)
+
+    await openFind()
+    const input = page.getByRole("textbox", { name: "Find in runbook" })
+    await expect(input).toHaveValue("needle")
+    expect(
+      await input.evaluate((i: HTMLInputElement) => [i.selectionStart, i.selectionEnd]),
+    ).toEqual([0, 6])
   })
 
   test("stays clear of the narrow layout's Markdown/Code toggle", async ({ launch }, testInfo) => {
@@ -665,7 +851,7 @@ test.describe("Find in page", () => {
 
     await openFind()
     await page.keyboard.type("markdown")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText("No results")
+    await expect(page.getByRole("search").getByRole("status")).toHaveText(NOT_FOUND)
 
     await codeTab.click({ timeout: 5_000 })
     await expect(page.getByRole("search")).toBeVisible()

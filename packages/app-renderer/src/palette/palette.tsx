@@ -81,6 +81,8 @@ interface Row {
   readonly key: string
   readonly icon: LucideIcon
   readonly content: ReactNode
+  /** The row's name, where its drawn parts don't read as one. */
+  readonly name?: string
   readonly trailing?: ReactNode
   readonly disabled?: boolean
   readonly depth?: number
@@ -259,10 +261,11 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
           .map((command): Row => ({
             key: command.id,
             icon: command.icon,
+            name: `${command.before} "${search}" ${command.after}`,
             content: (
-              <span>
-                <span className="text-muted-foreground">{command.before} </span>
-                <span>"{search}"</span>
+              <span className="flex min-w-0 whitespace-pre">
+                <span className="text-muted-foreground">{command.before} </span>"
+                <span className="truncate">{search}</span>"
                 <span className="text-muted-foreground"> {command.after}</span>
               </span>
             ),
@@ -322,6 +325,7 @@ function drawRow(row: Row) {
     <CommandItem
       key={row.key}
       value={row.key}
+      aria-label={row.name}
       disabled={row.disabled ?? false}
       onSelect={row.select}
       style={row.depth === undefined ? undefined : { paddingLeft: `${0.5 + row.depth}rem` }}

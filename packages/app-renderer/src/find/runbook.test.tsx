@@ -199,7 +199,7 @@ describe("find in page over a runbook", () => {
     await act(async () => {
       find("open")
     })
-    fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Find in runbook" }), {
       target: { value: "needle" },
     })
     expect(status()).toBe("1 of 3")
@@ -210,14 +210,16 @@ describe("find in page over a runbook", () => {
       ),
     )
     await screen.findByText("Part 2 of 2")
-    fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Find in runbook" }), {
       target: { value: "second part" },
     })
     expect(status()).toBe("1 of 1")
-    fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Find in runbook" }), {
       target: { value: "first part" },
     })
-    expect(status()).toBe("No results")
+    expect(status()).toBe(
+      "Not found in this runbook. Some parts aren't searched, such as closed logs and form fields.",
+    )
   })
 
   it("leaves out a hint drawn with visibility: hidden, which keeps its room but shows nothing", async () => {
@@ -226,7 +228,7 @@ describe("find in page over a runbook", () => {
     await act(async () => {
       find("open")
     })
-    fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Find in runbook" }), {
       target: { value: "needle" },
     })
     expect(status()).toBe("1 of 1")

@@ -175,24 +175,26 @@ test.describe("Command palette", () => {
   test("the last row finds the typed text in the page", async () => {
     await openPalette(page)
     await page.keyboard.type("Deployment step 7")
-    const findRow = palette(page).getByRole("option", { name: 'Find "Deployment step 7" in page' })
+    const findRow = palette(page).getByRole("option", {
+      name: 'Find "Deployment step 7" in runbook',
+    })
     await expect(findRow).toBeVisible()
     await expect(palette(page).getByRole("option").last()).toHaveText(/Find "Deployment step 7"/)
 
     await page.keyboard.press("End")
     await page.keyboard.press("Enter")
     await expect(palette(page)).toBeHidden()
-    const input = page.getByRole("textbox", { name: "Find in page" })
+    const input = page.getByRole("textbox", { name: "Find in runbook" })
     await expect(input).toBeFocused()
     await expect(input).toHaveValue("Deployment step 7")
     await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 1")
   })
 
-  test("Find in page opens the find bar with focus", async () => {
+  test("Find in Runbook… opens the find bar with focus", async () => {
     await openPalette(page)
     await run(page, "find")
     await expect(palette(page)).toBeHidden()
-    await expect(page.getByRole("textbox", { name: "Find in page" })).toBeFocused()
+    await expect(page.getByRole("textbox", { name: "Find in runbook" })).toBeFocused()
 
     await page.keyboard.type("Verify")
     await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 2")
