@@ -27,6 +27,7 @@ import {
   fakeCredentialsOn,
   vendoredPlugins,
 } from "./credentialProviders.ts"
+import { endsWithTerminal } from "./hangup.ts"
 import type { Runbooks } from "./runbooksBinary.ts"
 import { vendoredBoilerplate, vendoredWasm } from "./vendoredBoilerplate.ts"
 
@@ -71,11 +72,13 @@ const CREDENTIAL_PROVIDERS = {
 const BOILERPLATE_WASM = vendoredWasm(RUNBOOKS, path.resolve(import.meta.dir, "../../.."))
 
 let onStop: (() => void) | undefined
+let ending = false
 
 const interrupted = Effect.callback<void>((resume) => {
   onStop = () => resume(Effect.void)
   return Effect.sync(() => {
     onStop = undefined
+    ending = true
   })
 })
 
@@ -86,7 +89,10 @@ const stoppedAtOnce = (command: AtOnce["command"]): string =>
 
 const REMOVING_MILLIS = 1_000
 
-const onSignal = (signal: "SIGINT" | "SIGTERM") => {
+const onSignal = (signal: "SIGINT" | "SIGTERM" | "SIGHUP") => {
+  // A closed terminal can send several, and closes stdin, which ends mcp: only a person asks for a stop at once.
+  if (signal === "SIGHUP" && ending) return
+  ending = true
   const stop = onStop
   onStop = undefined
   if (stop !== undefined) return stop()
@@ -101,6 +107,7 @@ const onSignal = (signal: "SIGINT" | "SIGTERM") => {
 }
 process.on("SIGINT", () => onSignal("SIGINT"))
 process.on("SIGTERM", () => onSignal("SIGTERM"))
+if (endsWithTerminal(process.platform)) process.on("SIGHUP", () => onSignal("SIGHUP"))
 
 process.exitCode = await Effect.runPromise(
   runCli(process.argv.slice(2), {

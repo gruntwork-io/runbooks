@@ -3,10 +3,12 @@ import { shownPath } from "./configProblems.ts"
 import type { CliFailure, CommandName } from "./contract.ts"
 import { TEST_FILE } from "./runbookPaths.ts"
 
+export const STOPPED_BY = "Ctrl-C, SIGTERM or a closed terminal"
+
 const STOPPED: Record<CommandName, string> = {
-  test: "Stopped by Ctrl-C or SIGTERM: the running block was cancelled, and nothing after it ran.",
-  validate: "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.",
-  mcp: "Stopped by Ctrl-C or SIGTERM.",
+  test: `Stopped by ${STOPPED_BY}: the running block was cancelled, and nothing after it ran.`,
+  validate: `Stopped by ${STOPPED_BY}: no more runbooks were checked.`,
+  mcp: `Stopped by ${STOPPED_BY}.`,
 }
 
 const NAMED_AT_MOST = 10

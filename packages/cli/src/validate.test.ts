@@ -536,7 +536,7 @@ describe("stopping runbooks validate", () => {
     expect(run.code).toBe(EXIT.failure)
     expect(run.stderr.split("\n")).toEqual([
       "Stopping: checking no more runbooks. Press Ctrl-C again to stop at once.",
-      "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.",
+      "Stopped by Ctrl-C, SIGTERM or a closed terminal: no more runbooks were checked.",
     ])
     const report = decodeReport(run.stdout)
     expect(report.outcome).toBe("invalid")
@@ -561,7 +561,9 @@ describe("stopping runbooks validate", () => {
     })
     expect(run.code).toBe(EXIT.failure)
     expect(run.stdout).toBe("")
-    expect(run.stderr).toContain("Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.")
+    expect(run.stderr).toContain(
+      "Stopped by Ctrl-C, SIGTERM or a closed terminal: no more runbooks were checked.",
+    )
     expect(seen.reads.filter((at) => at.endsWith("runbook.mdx"))).toEqual([])
     for (const made of seen.folders) expect(existsSync(made)).toBe(false)
   })
@@ -597,13 +599,13 @@ describe("stopping runbooks validate", () => {
 
   it("says what a stop did in the words of the command it stopped", () => {
     expect(describeFailure({ _tag: "Cancelled" }, "validate", "/work")).toBe(
-      "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.",
+      "Stopped by Ctrl-C, SIGTERM or a closed terminal: no more runbooks were checked.",
     )
     expect(describeFailure({ _tag: "Cancelled" }, "test", "/work")).toBe(
-      "Stopped by Ctrl-C or SIGTERM: the running block was cancelled, and nothing after it ran.",
+      "Stopped by Ctrl-C, SIGTERM or a closed terminal: the running block was cancelled, and nothing after it ran.",
     )
     expect(describeFailure({ _tag: "Cancelled" }, "mcp", "/work")).toBe(
-      "Stopped by Ctrl-C or SIGTERM.",
+      "Stopped by Ctrl-C, SIGTERM or a closed terminal.",
     )
   })
 })

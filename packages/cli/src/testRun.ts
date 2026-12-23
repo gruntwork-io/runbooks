@@ -62,6 +62,7 @@ import {
 } from "@runbooks/core/document/invisible"
 import { FileSystem, temporaryFolder } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
+import { STOPPED_BY } from "./cliFailure.ts"
 import type {
   AssertionReport,
   AssertionType,
@@ -1493,7 +1494,7 @@ const runCaseFrom = <R extends Registry, E, Q>(
     let failure: string | undefined
     for (const step of steps) {
       if (yield* Deferred.isDone(options.stop)) {
-        failure = "Stopped by Ctrl-C or SIGTERM."
+        failure = `Stopped by ${STOPPED_BY}.`
         break
       }
       const report = yield* runStep(
@@ -1564,7 +1565,7 @@ export const runTests = <R extends Registry>(
           name: test.name,
           outcome: "skipped",
           durationMillis: 0,
-          message: "Not run: stopped by Ctrl-C or SIGTERM.",
+          message: `Not run: stopped by ${STOPPED_BY}.`,
           steps: [],
           assertions: [],
         })
