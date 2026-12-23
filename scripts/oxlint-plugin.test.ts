@@ -37,6 +37,7 @@ const RULES = [
   "no-throw-in-effect",
   "no-locale-order-in-core",
   "held-value-revealed-outside-engine-values",
+  "forge-cli-outside-owner",
 ]
 
 interface Finding {
@@ -592,7 +593,7 @@ describe("git-outside-owner", () => {
         "export const i = (say: any) => say`git status failed`",
         "export const j = (suffix: string) => $`git${suffix} version`",
       ].join("\n"),
-    })
+    }).filter((f) => f.rule === "git-outside-owner")
     expect(brief(found)).toEqual([])
   })
 
@@ -609,7 +610,7 @@ describe("git-outside-owner", () => {
         "export const e = (spawner: any, name: string) => spawner.spawn(`${name}`, [])",
       ].join("\n"),
       "scripts/x.ts": 'export const x = () => Bun.spawnSync(["git", "ls-files"])\n',
-    })
+    }).filter((f) => f.rule === "git-outside-owner")
     expect(brief(found)).toEqual([])
   })
 })
@@ -1300,6 +1301,37 @@ describe("held-value-revealed-outside-engine-values", () => {
     )
     expect(found[0]?.message).toStartWith(
       "reveal gives a sensitive value as it is. Only the engine",
+    )
+  })
+})
+
+describe("forge-cli-outside-owner", () => {
+  it("reports each call that starts gh or glab, by name, path, array or shell line, anywhere in the packages but the owner", () => {
+    const code = [
+      'import * as cp from "node:child_process"',
+      'export const a = (spawner: any) => spawner.spawn("gh", ["version"])',
+      'export const b = () => cp.execFile("/opt/homebrew/bin/glab", ["version"])',
+      'export const c = () => Bun.spawn(["env", "GH_HOST=x", "gh", "auth", "token"])',
+      'export const d = () => cp.exec("glab auth status")',
+      "export const e = () => $`gh auth token`",
+      'export const f = (spawner: any) => spawner.spawn("ghostty", [])',
+      'export const g = { command: "gh", args: ["version"] }',
+      'export const h = (say: any) => say("run gh auth login")',
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/domain/github/auth.ts": code,
+      "blocks/git-auth/block.ts": code,
+      "packages/core/src/domain/vcs/forgeCli.ts": code,
+      "packages/core/src/domain/github/auth.test.ts": code,
+      "scripts/x.ts": code,
+    }).filter((f) => f.rule === "forge-cli-outside-owner")
+    expect(brief(found)).toEqual(
+      ["blocks/git-auth/block.ts", "packages/core/src/domain/github/auth.ts"].flatMap((file) =>
+        [2, 3, 4, 5, 6].map((line) => `forge-cli-outside-owner ${file}:${line}`),
+      ),
+    )
+    expect(found[0]?.message).toStartWith(
+      "This call starts `gh`. Only packages/core/src/domain/vcs/",
     )
   })
 })

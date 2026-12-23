@@ -89,7 +89,8 @@
     "runbooks/celebrate-outside-owner": "error",
     "runbooks/no-throw-in-effect": "error",
     "runbooks/no-locale-order-in-core": "error",
-    "runbooks/held-value-revealed-outside-engine-values": "error"
+    "runbooks/held-value-revealed-outside-engine-values": "error",
+    "runbooks/forge-cli-outside-owner": "error"
   },
   "overrides": [
     {

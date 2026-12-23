@@ -488,6 +488,41 @@ const gitOutsideOwner = {
   },
 }
 
+const FORGE_CLI_OWNER = "packages/core/src/domain/vcs/forgeCli.ts"
+
+const FORGE_COMMAND = /(?:^|[\\/])(?:gh|glab)(?:\.exe)?$/i
+
+const forgeCliOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "Only forgeCli.ts starts gh and glab" },
+    messages: {
+      started:
+        "This call starts `{{command}}`. Only {{owner}} starts gh and glab, each without the token variables that would stand in for its own sign-in: call runGh or runGlab.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    if (production(context) === undefined || fileOf(context).file === FORGE_CLI_OWNER) return {}
+    const report = (node: Node, command: string | undefined) => {
+      if (command !== undefined && FORGE_COMMAND.test(command))
+        context.report({ node, messageId: "started", data: { command, owner: FORGE_CLI_OWNER } })
+    }
+    return {
+      CallExpression: (node: Node) => {
+        const args = node.arguments ?? []
+        const line = SHELL_LINE_CALLS.has(calleeName(node.callee) ?? "")
+          ? commandOfLine(args[0])
+          : undefined
+        report(node, line ?? commandOfCall(args))
+      },
+      TaggedTemplateExpression: (node: Node) => {
+        if (isBunShell(node.tag)) report(node, commandOfLine(node.quasi))
+      },
+    }
+  },
+}
+
 const NO_IO: ReadonlySet<PackageName> = new Set(["blocks-core", "core", "blocks"])
 
 const isTest = (file: string): boolean => /\.test\.tsx?$/.test(file)
@@ -1176,5 +1211,6 @@ export default {
     "no-throw-in-effect": noThrowInEffect,
     "no-locale-order-in-core": noLocaleOrderInCore,
     "held-value-revealed-outside-engine-values": heldValueRevealedOutsideEngineValues,
+    "forge-cli-outside-owner": forgeCliOutsideOwner,
   },
 }

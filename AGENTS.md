@@ -53,7 +53,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - Classes are a closed set: a choice by class is a `switch` naming every class, so a fifth class fails the typecheck (`scripts/fifth-class.test.ts`, which holds `providesOf` and `suggestsOf` in `blocks/core/registry.ts` among them).
 - Nothing memoizes by hand, the React Compiler does (`no-restricted-imports` bans `useMemo`, `useCallback` and `memo`; `react-compiler` rules keep components compilable); the window runs its effects with `Effect.runFork` (`no-restricted-properties`).
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
-- Only `packages/platform-node/src/layers/NodePluginProcess.ts` names a plugin binary (`plugin-binary-outside-owner`).
+- Only `packages/platform-node/src/layers/NodePluginProcess.ts` names a plugin binary (`plugin-binary-outside-owner`), and only `packages/core/src/domain/vcs/forgeCli.ts` starts `gh` and `glab`, each without the token variables that would stand in for its own sign-in (`forge-cli-outside-owner`).
 - Only `packages/app-renderer/src/live.ts` imports `@runbooks/ui/celebrate`, so the confetti bursts once a session, and only `packages/ui/` imports `canvas-confetti` (`celebrate-outside-owner`).
 - No unused file, export or dependency (knip); a new program goes in `entry` in `knip.json`, marked `!`.
 - No invisible character written literally: use an escape (`scripts/source/invisible-characters.test.ts`).
