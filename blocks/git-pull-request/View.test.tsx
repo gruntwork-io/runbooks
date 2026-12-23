@@ -560,11 +560,10 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     expect(changesAsked(look).at(-1)).toEqual({ _tag: "Changes" })
   })
 
-  it("is not drawn while its block waits or runs, once it is misconfigured, before its status is known, or in instruction mode, and asks nothing then", () => {
+  it("is not drawn while its block waits, once it is misconfigured, before its status is known, or in instruction mode, and asks nothing then", () => {
     for (const [shown, instructed] of [
       [undefined, false],
       [BLOCKED, false],
-      [status({ _tag: "Running" }), false],
       [MISCONFIGURED, false],
       [IDLE, true],
     ] as const) {
@@ -576,17 +575,34 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     }
   })
 
-  it("keeps the disclosure as it was through a run, which draws none, and asks again where it is drawn again", () => {
+  it("stays in place through a run, open or closed as it was, and goes on reading the changes", () => {
     const look = makeLookup()
     const view = draw(look, IDLE)
     fireEvent.click(toggle())
-    expect(changesAsked(look)).toHaveLength(1)
+    const drawn = toggle()
+    act(() => look.asked.at(-1)?.done(changes({ files: 1, counted: 1, additions: 1 })))
     view.again(status({ _tag: "Running" }))
-    expect(screen.queryByRole("button", { name: NAME })).toBeNull()
-    expect(look.stopped).toContainEqual({ _tag: "Changes" })
-    view.again(status({ _tag: "Done", outcome: "success" }))
-    expect(toggle().getAttribute("aria-expanded")).toBe("true")
+    expect(toggle()).toBe(drawn)
+    expect(said()).toContain("will commit 1 file")
+    act(() => void jest.advanceTimersByTime(3_000))
     expect(changesAsked(look)).toHaveLength(2)
+    view.again(status({ _tag: "Failed", error: { _tag: "TaskFailed", message: "git stopped" } }))
+    expect(toggle()).toBe(drawn)
+    expect(drawn.getAttribute("aria-expanded")).toBe("true")
+    expect(look.stopped).not.toContainEqual({ _tag: "Changes" })
+  })
+
+  it("opens and closes while its block runs", () => {
+    const look = makeLookup()
+    draw(look, status({ _tag: "Running" }))
+    expect(changesAsked(look)).toEqual([])
+    fireEvent.click(toggle())
+    act(() => look.asked.at(-1)?.done(changes({ files: 2, counted: 2, additions: 1 })))
+    expect(said()).toContain("will commit 2 files")
+    fireEvent.click(toggle())
+    expect(toggle().getAttribute("aria-expanded")).toBe("false")
+    act(() => void jest.advanceTimersByTime(10_000))
+    expect(changesAsked(look)).toHaveLength(1)
   })
 
   it("draws the folders' names and the failure with the characters a reader doesn't see marked", () => {

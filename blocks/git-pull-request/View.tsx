@@ -138,12 +138,11 @@ export function GitPullRequestView({
   const labels = useReply(lookup, asks && opened === undefined ? LABELS : undefined, LabelsReply, {
     attempt,
   })
-  const summarized = asks && status._tag !== "Running"
   const base = useSettled(baseOf(fields), BASE_SETTLE_MILLIS)
+  const unfolded =
+    opened === undefined ? open : status?._tag !== "Running" && pushOpen && pushOffered
   const asked =
-    !summarized || !(opened === undefined ? open : pushOpen && pushOffered)
-      ? undefined
-      : changesAsk(opened === undefined ? base : opened.branch)
+    !asks || !unfolded ? undefined : changesAsk(opened === undefined ? base : opened.branch)
   const changes = usePolled(lookup, asked, ChangesReply)
   if (opened !== undefined)
     return (
@@ -190,7 +189,7 @@ export function GitPullRequestView({
   return (
     <>
       {labelsSlot(labels, { slot, oneLine, tryAgain: () => setAttempt(attempt + 1) })}
-      {summarized
+      {asks
         ? sectionSlot(COMMIT_SECTION, {
             node: (
               <Disclosure label={DISCLOSURE} open={open} onToggle={() => setOpen(!open)}>
