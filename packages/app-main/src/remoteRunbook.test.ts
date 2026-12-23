@@ -5,6 +5,7 @@ import * as nodeNet from "node:net"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Effect, Layer } from "effect"
+import { GitError } from "@runbooks/core/errors"
 import { parseRemoteSource } from "@runbooks/core/remote-source"
 import {
   ERROR_TEXT_BOUNDS,
@@ -13,12 +14,20 @@ import {
 } from "@runbooks/core/services/ProcessSpawner"
 import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
 import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
+import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
+import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import {
+  makeTestGitClient,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
 import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
-import { isGit } from "@runbooks/core/test-utils/TestSpawner"
+import { isGit, makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
+import { VcsCredentialsLive } from "@runbooks/platform-node/layers/VcsCredentialsLive"
 import {
   authHintForHost,
   classifyCloneError,
@@ -46,6 +55,60 @@ describe("authHintForHost", () => {
       envRemedy: "GITLAB_TOKEN and GITLAB_HOST=gitlab.corp.example",
       cliCmd: "glab auth login --hostname gitlab.corp.example",
     })
+  })
+})
+
+describe("a runbook opened from a URL whose glab login has expired", () => {
+  it("says how to sign in when glab can't renew it", async () => {
+    const spawner = makeRecordingSpawner((_command, args) =>
+      args[0] === "auth"
+        ? { lines: [], exitCode: 1 }
+        : { lines: [{ line: "fake-expired-token-0001", source: "stdout" }], exitCode: 0 },
+    )
+    const tokensSent: Array<string | undefined> = []
+    const git = makeTestGitClient({
+      cloneSimple: (_url, _dest, options) => {
+        tokensSent.push(options?.token)
+        return Effect.fail(
+          new GitError({
+            command: "git clone",
+            exitCode: 128,
+            stderr:
+              "fatal: could not read Username for 'https://gitlab.com': terminal prompts disabled",
+          }),
+        )
+      },
+    })
+    const services = VcsCredentialsLive.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          spawner.layer,
+          git,
+          makeTestGitHubClient(),
+          makeTestGitLabClient(),
+          makeTestEnvironment({ HOME: "/home/person" }),
+          makeTestFileSystem({
+            "/home/person/.config/glab-cli/config.yml": `hosts:
+    gitlab.com:
+        is_oauth2: "true"
+        oauth2_expiry_date: 2020-01-02 15:04:05 +0000 UTC
+`,
+          }),
+        ),
+      ),
+    )
+    const error = await Effect.runPromise(
+      Effect.flip(resolveRemoteRunbook("https://gitlab.com/group/proj", "/clones")).pipe(
+        Effect.provide(services),
+      ),
+    )
+    expect(tokensSent).toEqual([undefined])
+    expect(error.message).toBe(
+      "authentication required for gitlab.com/group/proj: set GITLAB_TOKEN, or run: glab auth login",
+    )
+    expect(spawner.calls.map((call) => call.args.join(" "))).toEqual([
+      "auth status --hostname gitlab.com",
+    ])
   })
 })
 

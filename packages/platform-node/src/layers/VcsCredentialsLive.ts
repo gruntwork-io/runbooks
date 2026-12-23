@@ -374,11 +374,6 @@ export const VcsCredentialsLive = Layer.effect(
           if (cred) return cred.token
           const cli = yield* ghRead(host)
           if (cli) return cli
-          const status = yield* cliStatus()
-          if (!status.gh.installed) {
-            const fallback = yield* run(detectHostsYmlCredentials(host))
-            if (fallback.token) return fallback.token
-          }
           return undefined
         }
 
@@ -388,11 +383,7 @@ export const VcsCredentialsLive = Layer.effect(
           if (cred) return cred.token
         }
         const read = yield* glabRead(host)
-        if (read.kind === "token") return read.token
-        if (read.kind === "not-installed") {
-          return yield* run(detectConfigCredentials(host))
-        }
-        return undefined
+        return read.kind === "token" ? read.token : undefined
       })
 
     const shape: VcsCredentialsShape = {

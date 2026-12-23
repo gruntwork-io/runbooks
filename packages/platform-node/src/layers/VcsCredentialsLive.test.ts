@@ -418,6 +418,24 @@ describe("VcsCredentialsLive — glab token binding in the GitLab CLI leg", () =
         "GitLab CLI token for [::1]:8443 has expired. To refresh it, run: glab auth login --hostname '[::1]:8443'",
     })
   })
+
+  it("gives no token for an expired glab login that glab can't renew", async () => {
+    const harness = makeHarness({
+      env: { HOME: "/home/u" },
+      files: {
+        [CONFIG]:
+          'hosts:\n    gitlab.com:\n        token: !!null abc123\n        is_oauth2: "true"\n        oauth2_expiry_date: 2000-01-02 15:04:05 -0700 MST\n',
+      },
+      respond: respondWith({
+        "glab auth": () => ({ lines: [], exitCode: 1 }),
+        "glab config": () => ({ lines: [{ line: "abc123", source: "stdout" }], exitCode: 0 }),
+      }),
+    })
+    expect(await harness.use((vcs) => vcs.tokenForHost("gitlab.com"))).toBeUndefined()
+    expect(harness.calls.map((c) => c.args.join(" "))).toEqual([
+      "auth status --hostname gitlab.com",
+    ])
+  })
 })
 
 describe("VcsCredentialsLive: a CLI's config file is read only when the CLI is absent", () => {
@@ -442,21 +460,18 @@ describe("VcsCredentialsLive: a CLI's config file is read only when the CLI is a
     })
 
   it.each([
-    ["gh", "github.com", "gho_file"],
-    ["glab", "gitlab.com", "glpat-file"],
-  ])(
-    "reads %s's file for its token with the CLI absent, and with it there never",
-    async (_, host, token) => {
-      const absent = harnessOf(false)
-      const present = harnessOf(true)
-      const detect = (vcs: VcsCredentialsShape) =>
-        host === "github.com" ? vcs.detectGitHubCli(host) : vcs.detectGitLabCli(host)
-      expect((await absent.use(detect)).outcome).not.toBe("absent")
-      expect((await absent.use((vcs) => vcs.tokenForHost(host))) ?? "").toBe(token)
-      expect((await present.use(detect)).outcome).toBe("absent")
-      expect(await present.use((vcs) => vcs.tokenForHost(host))).toBeUndefined()
-    },
-  )
+    ["gh", "gh", "github.com"],
+    ["glab", "glab", "gitlab.com"],
+  ])("takes no token from %s's file with %s missing, or there", async (_, __, host) => {
+    const absent = harnessOf(false)
+    const present = harnessOf(true)
+    const detect = (vcs: VcsCredentialsShape) =>
+      host === "github.com" ? vcs.detectGitHubCli(host) : vcs.detectGitLabCli(host)
+    expect((await absent.use(detect)).outcome).not.toBe("absent")
+    expect(await absent.use((vcs) => vcs.tokenForHost(host))).toBeUndefined()
+    expect((await present.use(detect)).outcome).toBe("absent")
+    expect(await present.use((vcs) => vcs.tokenForHost(host))).toBeUndefined()
+  })
 })
 
 describe("VcsCredentialsLive — cliStatus", () => {

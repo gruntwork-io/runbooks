@@ -600,6 +600,20 @@ describe("the app's git provider", () => {
     expect(checked).toEqual([])
   })
 
+  it("takes no token from gh's or glab's file with neither installed", async () => {
+    const spawner = makeRecordingSpawner(() => "ENOENT")
+    const provider = await opened({}, { HOME: "/home/person" }, spawner, {
+      "/home/person/.config/gh/hosts.yml": "github.com:\n    oauth_token: fake-file-token-0001\n",
+      "/home/person/.config/glab-cli/config.yml":
+        "hosts:\n    gitlab.com:\n        token: fake-file-token-0002\n",
+    })
+    const found = await Effect.runPromise(
+      provider.detect([{ kind: "named", name: "cli" }], { pins: {}, requirements: [] }),
+    )
+    expect(found).toEqual(Option.none())
+    expect(spawner.calls.map((call) => call.command)).toEqual(["gh", "glab"])
+  })
+
   it("runs gh with the provider's environment, without its token variables, and never the app's own", async () => {
     const spawner = makeRecordingSpawner((command, args) =>
       command === "gh" && args.join(" ") === "auth token --hostname github.com"

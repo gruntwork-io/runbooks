@@ -68,6 +68,7 @@ export type BehaviourChange =
   | "clonedTemplate"
   | "dirPickerRepository"
   | "celebratesOnce"
+  | "cliTokenFiles"
 
 interface Change {
   readonly before: string
@@ -491,6 +492,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after: "Confetti once a session, the first time a Finish block passes",
     unpinned:
       "No baseline fixture runs a passed Finish again. packages/app-renderer/src/live.test.ts tests the new behaviour.",
+  },
+  cliTokenFiles: {
+    before:
+      "When gh or glab isn't installed, GitAuth and a runbook opened from a URL take the token in gh's hosts.yml or glab's config.yml",
+    after:
+      "Neither takes a token from those files: Runbooks asks the tool, which must be installed, and reads the files only for the hosts they name",
+    unpinned:
+      "No baseline fixture or old e2e spec has either file. packages/platform-node/src/layers/VcsCredentialsLive.test.ts and packages/core/src/domain/gitAuth/live.test.ts test it.",
   },
 }
 
