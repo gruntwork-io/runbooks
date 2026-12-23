@@ -476,10 +476,11 @@ describe("an action under way while a Reload moves its sign-in", () => {
               expect(answer).toEqual(under.moved.answer)
               expect(yield* shown("cloud")).toMatchObject({ _tag: under.moved.state })
             } else {
-              expect(answer).toEqual({
-                _tag: "NotAllowed",
-                state: end === "takenAway" ? "Blocked" : "SignedOut",
-              })
+              expect(answer).toEqual(
+                under.method === "signOut"
+                  ? ACCEPTED
+                  : { _tag: "NotAllowed", state: end === "takenAway" ? "Blocked" : "SignedOut" },
+              )
               if (end === "startedOver")
                 expect(yield* shown("cloud")).toMatchObject({ _tag: "SignedOut" })
             }
@@ -704,7 +705,6 @@ interface Party {
   signedIn: boolean
   onMachine: boolean
   signedOut: boolean
-  actsAlone: boolean
 }
 
 interface Layout {
@@ -761,7 +761,6 @@ const runOrder = (seed: number, steps = 40) => {
       signedIn: false,
       onMachine: true,
       signedOut: false,
-      actsAlone: true,
     },
     west: {
       who: "",
@@ -769,7 +768,6 @@ const runOrder = (seed: number, steps = 40) => {
       signedIn: false,
       onMachine: true,
       signedOut: false,
-      actsAlone: true,
     },
   }
   const layout: Layout = {
@@ -798,11 +796,11 @@ const runOrder = (seed: number, steps = 40) => {
   const script = (config: ProviderConfig): ScriptedProvider => {
     const id = blockOfStateDir(config.stateDir) as Id
     const party = parties[id]
-    const answered = <A>(value: () => Effect.Effect<A, CredentialError>) =>
+    const answered = <A>(value: () => Effect.Effect<A, CredentialError>, slow = false) =>
       Effect.suspend(() => {
         if (random() < 0.08)
           return Effect.fail(new CredentialError({ kind: "accessDenied", message: "denied" }))
-        if (!late || random() < 0.4) return value()
+        if (!(late || slow) || random() < 0.4) return value()
         const gate = Deferred.makeUnsafe<void>()
         held.push(gate)
         return Effect.andThen(Deferred.await(gate), Effect.suspend(value))
@@ -859,12 +857,14 @@ const runOrder = (seed: number, steps = 40) => {
           party.signedIn ? Effect.succeed(envOf(party.account)) : Effect.fail(notSignedIn),
         ),
       ),
-      signOut: answered(() =>
-        Effect.sync(() => {
-          party.signedIn = false
-          party.onMachine = false
-          party.signedOut = party.actsAlone
-        }),
+      signOut: answered(
+        () =>
+          Effect.sync(() => {
+            party.signedIn = false
+            party.onMachine = false
+            party.signedOut = true
+          }),
+        true,
       ),
     }
   }
@@ -964,7 +964,8 @@ const runOrder = (seed: number, steps = 40) => {
     }
 
     const act = Effect.gen(function* () {
-      const id = pick(IDS)
+      const leaving = pending.find(({ what }) => what.endsWith("SignOut"))
+      const id = leaving !== undefined && random() < 0.8 ? leaving.id : pick(IDS)
       const state = yield* stateOf(id)
       const tag =
         random() < 0.15
@@ -973,8 +974,6 @@ const runOrder = (seed: number, steps = 40) => {
       const action = actionOf(id, tag)
       counts.add(`did ${tag}`)
       done.push(`${id}.${tag}(${state})`)
-      parties[id].actsAlone = pending.every((each) => each.id !== id)
-      if (!parties[id].actsAlone) parties[id].signedOut = false
       const seen = new Set<string>([state])
       const fiber = yield* Effect.forkChild(
         person.ActOnCredential({ session, block: blockId(id), action }),
@@ -999,7 +998,6 @@ const runOrder = (seed: number, steps = 40) => {
       } else {
         const id = pick(IDS)
         layout.region[id] = !layout.region[id]
-        if (pending.some((each) => each.id === id)) parties[id].actsAlone = false
         done.push(`region:${id}`)
       }
       counts.add(`did ${change}`)

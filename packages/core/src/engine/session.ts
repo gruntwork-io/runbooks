@@ -2051,6 +2051,7 @@ interface SavedBlock {
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
   readonly kept: string | undefined
+  readonly signingOut: boolean
   readonly actedAt: number | undefined
   readonly entered: EnteredOutputs | undefined
   readonly markedDone: boolean | undefined
@@ -2077,6 +2078,7 @@ const NOTHING_SAVED: SavedBlock = {
   credential: undefined,
   env: undefined,
   kept: undefined,
+  signingOut: false,
   actedAt: undefined,
   entered: undefined,
   markedDone: undefined,
@@ -3372,6 +3374,7 @@ const openSession = Effect.fnUntraced(function* (
         login?._tag === "Ready"
           ? JSON.stringify(Array.from(credentials.sourceSecrets(slot.index)))
           : undefined,
+      signingOut: credential && credentials.signingOut(slot.index),
       actedAt: credential ? credentials.actedAt(slot.index) : undefined,
       entered: blockRecord?.entered,
       markedDone: blockRecord?.markedDone === true,
@@ -3612,13 +3615,19 @@ const openSession = Effect.fnUntraced(function* (
             mark({ markedDone }),
           )
         const credential = credentialSlotAt.get(slot.index)
-        const { credential: login, env, kept, actedAt } = now
+        const { credential: login, env, kept, signingOut, actedAt } = now
         if (
           credential !== undefined &&
-          (login !== last.credential || env !== last.env || kept !== last.kept)
+          (login !== last.credential ||
+            env !== last.env ||
+            kept !== last.kept ||
+            signingOut !== last.signingOut)
         ) {
-          const loginWrite = credentialWrite(credential, login, env, files)
-          const marked = mark({ credential: login, env, kept, actedAt })
+          // While a sign-out is under way, a crash or a close must open the session signed out.
+          const loginWrite = signingOut
+            ? saver.drop(slot.id, "credential")
+            : credentialWrite(credential, login, env, files)
+          const marked = mark({ credential: login, env, kept, signingOut, actedAt })
           if (loginWrite === undefined) marked()
           else writeState(loginWrite, marked)
         }

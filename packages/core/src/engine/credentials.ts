@@ -4,6 +4,7 @@ import {
   Cause,
   Clock,
   DateTime,
+  Deferred,
   Effect,
   Exit,
   Fiber,
@@ -243,7 +244,6 @@ interface Credential {
   actedAt: number | undefined
   lists: LoginLists
   readonly reading: Login["reading"]
-  signingOut: number
   readonly finding: number
   /** Closed by an ask that waits, and opened by whatever may change what it was told. */
   readonly found: Latch.Latch
@@ -1198,6 +1198,7 @@ export interface Credentials {
   readonly stateOf: (index: number) => CredentialState | undefined
   readonly shown: (index: number, state: CredentialState | undefined) => ShownState | undefined
   readonly waitingFor: (index: number) => BlockId | undefined
+  readonly signingOut: (index: number) => boolean
   /** Whether it holds a saved login, which it signs in with again once trusted. */
   readonly comesBack: (index: number) => boolean
   /** Whether the login it `comesBack` with is checked now. It isn't signed in yet. */
@@ -1271,6 +1272,11 @@ export function makeCredentials(
   host: CredentialHost,
 ): Credentials {
   let slots = first
+  const signingOut = new Map<BlockId, Deferred.Deferred<ActResult>>()
+  const heldOff = ({ slot }: Credential, action: CredentialAction["_tag"]) =>
+    signingOut.has(slot.id) && action !== "SignOut" && action !== "Cancel"
+  const endOf = (signOut: Deferred.Deferred<ActResult>) =>
+    Effect.asVoid(Effect.exit(Deferred.await(signOut)))
   // Kept for the session: a block that starts over must not give a shown text to another value.
   const tables = new Map<string, Places>()
   const placesOf = ({ slot }: Credential): Places => {
@@ -1308,7 +1314,6 @@ export function makeCredentials(
     actedAt: undefined,
     lists: new Map(),
     reading: new Set(),
-    signingOut: 0,
     finding: 0,
     found: Latch.makeUnsafe(false),
   })
@@ -2872,37 +2877,45 @@ export function makeCredentials(
       }),
     )
 
-  const signOut = (
-    credential: Credential,
-    opened: Opened,
-    state: CredentialState,
-    why: CredentialError | undefined,
-  ) =>
-    Effect.gen(function* () {
-      yield* stop(credential)
-      // Stopping a read ends the plugin's process and its login, so only a sign-out may.
-      const reading = [...credential.reading]
-      credential.lists = new Map()
-      const failed = yield* host.unlocked(
-        Fiber.interruptAll(reading).pipe(
-          Effect.andThen(bounded(opened.provider.signOut)),
-          Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
-        ),
+  const signOut = (credential: Credential, opened: Opened, why: CredentialError | undefined) =>
+    Effect.suspend(() => {
+      const { id } = credential.slot
+      const done = Deferred.makeUnsafe<ActResult>()
+      const unmark = () => {
+        if (signingOut.get(id) === done) signingOut.delete(id)
+      }
+      return Effect.gen(function* () {
+        yield* host.update(() => {
+          signingOut.set(id, done)
+        })
+        yield* stop(credential)
+        // Stopping a read ends the plugin's process and its login, so only a sign-out may.
+        const reading = [...credential.reading]
+        credential.lists = new Map()
+        const failed = yield* host.unlocked(
+          Fiber.interruptAll(reading).pipe(
+            Effect.andThen(bounded(opened.provider.signOut)),
+            Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
+          ),
+        )
+        if (host.closing()) return notAllowedNow(credential)
+        return yield* host.update((emit): ActResult => {
+          unmark()
+          if (currentRecordOf(credential) !== credential)
+            return failed === undefined ? accepted : notAllowedNow(credential)
+          if (why === undefined) acted(credential)
+          move(credential, signedOut(credential, opened, failed ?? why), emit)
+          return accepted
+        })
+      }).pipe(
+        Effect.onExit((exit) => {
+          unmark()
+          return Deferred.done(done, exit)
+        }),
+        // A request given up midway must not leave the block signed in with a login that is gone.
+        Effect.uninterruptible,
       )
-      const moved = movedSince(credential, state)
-      if (moved !== undefined) return moved
-      yield* host.update((emit) => {
-        if (why === undefined) acted(credential)
-        move(credential, signedOut(credential, opened, failed ?? why), emit)
-      })
-      return accepted
-    }).pipe((signing) =>
-      Effect.acquireUseRelease(
-        Effect.sync(() => credential.signingOut++),
-        () => signing,
-        () => Effect.sync(() => credential.signingOut--),
-      ),
-    )
+    })
 
   const notOffered = (
     field: Extract<ActResult, { _tag: "NotOffered" }>["field"],
@@ -2975,12 +2988,20 @@ export function makeCredentials(
       ),
     )
 
-  const movedSince = (credential: Credential, state: CredentialState): ActResult | undefined => {
-    const now = currentRecordOf(credential)
-    return now === credential && sameState(credential.state, state) && !host.closing()
+  const notAllowedNow = (credential: Credential): ActResult => ({
+    _tag: "NotAllowed",
+    state: currentRecordOf(credential)?.state?._tag ?? "Blocked",
+  })
+
+  const stillAt = (credential: Credential) =>
+    currentRecordOf(credential) === credential &&
+    !signingOut.has(credential.slot.id) &&
+    !host.closing()
+
+  const movedSince = (credential: Credential, state: CredentialState): ActResult | undefined =>
+    stillAt(credential) && sameState(credential.state, state)
       ? undefined
-      : { _tag: "NotAllowed", state: now?.state?._tag ?? "Blocked" }
-  }
+      : notAllowedNow(credential)
 
   const inUseNow = (credential: Credential): ActResult | undefined => {
     const using = host.usersOf(credential.slot.id)
@@ -3175,7 +3196,11 @@ export function makeCredentials(
       return action._tag === "CheckAgain" && pickedIn(action) === undefined
         ? undefined
         : { _tag: "NotAllowed", state: "Blocked" }
-    if (state === undefined || !takes(state, action._tag, requestOf(credential)))
+    if (
+      state === undefined ||
+      !takes(state, action._tag, requestOf(credential)) ||
+      heldOff(credential, action._tag)
+    )
       return { _tag: "NotAllowed", state: state?._tag ?? "Blocked" }
     if (Option.isNone(opened)) return undefined
     const refused = (checked: { readonly refused: ActResult } | object) =>
@@ -3510,7 +3535,8 @@ export function makeCredentials(
   const retire = (credential: Credential, goesOn: boolean): Effect.Effect<void> => {
     const { slot, state, call } = credential
     const env = host.store.get(slot.id)
-    if (state?._tag === "Ready" && env !== undefined && goesOn)
+    const underWay = signingOut.get(slot.id)
+    if (state?._tag === "Ready" && env !== undefined && goesOn && underWay === undefined)
       resuming.set(slot.id, savedLoginOf(slot, state, env, savedSecretsOf(credential)))
     host.store.delete(slot.id)
     credential.turn += 1
@@ -3520,7 +3546,12 @@ export function makeCredentials(
       call === undefined ? Effect.void : Fiber.interrupt(call),
       Option.match(opened, {
         onNone: () => Effect.void,
-        onSome: ({ scope }) => Scope.close(scope, Exit.void),
+        onSome: ({ scope }) => {
+          const close = Scope.close(scope, Exit.void)
+          if (underWay === undefined) return close
+          // Closing ends the provider's process, and a Reload waits for no provider.
+          return Effect.asVoid(Effect.forkIn(Effect.andThen(endOf(underWay), close), host.scope))
+        },
       }),
       // Whoever waits on it asks again, of the sign-in that takes its place.
     ).pipe(Effect.ensuring(credential.found.open))
@@ -3535,18 +3566,22 @@ export function makeCredentials(
   const readEnv = (credential: Credential) =>
     Effect.suspend(() => {
       const { state, opened, turn } = credential
-      if (state?._tag !== "Ready" || Option.isNone(opened))
+      if (state?._tag !== "Ready" || Option.isNone(opened) || signingOut.has(credential.slot.id))
         return Effect.fail(noLongerReady(credential))
       const scrub = scrubberOf(credential)
       return Effect.gen(function* () {
         const env = yield* bounded(opened.value.provider.env).pipe(
           Effect.catchIf(
             (error) => error.kind === "notSignedIn" || error.kind === "expired",
-            (lost) => loginLost(credential, opened.value, state, turn, lost),
+            (lost) =>
+              // Looking for the login again can sign in again what a sign-out has ended.
+              credential.turn === turn
+                ? loginLost(credential, opened.value, state, turn, lost)
+                : Effect.fail(noLongerReady(credential)),
           ),
           // A sign-out ends the provider's process, and the call fails with that end.
           Effect.mapError((error) =>
-            credential.signingOut > 0 ? noLongerReady(credential) : error,
+            signingOut.has(credential.slot.id) ? noLongerReady(credential) : error,
           ),
         )
         const now = yield* Clock.currentTimeMillis
@@ -3589,6 +3624,8 @@ export function makeCredentials(
       const action = unmaskedAction(credential, asked)
       const refused = refusalOf(credential, action, origin)
       if (refused !== undefined) return refused
+      const underWay = signingOut.get(credential.slot.id)
+      if (underWay !== undefined) return yield* host.unlocked(Deferred.await(underWay))
       if (action._tag !== "SignInTo" || "role" in action) credential.again = undefined
       credential.acting = ACTS[action._tag]
       marked = true
@@ -3701,7 +3738,6 @@ export function makeCredentials(
               return yield* signOut(
                 credential,
                 provider,
-                state,
                 new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
               )
             yield* start(credential, () => backTo(credential, provider, returnTo))
@@ -3710,10 +3746,8 @@ export function makeCredentials(
           let back = readyBefore(credential)
           if (back !== undefined && credential.switched) {
             yield* host.unlocked(credential.settled.await)
-            const now = currentRecordOf(credential)
-            back = now === credential && !host.closing() ? readyBefore(credential) : undefined
-            if (back === undefined)
-              return { _tag: "NotAllowed", state: now?.state?._tag ?? "Blocked" } as const
+            back = stillAt(credential) ? readyBefore(credential) : undefined
+            if (back === undefined) return notAllowedNow(credential)
           }
           if (back !== undefined) {
             yield* stop(credential)
@@ -3723,7 +3757,6 @@ export function makeCredentials(
           return yield* signOut(
             credential,
             provider,
-            state,
             new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
           )
         }
@@ -3787,7 +3820,7 @@ export function makeCredentials(
           return accepted
         }
         case "SignOut":
-          return yield* signOut(credential, provider, state, undefined)
+          return yield* signOut(credential, provider, undefined)
       }
       return yield* bugInRunbooks(`${state._tag} took ${action._tag}, which TAKEN_IN does not list`)
     }).pipe(
@@ -3807,6 +3840,7 @@ export function makeCredentials(
   return {
     stateOf: (index) => at(index).state,
     shown: shownFor,
+    signingOut: (index) => signingOut.has(at(index).slot.id),
     comesBack,
     checkingSavedLogin: (index) => {
       const { state, checkingSaved } = at(index)
@@ -3850,9 +3884,12 @@ export function makeCredentials(
       Effect.forEach(
         started,
         (credential) =>
-          Effect.suspend(() =>
-            currentRecordOf(credential) === credential ? detect(credential, open) : Effect.void,
-          ),
+          Effect.suspend(() => {
+            if (currentRecordOf(credential) !== credential) return Effect.void
+            // One process at a time in the block's folder, and no login that is about to go.
+            const underWay = signingOut.get(credential.slot.id)
+            return detect(credential, open, underWay && endOf(underWay))
+          }),
         { discard: true },
       ),
 
@@ -3861,7 +3898,9 @@ export function makeCredentials(
       const { state, waiting } = credential
       if (waiting !== undefined) return ["CheckAgain"]
       if (state === undefined) return []
-      return ACTIONS.filter((action) => takes(state, action, requestOf(credential)))
+      return ACTIONS.filter(
+        (action) => takes(state, action, requestOf(credential)) && !heldOff(credential, action),
+      )
     },
 
     act: (index, asked, open, origin) =>
@@ -3942,7 +3981,7 @@ export function makeCredentials(
 
     login: (index) => {
       const credential = credentials.get(index)
-      if (credential === undefined || credential.signingOut > 0) return undefined
+      if (credential === undefined || signingOut.has(credential.slot.id)) return undefined
       if (atWork(credential)) {
         // In the same step as the answer, so that no change can come between the two.
         credential.found.closeUnsafe()
