@@ -35,5 +35,8 @@ A block that leaves out gcloud Config looks in the environment only by default: 
 <GoogleAuth
   id="no_gcloud"
   title="Service Account Key and Google Sign-In"
+  oauthClientId="fake-client.apps.example"
+  oauthClientSecret="fake-not-a-secret"
+  defaultZone="us-central1-a"
   methods={["service_account", "oauth"]}
 />

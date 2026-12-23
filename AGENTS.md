@@ -87,7 +87,7 @@ Five channels carry what a block shows or asks beyond its class, run alike by th
 
 Other blocks name a block by what it `provides`, plus a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.
 
-The credential blocks must stay consistent: a change to one is evaluated for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/` (with its aliases GitHubAuth and GitLabAuth), not just its nearest neighbour. They share `packages/app-renderer/src/authView.tsx`, `packages/core/src/credential/lifecycle.ts` and `packages/core/src/engine/credentialMachine.ts`.
+The credential blocks must stay consistent: a change to one is evaluated for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/` (with its aliases GitHubAuth and GitLabAuth), not just its nearest neighbour. `blocks/index.test.ts` holds each to one rule for a blank or padded text prop, a prefix and a second `{ block }` source. They share `packages/app-renderer/src/authView.tsx`, `packages/core/src/credential/lifecycle.ts` and `packages/core/src/engine/credentialMachine.ts`.
 
 ### Adding a block
 
