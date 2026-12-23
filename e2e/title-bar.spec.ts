@@ -289,7 +289,7 @@ test.describe("the window's title bar", () => {
     await frameOf("first").getByRole("button", { name: "Run", exact: true }).click()
     const count = (done: number) =>
       page.getByRole("banner").getByRole("button", { name: `${done} of 3 steps done` })
-    const chapter = page.getByRole("navigation", { name: "Chapter bar" })
+    const chapter = page.getByRole("navigation", { name: "Chapters", exact: true })
     await expect(chapter).toContainText("Chapter 1 of 2 · One")
 
     await count(1).click()

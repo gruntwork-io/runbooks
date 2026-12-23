@@ -102,7 +102,7 @@ const save = (folder: string, mdx: string) =>
   fs.writeFileSync(path.join(folder, "runbook.mdx"), mdx)
 
 const paneOf = (page: Page) => page.locator(".app-main")
-const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapter bar" })
+const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapters", exact: true })
 const shownChapter = (page: Page) => page.locator(".runbook-page:not([hidden])")
 const headingOf = (page: Page, name: string) =>
   page.locator(".runbook-body").getByRole("heading", { name, exact: true }).filter({
@@ -169,9 +169,10 @@ async function expectJustUnderTheBar(page: Page, target: Locator): Promise<void>
 async function expectChapterTop(page: Page, position: string): Promise<void> {
   await expect(barOf(page)).toContainText(position)
   await expect
-    .poll(async () =>
-      Math.abs(Math.round((await topOf(shownChapter(page))) - (await topOf(paneOf(page))))),
-    )
+    .poll(async () => {
+      const top = (await topOf(shownChapter(page))) - (await topOf(paneOf(page)))
+      return Math.abs(Math.round(top - (await barHeight(page)) - 8))
+    })
     .toBeLessThanOrEqual(1)
   await expect(shownChapter(page)).toBeFocused()
 }

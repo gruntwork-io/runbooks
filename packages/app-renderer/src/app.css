@@ -448,13 +448,25 @@
     @apply hidden;
   }
 
+  .page-start:focus,
   .runbook-page:focus {
     outline: none;
+  }
+  .app-main:has(> .runbook > .page-bar) {
+    --page-bar: 2.625rem;
+    --under-page-bar: calc(var(--page-bar) + 0.5rem);
+    scroll-padding-top: var(--under-page-bar);
   }
   .page-bar {
     position: sticky;
     top: calc(var(--spacing) * -3);
+    height: var(--page-bar);
+    container-type: inline-size;
     @apply z-10 mb-6 flex items-center gap-1 rounded-lg border border-border bg-bg-default/95 p-1 shadow-sm backdrop-blur-sm;
+  }
+  /* The bar is stuck over the room the padding keeps free, so a focused button would scroll the page. */
+  .page-bar > button {
+    scroll-margin-top: calc(-1 * var(--under-page-bar));
   }
   .markdown-body .page-position {
     @apply m-0 min-w-0 flex-1 truncate px-2 text-sm text-muted-foreground;
@@ -464,6 +476,26 @@
   }
   .page-position-name {
     @apply font-medium text-foreground;
+  }
+  /* A container's width leaves out its own 10px of padding and border. */
+  @container (width < 330px) {
+    .page-contents-text {
+      @apply sr-only;
+    }
+    .page-contents-chevron {
+      display: none;
+    }
+  }
+  @container (width < 150px) {
+    .markdown-body .page-position {
+      display: none;
+    }
+    .page-bar > button {
+      flex: 1 1 0;
+      min-width: 0;
+      /* A button's own side padding would count on top of its share. */
+      padding-inline: 0 !important;
+    }
   }
   .page-contents-menu {
     @apply w-80 max-w-[calc(100vw-2rem)];

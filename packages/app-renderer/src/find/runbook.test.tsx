@@ -195,7 +195,7 @@ describe("find in page over a runbook", () => {
     await page()
     expect(screen.getByTestId("runbook-name").textContent).toBe("needle")
     expect(screen.getByTestId("session-name").textContent).toBe("needle")
-    expect(screen.getByRole("navigation", { name: "Part bar" }).textContent).toContain("Needle one")
+    expect(screen.getByRole("navigation", { name: "Parts" }).textContent).toContain("Needle one")
     await act(async () => {
       find("open")
     })
@@ -205,7 +205,9 @@ describe("find in page over a runbook", () => {
     expect(status()).toBe("1 of 3")
 
     fireEvent.click(
-      within(screen.getByRole("navigation", { name: "Part pages" })).getByRole("button"),
+      within(screen.getByRole("navigation", { name: "Previous and next part" })).getByRole(
+        "button",
+      ),
     )
     await screen.findByText("Part 2 of 2")
     fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {

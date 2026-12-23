@@ -83,6 +83,7 @@ export function Runbook({
   return (
     <PagesContext value={pages.pages}>
       <article className="runbook markdown-body" ref={article}>
+        {pages.bar}
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? <InstructionModeBanner /> : null}
         <WatchNotes document={document} runbook={session.path} />

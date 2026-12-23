@@ -1,4 +1,5 @@
 /** Electron's webContents.findInPage counts the bar's own input as a match, and clears focus. */
+import { scrollPaddingTopOf } from "../scrolling.ts"
 
 export const FIND_MATCH_HIGHLIGHT = "runbooks-find-match"
 export const FIND_ACTIVE_HIGHLIGHT = "runbooks-find-active"
@@ -212,7 +213,10 @@ function visibleSpan(el: Element | null, cache: Map<Element, Span>): Span {
   let span = outer
   if (getComputedStyle(el).overflowY !== "visible") {
     const top = el.getBoundingClientRect().top + el.clientTop
-    span = { top: Math.max(outer.top, top), bottom: Math.min(outer.bottom, top + el.clientHeight) }
+    span = {
+      top: Math.max(outer.top, top + scrollPaddingTopOf(el)),
+      bottom: Math.min(outer.bottom, top + el.clientHeight),
+    }
   }
   cache.set(el, span)
   return span
@@ -256,13 +260,12 @@ export function scrollRangeIntoView(range: Range, obstruction?: Box): void {
     if (!scrollY && !scrollX) continue
     const rect = range.getBoundingClientRect()
     const box = el.getBoundingClientRect()
-    const top = box.top + el.clientTop
+    const inset = scrollPaddingTopOf(el)
+    const top = box.top + el.clientTop + inset
+    const height = el.clientHeight - inset
     const left = box.left + el.clientLeft
-    if (
-      scrollY &&
-      (rect.top < top || rect.bottom > top + el.clientHeight || covered(rect, obstruction))
-    ) {
-      el.scrollTop += (rect.top + rect.bottom) / 2 - (top + el.clientHeight / 2)
+    if (scrollY && (rect.top < top || rect.bottom > top + height || covered(rect, obstruction))) {
+      el.scrollTop += (rect.top + rect.bottom) / 2 - (top + height / 2)
     }
     if (scrollX && (rect.left < left || rect.right > left + el.clientWidth)) {
       el.scrollLeft += (rect.left + rect.right) / 2 - (left + el.clientWidth / 2)

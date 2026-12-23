@@ -184,7 +184,7 @@ test.describe("runbook scrollbar", () => {
 
   test("sits at the pane's edge, outside the runbook's box", async ({ launch }, testInfo) => {
     const { app, page } = await launchOn(launch, testInfo, LONG_RUNBOOK)
-    const bar = page.getByRole("navigation", { name: "Chapter bar" })
+    const bar = page.getByRole("navigation", { name: "Chapters", exact: true })
     await expect(bar).toBeVisible()
     await page.getByRole("button", { name: "Load page" }).click()
     await expect(page.locator("webview")).toHaveCount(1)

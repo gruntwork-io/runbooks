@@ -100,7 +100,6 @@ const THREE = documentOf(...intro, chapterOne, chapterTwo, chapterThree, ...afte
 const SCROLLER = 100
 const BAR = 40
 const CHAPTER = 300
-const CHAPTER_END = 1500
 const offsets = new Map<string, number>()
 let covered = false
 let height = 3000
@@ -169,16 +168,12 @@ Object.assign(prototype, {
     if (covered) return DOMRect.fromRect({})
     if (this.matches(".trust, .reload-held"))
       return DOMRect.fromRect({ y: SCROLLER - scrollTop, height: 200 })
-    if (this.matches(".page-bar")) {
-      const chapter = this.closest("[data-runbook-page]")!
-      const bottom = SCROLLER + CHAPTER_END - scrollTop
-      const y = Math.min(Math.max(SCROLLER, topOf(chapter)), bottom - BAR)
-      return DOMRect.fromRect({ y, height: BAR })
-    }
+    if (this.matches(".page-bar")) return DOMRect.fromRect({ y: SCROLLER, height: BAR })
     return DOMRect.fromRect({ y: topOf(this), height: 20 })
   },
   scrollIntoView(this: Element) {
-    moveTo(offsetOf(this))
+    // The window's scroll padding, which a runbook with a chapter bar has.
+    moveTo(offsetOf(this) - (pane.querySelector(".page-bar") === null ? 0 : BAR + 8))
   },
   checkVisibility(this: Element) {
     return !covered && this.closest("[hidden]") === null
@@ -326,7 +321,7 @@ describe("a page loaded again comes back to where it was", () => {
     wheel()
     scroll(1850)
     expect(reload().place).toEqual(inChapter(titled("Notes", 1, true)))
-    expect([scrollTop, focused()]).toEqual([1800 - 8, "runbook-section-5"])
+    expect([scrollTop, focused()]).toEqual([under(1800), "runbook-section-5"])
   })
 
   it("counts a heading's turn in its own chapter, so one added to an earlier chapter shifts nothing", () => {
@@ -358,7 +353,16 @@ describe("a page loaded again comes back to where it was", () => {
     open()
     scroll(350)
     expect(reload().place).toEqual(inChapter(AT_CHAPTER))
-    expect([scrollTop, focused()]).toEqual([CHAPTER, "0"])
+    expect([scrollTop, focused()]).toEqual([under(CHAPTER), "0"])
+  })
+
+  it("keeps a chapter's start under the bar as the place, though a heading starts the chapter", () => {
+    offsets.set("runbook-section-1", CHAPTER)
+    open()
+    scroll(under(CHAPTER))
+    expect(leave()?.at).toEqual(AT_CHAPTER)
+    scroll(under(CHAPTER) + 10)
+    expect(leave()?.at).toEqual(titled("Notes"))
   })
 
   it("gives the page's top from the introduction, with the same chapter below and focus nowhere", async () => {
@@ -438,7 +442,7 @@ describe("what changed meanwhile", () => {
       step("first", true),
     ]) {
       open({ place: inChapter(where) })
-      expect([scrollTop, focused()]).toEqual([CHAPTER, "0"])
+      expect([scrollTop, focused()]).toEqual([under(CHAPTER), "0"])
       close()
     }
   })
@@ -446,7 +450,7 @@ describe("what changed meanwhile", () => {
   it("gives the chapter's top for a step hidden now, and never keeps a hidden one", () => {
     const hidden = new Map<number, ShownView>([[4, { index: 4, hidden: true }]])
     open({ place: inChapter(step("second")), live: { trust: trusted, shown: hidden } })
-    expect([scrollTop, focused()]).toEqual([CHAPTER, "0"])
+    expect([scrollTop, focused()]).toEqual([under(CHAPTER), "0"])
     scroll(1300)
     expect(leave()?.at).toEqual(titled("Notes", 1))
   })
@@ -461,7 +465,7 @@ describe("what changed meanwhile", () => {
       document: documentOf(...intro, chapterOne, chapterTwo),
       place: inChapter(titled("Rollback plan"), 2),
     })
-    expect([chapter(), scrollTop, focused()]).toEqual(["Part 2", CHAPTER, "1"])
+    expect([chapter(), scrollTop, focused()]).toEqual(["Part 2", under(CHAPTER), "1"])
   })
 
   it("gives the page's top when the chapters are gone altogether", () => {
@@ -487,7 +491,7 @@ describe("what changed meanwhile", () => {
     const button = screen.getByRole("button", { name: "Contents" })
     button.focus()
     again({ trust: trusted })
-    expect(scrollTop).toBe(CHAPTER)
+    expect(scrollTop).toBe(under(CHAPTER))
     expect(globalThis.document.activeElement).toBe(button)
   })
 })
@@ -881,8 +885,8 @@ describe("the column resized after the page has gone back", () => {
   it.each<[string, Opening, number]>([
     ["a step", { place: inChapter(step("second")) }, under(1200)],
     ["a heading", { place: inChapter(titled("Notes", 1)) }, under(1000)],
-    ["a chapter's top", { place: inChapter(AT_CHAPTER) }, CHAPTER],
-    ["a heading that is gone", { place: inChapter(titled("Gone")) }, CHAPTER],
+    ["a chapter's top", { place: inChapter(AT_CHAPTER) }, under(CHAPTER)],
+    ["a heading that is gone", { place: inChapter(titled("Gone")) }, under(CHAPTER)],
     ["a runbook with no chapters", { document: flat, place: inChapter(titled("Notes")) }, 792],
   ])("keeps %s where it was put, with no focus or announcement again", (_, opening, top) => {
     const landed: Element[] = []

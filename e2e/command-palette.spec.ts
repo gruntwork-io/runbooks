@@ -221,7 +221,7 @@ test.describe("Command palette in a runbook with chapters", () => {
     await expectCleanRunbook(page)
     await trust(page)
     const refused = await watchPolicy(page)
-    const bar = page.getByRole("navigation", { name: "Chapter bar" })
+    const bar = page.getByRole("navigation", { name: "Chapters", exact: true })
     await expect(bar).toContainText("Chapter 1 of 3 · Set up")
     const options = palette(page).getByRole("option")
 

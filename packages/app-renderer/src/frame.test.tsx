@@ -1633,13 +1633,12 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("scrolls a block's frame to the middle of the window", () => {
-    const scrolled: Array<[string, ScrollIntoViewOptions]> = []
-    scrollToBlock(
-      {
-        getElementById: (id) => ({ scrollIntoView: (options) => scrolled.push([id, options]) }),
-      },
-      "build",
-    )
+    const scrolled: Array<[string, unknown]> = []
+    const frame = document.body.appendChild(document.createElement("div"))
+    frame.id = "runbook-block-build"
+    frame.scrollIntoView = (options) => void scrolled.push([frame.id, options])
+    scrollToBlock(document, "build")
+    frame.remove()
     expect(scrolled).toEqual([["runbook-block-build", { behavior: "smooth", block: "center" }]])
   })
 

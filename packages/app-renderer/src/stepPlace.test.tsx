@@ -219,7 +219,9 @@ describe("the step count, after a jump", () => {
     await page()
     const user = userEvent.setup()
     await user.click(
-      within(screen.getByRole("navigation", { name: "Part pages" })).getByRole("button"),
+      within(screen.getByRole("navigation", { name: "Previous and next part" })).getByRole(
+        "button",
+      ),
     )
     await screen.findByText("Part 2 of 2")
     await heard("Before step 3 of 4")

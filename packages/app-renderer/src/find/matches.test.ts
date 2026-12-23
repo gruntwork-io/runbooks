@@ -239,6 +239,16 @@ describe("scrollRangeIntoView", () => {
     expect(scrollTop()).toBe(500)
   })
 
+  it("takes the room the pane's scroll padding keeps free as out of view, and centres under it", () => {
+    const { range, scrollTop } = scrolledPane(10)
+    const pane = range.startContainer.parentElement!.parentElement!
+    pane.style.scrollPaddingTop = "50px"
+    expect(firstMatchInView([range])).toBe(0)
+    scrollRangeIntoView(range)
+    expect(range.getBoundingClientRect().top).toBe(76 + 50 + 175 - 10)
+    expect(scrollTop()).toBe(500 - (76 + 50 + 175 - 10 - 80))
+  })
+
   it("scrolls a match far along a line sideways into view", () => {
     const root = mount('<pre style="overflow-x: auto">needle</pre>')
     const pre = root.firstElementChild as HTMLElement

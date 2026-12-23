@@ -10,9 +10,10 @@ import { onJumped, tellJumped } from "./jumps.ts"
 import { type KeptHeight, keepHeight } from "./keptHeight.ts"
 import { lendFocus } from "./lendFocus.ts"
 import { framedBlocksIn } from "./markdown.tsx"
-import { type PageMoves, scrollParent } from "./pages.tsx"
+import type { PageMoves } from "./pages.tsx"
 import type { Sections } from "./palette/sections.ts"
 import { type At, keepPlace, type Place } from "./place.ts"
+import { scrollParent } from "./scrolling.ts"
 import { stepsAmong } from "./step.ts"
 
 const GAP = 8
@@ -72,6 +73,9 @@ function landmarksOf(
   return found
 }
 
+const barIn = (article: HTMLElement): DOMRect | undefined =>
+  article.querySelector(":scope > .page-bar")?.getBoundingClientRect()
+
 const noticesIn = (article: HTMLElement): ReadonlyArray<Element> => [
   ...article.querySelectorAll(":scope > .trust, :scope > .reload-held"),
 ]
@@ -84,14 +88,18 @@ function inView(scroller: HTMLElement, notices: ReadonlyArray<Element>): boolean
   })
 }
 
-function measured({ scroller, section, landmarks }: Shown): At {
+function measured({ article, scroller, section, landmarks }: Shown): At {
   if (scroller.scrollTop === 0) return TOP
   const top = scroller.getBoundingClientRect().top
   let line = Number.POSITIVE_INFINITY
   if (scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1) {
-    if (section !== null && section.getBoundingClientRect().top > top + 1) return TOP
-    const bar = section?.querySelector(".page-bar")?.getBoundingClientRect().bottom ?? top
-    line = Math.max(top, bar) + SLACK
+    const bar = Math.max(top, barIn(article)?.bottom ?? top)
+    line = bar + SLACK
+    if (section !== null) {
+      const start = section.getBoundingClientRect().top
+      if (start > line) return TOP
+      if (start >= bar - 1) return PAGE_START
+    }
   }
   let last: { readonly top: number; readonly at: At } | undefined
   for (const { element, at } of landmarks) {
@@ -140,7 +148,7 @@ interface Hold {
   readonly place: Place | undefined
 }
 
-function toChapter({ scroller, section }: Shown): Landing | undefined {
+function toChapter({ article, scroller, section }: Shown): Landing | undefined {
   if (section === null) {
     scroller.scrollTop = 0
     return
@@ -148,11 +156,12 @@ function toChapter({ scroller, section }: Shown): Landing | undefined {
   section.scrollIntoView({ block: "start" })
   if (focusIsFree()) section.focus({ preventScroll: true })
   tellJumped(section)
-  return { element: section, height: 0, place: undefined }
+  const bar = barIn(article)?.height ?? 0
+  return { element: section, height: bar + GAP, place: undefined }
 }
 
 function returnTo(shown: Shown, place: Place, current: number): Landing | undefined {
-  const { scroller, section, landmarks } = shown
+  const { article, scroller, section, landmarks } = shown
   const { page, at } = place
   if (page > current) return toChapter(shown)
   if (at._tag === "Top") {
@@ -167,9 +176,7 @@ function returnTo(shown: Shown, place: Place, current: number): Landing | undefi
     return chapter && at._tag === "PageStart" ? { ...chapter, place } : chapter
   }
   const { element } = found
-  const bar = section?.contains(element)
-    ? (section.querySelector(".page-bar")?.getBoundingClientRect().height ?? 0)
-    : 0
+  const bar = barIn(article)?.height ?? 0
   const line = scroller.getBoundingClientRect().top + bar
   scroller.scrollTop += element.getBoundingClientRect().top - line - GAP
   if (focusIsFree()) lendFocus(element)

@@ -637,7 +637,7 @@ test.describe("Find in page", () => {
     launch,
   }, testInfo) => {
     await launchOn(launch, testInfo, CHAPTERS_RUNBOOK, "Chapters", "chapters")
-    const bar = page.getByRole("navigation", { name: "Chapter bar" })
+    const bar = page.getByRole("navigation", { name: "Chapters", exact: true })
     await expect(bar).toContainText("Chapter 1 of 2 · Needle one")
     await openFind()
     const input = page.getByRole("textbox", { name: "Find in page" })

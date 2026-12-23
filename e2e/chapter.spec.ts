@@ -1,8 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { Page } from "@playwright/test"
-import { resizeMainWindow } from "./main-process.ts"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import type { ElectronApplication, Locator, Page } from "@playwright/test"
+import { resizeMainWindow, runInMain } from "./main-process.ts"
+import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "chapter", "testdata", name))
@@ -16,7 +16,123 @@ const run = async (page: Page, id: string, button = "Run") => {
   await expect(block).toHaveAttribute("data-outcome", "success")
 }
 
-const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapter bar" })
+const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapters", exact: true })
+
+const paneOf = (page: Page) => page.locator(".app-main")
+
+const shownChapter = (page: Page) => page.locator(".runbook-page:not([hidden])")
+
+const boxOf = async (target: Locator) => {
+  const box = await target.boundingBox()
+  if (box === null) throw new Error("the element has no box")
+  return box
+}
+
+const belowBar = async (page: Page, target: Locator) => {
+  const bar = await boxOf(barOf(page))
+  return Math.round((await boxOf(target)).y - (bar.y + bar.height))
+}
+
+const scrolled = (page: Page) => paneOf(page).evaluate((pane) => Math.round(pane.scrollTop))
+
+const scrollTo = (page: Page, top: number) =>
+  paneOf(page).evaluate((pane, to) => {
+    pane.scrollTop = to
+  }, top)
+
+const lines = (about: string, count: number) =>
+  Array.from({ length: count }, (_, at) => `Line ${at + 1} about ${about}.`).join("\n\n")
+
+const step = (id: string, command = `echo ${id}`) =>
+  `<Command id="${id}" title="The ${id} step" command="${command}" />`
+
+const chapterOf = (title: string, ...parts: ReadonlyArray<string>) =>
+  [`<Chapter title="${title}">`, ...parts, "</Chapter>"].join("\n\n")
+
+const FORM = [
+  '<Inputs id="who">',
+  "```yaml",
+  "variables:",
+  ...Array.from({ length: 12 }, (_, at) => `  - name: field${at}\n    type: string`),
+  "```",
+  "</Inputs>",
+].join("\n")
+
+const PHASES = [
+  "# A long runbook",
+  "Start with [the sign-off](#runbook-block-signoff).",
+  lines("the introduction", 5),
+  chapterOf("Plan", lines("planning", 4), step("outline")),
+  "Between the first two chapters.",
+  chapterOf("Build", "## Notes", "The zeppelin is here.", lines("building", 30), step("compile")),
+  chapterOf(
+    "Operate",
+    "See [the sign-off](#runbook-block-signoff) first.",
+    lines("operating", 8),
+    "## Rollback plan",
+    lines("rolling back", 4),
+    FORM,
+    step("broken", "exit 1"),
+    lines("watching", 12),
+    step("signoff"),
+    lines("after the sign-off", 20),
+  ),
+  chapterOf("Retire", "One line."),
+  lines("what follows the chapters", 30),
+].join("\n\n")
+
+function writtenIn(folder: string, ...parts: ReadonlyArray<string>): string {
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(folder, "runbook.mdx"), parts.join("\n\n"))
+  return folder
+}
+
+async function goToChapter(page: Page, title: string) {
+  await (await contents(page)).filter({ hasText: title }).click()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(barOf(page)).toContainText(title)
+}
+
+const goToFromPalette = async (page: Page, command: string, choice: string) => {
+  const palette = page.getByRole("dialog")
+  await page.keyboard.press("ControlOrMeta+k")
+  await palette.getByRole("combobox").fill(command)
+  await page.keyboard.press("Enter")
+  await palette.getByRole("combobox").fill(choice)
+  await page.keyboard.press("Enter")
+  await expect(palette).toHaveCount(0)
+}
+
+/** Whether the focus is on something below the bar, or in it. */
+const focusClearOfBar = (page: Page) =>
+  page.evaluate(() => {
+    const bar = document.querySelector(".page-bar")!
+    const focused = document.activeElement!
+    if (bar.contains(focused)) return "in the bar"
+    const gap = focused.getBoundingClientRect().top - bar.getBoundingClientRect().bottom
+    return gap >= -0.5 ? "below" : `behind: ${focused.outerHTML.slice(0, 120)}`
+  })
+
+/** The buttons of the bar that a click at their middle wouldn't reach. */
+const unreachable = (page: Page) =>
+  barOf(page).evaluate((bar) => {
+    const pane = bar.closest(".app-main")!
+    pane.scrollTop += bar.getBoundingClientRect().top - pane.getBoundingClientRect().top
+    return [...bar.querySelectorAll("button")].flatMap((button) => {
+      const box = button.getBoundingClientRect()
+      const x = box.x + box.width / 2
+      const hit = bar.ownerDocument.elementFromPoint(x, box.y + box.height / 2)
+      const own = button.disabled ? bar : button
+      return box.width > 0 && own.contains(hit) ? [] : [button.ariaLabel ?? button.textContent]
+    })
+  })
+
+const zoom = (app: ElectronApplication, factor: number) =>
+  runInMain(
+    app,
+    ({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(to),
+    factor,
+  )
 
 const contents = async (page: Page) => {
   await barOf(page).getByRole("button", { name: "Contents" }).click()
@@ -69,7 +185,7 @@ test.describe("Chapter in the window", () => {
     await page.keyboard.press("Escape")
 
     await page
-      .getByRole("navigation", { name: "Chapter pages" })
+      .getByRole("navigation", { name: "Previous and next chapter" })
       .getByRole("button", { name: /Deploy/ })
       .click()
     await expect(bar).toContainText("Chapter 2 of 3 · Deploy hello-world")
@@ -125,9 +241,7 @@ test.describe("Chapter in the window", () => {
     await bar.getByRole("button", { name: "Next chapter: Deploy hello-world" }).click()
     const shown = page.locator(".runbook-page:not([hidden])")
     await expect(shown.getByRole("heading", { name: "Deploy the app" })).toBeVisible()
-    await expect
-      .poll(async () => ((await shown.boundingBox())?.y ?? Number.NaN) - paneBox.y)
-      .toBeCloseTo(0, 0)
+    await expect.poll(() => belowBar(page, shown)).toBe(8)
   })
 
   test("sign-in: credential blocks sign in for the commands of the next chapter, one of which shows once a login's project is known", async ({
@@ -192,7 +306,7 @@ test.describe("Chapter in the window", () => {
     )
     const { page } = await launch({ args: [folder] })
     await expectCleanRunbook(page)
-    const links = page.getByRole("navigation", { name: "Chapter pages" })
+    const links = page.getByRole("navigation", { name: "Previous and next chapter" })
     const after = frameOf(page, "after")
     for (const chapter of ["One", "Two"]) {
       await expect(barOf(page)).toContainText(chapter)
@@ -261,5 +375,308 @@ test.describe("Chapter in the window", () => {
       /Chapter 3$/,
       /Fine\s*0\/1$/,
     ])
+  })
+
+  test("the chapter bar is first on the page, and chapter 1 opens at the page's top and a later one just below the bar", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await launch({ args: [writtenIn(testInfo.outputPath("phases"), PHASES)] })
+    await resizeMainWindow(app, 1024, 600)
+    await expectCleanRunbook(page)
+    const bar = barOf(page)
+    const prompt = page.getByRole("region", { name: "Trust this runbook" })
+    const start = page.locator(".page-start")
+
+    await expect(page.locator("article.runbook > :first-child")).toHaveClass("page-bar")
+    await expect.poll(() => belowBar(page, prompt)).toBeGreaterThanOrEqual(0)
+    expect(await belowBar(page, prompt)).toBeLessThanOrEqual(32)
+
+    await bar.getByRole("button", { name: "Next chapter: Build" }).click()
+    await expect.poll(() => belowBar(page, shownChapter(page))).toBe(8)
+    await expect(shownChapter(page)).toBeFocused()
+    await expect(shownChapter(page)).toHaveAccessibleName("Chapter 2 of 4 · Build")
+    await expect(page.getByText("Between the first two chapters.")).toBeAttached()
+
+    await bar.getByRole("button", { name: "Previous chapter: Plan" }).click()
+    await expect(start).toBeFocused()
+    await expect(start).toHaveAccessibleName("Chapter 1 of 4 · Plan")
+    expect(await scrolled(page)).toBe(0)
+    await expect(prompt).toBeInViewport()
+    await page.keyboard.press("Tab")
+    expect(
+      await prompt.evaluate((notice) => notice.contains(notice.ownerDocument.activeElement)),
+    ).toBe(true)
+  })
+
+  test("every way to a chapter or a place in it stops below the bar, and the focus goes there", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await launch({ args: [writtenIn(testInfo.outputPath("phases"), PHASES)] })
+    await resizeMainWindow(app, 1024, 600)
+    await expectCleanRunbook(page)
+    await trust(page)
+    const bar = barOf(page)
+    const shown = shownChapter(page)
+    const opened = async (position: string) => {
+      await expect(bar).toContainText(position)
+      await expect.poll(() => belowBar(page, shown)).toBe(8)
+      await expect(shown).toBeFocused()
+    }
+
+    await goToChapter(page, "Operate")
+    await opened("Chapter 3 of 4 · Operate")
+    await page
+      .getByRole("navigation", { name: "Previous and next chapter" })
+      .getByRole("button", { name: /Build/ })
+      .click()
+    await opened("Chapter 2 of 4 · Build")
+    await goToFromPalette(page, "go to chapter", "operate")
+    await opened("Chapter 3 of 4 · Operate")
+
+    await goToFromPalette(page, "jump to section", "rollback")
+    const heading = page.getByRole("heading", { name: "Rollback plan" })
+    await expect.poll(() => belowBar(page, heading)).toBe(8)
+
+    await goToChapter(page, "Operate")
+    await shown.getByRole("link", { name: "the sign-off" }).click()
+    await expect.poll(() => belowBar(page, frameOf(page, "signoff"))).toBe(8)
+
+    await test.step("Shift+Tab back to the bar leaves nothing focused behind it", async () => {
+      await frameOf(page, "signoff").getByRole("button", { name: "Run", exact: true }).focus()
+      const seen: string[] = []
+      while (seen.at(-1) !== "in the bar" && seen.length < 60) {
+        await page.keyboard.press("Shift+Tab")
+        seen.push(await focusClearOfBar(page))
+      }
+      expect(seen.length).toBeGreaterThan(12)
+      expect(seen.filter((each) => each !== "below")).toEqual(["in the bar"])
+    })
+
+    await test.step("Find scrolls a match behind the bar out from under it", async () => {
+      await goToChapter(page, "Build")
+      const match = page.getByText("The zeppelin is here.")
+      const top = (await boxOf(match)).y - (await boxOf(paneOf(page))).y
+      await scrollTo(page, (await scrolled(page)) + top - 10)
+      expect(await belowBar(page, match)).toBeLessThan(0)
+      await page.keyboard.press("ControlOrMeta+f")
+      await page.getByRole("textbox", { name: "Find in page" }).fill("zeppelin")
+      await expect.poll(() => belowBar(page, match)).toBeGreaterThan(0)
+      await page.keyboard.press("Escape")
+    })
+
+    await test.step("a step taller than the room opens with its top below the bar", async () => {
+      await goToChapter(page, "Plan")
+      await frameOf(page, "outline").getByRole("button", { name: "Run", exact: true }).click()
+      await expect(frameOf(page, "outline")).toHaveAttribute("data-status", "Done")
+      await goToChapter(page, "Build")
+      await frameOf(page, "compile").getByRole("button", { name: "Run", exact: true }).click()
+      await expect(frameOf(page, "compile")).toHaveAttribute("data-status", "Done")
+      // The title bar has no room for the step count at 1024px.
+      await resizeMainWindow(app, 1280, 600)
+      await page
+        .getByRole("banner")
+        .getByRole("button", { name: /steps done/ })
+        .click()
+      const form = frameOf(page, "who")
+      await expect(bar).toContainText("Operate")
+      expect((await boxOf(form)).height).toBeGreaterThan((await boxOf(paneOf(page))).height)
+      await expect.poll(() => belowBar(page, form)).toBe(8)
+    })
+
+    await test.step("text after the chapters is read with the bar still at the top", async () => {
+      await scrollTo(page, 1_000_000)
+      await expect(page.getByText("Line 30 about what follows the chapters.")).toBeInViewport()
+      expect((await boxOf(bar)).y - (await boxOf(paneOf(page))).y).toBeCloseTo(0, 0)
+    })
+  })
+
+  test("the page doesn't move when a button in the chapter bar gets the focus, and Enter held on › goes one chapter on", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await launch({ args: [writtenIn(testInfo.outputPath("phases"), PHASES)] })
+    await resizeMainWindow(app, 1024, 600)
+    await expectCleanRunbook(page)
+    await trust(page)
+    const bar = barOf(page)
+    const button = bar.getByRole("button", { name: "Contents" })
+
+    await goToChapter(page, "Operate")
+    await scrollTo(page, (await scrolled(page)) + 700)
+    const before = await scrolled(page)
+    const menu = page.getByRole("banner").getByRole("button", { name: "Menu" })
+    await menu.click()
+    await expect(page.getByRole("menu")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await expect(menu).toBeFocused()
+    for (let presses = 0; presses < 30; presses++) {
+      if (await button.evaluate((each) => each === each.ownerDocument.activeElement)) break
+      await page.keyboard.press("Tab")
+    }
+    await expect(button).toBeFocused()
+    expect(await scrolled(page)).toBe(before)
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("menu")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(button).toBeFocused()
+    expect(await scrolled(page)).toBe(before)
+
+    await goToChapter(page, "Plan")
+    await bar.getByRole("button", { name: "Next chapter: Build" }).focus()
+    await page.keyboard.down("Enter")
+    await expect(shownChapter(page)).toBeFocused()
+    for (let repeat = 0; repeat < 8; repeat++) await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+    await expect(bar).toContainText("Chapter 2 of 4 · Build")
+  })
+
+  test("a chapter with little above it opens at the page's top, a short last one as near the bar as the page scrolls, and one chapter or none has no bar", async ({
+    launch,
+  }, testInfo) => {
+    const little = writtenIn(
+      testInfo.outputPath("little"),
+      chapterOf("One", lines("one", 30)),
+      chapterOf("Two", lines("two", 30)),
+    )
+    const short = writtenIn(
+      testInfo.outputPath("short"),
+      "# A short end",
+      lines("the introduction", 12),
+      chapterOf("One", "First."),
+      chapterOf("Two", "Second."),
+    )
+    const single = writtenIn(
+      testInfo.outputPath("single"),
+      "# One chapter",
+      chapterOf("Only", lines("it", 20)),
+    )
+    const none = writtenIn(testInfo.outputPath("none"), "# No chapters", lines("it", 20))
+
+    await test.step("little above", async () => {
+      const { app, page } = await launch({ args: [little] })
+      await expectCleanRunbook(page)
+      await barOf(page).getByRole("button", { name: "Next chapter: Two" }).click()
+      await expect(shownChapter(page)).toBeFocused()
+      expect(await scrolled(page)).toBe(0)
+      await app.close()
+    })
+
+    await test.step("a short last chapter", async () => {
+      const { app, page } = await launch({ args: [short] })
+      await resizeMainWindow(app, 1024, 600)
+      await expectCleanRunbook(page)
+      await barOf(page).getByRole("button", { name: "Next chapter: Two" }).click()
+      await expect(shownChapter(page)).toBeFocused()
+      const left = await paneOf(page).evaluate(
+        (pane) => pane.scrollHeight - pane.clientHeight - pane.scrollTop,
+      )
+      expect(Math.abs(left)).toBeLessThanOrEqual(1)
+      expect(await belowBar(page, shownChapter(page))).toBeGreaterThan(8)
+      await app.close()
+    })
+
+    for (const [folder, heading] of [
+      [single, "One chapter"],
+      [none, "No chapters"],
+    ] as const)
+      await test.step(heading, async () => {
+        const { app, page } = await launch({ args: [folder] })
+        await expect(runbookHeading(page, heading)).toBeVisible()
+        await expect(barOf(page)).toHaveCount(0)
+        await expect(page.locator(".page-start")).toHaveCount(0)
+        await expect(paneOf(page)).toHaveCSS("scroll-padding-top", "auto")
+        await app.close()
+      })
+  })
+
+  test("the chapter bar is as wide as the text and keeps its buttons in reach, with a long title, zoomed, narrow and beside Files", async ({
+    launch,
+  }, testInfo) => {
+    const title =
+      "Promote the release from staging to production and watch every region settle down"
+    const made = `<Command id="make" title="Make a file" command='echo made > "$GENERATED_FILES/made.txt"' />`
+    const folder = writtenIn(
+      testInfo.outputPath("long"),
+      "# Long titles",
+      chapterOf(title, made),
+      chapterOf("Two", "Second."),
+    )
+    const { app, page } = await launch({ args: [folder] })
+    await resizeMainWindow(app, 1024, 600)
+    await expectCleanRunbook(page)
+    await trust(page)
+    const bar = barOf(page)
+    const position = bar.locator(".page-position")
+    const contentsWords = bar.locator(".page-contents-text")
+    const asWideAsTheText = async () => {
+      const [own, text] = [await boxOf(bar), await boxOf(page.locator(".runbook-body"))]
+      expect(Math.abs(own.x - text.x)).toBeLessThanOrEqual(1)
+      expect(Math.abs(own.width - text.width)).toBeLessThanOrEqual(1)
+    }
+    const cutWithTooltip = async () => {
+      expect(await position.evaluate((each) => each.scrollWidth > each.clientWidth)).toBe(true)
+      await page.mouse.move(0, 0)
+      await position.hover()
+      await expect(position).toHaveAttribute("title", title)
+      expect(await unreachable(page)).toEqual([])
+    }
+    const narrow = async (under: number) => {
+      await expect
+        .poll(
+          async () => (await bar.evaluate((each) => each.getBoundingClientRect().width)) < under,
+        )
+        .toBe(true)
+      await expect(contentsWords).toHaveCSS("position", "absolute")
+      await expect(bar.getByRole("button", { name: "Contents" })).toBeVisible()
+      expect(await unreachable(page)).toEqual([])
+      expect(await bar.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true)
+    }
+    const sharing = async () => {
+      await narrow(160)
+      await expect(position).toBeHidden()
+      // The buttons ease into a new size.
+      await expect
+        .poll(async () => {
+          const widths = await bar
+            .locator("button")
+            .evaluateAll((buttons) => buttons.map((each) => each.getBoundingClientRect().width))
+          return Math.max(...widths) - Math.min(...widths)
+        })
+        .toBeLessThanOrEqual(1)
+    }
+
+    await cutWithTooltip()
+    await asWideAsTheText()
+    await expect(contentsWords).toHaveCSS("position", "static")
+
+    await zoom(app, 2)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(512)
+    await cutWithTooltip()
+    await asWideAsTheText()
+
+    await zoom(app, 3)
+    await narrow(340)
+    await expect(position).toBeVisible()
+    // At 500% the header and the Files toggle leave no room for the runbook under 900px of height.
+    await resizeMainWindow(app, 1024, 900)
+    await zoom(app, 5)
+    await sharing()
+    await zoom(app, 1)
+
+    await runInMain(
+      app,
+      ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setMinimumSize(100, 100),
+      undefined,
+    )
+    await resizeMainWindow(app, 380, 600)
+    await narrow(340)
+    await expect(position).toBeVisible()
+    await resizeMainWindow(app, 220, 600)
+    await sharing()
+
+    await resizeMainWindow(app, 1280, 900)
+    await frameOf(page, "make").getByRole("button", { name: "Run", exact: true }).click()
+    await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
+    await asWideAsTheText()
   })
 })
