@@ -50,17 +50,17 @@ In a runbook with two or more chapters, a bar is at the top of the page, above e
 
 Each chapter ends with links to the previous and next chapters.
 
-The buttons, **Contents**, those links and **Go to chapter…** in the command palette open the first chapter at the top of the page. A later chapter opens with its start just below the bar, or at the top of the page when little stands between the two. The keyboard focus goes there too.
+The buttons, **Contents**, those links and **Go to Chapter…** in the command palette open the first chapter at the top of the page. A later chapter opens with its start just below the bar, or at the top of the page when little stands between the two. The keyboard focus goes there too.
 
 A runbook with no chapters, or with only one, has none of these: it shows all of its content at once, as it would without the block.
 
-A runbook opens at its first chapter, and so does a new or resumed session. When the runbook reloads, as it does when you edit it in [watch mode](/commands/watch/), the chapter on screen stays on screen, or the last chapter does if the runbook now has fewer.
+A runbook opens at its first chapter, and so does a new session. A session you come back to and have started opens at your next step. When the runbook reloads, as it does when you edit it in [watch mode](/commands/watch/), the chapter on screen stays on screen, or the last chapter does if the runbook now has fewer.
 
 **Reload** and **Force Reload** (**Cmd/Ctrl+Shift+R**) keep your place too. You come back to the same chapter, with the heading or step you were at back at the top of the view and the keyboard on it. A step is found by its [ID](/authoring/blocks/#block-ids), and a heading by its text and, among headings with the same text in the chapter, by its turn. If it is gone or hidden, you are at the top of the chapter. When the reload asks you to [trust](/authoring/opening-runbooks/#trusting-a-runbook) the runbook again, or says why it was held back, the page starts at its top, where that notice is, and goes to your place once the notice is gone. It stays where it is instead if you have scrolled past the notice, or are typing in a field. Going to another chapter or following a link before then drops the place, and so does a reload after you scroll the notice out of view. This works the same in a runbook with no chapters.
 
 ## Content outside chapters
 
-The title and introduction, above the first chapter, show in full on the first chapter, and fold to one line on later ones, so anything needed in every chapter belongs in each chapter. The line names the runbook, by its `title` or else by the text's own first-level heading, and its **Introduction** button shows the text and hides it again, for every later chapter. Going to a heading in the text, from a link, **Find** or **Jump to section…**, shows it too. It stays as you left it until you open another runbook or session, also after a reload. A runbook with only a title there shows the title, with no button.
+The title and introduction, above the first chapter, show in full on the first chapter, and fold to one line on later ones, so anything needed in every chapter belongs in each chapter. The line names the runbook, by its `title` or else by the text's own first-level heading, and its **Introduction** button shows the text and hides it again, for every later chapter. Going to a heading in the text, from a link, **Find** or **Jump to Section or Step…**, shows it too. It stays as you left it until you open another runbook or session, also after a reload. A runbook with only a title there shows the title, with no button.
 
 A block above the first chapter, such as a `<Prerequisites>`, still shows on all of them, as does content between chapters or after the last one. Text in an element that holds a block, such as a list or a `<details>`, stays with the block.
 

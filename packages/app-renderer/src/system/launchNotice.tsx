@@ -1,54 +1,62 @@
 import { Effect } from "effect"
-import { AlertTriangle } from "lucide-react"
-import { useEffect, useId, useSyncExternalStore } from "react"
-import type { EngineClient, LaunchNotice } from "@runbooks/core/protocol"
-import { catchUnlessInterrupted } from "../defect.ts"
-import { Dismiss } from "../sessions/notices.tsx"
+import { useSyncExternalStore } from "react"
+import type { RpcClientError } from "effect/rpc"
+import type { AppCommand, EngineClient, Forbidden, LaunchNotice } from "@runbooks/core/protocol"
+import { catchUnlessInterrupted, clientErrorText, defectText } from "../defect.ts"
 import { makeStore, type Store } from "../store.ts"
+import { CannotOpenDialog } from "./cannotOpen.tsx"
 
-export interface FirstLaunchNoticeControl {
+export interface LaunchNoticeControl {
   readonly view: Store<LaunchNotice | null>
-  readonly dismiss: () => void
-  /** Never stopped: StrictMode runs effects twice in dev, and main gives the notice once. */
-  readonly start: () => void
+  /** Main keeps the notice until it is closed, so asking again is safe. */
+  readonly ask: () => void
+  readonly close: () => void
+  readonly retry: () => void
 }
 
-export function firstLaunchNoticeOf(engine: EngineClient): FirstLaunchNoticeControl {
+const why = (error: Forbidden | RpcClientError.RpcClientError): string =>
+  error._tag === "Forbidden"
+    ? `the engine refused ${error.command} from this window.`
+    : clientErrorText(error)
+
+export function launchNoticeOf(engine: EngineClient, beforeShow: () => void): LaunchNoticeControl {
   const view = makeStore<LaunchNotice | null>(null)
-  let asked = false
+  const show = (notice: LaunchNotice | null) => {
+    if (notice !== null && view.get() === null) beforeShow()
+    view.set(notice)
+  }
+  const send = (command: AppCommand, failed: (message: string) => void) => {
+    Effect.runFork(
+      engine.SendAppCommand({ command }).pipe(
+        Effect.catch((error) => Effect.sync(() => failed(why(error)))),
+        catchUnlessInterrupted((cause) => Effect.sync(() => failed(defectText(cause)))),
+      ),
+    )
+  }
   return {
     view,
-    dismiss: () => view.set(null),
-    start: () => {
-      if (asked) return
-      asked = true
+    ask: () => {
       Effect.runFork(
-        engine.TakeLaunchNotice().pipe(
-          Effect.flatMap((notice) => Effect.sync(() => view.set(notice))),
+        engine.GetLaunchNotice().pipe(
+          Effect.flatMap((notice) => Effect.sync(() => show(notice))),
           catchUnlessInterrupted(() => Effect.void),
         ),
       )
     },
+    close: () => {
+      view.set(null)
+      send("closeLaunchNotice", () => {})
+    },
+    retry: () => {
+      const notice = view.get()
+      if (notice?._tag !== "NotOpened" || notice.retry !== "offered") return
+      view.set({ ...notice, retry: "running" })
+      send("retryLaunch", (message) => view.set({ ...notice, reason: { _tag: "Failed", message } }))
+    },
   }
 }
 
-export function FirstLaunchNotice({ control }: { readonly control: FirstLaunchNoticeControl }) {
-  useEffect(() => control.start(), [control])
+export function LaunchNoticeDialog({ control }: { readonly control: LaunchNoticeControl }) {
   const notice = useSyncExternalStore(control.view.subscribe, control.view.get)
-  const title = useId()
-  if (notice === null) return null
-  return (
-    <div role="alert" aria-labelledby={title} className="session-notice" data-tone="error">
-      <AlertTriangle aria-hidden />
-      <div className="session-notice-text">
-        <p id={title} className="session-notice-title">
-          {notice.message}
-        </p>
-        {notice.detail.split("\n").map((line, place) => (
-          <p key={place}>{line}</p>
-        ))}
-      </div>
-      <Dismiss onDismiss={control.dismiss} />
-    </div>
-  )
+  return <CannotOpenDialog notice={notice} onClose={control.close} onRetry={control.retry} />
 }

@@ -1,5 +1,4 @@
 import { DateTime, Effect } from "effect"
-import { Clock } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   type EngineClient,
@@ -10,13 +9,17 @@ import {
   type SessionId,
 } from "@runbooks/core/protocol"
 import { ignoreHeldKey } from "../heldKey.ts"
+import { savedProgressText } from "../progress.tsx"
 import { ScriptText } from "../scriptText.tsx"
+import type { NotOpened } from "../system/cannotOpen.tsx"
 import { ago } from "./ago.ts"
 import type { SessionRequests } from "./requests.ts"
 import { listingRecent, resuming } from "./savedSessions.ts"
 
 type Listed =
-  | { readonly _tag: "Loading" }
+  | { readonly _tag: "Waiting" }
+  /** No list yet, after the wait for one. */
+  | { readonly _tag: "Overdue" }
   | {
       readonly _tag: "Listed"
       readonly sessions: ReadonlyArray<SavedSessionSummary>
@@ -24,21 +27,30 @@ type Listed =
     }
   | { readonly _tag: "Said"; readonly message: string }
 
-const ROWS = ".welcome-recent button"
+const SHOWN = 5
+
+const ROWS = ".welcome-recent li button"
+const ALL = ".welcome-all"
 
 /** A list read again has no titles until its details come, so the rows keep the ones shown. */
-const keepingTitles = (
+const keepingDetails = (
   plain: ReadonlyArray<SavedSessionSummary>,
   shown: ReadonlyArray<SavedSessionSummary>,
 ): ReadonlyArray<SavedSessionSummary> => {
-  const titles = new Map(shown.map(({ session, title }) => [session, title]))
+  const before = new Map(shown.map((each) => [each.session, each]))
   return plain.map((each) => {
-    const title = each.title ?? titles.get(each.session)
-    return title === undefined ? each : { ...each, title }
+    const { title, progress } = before.get(each.session) ?? {}
+    return {
+      ...(title === undefined ? {} : { title }),
+      ...(progress === undefined ? {} : { progress }),
+      ...each,
+    }
   })
 }
 
+/** The link over the list goes with the list, so the focus on it goes on as from the first row. */
 export const recentPlaceOf = (element: Element | null): number | undefined => {
+  if (element?.matches(ALL) === true) return 0
   const at = [...document.querySelectorAll(ROWS)].findIndex((row) => row === element)
   return at < 0 ? undefined : at
 }
@@ -50,20 +62,20 @@ export const focusRecentPlace = (place: number): void => {
   next?.focus({ preventScroll: true })
 }
 
-export function RecentSessionsList({
-  engine,
-  requests,
-  onOpened,
-}: {
-  readonly engine: EngineClient
-  readonly requests: SessionRequests
-  readonly onOpened: (session: SessionId) => void
-}) {
-  const [listed, setListed] = useState<Listed>({ _tag: "Loading" })
+export function useRecentSessions(
+  engine: EngineClient,
+  requests: SessionRequests,
+  onOpened: (session: SessionId) => void,
+) {
+  const [listed, setListed] = useState<Listed>({ _tag: "Waiting" })
   const [opening, setOpening] = useState<SessionId | undefined>(undefined)
   const [said, setSaid] = useState<
     { readonly session: SessionId; readonly message: string } | undefined
   >(undefined)
+  const [failed, setFailed] = useState<
+    { readonly target: SavedSessionSummary; readonly notice: NotOpened } | undefined
+  >(undefined)
+  const dismissed = useRef(false)
   const placeLost = useRef<number | undefined>(undefined)
   useLayoutEffect(() => {
     const place = placeLost.current
@@ -77,10 +89,12 @@ export function RecentSessionsList({
         listingRecent(engine, (result, plain) => {
           const now = Date.now()
           setListed((before) => {
+            if (result === undefined)
+              return before._tag === "Waiting" ? { _tag: "Overdue" } : before
             if ("_tag" in result) return before._tag === "Listed" ? before : result
             const sessions =
               plain && before._tag === "Listed"
-                ? keepingTitles(result.sessions, before.sessions)
+                ? keepingDetails(result.sessions, before.sessions)
                 : result.sessions
             return { _tag: "Listed", sessions, now }
           })
@@ -107,16 +121,8 @@ export function RecentSessionsList({
       fiber.interruptUnsafe()
     }
   }, [engine, requests])
-  const recent = listed._tag === "Listed" ? recentSessionsOf(listed.sessions) : []
-  if (listed._tag === "Loading" || (listed._tag === "Listed" && recent.length === 0)) return null
-  if (listed._tag === "Said")
-    return (
-      <p role="alert" className="welcome-said">
-        {listed.message}
-      </p>
-    )
-  const open = (target: SavedSessionSummary) => {
-    if (opening !== undefined) return
+  const resume = (target: SavedSessionSummary) => {
+    dismissed.current = false
     setSaid(undefined)
     setOpening(target.session)
     Effect.runFork(
@@ -124,45 +130,106 @@ export function RecentSessionsList({
         Effect.flatMap((result) =>
           Effect.sync(() => {
             setOpening(undefined)
+            if (dismissed.current && result._tag !== "Switched") return
+            const notice = result._tag === "Said" ? result.notOpened : undefined
+            setFailed(notice && { target, notice })
             if (result._tag === "Switched") onOpened(result.session)
-            else setSaid({ session: target.session, message: result.message })
+            else if (notice === undefined)
+              setSaid({ session: target.session, message: result.message })
           }),
         ),
       ),
     )
   }
+  const open = (target: SavedSessionSummary) => {
+    if (opening !== undefined) return
+    // The row keeps the focus, where a held Enter would open it again.
+    ignoreHeldKey()
+    resume(target)
+  }
+  const retry = () => {
+    if (failed === undefined || opening !== undefined) return
+    setFailed({ ...failed, notice: { ...failed.notice, retry: "running" } })
+    resume(failed.target)
+  }
+  return {
+    waiting: listed._tag === "Waiting",
+    recent: listed._tag === "Listed" ? recentSessionsOf(listed.sessions).slice(0, SHOWN) : [],
+    now: listed._tag === "Listed" ? listed.now : 0,
+    unlisted: listed._tag === "Said" ? listed.message : undefined,
+    opening: opening !== undefined,
+    said: said?.message,
+    open,
+    notOpened: failed?.notice ?? null,
+    retry,
+    close: () => {
+      dismissed.current = true
+      setFailed(undefined)
+    },
+  }
+}
+
+export function RecentSessions({
+  recent,
+  now,
+  opening,
+  said,
+  open,
+  openAll,
+}: Pick<ReturnType<typeof useRecentSessions>, "recent" | "now" | "opening" | "said" | "open"> & {
+  readonly openAll: () => void
+}) {
   return (
-    <section className="welcome-recent" aria-labelledby="welcome-recent-heading">
-      <h2 id="welcome-recent-heading">Recent sessions</h2>
-      <ul>
-        {recent.map((session) => {
-          const title = session.title ?? runbookNameOf(session.path)
-          return (
-            <li key={session.session} data-session={session.session}>
-              <button
-                type="button"
-                disabled={opening !== undefined}
-                title={`${markedOneLine(title)} (${session.name})\n${markedOneLine(session.path)}`}
-                onClick={() => open(session)}
-              >
-                <Clock aria-hidden />
-                <span className="welcome-recent-name">
-                  <ScriptText text={title} oneLine />
-                  <span>{` (${session.name})`}</span>
-                </span>
-                <span className="welcome-recent-used">
-                  {ago(DateTime.toEpochMillis(session.usedAt), listed.now)}
-                </span>
-              </button>
-            </li>
-          )
-        })}
-      </ul>
-      {said === undefined ? null : (
-        <p role="alert" className="welcome-said">
-          {said.message}
-        </p>
-      )}
-    </section>
+    <div className="welcome-recent">
+      <div className="welcome-recent-head">
+        <h2 id="welcome-recent-heading">Recent sessions</h2>
+        <button
+          type="button"
+          className="welcome-all welcome-link"
+          aria-disabled={opening}
+          onClick={() => {
+            if (!opening) openAll()
+          }}
+        >
+          All sessions…
+        </button>
+      </div>
+      <section aria-labelledby="welcome-recent-heading">
+        <ul>
+          {recent.map((session) => {
+            const { name, path, progress } = session
+            const title = session.title ?? runbookNameOf(path)
+            return (
+              <li key={session.session} data-session={session.session}>
+                <button
+                  type="button"
+                  aria-disabled={opening}
+                  title={`${markedOneLine(title)}\n${name}\n${markedOneLine(path)}`}
+                  onClick={() => open(session)}
+                >
+                  <span className="welcome-recent-title">
+                    <ScriptText text={title} oneLine />
+                  </span>
+                  <span className="welcome-recent-used">
+                    {ago(DateTime.toEpochMillis(session.usedAt), now)}
+                  </span>
+                  <span className="welcome-recent-line">
+                    {progress === undefined ? null : (
+                      <span className="welcome-recent-progress">{`${savedProgressText(progress)} · `}</span>
+                    )}
+                    <span className="welcome-recent-session">{name}</span>
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+        {said === undefined ? null : (
+          <p role="alert" className="welcome-said">
+            {said}
+          </p>
+        )}
+      </section>
+    </div>
   )
 }

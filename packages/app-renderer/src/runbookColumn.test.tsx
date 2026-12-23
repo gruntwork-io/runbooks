@@ -6,6 +6,9 @@ afterAll(uninstall)
 const { RunbookColumn } = await import("./runbookColumn.tsx")
 const { keepHeight } = await import("./keptHeight.ts")
 const { makeStore } = await import("./store.ts")
+const { OpeningContext } = await import("./following.ts")
+const { makeOpening, SETTLED } = await import("./opening.ts")
+const { makeLiveStore } = await import("./live.ts")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 
 const ROW = 58
@@ -267,5 +270,41 @@ describe("Find's row going from the very top of the page", () => {
     column.resized()
     kept.stop()
     expect(column.scrolled()).toBe(200)
+  })
+})
+
+describe("the page of a runbook that was just opened", () => {
+  it("is hidden until the states are in, or the half second is up", () => {
+    const opening = makeStore({ ...SETTLED.get(), known: false })
+    render(
+      <OpeningContext value={{ ...SETTLED, get: opening.get, subscribe: opening.subscribe }}>
+        <RunbookColumn findWords={makeStore("")}>
+          <p>alpha one</p>
+        </RunbookColumn>
+      </OpeningContext>,
+    )
+    const column = () => screen.getByRole("main").parentElement!
+    expect(column().hasAttribute("data-opening")).toBe(true)
+    act(() => opening.set({ ...opening.get(), late: true }))
+    expect(column().hasAttribute("data-opening")).toBe(false)
+    act(() => opening.set({ ...opening.get(), late: false, known: true }))
+    expect(column().hasAttribute("data-opening")).toBe(false)
+  })
+
+  it("is drawn before Find's field takes the focus", async () => {
+    render(
+      <OpeningContext value={makeOpening({ live: makeLiveStore(), place: undefined })}>
+        <RunbookColumn findWords={makeStore("alpha")}>
+          <p>alpha one</p>
+        </RunbookColumn>
+      </OpeningContext>,
+    )
+    const column = screen.getByRole("main").parentElement!
+    let hidden = column.hasAttribute("data-opening")
+    expect(hidden).toBe(true)
+    column.addEventListener("focusin", () => (hidden = column.hasAttribute("data-opening")))
+    await openFind()
+    expect(document.activeElement).toBe(screen.getByRole("textbox"))
+    expect(hidden).toBe(false)
   })
 })

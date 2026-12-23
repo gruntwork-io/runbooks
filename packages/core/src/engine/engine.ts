@@ -263,8 +263,11 @@ const decodeSessionId = Schema.decodeSync(SessionId)
 const isAbsolutePath = Schema.is(AbsolutePath)
 const isAbsolute = (file: string): boolean => isAbsolutePath(file)
 
-const unreadable = (file: string, message: string) =>
-  Effect.fail(new RunbookUnreadable({ path: file, message }))
+const unreadable = (
+  file: string,
+  message: string,
+  why: { readonly missing?: true; readonly said?: string } = {},
+) => Effect.fail(new RunbookUnreadable({ path: file, message, ...why }))
 
 interface OpenEntry {
   readonly session: Session
@@ -697,12 +700,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           readRunbook(file, registry, { appVersion, homeFolders }).pipe(
             Effect.provideContext(fileSystem),
             Effect.catchTags({
-              FileNotFoundError: () => unreadable(file, `There is no file at ${saidPath(file)}.`),
-              FileReadError: ({ cause }) =>
-                unreadable(
-                  file,
-                  `${saidPath(file)} could not be read: ${cause instanceof Error ? cause.message : String(cause)}`,
-                ),
+              FileNotFoundError: () =>
+                unreadable(file, `There is no file at ${saidPath(file)}.`, { missing: true }),
+              FileReadError: ({ cause }) => {
+                const said = cause instanceof Error ? cause.message : String(cause)
+                return unreadable(file, `${saidPath(file)} could not be read: ${said}`, { said })
+              },
             }),
           )
 

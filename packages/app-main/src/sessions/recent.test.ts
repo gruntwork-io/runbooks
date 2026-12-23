@@ -257,6 +257,7 @@ describe("Open Recent", () => {
   const TARGET = {
     session: Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"),
     name: "brave-badger",
+    path: "/work/brave/runbook.mdx",
   }
 
   const reply = (response: number | Error) => {
@@ -333,7 +334,7 @@ describe("Open Recent", () => {
     Effect.fail(new UnknownSession({ session: request.session }))) as EngineClient["GetSession"]
 
   const SWITCH: Launch = {
-    session: { id: TARGET.session, name: TARGET.name },
+    session: { id: TARGET.session, name: TARGET.name, path: TARGET.path },
     startedIn: undefined,
     inPlace: true,
   }

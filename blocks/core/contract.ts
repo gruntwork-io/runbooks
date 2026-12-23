@@ -968,6 +968,8 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly envGroups?: ReadonlyArray<ReadonlyArray<string>>
   readonly outputs: (p: P) => OutputDecls<string>
   readonly request: (p: P) => CredentialRequest
+  /** Its provider uses a login already on this computer as the block opens, whatever `request` asks it to look for. */
+  readonly alwaysFindsSignIns?: true
   readonly instruction: (p: P) => Instruction
   readonly cosmetic?: CosmeticProps<P>
   readonly reach?: Reach<P>

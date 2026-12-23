@@ -2,12 +2,23 @@ const intoDialog = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('[role="dialog"], [role="alertdialog"]') !== null
 
 export function onceFocusLeaves(element: Element, then: () => void): void {
+  const page = element.ownerDocument
+  const left = () => {
+    element.removeEventListener("blur", blurred)
+    page.removeEventListener("focusin", landed)
+    then()
+  }
+  // Where a dialog leaves the focus: back on the element, or elsewhere.
+  const landed = ({ target }: Event) => {
+    if (intoDialog(target)) return
+    if (target === element) page.removeEventListener("focusin", landed)
+    else left()
+  }
   const blurred = (event: Event) => {
     // Switching to another window blurs the element, and the page keeps its focus there.
-    if (element.ownerDocument.activeElement === element) return
-    if (intoDialog((event as FocusEvent).relatedTarget)) return
-    element.removeEventListener("blur", blurred)
-    then()
+    if (page.activeElement === element) return
+    if (intoDialog((event as FocusEvent).relatedTarget)) page.addEventListener("focusin", landed)
+    else left()
   }
   element.addEventListener("blur", blurred)
 }
