@@ -239,6 +239,8 @@ interface Credential {
   acting: boolean
   actedAt: number | undefined
   lists: LoginLists
+  readonly reading: Login["reading"]
+  signingOut: number
   finding: number
   /** Closed while `finding` is over zero, when the provider may hold another account. */
   readonly found: Latch.Latch
@@ -1287,6 +1289,8 @@ export function makeCredentials(
     acting: false,
     actedAt: undefined,
     lists: new Map(),
+    reading: new Set(),
+    signingOut: 0,
     finding: 0,
     found: Latch.makeUnsafe(false),
   })
@@ -2853,8 +2857,12 @@ export function makeCredentials(
   ) =>
     Effect.gen(function* () {
       yield* stop(credential)
+      // Stopping a read ends the plugin's process and its login, so only a sign-out may.
+      const reading = [...credential.reading]
+      credential.lists = new Map()
       const failed = yield* host.unlocked(
-        bounded(opened.provider.signOut).pipe(
+        Fiber.interruptAll(reading).pipe(
+          Effect.andThen(bounded(opened.provider.signOut)),
           Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
         ),
       )
@@ -2865,7 +2873,13 @@ export function makeCredentials(
         move(credential, signedOut(credential, opened, failed ?? why), emit)
       })
       return accepted
-    })
+    }).pipe((signing) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => credential.signingOut++),
+        () => signing,
+        () => Effect.sync(() => credential.signingOut--),
+      ),
+    )
 
   const notOffered = (
     field: Extract<ActResult, { _tag: "NotOffered" }>["field"],
@@ -3898,8 +3912,9 @@ export function makeCredentials(
     login: (index) => {
       const credential = credentials.get(index)
       if (credential?.state?._tag !== "Ready" || Option.isNone(credential.opened)) return undefined
+      if (credential.signingOut > 0) return undefined
       if (credential.finding > 0) return { settles: credential.found.await }
-      const { lists, state } = credential
+      const { lists, reading, state } = credential
       const { info, provider } = credential.opened.value
       const { choices } = provider
       const scrub = scrubberOf(credential)
@@ -3909,6 +3924,7 @@ export function makeCredentials(
         info,
         identity: state.identity,
         lists,
+        reading,
         targets: (level, parent) => called(provider.targets(level, parent, Option.none())),
         ...(choices === undefined
           ? {}

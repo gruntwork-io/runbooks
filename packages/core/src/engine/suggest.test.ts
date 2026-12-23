@@ -11,6 +11,7 @@ import {
   References,
   Schema,
   Scope,
+  Semaphore,
   Stream,
 } from "effect"
 import { TestClock } from "effect/testing"
@@ -47,7 +48,14 @@ import { Engine, RunbookReloads } from "./engine.ts"
 import { EngineHandlers } from "./handlers.ts"
 import { hold } from "./held.ts"
 import { makeInProcessClient } from "./inProcess.ts"
-import { type EngineClient, type FieldView, Forbidden, LIMITS, SuggestRefused } from "./protocol.ts"
+import {
+  type BlockView,
+  type EngineClient,
+  type FieldView,
+  Forbidden,
+  LIMITS,
+  SuggestRefused,
+} from "./protocol.ts"
 import { type Login, makeSuggestions } from "./suggestions.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -1033,7 +1041,8 @@ describe("a list read once", () => {
           yield* act({ _tag: "SignIn", method: "sso", fields: {} })
           yield* until("Ready")
           yield* Deferred.succeed(gate, undefined)
-          expect(yield* Fiber.join(waits)).toEqual(items(["new", "new"]))
+          expect(yield* Fiber.join(waits)).toEqual(SIGN_IN)
+          expect(yield* asks("Region")).toEqual(items(["new", "new"]))
         }),
     )
   })
@@ -1046,6 +1055,7 @@ describe("a read's place", () => {
       info: INFO,
       identity: identityAt("111"),
       lists: new Map(),
+      reading: new Set(),
       targets: () => Effect.succeed([]),
       choices: (_, parent) =>
         Effect.suspend(() => {
@@ -1516,10 +1526,9 @@ describe("a list read while what it is read under changes", () => {
       targets: (level, parent) =>
         level === "account"
           ? Effect.succeed(ACCOUNTS)
-          : Effect.as(
-              Option.getOrNull(parent) === "111" ? Deferred.await(gate) : Effect.void,
-              [{ id: `of-${Option.getOrNull(parent)}`, name: "" }],
-            ),
+          : Effect.as(Option.getOrNull(parent) === "111" ? Deferred.await(gate) : Effect.void, [
+              { id: `of-${Option.getOrNull(parent)}`, name: "" },
+            ]),
     }
     return withPage(
       script,
@@ -1792,6 +1801,168 @@ describe("a login that was lost and is found again", () => {
         yield* settle
         expect(asked.pollUnsafe()).toBeDefined()
       }),
+    )
+  })
+})
+
+describe("a sign-out while a list hangs", () => {
+  // Like a plugin that answers one call at a time: a sign-out waits for the list before it.
+  const oneAtATime = () => {
+    const lock = Semaphore.makeUnsafe(1)
+    const gate = Deferred.makeUnsafe<void>()
+    const out = Deferred.makeUnsafe<void>()
+    const cloud = { hangs: true, stopped: [] as Array<string> }
+    const read = (what: string) =>
+      lock.withPermit(
+        Effect.suspend(() => (cloud.hangs ? Deferred.await(gate) : Effect.void)).pipe(
+          Effect.onInterrupt(() => Effect.sync(() => cloud.stopped.push(what))),
+        ),
+      )
+    const script: ScriptedProvider = {
+      ...signedInAt("111"),
+      choices: (list) => Effect.as(read(list), [{ value: list, label: list }]),
+      signOut: lock.withPermit(Effect.void),
+    }
+    return { cloud, gate, out, lock, script }
+  }
+
+  it("goes through at once, stops the list, and tells who waited for it to sign in", () => {
+    const { cloud, script } = oneAtATime()
+    return withPage(script, ({ act, asks, calls, signIn, until }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        const asked = yield* Effect.forkChild(asks("Region"))
+        yield* settle
+        yield* Effect.forkChild(act({ _tag: "SignOut" }))
+        yield* until("SignedOut")
+        expect(yield* Fiber.join(asked)).toEqual(SIGN_IN)
+        expect(cloud.stopped).toEqual(["region"])
+        expect(listCalls(calls)).toHaveLength(1)
+      }),
+    )
+  })
+
+  it("starts no list read while it signs out", () => {
+    const { cloud, out, script } = oneAtATime()
+    return withPage(
+      { ...script, signOut: Deferred.await(out) },
+      ({ act, asks, calls, signIn, until }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          const asked = yield* Effect.forkChild(asks("Region"))
+          yield* settle
+          const signingOut = yield* Effect.forkChild(act({ _tag: "SignOut" }))
+          yield* settle
+          cloud.hangs = false
+          expect(yield* Fiber.join(asked)).toEqual(SIGN_IN)
+          for (const field of ["Region", "Account"]) expect(yield* asks(field)).toEqual(SIGN_IN)
+          expect(listCalls(calls)).toHaveLength(1)
+          yield* Deferred.succeed(out, undefined)
+          yield* Fiber.join(signingOut)
+          yield* until("SignedOut")
+        }),
+    )
+  })
+
+  it("leaves the lists of another sign-in block going", () => {
+    const { gate, script } = oneAtATime()
+    const other = oneAtATime()
+    let opened = 0
+    return withPage(
+      {
+        ...script,
+        // Both blocks have this script: the second list is the other block's.
+        choices: (list) =>
+          Effect.suspend(() =>
+            (opened++ === 0 ? script : other.script).choices!(list, Option.none()),
+          ),
+        signOut: Effect.void,
+      },
+      ({ act, asks, signIn, until }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          yield* act({ _tag: "SignIn", method: "sso", fields: {} }, "other")
+          yield* until("Ready", "other")
+          const first = yield* Effect.forkChild(asks("Region"))
+          yield* settle
+          const second = yield* Effect.forkChild(asks("Region", "", "second"))
+          yield* settle
+          yield* act({ _tag: "SignOut" })
+          expect(yield* Fiber.join(first)).toEqual(SIGN_IN)
+          expect(other.cloud.stopped).toEqual([])
+          yield* Deferred.succeed(other.gate, undefined)
+          expect(yield* Fiber.join(second)).toEqual(items(["region", "region"]))
+          yield* Deferred.succeed(gate, undefined)
+        }),
+      {
+        page: `${PAGE}\n<CloudLogin id="other" detect={false} />\n\n<Form id="second" suggestFrom={["other"]}>\n\n\`\`\`yaml\n${JSON.stringify(FIELDS)}\n\`\`\`\n\n</Form>\n`,
+      },
+    )
+  })
+
+  it("stops a list begun before a switch to another account", () => {
+    const { cloud, script } = oneAtATime()
+    return withPage(script, ({ act, asks, signIn, until }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        const asked = yield* Effect.forkChild(asks("Region"))
+        yield* settle
+        yield* act({ _tag: "ChangeTarget", level: "account" })
+        yield* until("ChoosingTarget")
+        yield* act({ _tag: "ChooseTarget", level: "account", id: "222" })
+        yield* until("ChoosingTarget")
+        yield* act({ _tag: "ChooseTarget", level: "role", id: "Admin" })
+        yield* until("Ready")
+        expect(cloud.stopped).toEqual([])
+        yield* act({ _tag: "SignOut" })
+        yield* until("SignedOut")
+        expect(cloud.stopped).toEqual(["region"])
+        expect(yield* Fiber.join(asked)).toEqual(SIGN_IN)
+      }),
+    )
+  })
+
+  it("is the only thing that stops a list: not a change of target, a closed list or a run", () => {
+    const { cloud, gate, script } = oneAtATime()
+    return withPage(script, ({ act, asks, run, signIn, until }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        const asked = yield* Effect.forkChild(asks("Region"))
+        yield* settle
+        yield* act({ _tag: "ChangeTarget", level: "account" })
+        yield* until("ChoosingTarget")
+        yield* act({ _tag: "Cancel" })
+        yield* until("Ready")
+        yield* run("keys")
+        yield* settle
+        yield* Fiber.interrupt(asked)
+        yield* settle
+        expect(cloud.stopped).toEqual([])
+        yield* Deferred.succeed(gate, undefined)
+      }),
+    )
+  })
+
+  it("that fails says so, and lists are asked for again after the next sign-in", () => {
+    const { cloud, script } = oneAtATime()
+    return withPage(
+      { ...script, signOut: refusal("network", "The cloud did not answer.") },
+      ({ act, asks, block, signIn, until }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          const asked = yield* Effect.forkChild(asks("Region"))
+          yield* settle
+          yield* act({ _tag: "SignOut" })
+          yield* until("SignedOut")
+          expect(asCredential((yield* block("cloud")) as BlockView).credential).toMatchObject({
+            lastError: { message: "The cloud did not answer." },
+          })
+          expect(yield* Fiber.join(asked)).toEqual(SIGN_IN)
+          cloud.hangs = false
+          yield* act({ _tag: "SignIn", method: "sso", fields: {} })
+          yield* until("Ready")
+          expect(yield* asks("Region")).toEqual(items(["region", "region"]))
+        }),
     )
   })
 })

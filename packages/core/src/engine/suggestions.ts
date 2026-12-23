@@ -45,6 +45,8 @@ export interface Login {
   readonly info: ProviderInfo
   readonly identity: Identity
   readonly lists: LoginLists
+  /** The list reads of this sign-in that are under way, whichever login began them. */
+  readonly reading: Set<Fiber.Fiber<unknown, unknown>>
   readonly targets: (
     level: string,
     parent: Option.Option<string>,
@@ -275,7 +277,7 @@ export function makeSuggestions(scope: Scope.Scope) {
   let reading = 0
 
   // Counts and holds the read before the effect runs, so no other ask can start the same one.
-  const readNow = (lists: LoginLists, key: string, call: Call) => {
+  const readNow = ({ lists, reading: own }: Login, key: string, call: Call) => {
     const held: HeldRead = { answer: Deferred.makeUnsafe(), read: undefined }
     hold(lists, key, held)
     reading += 1
@@ -290,25 +292,33 @@ export function makeSuggestions(scope: Scope.Scope) {
       })
     // The read's own `onExit` never runs where the session's end stops it before it starts.
     return Effect.forkIn(call, scope).pipe(
-      Effect.flatMap((fiber) => Effect.forkDetach(Effect.flatMap(Fiber.await(fiber), done))),
+      Effect.flatMap((fiber) => {
+        own.add(fiber)
+        return Effect.forkDetach(
+          Effect.flatMap(Fiber.await(fiber), (exit) => {
+            own.delete(fiber)
+            return done(exit)
+          }),
+        )
+      }),
       Effect.as(held),
     )
   }
 
   const readOf = (
-    lists: LoginLists,
+    login: Login,
     key: string,
     call: Call,
     refresh: boolean,
     now: number,
   ): Effect.Effect<HeldRead | "busy"> => {
-    const held = lists.get(key)
+    const held = login.lists.get(key)
     const stale =
       held?.read !== undefined &&
       (refresh || (held.read._tag === "Refused" && now - held.read.at >= REFUSAL_KEPT_MILLIS))
     if (held !== undefined && !stale) return Effect.succeed(held)
     if (reading >= LIMITS.maxSuggestReadsInFlight) return Effect.succeed("busy")
-    return readNow(lists, key, call)
+    return readNow(login, key, call)
   }
 
   return Effect.fnUntraced(function* (
@@ -347,7 +357,7 @@ export function makeSuggestions(scope: Scope.Scope) {
       const key = keyOf(ask.name, parent)
       // An ask given up in between would leave a place taken with nobody reading.
       const asked = yield* Effect.uninterruptible(
-        Effect.suspend(() => readOf(at.lists, key, call, refresh, now)),
+        Effect.suspend(() => readOf(at, key, call, refresh, now)),
       )
       if (asked === "busy") return "busy"
       refresh = false

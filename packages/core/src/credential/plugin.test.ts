@@ -1448,3 +1448,58 @@ describe("interactionRequired", () => {
     expect(error.interaction).toBeUndefined()
   })
 })
+
+describe("calls given up together, then a sign-out", () => {
+  it("has the old process end before a new one is told to sign out", async () => {
+    const events: Array<string> = []
+    let started = 0
+    const memory = memoryPluginProcess("runbooks/test", {
+      "credential/cloud": () =>
+        Effect.sync((): PluginHandler<never> => {
+          const process = started++
+          return {
+            answer: (method) => {
+              events.push(`${method} ${process}`)
+              if (method === "configure") return Effect.succeed(CONFIGURED)
+              return method === "signOut" ? Effect.succeed({}) : Effect.never
+            },
+          }
+        }),
+    })
+    const slowToEnd = Layer.effect(
+      PluginProcess,
+      Effect.map(PluginProcess, (inner) =>
+        PluginProcess.of({
+          open: (protocol, plugin, env, configure) => {
+            const process = started
+            return Effect.tap(inner.open(protocol, plugin, env, configure), () =>
+              Effect.addFinalizer(() =>
+                Effect.andThen(
+                  Effect.sleep(20),
+                  Effect.sync(() => events.push(`ended ${process}`)),
+                ),
+              ),
+            )
+          },
+        }),
+      ),
+    ).pipe(Layer.provide(memory))
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const provider = yield* openPluginProvider("cloud", config())
+          const reads = [
+            yield* Effect.forkChild(listOf(provider, "region", Option.none())),
+            yield* Effect.forkChild(listOf(provider, "zone", Option.none())),
+          ]
+          while (events.length < 3) yield* Effect.sleep(1)
+          yield* Fiber.interruptAll(reads)
+          yield* provider.signOut
+        }),
+      ).pipe(
+        Effect.provide(Layer.provideMerge(slowToEnd, Layer.succeed(FileSystem, stateFolder()))),
+      ),
+    )
+    expect(events.slice(3, 6)).toEqual(["ended 0", "configure 1", "signOut 1"])
+  })
+})
