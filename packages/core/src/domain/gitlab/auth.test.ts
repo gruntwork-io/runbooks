@@ -708,7 +708,7 @@ describe("readGlabHostMeta", () => {
     const meta = readGlabHostMeta(yaml, "gitlab.com")
     expect(meta.isOAuth2).toBe(true)
     expect(meta.oauth2ExpiryDate).toBeInstanceOf(Date)
-    expect(meta.oauth2ExpiryDate!.toISOString()).toBe("2030-01-02T22:04:05.000Z")
+    expect((meta.oauth2ExpiryDate as Date).toISOString()).toBe("2030-01-02T22:04:05.000Z")
     expect(meta.useKeyring).toBe(false)
   })
 
@@ -767,6 +767,37 @@ describe("parseGlabExpiry", () => {
 
   it("parses RFC3339", () => {
     expect(parseGlabExpiry("2024-08-09T00:22:11Z")!.toISOString()).toBe("2024-08-09T00:22:11.000Z")
+  })
+
+  it("reads RFC 822 in UTC or with a numeric offset as that instant", () => {
+    for (const [text, instant] of [
+      ["02 Jan 25 15:04 UTC", "2025-01-02T15:04:00.000Z"],
+      ["02 Jan 25 15:04 GMT", "2025-01-02T15:04:00.000Z"],
+      ["02 Jan 25 15:04 -03", "2025-01-02T18:04:00.000Z"],
+      ["02 Jan 25 15:04 +08", "2025-01-02T07:04:00.000Z"],
+      ["02 Jan 25 15:04 +0530", "2025-01-02T09:34:00.000Z"],
+      ["02 Jan 25 15:04 -0330", "2025-01-02T18:34:00.000Z"],
+    ] as const) {
+      expect(parseGlabExpiry(text)).toEqual(new Date(instant))
+    }
+  })
+
+  it("reads RFC 822 with any other named zone as local time", () => {
+    for (const zone of ["CET", "CEST", "BST", "IST", "JST", "EST", "CST", "PST", "ChST"]) {
+      expect(parseGlabExpiry(`02 Jul 25 15:04 ${zone}`)).toEqual(new Date(2025, 6, 2, 15, 4))
+    }
+  })
+
+  it("returns undefined for an RFC 822 date that doesn't exist", () => {
+    for (const text of [
+      "31 Feb 25 15:04 UTC",
+      "31 Feb 25 15:04 CET",
+      "02 Foo 25 15:04 CET",
+      "02 Jan 25 27:04 CET",
+      "02 Jan 25 15:61 +0530",
+    ]) {
+      expect(parseGlabExpiry(text)).toBeUndefined()
+    }
   })
 
   it("returns undefined for garbage", () => {
@@ -861,6 +892,52 @@ describe("readGlabTokenForHost — OAuth staleness (fake clock)", () => {
     )
     await Effect.runPromise(Effect.all([read, read], { concurrency: "unbounded" }))
     expect(calls.map((c) => c.args[0])).toEqual(["auth", "config", "auth", "config"])
+  })
+
+  const verbsAt = async (expiry: string, now: Date) => {
+    const { layer, calls } = makeRecordingSpawner(() => ({
+      lines: [{ line: "oauth-token", source: "stdout" }],
+      exitCode: 0,
+    }))
+    await Effect.runPromise(
+      readGlabTokenForHost(HOST, () => now).pipe(
+        Effect.provide(Layer.mergeAll(layer, envLayer, fsLayer(expiry))),
+      ),
+    )
+    return calls.map((c) => c.args[0])
+  }
+  const hoursFrom = (date: Date, hours: number) => new Date(date.getTime() + hours * 3_600_000)
+  const rfc822 = (wallClockAsUtc: Date, zone: string) => {
+    const [, day, month, year, time] = wallClockAsUtc.toUTCString().split(" ")
+    return `${day} ${month} ${year!.slice(2)} ${time!.slice(0, 5)} ${zone}`
+  }
+  const local = new Date(2030, 5, 15, 12, 30)
+  const localWallClock = new Date(Date.UTC(2030, 5, 15, 12, 30))
+  const instant = new Date("2030-06-15T12:30:00Z")
+
+  for (const [zone, expiry, text] of [
+    ...["CET", "BST", "IST", "CST"].map(
+      (name) => [name, local, rfc822(localWallClock, name)] as const,
+    ),
+    ["-03", instant, rfc822(hoursFrom(instant, -3), "-03")] as const,
+    ["UTC", instant, rfc822(instant, "UTC")] as const,
+  ]) {
+    it(`an RFC 822 expiry in ${zone}: renews once past, and not before`, async () => {
+      expect(await verbsAt(text, hoursFrom(expiry, 1))).toEqual(["auth", "config"])
+      expect(await verbsAt(text, hoursFrom(expiry, -1))).toEqual(["config"])
+    })
+  }
+
+  it("an expiry that can't be read leaves it to glab auth status", async () => {
+    for (const text of ["soon", "31 Feb 30 12:30 CET"]) {
+      expect(await verbsAt(text, instant)).toEqual(["auth", "config"])
+    }
+  })
+
+  it("an empty or blank expiry is no expiry", async () => {
+    for (const text of ["", '""', '"  "']) {
+      expect(await verbsAt(text, instant)).toEqual(["config"])
+    }
   })
 
   it("non-OAuth host: never consults glab auth status regardless of clock", async () => {
