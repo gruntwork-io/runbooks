@@ -1908,6 +1908,10 @@ describe("Engine", () => {
         expect(yield* refused("/rb/gone\u202E.mdx")).toBe(
           "There is no file at /rb/gone<U+202E>.mdx.",
         )
+        const engine = yield* Engine
+        const gone = yield* Effect.flip(engine.openSession({ path: "/rb/gone.mdx" }))
+        expect(gone).toMatchObject({ missing: true })
+        expect(gone).not.toHaveProperty("said")
       }),
     )
     await withEngine(

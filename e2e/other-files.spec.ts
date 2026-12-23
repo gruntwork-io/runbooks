@@ -13,7 +13,7 @@ import {
   test,
 } from "./fixtures.ts"
 import { githubOnDisk } from "./github-on-disk.ts"
-import { readFromMain, runInMain } from "./main-process.ts"
+import { runInMain } from "./main-process.ts"
 
 const REFUSED =
   "This isn't a runbook. A runbook is a .mdx or .md file, or a folder that has a runbook.mdx."
@@ -29,8 +29,16 @@ function write(testInfo: TestInfo, file: string, text: string): string {
 
 const welcome = (page: Page) => page.getByRole("heading", { name: "Open a runbook" })
 
-const notOpened = (page: Page, what: string) =>
-  page.getByRole("alert", { name: `Runbooks could not open ${what}` })
+const notOpened = (page: Page, name: string) =>
+  page.getByRole("dialog", { name: `Can't open ${name}` })
+
+/** The dialog says why, and is closed again. */
+async function refused(page: Page, name: string): Promise<void> {
+  const dialog = notOpened(page, name)
+  await expect(dialog).toContainText(REFUSED)
+  await dialog.getByRole("button", { name: "Close" }).click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+}
 
 async function dropFile(page: Page, file: string): Promise<void> {
   const cdp = await page.context().newCDPSession(page)
@@ -38,24 +46,6 @@ async function dropFile(page: Page, file: string): Promise<void> {
   for (const type of ["dragEnter", "dragOver", "drop"] as const)
     await cdp.send("Input.dispatchDragEvent", { type, x: 400, y: 300, data })
   await cdp.detach()
-}
-
-async function recordBoxes(app: ElectronApplication): Promise<() => Promise<string[]>> {
-  await runInMain(
-    app,
-    ({ dialog }) => {
-      const boxes: string[] = []
-      Object.assign(globalThis, { boxes })
-      dialog.showMessageBox = (async (...args: unknown[]) => {
-        const { message, detail } = args.at(-1) as Electron.MessageBoxOptions
-        boxes.push(`${message}\n${detail}`)
-        return { response: 0, checkboxChecked: false }
-      }) as never
-    },
-    undefined,
-  )
-  return () =>
-    readFromMain(app, () => [...(Reflect.get(globalThis, "boxes") as string[])], undefined)
 }
 
 async function savedPaths(page: Page): Promise<ReadonlyArray<string>> {
@@ -70,7 +60,7 @@ async function savedPaths(page: Page): Promise<ReadonlyArray<string>> {
 const openRunbook = (app: ElectronApplication) => clickMenuItem(app, ["File", "Open Runbook…"])
 
 test.describe("files that aren't runbooks", () => {
-  test("are refused in a box while the app runs, the runbook shown stays, and no session is saved", async ({
+  test("are refused in a dialog while the app runs, the runbook shown stays, and no session is saved", async ({
     launch,
     launchAgain,
   }, testInfo) => {
@@ -78,16 +68,13 @@ test.describe("files that aren't runbooks", () => {
     const todo = write(testInfo, "chores/todo.txt", "# Todo\n")
     const { app, page } = await launch({ args: [shown], env: INSECURE_SESSION_KEY })
     await expect(runbookHeading(page, "Local setup")).toBeVisible()
-    const boxes = await recordBoxes(app)
-    const box = `Runbooks could not open ${todo}\n${REFUSED}`
-
     await openFileEvent(app, todo)
-    await expect.poll(boxes).toEqual([box])
+    await refused(page, "todo.txt")
     const second = await launchAgain(["open", "todo.txt"], { cwd: path.dirname(todo) })
     expect(second.code, second.output).toBe(0)
-    await expect.poll(boxes).toEqual([box, box])
+    await refused(page, "todo.txt")
     await dropFile(page, todo)
-    await expect.poll(boxes).toEqual([box, box, box])
+    await refused(page, "todo.txt")
 
     await dialogPicks(app, shown)
     await openRunbook(app)
@@ -105,7 +92,7 @@ test.describe("files that aren't runbooks", () => {
     const todo = write(testInfo, "chores/todo.txt", "# Todo\n")
     const byArgument = await launch({ args: ["open", todo], env: INSECURE_SESSION_KEY })
     await expect(welcome(byArgument.page)).toBeVisible()
-    await expect(notOpened(byArgument.page, todo)).toContainText(REFUSED)
+    await expect(notOpened(byArgument.page, "todo.txt")).toContainText(REFUSED)
     expect(await savedPaths(byArgument.page)).toEqual([])
     await byArgument.app.close()
 
@@ -114,7 +101,7 @@ test.describe("files that aren't runbooks", () => {
       beforeStart: (app) => openFileEvent(app, todo),
     })
     await expect(welcome(byEvent.page)).toBeVisible()
-    await expect(notOpened(byEvent.page, todo)).toContainText(REFUSED)
+    await expect(notOpened(byEvent.page, "todo.txt")).toContainText(REFUSED)
     await expect(byEvent.page.getByRole("region", { name: "Recent sessions" })).toHaveCount(0)
     expect(await savedPaths(byEvent.page)).toEqual([])
   })
@@ -135,7 +122,6 @@ test.describe("files that aren't runbooks", () => {
 
     const { app, page } = await launch({ args: [folder] })
     await expect(runbookHeading(page, "Folder runbook")).toBeVisible()
-    const boxes = await recordBoxes(app)
     const ways: ReadonlyArray<(target: string) => Promise<unknown>> = [
       (target) => dropFile(page, target),
       (target) => openFileEvent(app, target),
@@ -154,7 +140,7 @@ test.describe("files that aren't runbooks", () => {
       await open(folder)
       await expect(runbookHeading(page, "Folder runbook")).toBeVisible()
     }
-    expect(await boxes()).toEqual([])
+    await expect(page.getByRole("dialog")).toHaveCount(0)
   })
 
   test("from a URL are refused once downloaded, in the dialog or over the start screen, and the download is deleted", async ({
@@ -177,7 +163,7 @@ test.describe("files that aren't runbooks", () => {
 
     const started = await launch({ env, args: [url] })
     await expect(welcome(started.page)).toBeVisible()
-    await expect(notOpened(started.page, url)).toContainText(REFUSED)
+    await expect(notOpened(started.page, "todo.txt")).toContainText(REFUSED)
     expect(fs.readdirSync(clones)).toEqual([])
     expect(await savedPaths(started.page)).toEqual([])
   })

@@ -1235,29 +1235,31 @@ describe("the in-process transport", () => {
     )
   })
 
-  it("gives a person why the app's own launch did not open once, with main's FirstLaunch, and refuses an agent", async () => {
+  it("gives a person the launch notice main holds each time, and refuses an agent", async () => {
     const notice = {
-      type: "error",
-      message: "Runbooks could not open /work/missing",
-      detail: "There is no file or folder there.",
+      _tag: "NotOpened",
+      name: "missing",
+      from: "/work/missing",
+      reason: { _tag: "Missing" },
+      retry: "offered",
     } as const
-    let kept: typeof notice | null = notice
-    const main = FirstLaunch.of({
-      takeNotice: Effect.sync(() => {
-        const taken = kept
-        kept = null
-        return taken
-      }),
-    })
+    const main = FirstLaunch.of({ notice: Effect.succeed(notice) })
+    const refused = (command: string) =>
+      new Forbidden({ command, origin: "agent", reason: "personOnly" })
     await Effect.runPromise(
       Effect.gen(function* () {
         const person = yield* makeInProcessClient("person")
         const agent = yield* makeInProcessClient("agent")
-        expect(yield* Effect.flip(agent.TakeLaunchNotice())).toEqual(
-          new Forbidden({ command: "TakeLaunchNotice", origin: "agent", reason: "personOnly" }),
+        expect(yield* Effect.flip(agent.GetLaunchNotice())).toEqual(refused("GetLaunchNotice"))
+        expect(yield* Effect.flip(agent.SendWindowCommand({ command: "launchNotice" }))).toEqual(
+          refused("SendWindowCommand"),
         )
-        expect(yield* person.TakeLaunchNotice()).toEqual(notice)
-        expect(yield* person.TakeLaunchNotice()).toBeNull()
+        for (const command of ["closeLaunchNotice", "retryLaunch"] as const)
+          expect(yield* Effect.flip(agent.SendAppCommand({ command }))).toEqual(
+            refused("SendAppCommand"),
+          )
+        expect(yield* person.GetLaunchNotice()).toEqual(notice)
+        expect(yield* person.GetLaunchNotice()).toEqual(notice)
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -1272,7 +1274,7 @@ describe("the in-process transport", () => {
   it("gives no launch notice with no app's main", async () => {
     await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
       Effect.gen(function* () {
-        expect(yield* person.TakeLaunchNotice()).toBeNull()
+        expect(yield* person.GetLaunchNotice()).toBeNull()
       }),
     )
   })
@@ -2459,7 +2461,7 @@ const everyCommand = (agent: EngineClient, view: SessionView) => {
     InstallCli: agent.InstallCli(),
     PickPath: agent.PickPath({ kind: "folder" }),
     GetCustomCa: agent.GetCustomCa(),
-    TakeLaunchNotice: agent.TakeLaunchNotice(),
+    GetLaunchNotice: agent.GetLaunchNotice(),
   }
   return commands
 }
@@ -3090,7 +3092,7 @@ const UNUSED = {
   InstallCli: unused,
   PickPath: unused,
   GetCustomCa: unused,
-  TakeLaunchNotice: unused,
+  GetLaunchNotice: unused,
 }
 
 const standIn = (handlers: Layer.Layer<Rpc.ToHandler<EngineCommand>>): Layer.Layer<EngineServed> =>

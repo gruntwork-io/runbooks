@@ -122,7 +122,7 @@ import {
   Settings,
   SettingsView,
   shownSession,
-  TakeLaunchNotice,
+  GetLaunchNotice,
   TrustChanges,
   TrustSession,
   TrustState,
@@ -264,7 +264,7 @@ const Handlers = EngineProtocol.toLayer({
   InstallCli: unused,
   PickPath: unused,
   GetCustomCa: unused,
-  TakeLaunchNotice: unused,
+  GetLaunchNotice: unused,
 })
 
 const callerIs = (origin: Origin) =>
@@ -2795,6 +2795,7 @@ describe("engine protocol", () => {
       "resetSession",
       "preferences",
       "customCa",
+      "launchNotice",
     ])
     const sent = Schema.toCodecJson(WindowCommandSent)
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(sent)({ command: "resetSession" })))
@@ -3094,22 +3095,30 @@ describe("engine protocol", () => {
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("PreviewMarkdown")
   })
 
-  it("carries why the app's own launch did not open, or none, for a person only, through JSON", () => {
-    const answer = Schema.toCodecJson(TakeLaunchNotice.successSchema)
-    const notice = {
-      type: "error",
-      message: "Runbooks could not open /work/missing",
-      detail: "There is no file or folder there.\nA second line.",
-    } as const
-    for (const sent of [notice, null])
+  it("carries the launch notice the window shows, or none, for a person only, through JSON", () => {
+    const answer = Schema.toCodecJson(GetLaunchNotice.successSchema)
+    const notices = [
+      {
+        _tag: "NotOpened",
+        name: "missing",
+        from: "/work/missing",
+        reason: { _tag: "Missing" },
+        dropped: 2,
+        retry: "offered",
+      },
+      { _tag: "OthersNotOpened", count: 1 },
+      { _tag: "OpenedFirst", files: 3, runbook: "/work/one.mdx" },
+      null,
+    ] as const
+    for (const sent of notices)
       expect(
         Schema.decodeUnknownSync(answer)(
           JSON.parse(JSON.stringify(Schema.encodeSync(answer)(sent))),
         ),
       ).toEqual(sent)
-    expect(() => Schema.decodeUnknownSync(LaunchNotice)({ ...notice, type: "warning" })).toThrow()
-    expect(PERSON_ONLY).toContain("TakeLaunchNotice")
-    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("TakeLaunchNotice")
+    expect(() => Schema.decodeUnknownSync(LaunchNotice)({ _tag: "Other" })).toThrow()
+    expect(PERSON_ONLY).toContain("GetLaunchNotice")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("GetLaunchNotice")
   })
 
   it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {

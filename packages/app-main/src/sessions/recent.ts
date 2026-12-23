@@ -110,7 +110,7 @@ export interface OpenRecentOptions {
 
 export const openRecentSession = (
   client: EngineClient,
-  target: Pick<SavedSessionSummary, "session" | "name">,
+  target: Pick<SavedSessionSummary, "session" | "name" | "path">,
   { window, dialog, later, log }: OpenRecentOptions,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
@@ -141,7 +141,11 @@ export const openRecentSession = (
     }
     waitToOpen(
       later,
-      { session: { id: target.session, name: target.name }, startedIn: undefined, inPlace: true },
+      {
+        session: { id: target.session, name: target.name, path: target.path },
+        startedIn: undefined,
+        inPlace: true,
+      },
       log,
     )
   }).pipe(

@@ -225,16 +225,16 @@ const handlers = EngineProtocol.toLayer(
           return yield* pathPicker.pick(startIn === undefined ? { kind } : { kind, startIn })
         }),
       GetCustomCa: () => getCustomCa,
-      TakeLaunchNotice: () =>
+      GetLaunchNotice: () =>
         Effect.gen(function* () {
           const { origin } = yield* Caller
           if (origin !== "person")
             return yield* new Forbidden({
-              command: "TakeLaunchNotice",
+              command: "GetLaunchNotice",
               origin,
               reason: "personOnly",
             })
-          return yield* firstLaunch.takeNotice
+          return yield* firstLaunch.notice
         }),
     })
   }),

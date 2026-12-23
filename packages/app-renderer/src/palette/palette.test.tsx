@@ -562,7 +562,8 @@ describe("the window commands main sends", () => {
       pages: undefined,
       showHidden: () => false,
     })
-    expect(WINDOW_COMMANDS.filter((id) => !commands.run(id))).toEqual([])
+    // The app asks for the launch notice on this one, which is no command of the palette's.
+    expect(WINDOW_COMMANDS.filter((id) => id !== "launchNotice" && !commands.run(id))).toEqual([])
   })
 
   it("run the window's command of each id, and an id it has none for does nothing", async () => {

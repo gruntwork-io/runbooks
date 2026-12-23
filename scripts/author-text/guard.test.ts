@@ -7,7 +7,7 @@ import { ConfigError } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invisible"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineClient, SessionView } from "@runbooks/core/protocol"
+import type { EngineClient, LaunchNotice, SessionView } from "@runbooks/core/protocol"
 import { memorySessionDatabase } from "@runbooks/core/test-utils/TestSessionDatabase"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -248,6 +248,7 @@ function drawn(
   provider?: Hostility,
   altered?: (view: SessionView) => SessionView,
   ranBefore?: SessionView["blocks"][number]["block"],
+  notice?: LaunchNotice,
 ): Promise<{ raw: ReadonlyArray<string>; shown: string }> {
   const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
   const ending: { exit: number | "never" } = { exit: 1 }
@@ -297,14 +298,16 @@ function drawn(
   return Effect.runPromise(
     Effect.gen(function* () {
       const engine: EngineClient = yield* makeInProcessClient("person")
-      const client: EngineClient =
-        altered === undefined
-          ? engine
-          : ({
-              ...engine,
+      const client = {
+        ...engine,
+        ...(altered === undefined
+          ? {}
+          : {
               GetSession: (payload: { readonly session: SessionView["session"] }) =>
                 Effect.map(engine.GetSession(payload), altered),
-            } as unknown as EngineClient)
+            }),
+        ...(notice === undefined ? {} : { GetLaunchNotice: () => Effect.succeed(notice) }),
+      } as unknown as EngineClient
       const session = yield* client.OpenSession({ path: RUNBOOK })
       if (session._tag !== "Opened") return { raw: [`not opened: ${session._tag}`], shown: "" }
       yield* client.TrustSession({
@@ -358,6 +361,10 @@ function drawn(
         )
       yield* settle
       scan("the page")
+      if (notice !== undefined) {
+        cleanup()
+        return { raw: [...raw], shown: shown.join("\n") }
+      }
       if (provider === "words") {
         for (const use of buttons(/^Use this login$/u)) {
           yield* Effect.promise(() => user.click(use))
@@ -639,6 +646,57 @@ describe("the notice of a resumed session, above the page, with a next step that
     expect(raw).toEqual([])
     expect(shown).toContain(`Next: ${markedOneLine(h("next.title"))}.`)
   }, 60_000)
+})
+
+const LAUNCH_LABELS = ["launch.name", "launch.from", "launch.message", "launch.file"]
+const LAUNCH_ERROR = new ConfigError({
+  code: "badProp",
+  message: h("launch.message"),
+  location: {
+    file: `/rb/${h("launch.file")}`,
+    span: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } },
+  },
+})
+const notOpened = (
+  reason: Extract<LaunchNotice, { readonly _tag: "NotOpened" }>["reason"],
+): LaunchNotice => ({
+  _tag: "NotOpened",
+  name: h("launch.name"),
+  from: `/rb/${h("launch.from")}`,
+  runbook: RUNBOOK,
+  reason,
+  retry: "offered",
+})
+
+describe("the dialog for a runbook that can't be opened, with a path and errors that hide characters", () => {
+  it.each<[string, LaunchNotice, ReadonlyArray<string>]>([
+    ["errors", notOpened({ _tag: "Invalid", errors: [LAUNCH_ERROR], count: 1 }), LAUNCH_LABELS],
+    [
+      "a reason of its own words",
+      notOpened({ _tag: "Unreadable", message: h("launch.message") }),
+      ["launch.name", "launch.from", "launch.message"],
+    ],
+    [
+      "the first of several opened",
+      { _tag: "OpenedFirst", files: 2, runbook: `/rb/${h("launch.from")}` },
+      ["launch.from"],
+    ],
+  ])(
+    "draws none of them as they are: %s",
+    async (_, notice, labels) => {
+      const { raw, shown } = await drawn(
+        { ...PROSE_DOCUMENT, labels: LAUNCH_LABELS, ownLabels: LAUNCH_LABELS.length },
+        false,
+        undefined,
+        undefined,
+        undefined,
+        notice,
+      )
+      expect(raw).toEqual([])
+      for (const label of labels) expect(shown).toContain(markedOneLine(h(label)))
+    },
+    60_000,
+  )
 })
 
 describe("a runbook that hides characters in every text a block takes", () => {
