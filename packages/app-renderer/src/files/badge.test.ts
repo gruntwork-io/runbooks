@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { type FilesBadge, filesBadge, filesWords } from "./badge.ts"
+import { badgeNumber, type FilesBadge, filesBadge, filesWords } from "./badge.ts"
 import type { PendingSummary } from "./pendingText.ts"
 
 const NONE: PendingSummary = { count: 0, held: 0, toHold: 0 }
@@ -61,8 +61,19 @@ describe("the Files button's badge", () => {
     const counts = generated && { files: generated[0], unreviewed: generated[1] }
     const badge = filesBadge(waiting, counts)
     expect(badge).toEqual(expected)
+    expect(badge && badgeNumber(badge)).toBe(expected && `${expected.count}`)
     expect(filesWords(false, badge)).toBe(`Show files. ${said}`)
     expect(filesWords(true, badge)).toBe(`Hide files. ${said}`)
+  })
+
+  it.each([
+    [3, "3 of more than 500 not reviewed"],
+    [0, "more than 500 files"],
+  ])("never shows a folder cut short as reviewed, with %i not reviewed", (unreviewed, said) => {
+    const badge = filesBadge(NONE, { files: 500, unreviewed, more: true })
+    expect(badge).toEqual({ tone: "unreviewed", count: 500, unreviewed, more: true })
+    expect(badge && badgeNumber(badge)).toBe("500+")
+    expect(filesWords(false, badge)).toBe(`Show files. ${said}`)
   })
 
   it("is none with no generated files and nothing waiting", () => {

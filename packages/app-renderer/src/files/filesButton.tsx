@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react"
 import { usePassesFocusOn } from "../headerFocus.ts"
 import type { WindowCommands } from "../palette/windowCommands.ts"
 import { Tipped } from "../progress.tsx"
-import { filesWords } from "./badge.ts"
+import { badgeNumber, filesWords } from "./badge.ts"
 import type { GeneratedFilesShown } from "./commands.ts"
 
 export function FilesButton({ commands }: { readonly commands: WindowCommands }) {
@@ -29,7 +29,7 @@ function Button({ files }: { readonly files: GeneratedFilesShown }) {
         <span className="header-files-word">Files</span>
         {badge === undefined ? null : (
           <span className="header-files-badge" data-tone={badge.tone} aria-hidden>
-            {badge.count}
+            {badgeNumber(badge)}
           </span>
         )}
       </button>

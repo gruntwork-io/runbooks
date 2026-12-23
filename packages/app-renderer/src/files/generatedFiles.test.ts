@@ -4,7 +4,12 @@ import { BlockView, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
-import { type GeneratedRead, makeGeneratedStore, readGenerated } from "./generatedFiles.ts"
+import {
+  countsOf,
+  type GeneratedRead,
+  makeGeneratedStore,
+  readGenerated,
+} from "./generatedFiles.ts"
 import { writesKey } from "./reread.ts"
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
@@ -50,6 +55,15 @@ describe("one read of the generated folder", () => {
         ),
       ).pipe(Effect.timeout("2 seconds")),
     )
+
+  it("counts a folder cut short as holding more", async () => {
+    expect(countsOf(await once({ ...read(["a.txt"]), truncated: true }))).toEqual({
+      files: 1,
+      unreviewed: 0,
+      more: true,
+    })
+    expect(countsOf(await once(read(["a.txt"])))).toEqual({ files: 1, unreviewed: 0 })
+  })
 
   it("gives what the engine read", async () => {
     expect(await once(read(["README.md"]))).toEqual({
