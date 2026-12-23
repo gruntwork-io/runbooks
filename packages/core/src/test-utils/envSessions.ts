@@ -90,6 +90,11 @@ const write = (
       .pipe(Effect.mapError(() => new TaskFailed({ message: `${file} could not be written.` })))
   })
 
+export const runWritingEnv = defineTask({
+  ...TOY_REGISTRY.Run,
+  run: (p, input) => Stream.fromEffectDrain(write(input, "RUNBOOK_ENV", p.args ?? [])),
+})
+
 const leave = (
   input: TaskInput<string>,
   files: ReadonlyArray<readonly [path: string, content: string]>,

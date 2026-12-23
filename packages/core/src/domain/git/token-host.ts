@@ -157,12 +157,22 @@ const tokenOf = (
   return { ...found, host: binding.host, isFor: `for ${binding.host}, as ${binding.variable} says` }
 }
 
+/** A token the runbook gives, blank too, takes the place of the person's own tokens and hosts of its provider. */
+const withoutOwn = (provider: TokenProvider, env: RunEnv, envSources: EnvSources): RunEnv => {
+  const kinds = KINDS.filter((kind) => kind.provider === provider)
+  if (!kinds.some(({ names }) => names.some((name) => envSources.has(name)))) return env
+  const variables = new Set(kinds.flatMap(({ names, hosts }) => [...names, ...hosts]))
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => envSources.has(name) || !variables.has(name)),
+  )
+}
+
 export const variablesTokens = (
   env: RunEnv,
   envSources: EnvSources,
 ): ReadonlyArray<VariablesToken> =>
   KINDS.flatMap((kind) => {
-    const found = tokenOf(kind, env, envSources)
+    const found = tokenOf(kind, withoutOwn(kind.provider, env, envSources), envSources)
     return found === undefined ? [] : [found]
   })
 

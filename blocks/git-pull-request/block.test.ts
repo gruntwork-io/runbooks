@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, labelsOf } from "@runbooks/blocks-core/contract"
+import { BLOCK_ENV, BlockId, labelsOf } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
@@ -40,6 +40,13 @@ import type {
 } from "@runbooks/core/services/ForgeClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { propsOf } from "@runbooks/core/test-utils/blockNode"
+import { runWritingEnv } from "@runbooks/core/test-utils/envSessions"
+import {
+  BLANK_TOKENS,
+  GIVEN_TOKEN,
+  GIVEN_TOKENS,
+  PERSON_TOKEN,
+} from "@runbooks/core/test-utils/givenForgeTokens"
 import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -65,7 +72,7 @@ import { branchProblem } from "./branch.ts"
 import { runPullRequest } from "./run.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
-const REGISTRY = { ...TOY_REGISTRY, GitPullRequest: gitPullRequest }
+const REGISTRY = { ...TOY_REGISTRY, Run: runWritingEnv, GitPullRequest: gitPullRequest }
 const blockId = Schema.decodeSync(BlockId)
 const decodeProps = Schema.decodeUnknownSync(gitPullRequest.props)
 
@@ -842,7 +849,10 @@ const run = async (
     sensitive: { values: new Set(), outputs: new Map() },
     fileBytes: new Map(),
     envSources: new Map(
-      Object.entries(options.envSources ?? {}).map(([name, block]) => [name, blockId(block)]),
+      Object.entries(options.envSources ?? {}).map(([name, block]) => [
+        name,
+        block === BLOCK_ENV ? BLOCK_ENV : blockId(block),
+      ]),
     ),
     answer: Option.none(),
     ...(options.findings === undefined ? {} : { findings: options.findings }),
@@ -1179,12 +1189,12 @@ describe("GitPullRequest's run", () => {
       { repo: { ...github(), remote: "https://gitlab.com/platform/infra.git" } },
       {
         env: { GITHUB_TOKEN: undefined, GITLAB_TOKEN: GITLAB, GITLAB_HOST: " " },
-        envSources: { GITLAB_TOKEN: "gitlab" },
+        envSources: { GITLAB_TOKEN: "gitlab", GITLAB_HOST: BLOCK_ENV },
         values: { MRTitle: "Add the VPC", branchName: "b" },
       },
     )
     expect(onGitLab.failure).toContain(
-      "The GitLab token (GITLAB_TOKEN) is for no host, as no block set GITLAB_HOST blank and gitlab gave GITLAB_TOKEN, but this repository's origin is on gitlab.com.",
+      `The GitLab token (GITLAB_TOKEN) is for no host, as ${BLOCK_ENV} set GITLAB_HOST blank and gitlab gave GITLAB_TOKEN, but this repository's origin is on gitlab.com.`,
     )
     expect([
       ...onGitHub.pushes,
@@ -3356,6 +3366,7 @@ describe("a person's own forge token, under a host the block's own env names", (
     host: string,
     person: Record<string, string>,
     own: Record<string, string>,
+    by: "env" | "envFrom" = "env",
   ) => {
     const pushes: Array<string | undefined> = []
     const calls: Array<{ readonly call: string; readonly strings: ReadonlyArray<string> }> = []
@@ -3401,9 +3412,12 @@ describe("a person's own forge token, under a host the block's own env names", (
       hasCommitsNotIn: () => Effect.succeed(false),
       hasCommitsNotOnRemote: () => Effect.succeed(false),
     })
+    const written = JSON.stringify(Object.entries(own).map(([name, value]) => `${name}=${value}`))
+    const gives = by === "env" ? `env={${JSON.stringify(own)}}` : 'envFrom={["gives"]}'
     const runbook = [
+      `<Run id="gives" args={${written}} />`,
       `<Clone id="infra" url="https://${host}/acme/infra" />`,
-      `<GitPullRequest id="pr" title="Open" provider="${provider}" repository="infra" env={${JSON.stringify(own)}} prefilledPullRequestTitle="Change infra" prefilledBranchName="change-infra" />`,
+      `<GitPullRequest id="pr" title="Open" provider="${provider}" repository="infra" ${gives} prefilledPullRequestTitle="Change infra" prefilledBranchName="change-infra" />`,
     ].join("\n\n")
     const status = await Effect.runPromise(
       Effect.scoped(
@@ -3414,8 +3428,10 @@ describe("a person's own forge token, under a host the block's own env names", (
           const { session, trust } = open.session
           yield* client.TrustSession({ session, hash: trust.hash })
           const target = (id: string) => ({ session, block: blockId(id) })
-          yield* client.RunBlock(target("infra"))
-          yield* client.WaitForBlock({ ...target("infra"), timeoutMillis: 10_000 })
+          for (const block of ["gives", "infra"]) {
+            yield* client.RunBlock(target(block))
+            yield* client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 })
+          }
           yield* client.SetValues({ ...target("pr"), values: { baseBranch: "main" } })
           yield* client.RunBlock(target("pr"))
           const ended = yield* client.WaitForBlock({ ...target("pr"), timeoutMillis: 10_000 })
@@ -3463,7 +3479,7 @@ describe("a person's own forge token, under a host the block's own env names", (
     return { status, sent }
   }
 
-  it("sends it to no host GITHUB_HOST, GH_HOST or GITLAB_HOST names there, and to no host it moves to when the block blanks the person's host", async () => {
+  it("sends it to no host GITHUB_HOST, GH_HOST, GITLAB_HOST, GITLAB_URI or GL_HOST names there, and to no host it moves to when the block blanks the person's host", async () => {
     const cases = [
       {
         provider: "github",
@@ -3488,6 +3504,18 @@ describe("a person's own forge token, under a host the block's own env names", (
         host: "code.example.org",
         person: { GITLAB_TOKEN: PERSON },
         own: { GITLAB_HOST: "code.example.org" },
+      },
+      {
+        provider: "gitlab",
+        host: "code.example.org",
+        person: { GITLAB_TOKEN: PERSON },
+        own: { GITLAB_URI: "https://code.example.org" },
+      },
+      {
+        provider: "gitlab",
+        host: "code.example.org",
+        person: { GITLAB_TOKEN: PERSON },
+        own: { GL_HOST: "code.example.org" },
       },
       {
         provider: "github",
@@ -3577,5 +3605,43 @@ describe("a person's own forge token, under a host the block's own env names", (
         }
       }),
     )
+  })
+
+  it("sends a token the runbook gives, in env or from a block envFrom names, whatever token or host of that provider is the person's own, and none when it gives a blank one", async () => {
+    const seen: Array<unknown> = []
+    for (const each of [...GIVEN_TOKENS, ...BLANK_TOKENS]) {
+      const { status, sent } = await opened(
+        each.provider,
+        each.host,
+        each.person,
+        each.given,
+        each.by,
+      )
+      const given = sent(GIVEN_TOKEN)
+      seen.push({
+        ...each,
+        outcome: status._tag === "Done" ? status.outcome : status._tag,
+        pushes: given.pushes,
+        opened: given.calls.includes(`${each.provider}.createPullRequest`),
+        own: sent(PERSON_TOKEN),
+      })
+    }
+    const none = { pushes: [], calls: [] }
+    expect(seen).toEqual([
+      ...GIVEN_TOKENS.map((each) => ({
+        ...each,
+        outcome: "success",
+        pushes: [GIVEN_TOKEN],
+        opened: true,
+        own: none,
+      })),
+      ...BLANK_TOKENS.map((each) => ({
+        ...each,
+        outcome: "Failed",
+        pushes: [],
+        opened: false,
+        own: none,
+      })),
+    ])
   })
 })
