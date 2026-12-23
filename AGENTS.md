@@ -30,7 +30,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 
 ## Key commands
 
-`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests; `just build`, then `just test-e2e-run`, runs the Playwright specs; `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
+`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests, and hands its arguments to `bun test` (CI runs it in shards, `--shard=1/3`); `just build`, then `just test-e2e-run`, runs the Playwright specs; `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
 
 ## Conventions
 
@@ -48,7 +48,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - A scrubber leaves no 8-character run of a secret it is given in its output, bar the exemptions in `packages/core/src/test-utils/secretLeaks.ts` (`packages/core/src/domain/vcs/secretScrubbers.test.ts`, `packages/core/src/domain/gitAuth/failureText.test.ts`).
 - An exemption list only shrinks (`packages/core/src/test-utils/shrinkOnly.ts` holds each to its ceiling).
 - A runbook's own text is drawn through `markedOneLine` or `markedInvisible`, so each character a reader doesn't see shows as its code point (`scripts/author-text/guard.test.ts`); a configuration error quotes it marked and cut (`scripts/author-text/configErrors.test.ts`, `packages/core/src/cutProperties.test.ts`).
-- Classes are a closed set: a choice by class is a `switch` naming every class, so a fifth class fails the typecheck (`scripts/fifth-class.test.ts`).
+- Classes are a closed set: a choice by class is a `switch` naming every class, so a fifth class fails the typecheck (`scripts/fifth-class.test.ts`, which holds `providesOf` and `suggestsOf` in `blocks/core/registry.ts` among them).
 - Nothing memoizes by hand, the React Compiler does (`no-restricted-imports` bans `useMemo`, `useCallback` and `memo`; `react-compiler` rules keep components compilable); the window runs its effects with `Effect.runFork` (`no-restricted-properties`).
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
 - Only `packages/platform-node/src/layers/NodePluginProcess.ts` names a plugin binary (`plugin-binary-outside-owner`).

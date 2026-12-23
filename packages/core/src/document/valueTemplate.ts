@@ -151,6 +151,10 @@ export const ONE_VALUE_POLICY = {
   conditions: false,
   strict: true,
 } as const satisfies TemplatePolicy
+export const ONE_BOILERPLATE_VALUE_POLICY = {
+  ...ONE_VALUE_POLICY,
+  names: "boilerplate",
+} as const satisfies TemplatePolicy
 
 export interface Ref {
   readonly _tag: "Ref"

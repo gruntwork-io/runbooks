@@ -35,6 +35,7 @@ const CHOICES = [
   ["blocks/core/registry.ts", "shownPropsOf"],
   ["blocks/core/registry.ts", "markdownPropsOf"],
   ["blocks/core/registry.ts", "providesOf"],
+  ["blocks/core/registry.ts", "suggestsOf"],
   ["packages/core/src/engine/protocol.ts", "waitsForTrust"],
 ] as const
 
@@ -86,9 +87,10 @@ const CHOICE_ERROR = "TS2339"
 
 const MISSING_CASE_ERROR = "TS2366"
 
-const NEVER_DEFAULT_ERROR = "TS2322"
-
-const NEVER_DEFAULT = /^ +default: \{\n +const \w+: never = block$/
+const NEVER_DEFAULTS: ReadonlyMap<string, RegExp> = new Map([
+  ["TS2322", /^ +default: \{\n +const \w+: never = block$/],
+  ["TS2345", /^ +default:\n +return Function\.absurd\(block\)$/],
+])
 
 const BROKEN_IN_A_CHOICE: ReadonlyArray<readonly [string, string, string, string]> = [
   [
@@ -126,6 +128,12 @@ const BROKEN_IN_A_CHOICE: ReadonlyArray<readonly [string, string, string, string
     "packages/core/src/engine/protocol.ts",
     "      const unhandled: never = block\n      throw bugInRunbooksError(",
     "      const unhandled: never = block.class\n      throw bugInRunbooksError(",
+  ],
+  [
+    "a wrong argument beside a default that calls absurd",
+    "blocks/core/registry.ts",
+    "      return block.suggests?.(props)\n",
+    "      return Function.absurd(block)\n",
   ],
   [
     "a misspelt type in its signature",
@@ -278,14 +286,13 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
         ({ file, from, to }) => error.file === file && error.line >= from && error.line <= to,
       )
     const neverDefault = (error: CheckError) =>
-      error.code === NEVER_DEFAULT_ERROR &&
       inChoice(error) &&
-      NEVER_DEFAULT.test(
+      NEVER_DEFAULTS.get(error.code)?.test(
         readFileSync(path.join(dir, error.file), "utf8")
           .split("\n")
           .slice(error.line - 2, error.line)
           .join("\n"),
-      )
+      ) === true
     const edited = new Set(edits.map(([file]) => file))
     return {
       before,
