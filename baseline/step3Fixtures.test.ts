@@ -51,6 +51,7 @@ const isolated = (home: string) => ({
   PATH: process.env["PATH"] ?? "",
   HOME: home,
   TMPDIR: home,
+  GIT_CONFIG_NOSYSTEM: "1",
   BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   RUNBOOKS_FAKE_CREDENTIALS: "1",
 })
