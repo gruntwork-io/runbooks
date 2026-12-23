@@ -73,6 +73,7 @@ import {
   type Field,
   type FieldValue,
   type FormSpec,
+  suggestOf,
   templateText,
 } from "@runbooks/blocks-core/form"
 import {
@@ -138,12 +139,15 @@ import {
 import { cutText } from "../cut-text.ts"
 import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
+import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { refusedName } from "../document/writtenNames.ts"
 import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
 import { tickedItemsIn, tickedTree } from "../document/ticks.ts"
 import { nearest } from "../document/nearest.ts"
+import { prefillOf, signInFor, suggestsOfSignIn } from "../document/suggestFrom.ts"
+import { noListOf } from "../document/suggestParents.ts"
 import { blockName } from "../document/graph.ts"
 import {
   namedFileLocation,
@@ -165,6 +169,7 @@ import {
   type Template,
   templateOf,
   valueAt,
+  writtenOf,
 } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
@@ -213,6 +218,9 @@ import {
   type NextFilesVersion,
   LookupRefused,
   type LookupRefusal,
+  SuggestRefused,
+  type SuggestRefusal,
+  type SuggestReply,
   type NextRun,
   type NextRunScript,
   type NextRunVersion,
@@ -261,10 +269,14 @@ import {
   heldValuesOf,
   readValuesOf,
   fieldOutputsOf,
+  hasPrefill,
+  prefillWaits,
+  reloadedValues,
   readByForm,
   sameEntered,
   linkedFieldsOf,
   isReadable,
+  isReadOnly,
   optionsWaitFor,
   fieldsReading,
   namesSecret,
@@ -277,8 +289,8 @@ import {
   sectionsOf,
   outputsOf,
   type FormOutputs,
-  restoreValues,
   resumeValues,
+  samePrefills,
   savedValuesOf,
   unreviewedOf,
 } from "./form.ts"
@@ -293,6 +305,7 @@ import {
 import { type RoleRead, roleIdOf } from "./roleIds.ts"
 import { statusOf as credentialStatus } from "./credentialMachine.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
+import { makeSuggestions } from "./suggestions.ts"
 import {
   type BaseEnvironment,
   buildRunEnv,
@@ -845,9 +858,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
       fresh === undefined
         ? undefined
         : {
-            now:
-              kept?.form?.now ??
-              (values === undefined ? fresh : restoreValues(fresh, savedValuesOf(values))),
+            now: kept?.form?.now ?? (values === undefined ? fresh : reloadedValues(fresh, values)),
             start: fresh,
             submit: kept?.form?.submit ?? NEVER_SUBMITTED,
           },
@@ -1228,6 +1239,11 @@ const readBlocks = Effect.fnUntraced(function* (
   }
 })
 
+const namedAs = (reference: Reference): string =>
+  reference._tag === "Input"
+    ? reference.path.join(".")
+    : `${reference.blockAsWritten}.${reference.key}`
+
 const stillReadForm = (
   document: RunbookDocument,
   node: MisconfiguredNode,
@@ -1253,6 +1269,11 @@ const stillReadForm = (
   )
 }
 
+const prefilled = (document: RunbookDocument, { shared }: BlockNode, field: Field): Field => {
+  const current = prefillOf(document.blocks, shared, field)
+  return current === undefined ? field : { ...field, default: `{{ ${writtenOf(current)} }}` }
+}
+
 const readForm = (
   document: RunbookDocument,
   node: BlockNode,
@@ -1260,20 +1281,23 @@ const readForm = (
 ): Effect.Effect<BlockRead> =>
   Effect.match(fields, {
     onSuccess: (spec) =>
-      Result.match(makeForm(spec), {
-        onSuccess: (form) => ({
-          node,
-          form: Option.some(form),
-          props: Option.none(),
-          problems: [],
-        }),
-        onFailure: (problems) => ({
-          node,
-          form: Option.none(),
-          props: Option.none(),
-          problems: problems.map((problem) => openProblem(document, node, problem)),
-        }),
-      }),
+      Result.match(
+        makeForm({ ...spec, fields: spec.fields.map((field) => prefilled(document, node, field)) }),
+        {
+          onSuccess: (form) => ({
+            node,
+            form: Option.some(form),
+            props: Option.none(),
+            problems: [],
+          }),
+          onFailure: (problems) => ({
+            node,
+            form: Option.none(),
+            props: Option.none(),
+            problems: problems.map((problem) => openProblem(document, node, problem)),
+          }),
+        },
+      ),
     onFailure: (errors) => ({
       node,
       form: Option.none(),
@@ -1835,6 +1859,27 @@ function inputsReadBy(node: BlockNode, indices: ReadonlyMap<BlockId, number>): S
     const index = indices.get(id)
     return index === undefined ? [] : [{ index, id }]
   })
+}
+
+/** The blocks that can wait for a prefill: by their own form, or by one they read, however far. */
+function blocksReachingPrefill(
+  document: RunbookDocument,
+  forms: ReadonlyMap<number, Form>,
+): ReadonlySet<number> {
+  const indices = blockIndicesOf(document)
+  const found = new Set([...forms].flatMap(([index, form]) => (hasPrefill(form) ? [index] : [])))
+  for (let grew = found.size > 0; grew;) {
+    grew = false
+    for (const node of document.blocks)
+      if (
+        !found.has(node.index) &&
+        inputsReadBy(node, indices).some((read) => found.has(read.index))
+      ) {
+        found.add(node.index)
+        grew = true
+      }
+  }
+  return found
 }
 
 function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
@@ -2683,6 +2728,10 @@ export interface Session {
     logLimit: number | undefined,
   ) => Effect.Effect<BlockView, UnknownBlock>
   readonly getScriptFiles: (block: BlockId) => Effect.Effect<ScriptFiles, UnknownBlock>
+  readonly suggest: (
+    block: BlockId,
+    ask: { readonly field: string; readonly query: string; readonly refresh?: true },
+  ) => Effect.Effect<SuggestReply, UnknownBlock | InstructionModeOn | SuggestRefused>
   readonly lookup: (
     block: BlockId,
     request: Schema.Json,
@@ -2905,6 +2954,7 @@ const openSession = Effect.fnUntraced(function* (
   let documentView = documentViewOf(document, opening.props, texts)
   let slots = slotsOf(document)
   let blockIndices = blockIndicesOf(document)
+  let reachingPrefill = blocksReachingPrefill(document, opening.forms)
   let enclosing = enclosingConditions(document)
   const credentialSlots = credentialSlotsOf(slots)
   let credentialSlotAt = new Map(credentialSlots.map((slot) => [slot.index, slot]))
@@ -3359,6 +3409,7 @@ const openSession = Effect.fnUntraced(function* (
           status: onceTrusted ? statusOf(slot) : blockRecord?.status,
           markedDone: blockRecord?.markedDone,
           checkingSavedLogin: checkingSavedLogin(slot),
+          fields: blockRecord?.fieldsLogged,
         }
         return [slot.id, view] as const
       }),
@@ -3895,6 +3946,7 @@ const openSession = Effect.fnUntraced(function* (
       ...(trust._tag === "Trusted" || decidingAsTrusted ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
+      ...(slot.node.class === "form" ? [] : prefillHeld(slot)),
       ...targetBlockersOf(slot),
       ...exclusiveOf(slot),
     ]
@@ -4157,6 +4209,27 @@ const openSession = Effect.fnUntraced(function* (
     return fields.length > 0 ? { _tag: "NeedsInput", fields } : undefined
   }
 
+  const prefillHeld = (slot: Slot): ReadonlyArray<Blocker> => {
+    if (!reachingPrefill.has(slot.index)) return []
+    const waitedFor = (blocks: ReadonlyArray<BlockId>) =>
+      blocks.map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "run" }))
+    const formAt = formReaderOf(slot.node.class)
+    const read = slot.reads.flatMap(({ index }) => {
+      const form = reachingPrefill.has(index) ? formAt(index) : undefined
+      return form === undefined
+        ? []
+        : waitedFor(prefillWaits(form, formSourcesOf(index, formAt)).blocks)
+    })
+    const form = formNowAt(slot.index)
+    if (form === undefined) return read
+    const { fields, blocks } = prefillWaits(form, formSourcesOf(slot.index))
+    return [
+      ...read,
+      ...fields.map((input): Blocker => ({ _tag: "EmptyInput", block: slot.id, input })),
+      ...waitedFor(blocks),
+    ]
+  }
+
   const stillRendering = (
     slot: Slot,
   ): Extract<Refusal, { readonly _tag: "Blocked" }> | undefined => {
@@ -4240,10 +4313,7 @@ const openSession = Effect.fnUntraced(function* (
         return slot !== undefined && earlierRunOf(slot)
       },
       suggestedBy: (provider) =>
-        node?.shared.suggestFrom?.find((named) => {
-          const { node: signIn } = slots.find((candidate) => candidate.id === named) ?? {}
-          return signIn?.class === "credential" && signIn.block.provider === provider
-        }),
+        node === undefined ? undefined : signInFor(document.blocks, node.shared, provider)?.id,
       sensitive: (named) => {
         if (node === undefined) return false
         if (named._tag === "Output") {
@@ -4697,6 +4767,30 @@ const openSession = Effect.fnUntraced(function* (
       }
       return { _tag: "Missing", sensitive: false }
     }
+  }
+
+  const parentField = (slot: Slot, written = ""): Field | undefined => {
+    const reference = oneValueOf(written)
+    if (reference?._tag !== "Input") return undefined
+    const [name] = reference.path
+    return [...slot.reads, slot]
+      .reverse()
+      .flatMap(({ index }) => formNowAt(index) ?? [])
+      .find(({ field }) => field.name === name)?.field
+  }
+
+  const parentRead = (
+    slot: Slot,
+    written: string,
+  ): Held<string> | { readonly waitsFor: string } => {
+    const reference = oneValueOf(written)
+    if (reference === undefined) return { waitsFor: written }
+    const formAt = (index: number) => (index === slot.index ? formNowAt(index) : readFormAt(index))
+    const read = lookupFrom(referenceReaderOf(slot, formAt))(reference, false)
+    const text = typeof read === "string" ? "" : templateText(read.value)
+    return typeof read === "string" || text === ""
+      ? { waitsFor: namedAs(reference) }
+      : hold(read.sensitive, text)
   }
 
   const anySensitive = (slot: Slot, read: ReturnType<typeof referenceReaderOf>): boolean =>
@@ -6037,6 +6131,8 @@ const openSession = Effect.fnUntraced(function* (
       return credential === undefined ? [] : rolesOfCredential(credential)
     },
   })
+
+  const suggestions = makeSuggestions(scope)
 
   const isCurrent = (run: Run) => runAt(run.slot.index) === run
 
@@ -7655,9 +7751,11 @@ const openSession = Effect.fnUntraced(function* (
           nextSlots.flatMap((slot) => {
             const was = before.get(slot.id)
             const key = keepKeyOf(slot.node)
+            const startBefore = was === undefined ? undefined : records.get(was.index)?.form?.start
             return was !== undefined &&
               key !== undefined &&
               key === keepKeyOf(was.node) &&
+              samePrefills(startBefore ?? [], read.forms.get(slot.index) ?? []) &&
               sameRecord(fileHashes.get(slot.id) ?? {}, nextFileHashes.get(slot.id) ?? {})
               ? [slot.id]
               : []
@@ -7734,6 +7832,7 @@ const openSession = Effect.fnUntraced(function* (
           authoredTicks = authoredTicksOf(documentView)
           slots = nextSlots
           blockIndices = blockIndicesOf(read.document)
+          reachingPrefill = blocksReachingPrefill(read.document, read.forms)
           enclosing = enclosingConditions(read.document)
           slotAt = nextSlotAt
           credentialSlotAt = new Map(nextCredentialSlots.map((slot) => [slot.index, slot]))
@@ -8023,6 +8122,77 @@ const openSession = Effect.fnUntraced(function* (
                   }),
                 ),
         })
+      }),
+
+    // Takes no lock, so a list never waits behind a command that holds it.
+    suggest: (block, { field: named, query, refresh }) =>
+      Effect.gen(function* () {
+        yield* takenNow({ _tag: "Suggest" })
+        const slot = yield* byId(block)
+        const refuse = (reason: SuggestRefusal, message: string) =>
+          new SuggestRefused({ block, reason, message })
+        const form = formNowAt(slot.index) ?? []
+        const field = form.find((entry) => entry.field.name === named)?.field
+        const suggest = field === undefined ? undefined : suggestOf(field)
+        const signIn =
+          suggest === undefined
+            ? undefined
+            : signInFor(document.blocks, slot.node.shared, suggest.provider)
+        if (suggest === undefined || signIn === undefined)
+          return yield* refuse("noSuggest", `${block} suggests nothing for "${said(named)}".`)
+        if (trust._tag === "Untrusted")
+          return yield* refuse(
+            "notTrusted",
+            `${block} suggests values only once you trust this runbook.`,
+          )
+        const { id: from } = signIn
+        const suggests = suggestsOfSignIn(signIn)
+        const list =
+          suggests !== undefined && Object.hasOwn(suggests.lists, suggest.list)
+            ? suggests.lists[suggest.list]
+            : undefined
+        if (
+          (suggests !== undefined &&
+            (list === undefined ||
+              noListOf(suggest, suggests, parentField(slot, suggest.parent)) !== undefined)) ||
+          isReadOnly(form, formSourcesOf(slot.index), named)
+        )
+          return { _tag: "NotOffered" }
+        const login = () => {
+          const at = blockIndices.get(from)
+          return at === undefined ? undefined : credentials.login(at)
+        }
+        if (list === undefined || login() === undefined) return { _tag: "SignIn", block: from }
+        const parent = () => {
+          if (suggest.parent === undefined) return undefined
+          // A Reload while a list is read can move the block, or take it away.
+          const now = slots.find((each) => each.id === slot.id)
+          return now === undefined ? { waitsFor: suggest.parent } : parentRead(now, suggest.parent)
+        }
+        const answer = yield* Effect.timeoutOption(
+          suggestions(login, {
+            block: from,
+            name: suggest.list,
+            list,
+            lists: suggests?.lists ?? {},
+            parent,
+            value: suggest.value,
+            query,
+            refresh: refresh === true,
+          }),
+          LIMITS.suggestWaitMillis,
+        )
+        if (Option.isNone(answer))
+          return yield* refuse(
+            "tookTooLong",
+            `${from} took over ${LIMITS.suggestWaitMillis / 1000} seconds to list the values. Try again: the list may be there by then.`,
+          )
+        if (answer.value === "busy")
+          return yield* refuse(
+            "busy",
+            `The sign-ins are reading ${LIMITS.maxSuggestReadsInFlight} lists already: wait for one.`,
+          )
+        return answer.value
       }),
 
     // Takes no lock, so a lookup never waits behind a command that holds it.

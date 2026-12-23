@@ -227,11 +227,17 @@ async function enter(page: Page, block: string, field: string, value: Given) {
       }
     return
   }
+  const link = box.getByRole("button", { name: "Clear linked value" })
+  if (await link.isVisible()) await link.click()
   const control = box.locator("input, select, textarea")
   await expect(control).toHaveCount(1)
   if ((await control.evaluate((element) => element.tagName)) === "SELECT")
     await control.selectOption(value)
-  else await control.fill(value)
+  else {
+    await control.fill(value)
+    // A list of suggestions left open would cover the button pressed next.
+    await control.blur()
+  }
 }
 
 const SIGN_IN_FAILED =

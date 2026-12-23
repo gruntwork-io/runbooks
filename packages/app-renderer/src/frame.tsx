@@ -102,6 +102,7 @@ import { tellWaiting } from "./jumps.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { landOnTrust } from "./step.ts"
 import { TrustAskedContext } from "./trustPrompt.tsx"
+import type { SuggestAsk } from "./suggest.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
@@ -346,6 +347,11 @@ export function BlockFrame({
     task?.findings,
   )
   const formFolded = foldedFor !== undefined
+  const { id: suggestTo } = block
+  const suggest =
+    suggestTo === undefined || (instructionMode && !takenInInstructionMode({ _tag: "Suggest" }))
+      ? undefined
+      : (asked: SuggestAsk) => following.suggest(suggestTo, asked)
   const fields =
     withForm?.fields === undefined || formFolded ? null : (
       <FormView
@@ -363,6 +369,7 @@ export function BlockFrame({
         enter={enter}
         pick={following.pickPath}
         preview={following.previewMarkdown}
+        suggest={suggest}
         runbook={runbook}
         session={session}
         onPage={onPage}

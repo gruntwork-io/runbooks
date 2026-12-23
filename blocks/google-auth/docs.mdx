@@ -226,6 +226,21 @@ Reference them with `{{ .outputs.gcp.GOOGLE_CLOUD_PROJECT }}`. After **None**, t
 Earlier versions also published `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` and `__AUTHENTICATED`. A path to the credentials file is as good as the credentials to whatever reads it, so it is no longer an output. To wait for the block, name it in `envFrom`.
 </Aside>
 
+## What forms can suggest
+
+A form field can suggest what this login can use, with [`x-suggest`](/authoring/boilerplate/#x-suggest), when the form's block names this one in `suggestFrom`. The lists are read for the person at the window only.
+
+| `from` | What it suggests | `prefill: current` starts with |
+|--------|------------------|--------------------------------|
+| `google/project` | The projects the login can use | `GOOGLE_CLOUD_PROJECT`, or `GOOGLE_CLOUD_PROJECT_NAME` with `value: name` |
+| `google/region` | Compute Engine's regions in the project signed in to | `GOOGLE_CLOUD_REGION` |
+| `google/zone` | The zones in the region `parent` names, else in every region | `CLOUDSDK_COMPUTE_ZONE` |
+| `google/principal` | | `CLOUDSDK_CORE_ACCOUNT` |
+
+Google lists only the projects the login can look up, so a project it can use may be missing: type its ID. A login with no project, region or zone leaves a field that starts with it empty.
+
+The regions and zones need a project with the Compute Engine API enabled, a login with a `compute.readonly`, `compute` or `cloud-platform` scope, and the `compute.zones.list` permission. Without one of them the list says which is missing, or names all three when Google doesn't say, and the field takes what is typed.
+
 ## Pinning the project
 
 ```mdx

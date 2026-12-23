@@ -1,6 +1,6 @@
 # Inputs, suggesting from sign-in blocks
 
-A form's `suggestFrom` names the sign-in blocks its fields' `x-suggest` read from, one block for each provider. Nothing waits for them: until a sign-in suggests, each field takes what is typed.
+A form's `suggestFrom` names the sign-in blocks its fields' `x-suggest` read from, one block for each provider. The form never waits for them, and each field takes what is typed. What reads the form waits until each field with `prefill: current` has a value, from its sign-in or typed.
 
 <AwsAuth id="aws" title="Sign in to AWS" detectCredentials={false} />
 
@@ -8,7 +8,7 @@ A form's `suggestFrom` names the sign-in blocks its fields' `x-suggest` read fro
 
 <AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />
 
-`config` suggests AWS accounts, the roles of the account typed, and regions, starting with the sign-in's region. It suggests Google projects by name, starting with the current one, and the zones of the region typed. It suggests Azure tenants and the subscriptions of the tenant typed, starting with the current ones, and who signed in.
+`config` suggests AWS accounts, the roles of the account typed, and regions, starting with the sign-in's region, the name of its account and who signed in. It suggests Google projects by name, starting with the current one, and the zones of the region typed. It suggests Azure tenants and the subscriptions of the tenant typed, starting with the current ones, and who signed in.
 
 <Inputs id="config" suggestFrom={["aws", "gcp", "azure"]}>
 ```yaml
@@ -19,6 +19,10 @@ variables:
     x-suggest: { from: aws/role, parent: "{{ .Account }}" }
   - name: Region
     x-suggest: { from: aws/region, prefill: current }
+  - name: AccountName
+    x-suggest: { from: aws/account, value: name, prefill: current }
+  - name: Owner
+    x-suggest: { from: aws/principal, prefill: current }
   - name: Project
     x-suggest: { from: google/project, value: name, prefill: current }
   - name: GoogleRegion

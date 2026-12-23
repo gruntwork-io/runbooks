@@ -320,6 +320,3 @@ export function tableRegion(page: string):
     after: page.slice(end + TABLE_END.length),
   }
 }
-
-export const folderOf = (name: string): string =>
-  name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase()

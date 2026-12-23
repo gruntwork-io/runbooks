@@ -9,8 +9,10 @@ import {
   type AnyBlock,
   blocksOf,
   cosmeticPropsOf,
+  folderOf,
   isAlias,
   registryProblems,
+  suggestsOf,
 } from "@runbooks/blocks-core/registry"
 import type { ConfiguredNode } from "@runbooks/core/document/document"
 import type { TreeNode } from "@runbooks/core/document/tree"
@@ -45,7 +47,7 @@ describe("every block in the registry", () => {
   it("is the block.ts of the folder its name names (AwsAuth: aws-auth), and each such folder's is in it", () => {
     const folders = Object.values(registry)
       .flatMap((entry) => (isAlias(entry) ? [] : [entry.name]))
-      .map((name) => name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase())
+      .map(folderOf)
     expect(folders.sort()).toEqual(BLOCK_FOLDERS)
   })
 
@@ -668,4 +670,26 @@ describe("every credential block's detectCredentials", () => {
         "it names more than one block",
       )
     })
+})
+
+describe("every credential block's suggestions", () => {
+  const scripts: Readonly<Record<string, FakeScript>> = fakeScripts
+
+  it("are lists its fake gives: a level of the sign-in's targets, or one of the fake's choices", () => {
+    const missing = CREDENTIAL_BLOCKS.flatMap((block) => {
+      const suggests = suggestsOf(
+        block,
+        Schema.decodeUnknownSync(block.props)({ title: "Sign in" }),
+      )
+      const { choices = {}, levels = [] } = scripts[block.provider] ?? {}
+      return Object.entries(suggests?.lists ?? {}).flatMap(([list, { from }]) => {
+        const given =
+          from === "targets"
+            ? levels.some(({ name }) => name === list)
+            : (choices[list] ?? []).length > 0
+        return given ? [] : [`${block.name}'s ${list}`]
+      })
+    })
+    expect(missing).toEqual([])
+  })
 })

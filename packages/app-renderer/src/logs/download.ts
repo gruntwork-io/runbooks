@@ -11,7 +11,6 @@ export interface StructuredLogEntry {
   readonly block_id: string
 }
 
-/** `[TIMESTAMP] [LEVEL] Message`, as the scripts' log_info writes it. */
 const FULL = /^\[(?<ts>[^\]]+)\]\s+\[(?<level>[^\]]+)\]\s*(?<msg>.*)$/
 
 const SHORT = /^\[(?<level>INFO|WARN|ERROR|DEBUG)\]\s*(?<msg>.*)$/i

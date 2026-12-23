@@ -196,6 +196,25 @@ describe("what a request of the window waits for", () => {
       }),
     ))
 
+  it("asks for a field's list only once what was entered before it, on any step, is answered, and holds nothing up behind it", () =>
+    withEngine(({ following, sent, answer, ask }) =>
+      Effect.gen(function* () {
+        const list = { field: "zone", query: "", refresh: false }
+        yield* ask(enter(following, "size"))
+        yield* ask(following.suggest(blockId("config"), list))
+        yield* SETTLE
+        expect(sent()).toEqual(["SetValues size"])
+        yield* answer("SetValues size")
+        yield* ask(enter(following, "config"))
+        yield* ask(stop(following, "config"))
+        yield* ask(run(following, "a"))
+        yield* SETTLE
+        expect(sent().slice(1)).toEqual(["Suggest config", "SetValues config"])
+        yield* answer("SetValues config")
+        expect(sent().slice(3)).toEqual(["CancelBlock config", "RunBlock a"])
+      }),
+    ))
+
   it("holds nothing up for a request that failed or was interrupted", () =>
     withEngine(({ following, sent, answer, ask }) =>
       Effect.gen(function* () {

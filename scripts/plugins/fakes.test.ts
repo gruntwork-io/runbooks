@@ -69,6 +69,7 @@ const OTHERS = [
   "select",
   "reach",
   "signInTo",
+  "choices",
   "env",
   "signOut",
   "nope",
@@ -103,6 +104,7 @@ interface Offered {
   readonly sources: ReadonlyArray<string>
   readonly requirements: ReadonlyArray<string>
   readonly names: ReadonlyArray<string>
+  readonly choiceLists?: ReadonlyArray<string>
 }
 
 const answerOf = <E, R>(asked: Effect.Effect<unknown, E, R>): Effect.Effect<Answer, E, R> =>
@@ -353,6 +355,12 @@ const hardRequests = (offered: Offered): ReadonlyArray<Request> => {
   return requests
 }
 
+const listRequests = (offered: Offered): ReadonlyArray<Request> =>
+  [...(offered.choiceLists ?? []), "nope", "a".repeat(65)].map((list) => ({
+    method: "choices",
+    params: { list },
+  }))
+
 const SETTINGS = ["defaultRegion", "defaultZone", "cloud"]
 
 const unknownSettings = (count: number) =>
@@ -431,12 +439,12 @@ const FAKE_LEAVES_OUT: ReadonlyArray<LeftOut> = [
 ]
 
 const described = (configured: unknown) => {
-  const { methods, levels, sources, requirements } = JSON.parse(
+  const { methods, levels, sources, requirements, choiceLists } = JSON.parse(
     JSON.stringify(configured, (key, value: unknown) =>
       key === "choices" || key === "unavailable" ? undefined : value,
     ),
   ) as Offered
-  return { methods, levels, sources, requirements }
+  return { methods, levels, sources, requirements, choiceLists }
 }
 
 const credentialBlock = (plugin: string) => {
@@ -498,7 +506,7 @@ for (const pin of PINNED ? pins : []) {
               )
             // One at a time and first: a fake that has signed in answers these differently.
             const shared = yield* Effect.forEach(
-              refusalRows(offered, ""),
+              [...refusalRows(offered, ""), ...listRequests(offered)],
               ({ method: name, params }) => compare({ method: name, params }),
             )
             const hard = yield* Effect.forEach(

@@ -75,6 +75,7 @@ const reader = () => {
     ...echo,
     name: "Fill",
     effects: ["process"],
+    ignoredSettings: () => [],
     fields: () =>
       Effect.succeed({
         fields: [
@@ -138,6 +139,7 @@ interface Session {
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly fields: (block: string) => Effect.Effect<ReadonlyArray<unknown>, unknown>
   readonly errors: (block: string) => Effect.Effect<Record<string, string>, unknown>
+  readonly trusted: Effect.Effect<void, unknown>
 }
 
 const SUGGESTS: Suggests = {
@@ -174,6 +176,7 @@ const withSession = <A>(
   use: (s: Session) => Effect.Effect<A, unknown>,
   files: Record<string, string> = {},
   providers = testCredentialProviders({}, []),
+  opens: "trusted" | "untrusted" = "trusted",
 ): Promise<A> => {
   const { echo, fill, runs, envs } = reader()
   const all = {
@@ -196,7 +199,8 @@ const withSession = <A>(
         const opened = yield* client.OpenSession({ path: RUNBOOK })
         if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
         const { session, trust } = opened.session
-        yield* client.TrustSession({ session, hash: trust.hash })
+        const trusted = Effect.asVoid(client.TrustSession({ session, hash: trust.hash }))
+        if (opens === "trusted") yield* trusted
         const document = yield* client.GetDocument({ session })
         const target = (block: string) => ({ session, block: blockId(block) })
         const view = (block: string) => client.GetBlock(target(block))
@@ -207,6 +211,7 @@ const withSession = <A>(
           warnings: document.warnings,
           runs,
           envs,
+          trusted,
           shown: (block) =>
             Effect.map(view(block), (shown) => {
               const [part] = asTask(shown).instruction ?? []
@@ -1183,6 +1188,27 @@ describe("Inputs", () => {
     ])
   })
 
+  it("can't be submitted before the runbook is trusted, and gives a task its values once it is", async () => {
+    const runbook = `${CONFIG}\n\n<Echo id="deploy" inputsId="config" />`
+    const runs = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const held: BlockStatus = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }
+          expect(yield* s.status("config")).toEqual(held)
+          expect(yield* s.submit("config")).toEqual({ _tag: "Refused", reason: held })
+          yield* s.trusted
+          expect(yield* s.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* s.run("deploy")
+          return s.runs
+        }),
+      {},
+      undefined,
+      "untrusted",
+    )
+    expect(runs).toEqual([{ Region: "us-east-1", Count: 3 }])
+  })
+
   it("holds a reader on a required field empty to start with until a Submit, then gives it only valid values", async () => {
     const runbook = [
       fenced('<Inputs id="config">', [
@@ -1795,9 +1821,14 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
         form(
           '<Inputs id="form" suggestFrom={["signin", "elsewhere"]}>',
           "  - name: Org",
+          "    x-suggest: { from: cloud/org, prefill: current }",
+          "  - name: OrgName",
           "    x-suggest: { from: cloud/org, value: name, prefill: current }",
           "  - name: Team",
           '    x-suggest: { from: cloud/team, parent: "{{ .Org }}", prefill: current }',
+          "  - name: Typed",
+          "  - name: OtherTeam",
+          '    x-suggest: { from: cloud/team, parent: "{{ .Typed }}" }',
           "  - name: Rack",
           '    x-suggest: { from: cloud/rack, parent: "{{ .outputs.signin.account }}" }',
           "  - name: Who",
@@ -1869,6 +1900,188 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
         `${subject("TeamName", "cloud/team")}, with \`prefill: current\` and \`value: name\`, but the sign-in has the current id of "cloud/team" and no name. Write \`value: id\`.`,
       ),
     ])
+  })
+
+  it("warns that a field has no suggestions, and what to write, whose parent reads an item's name, an item of another list or a list, or that suggests who signed in and doesn't start with it", async () => {
+    const nothing = (field: string, list: string, above: string, is: string, write: string) => ({
+      code: "ignoredSetting" as const,
+      line: FORM_LINE,
+      prop: "suggestFrom",
+      message: `${subject(field, list)}, with a \`parent\` that reads "${above}", which ${is}, so the field has no suggestions. A \`parent\` is the id of an item of "cloud/org". ${write}.`,
+    })
+    expect(
+      await found(
+        form(
+          '<Inputs id="form" suggestFrom="signin">',
+          "  - name: OrgName",
+          "    x-suggest: { from: cloud/org, value: name }",
+          "  - name: Elsewhere",
+          "    x-suggest: { from: elsewhere/org }",
+          "  - name: Orgs",
+          "    type: list",
+          "  - name: ByName",
+          '    x-suggest: { from: cloud/team, parent: "{{ .OrgName }}" }',
+          "  - name: ByOther",
+          '    x-suggest: { from: cloud/team, parent: "{{ .Elsewhere }}" }',
+          "  - name: ByList",
+          '    x-suggest: { from: cloud/team, parent: "{{ .Orgs }}" }',
+          "  - name: Who",
+          "    x-suggest: { from: cloud/principal }",
+        ),
+      ),
+    ).toEqual({
+      errors: [],
+      warnings: [
+        {
+          code: "ignoredSetting",
+          line: FORM_LINE,
+          prop: "suggestFrom",
+          message: `${subject("Elsewhere", "elsewhere/org")}, but \`suggestFrom\` names no elsewhere sign-in block, so the field has no suggestions.`,
+        },
+        nothing(
+          "ByName",
+          "cloud/team",
+          "OrgName",
+          "takes an item's name",
+          "Write `value: id` in that field's `x-suggest`",
+        ),
+        nothing(
+          "ByOther",
+          "cloud/team",
+          "Elsewhere",
+          'suggests from "elsewhere/org"',
+          'Name a field that suggests from "cloud/org"',
+        ),
+        nothing(
+          "ByList",
+          "cloud/team",
+          "Orgs",
+          "is a list",
+          "Name a string field or an output that holds one",
+        ),
+        {
+          code: "ignoredSetting",
+          line: FORM_LINE,
+          prop: "suggestFrom",
+          message: `${subject("Who", "cloud/principal")}, which is who signed in and has no list, so the field has no suggestions. Write \`prefill: current\` to start a string field with it.`,
+        },
+      ],
+    })
+  })
+
+  it("refuses a parent that reads a field neither the form nor a form it reads has, with the nearest, bound or not, and takes one of a form it reads", async () => {
+    const above = fenced('<Inputs id="above">', ["variables:", "  - name: Region"])
+    const reading = async (more: string, parent: string) =>
+      (
+        await found(
+          `${above}\n\n${form(
+            `<Inputs id="form" ${more}>`,
+            "  - name: Org",
+            "  - name: Team",
+            `    x-suggest: { from: cloud/team, parent: "{{ ${parent} }}" }`,
+          )}`,
+        )
+      ).errors.map(({ message, suggestion }) => [message, suggestion])
+    const refused = `${subject("Team", "cloud/team")}, with a \`parent\` that reads "Orgg", but no field of this form, or of the forms it reads, has that name.`
+    for (const more of ['suggestFrom="signin"', ""])
+      expect(await reading(more, ".Orgg")).toEqual([[refused, "Org"]])
+    expect(await reading('suggestFrom="signin" inputsId="above"', ".inputs.Region")).toEqual([])
+    expect(await reading('suggestFrom="signin"', ".inputs.Region")).toHaveLength(1)
+  })
+
+  const formAbove = (id: string, ...variables: ReadonlyArray<string>) =>
+    `${fenced(`<Inputs id="${id}">`, ["variables:", ...variables])}\n\n`
+  const CHILD = ["  - name: Child", '    x-suggest: { from: cloud/team, parent: "{{ .Org }}" }']
+  const UNREAD = "  - nmae: Org"
+  const BY_NAME = ["  - name: Org", "    x-suggest: { from: cloud/org, value: name }"]
+  const aboutParent = async (more: string, forms: string, ...own: ReadonlyArray<string>) => {
+    const { errors, warnings } = await found(
+      `${forms}${form(`<Inputs id="form" suggestFrom="signin" ${more}>`, ...own, ...CHILD)}`,
+    )
+    return [...errors, ...warnings]
+      .map(({ message }) => message)
+      .filter((message) => message.includes("with a `parent`"))
+  }
+
+  it.each([
+    ["the form itself has a field it couldn't read", "", "", [UNREAD]],
+    ["a form it reads has one", 'inputsId="a"', formAbove("a", UNREAD), []],
+    ["a form it reads can't be read", 'inputsId="a"', formAbove("a", "  - ["), []],
+    ["a form file it reads can't be read", 'inputsId="a"', '<Inputs id="a" path="gone" />\n\n', []],
+    ["`inputsId` names no block", 'inputsId="gone"', "", []],
+    ["`inputsId` names no form", 'inputsId="signin"', "", []],
+    ["`inputsId` isn't ids", "inputsId={4}", "", []],
+  ] as const)("says no field a parent reads is missing when %s", async (_, more, forms, own) => {
+    expect(await aboutParent(more, forms, ...own)).toEqual([])
+  })
+
+  it("reads a parent's field from the form itself, then from the last form inputsId names, and no further than one it couldn't read", async () => {
+    const forms =
+      formAbove("a", ...BY_NAME) + formAbove("b", "  - name: Org") + formAbove("c", UNREAD)
+    const warned = async (ids: string, ...own: ReadonlyArray<string>) =>
+      (await aboutParent(`inputsId={${ids}}`, forms, ...own)).length
+    expect(await warned('["b", "a"]')).toBe(1)
+    expect(await warned('["a", "b"]')).toBe(0)
+    expect(await warned('["a", "b", "a"]')).toBe(0)
+    expect(await warned('["b", "a"]', "  - name: Org")).toBe(0)
+    expect(await warned('["a", "c"]')).toBe(0)
+    expect(await warned('["c", "a"]')).toBe(1)
+    expect(await warned('["c"]', ...BY_NAME)).toBe(1)
+  })
+
+  it("waits for no block and no form a parent reads, in its YAML and in a file, waits for one a default reads too, and refuses a parent that reads a block the runbook doesn't have", async () => {
+    const variables = (from: string, more = "") =>
+      [
+        "variables:",
+        "  - name: Team",
+        `    x-suggest: { from: cloud/team, parent: "{{ .outputs.${from}.account }}" }`,
+        "  - name: Rack",
+        '    x-suggest: { from: cloud/rack, parent: "{{ .inputs.Team }}" }',
+        ...(more === "" ? [] : ["  - name: Region", more]),
+      ].join("\n")
+    const open = '<ListRegions id="regions" />\n\n<Fill id="fill" inputsId="form" />\n\n'
+    const LATER = '    options: "{{ fromJson .outputs.regions.account }}"'
+    for (const inFile of [false, true])
+      for (const [from, more] of [
+        ["regions", ""],
+        ["regions", `    type: enum\n${LATER}`],
+        ["missing", ""],
+      ] as const) {
+        const yaml = variables(from, more)
+        const page = inFile
+          ? `${SIGNED_IN}${open}<Inputs id="form" path="vpc" suggestFrom="signin" />`
+          : `${SIGNED_IN}${open}${fenced('<Inputs id="form" suggestFrom="signin">', yaml.split("\n"))}`
+        const read = await withSession(
+          page,
+          (s) =>
+            Effect.gen(function* () {
+              const block = s.blocks.find(({ id }) => id === "form")
+              return block?._tag === "Misconfigured"
+                ? block.errors.map((e: ConfigError) => e.code)
+                : (yield* s.status("form"))?._tag
+            }),
+          { "vpc/boilerplate.yml": yaml },
+        )
+        expect(read, `${inFile} ${from} ${more}`).toEqual(
+          from === "missing" ? ["missingReference"] : more === "" ? "Idle" : "Blocked",
+        )
+      }
+  })
+
+  it("passes over a `parent` in the file `path` names, though the folder's boilerplate.yml is another", async () => {
+    const status = await withSession(
+      `${SIGNED_IN}<ListRegions id="regions" />\n\n<Inputs id="form" path="vpc/boilerplate.yaml" suggestFrom="signin" />`,
+      (s) => s.status("form"),
+      {
+        "vpc/boilerplate.yml": "variables:\n  - name: Name",
+        "vpc/boilerplate.yaml": [
+          "variables:",
+          "  - name: Team",
+          '    x-suggest: { from: cloud/team, parent: "{{ .outputs.regions.account }}" }',
+        ].join("\n"),
+      },
+    )
+    expect(status).toEqual({ _tag: "Idle" })
   })
 
   it("refuses at suggestFrom an id no block has, with the nearest, a block that isn't a sign-in block, a sign-in block that offers nothing, and two blocks of one provider", async () => {
@@ -1952,6 +2165,20 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
         ],
         warnings: [],
       })
+  })
+
+  it("names the first ten blocks named more than once, and counts the others, in suggestFrom and in envFrom", async () => {
+    const ids = Array.from({ length: 400 }, (_, i) => `b${i}`)
+    const twice = JSON.stringify([...ids, ...ids])
+    for (const prop of ["suggestFrom", "envFrom"]) {
+      const { errors } = await found(`<Fill id="form" ${prop}={${twice}} />`)
+      expect(errors.map(({ message }) => message).join("\n")).toContain(
+        `names ${ids
+          .slice(0, 10)
+          .map((id) => `"${id}"`)
+          .join(", ")} and 390 others more than once`,
+      )
+    }
   })
 
   it("quotes marked and cut what a binding message takes from the runbook", async () => {

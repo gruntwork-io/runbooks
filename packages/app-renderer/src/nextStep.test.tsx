@@ -129,6 +129,7 @@ async function page(live: Partial<Live> = READ, fresh = false) {
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     previewMarkdown: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)

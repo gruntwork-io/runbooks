@@ -895,6 +895,93 @@ describe("Template's contract", () => {
     })
   })
 
+  it("waits for nothing that only an `x-suggest`'s `parent` reads, and for what another of its files reads too", async () => {
+    for (const [text, by] of [
+      ["plain", undefined],
+      [
+        "{{ .outputs.account.account }}",
+        { _tag: "WaitingFor", block: blockId("account"), capability: "run" },
+      ],
+      ["{{ .inputs.Role }}", { _tag: "EmptyInput", block: blockId("vpc"), input: "Role" }],
+    ] as const) {
+      const status = await withSession(
+        '<Publish id="account" />\n\n<Template id="vpc" path="templates/vpc" />',
+        (s) => Effect.map(s.view("vpc"), statusOf),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml": [
+              "variables:",
+              "  - name: Role",
+              "    x-suggest: { from: aws/role, parent: '{{ .outputs.account.account }}' }",
+              "  - name: Policy",
+              "    x-suggest:",
+              "      from: aws/policy",
+              '      parent: "{{ .inputs.Role }}"',
+            ].join("\n"),
+            "templates/vpc/main.tf": text,
+          },
+        },
+      )
+      expect(status, text).toEqual(
+        by === undefined ? { _tag: "Idle" } : { _tag: "Blocked", by: [by] },
+      )
+    }
+  })
+
+  it("waits for an output that an `x-suggest`'s `parent` anchors, which a `default` reads too", async () => {
+    const status = await withSession(
+      '<Publish id="account" />\n\n<Template id="vpc" path="templates/vpc" />',
+      (s) => Effect.map(s.view("vpc"), statusOf),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": [
+            "variables:",
+            "  - name: Role",
+            "    x-suggest: { from: aws/role, parent: &a '{{ .outputs.account.account }}' }",
+            "  - name: Account",
+            "    default: *a",
+          ].join("\n"),
+          "templates/vpc/main.tf": 'account = "{{ .Account }}"\n',
+        },
+      },
+    )
+    expect(status).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("account"), capability: "run" }],
+    })
+  })
+
+  it("passes over an `x-suggest`'s `parent` only in the one file the form is read from", async () => {
+    const config = [
+      "variables:",
+      "  - name: Role",
+      "    x-suggest: { from: aws/role, parent: '{{ .outputs.account.account }}' }",
+    ].join("\n")
+    const plain = ["variables:", "  - name: Name"].join("\n")
+    const WAITS = {
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("account"), capability: "run" }],
+    } as const
+    for (const [yml, yaml, expected] of [
+      [config, undefined, { _tag: "Idle" }],
+      [undefined, config, { _tag: "Idle" }],
+      [config, plain, { _tag: "Idle" }],
+      [plain, config, WAITS],
+    ] as const) {
+      const status = await withSession(
+        '<Publish id="account" />\n\n<Template id="vpc" path="templates/vpc" />',
+        (s) => Effect.map(s.view("vpc"), statusOf),
+        {
+          files: {
+            ...(yml === undefined ? {} : { "templates/vpc/boilerplate.yml": yml }),
+            ...(yaml === undefined ? {} : { "templates/vpc/boilerplate.yaml": yaml }),
+          },
+        },
+      )
+      expect(status, `yml=${yml}\nyaml=${yaml}`).toEqual(expected)
+    }
+  })
+
   it("waits for each block an output its files read comes from, and refuses one no block gives", async () => {
     const runbook = [
       '<Publish id="account" />',

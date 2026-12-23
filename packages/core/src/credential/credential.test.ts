@@ -23,6 +23,7 @@ import {
   CredentialProviders,
   Identity,
   Level,
+  MAX_CHOICE_PARENT,
   MAX_CHOICES,
   MAX_TYPED_TARGET,
   Method,
@@ -367,6 +368,7 @@ describe("the limits the wire states", () => {
     }
     readonly identity: { readonly properties: { readonly warnings: Bounds } }
     readonly targetsParams: { readonly properties: { readonly typed: Bounds } }
+    readonly choicesParams: { readonly properties: { readonly parent: Bounds } }
   }
   const { $defs: wire } = JSON.parse(
     readFileSync(
@@ -376,9 +378,10 @@ describe("the limits the wire states", () => {
   ) as { readonly $defs: Defs }
   const many = <A>(count: number, one: A) => Array.from({ length: count }, () => one)
 
-  it("are the most a field lists choices of, and a typed target's code points", () => {
+  it("are the most a field lists choices of, and the code points of a typed target and of a choice list's parent", () => {
     expect(MAX_CHOICES).toBe(wire.field.properties.choices.maxItems!)
     expect(MAX_TYPED_TARGET).toBe(wire.targetsParams.properties.typed.maxLength!)
+    expect(MAX_CHOICE_PARENT).toBe(wire.choicesParams.properties.parent.maxLength!)
   })
 
   it("are the most warnings an identity carries, and the most groups and names in a method's oneOf, the app's schemas taking that many and no more", () => {

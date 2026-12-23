@@ -2421,6 +2421,7 @@ const everyCommand = (agent: EngineClient, view: SessionView) => {
     GetRepositoryFolder: agent.GetRepositoryFolder(block("greet")),
     GetRepositoryFile: agent.GetRepositoryFile({ ...block("greet"), path: "main.tf" }),
     Lookup: agent.Lookup({ ...block("greet"), request: {} }),
+    Suggest: agent.Suggest({ ...block("greet"), field: "Name", query: "" }),
     PreviewMarkdown: agent.PreviewMarkdown({ text: "# Summary" }),
     SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
     EnterOutputs: agent.EnterOutputs({
@@ -2545,6 +2546,7 @@ describe("agent access", () => {
       "SendAppCommand",
       "SendWindowCommand",
       "ShowRunbookFile",
+      "Suggest",
       "TickItem",
       "TrustSession",
       "WatchAgentListener",
@@ -2646,6 +2648,7 @@ describe("instruction mode, over the transport", () => {
             "ResetBlock",
             "ActOnCredential",
             "Lookup",
+            "Suggest",
             "ResolveApproval",
           ] as const) {
             const result = yield* Effect.result(commands[command])
@@ -3127,6 +3130,7 @@ const UNUSED = {
   GetRepositoryFolder: unused,
   GetRepositoryFile: unused,
   Lookup: unused,
+  Suggest: unused,
   PreviewMarkdown: unused,
   SetValues: unused,
   EnterOutputs: unused,
