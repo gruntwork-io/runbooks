@@ -734,6 +734,9 @@ interface Pass {
   running: ReadonlyArray<Run> | undefined
 }
 
+const inNameOrder = <K extends string, A>(named: Iterable<readonly [K, A]>): ReadonlyMap<K, A> =>
+  new Map(Array.from(named).sort(([a], [b]) => (a < b ? -1 : 1)))
+
 const outputsOfRun = (run: Run | undefined): ReadonlyMap<string, Held<string>> | undefined => {
   const state = run?.state
   switch (state?._tag) {
@@ -5317,8 +5320,15 @@ const openSession = Effect.fnUntraced(function* (
             roleId._tag === "Known" ? revealOutput(roleId.id) : null,
           ])
     })
+    const sorted = {
+      ...reads,
+      values: inNameOrder(reads.values),
+      outputs: inNameOrder(
+        Array.from(reads.outputs, ([block, given]) => [block, inNameOrder(given)] as const),
+      ),
+    }
     return createHash("sha256")
-      .update(JSON.stringify([readsKey(reads), Array.from(reads.notDone ?? []).sort(), roles]))
+      .update(JSON.stringify([readsKey(sorted), Array.from(reads.notDone ?? []).sort(), roles]))
       .digest("hex")
   }
 
@@ -5333,14 +5343,20 @@ const openSession = Effect.fnUntraced(function* (
         const state = credentials.stateOf(index)
         if (state?._tag !== "Ready") return null
         const { principal, kind, method, targets, noTarget } = state.identity
-        const ids = Object.entries(targets)
-          .map(([level, target]) => [level, target?.id ?? null] as const)
-          .sort(([a], [b]) => (a < b ? -1 : 1))
-        return [principal, kind, method, ids, noTarget ?? []]
+        const ids = Object.entries(targets).map(
+          ([level, target]) => [level, target?.id ?? null] as const,
+        )
+        return [
+          principal,
+          kind,
+          method,
+          Array.from(inNameOrder(ids)),
+          Array.from(noTarget ?? []).sort(),
+        ]
       }
       const state = runAt(index)?.state
       return state?._tag === "Done"
-        ? Array.from(state.env, ([name, value]) => [name, Redacted.value(value)])
+        ? Array.from(inNameOrder(state.env), ([name, value]) => [name, Redacted.value(value)])
         : null
     })
     return createHash("sha256")
