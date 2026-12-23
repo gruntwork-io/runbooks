@@ -30,6 +30,7 @@ import { SearchIcon } from "lucide-react"
 
 import { AppModal } from "./app-modal.tsx"
 import { cn } from "./cn.ts"
+import { ignoreStillPointer } from "./still-pointer.ts"
 import { DialogDescription, DialogHeader, DialogTitle } from "./dialog.tsx"
 
 function CommandRoot({ className, ...props }: React.ComponentProps<typeof CommandPrimitive>) {
@@ -92,11 +93,16 @@ function CommandInput({
   )
 }
 
-function CommandList({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.List>) {
+function CommandList({
+  className,
+  onPointerMoveCapture,
+  ...props
+}: React.ComponentProps<typeof CommandPrimitive.List>) {
   return (
     <CommandPrimitive.List
       data-slot="command-list"
       className={cn("max-h-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto", className)}
+      onPointerMoveCapture={ignoreStillPointer(onPointerMoveCapture)}
       {...props}
     />
   )

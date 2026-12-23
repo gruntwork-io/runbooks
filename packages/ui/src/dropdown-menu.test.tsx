@@ -4,7 +4,8 @@ import { installDom } from "./test-utils/test-dom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { act, cleanup, createEvent, fireEvent, render, screen } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { createRef } = await import("react")
 const {
@@ -272,5 +273,36 @@ describe("a key held down on the kit's menu", () => {
     fadeEnds(fading()!)
     await later()
     expect(new Set(heard)).toEqual(new Set(["trigger", "content", "escape", "closed"]))
+  })
+})
+
+function pointerMove(element: Element, movementX: number) {
+  const event = createEvent.pointerMove(element, { pointerType: "mouse" })
+  Object.defineProperties(event, { movementX: { value: movementX }, movementY: { value: 0 } })
+  fireEvent(element, event)
+}
+
+describe("the kit's menu under a still pointer", () => {
+  it("leaves the keys their row until the pointer moves, and tells the caller of each event", async () => {
+    let told = 0
+    render(
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger>Download</DropdownMenuTrigger>
+        <DropdownMenuContent onPointerMoveCapture={() => told++}>
+          <DropdownMenuItem>Raw</DropdownMenuItem>
+          <DropdownMenuItem>Structured</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    )
+    const user = userEvent.setup()
+    screen.getByRole("button", { name: "Download" }).focus()
+    await user.keyboard("{Enter}")
+    const raw = screen.getByRole("menuitem", { name: "Raw" })
+    const structured = screen.getByRole("menuitem", { name: "Structured" })
+    act(() => raw.focus())
+    pointerMove(structured, 0)
+    expect([document.activeElement === raw, told]).toEqual([true, 1])
+    pointerMove(structured, 1)
+    expect([document.activeElement === structured, told]).toEqual([true, 2])
   })
 })

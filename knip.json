@@ -16,7 +16,7 @@
     "blocks/fakes.ts",
     "packages/platform-node/src/test-utils/{credentialFake,floodedSpawner,pluginStub,previewParserUnderNode}.ts",
     "packages/ui/src/{app-modal,command,copy-path,dialog,dropdown-menu,markdown-children,popover}.tsx",
-    "packages/ui/src/{celebrate,clipboard,cn,button/index,held-key,lookup,test-utils/test-dom}.ts",
+    "packages/ui/src/{celebrate,clipboard,cn,button/index,held-key,lookup,still-pointer,test-utils/test-dom}.ts",
     ".claude/skills/release/capture.ts"
   ],
   "project": [

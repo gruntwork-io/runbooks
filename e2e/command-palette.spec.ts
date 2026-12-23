@@ -487,6 +487,43 @@ test.describe("Command palette's highlighted row", () => {
     }
   })
 
+  test("stays on the row the keys chose, which Enter runs, when a window above closes over a still pointer", async () => {
+    test.skip(process.platform !== "linux", "a second window would take the person's focus")
+    const rows = palette(page).getByRole("option")
+    await rows.nth(1).hover()
+    await rows.first().hover()
+    await expect(rows.first()).toHaveAttribute("aria-selected", "true")
+    const jump = await downToJump()
+    await page.evaluate(() => {
+      const moves: number[] = []
+      Object.assign(window, { moves })
+      document.addEventListener("pointermove", (event) => moves.push(event.movementX), true)
+    })
+
+    await runInMain(
+      app,
+      async ({ BrowserWindow }) => {
+        const [main] = BrowserWindow.getAllWindows()
+        const above = new BrowserWindow(main?.getBounds())
+        await above.loadURL("data:text/html,above")
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 600)
+        })
+        above.destroy()
+      },
+      undefined,
+    )
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, "moves"))).toContain(0)
+
+    await expectNamed(page, "the window above closed")
+    await expect(jump).toHaveAttribute("aria-selected", "true")
+    await page.keyboard.press("Enter")
+    await expect(palette(page).getByRole("combobox")).toHaveAttribute(
+      "placeholder",
+      "Jump to section…",
+    )
+  })
+
   test("is named by the field when the palette opens and after each letter typed or deleted", async () => {
     await expectNamed(page, "opened")
     for (const word of ["roll", "dark", "section"]) await typeAndDeleteNamed(page, word)
@@ -496,6 +533,8 @@ test.describe("Command palette's highlighted row", () => {
     for (let down = 1; down <= 3; down++) await pressNamed(page, "ArrowDown", `Down ${down}`)
     await pressNamed(page, "End")
     await pressNamed(page, "Home")
+    // macOS reports no movement for a window's first pointer move, which moves no highlight.
+    await palette(page).getByRole("option").nth(1).hover()
     const fourth = palette(page).getByRole("option").nth(3)
     await fourth.hover()
     await expect(fourth).toHaveAttribute("aria-selected", "true")

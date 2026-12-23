@@ -20,6 +20,7 @@ afterAll(uninstall)
 const {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -1423,6 +1424,11 @@ describe("FormView's lists and maps", () => {
       ["ap-south-1", "false"],
     ])
     expect(screen.getByRole("listbox", { name: "Allowed Regions" })).toBeTruthy()
+    const last = screen.getByRole("option", { name: "ap-south-1" })
+    const still = createEvent.pointerMove(last)
+    Object.defineProperties(still, { movementX: { value: 0 }, movementY: { value: 0 } })
+    fireEvent(last, still)
+    expect(last.getAttribute("aria-selected")).toBe("false")
     await user.type(search, "irel")
     expect(options()).toEqual([["✓Ireland", "true"]])
     await user.clear(search)

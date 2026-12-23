@@ -496,6 +496,11 @@ describe("the common auth view", () => {
       ["us-west-2US West (Oregon)", "false"],
       ["eu-west-1Europe (Ireland)", "true"],
     ])
+    const last = screen.getByRole("option", { name: "eu-west-1 Europe (Ireland)" })
+    const still = createEvent.pointerMove(last)
+    Object.defineProperties(still, { movementX: { value: 0 }, movementY: { value: 0 } })
+    fireEvent(last, still)
+    expect(last.getAttribute("aria-selected")).toBe("false")
     await user.type(search, "oregon")
     expect(options()).toEqual([["us-west-2US West (Oregon)", "false"]])
     await user.clear(search)
