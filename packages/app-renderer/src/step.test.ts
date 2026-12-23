@@ -33,6 +33,7 @@ function published() {
     logs: undefined,
     trust: undefined,
     nextStep: undefined,
+    sessionFolder: undefined,
   }
 }
 

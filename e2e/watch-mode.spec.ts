@@ -352,7 +352,7 @@ test.describe("Watch mode", () => {
     await editRunbook(page, path.join(folder, "runbook.mdx"))
   })
 
-  test("a script edited after Reset Session on a session opened from Recent sessions shows as changed", async ({
+  test("a script edited after Start New Session on a session opened from Recent sessions shows as changed", async ({
     launch,
   }, testInfo) => {
     const folder = runbookFolder(testInfo, scriptRunbook("Before edit"))
@@ -362,7 +362,7 @@ test.describe("Watch mode", () => {
     await closeRunbook(launched)
     await openFromStartScreen(page, name)
 
-    await clickMenuItem(app, ["File", "Reset Session"])
+    await clickMenuItem(app, ["File", "Start New Session"])
     await expect(page.getByTestId("session-name")).not.toHaveText(name)
     await expect(runbookHeading(page, "Before edit")).toBeVisible()
     await editScript(

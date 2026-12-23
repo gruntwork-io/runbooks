@@ -714,7 +714,7 @@ describe("the Sessions dialog", () => {
     }
   })
 
-  it("hears its own window's Switch Session… and Reset Session, not another window's", async () => {
+  it("hears its own window's Switch Session… and Start New Session, not another window's", async () => {
     const { main } = await sessionsOf()
     const other = makeSessionRequests()
     act(() => {
@@ -1106,7 +1106,7 @@ describe("a window that closes while the engine has not answered", () => {
   })
 })
 
-describe("Reset Session", () => {
+describe("Start New Session", () => {
   it("starts the shown session's runbook over in a new session, and has the window show it", async () => {
     const { main, opened, requests } = await sessionsOf()
     act(() => requests.resetSession())
@@ -1120,9 +1120,9 @@ describe("Reset Session", () => {
     act(() => requests.resetSession())
     const confirm = await screen.findByRole("alertdialog")
     expect(confirm.textContent).toContain(
-      "A script is still running. Starting the runbook over stops it.",
+      "A script is still running. Starting a new session stops it.",
     )
-    await user.click(within(confirm).getByRole("button", { name: "Stop and start over" }))
+    await user.click(within(confirm).getByRole("button", { name: "Stop and start new session" }))
     await waitFor(() => expect(opened).toEqual([FRESH]))
     expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }])
   })
@@ -1137,7 +1137,7 @@ describe("Reset Session", () => {
     const confirm = await screen.findByRole("alertdialog")
     expect(confirm.textContent).toContain("Stop a script that may be running?")
     expect(confirm.textContent).toContain(
-      "Runbooks couldn't check whether a script is running. Starting the runbook over stops one that is.",
+      "Runbooks couldn't check whether a script is running. Starting a new session stops one that is.",
     )
     expect(asked(main, "ResetSession")).toEqual([])
     await user.click(within(confirm).getByRole("button", { name: "Keep running" }))
@@ -1145,14 +1145,14 @@ describe("Reset Session", () => {
     act(() => requests.resetSession())
     await user.click(
       within(await screen.findByRole("alertdialog")).getByRole("button", {
-        name: "Stop and start over",
+        name: "Stop and start new session",
       }),
     )
     await waitFor(() => expect(opened).toEqual([FRESH]))
     expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }])
   })
 
-  it("says why the session was not reset, above the runbook, until dismissed", async () => {
+  it("says why no new session was started, above the runbook, until dismissed", async () => {
     const user = userEvent.setup()
     const { opened, requests } = await sessionsOf({
       ResetSession: () =>
@@ -1160,7 +1160,7 @@ describe("Reset Session", () => {
     })
     act(() => requests.resetSession())
     expect((await screen.findByRole("alert")).textContent).toBe(
-      `The runbook ${DEPLOY} could not be read, so the session was not reset: It was deleted.`,
+      `The runbook ${DEPLOY} could not be read, so no new session was started: It was deleted.`,
     )
     await user.click(screen.getByRole("button", { name: "Dismiss" }))
     expect(screen.queryByRole("alert")).toBeNull()
@@ -1178,7 +1178,7 @@ describe("Reset Session", () => {
     })
     act(() => requests.resetSession())
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "The runbook /work/ev[U+200B]il/runbook.mdx could not be read, so the session was not reset: It was [U+202E]deleted.",
+      "The runbook /work/ev[U+200B]il/runbook.mdx could not be read, so no new session was started: It was [U+202E]deleted.",
     )
   })
 
@@ -1193,7 +1193,7 @@ describe("Reset Session", () => {
     expect(opened).toEqual([])
   })
 
-  it("sends one reset at a time: Reset Session again before the window shows the new session does nothing, and says nothing", async () => {
+  it("sends one at a time: Start New Session again before the window shows the new session does nothing, and says nothing", async () => {
     let open: string = SHOWN
     const fresh = [FRESH, OTHER2]
     let answer: (() => void) | undefined

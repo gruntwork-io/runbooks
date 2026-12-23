@@ -125,22 +125,21 @@ test.describe("the window's title bar", () => {
     expect(await regions()).toEqual({
       header: "drag",
       controls: [
-        "Copy runbook path: no-drag",
         "Walk the document: no-drag",
-        "Copy session name: no-drag",
-        expect.stringMatching(/^Rename session [a-z-]+: no-drag$/),
-        "Open session directory: no-drag",
+        expect.stringMatching(/^Session [a-z-]+: no-drag$/),
         "Next step: go to the trust notice: no-drag",
         "Menu: no-drag",
       ],
       menus: [],
     })
-    await page.getByTestId("session-name").click()
-    await expect(
-      page.getByRole("banner").getByRole("textbox", { name: "Session name" }),
-    ).toBeFocused()
-    expect((await regions()).controls).toContain("Session name: no-drag")
+    await page.locator(".title-bar-session").click()
+    await expect(page.getByRole("menu")).toBeVisible()
+    expect((await regions()).menus).toEqual(["no-drag"])
+    await page.getByRole("menuitem", { name: "Rename Session" }).click()
+    await expect(page.getByRole("textbox", { name: "Session name" })).toBeFocused()
+    expect((await regions()).menus).toEqual(["no-drag"])
     await page.keyboard.press("Escape")
+    await expect(page.locator("[data-radix-popper-content-wrapper]")).toHaveCount(0)
 
     await menuOf(page).click()
     await expect(page.getByRole("menu")).toBeVisible()
@@ -186,7 +185,7 @@ test.describe("the window's title bar", () => {
     await expect(menuOf(page)).toBeInViewport({ ratio: 1 })
     await expect(banner.getByTestId("runbook-name")).toBeVisible()
     await expect(banner.getByTestId("session-name")).toBeHidden()
-    await expect(banner.getByRole("button", { name: "Open session directory" })).toBeHidden()
+    await expect(banner.locator(".title-bar-session-label")).toBeHidden()
   })
 
   test("colors the window by the theme, from launch and at each change", async ({ launch }) => {

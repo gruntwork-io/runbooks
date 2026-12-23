@@ -210,7 +210,7 @@ test("shows the whole field to rename the session in at 215% and at 500%, and wh
     expect(await menuUncovered(page)).toBe(true)
     await field.fill("-")
     await field.press("Enter")
-    await expect(page.getByRole("banner").getByRole("alert")).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole("group").getByRole("alert")).toBeInViewport({ ratio: 1 })
     await field.press("Escape")
     await expect(field).toHaveCount(0)
   }

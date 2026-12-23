@@ -19,7 +19,7 @@ export const SESSIONS_MENU: ReadonlyArray<MenuEntry> = [
     menu: "File",
     section: "session",
     command: "resetSession",
-    item: { id: "reset-session", label: "Reset Session" },
+    item: { id: "reset-session", label: "Start New Session" },
   },
 ]
 

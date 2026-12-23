@@ -302,6 +302,26 @@ export function clickMenuItem(app: ElectronApplication, labels: readonly string[
   )
 }
 
+export async function chooseInSessionMenu(page: Page, item: string): Promise<void> {
+  await page.locator(".title-bar-session").click()
+  await page.getByRole("menuitem", { name: item, exact: true }).click()
+}
+
+/** Keeps what the window copies in the page, off the clipboard every app shares. */
+export const standInForClipboard = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: (text: string) => {
+        document.body.dataset["copied"] = text
+        return Promise.resolve()
+      },
+    })
+  })
+
+export const copiedBy = (page: Page): Promise<string | undefined> =>
+  page.evaluate(() => document.body.dataset["copied"])
+
 /** The event macOS emits when Finder opens a file with the app; a click in Finder shows only in a packaged app. */
 export async function openFileEvent(app: ElectronApplication, file: string): Promise<void> {
   await runInMain(

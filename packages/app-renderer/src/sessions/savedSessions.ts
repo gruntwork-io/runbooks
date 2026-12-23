@@ -216,17 +216,17 @@ export const resuming = (
     )
 }
 
-const NOT_RESET = failureLines(", so the session was not reset")
+const NOT_RESET = failureLines(", so no new session was started")
 
 export const resetting = (engine: EngineClient, shown: Shown): Effect.Effect<Switched | Said> =>
   engine.ResetSession({ session: shown.session }).pipe(
-    Effect.map((result) => opened(result, ", so the session was not reset")),
+    Effect.map((result) => opened(result, ", so no new session was started")),
     Effect.catchTags({
       RpcClientError: (error) => Effect.succeed(said(NOT_RESET.unanswered(error))),
       UnknownSession: () => Effect.succeed(said(NOT_RESET.closed)),
       SessionBusy: () => Effect.succeed(busy(shown.name)),
       RunbookUnreadable: (error) =>
-        Effect.succeed(unreadable(error, ", so the session was not reset")),
+        Effect.succeed(unreadable(error, ", so no new session was started")),
       Forbidden: (error) => Effect.succeed(said(NOT_RESET.refused(error.command))),
     }),
     catchUnlessInterrupted((cause) => Effect.succeed(said(NOT_RESET.failed(cause)))),

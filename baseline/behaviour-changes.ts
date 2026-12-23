@@ -194,13 +194,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   pageStoragePerSession: {
     before: "A runbook's local pages keep one storage for the runbook, across its sessions",
     after:
-      "Each session's local pages have storage of their own: a new session of the runbook (Reset Session, or the next launch after a finished run) starts them empty",
+      "Each session's local pages have storage of their own: a new session of the runbook (Start New Session, or the next launch after a finished run) starts them empty",
   },
   markedDonePerSession: {
     before:
       "A step marked done in instruction mode stays marked for the runbook, in localStorage, across its sessions and restarts",
     after:
-      "The session holds the mark: a new session of the runbook (Reset Session, or the next launch after a finished run) starts with no step marked",
+      "The session holds the mark: a new session of the runbook (Start New Session, or the next launch after a finished run) starts with no step marked",
   },
   existingFolder: {
     before:
@@ -264,7 +264,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   leastWidth: {
     before: "The window can be made as narrow as 800 pixels",
     after:
-      "As narrow as 1024 pixels: the layouts for a narrower page show only when it is zoomed in. The header gives way by its own width, the session's part below 940 of its pixels, and keeps the runbook's name and the Menu at every width and zoom",
+      "As narrow as 1024 pixels: the layouts for a narrower page show only when it is zoomed in. The header gives way by its own width, the session's name below 940 of its pixels, and keeps the runbook's name and the Menu at every width and zoom",
     unpinned:
       "No baseline fixture reads the window's size. The old find-in-page, long-paths and runbook-scrollbar specs size the window 900 wide for the layout below 1250px; their counterparts in e2e/ size it 1024 wide, which shows that layout too. e2e/title-bar.spec.ts asserts the least size and the title bar at it, and e2e/header.spec.ts its layout at every width and zoom.",
   },

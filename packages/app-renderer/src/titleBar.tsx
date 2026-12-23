@@ -1,5 +1,3 @@
-import { Effect } from "effect"
-import { Copy, FileText } from "lucide-react"
 import { type CSSProperties, type ReactNode, useEffect, useSyncExternalStore } from "react"
 import {
   type DocumentView,
@@ -7,7 +5,6 @@ import {
   markedOneLine,
   type SessionSummary,
 } from "@runbooks/core/protocol"
-import { CopyPath } from "@runbooks/ui/copy-path"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useDocument } from "./following.ts"
 import { Logo } from "./logo.tsx"
@@ -17,11 +14,9 @@ import { onMac } from "./palette/shortcut.ts"
 import { Problems, ProgressBar, ProgressCount, StepPlace, useProgress } from "./progress.tsx"
 import { ScriptText } from "./scriptText.tsx"
 import type { WindowCommands } from "./palette/windowCommands.ts"
-import { CopyButton } from "./sessions/copyButton.tsx"
 import { useSessionName } from "./sessions/following.ts"
-import { OpenFolderButton } from "./sessions/openFolderButton.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
-import { SessionName } from "./sessions/sessionName.tsx"
+import { SessionMenu } from "./sessions/sessionMenu.tsx"
 
 const APP_TITLE = "Gruntwork Runbooks"
 
@@ -121,36 +116,20 @@ export function RunbookTitle({
       }
     >
       {runbook === undefined ? null : (
-        <>
-          <CopyPath
-            path={session.path}
-            shown={markedOneLine(session.path)}
-            label="Copy runbook path"
-            icon={FileText}
-            className="session-copy"
-          />
-          <span
-            className="title-bar-runbook-name"
-            title={runbook.tooltip}
-            data-testid="runbook-name"
-          >
-            <ScriptText text={runbook.name} oneLine />
-          </span>
-        </>
+        <span className="title-bar-runbook-name" title={runbook.tooltip} data-testid="runbook-name">
+          <ScriptText text={runbook.name} oneLine />
+        </span>
       )}
       {progress.total === 0 ? null : <ProgressCount progress={progress} />}
       <Problems progress={progress} />
-      <div className="title-bar-session">
-        <span className="title-bar-session-label">Session</span>
-        <CopyButton what="session name" icon={Copy} text={Effect.succeed(name)} />
-        <SessionName
-          engine={engine}
-          session={session.session}
-          name={name}
-          onRenameRequest={requests.onRenameSession}
-        />
-        <OpenFolderButton engine={engine} session={session.session} />
-      </div>
+      <SessionMenu
+        commands={commands}
+        engine={engine}
+        session={session.session}
+        name={name}
+        path={session.path}
+        requests={requests}
+      />
     </TitleBar>
   )
 }

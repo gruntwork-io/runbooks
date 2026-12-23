@@ -267,7 +267,11 @@ describe("Close Runbook", () => {
       "ReloadCtrl+R",
       "Switch Session…",
       "Rename Session",
-      "Reset Session",
+      "Start New Session",
+      "Copy Session Name",
+      "Open Session Folder",
+      "Copy Session Folder Path",
+      "Copy Runbook Path",
       "Close RunbookCtrl+Shift+W",
     ])
     await user.keyboard("close{Enter}")

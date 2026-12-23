@@ -194,7 +194,7 @@ describe("the Header menu", () => {
       "separator",
       "Switch Session…",
       "Rename Session (disabled)",
-      "Reset Session (disabled)",
+      "Start New Session (disabled)",
       "separator",
       "Custom CA Certificate…",
       "AI Agent Access…",
@@ -226,7 +226,11 @@ describe("the Header menu", () => {
       "Close RunbookCtrl+Shift+W",
       "separator",
     ])
-    expect(items().slice(11, 14)).toEqual(["Switch Session…", "Rename Session", "Reset Session"])
+    expect(items().slice(11, 14)).toEqual([
+      "Switch Session…",
+      "Rename Session",
+      "Start New Session",
+    ])
   })
 
   it.each([

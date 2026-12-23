@@ -16,6 +16,9 @@ import {
   dialogPicks,
   sizeWindow,
   openFileEvent,
+  chooseInSessionMenu,
+  copiedBy,
+  standInForClipboard,
 } from "./fixtures.ts"
 
 const RUNBOOK = `# Session runbook
@@ -172,7 +175,7 @@ test.describe("Saved sessions", () => {
       launched.app,
       ({ Menu }) => {
         const item = Menu.getApplicationMenu()?.getMenuItemById("reset-session")
-        if (!item) throw new Error("no Reset Session menu item")
+        if (!item) throw new Error("no Start New Session menu item")
         item.click()
       },
       undefined,
@@ -193,12 +196,12 @@ test.describe("Saved sessions", () => {
       await expect(first.page.getByText(/^Resumed session/)).toHaveCount(0)
       sessionDir = await showSession(first.page, "unset")
       expect(path.dirname(sessionDir)).toBe(sessionDirs)
-      const folderButton = first.page.getByRole("button", { name: "Open session directory" })
-      await expect(folderButton).toHaveAttribute("title", /As written: /)
-      await folderButton.click({ button: "right" })
-      await first.page.getByRole("menuitem", { name: "Copy path", exact: true }).click()
-      await expect(first.page.getByText("Copied", { exact: true })).toBeAttached()
-      expect(await first.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(sessionDir)
+      await standInForClipboard(first.page)
+      await chooseInSessionMenu(first.page, "Copy Session Folder Path")
+      await expect(first.page.getByRole("group").getByText("Copied")).toBeVisible()
+      // The scratch userData folder has a space in its name, so the shell's form is quoted.
+      const quote = process.platform === "win32" ? '"' : "'"
+      expect(await copiedBy(first.page)).toBe(`${quote}${sessionDir}${quote}`)
       expect(path.basename(sessionDir)).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
       )
@@ -276,7 +279,7 @@ test.describe("Saved sessions", () => {
       sessionDir = await showSession(first.page, "unset")
       const field = first.page.getByRole("textbox", { name: "Session name" })
 
-      await first.page.getByTestId("session-name").click()
+      await chooseInSessionMenu(first.page, "Rename Session")
       await expect(field).toBeFocused()
       await first.page.keyboard.type("Prod Deploy")
       await expect(field).toHaveValue("prod deploy")
@@ -567,7 +570,7 @@ test.describe("Saved sessions", () => {
     }
   })
 
-  test("File > Reset Session starts over in a new directory, and is what the next launch resumes", async ({
+  test("File > Start New Session starts over in a new directory, and is what the next launch resumes", async ({
     launch,
   }) => {
     const launchApp = launcher(launch)
@@ -826,7 +829,7 @@ test.describe("Saved sessions", () => {
         ["Switch Session…", "dialog", "Sessions"],
         ["Custom CA Certificate…", "dialog", "Custom CA Certificate"],
         ["AI Agent Access…", "dialog", "AI Agent Access"],
-        ["Reset Session", "alertdialog", "Stop the running script?"],
+        ["Start New Session", "alertdialog", "Stop the running script?"],
       ] as const) {
         const dialog = page.getByRole(role, { name: title })
         await menu.focus()
@@ -883,7 +886,7 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(page)
       const long = "w".repeat(63)
-      await page.getByTestId("session-name").click()
+      await chooseInSessionMenu(page, "Rename Session")
       const field = page.getByRole("textbox", { name: "Session name" })
       await field.fill(long)
       await field.press("Enter")

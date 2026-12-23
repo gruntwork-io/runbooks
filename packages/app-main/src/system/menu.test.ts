@@ -352,7 +352,7 @@ describe("the menu bar, from every package's entries", () => {
     "-",
     "Switch Session…",
     "Rename Session…",
-    "Reset Session",
+    "Start New Session",
     "Close Runbook CmdOrCtrl+Shift+W",
     "-",
   ]

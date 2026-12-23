@@ -1,10 +1,26 @@
-import { History, Pencil, RefreshCw, RotateCcw, X } from "lucide-react"
-import type { CommandSource } from "../palette/commands.ts"
+import { Copy, Folder, History, Pencil, RefreshCw, RotateCcw, X } from "lucide-react"
+import type { Action, CommandSource } from "../palette/commands.ts"
 import { shortcutOf } from "../palette/shortcut.ts"
 import { sendAppCommand } from "../system/commands.ts"
+import type { SessionAction } from "./requests.ts"
 
-export const sessionCommands: CommandSource = ({ engine, sessions, navigation }) => {
+export const sessionCommands: CommandSource = ({ engine, sessions, navigation, sessionFolder }) => {
   const noRunbook = navigation === undefined
+  const onSession = (
+    id: string,
+    label: string,
+    icon: Action["icon"],
+    action: SessionAction,
+  ): Action => ({
+    _tag: "Action",
+    id,
+    group: "Runbook",
+    label,
+    icon,
+    unlisted: noRunbook,
+    disabled: noRunbook,
+    run: () => sessions.actOnSession(action),
+  })
   return [
     {
       _tag: "Action",
@@ -43,13 +59,21 @@ export const sessionCommands: CommandSource = ({ engine, sessions, navigation })
       _tag: "Action",
       id: "resetSession",
       group: "Runbook",
-      label: "Reset Session",
+      label: "Start New Session",
       icon: RotateCcw,
+      keywords: ["reset"],
       unlisted: noRunbook,
       headerMenu: "Session",
       disabled: noRunbook,
       run: sessions.resetSession,
     },
+    onSession("copySessionName", "Copy Session Name", Copy, "copyName"),
+    onSession("openSessionFolder", "Open Session Folder", Folder, "openFolder"),
+    {
+      ...onSession("copySessionFolder", "Copy Session Folder Path", Copy, "copyFolder"),
+      disabled: noRunbook || sessionFolder === undefined,
+    },
+    onSession("copyRunbookPath", "Copy Runbook Path", Copy, "copyRunbook"),
     {
       _tag: "Action",
       id: "closeRunbook",

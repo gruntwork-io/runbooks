@@ -55,7 +55,8 @@
   }
   .app-header :is(button, input, .title-bar-runbook-name),
   /* Electron's drag region ignores what is drawn over it: a popover over the header is no-drag. */
-  [data-radix-popper-content-wrapper] {
+  [data-radix-popper-content-wrapper],
+  .session-path-menu > [role="menu"] {
     -webkit-app-region: no-drag;
   }
   /* 1px under 4rem for the border: the header is as high as the window's controls. */
@@ -82,16 +83,22 @@
     max-width: max-content;
   }
   .title-bar-session {
-    @apply flex min-w-0 items-center gap-1.5;
-    width: 13rem;
-    flex: 1 1 13rem;
+    @apply flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent;
+    width: 8.75rem;
+    flex: 1 1 8.75rem;
     max-width: max-content;
   }
   .title-bar-session-label {
-    @apply shrink-0 text-xs;
+    @apply shrink-0;
   }
-  .title-bar-session .session-name {
-    max-width: 12rem;
+  .title-bar-session-name {
+    @apply max-w-48 min-w-0 truncate font-mono;
+  }
+  .title-bar-session > svg {
+    @apply size-3.5 shrink-0;
+  }
+  .title-bar-session > .title-bar-session-icon {
+    display: none;
   }
   .progress-count {
     @apply flex h-8 flex-none items-center gap-1 px-2 text-xs whitespace-nowrap text-foreground tabular-nums;
@@ -145,8 +152,8 @@
       display: none;
     }
     .title-bar-session {
-      width: 10rem;
-      flex-basis: 10rem;
+      width: 5.5rem;
+      flex-basis: 5.5rem;
     }
   }
   @container bar (width < 1000px) {
@@ -155,15 +162,15 @@
     }
   }
   @container bar (width < 940px) {
-    .title-bar-left > .session-copy,
-    .title-bar-session:not(:has(.session-name-form)),
-    .title-bar-session > :not(.session-name-form) {
+    .title-bar-session-name {
       display: none;
+    }
+    .title-bar-session > .title-bar-session-icon {
+      display: block;
     }
     .title-bar-session {
       width: auto;
-      flex: 0 1 auto;
-      max-width: none;
+      flex: none;
     }
   }
   @container bar (width < 820px) {
@@ -187,23 +194,9 @@
       flex-basis: 4rem;
     }
   }
-  /* The field to rename the session takes the place of everything on its side. */
   @container bar (width < 480px) {
-    .title-bar-left:has(.session-name-form) > :not(.title-bar-session) {
+    .title-bar-session {
       display: none;
-    }
-    .title-bar-session:has(.session-name-form) {
-      flex: 1 1 8rem;
-      min-width: 6rem;
-    }
-    .title-bar-session > .session-name-form {
-      width: 100%;
-    }
-    .title-bar-session .session-name-field {
-      width: 100%;
-    }
-    .title-bar-session .session-name-problem {
-      max-width: 100cqw;
     }
   }
   @container bar (width < 400px) {
@@ -2288,42 +2281,14 @@
   .session-notice {
     @apply mx-auto w-full max-w-[55rem];
   }
-  .session-name,
   .session-name-field {
-    @apply rounded-full border px-2 py-0.5 font-mono text-xs font-normal text-foreground;
-  }
-  .session-name {
-    @apply flex min-w-0 cursor-default items-center gap-1 border-border bg-muted transition-colors hover:cursor-text hover:border-ring focus-visible:border-ring;
-  }
-  .session-name > svg {
-    @apply size-3 shrink-0 text-muted-foreground transition-colors;
-  }
-  .session-name:is(:hover, :focus-visible) > svg {
-    @apply text-foreground;
-  }
-  .session-name-form {
-    @apply relative shrink-0 max-[30rem]:w-full;
-  }
-  .session-name-field {
-    @apply w-56 max-[30rem]:w-full border-border bg-bg-default outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
-  }
-  .session-copy {
-    @apply shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
-  }
-  .session-copy > svg {
-    @apply size-3.5;
-  }
-  .session-copy > svg.session-copied {
-    @apply text-success;
+    @apply w-56 max-w-full shrink-0 rounded-full border border-border bg-bg-default px-2 py-0.5 font-mono text-xs font-normal text-foreground outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
   }
   .session-tooltip {
     @apply z-50 max-w-72 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md;
   }
-  .session-tooltip[data-said="NotCopied"] {
-    @apply text-destructive;
-  }
   .session-name-problem {
-    @apply absolute top-full left-1/2 z-10 mt-2 w-72 -translate-x-1/2 max-[30rem]:left-0 max-[30rem]:max-w-[calc(100vw-2rem)] max-[30rem]:max-h-[calc(100vh-4rem)] max-[30rem]:overflow-y-auto max-[30rem]:translate-x-0 rounded-md border border-border bg-popover p-2 text-xs font-normal wrap-anywhere text-destructive shadow-md;
+    @apply mt-2 min-h-0 w-56 max-w-full overflow-y-auto text-xs wrap-anywhere text-destructive;
   }
   .session-notice {
     @apply mb-3 flex items-start gap-3 rounded-md border border-info/40 bg-info-muted px-4 py-3 text-sm;

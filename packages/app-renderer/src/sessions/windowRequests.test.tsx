@@ -123,7 +123,7 @@ describe("the window's session requests", () => {
     expect(await screen.findByText("No saved sessions yet.")).toBeDefined()
   })
 
-  it("start the open runbook's session over on File > Reset Session", async () => {
+  it("start the open runbook's session over on File > Start New Session", async () => {
     const main = runbookMain()
     render(<Window engine={await engineOf(main)} />)
     await screen.findByRole("heading", { name: "Deploy" })
@@ -164,7 +164,7 @@ describe("the Header menu's session items", () => {
           : `${each.textContent}${each.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
     )
 
-  it("are Switch Session…, Rename Session and Reset Session after the logs' section, the last two disabled with no runbook open", async () => {
+  it("are Switch Session…, Rename Session and Start New Session after the logs' section, the last two disabled with no runbook open", async () => {
     const user = userEvent.setup()
     const main = welcomeMain()
     render(<Window engine={await engineOf(main)} />)
@@ -174,7 +174,7 @@ describe("the Header menu's session items", () => {
       "separator",
       "Switch Session…",
       "Rename Session (disabled)",
-      "Reset Session (disabled)",
+      "Start New Session (disabled)",
       "separator",
     ])
     await user.click(screen.getByRole("menuitem", { name: "Switch Session…" }))
@@ -182,7 +182,7 @@ describe("the Header menu's session items", () => {
     expect(await screen.findByText("No saved sessions yet.")).toBeDefined()
   })
 
-  it("with a runbook open, Rename Session gives the name's field the focus, and Reset Session starts the session over", async () => {
+  it("with a runbook open, Rename Session gives the name's field the focus, and Start New Session starts the session over", async () => {
     const user = userEvent.setup()
     const main = runbookMain()
     render(<Window engine={await engineOf(main)} />)
@@ -191,7 +191,7 @@ describe("the Header menu's session items", () => {
     expect(menuItems().slice(11, 14)).toEqual([
       "Switch Session…",
       "Rename Session",
-      "Reset Session",
+      "Start New Session",
     ])
     await user.click(screen.getByRole("menuitem", { name: "Rename Session" }))
     // The menu gives the focus back to its button as it closes: the field takes it after.
@@ -202,7 +202,7 @@ describe("the Header menu's session items", () => {
     )
     await user.keyboard("{Escape}")
     await user.click(screen.getByRole("button", { name: "Menu" }))
-    await user.click(screen.getByRole("menuitem", { name: "Reset Session" }))
+    await user.click(screen.getByRole("menuitem", { name: "Start New Session" }))
     await waitFor(() =>
       expect(
         main.asked.filter(({ tag }) => tag === "ResetSession").map(({ payload }) => payload),

@@ -40,7 +40,7 @@ describe("the sessions package's menu entries", () => {
       "-",
       "Switch Session…",
       "Rename Session…",
-      "Reset Session",
+      "Start New Session",
       "Close Runbook",
       "-",
       undefined,
@@ -60,7 +60,7 @@ describe("the sessions package's menu entries", () => {
   it("send the window its command when clicked", () => {
     const sent: WindowCommand[] = []
     const items = fileMenu((command) => sent.push(command))
-    for (const label of ["Switch Session…", "Rename Session…", "Reset Session"]) {
+    for (const label of ["Switch Session…", "Rename Session…", "Start New Session"]) {
       const click = items.find((item) => item.label === label)?.click
       if (click === undefined) throw new Error(`${label} does nothing`)
       ;(click as () => void)()

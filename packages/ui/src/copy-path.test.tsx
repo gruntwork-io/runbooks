@@ -5,7 +5,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-const { CopyPath, PathCopyingContext } = await import("./copy-path.tsx")
+const { CopyPath, PathCopyingContext, PathMenu } = await import("./copy-path.tsx")
 afterEach(cleanup)
 
 const OVERRIDE = String.fromCodePoint(0x202e)
@@ -230,5 +230,36 @@ describe("the kit's path copier", () => {
     } finally {
       jest.useRealTimers()
     }
+  })
+})
+
+describe("the menu of both copies", () => {
+  const menu = (onClose: () => void) => (
+    <PathMenu
+      place={{ top: 700, left: 900 }}
+      onAsWritten={() => {}}
+      onForShell={() => {}}
+      onClose={onClose}
+    />
+  )
+
+  it("moves back by as much as it sticks out of the window", () => {
+    const measure = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = () =>
+      ({ right: window.innerWidth + 100, bottom: window.innerHeight + 30 }) as DOMRect
+    try {
+      render(menu(() => {}))
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = measure
+    }
+    const { style } = screen.getByRole("menu")
+    expect([style.left, style.top]).toEqual(["796px", "666px"])
+  })
+
+  it("leaves the focus on the row it reached when its caller draws it again", () => {
+    const shown = render(menu(() => {}))
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" })
+    shown.rerender(menu(() => {}))
+    expect(document.activeElement?.textContent).toBe("Copy path quoted for a shell")
   })
 })
