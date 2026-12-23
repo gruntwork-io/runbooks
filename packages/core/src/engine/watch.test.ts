@@ -2357,6 +2357,23 @@ describe("a session's watcher", () => {
         },
       )
 
+      it.each([0, 1])("still asks for the trust when one of two is given up: %d", async (at) => {
+        const seen = await racing((rb, watched) =>
+          Effect.gen(function* () {
+            const slow = holding(watched, RUNBOOK)
+            yield* saving(rb, SAVED_RUNBOOK)
+            yield* tick(DEBOUNCE)
+            yield* Deferred.await(slow.taken)
+            const asked = [yield* asking(rb), yield* asking(rb)] as const
+            yield* Fiber.interrupt(at === 0 ? asked[0] : asked[1])
+            yield* release(slow)
+            const answered = yield* answerOf(at === 0 ? asked[1] : asked[0])
+            return { answered, ...(yield* trustOf(rb)) }
+          }),
+        )
+        expect(seen).toEqual({ answered: "Reloaded", trusted: false, changed: true })
+      })
+
       it("keeps the trust for the watcher's saves once a Reload has found nothing changed", async () => {
         const seen = await racing((rb) =>
           Effect.gen(function* () {
