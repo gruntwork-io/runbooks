@@ -507,7 +507,7 @@ function makeRequestOrder() {
       for (const before of open) {
         const same = before.block === block
         if (before.kind === "entry") {
-          if (runs) waits.push(before.sent)
+          if (runs || (same && kind === "stop")) waits.push(before.sent)
           else if (same || kind === "other") waits.push(before.answered)
         } else if (same) waits.push(before.sent)
         else if (before.kind === "submit" && (runs || kind === "other")) waits.push(before.answered)

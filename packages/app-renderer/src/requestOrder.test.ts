@@ -188,15 +188,15 @@ describe("what a request of the window waits for", () => {
       }),
     ))
 
-  it("sends a Stop only once what was entered on its step is answered", () =>
-    withEngine(({ following, sent, answer, ask }) =>
+  it("sends a Stop and a Reset behind what was entered on their step, without its answer", () =>
+    withEngine(({ following, sent, ask }) =>
       Effect.gen(function* () {
         yield* ask(enter(following, "a"))
         yield* ask(stop(following, "a"))
+        yield* ask(enter(following, "b"))
+        yield* ask(following.act(blockId("b"), { _tag: "ResetBlock" }))
         yield* SETTLE
-        expect(sent()).toEqual(["SetValues a"])
-        yield* answer("SetValues a")
-        expect(sent()).toEqual(["SetValues a", "CancelBlock a"])
+        expect(sent()).toEqual(["SetValues a", "CancelBlock a", "SetValues b", "ResetBlock b"])
       }),
     ))
 
@@ -213,9 +213,12 @@ describe("what a request of the window waits for", () => {
         yield* ask(stop(following, "config"))
         yield* ask(run(following, "a"))
         yield* SETTLE
-        expect(sent().slice(1)).toEqual(["Suggest config", "SetValues config", "RunBlock a"])
-        yield* answer("SetValues config")
-        expect(sent().slice(4)).toEqual(["CancelBlock config"])
+        expect(sent().slice(1)).toEqual([
+          "Suggest config",
+          "SetValues config",
+          "CancelBlock config",
+          "RunBlock a",
+        ])
       }),
     ))
 
