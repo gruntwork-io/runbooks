@@ -644,7 +644,10 @@ const ask = (
         )
       }
       case "ActOnCredential":
-        return Effect.map(engine.ActOnCredential({ session, block, action: request.action }), acted)
+        return Effect.map(
+          engine.ActOnCredential({ session, block, action: request.action }),
+          (result) => acted(result, request.action._tag),
+        )
       case "AcceptNextFiles":
         return Effect.map(
           engine.AcceptNextFiles({
@@ -889,14 +892,31 @@ function enteredOutputs(result: EnterOutputsResult): string | undefined {
   }
 }
 
-function acted(result: ActResult): string | undefined {
+type CredentialActionTag = Extract<
+  ViewRequest,
+  { readonly _tag: "ActOnCredential" }
+>["action"]["_tag"]
+
+function notAllowed(
+  { state, signingOut }: Extract<ActResult, { readonly _tag: "NotAllowed" }>,
+  action: CredentialActionTag,
+): string | undefined {
+  if (signingOut === true) return "It didn't do that: it is signing out."
+  if (action === "Confirm" && (state === "Confirming" || state === "Ready")) return undefined
+  if (state !== "Ready") return `It can't do that while it is ${state}.`
+  return action === "ChangeTarget" || action === "ChooseTarget" || action === "Switch"
+    ? "It didn't do that: the login changed in the meantime. Check it, then try again."
+    : "It didn't do that: it is signed in now."
+}
+
+function acted(result: ActResult, action: CredentialActionTag): string | undefined {
   switch (result._tag) {
     case "Accepted":
       return undefined
     case "AwaitingApproval":
       return "It goes ahead once you approve it."
     case "NotAllowed":
-      return `It can't do that while it is ${result.state}.`
+      return notAllowed(result, action)
     case "NotOffered":
       return result.message !== undefined
         ? result.message

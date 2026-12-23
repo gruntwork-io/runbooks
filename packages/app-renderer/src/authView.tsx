@@ -22,6 +22,7 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react"
@@ -51,14 +52,18 @@ import {
   type Picked,
   type Picks,
 } from "./authChoices.tsx"
+import { Announced } from "./announced.tsx"
 import { BlockLink } from "./blockLink.tsx"
 import { ChoicesContent } from "./choicesPopover.tsx"
 import { ICONS } from "./icons.ts"
-import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
+import { ignoreHeldKey } from "./heldKey.ts"
+import { focusUnlessTypingElsewhere, lendFocus } from "./lendFocus.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { TARGETS } from "./targetWords.ts"
+import { UNSEEN } from "./unseen.ts"
+import { useSlow } from "./useSlow.ts"
 import { ValueNote } from "./valueNote.tsx"
 
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
@@ -71,6 +76,8 @@ type Typed = ReadonlyMap<string, ReadonlyMap<string, string>>
 
 const focusNext = (id: string) => focusUnlessTypingElsewhere(document.getElementById(id))
 
+const SIGNING_OUT = "Signing out…"
+
 export function AuthView({
   state,
   takes,
@@ -79,22 +86,91 @@ export function AuthView({
   pickPath,
   block,
   onPage,
-  noun = TARGETS,
+  noun,
+  signingOut,
 }: {
   readonly state: State | undefined
   readonly takes: ReadonlyArray<Action["_tag"]>
-  readonly act: (request: ViewRequest) => void
+  readonly act: (request: ViewRequest) => Effect.Effect<void>
   readonly ask: (request: ViewRequest) => Effect.Effect<string | undefined>
   readonly pickPath: (browse: PathBrowse) => Effect.Effect<PathPicked>
   readonly block: string | undefined
   readonly onPage: ReadonlySet<string>
   readonly noun?: TargetNoun | undefined
+  readonly signingOut?: boolean | undefined
+}) {
+  const [asked, setAsked] = useState<State["_tag"]>()
+  const leaving = signingOut === true || (asked !== undefined && asked === state?._tag)
+  const slow = useSlow(leaving) && leaving
+  const [lineFocused, setLineFocused] = useState(false)
+  if (lineFocused && !slow) setLineFocused(false)
+  const send = (action: Action) => {
+    if (leaving) return
+    const sent = act({ _tag: "ActOnCredential", action })
+    if (action._tag !== "SignOut") {
+      Effect.runFork(sent)
+      return
+    }
+    setAsked(state?._tag)
+    Effect.runFork(
+      Effect.ensuring(
+        sent,
+        Effect.sync(() => setAsked(undefined)),
+      ),
+    )
+  }
+  const say = (action: Action) =>
+    leaving ? Effect.succeed(undefined) : ask({ _tag: "ActOnCredential", action })
+  const signOutId = `${useId()}-sign-out`
+  const line = slow ? (
+    <SigningOut signOutId={signOutId} onFocus={() => setLineFocused(true)} />
+  ) : undefined
+  return (
+    <>
+      {slow && !lineFocused ? <Announced>{SIGNING_OUT}</Announced> : null}
+      <StateView
+        state={state}
+        takes={takes}
+        send={send}
+        say={say}
+        pickPath={pickPath}
+        block={block}
+        onPage={onPage}
+        noun={noun}
+        line={line}
+        signOutId={signOutId}
+      />
+    </>
+  )
+}
+
+function StateView({
+  state,
+  takes,
+  send,
+  say,
+  pickPath,
+  block,
+  onPage,
+  noun = TARGETS,
+  line,
+  signOutId,
+}: {
+  readonly state: State | undefined
+  readonly takes: ReadonlyArray<Action["_tag"]>
+  readonly send: (action: Action) => void
+  readonly say: (action: Action) => Effect.Effect<string | undefined>
+  readonly pickPath: (browse: PathBrowse) => Effect.Effect<PathPicked>
+  readonly block: string | undefined
+  readonly onPage: ReadonlySet<string>
+  readonly noun?: TargetNoun | undefined
+  readonly line: ReactNode
+  readonly signOutId: string
 }) {
   const [chosen, choose] = useState<string>()
   const [typed, setTyped] = useState<Typed>(() => new Map())
   const keep = (method: string, field: string, text: string) =>
     setTyped((before) => new Map(before).set(method, new Map(before.get(method)).set(field, text)))
-  const send = (action: Action) => act({ _tag: "ActOnCredential", action })
   const formId = useId()
   const [picks, setPicks] = useState<Picks>(() => new Map())
   const [refused, setRefused] = useState<string>()
@@ -127,7 +203,8 @@ export function AuthView({
       setRefused(undefined)
     }
   }
-  if (state === undefined) return null
+  const slow = line !== undefined
+  const overButtons = line === undefined ? null : <p className="auth-over">{line}</p>
   const checksAgain = takes.includes("CheckAgain")
   const checkAgain = checksAgain ? [["Check again", { _tag: "CheckAgain" }] as const] : []
   const signInForm = (
@@ -140,11 +217,7 @@ export function AuthView({
     const form = formTargets(choices, picks)
     const signIn = (action: Action) => {
       if (form.typed === undefined) return send(action)
-      Effect.runFork(
-        Effect.flatMap(ask({ _tag: "ActOnCredential", action }), (said) =>
-          Effect.sync(() => setRefused(said)),
-        ),
-      )
+      Effect.runFork(Effect.flatMap(say(action), (said) => Effect.sync(() => setRefused(said))))
     }
     return {
       rows: (
@@ -191,9 +264,10 @@ export function AuthView({
       ),
     }
   }
+  if (state === undefined) return line === undefined ? null : <p className="block-status">{line}</p>
   switch (state._tag) {
     case "Detecting":
-      return <p className="block-status">Looking for a login.</p>
+      return <StateLine leaving={line}>Looking for a login.</StateLine>
     case "Found":
       return (
         <div className="auth-found">
@@ -297,21 +371,25 @@ export function AuthView({
     case "SigningIn":
       return (
         <>
-          <p className="block-status">Signing in.</p>
-          <Prompt url={state.url} code={state.code} waiting={state.waiting} />
-          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
+          <StateLine leaving={line}>Signing in.</StateLine>
+          <Replaced by={line}>
+            <Prompt url={state.url} code={state.code} waiting={state.waiting} />
+          </Replaced>
+          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} unseen={slow} />
         </>
       )
     case "SigningInTo":
       return (
         <>
-          <p className="block-status">
+          <StateLine leaving={line}>
             {"Signing in to "}
             <ScriptText text={signingInTo(state)} oneLine />
             {"."}
-          </p>
-          <Prompt url={state.url} code={state.code} waiting={state.waiting} />
-          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
+          </StateLine>
+          <Replaced by={line}>
+            <Prompt url={state.url} code={state.code} waiting={state.waiting} />
+          </Replaced>
+          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} unseen={slow} />
         </>
       )
     case "ChoosingTarget":
@@ -319,20 +397,23 @@ export function AuthView({
         <>
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
           {state.note === undefined ? null : <p className="block-status">{state.note}</p>}
-          <Targets
-            key={state.level.name}
-            id={`${formId}-picker`}
-            state={state}
-            send={send}
-            ask={(action) => ask({ _tag: "ActOnCredential", action })}
-          />
+          <Replaced by={line}>
+            <Targets
+              key={state.level.name}
+              id={`${formId}-picker`}
+              state={state}
+              send={send}
+              ask={say}
+            />
+          </Replaced>
           {state.lastError === undefined ? null : (
             <p className="form-error" role="alert">
               {"Not changed: "}
               <ProviderText text={state.lastError.message} />
             </p>
           )}
-          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
+          {overButtons}
+          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} unseen={slow} />
         </>
       )
     case "RequirementNotMet":
@@ -345,7 +426,13 @@ export function AuthView({
           </p>
           {state.message === undefined ? null : <ProviderWords text={state.message} />}
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
-          <Buttons buttons={[...checkAgain, ["Sign out", { _tag: "SignOut" }]]} send={send} />
+          {overButtons}
+          <Buttons
+            buttons={[...checkAgain, ["Sign out", { _tag: "SignOut" }]]}
+            send={send}
+            ids={{ "Sign out": signOutId }}
+            unseen={slow}
+          />
         </>
       )
     case "Ready": {
@@ -371,7 +458,7 @@ export function AuthView({
         )
       return (
         <>
-          <p className="block-status">Signed in.</p>
+          <StateLine leaving={line}>Signed in.</StateLine>
           <IdentityCard identity={state.identity} />
           {state.reach === undefined ? null : (
             <ReachRows rows={state.reach} noun={noun} onPage={onPage} />
@@ -403,19 +490,17 @@ export function AuthView({
                   ]),
               ["Sign out", { _tag: "SignOut" }],
             ]}
-            {...(state.change === undefined && state.switch === undefined
-              ? {}
-              : {
-                  ids: {
-                    ...(state.change === undefined
-                      ? {}
-                      : { [`Change ${inSentence(state.change.label)}`]: `${formId}-change` }),
-                    ...(state.switch === undefined
-                      ? {}
-                      : { [`Switch ${inSentence(state.switch.label)}`]: `${formId}-switch` }),
-                  },
-                })}
+            ids={{
+              "Sign out": signOutId,
+              ...(state.change === undefined
+                ? {}
+                : { [`Change ${inSentence(state.change.label)}`]: `${formId}-change` }),
+              ...(state.switch === undefined
+                ? {}
+                : { [`Switch ${inSentence(state.switch.label)}`]: `${formId}-switch` }),
+            }}
             send={send}
+            unseen={slow}
           />
         </>
       )
@@ -427,7 +512,13 @@ export function AuthView({
             The login has expired or is about to. Sign out, then sign in again.
           </p>
           <IdentityCard identity={state.identity} />
-          <Buttons buttons={[...checkAgain, ["Sign out", { _tag: "SignOut" }]]} send={send} />
+          {overButtons}
+          <Buttons
+            buttons={[...checkAgain, ["Sign out", { _tag: "SignOut" }]]}
+            send={send}
+            ids={{ "Sign out": signOutId }}
+            unseen={slow}
+          />
         </>
       )
     case "Unavailable":
@@ -448,6 +539,72 @@ export function AuthView({
       throw new Error(`The auth view has no view of the state ${JSON.stringify(unhandled)}.`)
     }
   }
+}
+
+function SigningOut({
+  signOutId,
+  onFocus,
+}: {
+  readonly signOutId: string
+  readonly onFocus: () => void
+}) {
+  const line = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const element = line.current
+    if (element === null) return
+    const page = element.ownerDocument
+    const block = element.closest("section[data-class]")
+    const active = page.activeElement
+    if (active !== null && active.closest("[inert]") !== null && block?.contains(active) === true)
+      lendFocus(element)
+    return () => {
+      if (page.activeElement !== element) return
+      queueMicrotask(() => {
+        if (element.isConnected) return
+        const next =
+          block?.querySelector<HTMLElement>(".auth-leaving") ?? page.getElementById(signOutId)
+        if (next === null) return
+        ignoreHeldKey()
+        lendFocus(next)
+      })
+    }
+  }, [signOutId])
+  return (
+    <span ref={line} className="auth-leaving" onFocus={onFocus}>
+      <Loader2 aria-hidden="true" className="animate-spin" />
+      {SIGNING_OUT}
+    </span>
+  )
+}
+
+function StateLine({
+  leaving,
+  children,
+}: {
+  readonly leaving: ReactNode
+  readonly children: ReactNode
+}) {
+  return (
+    <p className={leaving === undefined ? "block-status" : "block-status auth-holds"}>
+      {leaving === undefined ? (
+        children
+      ) : (
+        <>
+          <span style={UNSEEN}>{children}</span>
+          {leaving}
+        </>
+      )}
+    </p>
+  )
+}
+
+function Replaced({ by, children }: { readonly by: ReactNode; readonly children: ReactNode }) {
+  const gone = by !== undefined
+  return (
+    <div className="auth-contents" style={gone ? UNSEEN : undefined} inert={gone}>
+      {children}
+    </div>
+  )
 }
 
 function FoundIn({
@@ -480,6 +637,7 @@ function Buttons({
   last,
   current,
   ids,
+  unseen = false,
 }: {
   readonly buttons: ReadonlyArray<readonly [string, Action, ReactNode?]>
   readonly send: (action: Action) => void
@@ -487,9 +645,10 @@ function Buttons({
   readonly lead?: string
   readonly last?: ReactNode
   readonly current?: string | undefined
+  readonly unseen?: boolean
 }) {
   return (
-    <div className="block-actions">
+    <div className="block-actions" style={unseen ? UNSEEN : undefined} inert={unseen}>
       {buttons.map(([label, action, shown], index) => (
         <Button
           key={label}

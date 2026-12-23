@@ -4624,6 +4624,66 @@ describe("the window asking the engine for a block", () => {
       },
       "That is not a GitLab host, such as gitlab.example.com.",
     ],
+    [
+      { _tag: "NotAllowed", state: "Ready", signingOut: true },
+      { _tag: "ActOnCredential", action: { _tag: "Confirm" } },
+      "It didn't do that: it is signing out.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready", signingOut: true },
+      { _tag: "ActOnCredential", action: { _tag: "ChooseTarget", level: "role", id: "Admin" } },
+      "It didn't do that: it is signing out.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready", signingOut: true },
+      { _tag: "ActOnCredential", action: { _tag: "CheckAgain" } },
+      "It didn't do that: it is signing out.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Confirming" },
+      { _tag: "ActOnCredential", action: { _tag: "Confirm" } },
+      undefined,
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "Confirm" } },
+      undefined,
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "ChangeTarget", level: "role" } },
+      "It didn't do that: the login changed in the meantime. Check it, then try again.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "ChooseTarget", level: "role", id: "Admin" } },
+      "It didn't do that: the login changed in the meantime. Check it, then try again.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "Switch", level: "account" } },
+      "It didn't do that: the login changed in the meantime. Check it, then try again.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "Cancel" } },
+      "It didn't do that: it is signed in now.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "SignIn", method: "sso", fields: {} } },
+      "It didn't do that: it is signed in now.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "SignedOut" },
+      { _tag: "ActOnCredential", action: { _tag: "Confirm" } },
+      "It can't do that while it is SignedOut.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Confirming" },
+      { _tag: "ActOnCredential", action: { _tag: "SignOut" } },
+      "It can't do that while it is Confirming.",
+    ],
   ] as const)("says what the engine answered %j", async (answer, request, line) => {
     expect((await asking(answer, request)).said).toBe(line)
   })
