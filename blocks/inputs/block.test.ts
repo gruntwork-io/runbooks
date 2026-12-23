@@ -589,6 +589,74 @@ describe("Inputs", () => {
     ])
   })
 
+  it("warns of a large number that starts a text field as other text than written, and of nothing written as text", async () => {
+    const hex = "0x1234567890abcdef"
+    const grouped = "1_000_000_000_000_000_000"
+    const read = "1311768467294899695"
+    const warnings = await noted('<Inputs id="config" path="vpc" />', {
+      "vpc/boilerplate.yml": [
+        "variables:",
+        `  - { name: Hex, default: ${hex} }`,
+        `  - { name: Grouped, default: ${grouped} }`,
+        `  - { name: Picked, type: list, x-options: ["${read}"], default: [${hex}] }`,
+        `  - { name: Double, default: "${hex}" }`,
+        `  - { name: Single, default: '${hex}' }`,
+        String.raw`  - { name: Escaped, default: "0x1234567890abcde\x66" }`,
+        "  - name: Literal",
+        "    default: |",
+        `      ${hex}`,
+        "  - name: Folded",
+        "    default: >",
+        `      ${hex}`,
+        "  - name: TwoLines",
+        `    default: ${hex}`,
+        "      and more",
+        "  - { name: Date, default: 2001-12-14 }",
+        `  - { name: Count, type: int, default: ${hex} }`,
+        `  - { name: Plain, type: list, default: [${hex}] }`,
+      ].join("\n"),
+    })
+    const file = "The YAML in vpc/boilerplate.yml"
+    expect(warnings).toEqual([
+      note(file, 2, "Hex", hex, read),
+      note(file, 3, "Grouped", grouped, "1000000000000000000"),
+      note(file, 4, "Picked", hex, read),
+    ])
+  })
+
+  it("keeps the digits of a large whole number in the YAML inside it, and reads 010 there as 10", async () => {
+    const exact = "9007199254740993"
+    const hex = "0x1234567890abcdef"
+    const read = "1311768467294899695"
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      `  - { name: Text, default: ${exact} }`,
+      `  - { name: Hex, default: ${hex} }`,
+      `  - { name: TooLarge, type: int, default: ${exact} }`,
+      "  - { name: Large, type: int, default: 10000000000000000 }",
+      `  - { name: Items, type: list, default: [${exact}, ${hex}] }`,
+      `  - { name: Choice, type: enum, options: [${exact}], default: ${exact} }`,
+      "  - { name: Ten, default: 010 }",
+    ])
+    const [fields, errors] = await withSession(runbook, (s) =>
+      Effect.all([s.fields("config"), s.errors("config")]),
+    )
+    expect(fields).toEqual([
+      ["Text", shown(exact)],
+      ["Hex", shown(read)],
+      ["TooLarge", shown(exact)],
+      ["Large", shown(10000000000000000)],
+      ["Items", shown([exact, read])],
+      ["Choice", shown(exact)],
+      ["Ten", shown("10")],
+    ])
+    expect(errors).toEqual({ TooLarge: "This number is too large for Runbooks to keep exactly." })
+    expect(await noted(runbook, {})).toEqual([
+      note("The YAML in <Inputs>", 5, "Hex", hex, read),
+      note("The YAML in <Inputs>", 10, "Ten", "010", "10"),
+    ])
+  })
+
   it("leaves a number whose text needs an exponent as the number, in its file", () => {
     for (const written of ["0.0000001", "1e21"]) {
       const { spec } = Result.getOrThrow(
@@ -632,6 +700,12 @@ describe("Inputs", () => {
           "    type: map",
           "    x-schema: { 1_0: int }",
           "    default: { a: { 1_0: 010 } }",
+          "  - name: Size",
+          "    type: int",
+          "    default: 10000000000000000",
+          "  - name: AtSize",
+          "    default: yes it is",
+          "    x-show-when: { Size: 10000000000000000 }",
         ].join("\n"),
       },
     )
@@ -644,6 +718,8 @@ describe("Inputs", () => {
       ["Some", shown(["8", "10", "3"])],
       ["Picks", shown("10")],
       ["Entry", shown({ a: { 10: 8 } })],
+      ["Size", shown(10000000000000000)],
+      ["AtSize", shown("yes it is")],
     ])
     const { spec } = Result.getOrThrow(
       readBoilerplateFile(

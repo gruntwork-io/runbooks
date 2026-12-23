@@ -89,12 +89,15 @@ const asText = (node: unknown): void => {
 const asInteger = (node: unknown): void =>
   reread(node, (source) => integerIn(source) ?? new Unquoted(source))
 
+const heldWhole = (whole: bigint): number | string =>
+  String(Number(whole)) === String(whole) ? Number(whole) : String(whole)
+
 const goValue = (source: string, value: unknown): unknown => {
   if (isDate(source)) return source
   const plain = source.replaceAll("_", "")
   const whole = wholeNumber(plain)
   if (whole === undefined) return FLOAT.test(plain) ? Number(plain) : value
-  return Number.isSafeInteger(Number(whole)) ? Number(whole) : String(whole)
+  return heldWhole(whole)
 }
 
 const asValue = (node: unknown): void => {
@@ -171,14 +174,34 @@ const readSettings = (doc: Document): void => {
       SETTINGS[String(key.value)]?.(value)
 }
 
+const TOO_DEEP: YamlDataProblem = {
+  message: "Its lists and maps are nested too deep to read.",
+  offset: 0,
+}
+
+/** For YAML read as YAML 1.2: a whole number a JavaScript number would change keeps its digits. */
+export const keepWholeNumbers = (doc: Document): Result.Result<void, YamlDataProblem> =>
+  Result.mapError(
+    Result.try(() =>
+      visit(doc, {
+        Scalar: (_, node) => {
+          const { type, value, source } = node
+          if (type !== "PLAIN" || typeof value !== "number" || source === undefined) return
+          const whole = wholeNumber(source)
+          if (whole !== undefined && Number(whole) === value) node.value = heldWhole(whole)
+        },
+      }),
+    ),
+    () => TOO_DEEP,
+  )
+
 /** Makes the document hold what go-yaml reads in the text, or gives what go-yaml would refuse or read as different data. */
 export const readAsGoYaml = (doc: Document, text: string): ReadonlyArray<YamlDataProblem> => {
   const read = Result.try(() => {
     const unlike = writeOutAliases(doc, text)
     return unlike === undefined ? collectionKeys(doc, text) : [unlike]
   })
-  if (Result.isFailure(read))
-    return [{ message: "Its lists and maps are nested too deep to read.", offset: 0 }]
+  if (Result.isFailure(read)) return [TOO_DEEP]
   if (read.success.length === 0) readSettings(doc)
   return read.success
 }

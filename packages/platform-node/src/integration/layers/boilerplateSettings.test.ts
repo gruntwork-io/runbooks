@@ -879,6 +879,13 @@ describe("an enum's unquoted options, as the form offers them", () => {
       })
 })
 
+const LARGE = [
+  "9007199254740991",
+  "9007199254740992",
+  "9007199254740993",
+  "10000000000000000",
+].flatMap((number) => [number, `-${number}`])
+
 const DEFAULTS = [
   [undefined, "1_0", "10"],
   [undefined, "010", "8"],
@@ -888,7 +895,13 @@ const DEFAULTS = [
   ["string", "12345678901", "12345678901"],
   ["string", "1.10", "1.1"],
   ["int", "010", "8"],
-  ["int", "9007199254740993", "9007199254740993"],
+  ...[undefined, "int"].flatMap((type) => LARGE.map((number) => [type, number, number] as const)),
+  ["list", "[10000000000000000, 9007199254740993]", "[10000000000000000 9007199254740993]"],
+  [
+    "map",
+    "{a: 10000000000000000, b: 9007199254740993}",
+    "map[a:10000000000000000 b:9007199254740993]",
+  ],
   ["float", "1_000.5", "1000.5"],
   ["list", "[010, 1_0]", "[8 10]"],
   ["map", "{a: 010, b: 1_0}", "map[a:8 b:10]"],
@@ -954,6 +967,41 @@ describe("an unquoted default, as the form starts with it", () => {
       expect([printed(read), printed(read, ['Value="8"'])]).toEqual([undefined, "8"])
     })
   }
+
+  for (const written of ["10000000000000000", "1_000_000_000_000_000_000", "-0x2386f26fc10000"])
+    it(`int ${written}: starts the field with a number, which Boilerplate reads as the same`, () => {
+      const { config } = configOf(["  type: int", `  default: ${written}`], false)
+      const start = startOf(config)
+      expect(typeof start).toBe("number")
+      expect(Number(printed(config))).toBe(Number(start))
+    })
+
+  it("warns of each number too big for JavaScript that a text field doesn't show as written", () => {
+    const { config } = configOf(["  default: 0x1234567890abcdef"], false)
+    expect(startOf(config)).toBe(printed(config))
+    const { warnings } = Result.getOrThrow(readBoilerplateFile("boilerplate.yml", config))
+    expect(warnings.map(({ line, code }) => [line, code])).toEqual([[3, "numberDefault"]])
+    const asWritten = configOf(["  default: 9007199254740993"], false).config
+    expect(Result.getOrThrow(readBoilerplateFile("boilerplate.yml", asWritten)).warnings).toEqual(
+      [],
+    )
+  })
+
+  it("starts with a large whole number where that keeps it exactly, and else with its text", () => {
+    for (const written of LARGE) {
+      const held = written.endsWith("9007199254740993") ? written : Number(written)
+      const start = (...lines: ReadonlyArray<string>) => startOf(configOf(lines, false).config)
+      expect(start("  type: int", `  default: ${written}`)).toBe(held)
+      expect(start("  type: list", `  default: [${written}]`)).toEqual([held])
+      expect(start("  type: map", `  default: {a: ${written}}`)).toEqual({ a: held })
+    }
+  })
+
+  for (const written of LARGE)
+    it(`float ${written}: the CLI refuses the whole number`, () => {
+      const { config } = configOf(["  type: float", `  default: ${written}`], false)
+      expect(printed(config)).toBeUndefined()
+    })
 })
 
 const AS_GO_YAML_READS = [

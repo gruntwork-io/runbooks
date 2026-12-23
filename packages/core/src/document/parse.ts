@@ -14,6 +14,7 @@ import {
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
+import { keepWholeNumbers } from "../domain/boilerplate/goYaml.ts"
 import { nodeAt, parseYaml, writtenIn, yamlData } from "./yamlData.ts"
 import {
   BlockId,
@@ -2133,7 +2134,7 @@ class Parse {
       )
       return false
     }
-    const data = yamlData(doc)
+    const data = Result.flatMap(keepWholeNumbers(doc), () => yamlData(doc))
     if (Result.isFailure(data)) {
       this.error(
         "badChildren",
