@@ -290,6 +290,18 @@ describe("the × of the notice", () => {
     expect(nameNow()).toBe(CHANGED)
   })
 
+  it("hides the errors of a held reload until the next edit, also once an undo ends that reload", async () => {
+    const { becomes } = show({ reloadHeld: invalid(1), runbookOnDisk: changed(1) })
+    expect(nameNow()).toBe(HELD)
+    dismiss()
+    becomes({})
+    expect(region()).toBeNull()
+    expect(heard()).toBe("")
+    becomes({ runbookOnDisk: changed(2) })
+    expect(nameNow()).toBe(CHANGED)
+    await hears(`${CHANGED}. ${CHANGED_TEXT}`)
+  })
+
   it("hides that the file is gone until it was back and goes again", () => {
     const { becomes } = show({ runbookOnDisk: GONE })
     dismiss()

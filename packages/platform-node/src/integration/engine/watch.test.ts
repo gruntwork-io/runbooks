@@ -57,6 +57,7 @@ const watching = (
     runbookSeen: () => Effect.void,
     isGone: () => false,
     refusedAsMissing: () => false,
+    refusedUnread: () => false,
     unwatched: (message) => note(message),
   }
   const until = (expected: string) =>

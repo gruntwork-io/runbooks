@@ -2761,6 +2761,7 @@ export interface Session {
     ) => Effect.Effect<void, UnknownSession>
     readonly isGone: () => boolean
     readonly refusedAsMissing: () => boolean
+    readonly refusedUnread: () => boolean
     readonly unwatched: (
       message: string,
       of: "runbook" | "rest",
@@ -5172,16 +5173,22 @@ const openSession = Effect.fnUntraced(function* (
 
   const refusedAsMissing = () => lastReloadFoundNone && reloadHold?._tag === "Refused"
 
+  const refusedUnread = () =>
+    reloadHold?._tag === "Refused" && reloadHold.why._tag === "Unreadable" && !lastReloadFoundNone
+
+  const isAsHeld = (seen: RunbookSeen) =>
+    seen._tag === "Text" && !seen.cut && seen.hash === document.hash.runbook
+
   const see = (seen: RunbookSeen) => {
     if (seen._tag !== "There" || runbookSeen?._tag !== "Text") runbookSeen = seen
-    if (seen._tag !== "Gone" && !options.reloadsOnSave && refusedAsMissing()) reloadHold = undefined
+    if (options.reloadsOnSave || reloadHold?._tag !== "Refused") return
+    if (refusedAsMissing() ? seen._tag !== "Gone" : isAsHeld(seen)) reloadHold = undefined
   }
 
   const runbookOnDiskNow = (): RunbookOnDisk | undefined => {
     if (runbookSeen?._tag === "Gone") return { _tag: "Gone", path: document.file }
     if (runbookSeen?._tag !== "Text" || options.reloadsOnSave) return undefined
-    const { hash, cut } = runbookSeen
-    return cut || hash !== document.hash.runbook ? { _tag: "Changed", hash } : undefined
+    return isAsHeld(runbookSeen) ? undefined : { _tag: "Changed", hash: runbookSeen.hash }
   }
 
   const runbookOnDiskChanges = (): ReadonlyArray<EngineEvent> => {
@@ -8018,6 +8025,8 @@ const openSession = Effect.fnUntraced(function* (
       isGone: () => runbookSeen?._tag === "Gone",
 
       refusedAsMissing,
+
+      refusedUnread,
 
       unwatched: (message, of) =>
         lock.withPermit(

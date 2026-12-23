@@ -768,6 +768,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                     runbookSeen: session.fromDisk.runbookSeen,
                     isGone: session.fromDisk.isGone,
                     refusedAsMissing: session.fromDisk.refusedAsMissing,
+                    refusedUnread: session.fromDisk.refusedUnread,
                     unwatched: session.fromDisk.unwatched,
                   }).pipe(Effect.provideContext(fileSystem)),
               }

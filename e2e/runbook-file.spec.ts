@@ -235,6 +235,28 @@ test.describe("The notice about the runbook's file", () => {
       await trust(page)
       await expectAtPlace(page, rollback)
     })
+
+    for (const hidden of [false, true])
+      await test.step(`a Reload that finds errors is held back until the edit is undone and saved, ${hidden ? "and × still hides the notice then" : "which takes the notice away"}`, async () => {
+        fs.writeFileSync(path.join(folder, "runbook.mdx"), `${runbook("broken")}\n\n<Nope />`)
+        await expect(changedIn(page)).toBeVisible()
+        await pressReload(page, changedIn(page))
+        await expect(heldIn(page)).toContainText("<Nope>")
+        if (hidden) await heldIn(page).getByRole("button", { name: "Dismiss" }).click()
+        const drawn = hidden ? await noticesDrawn(page) : undefined
+        save(folder, "fourth")
+        await expect(anyIn(page)).toHaveCount(0)
+        if (drawn !== undefined) {
+          await page.waitForTimeout(1_500)
+          expect(await drawn()).toEqual([])
+        }
+        await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
+      })
+
+    await test.step("the next edit shows as a change", async () => {
+      save(folder, "fifth")
+      await expect(changedIn(page)).toBeVisible()
+    })
   })
 
   for (const [what, moved] of [

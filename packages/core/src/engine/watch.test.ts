@@ -451,6 +451,7 @@ const watchingByHand = (
           runbookSeen: () => Effect.void,
           isGone: () => false,
           refusedAsMissing: () => false,
+          refusedUnread: () => false,
           unwatched: () => Effect.void,
         }
         yield* Effect.forkScoped(watchSession("notice", byHand))
@@ -2147,6 +2148,140 @@ describe("a session's watcher", () => {
         expect(said).toEqual(seen ? [GONE, AS_READ] : [])
       },
     )
+
+    const BROKEN = "<Nope />"
+    const TOO_LONG = `${RUNBOOK_TEXT.padEnd(MAX_RUNBOOK_BYTES, " ")}more`
+    const askedReload = (rb: Followed) =>
+      Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(rb.view.session, "read", "reread"))
+
+    it.each([
+      ["errors", BROKEN],
+      ["a file over the size limit", TOO_LONG],
+    ])(
+      "in `notice`, drops a View > Reload's refusal for %s once the text is as it was, and says the next edit",
+      async (_, refused) => {
+        const { said, held, events } = await told("notice", (rb) =>
+          Effect.gen(function* () {
+            yield* rb.write(RUNBOOK, refused)
+            yield* tick(DEBOUNCE)
+            expect((yield* askedReload(rb))._tag).toBe("Invalid")
+            yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+            yield* tick(DEBOUNCE)
+            const { reloadHeld, runbookOnDisk } = yield* rb.session
+            expect([reloadHeld, runbookOnDisk]).toEqual([undefined, undefined])
+            yield* rb.write(RUNBOOK, EDITED)
+            yield* tick(DEBOUNCE)
+          }),
+        )
+        expect(said).toEqual([
+          changedTo(refused.slice(0, MAX_RUNBOOK_BYTES)),
+          AS_READ,
+          changedTo(EDITED),
+        ])
+        expect(held).toBeUndefined()
+        expect(events.filter(({ _tag }) => _tag === "ReloadHeldChanged")).toHaveLength(2)
+        expect(events.filter(({ _tag }) => _tag === "DocumentChanged")).toEqual([])
+      },
+    )
+
+    it("in `notice`, drops a View > Reload's refusal of a file that can't be read once it can be and is as it was, though no watch reports it", async () => {
+      const { said, held } = await told("notice", (rb, watched) =>
+        Effect.gen(function* () {
+          watched.dropping = true
+          watched.readFails = new FileReadError({ path: RUNBOOK, cause: new Error("EACCES") })
+          expect((yield* askedReload(rb))._tag).toBe("Unreadable")
+          yield* tick(LOOKS_EVERY + DEBOUNCE)
+          expect((yield* rb.session).reloadHeld?._tag).toBe("Unreadable")
+          delete watched.readFails
+          yield* tick(LOOKS_EVERY + DEBOUNCE)
+        }),
+      )
+      expect(held).toBeUndefined()
+      expect(said).toEqual([])
+    })
+
+    it.each([
+      ["another edit", EDITED],
+      ["a file over the size limit that starts with all the session's text", TOO_LONG],
+    ])("in `notice`, keeps a View > Reload's refusal through %s", async (_, saved) => {
+      const text = RUNBOOK_TEXT.padEnd(MAX_RUNBOOK_BYTES, " ")
+      const { held, events } = await told(
+        "notice",
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.write(RUNBOOK, BROKEN)
+            yield* askedReload(rb)
+            yield* rb.write(RUNBOOK, saved)
+            yield* tick(DEBOUNCE)
+            yield* tick(LOOKS_EVERY)
+          }),
+        { runbook: text },
+      )
+      expect(held).toBe("Invalid")
+      expect(events.filter(({ _tag }) => _tag === "ReloadHeldChanged")).toHaveLength(1)
+    })
+
+    it("in `notice`, asks for the trust at a View > Reload after a dropped refusal, when a file a block names changed", async () => {
+      const { said, held, trusted } = await told("notice", (rb) =>
+        Effect.gen(function* () {
+          yield* rb.trust
+          yield* rb.write(RUNBOOK, BROKEN)
+          yield* askedReload(rb)
+          yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+          yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+          yield* tick(DEBOUNCE)
+          yield* tick(LOOKS_EVERY)
+          const { reloadHeld, trust } = yield* rb.session
+          expect([reloadHeld, trust.trusted]).toEqual([undefined, true])
+          expect((yield* rb.block("deploy")).filesOnDisk?.files).toMatchObject([
+            { path: "deploy.sh", change: "modified" },
+          ])
+          expect(yield* askedReload(rb)).toEqual({ _tag: "Reloaded" })
+        }),
+      )
+      expect(said).toEqual([changedTo(BROKEN), AS_READ])
+      expect({ held, trusted }).toEqual({ held: undefined, trusted: false })
+    })
+
+    it("in `notice`, leaves a View > Reload that waits for a running step waiting once the text is as it was, and takes the text it read", async () => {
+      const { taken, open, script } = gate()
+      const { said, held } = await told(
+        "notice",
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.trust
+            const run = yield* Effect.forkChild(rb.run("deploy"))
+            yield* Deferred.await(taken)
+            yield* rb.write(RUNBOOK, EDITED)
+            expect((yield* askedReload(rb))._tag).toBe("Running")
+            yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+            yield* tick(DEBOUNCE)
+            expect((yield* rb.session).reloadHeld?._tag).toBe("Running")
+            yield* Deferred.succeed(open, undefined)
+            yield* Fiber.join(run)
+            yield* settle
+            expect(JSON.stringify(yield* rb.document)).toContain("Edited.")
+          }),
+        { scripts: { deploy: script } },
+      )
+      expect(held).toBeUndefined()
+      expect(said).toEqual([changedTo(EDITED), AS_READ, changedTo(RUNBOOK_TEXT)])
+    })
+
+    it("with `--watch`, keeps the trust a refused View > Reload asks for until the runbook reloads, though its text is as it was", async () => {
+      const { held, trusted } = await told("runbook", (rb) =>
+        Effect.gen(function* () {
+          yield* rb.trust
+          yield* rb.write(RUNBOOK, BROKEN)
+          yield* tick(DEBOUNCE)
+          yield* askedReload(rb)
+          yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+          yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+          yield* tick(DEBOUNCE)
+        }),
+      )
+      expect({ held, trusted }).toEqual({ held: undefined, trusted: false })
+    })
 
     it("with `--watch`, refuses a missing file once, though a person chose Reload while it was waited for, and asks for the trust when it is back changed", async () => {
       const { said, held, trusted, events } = await told("runbookAndFiles", (rb) =>

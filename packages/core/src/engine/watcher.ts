@@ -37,6 +37,7 @@ export interface Watched {
   ) => Effect.Effect<void, UnknownSession>
   readonly isGone: () => boolean
   readonly refusedAsMissing: () => boolean
+  readonly refusedUnread: () => boolean
   readonly unwatched: (
     message: string,
     of: "runbook" | "rest",
@@ -277,7 +278,8 @@ export const watchSession = (
         Stream.map((wasMissing) => ({ _tag: "look", wasMissing }) as const),
       )
       const isBack = Effect.map(missing, (gone) => {
-        if (gone ? !watched.isGone() : unread) lookUnlessLooking()
+        if (gone ? !watched.isGone() : unread || (!reloads && watched.refusedUnread()))
+          lookUnlessLooking()
         return !gone && (lost || watched.isGone() || watched.refusedAsMissing())
       })
       const back = Stream.merge(
