@@ -41,9 +41,9 @@ export function ApprovalRequest({
       <p>
         <strong>{asked(approval.action, switching)}</strong>
       </p>
-      {approval.action === "run" || approval.target === undefined ? null : (
+      {"target" in approval && approval.target !== undefined ? (
         <Target target={approval.target} />
-      )}
+      ) : null}
       <p>{consequence(approval.action, switching)}</p>
       {run?.answer === undefined ? null : <p>{run.answer.does}</p>}
       {run?.nextRunVersion === undefined ? null : changed ? (
@@ -130,6 +130,10 @@ function asked(action: Approval["action"], switching: boolean): string {
   switch (action) {
     case "run":
       return "An AI agent asks to run this block."
+    case "cancel":
+      return "An AI agent asks to stop this block."
+    case "reset":
+      return "An AI agent asks to reset this block."
     case "Confirm":
       return "An AI agent asks to use the login found here."
     case "SignIn":
@@ -157,6 +161,10 @@ function consequence(action: Approval["action"], switching: boolean): string {
   switch (action) {
     case "run":
       return "It runs on this machine with your credentials, and can change real things, such as a repository or a cloud account."
+    case "cancel":
+      return "Its run ends where it is. What it changed so far, such as files or cloud resources, stays."
+    case "reset":
+      return "The blocks that read its outputs or its values wait until it runs, or is submitted, again. A run in progress stops. What it changed so far, such as files or cloud resources, stays."
     case "SignIn":
       if (switching)
         return "If it works, this login is replaced: the blocks that use it then run with the new one, and can change real things, such as a repository or a cloud account. If it fails, this login stays."

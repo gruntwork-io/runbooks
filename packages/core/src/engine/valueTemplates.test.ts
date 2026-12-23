@@ -13,7 +13,7 @@ import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import { SettingsStore } from "./settings.ts"
 import {
   type BlockView,
@@ -88,7 +88,7 @@ const withRenderer = <A, E>(
   program: (tools: {
     readonly calls: ReadonlyArray<Call>
     readonly open: Effect.Effect<void>
-  }) => Effect.Effect<A, E, Engine | Caller | SettingsStore | FileSystem>,
+  }) => Effect.Effect<A, E, Engine | RunbookReloads | Caller | SettingsStore | FileSystem>,
   {
     answer = UPPER_NAME,
     runbook = FORM,
@@ -833,7 +833,7 @@ describe("a field's renders", () => {
           const held = yield* set(["{{ slow 0 }}"])
           yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
           yield* (yield* FileSystem).writeFile(RUNBOOK, `${SHARED}\n\n${note("After")}`)
-          const reloaded = yield* engine.reloadRunbook(session, "read")
+          const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
           const next = yield* set(["{{ took 4 1 }}"])
           yield* Effect.sleep("50 millis")
           const beforeRelease = calls.some(({ template }) => template === "{{ took 4 1 }}")
@@ -876,11 +876,11 @@ describe("a field's renders", () => {
           millis = 1
           const files = yield* FileSystem
           yield* files.writeFile(RUNBOOK, `${FORM}\n\n${"- a\n".repeat(MAX_LIST_ITEMS + 1)}`)
-          const refused = yield* engine.reloadRunbook(session, "read")
+          const refused = yield* (yield* RunbookReloads).reload(session, "read")
           yield* configRendered(session)
           const whileRefused = yield* items
           yield* files.writeFile(RUNBOOK, `${FORM}\n\n<Note id="note">After</Note>`)
-          const reloaded = yield* engine.reloadRunbook(session, "read")
+          const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
           yield* configRendered(session)
           return { before, refused, whileRefused, reloaded, after: yield* items }
         }),
@@ -929,7 +929,7 @@ describe("a field's renders", () => {
           )
           yield* until(() => calls.some(({ template }) => template === "{{ slow 2 }}"))
           yield* (yield* FileSystem).writeFile(RUNBOOK, `${SHARED}\n\n${note("After")}`)
-          const reloaded = yield* engine.reloadRunbook(session, "read")
+          const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
           const asked = calls.length
           yield* release.open
           yield* Fiber.join(set)
@@ -1023,7 +1023,7 @@ describe("a field's renders", () => {
             )
           const spent = yield* slow("config")
           yield* (yield* FileSystem).writeFile(RUNBOOK, formOf("other", "{{ took 5 1 }}"))
-          const reloaded = yield* engine.reloadRunbook(session, "read")
+          const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
           return { spent, reloaded, other: yield* slow("other") }
         }),
       { answer: slowUntil(Latch.makeUnsafe(true)), runbook: formOf("config", "{{ took 2500 0 }}") },

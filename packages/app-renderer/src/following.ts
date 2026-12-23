@@ -7,6 +7,8 @@ import type {
   ApprovalId,
   BlockView,
   CancelResult,
+  ResetResult,
+  StopRefusal,
   DocumentView,
   EditedFiles,
   EngineClient,
@@ -465,7 +467,7 @@ const ask = (
           cancelled,
         )
       case "ResetBlock":
-        return Effect.as(engine.ResetBlock({ session, block }), undefined)
+        return Effect.map(engine.ResetBlock({ session, block }), wasReset)
       case "SetValues": {
         const long = valuesTooLong(request.values, request.parts)
         if (long !== undefined) return Effect.succeed(long)
@@ -609,6 +611,8 @@ function refused(reason: Refusal): string {
       return "It didn't write anything: a value it reads or a file it writes changed since the changes were shown. Check them in Pending as they are now, then accept again."
     case "OutputChanged":
       return "It didn't write anything: a file it writes changed since it last wrote it."
+    case "OpenedByAgent":
+      return reason.message
     default: {
       const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
@@ -647,8 +651,37 @@ function cancelled(result: CancelResult): string | undefined {
       return "It wasn't running, so nothing was cancelled."
     case "notAsked":
       return "It no longer asked that question, so nothing was cancelled."
+    default:
+      return heldBack(result, "stop")
+  }
+}
+
+const wasReset = (result: ResetResult): string | undefined =>
+  result === "reset" ? undefined : heldBack(result, "reset")
+
+function heldBack(result: Exclude<ResetResult, "reset">, verb: "stop" | "reset"): string {
+  switch (result._tag) {
+    case "AwaitingApproval":
+      return `It ${verb}s once you approve it.`
+    case "Refused":
+      return `It didn't ${verb}: ${whyHeldBack(result.reason)}`
     default: {
       const unhandled: never = result
+      throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+function whyHeldBack(reason: StopRefusal): string {
+  switch (reason._tag) {
+    case "Hidden":
+      return "it was hidden by then."
+    case "QuestionOpen":
+      return "the question it asks is waiting for your answer."
+    case "OpenedByAgent":
+      return reason.message
+    default: {
+      const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
     }
   }
@@ -705,7 +738,9 @@ function acted(result: ActResult): string | undefined {
     case "InUse":
       return `It can't change this login while ${result.by.join(", ")} ${result.by.length === 1 ? "is" : "are"} running with it. Try again once ${result.by.length === 1 ? "it ends" : "they end"}.`
     case "Refused":
-      return "It didn't go ahead: a form it reads is not Submitted yet."
+      return result.reason._tag === "Blocked"
+        ? "It didn't go ahead: a form it reads is not Submitted yet."
+        : refused(result.reason)
     default: {
       const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

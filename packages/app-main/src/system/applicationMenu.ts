@@ -1,7 +1,7 @@
 import { app, type BrowserWindow, dialog, Menu } from "electron"
 import { Effect, FiberSet, type Queue, type Scope } from "effect"
 import { recentSessionsOf } from "@runbooks/core/domain/system/recentSessions"
-import { Engine } from "@runbooks/core/handlers"
+import { RunbookReloads } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed, SavedSessionSummary, WindowCommand } from "@runbooks/core/protocol"
 import type { Launch } from "../launch.ts"
@@ -31,14 +31,18 @@ export interface ApplicationMenuOptions {
 export const runbookReloader = (
   window: BrowserWindow,
   log: (line: string) => void,
-): Effect.Effect<(page: "cached" | "fresh") => void, never, Scope.Scope | EngineServed | Engine> =>
+): Effect.Effect<
+  (page: "cached" | "fresh") => void,
+  never,
+  Scope.Scope | EngineServed | RunbookReloads
+> =>
   Effect.gen(function* () {
     const client = yield* makeInProcessClient("person")
-    const engine = yield* Engine
+    const reloads = yield* RunbookReloads
     const run = yield* FiberSet.makeRuntimePromise()
     return (page) =>
       void run(
-        rereadShownRunbook(client, engine, {
+        rereadShownRunbook(client, reloads, {
           reload: () => {
             if (window.isDestroyed()) return
             if (page === "fresh") window.webContents.reloadIgnoringCache()
@@ -51,7 +55,7 @@ export const runbookReloader = (
 
 export const serveApplicationMenu = (
   options: ApplicationMenuOptions,
-): Effect.Effect<void, never, Scope.Scope | EngineServed | Engine> =>
+): Effect.Effect<void, never, Scope.Scope | EngineServed | RunbookReloads> =>
   Effect.gen(function* () {
     const { window, shown, later, openInBrowser, log, cli, recents, zoom } = options
     const client = yield* makeInProcessClient("person")

@@ -30,13 +30,12 @@ import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask } from "../test-utils/views.ts"
 import { sameOrNew } from "../test-utils/sameOrNew.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import { SettingsStore } from "./settings.ts"
 import {
   type ApprovalId,
   Caller,
   type EditedFiles,
-  Forbidden,
   LIMITS,
   NextFiles,
   type NextFilesState,
@@ -330,7 +329,7 @@ const machineOf = (runbook: string): Machine => ({
 
 const withEngine = <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
   settings: SettingsChange = {},
   machine: Machine = machineOf(runbook),
   stubs: {
@@ -427,7 +426,10 @@ const commandsFor = (
           outputs: [{ block: blockId("up"), key: "v", value }],
         }),
       reload: (text: string) =>
-        Effect.andThen(fs.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "read")),
+        Effect.andThen(
+          fs.writeFile(RUNBOOK, text),
+          Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+        ),
       confirm: engine.confirmValues(target("cfg")),
       start: (nextFilesVersion?: NextFilesVersion) =>
         engine.runBlock({
@@ -999,7 +1001,7 @@ describe("a task's next files", () => {
   describe("for an agent", () => {
     const AGENTS: SettingsChange = { agentAccess: true, confirmAgentRuns: false }
 
-    it("show where the engine is, never a file, a line or whether any differs, and GetNextFiles is the person's only", async () => {
+    it("show where the engine is, never a file, a line or whether any differs", async () => {
       await withEngine(
         RUNBOOK_TEXT,
         Effect.gen(function* () {
@@ -1018,9 +1020,6 @@ describe("a task's next files", () => {
             { _tag: "Rendered", version: changed.version },
           ])
           expect(JSON.stringify(seen)).not.toContain("s3cret")
-          expect(yield* Effect.flip(asAgent(rb.getNextFiles))).toEqual(
-            new Forbidden({ command: "GetNextFiles", origin: "agent", reason: "personOnly" }),
-          )
         }),
         AGENTS,
       )
@@ -2028,7 +2027,7 @@ describe("auto-accept", () => {
         yield* rb.rendered()
         const lose = Effect.gen(function* () {
           yield* fs.writeFile(RUNBOOK, `${runbook}\n\nMore words.\n`)
-          yield* engine.reloadRunbook(rb.session, "read", "reread")
+          yield* (yield* RunbookReloads).reload(rb.session, "read", "reread")
           const { trust } = yield* engine.getSession({ session: rb.session })
           expect(trust.trusted).toBe(false)
           return engine.trustSession({ session: rb.session, hash: trust.hash })
@@ -2224,7 +2223,7 @@ describe("auto-accept", () => {
     const withLogin = <A, E>(
       runbook: string,
       signedIn: ReturnType<typeof account>,
-      program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+      program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
       settings: SettingsChange = AGENTS,
     ) => withEngine(runbook, program, settings, undefined, { providers: signedIn.providers })
 
@@ -2545,7 +2544,7 @@ describe("auto-accept", () => {
     const withCloud = <A, E>(
       runbook: ReadonlyArray<string>,
       signedIn: ReturnType<typeof cloudAccounts>,
-      program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+      program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
     ) =>
       withEngine(runbook.join("\n\n"), program, AGENTS, undefined, {
         providers: signedIn.providers as never,
@@ -2944,7 +2943,7 @@ describe("auto-accept", () => {
 
     const writesNothingAt = (
       rb: Effect.Success<ReturnType<typeof opened>>,
-      signIn: Effect.Effect<unknown, unknown, Engine | Caller>,
+      signIn: Effect.Effect<unknown, unknown, Engine | RunbookReloads | Caller>,
       signedOut: NextFilesState | undefined,
     ) =>
       Effect.gen(function* () {
@@ -3681,7 +3680,7 @@ describe("auto-accept", () => {
     machine: Machine,
     before: (
       rb: Effect.Success<ReturnType<typeof opened>>,
-    ) => Effect.Effect<void, unknown, Engine | Caller>,
+    ) => Effect.Effect<void, unknown, Engine | RunbookReloads | Caller>,
     change: (run: Record<string, unknown>, output: string) => Record<string, unknown> = (run) =>
       run,
   ) => {
@@ -4278,7 +4277,7 @@ describe("auto-accept", () => {
       },
     )
 
-    it("writes only the files a person's Accept names, at the version they saw, and refuses a file it would not write, a version since changed, an agent and instruction mode", async () => {
+    it("writes only the files a person's Accept names, at the version they saw, and refuses a file it would not write, a version since changed and instruction mode", async () => {
       await withEngine(
         RUNBOOK_TEXT,
         Effect.gen(function* () {
@@ -4292,9 +4291,6 @@ describe("auto-accept", () => {
             { _tag: "Refused", reason: { _tag: "NotOffered", offered: ["extra.txt", "main.txt"] } },
             { _tag: "Refused", reason: { _tag: "NextFilesChanged" } },
           ])
-          expect(yield* Effect.flip(asAgent(rb.accept(shown.version, ["main.txt"])))).toEqual(
-            new Forbidden({ command: "AcceptNextFiles", origin: "agent", reason: "personOnly" }),
-          )
           const settings = yield* SettingsStore
           yield* settings.change({ instructionMode: true })
           expect(yield* Effect.flip(rb.accept(shown.version, ["main.txt"]))).toMatchObject({
@@ -4317,7 +4313,7 @@ describe("auto-accept", () => {
       )
     })
 
-    it("keeps a person's edited file on their Keep, at a new version, refusing a file that isn't edited, a version since changed and an agent, and the keep holds through the person's next change", async () => {
+    it("keeps a person's edited file on their Keep, at a new version, refusing a file that isn't edited and a version since changed, and the keep holds through the person's next change", async () => {
       await withEngine(
         RUNBOOK_TEXT,
         Effect.gen(function* () {
@@ -4331,9 +4327,6 @@ describe("auto-accept", () => {
             { _tag: "Refused", reason: { _tag: "NotOffered", offered: ["main.txt"] } },
             { _tag: "Refused", reason: { _tag: "NextFilesChanged" } },
           ])
-          expect(yield* Effect.flip(asAgent(rb.keep(held.version, ["main.txt"])))).toEqual(
-            new Forbidden({ command: "KeepNextFiles", origin: "agent", reason: "personOnly" }),
-          )
           expect(yield* rb.keep(held.version, ["main.txt"])).toEqual({ _tag: "Kept" })
           const kept = yield* rb.rendered()
           expect([kept.version === held.version, marks(kept)]).toEqual([
@@ -5895,7 +5888,9 @@ describe("auto-accept", () => {
 
     const session = <A, E>(
       machine: Machine,
-      use: (rb: Commands) => Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+      use: (
+        rb: Commands,
+      ) => Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
       settings: SettingsChange = AGENTS,
     ) =>
       withEngine(

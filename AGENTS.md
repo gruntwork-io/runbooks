@@ -36,6 +36,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 
 - The core and the blocks do no I/O and import no SDK: Effect services reach the OS, their layers in `packages/platform-node/src/layers/` (`no-restricted-imports`, `no-restricted-globals`, `scripts/import-graph.test.ts`).
 - Only `packages/app-main/` imports Electron (`no-restricted-imports`); the window and the kit load no Node built-in or SDK (`scripts/import-graph.test.ts`, over each non-test window file and what it loads; `packages/ui/` also compiles with no Node types, by the typecheck).
+- A command only a person may send is marked with `PersonOnlyMiddleware` where `packages/core/src/engine/protocol.ts` declares it, and no other code refuses it (`packages/core/src/engine/inProcess.test.ts`).
 - What the engine calls before trust (`BEFORE_TRUST` in `blocks/core/contract.ts`) gets no services, so nothing reads or runs before a person trusts the runbook (the typecheck).
 - A package imports only what `scripts/packages.ts` allows (the compiler, `scripts/packages.test.ts`, `no-relative-import-across-packages`); `blocks/core/` imports `effect` only (`blocks-core-imports-only-effect`).
 - A block imports no other block and not the registry; shared code goes in `blocks/core/` or `packages/core/` (`no-import-between-blocks`, `scripts/import-graph.test.ts`). No code names a block outside its folder and its one line in each registry file (`block-name-outside-its-folder`).

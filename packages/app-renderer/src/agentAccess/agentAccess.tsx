@@ -55,9 +55,9 @@ export function actionWords({ command, block }: AgentAction): string {
     case "RunBlock":
       return `Asked to run ${named}`
     case "CancelBlock":
-      return `Stopped ${named}`
+      return `Asked to stop ${named}`
     case "ResetBlock":
-      return `Reset ${named}`
+      return `Asked to reset ${named}`
     case "ActOnCredential":
       return `Acted on ${named}`
     default: {
@@ -109,7 +109,7 @@ function approvalSentence(confirmAgentRuns: boolean | undefined): string {
     case undefined:
       return ""
     case true:
-      return " What it asks to run waits for you to approve it in its block."
+      return " What it asks to run waits for you to approve it in its block, and so does stopping or resetting what you started."
     case false:
       return " It runs blocks and uses your logins without asking you first."
   }
@@ -171,7 +171,9 @@ function AgentAccessDialog({ view, control }: Shown) {
             onChange={(event) => control.change({ confirmAgentRuns: event.target.checked })}
           />
           <span>
-            <strong>Ask me before an agent runs a block or uses a login</strong>
+            <strong>
+              Ask me before an agent runs a block, uses a login, or stops or resets what I started
+            </strong>
           </span>
         </label>
 

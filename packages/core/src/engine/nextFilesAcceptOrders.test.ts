@@ -22,7 +22,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential, asTask } from "../test-utils/views.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import {
   type ApprovalId,
   Caller,
@@ -275,6 +275,7 @@ const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
 
 const sequence = Effect.gen(function* () {
   const engine = yield* Engine
+  const reloads = yield* RunbookReloads
   const fs = yield* FileSystem
   const settings = yield* SettingsStore
   const opened = yield* engine.openSession({ path: RUNBOOK })
@@ -447,7 +448,7 @@ const sequence = Effect.gen(function* () {
         "a reload",
         Effect.andThen(
           fs.writeFile(RUNBOOK, runbook(`Text ${++made}.`)),
-          engine.reloadRunbook(session, "read"),
+          reloads.reload(session, "read"),
         ),
       ),
     () => press("a reset", engine.resetBlock(gen)),

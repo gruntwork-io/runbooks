@@ -7,6 +7,7 @@ import {
   TaskFailed,
   TaskTimedOut,
 } from "@runbooks/blocks-core/contract"
+import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type OutputValue, sensitiveOutput } from "../domain/exec/outputValues.ts"
 import type { RunbookDocument } from "./document.ts"
 import { parseRunbook } from "./parse.ts"
@@ -14,6 +15,7 @@ import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import {
   conditionHolds,
   type ConditionReads,
+  describeHidden,
   describeShowCondition,
   enclosingConditions,
   endingOf,
@@ -115,6 +117,43 @@ describe("describeShowCondition", () => {
     expect(describeShowCondition(result("success", "warn"))).toBe(
       "check_plan succeeds or ends with a warning",
     )
+  })
+})
+
+describe("describeHidden", () => {
+  const status = (now: BlockStatus | undefined): ConditionReads => ({
+    status: () => now,
+    output: () => undefined,
+  })
+
+  it("says what the condition asks for and what holds now, and the block it is written on", () => {
+    expect(describeHidden(output(["a"]), reading("b"))).toBe(
+      'It shows only when git_auth.GIT_PROVIDER is "a", and it is "b".',
+    )
+    expect(describeHidden(output(["a"]), reading(undefined), '<When id="w">')).toBe(
+      'It is inside <When id="w">, which shows only when git_auth.GIT_PROVIDER is "a", and git_auth has not output GIT_PROVIDER.',
+    )
+    expect(describeHidden(output(["a"]), reading(sensitiveOutput("s3cret")))).toEndWith(
+      ", and it is <redacted>.",
+    )
+    expect(describeHidden(output(["a"]), reading(`${"x".repeat(80)}\n`))).toEndWith(
+      `, and it is "${"x".repeat(60)}…".`,
+    )
+  })
+
+  it("says how the block a result is of last ended, or that it runs, was stopped or has not run", () => {
+    const failed = new TaskFailed({ message: "exit 1" })
+    const said: ReadonlyArray<readonly [BlockStatus | undefined, string]> = [
+      [undefined, "check_plan has not run"],
+      [{ _tag: "Idle" }, "check_plan has not run"],
+      [{ _tag: "Running" }, "check_plan is running"],
+      [{ _tag: "Failed", error: new TaskCancelled() }, "check_plan's run was stopped"],
+      [{ _tag: "Failed", error: failed }, "check_plan ended in fail"],
+    ]
+    for (const [now, words] of said)
+      expect(describeHidden(result("success"), status(now))).toBe(
+        `It shows only when check_plan succeeds, and ${words}.`,
+      )
   })
 })
 

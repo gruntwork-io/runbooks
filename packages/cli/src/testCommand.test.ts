@@ -3522,7 +3522,7 @@ tests:
     ])
     expect([hidden, expected, inside, none].map((test) => test!.message)).toEqual([
       "apply: Expected success, got hidden: It shows only when check succeeds, and check ended in fail.",
-      "fix: Expected hidden, got shown: It shows only when check fails, and check ended in fail.",
+      "fix: Expected hidden, got shown: It shows only when check fails, and that holds now.",
       'inner: Expected success, got hidden: It is inside <When id="for-a">, which shows only when pick.P is "a", and it is "b".',
       "pick: Expected hidden, got shown: It has no showWhenBlock and is inside no block that hides it.",
     ])

@@ -182,7 +182,7 @@ describe("the app's agent access", () => {
           expect(Option.getOrThrow(now).agent).toEqual({ lastAction: null })
           const waiting = mcp
             .callTool(
-              { name: "read_events", arguments: { session, after: next, timeoutMillis: 60_000 } },
+              { name: "read_events", arguments: { session, after: next, timeoutMillis: 50_000 } },
               { timeout: 60_000 },
             )
             .then(

@@ -24,25 +24,36 @@ const tooLarge = (file: string, size: number): ParseResult => ({
   warnings: [],
 })
 
-export const loadRunbook = (
+interface LoadOptions {
+  readonly appVersion: string
+  readonly homeFolders?: ReadonlyArray<string> | undefined
+}
+
+export const readRunbook = (
   file: string,
   registry: Registry,
-  options: {
-    readonly appVersion: string
-    readonly homeFolders?: ReadonlyArray<string> | undefined
-  },
-): Effect.Effect<ParseResult, FileNotFoundError | FileReadError, FileSystem> =>
+  options: LoadOptions,
+): Effect.Effect<
+  { readonly text: string | undefined; readonly parsed: ParseResult },
+  FileNotFoundError | FileReadError,
+  FileSystem
+> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const head = yield* fs.readFileUpTo(file, MAX_RUNBOOK_BYTES)
-    if (head.truncated) return tooLarge(file, (yield* fs.stat(file)).size)
+    if (head.truncated)
+      return { text: undefined, parsed: tooLarge(file, (yield* fs.stat(file)).size) }
     const parse = startParse(head.text, registry, { file, appVersion: options.appVersion })
     const folder = path.dirname(file)
     const facts = new Map<RunbookPath, FileFact>()
     for (let next = parse.files; next.length > 0; next = parse.more(facts))
       for (const named of next) facts.set(named, yield* readRunbookFile(folder, named))
-    return parse.finish(
+    const parsed = parse.finish(
       facts,
       parse.readsFolder ? yield* readRunbookFolder(folder, options) : undefined,
     )
+    return { text: head.text, parsed }
   })
+
+export const loadRunbook = (file: string, registry: Registry, options: LoadOptions) =>
+  Effect.map(readRunbook(file, registry, options), ({ parsed }) => parsed)

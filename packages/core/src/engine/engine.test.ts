@@ -52,7 +52,7 @@ import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test
 import { FileReadError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { countSteps } from "../stepCount.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import {
   type Approval,
   ApprovalId,
@@ -300,7 +300,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
 const withEngine = <A, E>(
   runbook: string,
   scripts: Readonly<Record<string, Script>>,
-  program: Effect.Effect<A, E, Engine | Caller | SettingsStore>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | SettingsStore>,
   origin: Origin = "person",
   database: MemorySessionDatabase = memorySessionDatabase(),
   settings: SettingsChange = {},
@@ -568,20 +568,7 @@ describe("Engine", () => {
     )
   })
 
-  it("forbids an agent to trust a session", async () => {
-    await withEngine(
-      '<Run id="a" command="ok" />',
-      { ok },
-      Effect.gen(function* () {
-        const rb = yield* commandsFor(yield* open)
-        expect((yield* Effect.flip(rb.trust))._tag).toBe("Forbidden")
-        expect((yield* rb.view).trust.trusted).toBe(false)
-      }),
-      "agent",
-    )
-  })
-
-  it("forbids an agent to answer an approval, and holds none for a person to answer", async () => {
+  it("holds no approval for a person to answer that no agent asked for", async () => {
     const approval = Schema.decodeSync(ApprovalId)("a1")
     const answer = (session: SessionId) =>
       Effect.gen(function* () {
@@ -597,12 +584,6 @@ describe("Engine", () => {
         expect(yield* answer(Schema.decodeSync(SessionId)("gone"))).toMatchObject({
           _tag: "UnknownSession",
           session: "gone",
-        })
-        expect(yield* asAgent(answer(session))).toMatchObject({
-          _tag: "Forbidden",
-          command: "ResolveApproval",
-          origin: "agent",
-          reason: "personOnly",
         })
       }),
     )
@@ -1480,6 +1461,63 @@ describe("Engine", () => {
         expect(yield* listedIds).toEqual([answered.session])
       }),
       database,
+    )
+  })
+
+  it("answers agents that share sessions and open a runbook at once with one session", async () => {
+    const files = testFileSystem({ [RUNBOOK]: '<Run id="a" command="ok" />' })
+    await withEngine(
+      "",
+      { ok },
+      Effect.gen(function* () {
+        const views = yield* Effect.all([agentOpen, agentOpen, agentOpen], {
+          concurrency: "unbounded",
+        })
+        const listed = yield* listedIds
+        expect(listed).toHaveLength(1)
+        expect(views.map(({ session }) => session)).toEqual(Array(3).fill(listed[0]))
+      }),
+      "person",
+      undefined,
+      {},
+      undefined,
+      Layer.succeed(FileSystem, {
+        ...files,
+        readFileUpTo: (path, limit) => Effect.andThen(settle, files.readFileUpTo(path, limit)),
+      }),
+      "shared",
+    )
+  })
+
+  it("opens a runbook for an agent that shares sessions once the open before it, whose read never ends, is given up", async () => {
+    const reached = Effect.runSync(Deferred.make<void>())
+    let reads = 0
+    const files = testFileSystem({ [RUNBOOK]: '<Run id="a" command="ok" />' })
+    await withEngine(
+      "",
+      { ok },
+      Effect.gen(function* () {
+        const stuck = yield* Effect.forkChild(agentOpen)
+        yield* Deferred.await(reached)
+        const next = yield* Effect.forkChild(agentOpen)
+        yield* settle
+        expect(next.pollUnsafe()).toBeUndefined()
+        yield* Fiber.interrupt(stuck)
+        const { session } = yield* Fiber.join(next)
+        expect(yield* listedIds).toEqual([session])
+      }),
+      "person",
+      undefined,
+      {},
+      undefined,
+      Layer.succeed(FileSystem, {
+        ...files,
+        readFileUpTo: (path, limit) =>
+          path === RUNBOOK && reads++ === 0
+            ? Effect.andThen(Deferred.succeed(reached, undefined), Effect.never)
+            : files.readFileUpTo(path, limit),
+      }),
+      "shared",
     )
   })
 
@@ -6017,7 +6055,7 @@ describe("the step count, from what the engine sends", () => {
         const reload = (text: string) =>
           Effect.gen(function* () {
             yield* files.writeFile(RUNBOOK, text)
-            yield* (yield* Engine).reloadRunbook(view.session, "read")
+            yield* (yield* RunbookReloads).reload(view.session, "read")
             yield* rb.trust
           })
         expect((yield* counted(view.session)).slice(0, 3)).toEqual([0, 6, 4])
@@ -7409,6 +7447,74 @@ describe("show conditions", () => {
       "person",
       memorySessionDatabase(),
       AGENTS_UNCONFIRMED,
+    )
+  })
+
+  it("says in GetBlock why a block is hidden, by the outermost block that hides it, and nothing once it shows", async () => {
+    const pick = picking()
+    await withEngine(
+      `${NESTED}\n\n<Run id="last" command="ok" showWhenBlock={{ id: "pick", status: "fail" }} />`,
+      { pick: pick.script, inner: ok, ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const why = (block: string) => Effect.map(rb.block(block), ({ hiddenBy }) => hiddenBy)
+        expect(yield* why("inner")).toBe(
+          'It is inside <When>, which shows only when pick.P is "a" or "b", and pick has not output P.',
+        )
+        expect(yield* why("last")).toBe("It shows only when pick fails, and pick has not run.")
+        expect(yield* rb.block("pick")).not.toHaveProperty("hiddenBy")
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        expect(yield* why("inner")).toBe(
+          'It is inside <When>, which shows only when pick.P is "b", and it is "a".',
+        )
+        expect(yield* why("last")).toBe("It shows only when pick fails, and pick ended in success.")
+        pick.next.value = "c"
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        expect(yield* why("inner")).toBe(
+          'It is inside <When>, which shows only when pick.P is "a" or "b", and it is "c".',
+        )
+        pick.next.value = "b"
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        expect(yield* rb.block("inner")).not.toHaveProperty("hiddenBy")
+        yield* rb.close
+      }),
+    )
+  })
+
+  it("says in GetBlock that a task shows only while it runs, once its condition no longer holds", async () => {
+    const check = checking()
+    const fixing = makeGate()
+    await withEngine(
+      AFTER_A_CHECK,
+      { check: check.script, fix: gated(fixing), ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        yield* rb.run("fix")
+        yield* Deferred.await(fixing.taken)
+        expect(yield* rb.block("fix")).not.toHaveProperty("heldInView")
+        check.next.ending = "success"
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        const held = yield* rb.block("fix")
+        expect(held).toMatchObject({ heldInView: true })
+        expect(held).not.toHaveProperty("hiddenBy")
+        yield* Deferred.succeed(fixing.open, undefined)
+        yield* rb.wait("fix")
+        const ended = yield* rb.block("fix")
+        expect(ended).not.toHaveProperty("heldInView")
+        expect(ended).toMatchObject({
+          hidden: true,
+          hiddenBy: "It shows only when check_plan fails, and check_plan ended in success.",
+        })
+        yield* rb.close
+      }),
     )
   })
 

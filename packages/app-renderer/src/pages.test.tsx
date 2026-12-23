@@ -751,30 +751,41 @@ describe("a runbook's pages", () => {
     expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])
   })
 
-  it("shows the page of a block an agent asks to approve, once a request, and keeps focus where it is", async () => {
-    const live = page()
-    const focused = globalThis.document.activeElement
-    const onShown = new Map([
-      ...IDLE,
-      ["first", viewOf("first", { approval: { block: "first", approval: "a-0", action: "run" } })],
-    ])
-    expect(await scrolls(() => act(() => live.set({ ...live.get(), blocks: onShown })))).toEqual([])
-    expect(position()).toBe("Part 1 of 3 · One")
-    const asking = new Map([
-      ...IDLE,
-      [
-        "second",
-        viewOf("second", { approval: { block: "second", approval: "a-1", action: "run" } }),
-      ],
-    ])
-    const asked = await scrolls(() => act(() => live.set({ ...live.get(), blocks: asking })))
-    expect(position()).toBe("Part 2 of 3 · Part 2")
-    expect(asked).toEqual([["runbook-block-second", { behavior: "smooth", block: "center" }]])
-    expect(globalThis.document.activeElement).toBe(focused)
-    await userEvent.setup().click(screen.getByRole("button", { name: "Previous part: One" }))
-    act(() => live.set({ ...live.get(), blocks: new Map(asking) }))
-    expect(position()).toBe("Part 1 of 3 · One")
-  })
+  it.each([
+    ["a run of a task", {}, "run"],
+    ["a reset of a form", { class: "form" }, "reset"],
+  ])(
+    "shows the page of a block an agent asks to approve, for %s, once a request, and keeps focus where it is",
+    async (_, kind, action) => {
+      const live = page()
+      const focused = globalThis.document.activeElement
+      const onShown = new Map([
+        ...IDLE,
+        [
+          "first",
+          viewOf("first", { approval: { block: "first", approval: "a-0", action: "run" } }),
+        ],
+      ])
+      expect(await scrolls(() => act(() => live.set({ ...live.get(), blocks: onShown })))).toEqual(
+        [],
+      )
+      expect(position()).toBe("Part 1 of 3 · One")
+      const asking = new Map([
+        ...IDLE,
+        [
+          "second",
+          viewOf("second", { ...kind, approval: { block: "second", approval: "a-1", action } }),
+        ],
+      ])
+      const asked = await scrolls(() => act(() => live.set({ ...live.get(), blocks: asking })))
+      expect(position()).toBe("Part 2 of 3 · Part 2")
+      expect(asked).toEqual([["runbook-block-second", { behavior: "smooth", block: "center" }]])
+      expect(globalThis.document.activeElement).toBe(focused)
+      await userEvent.setup().click(screen.getByRole("button", { name: "Previous part: One" }))
+      act(() => live.set({ ...live.get(), blocks: new Map(asking) }))
+      expect(position()).toBe("Part 1 of 3 · One")
+    },
+  )
 
   it("shows the page of a block whose agent's run asks its question, as its answer approves that run; the person's own question moves nothing", async () => {
     const live = page()

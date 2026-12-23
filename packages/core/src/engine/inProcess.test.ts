@@ -83,6 +83,7 @@ import {
   MarkdownNotPreviewed,
   NextFilesVersion,
   PERSON_ONLY,
+  PersonOnlyMiddleware,
   SessionId,
   type SessionView,
   type SettingsChange,
@@ -2507,6 +2508,52 @@ describe("agent access", () => {
     )
   })
 
+  it("marks as the person's only the commands written here, so one that loses its mark is noticed", () => {
+    expect([...PERSON_ONLY].sort()).toEqual([
+      "AcceptNextFiles",
+      "ChangeSettings",
+      "DeleteSavedSession",
+      "EnterOutputs",
+      "ForgetTrust",
+      "GetCustomCa",
+      "GetGeneratedFiles",
+      "GetLaunchNotice",
+      "GetNextFiles",
+      "GetRepositories",
+      "GetRepositoryChanges",
+      "GetRepositoryFile",
+      "GetRepositoryFolder",
+      "GetRepositoryInfo",
+      "GetSessionFolder",
+      "HideInRunbook",
+      "InstallCli",
+      "KeepNextFiles",
+      "LaunchRunbook",
+      "ListSavedSessions",
+      "Lookup",
+      "MarkDone",
+      "OpenFromUrl",
+      "OpenSessionFolder",
+      "PickPath",
+      "PreviewMarkdown",
+      "ReloadFiles",
+      "RenameSession",
+      "ResetSession",
+      "ResolveApproval",
+      "ResumeSession",
+      "ReviewGeneratedFiles",
+      "SendAppCommand",
+      "SendWindowCommand",
+      "ShowRunbookFile",
+      "TickItem",
+      "TrustSession",
+      "WatchAgentListener",
+      "WatchAppCommands",
+      "WatchLoginPath",
+      "WatchWindowCommands",
+    ])
+  })
+
   it("refuses an agent, with access on, exactly the commands PERSON_ONLY lists, as personOnly", async () => {
     await withClients(
       { runbook: RUNBOOK_TEXT, scripts: { greet, hang }, settings: AGENTS_ALLOWED },
@@ -2514,18 +2561,36 @@ describe("agent access", () => {
         Effect.gen(function* () {
           const view = yield* opened(person)
           const refusedAsPersonOnly: Array<string> = []
-          const personOnly: ReadonlyArray<string> = PERSON_ONLY
           for (const [command, sent] of Object.entries(everyCommand(agent, view))) {
             const rpc = EngineProtocol.requests.get(command)
             if (rpc === undefined) continue
-            if (RpcSchema.isStreamSchema(rpc.successSchema) && !personOnly.includes(command))
-              continue
+            if (command === "Events" || command === "WatchSettings") continue
             const result = yield* Effect.result(sent)
             const error: unknown = Result.isFailure(result) ? result.failure : undefined
             if (error instanceof Forbidden && error.reason === "personOnly")
               refusedAsPersonOnly.push(command)
           }
           expect(refusedAsPersonOnly.sort()).toEqual([...PERSON_ONLY].sort())
+        }),
+    )
+  })
+
+  it("changes nothing when it refuses an agent what only the person may send", async () => {
+    await withClients(
+      { runbook: RUNBOOK_TEXT, scripts: { greet, hang }, settings: AGENTS_ALLOWED },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          const state = Effect.all([
+            person.GetSession({ session: view.session }),
+            person.ListSessions(),
+            person.ListSavedSessions({}),
+            person.GetSettings(),
+          ])
+          const before = yield* state
+          const commands = everyCommand(agent, view)
+          for (const command of PERSON_ONLY) yield* Effect.exit(commands[command])
+          expect(yield* state).toEqual(before)
         }),
     )
   })
@@ -3096,9 +3161,10 @@ const UNUSED = {
 }
 
 const standIn = (handlers: Layer.Layer<Rpc.ToHandler<EngineCommand>>): Layer.Layer<EngineServed> =>
-  Layer.merge(
+  Layer.mergeAll(
     handlers,
     Layer.succeed(AgentAccessMiddleware)((effect) => effect),
+    Layer.succeed(PersonOnlyMiddleware)((effect) => effect),
   )
 
 const SESSION = sessionId("s1")

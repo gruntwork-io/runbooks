@@ -3,7 +3,7 @@ import type { BrowserWindow, OpenDialogOptions, OpenDialogReturnValue } from "el
 import { Effect, type Queue } from "effect"
 import type { RpcClientError } from "effect/rpc"
 import { errorMessage } from "@runbooks/core/errors/message"
-import type { Engine } from "@runbooks/core/handlers"
+import type { RunbookReloads } from "@runbooks/core/handlers"
 import {
   DOCS_URL,
   type EngineClient,
@@ -209,13 +209,13 @@ export const closeRunbook = (
 
 export const rereadShownRunbook = (
   client: EngineClient,
-  engine: Pick<Engine["Service"], "reloadRunbook">,
+  reloads: Pick<RunbookReloads["Service"], "reload">,
   { reload, log }: { readonly reload: () => void; readonly log: (line: string) => void },
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const shown = shownSession(yield* client.ListSessions())
     if (shown === undefined) return
-    const reloaded = yield* engine.reloadRunbook(shown.session, "read", "reread")
+    const reloaded = yield* reloads.reload(shown.session, "read", "reread")
     if (reloaded._tag === "Unreadable")
       log(`Runbooks could not read the runbook again: ${reloaded.message}`)
     else if (reloaded._tag === "Invalid")
