@@ -117,7 +117,31 @@ const RESET = `${ESCAPE}[0m`
 interface Colours {
   readonly text: string | undefined
   readonly background: string | undefined
+  /** A bit for each row of STYLES that is on. */
+  readonly styles: number
 }
+
+const PLAIN: Colours = { text: undefined, background: undefined, styles: 0 }
+
+/** The codes that turn a style on, after the code that turns them off. */
+const STYLES: ReadonlyArray<readonly [off: number, on: ReadonlyArray<number>]> = [
+  [10, [11, 12, 13, 14, 15, 16, 17, 18, 19]],
+  [22, [1, 2]],
+  [23, [3, 20]],
+  [24, [4, 21]],
+  [25, [5, 6]],
+  [27, [7]],
+  [29, [9]],
+  [50, [26]],
+  [54, [51, 52]],
+  [55, [53]],
+  [65, [60, 61, 62, 63, 64]],
+  [75, [73, 74]],
+]
+
+const STYLE_ON = new Map(STYLES.flatMap(([, on], bit) => on.map((code) => [code, 1 << bit])))
+
+const STYLE_OFF = new Map(STYLES.map(([off], bit) => [off, 1 << bit]))
 
 /** Some terminals drop a sequence's codes after these, such as a reset. */
 const MAX_CODES = 16
@@ -135,13 +159,14 @@ function extendedColour([first = 0, ...rest]: ReadonlyArray<number>): string {
 
 /** What a sequence's codes leave. Undefined for one that conceals the text after it (8), or that terminals read differently, so that some may. */
 function coloursAfter(codes: ReadonlyArray<number>, before: Colours): Colours | undefined {
-  let { text, background } = before
+  let { text, background, styles } = before
   if (codes.length > MAX_CODES) return undefined
   for (let at = 0; at < codes.length; at++) {
     const code = codes[at] || 0
     const tens = Math.floor(code / 10)
     const named = code % 10 > 7 ? undefined : String(code % 10)
     if (code === 8 || code === 58 || code > 107) return undefined
+    styles = code === 0 ? 0 : (styles | (STYLE_ON.get(code) ?? 0)) & ~(STYLE_OFF.get(code) ?? 0)
     if (code === 0) text = background = undefined
     else if (code === 39) text = undefined
     else if (code === 49) background = undefined
@@ -155,7 +180,7 @@ function coloursAfter(codes: ReadonlyArray<number>, before: Colours): Colours | 
     } else if (named !== undefined && (tens === 3 || tens === 9)) text = named
     else if (named !== undefined && (tens === 4 || tens === 10)) background = named
   }
-  return { text, background }
+  return { text, background, styles }
 }
 
 /** What a run leaves, or undefined when a terminal may hide the text after it. */
@@ -172,11 +197,11 @@ function coloursAfterRun(run: string, before: Colours): Colours | undefined {
   return colours.text !== undefined && colours.text === colours.background ? undefined : colours
 }
 
-/** The text with its colours, which end with it, so that none is left for what is printed next. */
+/** The text with its colours and styles, which end with it, so that none is left for what is printed next. */
 export function markedKeepingColour(text: string): string {
   let kept = ""
   let from = 0
-  let colours: Colours = { text: undefined, background: undefined }
+  let colours = PLAIN
   const keeps = (run: string, index: number): boolean => {
     const next = coloursAfterRun(run, colours)
     if (next === undefined) return false
@@ -189,7 +214,8 @@ export function markedKeepingColour(text: string): string {
     if (keeps(run, index)) continue
     for (const one of run.matchAll(COLOUR_SEQUENCE)) keeps(one[0], index + one.index)
   }
-  const open = colours.text !== undefined || colours.background !== undefined
+  const open =
+    colours.text !== undefined || colours.background !== undefined || colours.styles !== 0
   return kept + markedInvisible(text.slice(from)) + (open ? RESET : "")
 }
 

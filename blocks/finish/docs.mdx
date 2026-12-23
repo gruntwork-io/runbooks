@@ -54,7 +54,7 @@ Clicking **Finish** runs the check, and the block says **Running the final check
 
 | Exit code | Result | Outputs and `$RUNBOOK_ENV` | Blocks that name it in `dependsOn` or `envFrom` |
 |-----------|--------|----------------------------|--------------------------------------------------|
-| 0 | The runbook is finished: the block celebrates, shows `successMessage` and the next steps, and finishes the session | Kept | Can run |
+| 0 | The runbook is finished: the block shows `successMessage` and the next steps, with [confetti](#the-celebration) the first time in a session, and finishes the session | Kept | Can run |
 | 2 | A warning, with `warnMessage`. The runbook isn't finished, since something still needs attention | Kept | Can run |
 | Any other | The check failed, with `failMessage` and the logs. The user can fix the problem and click **Finish** again | Withdrawn | Keep waiting |
 

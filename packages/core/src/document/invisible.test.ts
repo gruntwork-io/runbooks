@@ -841,27 +841,71 @@ describe("markedKeepingColour", () => {
     for (const line of [
       `${colour("31")}a${colour("39")}`,
       `${colour("31;44")}a${colour("49")}b${colour("39")}`,
-      `${colour("1")}a`,
       `${colour("31")}a${colour("")}`,
     ])
       expect(markedKeepingColour(line)).toBe(line)
     expect(markedKeepingColour(`${colour("30;40")}a`)).toBe(`${shown("30;40")}a`)
   })
 
+  it("ends a style with the text, such as bold or inverse, so that it doesn't run on into what is printed next", () => {
+    for (const on of [1, 2, 3, 4, 5, 6, 7, 9, 11, 19, 20, 21, 26, 51, 52, 53, 60, 64, 73, 74])
+      expect(markedKeepingColour(`${colour(`${on}`)}a\nb`)).toBe(`${colour(`${on}`)}a\nb${reset}`)
+  })
+
+  it("adds a reset for a style only while the script has not turned it off", () => {
+    const pairs = [
+      [[1, 2], 22],
+      [[3, 20], 23],
+      [[4, 21], 24],
+      [[5, 6], 25],
+      [[7], 27],
+      [[9], 29],
+      [[11, 19], 10],
+      [[26], 50],
+      [[51, 52], 54],
+      [[53], 55],
+      [[60, 61, 62, 63, 64], 65],
+      [[73, 74], 75],
+    ] as const
+    for (const [ons, off] of pairs)
+      for (const on of ons)
+        for (const [, other] of pairs) {
+          const line = `${colour(`${on}`)}a${colour(`${other}`)}`
+          expect(markedKeepingColour(line)).toBe(other === off ? line : `${line}${reset}`)
+        }
+    for (const line of [`${colour("1;2")}a${colour("22")}`, `${colour("7;4")}a${reset}`])
+      expect(markedKeepingColour(line)).toBe(line)
+    expect(markedKeepingColour(`${colour("7")}a${colour("27;8")}`)).toBe(
+      `${colour("7")}a${shown("27;8")}${reset}`,
+    )
+  })
+
+  it("reads no style in the values of an extended colour", () => {
+    for (const values of ["38;5;7", "48;2;1;4;9"]) {
+      const line = `${colour(values)}a${colour("39;49")}`
+      expect(markedKeepingColour(line)).toBe(line)
+      expect(markedKeepingColour(`${colour(`${values};7`)}a${colour("39;49")}`)).toBe(
+        `${colour(`${values};7`)}a${colour("39;49")}${reset}`,
+      )
+    }
+  })
+
   it("prints each character so that it is seen, and changes only a text that hides one, for any four codes with or without a text after each", () => {
     const parts = new RegExp(`${"\u001b"}\\[([0-9;]*)m|[^${"\u001b"}]+`, "gu")
     const read = (printed: string) => {
       let [text, background, concealed, seen] = ["", "", false, true]
+      let bold = false
       for (const [, code] of printed.matchAll(parts)) {
         if (code === undefined) seen &&= !concealed && (text === "" || text !== background)
-        else if (code === "0") [text, background, concealed] = ["", "", false]
+        else if (code === "0") [text, background, concealed, bold] = ["", "", false, false]
+        else if (code === "1") bold = true
         else if (code === "8") concealed = true
         else if (code === "39") text = ""
         else if (code === "49") background = ""
         else if (/^[39]/u.test(code)) text = code.slice(-1)
         else if (/^(?:4|10)/u.test(code)) background = code.slice(-1)
       }
-      return { seen, open: text !== "" || background !== "" }
+      return { seen, open: text !== "" || background !== "" || bold }
     }
     const codes = "0 1 8 30 31 39 40 41 49 100"
       .split(" ")
