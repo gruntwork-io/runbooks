@@ -745,6 +745,7 @@ const followingViews = (...views: BlockView[]): Following => {
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
 }
 
@@ -5049,6 +5050,7 @@ describe("a block's frame, following the engine", () => {
               said: "Couldn't preview: No engine answers previews.",
             }),
           lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+          suggest: () => Effect.succeed({ _tag: "NotOffered" }),
         },
         placed({ id: "greet" }),
       )

@@ -8,6 +8,7 @@ import {
 import { targetText } from "../credential/lifecycle.ts"
 import type { Choice, Identity, ProviderInfo, Target } from "../credential/provider.ts"
 import { MAX_CHOICES } from "../credential/provider.ts"
+import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { type Held, visible } from "./held.ts"
 import { LIMITS, type Suggestion, type SuggestReply } from "./protocol.ts"
 
@@ -135,14 +136,16 @@ const suggestionOf = (
   { id, name, detail }: Item,
   { value }: ListAsk,
   { hides }: Login,
-): Suggestion | undefined =>
-  [id, name, detail ?? ""].some(hides)
+): Suggestion | undefined => {
+  const given = value === "name" ? name : id
+  return isTemplateString(given) || [id, name, detail ?? ""].some(hides)
     ? undefined
     : {
-        value: value === "name" ? name : id,
+        value: given,
         label: targetText(name),
         ...(detail === undefined ? {} : { detail: targetText(detail) }),
       }
+}
 
 function matching(
   { items, cut, note }: Extract<ListRead, { readonly _tag: "Listed" }>,

@@ -169,6 +169,7 @@ async function page(
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)

@@ -444,6 +444,28 @@ describe("what a field suggests from a sign-in", () => {
         }),
     ))
 
+  it("leaves out an item whose text a field would read as a template, and says there are more", () =>
+    withPage(
+      {
+        ...signedInAt("111"),
+        targets: () =>
+          Effect.succeed([
+            { id: "1", name: "{{ .outputs.keys.secretKey }}" },
+            { id: "2", name: "a {{ brace" },
+          ]),
+      },
+      ({ asks, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          const names = yield* asks("AccountName")
+          expect(names).toEqual({ ...items(["a {{ brace", "a {{ brace", "2"]), more: true })
+          expect(yield* asks("Account")).toMatchObject({
+            items: [{ value: "1" }, { value: "2" }],
+            more: false,
+          })
+        }),
+    ))
+
   it("holds no more than the first 5,000 targets, and says there are more", () =>
     withPage(
       {

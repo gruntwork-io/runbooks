@@ -252,6 +252,7 @@ function open({ document = THREE, place, live: fields = { trust: trusted } }: Op
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     previewMarkdown: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   render(
     <FollowingContext value={following}>

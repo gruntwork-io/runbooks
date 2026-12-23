@@ -789,6 +789,7 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   const session = Schema.decodeUnknownSync(SessionSummary)({
     session: "s-1",

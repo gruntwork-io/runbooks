@@ -102,6 +102,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   render(
     <FollowingContext value={following}>
