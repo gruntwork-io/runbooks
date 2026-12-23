@@ -698,7 +698,7 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
       Effect.result(provider.detect([{ kind: "named", name: "cli" }], { pins, requirements: [] })),
     )
 
-  const expiredAt = async (statusExits: number) => {
+  const expiredAt = async (statusExits: number, expiry = "2020-01-02 15:04:05 +0000 UTC") => {
     const asked: Array<string> = []
     let renewed = false
     const spawner = makeRecordingSpawner((command, args) => {
@@ -723,7 +723,7 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
         "hosts:",
         "    gitlab.corp.example:",
         '        is_oauth2: "true"',
-        "        oauth2_expiry_date: 2020-01-02 15:04:05 +0000 UTC",
+        `        oauth2_expiry_date: ${expiry}`,
         "",
       ].join("\n"),
     })
@@ -737,6 +737,15 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
     expect(Option.map(result.success, ({ identity }) => identity.principal)).toEqual(
       Option.some("tanuki"),
     )
+    expect(asked).toEqual([
+      "glab auth status --hostname gitlab.corp.example",
+      "glab config get token --host gitlab.corp.example",
+    ])
+  })
+
+  it("has glab renew a login whose expiry is in RFC 822 with a named zone", async () => {
+    const { asked, result } = await expiredAt(0, "02 Jan 20 15:04 CET")
+    if (result._tag === "Failure") throw new Error(`detection failed: ${result.failure.message}`)
     expect(asked).toEqual([
       "glab auth status --hostname gitlab.corp.example",
       "glab config get token --host gitlab.corp.example",
