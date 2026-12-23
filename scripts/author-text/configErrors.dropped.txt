@@ -85,11 +85,8 @@ AzureAuth own subscriptionId httpTemplateMarked titled
 AzureAuth own subscriptionId long titled
 AzureAuth own subscriptionId text titled
 AzureAuth own tenantId HTTPS titled
-AzureAuth own tenantId http titled
 AzureAuth own tenantId httpTemplateLong titled
 AzureAuth own tenantId httpTemplateMarked titled
-AzureAuth own tenantId long titled
-AzureAuth own tenantId text titled
 AzureAuth own title HTTPS
 AzureAuth own title http
 AzureAuth own title httpTemplateLong

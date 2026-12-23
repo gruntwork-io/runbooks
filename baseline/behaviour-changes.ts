@@ -70,6 +70,7 @@ export type BehaviourChange =
   | "celebratesOnce"
   | "cliTokenFiles"
   | "signInPrefix"
+  | "signInIds"
 
 interface Change {
   readonly before: string
@@ -509,6 +510,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Each is a configuration error when the runbook or its test file opens: a prefix is upper-case letters, digits and _, starting with a letter and ending with _",
     unpinned:
       "No baseline fixture or old e2e spec writes another kind: testdata/ has PROD_, CI_ and RUNBOOKS_TEST_. blocks/index.test.ts tests each sign-in block, and packages/cli/src/testFile.test.ts env_prefix.",
+  },
+  signInIds: {
+    before:
+      "A wrong ssoAccountId or tenantId, such as an account ID with a digit missing, fails as the person signs in. An ssoAccountId is ignored without ssoRoleName, and in any login but an AWS SSO one",
+    after:
+      "It is a configuration error when the runbook opens: an account ID is 12 digits, and a tenant ID is a GUID or a domain name. One that reads a value is checked once it is filled",
+    unpinned:
+      "No baseline fixture or old e2e spec writes one: testdata/feature-demos/azure-auth fills its tenantId from a form, and nothing in testdata/ sets ssoAccountId. blocks/aws-auth/block.test.ts and blocks/azure-auth/block.test.ts test it.",
   },
 }
 

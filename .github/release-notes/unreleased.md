@@ -66,6 +66,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - **Only runbooks open.** A runbook is a `.mdx` or `.md` file, or a folder that has a `runbook.mdx`. Any other file is refused however you open it, and **Open Runbook…** no longer offers **All Files**, where earlier versions opened such a file from the file manager, the command line, the picker or a URL. Sessions saved from one still open. [Docs](https://runbooks.gruntwork.io/commands/open/#arguments)
 - **Tokens in `gh`'s and `glab`'s files.** A runbook opened from a URL takes no token from `hosts.yml` or `config.yml` when `gh` or `glab` isn't installed. Install the tool, or set the host's token variable. [Docs](https://runbooks.gruntwork.io/commands/open/#authentication-for-private-repos)
 - **A sign-in block's prefix.** An `<AwsAuth>` `{ env: { prefix } }` that isn't upper-case letters, digits and `_`, starting with a letter and ending with `_`, is a configuration error at its line, as in the other sign-in blocks. So is such an `env_prefix` in a test file.
+- **A sign-in block's account or tenant ID.** An `ssoAccountId` on `<AwsAuth>` that isn't 12 digits, with or without `ssoRoleName`, and a `tenantId` on `<AzureAuth>` that is neither a GUID nor a domain name, are configuration errors at their line. Earlier versions opened the runbook, and the sign-in failed. They ignored a wrong `ssoAccountId` without `ssoRoleName`, and in any login but an AWS SSO one.
 
 ## ✨ New Features
 

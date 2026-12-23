@@ -487,6 +487,29 @@ describe("AzureAuth's props, as the parser reports them", () => {
     ])
   })
 
+  it("refuses a tenantId that is no tenant ID or domain name, and takes a blank, padded or form-read one", () => {
+    const tenant = (id: string, tenantId: string) =>
+      `<AzureAuth id="${id}" title="t" inputsId="where" tenantId="${tenantId}" />`
+    expect(
+      errorsIn(
+        tenant("by_name", "Contoso Ltd"),
+        tenant("too_long", `${"a.".repeat(124)}${"b".repeat(6)}`),
+        tenant("blank", "  "),
+        tenant("padded", " contoso.onmicrosoft.com "),
+        tenant("filled", "{{ .inputs.Account }}"),
+        '<Form id="where">\n```yaml\n- name: Account\n  type: string\n```\n</Form>',
+      ),
+    ).toEqual(
+      [1, 3].map((line) => ({
+        code: "badProp",
+        line,
+        prop: "tenantId",
+        message:
+          "the `tenantId` prop of <AzureAuth>: it is a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com",
+      })),
+    )
+  })
+
   it("refuses a second block source at detectCredentials", () => {
     expect(
       errorsIn(
@@ -533,6 +556,8 @@ describe("what AzureAuth takes for a tenant's id", () => {
       "\u202econtoso.com",
       "contoso.com\n",
       `${"a".repeat(64)}.com`,
+      "\u212aontoso.com",
+      "\u017fite.com",
     ])
       expect(tenantIdProblem(id)).toContain("tenant ID or a domain name")
   })
@@ -553,6 +578,12 @@ describe("what AzureAuth takes for a tenant's id", () => {
   it("counts an id's characters as the plugin does, by code point: 256 emoji are 256 characters", () => {
     expect(reachIdIssue("\u{1F600}".repeat(256))).toBeUndefined()
     expect(reachIdIssue("\u{1F600}".repeat(257))).toContain("257 characters")
+  })
+
+  it("takes a domain of 253 characters, and none longer", () => {
+    const domain = (length: number) => `${"a.".repeat(124)}${"b".repeat(length - 248)}`
+    expect(tenantIdProblem(domain(253))).toBeUndefined()
+    expect(tenantIdProblem(domain(254))).toBe("is not a tenant ID or a domain name")
   })
 })
 

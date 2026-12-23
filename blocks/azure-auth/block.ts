@@ -82,20 +82,28 @@ const IDENTITY_OUTPUTS = [
 
 const TENANT_ENV = "AZURE_TENANT_"
 
-/** Must be the suffixes of AZURE_TENANT_ID and AZURE_TENANT_NAME after TENANT_ENV. */
-const OWN_TENANT_KEYS = ["ID", "NAME"]
+const OWN_TENANT_KEYS = AZURE_NAMES.flatMap((name) =>
+  name.startsWith(TENANT_ENV) ? [name.slice(TENANT_ENV.length)] : [],
+)
 
 const TENANT_LEVEL = "tenant"
 
-const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+const TENANT_EXPECTED = "a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com"
 
-const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu
+export const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+
+const DOMAIN_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/u
+
+const MAX_DOMAIN = 253
+
+export const isTenantId = (text: string): boolean =>
+  TENANT_GUID.test(text) ||
+  (text.length <= MAX_DOMAIN &&
+    text.includes(".") &&
+    text.split(".").every((label) => DOMAIN_LABEL.test(label)))
 
 export const tenantIdProblem = (id: string): string | undefined =>
-  TENANT_GUID.test(id) ||
-  (id.includes(".") && id.split(".").every((label) => DOMAIN_LABEL.test(label)))
-    ? undefined
-    : "is not a tenant ID or a domain name"
+  isTenantId(id) ? undefined : "is not a tenant ID or a domain name"
 
 const METHODS = ["cli", "device_code", "service_principal"] as const
 
@@ -169,6 +177,15 @@ const Cloud = Schema.String.check(
   }),
 )
 
+const TenantId = Schema.String.check(
+  Schema.makeFilter((id: string) => {
+    const named = given(id)
+    return named === undefined || isTemplateString(id) || isTenantId(named)
+      ? undefined
+      : `it is ${TENANT_EXPECTED}`
+  }),
+)
+
 const AzureAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to Azure"'),
   cloud: Schema.optionalKey(
@@ -178,7 +195,7 @@ const AzureAuthProps = Schema.Struct({
     }),
   ),
   tenantId: Schema.optionalKey(
-    Schema.String.annotate({
+    TenantId.annotate({
       description:
         "The tenant the block signs in to, by ID or domain, such as `contoso.onmicrosoft.com`: it refuses a sign-in in another tenant, and after an Azure CLI or Device Code sign-in it selects it without asking. It also fills in each tab's Tenant ID.",
     }),
