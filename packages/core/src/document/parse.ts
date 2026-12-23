@@ -14,7 +14,8 @@ import {
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
-import { nodeAt, parseYaml, yamlData } from "./yamlData.ts"
+import { keepWholeNumbers } from "../domain/boilerplate/goYaml.ts"
+import { nodeAt, parseYaml, writtenIn, yamlData } from "./yamlData.ts"
 import {
   BlockId,
   type Capability,
@@ -110,7 +111,7 @@ import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
 import { redactedUrl } from "../domain/boilerplate/redactedUrl.ts"
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { markedOneLine, ONE_LINE_CHARACTER } from "./invisible.ts"
-import { cutText } from "../cut-text.ts"
+import { cutText, withFullStop } from "../cut-text.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
@@ -1318,10 +1319,11 @@ class Parse {
     const children = walked.block.children
     const childrenProp = children.kind === "yaml" ? children.prop : undefined
     const yaml = this.yamlRead.get(walked.index)
-    for (const setting of settingsOf(readable.props, texts ?? new Map())) {
+    const written = yaml === undefined ? () => undefined : writtenIn(yaml.doc)
+    for (const setting of settingsOf(readable.props, texts ?? new Map(), written)) {
       if (setting._tag === "InFile") {
         this.warn(
-          "ignoredSetting",
+          setting.code ?? "ignoredSetting",
           setting.message,
           pointSpan(setting.at.line, setting.at.column),
           where,
@@ -1334,9 +1336,10 @@ class Parse {
       const offset =
         yaml === undefined ? undefined : nodeAt(yaml.doc.contents, setting.path)?.range?.[0]
       const at = yaml === undefined || offset === undefined ? undefined : yaml.lines.linePos(offset)
+      const has = setting.code === undefined ? "a setting that does nothing" : "a number to check"
       this.warn(
-        "ignoredSetting",
-        `The YAML in <${walked.tag}> has a setting that does nothing: ${setting.message}.`,
+        setting.code ?? "ignoredSetting",
+        `The YAML in <${walked.tag}> has ${has}: ${setting.message}.`,
         yaml === undefined || at === undefined
           ? walked.span
           : pointSpan(yaml.start.line + at.line, yaml.start.column - 1 + at.col),
@@ -1783,14 +1786,14 @@ class Parse {
             const naming = this.propNaming(block, written, prop.value, index)
             if (naming === undefined) return near
             const [name, suggestion] = naming
-            const kept = Object.fromEntries(
-              Object.entries(input).filter(([each]) => readable?.without.has(each) !== true),
-            )
-            const objections = refusalsOfAdding(asWritten, kept, name, prop.value)
+            const objections = refusalsOfAdding(asWritten, input, name, prop.value)
+            if (objections === undefined) return near
             return objections.length === 0
               ? suggestion
               : {
-                  instead: `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
+                  instead: withFullStop(
+                    `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
+                  ),
                 }
           },
         )
@@ -2156,7 +2159,7 @@ class Parse {
       )
       return false
     }
-    const data = yamlData(doc)
+    const data = Result.flatMap(keepWholeNumbers(doc), () => yamlData(doc))
     if (Result.isFailure(data)) {
       this.error(
         "badChildren",
@@ -2600,13 +2603,20 @@ function withoutWrongScripts(
   )
 }
 
-/** What a block's checks say of its props with one added that they don't say without it. */
+/**
+ * What a block's checks say of its props with one added that they don't say without it.
+ * Undefined where its cross checks can't run.
+ */
 function refusalsOfAdding(
   props: AnyBlock["props"],
   input: Readonly<Record<string, unknown>>,
   name: string,
   value: unknown,
-): ReadonlyArray<string> {
+): ReadonlyArray<string> | undefined {
+  const added = { ...input, [name]: value }
+  const fields = withoutCrossChecks(props)
+  if (fields !== props && Result.isFailure(Schema.decodeUnknownResult(fields)(added)))
+    return undefined
   const problems = (candidate: unknown): ReadonlyArray<string> => {
     const read = Schema.decodeUnknownResult(props)(candidate, { errors: "all" })
     return Result.isFailure(read)
@@ -2614,7 +2624,7 @@ function refusalsOfAdding(
       : []
   }
   const before = new Set(problems(input))
-  return problems({ ...input, [name]: value }).filter((problem) => !before.has(problem))
+  return problems(added).filter((problem) => !before.has(problem))
 }
 
 const withoutCrossChecks = (props: AnyBlock["props"]): AnyBlock["props"] => {

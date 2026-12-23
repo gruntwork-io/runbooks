@@ -19,7 +19,12 @@ import {
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { templateVariables, withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boilerplateOptions"
-import type { FileProblem } from "@runbooks/core/domain/boilerplate/config"
+import {
+  type FileProblem,
+  nameOf,
+  readConfigFile,
+  typeOf,
+} from "@runbooks/core/domain/boilerplate/config"
 import {
   dependencyConfigs,
   dependencyFolders,
@@ -172,6 +177,38 @@ const failed = (message: string) => new TaskFailed({ message })
 
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
 
+const DIGITS_ONLY = /^-?\d+$/
+
+/** Boilerplate refuses a `float` variable's whole number as a JSON number, and parses it from text. */
+function withFloatsAsText(
+  variables: Record<string, unknown>,
+  template: string,
+  texts: RunbookTexts,
+): Record<string, unknown> {
+  const own = boilerplateFileIn(texts, template)
+  const reads = [
+    ...(own === undefined ? [] : [readConfigFile(own.text)]),
+    ...dependencyConfigs(template, texts).map(({ text }) => readConfigFile(text, "dependency")),
+  ]
+  const floats = new Set(
+    reads.flatMap((read) =>
+      Result.isFailure(read)
+        ? []
+        : (read.success.variables ?? [])
+            .filter((variable) => typeOf(variable) === "float")
+            .map((variable) => nameOf(variable.name)),
+    ),
+  )
+  return Object.fromEntries(
+    Object.entries(variables).map(([name, value]) => [
+      name,
+      floats.has(name) && typeof value === "number" && DIGITS_ONLY.test(String(value))
+        ? String(value)
+        : value,
+    ]),
+  )
+}
+
 const renderTemplate = (
   p: TemplateProps,
   reads: TaskReads,
@@ -208,7 +245,7 @@ const renderTemplate = (
         .renderTemplate(
           parentOf(config),
           into,
-          templateVariables(reads.values, reads.outputs),
+          withFloatsAsText(templateVariables(reads.values, reads.outputs), p.path, reads.files),
           copy,
         )
         .pipe(

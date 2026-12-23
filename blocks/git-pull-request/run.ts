@@ -7,6 +7,7 @@ import {
   TaskFailed,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
+import { withFullStop } from "@runbooks/core/cut-text"
 import { isSafeShellWord, namedWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
 import { ended, type GitFailure, gitFailureOf, lastLineOf } from "@runbooks/core/domain/git/failure"
@@ -44,6 +45,7 @@ import { PullRequestFindings } from "./findings.ts"
 import { type Located, requestState } from "./lookup.ts"
 import { branchProblem } from "./branch.ts"
 import {
+  type Bound,
   type Credential,
   boundCredential,
   gitCredentialOf,
@@ -165,6 +167,7 @@ const credentialOf = (
       isFor: found.isFor,
       block: undefined,
       source: found.source,
+      own: found.own,
     }
     return credential
   })
@@ -281,12 +284,7 @@ const reasonOf = (error: OpenError, secret: string): string => {
 
 interface ApiCall {
   readonly provider: Provider
-  readonly credential: {
-    readonly token: string
-    readonly host: string
-    readonly source: BlockId | undefined
-    readonly from: string
-  }
+  readonly credential: Bound
   readonly branch: string
   readonly trust: Option.Option<SystemTrustShape>
   readonly outcome: string
@@ -308,9 +306,13 @@ const apiFailure = (error: ForgeApiError, call: ApiCall): TaskFailed | undefined
   if (limited !== undefined) return failed(limited)
   if (error.status !== 401 && error.status !== 403) return undefined
   const reason = reasonOf(error, credential.token)
-  const said = `${reason}${/[.!?]$/.test(reason) ? "" : "."}`
-  const fix =
-    credential.source === undefined
+  const said = withFullStop(reason)
+  const fix = credential.own
+    ? {
+        refused: `Where Runbooks started, set a new ${token}. Then start Runbooks again and ${again}.`,
+        forbidden: `Where Runbooks started, set a ${token} that may. Then start Runbooks again and ${again}.`,
+      }
+    : credential.source === undefined
       ? {
           refused: `Give this block a new ${token}, then run it again with Branch Name ${branch}.`,
           forbidden: `Give this block a ${token} that may, then run it again with Branch Name ${branch}.`,
@@ -346,7 +348,7 @@ const notAdopted = (
   const why =
     lookup._tag === "NotFound"
       ? `Runbooks found no ${lower} open from ${branch} in ${repository} into ${base}, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name.`
-      : `Runbooks could not look it up, so this block has no outputs: ${failure}${/[.!?]$/.test(failure) ? "" : "."} Run this block again with Branch Name ${branch} to look again.`
+      : `Runbooks could not look it up, so this block has no outputs: ${withFullStop(failure)} Run this block again with Branch Name ${branch} to look again.`
   return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${TOKEN_VARIABLES[provider].name} said: ${reasonOf(error, secret)})`
 }
 
@@ -538,6 +540,7 @@ const pullRequest = (
                   host: credential.host,
                   source: credential.source,
                   variable: credential.from,
+                  own: credential.own,
                 },
                 `run this block again with Branch Name ${branch}`,
                 "push",

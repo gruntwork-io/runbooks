@@ -456,6 +456,21 @@ const isBunShell = (tag: Node | undefined): boolean =>
     tag.object.name === "Bun" &&
     calleeName(tag) === "$")
 
+const COLLECTION_METHODS: ReadonlySet<string> = new Set(["get", "has", "set", "add", "delete"])
+
+const startedCommands = (report: (node: Node, command: string | undefined) => void) => ({
+  CallExpression: (node: Node) => {
+    const name = calleeName(node.callee) ?? ""
+    if (node.callee?.type === "MemberExpression" && COLLECTION_METHODS.has(name)) return
+    const args = node.arguments ?? []
+    const line = SHELL_LINE_CALLS.has(name) ? commandOfLine(args[0]) : undefined
+    report(node, line ?? commandOfCall(args))
+  },
+  TaggedTemplateExpression: (node: Node) => {
+    if (isBunShell(node.tag)) report(node, commandOfLine(node.quasi))
+  },
+})
+
 const gitOutsideOwner = {
   meta: {
     type: "problem",
@@ -473,18 +488,7 @@ const gitOutsideOwner = {
       if (command !== undefined && GIT_COMMAND.test(command))
         context.report({ node, messageId: "started", data: { command, owner: GIT_OWNER } })
     }
-    return {
-      CallExpression: (node: Node) => {
-        const args = node.arguments ?? []
-        const line = SHELL_LINE_CALLS.has(calleeName(node.callee) ?? "")
-          ? commandOfLine(args[0])
-          : undefined
-        report(node, line ?? commandOfCall(args))
-      },
-      TaggedTemplateExpression: (node: Node) => {
-        if (isBunShell(node.tag)) report(node, commandOfLine(node.quasi))
-      },
-    }
+    return startedCommands(report)
   },
 }
 
@@ -508,18 +512,7 @@ const forgeCliOutsideOwner = {
       if (command !== undefined && FORGE_COMMAND.test(command))
         context.report({ node, messageId: "started", data: { command, owner: FORGE_CLI_OWNER } })
     }
-    return {
-      CallExpression: (node: Node) => {
-        const args = node.arguments ?? []
-        const line = SHELL_LINE_CALLS.has(calleeName(node.callee) ?? "")
-          ? commandOfLine(args[0])
-          : undefined
-        report(node, line ?? commandOfCall(args))
-      },
-      TaggedTemplateExpression: (node: Node) => {
-        if (isBunShell(node.tag)) report(node, commandOfLine(node.quasi))
-      },
-    }
+    return startedCommands(report)
   },
 }
 
@@ -772,8 +765,14 @@ const keyName = (key: Node | undefined, computed: boolean | undefined): string |
   computed === true ? plainText(key) : nameOf(key)
 const SAYS_BUG: ReadonlySet<PackageName> = new Set(["core", "platform-node"])
 
-function effectNames(program: Node): { effects: Set<string>; packages: Set<string> } {
-  const effects = new Set(["Effect"])
+interface ModuleNames {
+  readonly modules: Set<string>
+  readonly packages: Set<string>
+}
+
+/** The names a file gives these modules of effect, and those it gives effect itself. */
+function moduleNames(program: Node, wanted: ReadonlyArray<string>): ModuleNames {
+  const modules = new Set(wanted)
   const packages = new Set<string>()
   for (const statement of program.body ?? []) {
     if (statement.type !== "ImportDeclaration") continue
@@ -781,14 +780,29 @@ function effectNames(program: Node): { effects: Set<string>; packages: Set<strin
     for (const specifier of statement.specifiers ?? []) {
       const local = specifier.local?.name
       if (local === undefined) continue
-      if (from === "effect/Effect" && specifier.type !== "ImportSpecifier") effects.add(local)
+      if (wanted.some((name) => from === `effect/${name}`) && specifier.type !== "ImportSpecifier")
+        modules.add(local)
       if (from !== "effect") continue
       if (specifier.type === "ImportNamespaceSpecifier") packages.add(local)
-      else if (nameOf(specifier.imported) === "Effect") effects.add(local)
+      else if (wanted.includes(nameOf(specifier.imported) ?? "")) modules.add(local)
     }
   }
-  return { effects, packages }
+  return { modules, packages }
 }
+
+const isModule = (
+  names: ModuleNames,
+  wanted: ReadonlyArray<string>,
+  node: Node | null | undefined,
+): boolean =>
+  node?.type === "Identifier"
+    ? names.modules.has(node.name ?? "")
+    : node?.type === "MemberExpression" &&
+      node.object?.type === "Identifier" &&
+      names.packages.has(node.object.name ?? "") &&
+      wanted.includes(keyName(node.property, node.computed) ?? "")
+
+const EFFECT_ALONE = ["Effect"]
 
 const dieOutsideBugInRunbooks = {
   meta: {
@@ -814,17 +828,11 @@ const dieOutsideBugInRunbooks = {
       if (node !== undefined)
         context.report({ node, messageId: "promise", data: { owner: BUG_OWNER } })
     }
-    let names = { effects: new Set(["Effect"]), packages: new Set<string>() }
-    const isEffect = (node: Node | null | undefined): boolean =>
-      node?.type === "Identifier"
-        ? names.effects.has(node.name ?? "")
-        : node?.type === "MemberExpression" &&
-          node.object?.type === "Identifier" &&
-          names.packages.has(node.object.name ?? "") &&
-          keyName(node.property, node.computed) === "Effect"
+    let names: ModuleNames = { modules: new Set(EFFECT_ALONE), packages: new Set() }
+    const isEffect = (node: Node | null | undefined): boolean => isModule(names, EFFECT_ALONE, node)
     return {
       Program: (node: Node) => {
-        names = effectNames(node)
+        names = moduleNames(node, EFFECT_ALONE)
       },
       MemberExpression: (node: Node) => {
         report(node.property, keyName(node.property, node.computed))
@@ -844,7 +852,7 @@ const dieOutsideBugInRunbooks = {
       },
       VariableDeclarator: (node: Node) => {
         if (node.id?.type === "Identifier" && node.id.name !== undefined && isEffect(node.init))
-          names.effects.add(node.id.name)
+          names.modules.add(node.id.name)
         if (node.id?.type !== "ObjectPattern" || !isEffect(node.init)) return
         for (const property of node.id.properties ?? [])
           if (keyName(property.key, property.computed) === PROMISE) promise(property.key)
@@ -1062,6 +1070,7 @@ const invisibleClassOutsideOwner = {
 }
 
 const EFFECT_CALLBACKS: ReadonlySet<string> = new Set(["sync", "suspend"])
+const RUNS_CALLBACKS = ["Effect", "Stream", "Layer"]
 
 const noThrowInEffect = {
   meta: {
@@ -1079,18 +1088,21 @@ const noThrowInEffect = {
     const { file } = fileOf(context)
     const pkg = production(context)
     if (pkg === undefined || !SAYS_BUG.has(pkg) || file === BUG_OWNER) return {}
+    let names: ModuleNames = { modules: new Set(RUNS_CALLBACKS), packages: new Set() }
     const runsInAnEffect = (fn: Node & { parent?: Node; generator?: boolean }): boolean => {
       if (fn.generator === true) return true
       const call = fn.parent
       return (
         call?.type === "CallExpression" &&
         call.callee?.type === "MemberExpression" &&
-        call.callee.object?.type === "Identifier" &&
-        /^(?:Effect|Stream|Layer)$/.test(call.callee.object.name ?? "") &&
+        isModule(names, RUNS_CALLBACKS, call.callee.object) &&
         EFFECT_CALLBACKS.has(calleeName(call.callee) ?? "")
       )
     }
     return {
+      Program: (node: Node) => {
+        names = moduleNames(node, RUNS_CALLBACKS)
+      },
       ThrowStatement: (node: Node & { parent?: Node; argument?: Node }) => {
         const thrown = node.argument
         if (thrown?.type === "CallExpression" && calleeName(thrown.callee) === "bugInRunbooksError")

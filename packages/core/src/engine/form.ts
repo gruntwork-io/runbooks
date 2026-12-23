@@ -216,6 +216,9 @@ const shownOf = (listed: ListedOptions): ShownOptions => ({
 
 const optionsFromOutput = (field: Field): boolean => optionsOf(field)?._tag === "FromOutput"
 
+const tooLargeToKeep = (text: string): boolean =>
+  /^-?\d+$/.test(text) && !Number.isSafeInteger(Number(text)) && String(Number(text)) !== text
+
 function typeError(
   field: Field,
   options: ShownOptions | undefined,
@@ -225,7 +228,10 @@ function typeError(
     case "string":
       return typeof value === "string" ? undefined : "Expected text."
     case "int":
-      return Number.isInteger(value) ? undefined : "Expected a whole number."
+      if (Number.isInteger(value)) return undefined
+      return typeof value === "string" && tooLargeToKeep(value)
+        ? "This number is too large for Runbooks to keep exactly."
+        : "Expected a whole number."
     case "float":
       return typeof value === "number" ? undefined : "Expected a number."
     case "bool":

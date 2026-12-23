@@ -599,6 +599,30 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
     }
   })
 
+  it("takes in a reply what it lists of names whose case folds oddly or whose order differs from their lowercase one", async () => {
+    const names = [
+      ..."a_ a B Z z \u0130 i\u0307 i I \u0131 \u00df \u1e9e SS ss \u03a3 \u03c3 \u03c2 K \u212a \u00e9 e\u0301 \u00c9 \ufb01 __proto__ 10 9".split(
+        " ",
+      ),
+      "\u{1f41b} bug",
+      "\u{1f41b} Bug",
+      "bug ",
+      "bug",
+      "\u0130".repeat(MAX_LABEL_CHARS),
+      ...Array.from({ length: MAX_LABELS }, (_, i) => `${i % 2 === 0 ? "Area" : "area"}: ${i}`),
+    ]
+    await withLookups(labelled(names), ({ ask, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh", "pr-gh")
+        const reply = Schema.decodeUnknownSync(LabelsReply)(yield* ask("pr-gh", LABELS))
+        expect(reply._tag === "Labels" && [reply.names.length, reply.truncated]).toEqual([
+          MAX_LABELS,
+          true,
+        ])
+      }),
+    )
+  })
+
   it("fits 1,000 names of the most it takes, in the characters JSON escapes most, in the reply the engine sends", async () => {
     const names = Array.from(
       { length: MAX_LABELS },

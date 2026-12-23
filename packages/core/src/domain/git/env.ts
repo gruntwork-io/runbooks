@@ -4,14 +4,7 @@ import type { GitEnvironment } from "../../services/GitClient.ts"
 import { MAX_WHOLE_LINE_CHARS, type OutputLine } from "../../services/ProcessSpawner.ts"
 import { namedWord, shellQuote } from "../exec/blockEnv.ts"
 import { absoluteEntry, isPathName, pathDelimiter } from "./pathEntries.ts"
-import { withGitConfig } from "./url.ts"
-
-/** An older git ignores this config without a word: the GitClient layer refuses a git older than MINIMUM_GIT_VERSION before it starts any. */
-const UNTRUSTED_REPO_CONFIG = [
-  ["core.fsmonitor", "false"],
-  ["safe.bareRepository", "explicit"],
-  ["protocol.ext.allow", "never"],
-] as const
+import { withRepoGuards } from "./url.ts"
 
 export const MINIMUM_GIT_VERSION = "2.38"
 
@@ -50,7 +43,7 @@ const withSshOptions = (command: string) => {
   }
 }
 
-/** `git rev-parse --local-env-vars`, less GIT_CONFIG_COUNT, which withGitConfig extends, and with GIT_NAMESPACE and GIT_REFERENCE_BACKEND. */
+/** `git rev-parse --local-env-vars`, less GIT_CONFIG_COUNT, whose entries the guards follow, and with GIT_NAMESPACE and GIT_REFERENCE_BACKEND. */
 const REPOSITORY_VARIABLES = [
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_CONFIG",
@@ -111,7 +104,7 @@ export const gitSpawnEnv = (
   if (command) env.GIT_SSH_COMMAND = withSshOptions(command)
   else delete env.GIT_SSH_COMMAND
   withEnglishMessages(env)
-  return gitEnvironment(withGitConfig(env, UNTRUSTED_REPO_CONFIG))
+  return gitEnvironment(withRepoGuards(env))
 }
 
 const OTHER_CATEGORIES = ["LC_CTYPE", "LC_COLLATE", "LC_NUMERIC", "LC_TIME", "LC_MONETARY"]

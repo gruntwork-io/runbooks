@@ -104,7 +104,6 @@ export interface GitClientShape {
     dest: string,
     options?: CloneOptions,
   ) => Effect.Effect<void, GitError | SpawnError>
-  readonly configValue: (key: string) => Effect.Effect<string | undefined, GitError | SpawnError>
   readonly environment: (
     inherited: Readonly<Record<string, string | undefined>>,
     options?: GitEnvironmentOptions,

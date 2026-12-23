@@ -11,6 +11,7 @@ import type { BlockView, EngineClient, WatchMode } from "@runbooks/core/protocol
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { once, openTrusted, type TrustedSession } from "@runbooks/core/test-utils/credentialSession"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { memorySessionDatabase } from "@runbooks/core/test-utils/TestSessionDatabase"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -213,7 +214,7 @@ describe("AwsAuth's request", () => {
     expect(asked.defaultMethod).toEqual(Option.some("credentials"))
   })
 
-  it("declares every name the AWS plugin sets or keeps out of a run, and publishes the region, the expiry and who signed in, how and where, none of them sensitive and no key", () => {
+  it("declares every name the AWS plugin sets, reads a web identity from or keeps out of a run, and publishes the region, the expiry and who signed in, how and where, none of them sensitive and no key", () => {
     expect([...awsAuth.envNames].sort()).toEqual([
       "AWS_ACCESS_KEY_ID",
       "AWS_ACCOUNT_ID",
@@ -222,9 +223,12 @@ describe("AwsAuth's request", () => {
       "AWS_DEFAULT_REGION",
       "AWS_PROFILE",
       "AWS_REGION",
+      "AWS_ROLE_ARN",
+      "AWS_ROLE_SESSION_NAME",
       "AWS_SECRET_ACCESS_KEY",
       "AWS_SECURITY_TOKEN",
       "AWS_SESSION_TOKEN",
+      "AWS_WEB_IDENTITY_TOKEN_FILE",
     ])
     expect(awsAuth.outputs(props({}))).toEqual({
       AWS_REGION: { sensitive: false },
@@ -405,6 +409,9 @@ const AWS_VARIABLES = [
   "AWS_ACCOUNT_ID",
   "AWS_PROFILE",
   "AWS_DEFAULT_PROFILE",
+  "AWS_ROLE_ARN",
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+  "AWS_ROLE_SESSION_NAME",
 ]
 const PUBLISHED_ONLY = ["AWS_ACCOUNT_NAME", "AWS_PRINCIPAL_ARN", "AWS_ROLE_NAME", "AWS_AUTH_TYPE"]
 
@@ -449,6 +456,7 @@ const trusted = <A>(
   use: (s: Opened) => Effect.Effect<A, unknown>,
   environment: Record<string, string> = {},
   watch?: WatchMode,
+  { aws = AWS_FAKE, database = memorySessionDatabase() } = {},
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb", "/state"])
   return Effect.runPromise(
@@ -477,11 +485,11 @@ const trusted = <A>(
             processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...environment },
           }),
         ),
-        Effect.provide(fakeCredentialProviders({ aws: AWS_FAKE })),
+        Effect.provide(fakeCredentialProviders({ aws })),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(makeTestGitClient()),
-        Effect.provide(testSessionStore()),
+        Effect.provide(testSessionStore({ database })),
         Effect.provide(makeTestSpawner()),
         Effect.provide(Layer.succeed(FileSystem, fs)),
       ),
@@ -538,12 +546,39 @@ describe("AwsAuth against the fake", () => {
       person,
     )
 
-  it("gives a script that names an AwsAuth signed in with keys no AWS_PROFILE and no AWS_DEFAULT_PROFILE of the person's", async () => {
+  it("gives a script that names an AwsAuth signed in with keys no profile and no web identity of the person's", async () => {
     const seen = await seenNamingIt(PERSON)
     expect(seen?.AWS_ACCESS_KEY_ID).toBe(KEY_ID)
     expect(seen?.KEPT).toBe("kept")
     expect(Object.keys(seen ?? {})).not.toContain("AWS_PROFILE")
     expect(Object.keys(seen ?? {})).not.toContain("AWS_DEFAULT_PROFILE")
+    expect(Object.keys(seen ?? {})).not.toContain("AWS_ROLE_ARN")
+    expect(Object.keys(seen ?? {})).not.toContain("AWS_WEB_IDENTITY_TOKEN_FILE")
+    expect(Object.keys(seen ?? {})).not.toContain("AWS_ROLE_SESSION_NAME")
+  })
+
+  it("gives the provider the web identity of the environment Runbooks started in, for its detection", async () => {
+    const identity = {
+      AWS_ROLE_ARN: "arn:aws:iam::111111111111:role/machine",
+      AWS_WEB_IDENTITY_TOKEN_FILE: "/var/run/token",
+      AWS_ROLE_SESSION_NAME: "pod",
+    }
+    let given: Record<string, string | undefined> = {}
+    const aws = {
+      ...AWS_FAKE,
+      machine: (environment: Readonly<Record<string, string>>) => {
+        given = Object.fromEntries(Object.keys(identity).map((name) => [name, environment[name]]))
+        return {}
+      },
+    }
+    await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={["env"]} />',
+      (s) => once(s, "aws", "SignedOut"),
+      identity,
+      undefined,
+      { aws },
+    )
+    expect(given).toEqual(identity)
   })
 
   it("gives a script that names it the account's id and the region under both names, and no name it only publishes", async () => {
@@ -2132,6 +2167,54 @@ describe("AwsAuth across a reload", () => {
       {},
       "runbook",
     )
+  })
+})
+
+describe("AwsAuth in a session opened again", () => {
+  it("says who signed in, by credentials and the account's alias, for a login saved with its region alone or with every output", async () => {
+    const { identity: _, ...regionAlone } = {
+      ...AWS_FAKE,
+      fieldNames: { defaultRegion: "AWS_REGION" },
+    }
+    const runbook =
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} ssoAccountId="111111111111" ssoRoleName="Admin" />'
+    for (const [aws, saved] of [
+      [regionAlone, ["AWS_REGION"]],
+      [AWS_FAKE, Object.keys(typedUserOutputs("us-east-1"))],
+    ] as const) {
+      const database = memorySessionDatabase()
+      const before = await trusted(
+        runbook,
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "aws", "SignedOut")
+            yield* s.client.ActOnCredential({
+              session: s.session,
+              block: blockId("aws"),
+              action: {
+                _tag: "SignIn",
+                method: "sso",
+                fields: { ssoStartUrl: Redacted.make("https://example.awsapps.com/start") },
+              },
+            })
+            return yield* once(s, "aws", "Ready")
+          }),
+        {},
+        undefined,
+        { aws, database },
+      )
+      expect(Object.keys(before.outputs ?? {})).toEqual(expect.arrayContaining([...saved]))
+      expect(before.outputs?.["AWS_ACCOUNT_ID"] === undefined).toBe(aws === regionAlone)
+
+      const after = await trusted(runbook, (s) => once(s, "aws", "Ready"), {}, undefined, {
+        database,
+      })
+      expect(after.outputs).toMatchObject({
+        ...typedUserOutputs("us-east-1"),
+        AWS_PRINCIPAL_ARN: { value: expect.stringContaining(":assumed-role/") },
+        AWS_ROLE_NAME: { value: "Admin" },
+      })
+    }
   })
 })
 

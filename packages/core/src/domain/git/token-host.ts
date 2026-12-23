@@ -28,11 +28,15 @@ export const TOKEN_NAMES = {
   gitlab: ["GITLAB_TOKEN"],
 } as const
 
+export const HOST_VARIABLE = { github: "GITHUB_HOST", gitlab: "GITLAB_HOST" } as const
+
 export interface VariablesToken {
   readonly provider: TokenProvider
   readonly variable: string
   readonly token: Redacted.Redacted<string>
   readonly source: BlockId | undefined
+  /** Neither a block nor the block's env gave the variable. */
+  readonly own: boolean
   readonly host: string | undefined
   readonly isFor: string
 }
@@ -130,6 +134,7 @@ const tokenOf = (
     variable,
     token: Redacted.make(token),
     source: source === BLOCK_ENV ? undefined : source,
+    own: source === undefined,
   }
   if ("none" in binding)
     return { ...found, host: undefined, isFor: `for no host, as ${binding.none}` }

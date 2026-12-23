@@ -37,10 +37,20 @@ export function parseShowWhen(raw: unknown): { showWhen?: ShowWhen; problem?: st
   return conditions.length > 0 ? { showWhen: Object.fromEntries(conditions) } : {}
 }
 
+const WHOLE_NUMBER = /^-?(?:0|[1-9]\d*)$/
+
+/** A large whole number is held rounded, so a condition that rounds to the same number names it. */
+const roundsTo = (condition: string, value: number): boolean =>
+  WHOLE_NUMBER.test(condition) && Number(condition) === value
+
 function meets(value: unknown, accepted: readonly string[]): boolean {
   if (Array.isArray(value)) return value.some((element) => meets(element, accepted))
   const compared = conditionValue(value)
-  return compared !== undefined && accepted.includes(compared)
+  if (compared === undefined) return false
+  return (
+    accepted.includes(compared) ||
+    (typeof value === "number" && accepted.some((condition) => roundsTo(condition, value)))
+  )
 }
 
 export const UNDECIDED: unique symbol = Symbol("UNDECIDED")

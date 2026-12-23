@@ -239,4 +239,110 @@ describe("a GitEnvironment", () => {
     ])
       expect(start(env)).toMatchObject({ GIT_TERMINAL_PROMPT: "0" })
   })
+
+  it("takes no GIT_CONFIG variable and no guard's key written out in a call", () => {
+    const built = gitSpawnEnv({}, "linux")
+    // @ts-expect-error the count says how many guards git reads
+    withVariables(built, { GIT_CONFIG_COUNT: "0" })
+    // @ts-expect-error git reads config from it
+    withVariables(built, { GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='true'" })
+    // @ts-expect-error it could replace a guard's key
+    withVariables(built, { GIT_CONFIG_KEY_0: "user.name" })
+    // @ts-expect-error a guard's key
+    withGitConfig(built, [["core.fsmonitor", "true"]])
+    // @ts-expect-error a guard's key, in another case
+    withGitConfig(built, [["core.fsMonitor", "true"]])
+    withGitConfig(built, [
+      ["user.name", "x"],
+      // @ts-expect-error a guard's key after another entry
+      ["core.fsmonitor", "true"],
+    ])
+    withGitConfig(built, [
+      // @ts-expect-error a guard's key before another entry
+      ["core.fsmonitor", "true"],
+      ["user.name", "x"],
+    ])
+    const either = { GIT_AUTHOR_NAME: "x" } as
+      | { GIT_AUTHOR_NAME: string }
+      | { GIT_CONFIG_COUNT: string }
+    // @ts-expect-error it may be the count
+    withVariables(built, either)
+    // @ts-expect-error Windows reads it as the count
+    withVariables(built, { git_config_count: "0" })
+  })
+
+  it("leaves out a GIT_CONFIG variable known only at run time, in any case", () => {
+    const built: Readonly<Record<string, string | undefined>> = gitSpawnEnv({}, "linux")
+    const variables: Record<string, string> = {
+      GIT_CONFIG_COUNT: "0",
+      git_config_parameters: "'core.fsmonitor'='true'",
+      GIT_AUTHOR_NAME: "Someone",
+    }
+    expect(withVariables(built, variables)).toEqual({ ...built, GIT_AUTHOR_NAME: "Someone" })
+  })
+
+  it("leaves out a guard's key known only at run time, and counts the entries it keeps", () => {
+    const built: Readonly<Record<string, string | undefined>> = gitSpawnEnv({}, "linux")
+    const entries: Array<[string, string]> = [
+      ["Core.FSMonitor", "true"],
+      ["core.quotePath", "true"],
+      ["safe.bareRepository", "all"],
+      ["protocol.ext.allow", "always"],
+      ["user.name", "Someone"],
+    ]
+    expect(withGitConfig(built, entries)).toEqual({
+      ...built,
+      GIT_CONFIG_COUNT: "8",
+      GIT_CONFIG_KEY_3: "core.quotePath",
+      GIT_CONFIG_VALUE_3: "true",
+      GIT_CONFIG_KEY_4: "user.name",
+      GIT_CONFIG_VALUE_4: "Someone",
+      GIT_CONFIG_KEY_5: "core.fsmonitor",
+      GIT_CONFIG_VALUE_5: "false",
+      GIT_CONFIG_KEY_6: "safe.bareRepository",
+      GIT_CONFIG_VALUE_6: "explicit",
+      GIT_CONFIG_KEY_7: "protocol.ext.allow",
+      GIT_CONFIG_VALUE_7: "never",
+    })
+  })
+
+  it("writes the guards again after what it adds to an environment that ends in them", () => {
+    const built = gitSpawnEnv({}, "linux")
+    const keys = (env: Readonly<Record<string, string | undefined>>) =>
+      Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => env[`GIT_CONFIG_KEY_${i}`])
+    const guards = ["core.fsmonitor", "safe.bareRepository", "protocol.ext.allow"]
+    const auth = [
+      "credential.helper",
+      "http.https://github.com/.extraHeader",
+      "http.https://github.com/.extraHeader",
+    ]
+    const url = "https://github.com/acme/infra"
+    const included = withGitConfig(built, [["include.path", "/elsewhere"]])
+
+    expect(keys(included)).toEqual([...guards, "include.path", ...guards])
+    expect(keys(withGitHttpAuth(built, url, TOKEN))).toEqual([...guards, ...auth, ...guards])
+    expect(keys(withGitHttpAuth(included, url, TOKEN))).toEqual([
+      ...guards,
+      "include.path",
+      ...guards,
+      ...auth,
+      ...guards,
+    ])
+  })
+
+  it("adds the entries alone to an environment that doesn't end in the guards", () => {
+    expect(withGitConfig({}, [["user.name", "x"]])).toEqual({
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "user.name",
+      GIT_CONFIG_VALUE_0: "x",
+    })
+  })
+
+  it("reads no more than the last entries of a count of any size", () => {
+    expect(withGitConfig({ GIT_CONFIG_COUNT: "999999999" }, [["user.name", "x"]])).toEqual({
+      GIT_CONFIG_COUNT: "1000000000",
+      GIT_CONFIG_KEY_999999999: "user.name",
+      GIT_CONFIG_VALUE_999999999: "x",
+    })
+  })
 })

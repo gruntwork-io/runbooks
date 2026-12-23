@@ -687,54 +687,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     }
   })
 
-  it("reads a config value where Runbooks runs, not in the checkout it was started in", async () => {
-    plain(repo, ["config", "http.sslBackend", "schannel"])
-    expect(plain(repo, ["config", "--get", "http.sslBackend"]).trim()).toBe("schannel")
-    expect(await startedIn(repo, () => run((git) => git.configValue("http.sslBackend")))).toEqual(
-      Result.succeed(undefined),
-    )
-
-    fs.appendFileSync(globalConfig, "[http]\n\tsslBackend = openssl\n")
-    expect(await startedIn(repo, () => run((git) => git.configValue("http.sslBackend")))).toEqual(
-      Result.succeed("openssl"),
-    )
-  })
-
-  it("reads a config value from the user's config, not from the checkout a git hook's GIT_DIR names", async () => {
-    plain(repo, ["config", "http.extraHeader", "X-Planted: yes"])
-    expect(
-      await startedByHookOf(repo, async () => plain(tmp, ["config", "--get", "http.extraHeader"])),
-    ).toBe("X-Planted: yes\n")
-    expect(
-      await startedByHookOf(repo, () => run((git) => git.configValue("http.extraHeader"))),
-    ).toEqual(Result.succeed(undefined))
-
-    fs.appendFileSync(globalConfig, "[http]\n\textraHeader = X-User: yes\n")
-    expect(
-      await startedByHookOf(repo, () => run((git) => git.configValue("http.extraHeader"))),
-    ).toEqual(Result.succeed("X-User: yes"))
-  })
-
-  for (const [where, temporaryFolderOf] of TEMPORARY_FOLDERS) {
-    it(`reads a config value from the user's config, not from the checkout the temporary folder is in (${where})`, async () => {
-      const temporary = temporaryFolderOf(repo)
-      plain(repo, ["config", "http.extraHeader", "X-Hostile: 1"])
-      expect(plain(temporary, ["config", "--get", "http.extraHeader"])).toBe("X-Hostile: 1\n")
-      expect(
-        await withTemporaryFolder(temporary, () =>
-          run((git) => git.configValue("http.extraHeader")),
-        ),
-      ).toEqual(Result.succeed(undefined))
-
-      fs.appendFileSync(globalConfig, "[http]\n\textraHeader = X-User: yes\n")
-      expect(
-        await withTemporaryFolder(temporary, () =>
-          run((git) => git.configValue("http.extraHeader")),
-        ),
-      ).toEqual(Result.succeed("X-User: yes"))
-    })
-  }
-
   it("finds the checkout a folder is in, though the temporary folder is the checkout's own folder", async () => {
     const inside = path.join(repo, "src", "deep")
     fs.mkdirSync(inside, { recursive: true })

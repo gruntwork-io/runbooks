@@ -1,5 +1,5 @@
 import { Effect, Option } from "effect"
-import { cutText } from "../../cut-text.ts"
+import { cutText, withFullStop } from "../../cut-text.ts"
 import { INVISIBLE_CHARACTER } from "../../document/invisible.ts"
 import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import type { ForgeApiError } from "../../services/ForgeClient.ts"
@@ -89,7 +89,7 @@ export const rateLimitText = (
 ): string | undefined => {
   if (error.rateLimited !== true) return undefined
   const said = quoted(error.message, secret)
-  return `${at} takes no more requests for now${outcome === undefined ? "" : `, so ${outcome}`}: ${said}${/[.!?]$/.test(said) ? "" : "."} Wait${error.retryAfterMillis === undefined ? "" : ` ${waitText(error.retryAfterMillis)}`}, then ${again}.`
+  return `${at} takes no more requests for now${outcome === undefined ? "" : `, so ${outcome}`}: ${withFullStop(said)} Wait${error.retryAfterMillis === undefined ? "" : ` ${waitText(error.retryAfterMillis)}`}, then ${again}.`
 }
 
 export const lookupFailureText = (

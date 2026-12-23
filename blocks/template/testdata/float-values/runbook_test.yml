@@ -1,0 +1,14 @@
+version: 1
+tests:
+  - name: float-values
+    steps:
+      - block: count
+        expect: success
+      - block: form
+        expect: success
+      - block: values
+        expect: success
+        assertions:
+          - type: file_equals
+            path: values.txt
+            value: "5 float64\n7 float64\n"

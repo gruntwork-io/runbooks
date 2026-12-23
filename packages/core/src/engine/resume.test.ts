@@ -4979,6 +4979,41 @@ describe("resuming a credential", () => {
     })
   })
 
+  it("still hides, in the reopened session, an unmarked output that holds a secret of the login, also where the login can't be read again", async () => {
+    const naming = (): ScriptedProvider => ({
+      ...inEnvironment(),
+      env: Effect.succeed({
+        ...CLOUD_ENV,
+        values: CLOUD_ENV.values.map((value) =>
+          value.name === "CLOUD_ACCOUNT"
+            ? { ...value, name: "account", value: Redacted.make("tok-SECRET"), to: ["output"] }
+            : value,
+        ),
+      }),
+    })
+    const unread = (): ScriptedProvider => ({
+      ...naming(),
+      detect: () => Effect.fail(new CredentialError({ kind: "network", message: "Offline." })),
+      env: Effect.fail(new CredentialError({ kind: "notSignedIn", message: "Sign in first." })),
+    })
+    for (const again of [naming, unread]) {
+      const on = machine(PINNED)
+      await start(on, signedIn, { providers: { cloud: naming } })
+      const outputs = await start(
+        on,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("cloud", "Ready")
+          return yield* engine.getOutputs({ session: rb.view.session })
+        }),
+        { providers: { cloud: again } },
+      )
+      expect(outputs).toEqual({ cloud: { account: { _tag: "Hidden" } } })
+    }
+  })
+
   it("brings a login that has no role back Ready once trusted, without listing a role", async () => {
     const on = machine('<CloudLogin id="cloud" account="111" />')
     await start(on, signedIn, {
@@ -6166,31 +6201,34 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       GITLAB_TOKEN: "glpat_ambient",
     }
     const SET_FOR_A_RUN = /^(RUNBOOK_|GENERATED_FILES$|REPO_FILES$)/
-    const namesOf = (env: RunEnv) =>
-      Object.keys(env)
-        .filter((name) => !SET_FOR_A_RUN.test(name))
-        .sort()
-    const ran: Array<ReadonlyArray<string>> = []
-    const asked: Array<ReadonlyArray<string>> = []
+    const given = (env: RunEnv) =>
+      Object.fromEntries(
+        Object.entries(env)
+          .filter(([name]) => !SET_FOR_A_RUN.test(name))
+          .map(([name, value]) => [name, Redacted.value(value)]),
+      )
+    const ran: Array<Record<string, string>> = []
+    const asked: Array<Record<string, string>> = []
     const registry = {
       ...REGISTRY,
       Checked: defineTask({
         ...checked,
         effects: ["process"],
         run: (p, input) => {
-          ran.push(namesOf(input.env))
+          ran.push(given(input.env))
           return checked.run(p, input)
         },
         checkResumed: (_p, { env }) =>
           Effect.sync(() => {
-            asked.push(namesOf(env))
+            asked.push(given(env))
             return Option.none()
           }),
       }),
     }
-    for (const [signIn, names] of [
-      ['<GitLogin id="git" />', ["KEPT", "PATH"]],
-      ["", ["GITHUB_TOKEN", "GITLAB_TOKEN", "KEPT", "PATH"]],
+    const plain = { KEPT: "kept", PATH: "/usr/bin:/bin" }
+    for (const [signIn, expected] of [
+      ['<GitLogin id="git" />', plain],
+      ["", { ...plain, GITHUB_TOKEN: "ghp_ambient", GITLAB_TOKEN: "glpat_ambient" }],
     ] as const) {
       ran.length = 0
       asked.length = 0
@@ -6209,7 +6247,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         ),
         { registry, processEnvironment },
       )
-      expect({ ran, asked }).toEqual({ ran: [names], asked: [names] })
+      expect({ ran, asked }).toEqual({ ran: [expected], asked: [expected] })
     }
   })
 

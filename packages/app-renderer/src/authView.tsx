@@ -42,6 +42,7 @@ import {
   whyUnreached,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { NO_ROW } from "@runbooks/ui/command"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import {
   anyShown,
@@ -1161,6 +1162,7 @@ function Picker({
         describedBy={describedBy}
         search={picker.search}
         noMatch={picker.noMatch}
+        selected={named?.value.trim() ?? NO_ROW}
         closed={
           picked === "" ? (
             <span className="auth-picker-empty">{placeholder}</span>
@@ -1200,7 +1202,7 @@ function Picker({
                 aria-label={markedOneLine(`${choice.value} ${choice.label}`)}
                 aria-checked={choice.value === picked}
                 onSelect={() => {
-                  pick(choice.value)
+                  if (choice.value !== picked) pick(choice.value)
                   close()
                 }}
               >
@@ -1253,6 +1255,7 @@ function ChoiceList({
         describedBy={[reasonId, describedBy].filter(Boolean).join(" ") || undefined}
         search="Search…"
         noMatch="Nothing matches."
+        selected={JSON.stringify(row?.value ?? "")}
         filter={holdsTyped}
         closed={
           <span className="auth-picker-picked">
@@ -1280,8 +1283,10 @@ function ChoiceList({
               )}
               aria-checked={each === row}
               onSelect={() => {
-                setPicked(each.value)
-                keep(each.value)
+                if (each !== row) {
+                  setPicked(each.value)
+                  keep(each.value)
+                }
                 close()
               }}
             >
@@ -1321,6 +1326,7 @@ function SearchPopover({
   closed,
   search: placeholder,
   noMatch,
+  selected,
   filter,
   renderRows,
 }: {
@@ -1330,11 +1336,22 @@ function SearchPopover({
   readonly closed: ReactNode
   readonly search: string
   readonly noMatch: string
+  readonly selected: string
   readonly filter?: typeof holdsTyped
   readonly renderRows: (close: () => void) => ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
+  const [active, setActive] = useState<string>()
+  // cmdk names the active row to the search field before React has drawn it.
+  const followActive = (root: HTMLDivElement | null) => {
+    if (root === null) return
+    const read = () => setActive(root.querySelector('[role="option"][aria-selected="true"]')?.id)
+    read()
+    const observer = new MutationObserver(read)
+    observer.observe(root, { subtree: true, childList: true, attributeFilter: ["aria-selected"] })
+    return () => observer.disconnect()
+  }
   const close = () => {
     setOpen(false)
     setSearch("")
@@ -1354,6 +1371,11 @@ function SearchPopover({
           role="combobox"
           aria-describedby={describedBy}
           className="form-choices-picker"
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown") return
+            event.preventDefault()
+            setOpen(true)
+          }}
         >
           {closed}
           <ChevronsUpDown aria-hidden="true" />
@@ -1366,11 +1388,25 @@ function SearchPopover({
           sideOffset={4}
           aria-label={label}
         >
-          <CommandRoot label={`Search ${label}`} {...(filter === undefined ? {} : { filter })}>
-            <CommandInput placeholder={placeholder} value={search} onValueChange={setSearch} />
+          <CommandRoot
+            ref={followActive}
+            label={`Search ${label}`}
+            defaultValue={selected}
+            {...(filter === undefined ? {} : { filter })}
+          >
+            <CommandInput
+              asChild
+              placeholder={placeholder}
+              value={search}
+              onValueChange={setSearch}
+            >
+              <input aria-activedescendant={active} />
+            </CommandInput>
+            <div role="status">
+              <CommandEmpty>{noMatch}</CommandEmpty>
+            </div>
             {/* Workaround: cmdk 1.1.1 sorts rows before new matches mount, so key the list (https://github.com/dip/cmdk/pull/425). */}
             <CommandList key={search} label={label} onPointerMoveCapture={ignoreStillPointer()}>
-              <CommandEmpty>{noMatch}</CommandEmpty>
               {renderRows(close)}
             </CommandList>
           </CommandRoot>
