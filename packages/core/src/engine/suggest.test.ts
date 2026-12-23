@@ -1612,6 +1612,39 @@ describe("a field that starts with the sign-in's current item", () => {
       { page: PREFILLED },
     ))
 
+  const hiding = (suggest: object) =>
+    `${pageOf([
+      { name: "Off", type: "string", default: "off" },
+      { name: "Account", type: "string", ...suggest, showWhen: { Off: ["on"] } },
+      { name: "Extra", type: "string", default: "a", showWhen: { Account: ["111"] } },
+    ])}\n<Run id="reads" inputsId="form" command="echo {{ .inputs.Off }}" />\n`
+  const PLAIN = hiding({})
+
+  it("is waited for from the Reload that adds the first one, until the Reload that takes the last out", () =>
+    withPage(
+      signedInAt("111"),
+      ({ block, save, trust, until }) =>
+        Effect.gen(function* () {
+          const free = { status: { _tag: "Idle" } }
+          yield* trust
+          yield* until("SignedOut")
+          expect(yield* block("reads")).toMatchObject(free)
+          yield* save(hiding({ suggest: suggests("account", { prefill: "current" }) }))
+          expect(yield* block("reads")).toMatchObject({
+            status: {
+              _tag: "Blocked",
+              by: [
+                { _tag: "WaitingFor", block: "form", capability: "values" },
+                { _tag: "WaitingFor", block: "cloud", capability: "run" },
+              ],
+            },
+          })
+          yield* save(PLAIN)
+          expect(yield* block("reads")).toMatchObject(free)
+        }),
+      { page: PLAIN },
+    ))
+
   it("starts empty where the block names no sign-in of its provider", () =>
     withPage(
       signedInAt("111"),
@@ -1788,6 +1821,38 @@ describe("a list read while what it is read under changes", () => {
           },
         ]),
       },
+    )
+  })
+
+  it("with no parent is read again, not given, where the login moves to another account", () => {
+    const gate = Deferred.makeUnsafe<void>()
+    let reads = 0
+    return withPage(
+      {
+        ...signedInAt("111"),
+        choices: () =>
+          Effect.suspend(() => {
+            const first = reads++ === 0
+            const name = first ? "old" : "new"
+            return Effect.as(first ? Deferred.await(gate) : Effect.void, [
+              { value: name, label: name },
+            ])
+          }),
+      },
+      ({ act, asks, signIn, until }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          const asked = yield* Effect.forkChild(asks("Region"))
+          yield* settle
+          yield* act({ _tag: "ChangeTarget", level: "account" })
+          yield* until("ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "account", id: "222" })
+          yield* until("ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "role", id: "Admin" })
+          yield* until("Ready")
+          yield* Deferred.succeed(gate, undefined)
+          expect(yield* Fiber.join(asked)).toEqual(items(["new", "new"]))
+        }),
     )
   })
 

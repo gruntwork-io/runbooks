@@ -42,7 +42,12 @@ export const toBlockId = Schema.decodeSync(BlockId)
 
 export type Linked<A> =
   | { readonly _tag: "Ready"; readonly value: A }
-  | { readonly _tag: "Waiting"; readonly outputs: ReadonlyMap<BlockId, string> }
+  | {
+      readonly _tag: "Waiting"
+      readonly outputs: ReadonlyMap<BlockId, string>
+      /** Set where all, or some, of the wait is for what a `prefill: current` field starts with. */
+      readonly prefill?: "only" | "also"
+    }
   | {
       readonly _tag: "Failed"
       readonly error: string
@@ -56,6 +61,17 @@ export type ValueRender =
   | { readonly _tag: "OutOfTime"; readonly error: string }
 
 export type OutputGiven = Held<string> | "notRun" | "rendering" | undefined
+
+export type Waiting = Extract<Linked<never>, { readonly _tag: "Waiting" }>
+
+export function waitingFor(waits: ReadonlyArray<Waiting>): Waiting {
+  const outputs = new Map<BlockId, string>()
+  for (const wait of waits)
+    for (const [block, key] of wait.outputs) if (!outputs.has(block)) outputs.set(block, key)
+  if (waits.every((wait) => wait.prefill === undefined)) return { _tag: "Waiting", outputs }
+  const prefill = waits.every((wait) => wait.prefill === "only") ? "only" : "also"
+  return { _tag: "Waiting", outputs, prefill }
+}
 
 export interface LinkLookup {
   readonly field: (name: string) => Linked<Held<FieldValue>> | undefined
@@ -466,7 +482,7 @@ function partComesTo(
 ): Linked<Held<string>> {
   const { code } = part
   const fills = fillable(templateOf(code, DEFAULT_POLICY))
-  const waiting = new Map<BlockId, string>()
+  const waits: Waiting[] = []
   let sensitive = false
   const variables = new Map<string, FieldValue>()
   const given = new Map<BlockId, Map<string, string>>()
@@ -474,7 +490,7 @@ function partComesTo(
     const read = readReference(reference, reads)
     if (read._tag === "Failed") return read
     if (read._tag === "Waiting") {
-      for (const [block, key] of read.outputs) if (!waiting.has(block)) waiting.set(block, key)
+      waits.push(read)
       continue
     }
     if (read._tag === "Rendering") return read
@@ -495,7 +511,7 @@ function partComesTo(
       if (read._tag === "Failed") return failed(`reads "${said(name)}", which has an error`)
       if (read._tag === "Rendering") return read
       if (read._tag === "Waiting") {
-        for (const [block, key] of read.outputs) if (!waiting.has(block)) waiting.set(block, key)
+        waits.push(read)
         continue
       }
       sensitive ||= read.value.sensitive
@@ -506,7 +522,7 @@ function partComesTo(
       const output = reads.output(block, key)
       if (output === "rendering") return { _tag: "Rendering" }
       if (output === "notRun") {
-        if (!waiting.has(block)) waiting.set(block, key)
+        waits.push({ _tag: "Waiting", outputs: new Map([[block, key]]) })
         continue
       }
       if (output === undefined) {
@@ -517,7 +533,7 @@ function partComesTo(
       given.set(block, (given.get(block) ?? new Map()).set(key, reveal(output)))
     }
   }
-  if (waiting.size > 0) return { _tag: "Waiting", outputs: waiting }
+  if (waits.length > 0) return waitingFor(waits)
   if (fills) {
     const filled = fillWithin(
       code,
@@ -613,7 +629,7 @@ function combine(
 ): Pick<TemplateRead, "value" | "kept"> {
   const kept = new Set<number>()
   if (over && !typed) return { value: TOO_LONG, kept }
-  const waiting = new Map<BlockId, string>()
+  const waits: Waiting[] = []
   let rendering = false
   let sensitive = field.sensitive
   for (const { index, pieces } of templatesIn(shape)) {
@@ -628,12 +644,11 @@ function combine(
       continue
     }
     for (const state of states) {
-      if (state._tag === "Waiting")
-        for (const [block, key] of state.outputs) if (!waiting.has(block)) waiting.set(block, key)
+      if (state._tag === "Waiting") waits.push(state)
       if (state._tag === "Rendering") rendering = true
     }
   }
-  if (waiting.size > 0) return { value: { _tag: "Waiting", outputs: waiting }, kept }
+  if (waits.length > 0) return { value: waitingFor(waits), kept }
   if (rendering) return { value: { _tag: "Rendering" }, kept }
   const textOf = (pieces: ReadonlyArray<NumberedPiece>): string =>
     pieces

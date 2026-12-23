@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
+import * as nodeFs from "node:fs"
+import * as os from "node:os"
+import * as nodePath from "node:path"
 import { Effect, Layer, Option, Redacted, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { blocksOf } from "@runbooks/blocks-core/registry"
@@ -6,6 +10,7 @@ import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import type { CredentialAction } from "@runbooks/core/credential/lifecycle"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { RunbookReloads, serveEngine } from "@runbooks/core/handlers"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { FieldView, SuggestReply } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { once, openTrusted, type TrustedSession } from "@runbooks/core/test-utils/credentialSession"
@@ -26,6 +31,7 @@ import * as registry from "./index.ts"
 import { CONTOSO, FABRIKAM, MANAGEMENT, WORKLOAD } from "./azure-auth/fake.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
+const CLI = nodePath.resolve(import.meta.dirname, "../packages/cli/src/main.ts")
 const blockId = Schema.decodeSync(BlockId)
 
 const tagWhere = (is: (block: ReturnType<typeof blocksOf>[number]) => boolean): string => {
@@ -56,45 +62,23 @@ interface Form {
   ) => Effect.Effect<unknown, unknown>
   readonly shows: (field: string, block?: string) => Effect.Effect<FieldView | undefined, unknown>
   readonly type: (values: Readonly<Record<string, string>>) => Effect.Effect<unknown, unknown>
+  readonly agentSees: (block: string) => Effect.Effect<unknown, unknown>
   readonly act: (
     action: CredentialAction,
     state: string,
     block?: string,
   ) => Effect.Effect<unknown, unknown>
   readonly save: (runbook: string) => Effect.Effect<unknown, unknown>
+  readonly trusted: TrustedSession
 }
 
 const startOf = (shown: FieldView | undefined) =>
   shown?.resolvedValue?._tag === "Shown" ? shown.resolvedValue.value : shown?.unresolved
 
-const withForm = (
-  provider: string,
-  fields: ReadonlyArray<string>,
+const withRunbook = (
+  runbook: ReadonlyArray<string>,
+  templates: Readonly<Record<string, string>>,
   use: (form: Form) => Effect.Effect<void, unknown>,
-  linked = "",
-): Promise<void> => {
-  const config = `variables:\n${fields.join("\n")}\n`
-  const page = [
-    `<${signInOf(provider)} id="login" title="Sign in" detectCredentials={false} />`,
-    `<${FORM} id="form" suggestFrom={["login"]}>\n\`\`\`yaml\n${config}\`\`\`\n</${FORM}>`,
-    `<${TEMPLATE} id="files" path="files" suggestFrom="login" />`,
-    `<${TEMPLATE} id="inherits" path="files" inputsId="form" suggestFrom="login" />`,
-    `<${RUNS} id="make" command="make" outputs={["region"]} />`,
-    `<${TEMPLATE} id="linked" path="linked" />`,
-  ]
-  const folders = {
-    files: config,
-    linked: `variables:\n  - name: Linked\n    default: "${linked}"\n`,
-  }
-  return onPage(page, folders, (form) =>
-    Effect.andThen(once(form.trusted, "login", "SignedOut"), use(form)),
-  )
-}
-
-const onPage = (
-  page: ReadonlyArray<string>,
-  folders: Readonly<Record<string, string>>,
-  use: (form: Form & { readonly trusted: TrustedSession }) => Effect.Effect<void, unknown>,
   database = memorySessionDatabase(),
 ): Promise<void> =>
   Effect.runPromise(
@@ -102,6 +86,7 @@ const onPage = (
       Effect.gen(function* () {
         const session = yield* openTrusted(RUNBOOK)
         const { client } = session
+        const agent = yield* makeInProcessClient("agent")
         const form = { session: session.session, block: blockId("form") }
         const files = yield* FileSystem
         const reloads = yield* RunbookReloads
@@ -123,6 +108,10 @@ const onPage = (
               "fields" in view ? view.fields?.find((each) => each.name === name) : undefined,
             ),
           type: (values) => client.SetValues({ ...form, values }),
+          agentSees: (block) =>
+            Effect.map(agent.GetBlock({ ...form, block: blockId(block) }), (view) =>
+              "status" in view ? view.status : undefined,
+            ),
           act: (action, state, block = "login") =>
             Effect.andThen(
               client.ActOnCredential({ ...form, block: blockId(block), action }),
@@ -141,7 +130,7 @@ const onPage = (
         }),
       ),
       Effect.provide(fakeCredentialProviders(fakeScripts)),
-      Effect.provide(testSettingsStore()),
+      Effect.provide(testSettingsStore({ agentAccess: true })),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(Layer.merge(makeTestGitHubClient(), makeTestGitLabClient())),
@@ -152,20 +141,41 @@ const onPage = (
           FileSystem,
           testFileSystem(
             {
-              [RUNBOOK]: page.join("\n\n"),
+              [RUNBOOK]: runbook.join("\n\n"),
               ...Object.fromEntries(
-                Object.entries(folders).map(([name, text]) => [
-                  `/rb/${name}/boilerplate.yml`,
+                Object.entries(templates).map(([folder, text]) => [
+                  `/rb/${folder}/boilerplate.yml`,
                   text,
                 ]),
               ),
             },
-            ["/rb", ...Object.keys(folders).map((name) => `/rb/${name}`), "/state"],
+            ["/rb", ...Object.keys(templates).map((folder) => `/rb/${folder}`), "/state"],
           ),
         ),
       ),
     ),
   )
+
+const withForm = (
+  provider: string,
+  fields: ReadonlyArray<string>,
+  use: (form: Form) => Effect.Effect<void, unknown>,
+  linked = "",
+): Promise<void> => {
+  const config = `variables:\n${fields.join("\n")}\n`
+  return withRunbook(
+    [
+      `<${signInOf(provider)} id="login" title="Sign in" detectCredentials={false} />`,
+      `<${FORM} id="form" suggestFrom={["login"]}>\n\`\`\`yaml\n${config}\`\`\`\n</${FORM}>`,
+      `<${TEMPLATE} id="files" path="files" suggestFrom="login" />`,
+      `<${TEMPLATE} id="inherits" path="files" inputsId="form" suggestFrom="login" />`,
+      `<${RUNS} id="make" command="make" outputs={["region"]} />`,
+      `<${TEMPLATE} id="linked" path="linked" />`,
+    ],
+    { files: config, linked: `variables:\n  - name: Linked\n    default: "${linked}"\n` },
+    use,
+  )
+}
 
 const signInWith = (method: string, fields: Readonly<Record<string, string>> = {}) =>
   ({
@@ -630,7 +640,7 @@ const prefilled = ", prefill: current"
 
 describe("a form that suggests, among the runbook's other blocks", () => {
   it("starts what other fields, forms, conditions and scripts read from two sign-ins, and holds each until both are signed in", () =>
-    onPage(
+    withRunbook(
       [
         signInBlock("aws", "cloud"),
         signInBlock("google", "gcp"),
@@ -691,7 +701,7 @@ describe("a form that suggests, among the runbook's other blocks", () => {
     ))
 
   it("gives a second Azure sign-in the tenant the first one is in, once the form it starts is submitted", () =>
-    onPage(
+    withRunbook(
       [
         signInBlock("azure", "login"),
         formOf("form", [field("Tenant", "azure/tenant", prefilled)], 'suggestFrom="login"'),
@@ -726,7 +736,7 @@ describe("a form that suggests, among the runbook's other blocks", () => {
         'suggestFrom="login"',
       ),
     ]
-    return onPage(page("aws"), {}, ({ act, asks, save, trusted }) =>
+    return withRunbook(page("aws"), {}, ({ act, asks, save, trusted }) =>
       Effect.gen(function* () {
         const { client, session } = trusted
         yield* once(trusted, "login", "SignedOut")
@@ -745,7 +755,7 @@ describe("a form that suggests, among the runbook's other blocks", () => {
 
   it("saves the link a field starts with, and nothing of a list it was shown", async () => {
     const database = memorySessionDatabase()
-    await onPage(
+    await withRunbook(
       [
         signInBlock("google", "login"),
         formOf(
@@ -774,5 +784,358 @@ describe("a form that suggests, among the runbook's other blocks", () => {
       `values ${JSON.stringify({ values: { Project: project, Region: "us-central1" }, unedited: ["Project"] })}`,
     )
     expect(saved.filter((row) => /fake-project-prod|europe-west1/u.test(row))).toEqual([])
+  })
+})
+
+type Hidden = Readonly<{
+  form?: ReadonlyArray<string>
+  own?: ReadonlyArray<string>
+  more?: ReadonlyArray<string>
+}>
+
+const SHOW = "  - name: Show\n    type: bool"
+const UNSHOWN = '\n    x-show-when: { Show: "true" }'
+const hiddenProject = `${field("Project", "google/project", ", prefill: current")}${UNSHOWN}`
+const reading = (name: string, text: string, more = "") =>
+  `  - name: ${name}\n    type: string\n    default: "${text}"${more}`
+const yamlOf = (fields: ReadonlyArray<string>) => `variables:\n${fields.join("\n")}\n`
+
+/** A form, a template with its own fields, and two commands, one of which gives an output. */
+const withHidden = (
+  { form = [SHOW], own = [SHOW], more = [] }: Hidden,
+  use: (form: Form) => Effect.Effect<void, unknown>,
+): Promise<void> =>
+  withRunbook(
+    [
+      `<${signInOf("google")} id="login" title="Sign in" detectCredentials={false} />`,
+      `<${FORM} id="form" suggestFrom={["login"]}>\n\`\`\`yaml\n${yamlOf(form)}\`\`\`\n</${FORM}>`,
+      `<${TEMPLATE} id="files" path="files" suggestFrom="login" />`,
+      `<${TEMPLATE} id="inherits" path="files" inputsId="form" suggestFrom="login" />`,
+      `<${RUNS} id="make" command="make" outputs={["region"]} />`,
+      `<${RUNS} id="reads" inputsId="form" command="echo {{ .inputs.Project }}" />`,
+      ...more,
+    ],
+    { files: yamlOf(own) },
+    use,
+  )
+
+const heldBy = (...by: ReadonlyArray<object>) => ({ _tag: "Blocked", by })
+const empty = (block: string, input: string) => ({ _tag: "EmptyInput", block, input })
+const waitsFor = (block: string, capability = "run") => ({ _tag: "WaitingFor", block, capability })
+const FREE = { _tag: "Idle" }
+
+describe("a field with `prefill: current` that the form doesn't show", () => {
+  it("holds nothing where no field reads it, though the block names it", () =>
+    withHidden({ form: [SHOW, hiddenProject], own: [SHOW, hiddenProject] }, ({ status, run }) =>
+      Effect.gen(function* () {
+        yield* run("form")
+        for (const block of ["files", "inherits", "reads"])
+          expect(yield* status(block)).toEqual(FREE)
+      }),
+    ))
+
+  it("holds the shown field that reads it, at once or through hidden ones, until it has the value", () =>
+    withHidden(
+      {
+        own: [
+          SHOW,
+          hiddenProject,
+          reading("Middle", "{{ .Project }}", UNSHOWN),
+          reading("Bucket", "logs-{{ .Middle }}"),
+        ],
+      },
+      ({ act, agentSees, status, shows, typeIn }) =>
+        Effect.gen(function* () {
+          const held = heldBy(empty("files", "Bucket"))
+          expect(yield* status("files")).toEqual(held)
+          expect(yield* agentSees("files")).toEqual(held)
+          yield* googleCli(act)
+          expect(yield* status("files")).toEqual(FREE)
+          expect(startOf(yield* shows("Bucket", "files"))).toBe("logs-fake-project-dev")
+          yield* act({ _tag: "SignOut" }, "SignedOut")
+          expect(yield* status("files")).toEqual(held)
+          yield* typeIn("files", { Bucket: "typed" })
+          expect(yield* status("files")).toEqual(FREE)
+        }),
+    ))
+
+  it("names the shown field in the middle of a chain, and not the one that reads it", () =>
+    withHidden(
+      {
+        own: [
+          SHOW,
+          hiddenProject,
+          reading("Middle", "{{ .Project }}"),
+          reading("Bucket", "logs-{{ .Middle }}"),
+        ],
+      },
+      ({ status }) =>
+        Effect.gen(function* () {
+          expect(yield* status("files")).toEqual(heldBy(empty("files", "Middle")))
+        }),
+    ))
+
+  it("names only the prefilled field where it is shown", () =>
+    withHidden(
+      {
+        own: [
+          field("Project", "google/project", ", prefill: current"),
+          reading("Bucket", "logs-{{ .Project }}"),
+        ],
+      },
+      ({ status }) =>
+        Effect.gen(function* () {
+          expect(yield* status("files")).toEqual(heldBy(empty("files", "Project")))
+        }),
+    ))
+
+  it("holds a value typed with the field's name in it", () =>
+    withHidden(
+      { own: [SHOW, hiddenProject, "  - name: Bucket\n    default: plain"] },
+      ({ status, typeIn }) =>
+        Effect.gen(function* () {
+          expect(yield* status("files")).toEqual(FREE)
+          yield* typeIn("files", { Bucket: "x-{{ .Project }}" })
+          expect(yield* status("files")).toEqual(heldBy(empty("files", "Bucket")))
+        }),
+    ))
+
+  it("holds a field of another form that reads it", () =>
+    withHidden(
+      {
+        form: [SHOW, hiddenProject],
+        own: [reading("Bucket", "logs-{{ .Project }}")],
+        more: [
+          `<${FORM} id="mid" inputsId="form">\n\`\`\`yaml\n${yamlOf([reading("Name", "x-{{ .inputs.Project }}")])}\`\`\`\n</${FORM}>`,
+          `<${RUNS} id="last" inputsId="mid" command="echo {{ .inputs.Name }}" />`,
+        ],
+      },
+      ({ act, status, run }) =>
+        Effect.gen(function* () {
+          yield* run("form")
+          expect(yield* status("inherits")).toEqual(heldBy(empty("inherits", "Bucket")))
+          expect(yield* status("last")).toEqual(heldBy(waitsFor("mid", "values")))
+          yield* googleCli(act)
+          yield* run("mid")
+          expect(yield* status("inherits")).toEqual(FREE)
+          expect(yield* status("last")).toEqual(FREE)
+        }),
+    ))
+
+  it("names the sign-in where the forms between are further down the page than the block that reads them", () => {
+    const locked = "\n    x-locked: true"
+    return withRunbook(
+      [
+        `<${RUNS} id="reads" inputsId="middle" command="echo {{ .inputs.Name }}" />`,
+        formOf("middle", [reading("Name", "x-{{ .inputs.Project }}", locked)], 'inputsId="low"'),
+        formOf("low", [SHOW, hiddenProject], 'suggestFrom="login"'),
+        signInBlock("google", "login"),
+      ],
+      {},
+      ({ act, run, status }) =>
+        Effect.gen(function* () {
+          for (const form of ["low", "middle"]) yield* run(form)
+          const held = heldBy(waitsFor("middle", "values"), waitsFor("login"))
+          expect(yield* status("reads")).toEqual(held)
+          yield* googleCli(act)
+          expect(yield* status("reads")).toEqual(FREE)
+        }),
+    )
+  })
+
+  it("names the sign-in for a locked field two forms away from the prefilled one", () =>
+    withHidden(
+      {
+        form: [SHOW, hiddenProject],
+        more: [
+          `<${FORM} id="mid" inputsId="form">\n\`\`\`yaml\n${yamlOf([reading("Name", "x-{{ .inputs.Project }}", "\n    x-locked: true")])}\`\`\`\n</${FORM}>`,
+          `<${RUNS} id="last" inputsId="mid" command="echo {{ .inputs.Name }}" />`,
+        ],
+      },
+      ({ status, run }) =>
+        Effect.gen(function* () {
+          yield* run("form")
+          yield* run("mid")
+          expect(yield* status("last")).toEqual(
+            heldBy(waitsFor("mid", "values"), waitsFor("login")),
+          )
+        }),
+    ))
+
+  it("gives both reasons to a field that reads it and an output, each once", () =>
+    withHidden(
+      {
+        own: [
+          SHOW,
+          hiddenProject,
+          reading("Bucket", `{{ .Project }}-{{ .outputs.aws.AWS_REGION }}`),
+        ],
+        more: [`<${signInOf("aws")} id="aws" title="AWS" detectCredentials={false} />`],
+      },
+      ({ act, status }) =>
+        Effect.gen(function* () {
+          const aws = waitsFor("aws")
+          expect(yield* status("files")).toEqual(heldBy(aws, empty("files", "Bucket")))
+          yield* googleCli(act)
+          expect(yield* status("files")).toEqual(heldBy(aws))
+          yield* awsSso((action, state) => act(action, state, "aws"))
+          expect(yield* status("files")).toEqual(FREE)
+        }),
+    ))
+
+  it("leaves a hidden field that reads it and an output to wait for the output alone", () => {
+    const fields = [
+      SHOW,
+      hiddenProject,
+      reading("Middle", "{{ .Project }}-{{ .outputs.aws.AWS_REGION }}", UNSHOWN),
+    ]
+    return withHidden(
+      {
+        form: fields,
+        own: fields,
+        more: [`<${signInOf("aws")} id="aws" title="AWS" detectCredentials={false} />`],
+      },
+      ({ status, run }) =>
+        Effect.gen(function* () {
+          yield* run("form")
+          expect(yield* status("files")).toEqual(heldBy(waitsFor("aws")))
+          expect(yield* status("reads")).toEqual(heldBy(waitsFor("form", "values")))
+        }),
+    )
+  })
+
+  it("leaves a hidden default that reads an output to hold its readers", () =>
+    withHidden(
+      { form: [SHOW, reading("Project", "{{ .outputs.make.region }}", UNSHOWN)] },
+      ({ status, run }) =>
+        Effect.gen(function* () {
+          yield* run("form")
+          expect(yield* status("reads")).toEqual(heldBy(waitsFor("form", "values")))
+        }),
+    ))
+
+  const UNDECIDED = [
+    SHOW,
+    hiddenProject,
+    reading("Extra", "on", "\n    x-show-when: { Project: fake-project-dev }"),
+    reading("More", "on", "\n    x-show-when: { Extra: 'on' }"),
+  ]
+
+  it("holds, and names the sign-in, where `x-show-when` reads it", () =>
+    withHidden({ form: UNDECIDED, own: UNDECIDED }, ({ act, status, run, shows }) =>
+      Effect.gen(function* () {
+        const login = waitsFor("login")
+        yield* run("form")
+        expect(yield* status("files")).toEqual(heldBy(login))
+        expect(yield* status("inherits")).toEqual(heldBy(waitsFor("form", "values"), login))
+        expect(yield* status("reads")).toEqual(heldBy(waitsFor("form", "values"), login))
+        yield* googleCli(act)
+        for (const block of ["files", "inherits", "reads"])
+          expect(yield* status(block)).toEqual(FREE)
+        expect(yield* shows("More", "files")).toBeDefined()
+      }),
+    ))
+
+  it("holds nothing where another condition of the `x-show-when` is false", () => {
+    const fields = [
+      SHOW,
+      hiddenProject,
+      reading("Extra", "on", '\n    x-show-when: { Project: fake-project-dev, Show: "true" }'),
+    ]
+    return withHidden({ form: fields, own: fields }, ({ status, run }) =>
+      Effect.gen(function* () {
+        yield* run("form")
+        for (const block of ["files", "inherits", "reads"])
+          expect(yield* status(block)).toEqual(FREE)
+      }),
+    )
+  })
+
+  it("names the sign-in, and not the field, where nobody can type in it", () => {
+    const fields = [
+      `${field("Project", "google/project", ", prefill: current")}\n    x-hidden: true`,
+    ]
+    return withHidden({ form: fields, own: fields }, ({ act, status, run }) =>
+      Effect.gen(function* () {
+        const login = waitsFor("login")
+        yield* run("form")
+        expect(yield* status("files")).toEqual(heldBy(login))
+        expect(yield* status("reads")).toEqual(heldBy(waitsFor("form", "values"), login))
+        yield* googleCli(act)
+        expect(yield* status("files")).toEqual(FREE)
+        expect(yield* status("reads")).toEqual(FREE)
+      }),
+    )
+  })
+
+  it("names the sign-in for a locked field that reads it", () =>
+    withHidden(
+      {
+        own: [SHOW, hiddenProject, reading("Bucket", "{{ .Project }}", "\n    x-locked: true")],
+      },
+      ({ status }) =>
+        Effect.gen(function* () {
+          expect(yield* status("files")).toEqual(heldBy(waitsFor("login")))
+        }),
+    ))
+
+  it("holds for the other cloud's field only while that cloud is chosen and submitted", () => {
+    const form = [
+      "  - name: Cloud\n    type: enum\n    options: [aws, google]\n    default: aws",
+      `${field("Project", "aws/account", ", prefill: current")}\n    x-show-when: { Cloud: aws }`,
+      `${field("Other", "google/project", ", prefill: current")}\n    x-show-when: { Cloud: google }`,
+    ]
+    return withRunbook(
+      [
+        `<${signInOf("google")} id="login" title="Sign in" detectCredentials={false} />`,
+        `<${signInOf("aws")} id="aws" title="AWS" detectCredentials={false} />`,
+        `<${FORM} id="form" suggestFrom={["aws", "login"]}>\n\`\`\`yaml\n${yamlOf(form)}\`\`\`\n</${FORM}>`,
+        `<${RUNS} id="reads" inputsId="form" command="echo {{ .inputs.Project }}" />`,
+      ],
+      {},
+      ({ status, run, type }) =>
+        Effect.gen(function* () {
+          yield* type({ Project: "123" })
+          yield* run("form")
+          expect(yield* status("reads")).toEqual(FREE)
+          yield* type({ Cloud: "google" })
+          yield* run("form")
+          expect(yield* status("reads")).toEqual(heldBy(waitsFor("form", "values")))
+          yield* type({ Cloud: "aws" })
+          yield* run("form")
+          expect(yield* status("reads")).toEqual(FREE)
+        }),
+    )
+  })
+})
+
+describe("`runbooks test` and a hidden field with `prefill: current`", () => {
+  it("leaves a block that reads it through a shown field blocked, and names the field", () => {
+    const runbook = nodeFs.mkdtempSync(`${nodeFs.realpathSync(os.tmpdir())}/runbooks-prefill-`)
+    const files = {
+      "runbook.mdx": `<${signInOf("google")} id="login" title="Sign in" detectCredentials={false} />\n\n<${TEMPLATE} id="files" path="files" suggestFrom="login" />\n`,
+      "files/boilerplate.yml": yamlOf([SHOW, hiddenProject, reading("Bucket", "{{ .Project }}")]),
+      "files/out.txt": "{{ .Bucket }}",
+      "runbook_test.yml": `version: 1\nsettings:\n  use_temp_working_dir: true\ntests:\n  - name: unsigned\n    steps:\n      - block: login\n        expect: skip\n      - block: files\n        expect: success\n`,
+    }
+    nodeFs.mkdirSync(`${runbook}/files`)
+    for (const [file, text] of Object.entries(files))
+      nodeFs.writeFileSync(`${runbook}/${file}`, text)
+    const ran = spawnSync(
+      "/bin/bash",
+      [
+        "-c",
+        'exec env -i PATH="$PATH" HOME="$1" RUNBOOKS_FAKE_CREDENTIALS=1 bun "$2" test "$1"',
+        "-",
+        runbook,
+        CLI,
+      ],
+      { encoding: "utf8", timeout: 60_000 },
+    )
+    nodeFs.rmSync(runbook, { recursive: true, force: true })
+    expect(ran.stdout + ran.stderr).toContain(
+      "got blocked: Waiting for a value for Bucket in files",
+    )
+    expect(ran.status).toBe(1)
   })
 })
