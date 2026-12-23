@@ -840,6 +840,23 @@
       }
     },
     {
+      "files": ["blocks/*-auth/**", "packages/core/src/credential/fake.ts"],
+      "excludeFiles": ["blocks/git-auth/**", "blocks/**/*.test.ts", "blocks/**/*.test.tsx"],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "property": "clipboard",
+            "message": "Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed."
+          },
+          {
+            "property": "trim",
+            "message": "A plugin trims as Rust does, and String.trim doesn't: it removes U+FEFF and keeps U+0085. Use given, givenOf or trimLikeRust from @runbooks/blocks-core/given."
+          }
+        ]
+      }
+    },
+    {
       "files": ["blocks/**/*.ts", "blocks/core/**"],
       "excludeFiles": ["blocks/**/*.test.ts", "blocks/**/testdata/**", "blocks/**/use[A-Z]*.ts"],
       "rules": {
