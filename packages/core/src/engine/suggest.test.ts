@@ -425,6 +425,32 @@ describe("what a field suggests from a sign-in", () => {
       },
     ))
 
+  it("reads a typed parent without the spaces around it, one list for either spelling, and waits under a blank one", () =>
+    withPage(signedInAt("111"), ({ asks, calls, signIn, type }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        const longest = "x".repeat(MAX_CHOICE_PARENT)
+        for (const [typed, parent] of [
+          [" 222 ", "222"],
+          ["222", "222"],
+          [`\t${longest} `, longest],
+        ] as const) {
+          yield* type({ Account: typed, Region: typed })
+          for (const field of ["RoleOf", "Zone"])
+            expect(yield* asks(field)).toMatchObject({ _tag: "Items" })
+          expect(listCalls(calls).slice(-2)).toEqual([
+            ["targets", "role", parent],
+            ["choices", "zone", parent],
+          ])
+        }
+        expect(listCalls(calls)).toHaveLength(4)
+        yield* type({ Account: "  ", Region: "\t" })
+        expect(yield* asks("RoleOf")).toEqual({ _tag: "Waiting", on: ["Account"] })
+        expect(yield* asks("Zone")).toEqual({ _tag: "Waiting", on: ["Region"] })
+        expect(listCalls(calls)).toHaveLength(4)
+      }),
+    ))
+
   it("lists what the provider's own lists hold, a parent sent only where the author names one", () =>
     withPage(signedInAt("111"), ({ asks, calls, signIn, type }) =>
       Effect.gen(function* () {
@@ -496,21 +522,52 @@ describe("what a field suggests from a sign-in", () => {
 
   it("cuts a long name and detail it shows, never the value the field takes", () => {
     const long = "x".repeat(10_000)
+    const value = "v".repeat(MAX_CHOICE_PARENT)
     return withPage(
       {
         ...signedInAt("111"),
-        choices: () => Effect.succeed([{ value: `v${long}`, label: `n${long}`, detail: long }]),
+        choices: () => Effect.succeed([{ value, label: `n${long}`, detail: long }]),
       },
       ({ asks, signIn }) =>
         Effect.gen(function* () {
           yield* signIn
           const reply = yield* asks("Region")
           const [item] = reply._tag === "Items" ? reply.items : []
-          expect(item?.value).toBe(`v${long}`)
+          expect(item?.value).toBe(value)
           for (const shown of [item?.label, item?.detail]) {
             expect(shown).toEndWith("…")
             expect(shown?.length).toBeLessThan(1_000)
           }
+        }),
+    )
+  })
+
+  it("leaves out an item whose value a text box would change, or no list could be read under", () => {
+    const longest = "\u{1F600}".repeat(MAX_CHOICE_PARENT)
+    return withPage(
+      {
+        ...signedInAt("111"),
+        targets: () =>
+          Effect.succeed([
+            { id: "line\nfeed", name: "lf" },
+            { id: "cr", name: "carriage\rreturn" },
+            { id: longest, name: "at the limit" },
+            { id: `${longest}x`, name: "past it" },
+            { id: "short", name: `${longest}x` },
+          ]),
+      },
+      ({ asks, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          expect(yield* asks("Account")).toMatchObject({
+            items: [{ value: "cr" }, { value: longest }, { value: "short" }],
+            more: true,
+          })
+          expect(yield* asks("AccountName")).toMatchObject({
+            items: [{ value: "lf" }, { value: "at the limit" }, { value: "past it" }],
+            more: true,
+          })
+          expect(yield* asks("Account", "lf")).toMatchObject({ items: [], more: true })
         }),
     )
   })

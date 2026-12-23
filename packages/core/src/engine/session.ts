@@ -85,7 +85,7 @@ import {
   viewDataOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
-import type { EnvPrefix } from "@runbooks/blocks-core/given"
+import { type EnvPrefix, trimLikeRust } from "@runbooks/blocks-core/given"
 import {
   Blocker,
   BlockStatus,
@@ -4645,7 +4645,7 @@ const openSession = Effect.fnUntraced(function* (
     const formAt = (index: number) => (index === slot.index ? formNowAt(index) : readFormAt(index))
     const read = lookupFrom(referenceReaderOf(slot, formAt))(reference, false)
     const text = typeof read === "string" ? "" : templateText(read.value)
-    return typeof read === "string" || text === ""
+    return typeof read === "string" || trimLikeRust(text) === ""
       ? { waitsFor: namedAs(reference) }
       : hold(read.sensitive, text)
   }

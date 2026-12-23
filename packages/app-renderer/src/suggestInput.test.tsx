@@ -750,6 +750,11 @@ describe("what stands in place of suggestions", () => {
       options: 1,
     })
     const more = "Not all are listed. Type to find others, or enter your own."
+    for (const typed of ["", "zz"])
+      await says(
+        { ...listOf(), more: true },
+        { typed, announced: more, shown: `${more}Refresh the list`, options: 1 },
+      )
     await says(
       { ...listOf(["1", "one"]), more: true, note: "Only one." },
       {
