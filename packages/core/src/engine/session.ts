@@ -270,6 +270,7 @@ import {
   hasPrefill,
   keptValues,
   prefillWaits,
+  typedWaits,
   reloadedValues,
   readByForm,
   sameEntered,
@@ -3969,7 +3970,7 @@ const openSession = Effect.fnUntraced(function* (
       ...(trust._tag === "Trusted" || decidingAsTrusted ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
-      ...(slot.node.class === "form" ? [] : prefillHeld(slot)),
+      ...(slot.node.class === "form" ? [] : [...prefillHeld(slot), ...heldByOwnTyped(slot)]),
       ...targetBlockersOf(slot),
       ...exclusiveOf(slot),
     ]
@@ -4078,6 +4079,17 @@ const openSession = Effect.fnUntraced(function* (
     if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
     const fields = needsInput(slot.index)
     return fields.length > 0 ? { _tag: "NeedsInput", fields } : undefined
+  }
+
+  const heldByOwnTyped = (slot: Slot): ReadonlyArray<Blocker> => {
+    const form = formNowAt(slot.index)
+    return form === undefined
+      ? []
+      : typedWaits(form, formSourcesOf(slot.index)).map((block) => ({
+          _tag: "WaitingFor",
+          block,
+          capability: "run",
+        }))
   }
 
   const prefillHeld = (slot: Slot): ReadonlyArray<Blocker> => {

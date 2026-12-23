@@ -851,3 +851,48 @@ describe("runbooks test, on a template with a `float` field given a whole number
     expect(out).toContain("Results: 1 passed, 0 failed")
   })
 })
+
+describe("runbooks test, on a template given a value that uses an output", () => {
+  // The testdata's runbook, whose `whoami` gives `account_id`, with a second template after it.
+  const run = (steps: string, name: string) => {
+    const at = nodePath.join(folder, name)
+    nodeFs.cpSync(LINKED_DEFAULTS, at, { recursive: true })
+    const runbook = nodeFs.readFileSync(nodePath.join(at, "runbook.mdx"), "utf8")
+    return runbooksTest(
+      {
+        "runbook.mdx": `${runbook}\n<Template id="t" path="templates/t" />\n`,
+        "templates/t/boilerplate.yml": "variables:\n  - name: Bucket\n    default: plain\n",
+        "templates/t/a.txt": "{{ .Bucket }}",
+        "runbook_test.yml": testFile(
+          steps,
+          '    inputs:\n      t.Bucket: "x-{{ .outputs.whoami.account_id }}"\n',
+        ),
+      },
+      name,
+    )
+  }
+
+  it("fails a step that runs before the output's block, saying why, and fills the value in after it", () => {
+    const early = run("      - block: t\n        expect: success\n", "early")
+    expect(early.out).toContain("Waiting for whoami")
+    expect(early.out).toContain("Results: 0 passed, 1 failed")
+    expect(early.code).toBe(1)
+
+    const after = run(
+      [
+        "      - block: whoami",
+        "        expect: success",
+        "      - block: t",
+        "        expect: success",
+        "        assertions:",
+        "          - type: file_equals",
+        "            path: a.txt",
+        "            value: x-123456789012",
+        "",
+      ].join("\n"),
+      "after",
+    )
+    expect(after.out).toContain("Results: 1 passed, 0 failed")
+    expect(after.code).toBe(0)
+  })
+})
