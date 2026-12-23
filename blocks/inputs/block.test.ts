@@ -1094,7 +1094,7 @@ describe("Inputs", () => {
     ])
   })
 
-  it("lists every long name of a refused runbook beside its other errors, and a file's once for each block that names it", async () => {
+  it("lists every long name of a refused runbook beside its other errors, and a file's once", async () => {
     const name = (letter: string) => letter.repeat(101)
     const cut = (letter: string) => `${letter.repeat(60)}…`
     const long = "is 101 characters long, and can have at most 100"
@@ -1127,7 +1127,23 @@ describe("Inputs", () => {
       inline("b", 7, 1),
       ["badProp", RUNBOOK, 15, "the `path` prop of <Inputs>: Expected string"],
       inFile,
-      inFile,
+    ])
+  })
+
+  it.each([
+    ["two fields of one name", "variables:\n  - name: A\n  - name: A", "two fields are named"],
+    ["a setting of a wrong type", "variables:\n  - name: A\n    type: 5", "the `type`"],
+    ["YAML that doesn't parse", "variables: [", "isn't valid"],
+  ])("shows %s in a named file at each block that names it", async (_, text, problem) => {
+    const runbook = [
+      '<Inputs id="one" path="vars.yml" />',
+      '<Inputs id="two" path="vars.yml" />',
+    ].join("\n\n")
+    const errors = await openErrors(runbook, { "vars.yml": text })
+    const listed = [["badProp", expect.any(Number), expect.stringContaining(problem)]]
+    expect(errors).toEqual([
+      ["one", listed],
+      ["two", listed],
     ])
   })
 

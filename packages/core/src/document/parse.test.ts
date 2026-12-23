@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
+import { posix } from "node:path"
 import { Effect, Result, Schema, Stream } from "effect"
 import {
   ONLY_MARKS_DONE,
@@ -15,7 +16,7 @@ import {
   PermissionBits,
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
-import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
+import { blocksOf, isAlias, isChooser, type Registry } from "@runbooks/blocks-core/registry"
 import * as saidModule from "../domain/boilerplate/said.ts"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
 import { LOG_CHANNELS } from "../domain/exec/logChannels.ts"
@@ -2438,6 +2439,120 @@ describe("parseRunbook", () => {
         ],
         ["badProp", 1, "the `command` prop of <Run>: Expected string"],
       ])
+    })
+
+    const Path = Schema.Struct({ path: RunbookPath })
+    const fileForm = defineForm({
+      name: "FileForm",
+      since: "0.1.0",
+      class: "form",
+      props: Path,
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: (p) => [p.path],
+      outputs: () => ({}),
+      fields: () => Effect.succeed(toyFormSpec([])),
+    })
+    const READING: Registry = {
+      ...TOY_REGISTRY,
+      FileForm: fileForm,
+      FolderForm: defineForm({ ...fileForm, name: "FolderForm" }),
+    }
+    const named = (tag: string, block: string, path: string) =>
+      `<${tag} id="${block}" path="${path}" />`
+    const config = (...names: ReadonlyArray<string>) =>
+      ["variables:", ...names.map((name) => `  - name: ${name}`)].join("\n")
+    const refusedWith = (
+      blocks: ReadonlyArray<string>,
+      files: Readonly<Record<string, readonly [string, string]>>,
+    ) =>
+      configErrors(
+        parseRunbook(
+          blocks.join("\n\n"),
+          READING,
+          { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+          new Map(
+            Object.entries(files).map(([namedAs, [path, text]]): [RunbookPath, FileFact] => [
+              toPath(namedAs),
+              {
+                _tag: "Found",
+                hash: toHash(`sha256:${"0".repeat(64)}`),
+                texts: [
+                  {
+                    path,
+                    text,
+                    bytes: new TextEncoder().encode(text),
+                    mode: PermissionBits.make(0o644),
+                  },
+                ],
+              },
+            ]),
+          ),
+        ),
+      ).map(({ code, location }) => [
+        code,
+        location.file,
+        location.span.start.line,
+        location.block?.id,
+        location.prop,
+      ])
+    const inFile = (file: string, block: string, line = 2) => [
+      "nameTooLong",
+      `demo/${file}`,
+      line,
+      block,
+      "path",
+    ]
+    const VPC = "templates/vpc/boilerplate.yml"
+
+    it.each([
+      ["the folder first", "templates/vpc", VPC],
+      ["the file first", VPC, "templates/vpc"],
+      ["the folder with ./ in front", "./templates/vpc", VPC],
+      ["the file with ./ in front", `./${VPC}`, "templates/vpc"],
+    ])(
+      "lists a file's long field name once, for the first block that names it: %s",
+      (_, first, then) => {
+        const files = Object.fromEntries(
+          [first, then].map((path) => {
+            const file = path.endsWith(".yml") ? path : posix.join(path, "boilerplate.yml")
+            return [path, [file, config(over)] as const]
+          }),
+        )
+        const blocks = [
+          named("FileForm", "a", first),
+          named("FolderForm", "b", then),
+          named("FileForm", "c", first),
+        ]
+        expect(refusedWith(blocks, files)).toEqual([inFile(VPC, "a")])
+      },
+    )
+
+    it("lists the long field names of two files of the same name, each under its own folder", () => {
+      const blocks = [named("FileForm", "a", "one"), named("FileForm", "b", "two")]
+      const files = {
+        one: ["one/boilerplate.yml", config(over)],
+        two: ["two/boilerplate.yml", config(over)],
+      } as const
+      expect(refusedWith(blocks, files)).toEqual([
+        inFile("one/boilerplate.yml", "a"),
+        inFile("two/boilerplate.yml", "b"),
+      ])
+    })
+
+    it("lists each of a file's long field names once", () => {
+      const blocks = [named("FileForm", "a", "vars.yml"), named("FileForm", "b", "vars.yml")]
+      const files = { "vars.yml": ["vars.yml", config(over, `x${over}`)] } as const
+      expect(refusedWith(blocks, files)).toEqual([
+        inFile("vars.yml", "a"),
+        inFile("vars.yml", "a", 3),
+      ])
+    })
+
+    it("checks a file's field names for a later block, when the first that names it only runs it", () => {
+      const blocks = [named("Script", "a", "vars.yml"), named("FileForm", "b", "vars.yml")]
+      const files = { "vars.yml": ["vars.yml", config(over)] } as const
+      expect(refusedWith(blocks, files)).toEqual([inFile("vars.yml", "b")])
     })
   })
 

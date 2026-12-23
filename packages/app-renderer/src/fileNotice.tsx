@@ -2,7 +2,6 @@ import { AlertTriangle, RefreshCw } from "lucide-react"
 import { type ReactNode, useContext, useState } from "react"
 import {
   type DocumentView,
-  eachOnce,
   markedInvisible,
   markedOneLine,
   type ReloadHeld,
@@ -83,7 +82,7 @@ function heldText(held: ReloadHeld, reloadsItself: boolean): string {
         ? "This runbook changed on disk. It reloads once this step stops running:"
         : "This runbook changed on disk. It reloads once these steps stop running:"
     case "Invalid": {
-      const one = eachOnce(held.errors).length === 1
+      const one = held.errors.length === 1
       const then = reloadsItself
         ? `It reloads once ${one ? "this is" : "these are"} fixed:`
         : `Fix ${one ? "this" : "these"}, then reload:`

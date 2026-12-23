@@ -491,14 +491,6 @@ describe("a reload that is held back", () => {
     ])
   })
 
-  it("counts and lists once an error that two blocks report for the file they both name", () => {
-    const error = configError("/work/demo/vars.yml", 2, "The name is too long.")
-    show({ reloadHeld: { _tag: "Invalid", errors: [error, error], warnings: [] } })
-    expect(paragraphs()[0]).toContain("has an error. ")
-    expect(paragraphs()[0]).toContain("Fix this, then reload:")
-    expect(listed()).toEqual(["vars.yml, line 2: The name is too long."])
-  })
-
   it("is heard without its list", async () => {
     show({ reloadHeld: running("deploy") })
     await hears(WAITS)

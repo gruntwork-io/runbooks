@@ -1457,14 +1457,19 @@ class Parse {
     })
   }
 
+  private readonly fieldNameFiles = new Set<string>()
+
   private longFieldNamesAt({ path, where, prop }: NamedFile, texts: RunbookTexts): void {
     const config = boilerplateFileIn(texts, path)
     if (config === undefined) return
+    const file = namedFileLocation(this.options.file, config.file)
+    if (this.fieldNameFiles.has(file)) return
+    this.fieldNameFiles.add(file)
     for (const { line, column, message } of longFieldNamesInFile(config.file, config.text))
       this.error("nameTooLong", message, pointSpan(line, column), {
         block: where,
         ...(prop === undefined ? {} : { prop }),
-        file: namedFileLocation(this.options.file, config.file),
+        file,
       })
   }
 
