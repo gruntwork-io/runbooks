@@ -14,7 +14,10 @@ import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpC
 import { NodeCliEnvironmentLive } from "@runbooks/platform-node/layers/NodeCliEnvironment"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { nodeWasmRuntime } from "@runbooks/platform-node/layers/NodeWasmRuntime"
-import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
+import {
+  ProcessEnvironmentLive,
+  scriptEnvironment,
+} from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
 import { type AtOnce, recordingFolders, removeAtOnce } from "./atOnce.ts"
@@ -28,8 +31,7 @@ import {
 import type { Runbooks } from "./runbooksBinary.ts"
 import { vendoredBoilerplate, vendoredWasm } from "./vendoredBoilerplate.ts"
 
-const env: Record<string, string> = {}
-for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value
+const env = scriptEnvironment(process.platform, process.env)
 
 const RUNBOOKS: Runbooks = { execPath: process.execPath, main: Bun.main }
 

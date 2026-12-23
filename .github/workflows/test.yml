@@ -208,6 +208,9 @@ jobs:
       - name: Check them against the lock
         run: just check-plugins linux-amd64
 
+      - name: Run them through the contract tests
+        run: just test-plugins
+
   test-boilerplate:
     name: Boilerplate Binaries
     needs: stack-tip
@@ -249,22 +252,8 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Ensure Electron binary is installed
-        run: |
-          # Workaround: https://github.com/electron/electron/issues/51619
-          rm -rf node_modules/electron/dist node_modules/electron/path.txt
-          version="$(jq -r .version node_modules/electron/package.json)"
-          for wait in 1 2 4 0; do
-            node node_modules/electron/install.js || true
-            if ls "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" >/dev/null 2>&1; then break; fi
-            if [ "$wait" = 0 ]; then echo "The Electron download failed 4 times, or node is missing." >&2; exit 1; fi
-            sleep "$wait"
-          done
-          zip="$(ls -1 "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" | head -n1)"
-          rm -rf node_modules/electron/dist
-          mkdir -p node_modules/electron/dist
-          unzip -q "$zip" -d node_modules/electron/dist
-          printf 'electron' > node_modules/electron/path.txt
-          test -f node_modules/electron/dist/chrome-sandbox
+        timeout-minutes: 10
+        run: just _electron-binary
 
       - name: Fix Electron chrome-sandbox permissions
         run: |
@@ -312,7 +301,7 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -346,6 +335,42 @@ jobs:
       - name: Run the package's runbooks-test on fixtures
         if: ${{ !cancelled() }}
         run: just check-packaged-cli out/linux-unpacked/resources/bin
+
+      - name: Make the .deb from the packaged app
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: mise x node -- npx electron-builder --linux deb --x64 --prepackaged out/linux-unpacked --publish never -c.deb.compression=zst
+
+      # Ubuntu 22.04 and 24.04 name some of the app's libraries differently.
+      - name: Install the .deb in bare Ubuntu containers
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: |
+          debs=("$PWD"/out/*.deb)
+          declare -A installs
+          for release in 22.04 24.04; do
+            docker run --rm -v "$PWD/.github/scripts/ci:/ci:ro" -v "${debs[0]}:/deb/runbooks.deb:ro" \
+              "ubuntu:$release" /ci/deb-in-container.sh /deb/runbooks.deb >"$RUNNER_TEMP/deb-$release.log" 2>&1 &
+            installs[$release]=$!
+          done
+          failed=0
+          for release in 22.04 24.04; do
+            wait "${installs[$release]}" || { echo "::error::The .deb failed its checks on Ubuntu $release."; failed=1; }
+            echo "::group::Ubuntu $release"
+            cat "$RUNNER_TEMP/deb-$release.log"
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+      - name: Install the .deb
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y ./out/*.deb
+
+      - name: Check the .deb's runbooks command in a terminal
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" .github/scripts/ci/deb-command.sh testdata/sample-runbooks/my-first-runbook
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -390,6 +415,29 @@ jobs:
         shell: bash
         run: just check-packaged-cli resources/bin
 
+      - name: Build the app
+        shell: bash
+        run: just build
+
+      - name: Package the app
+        shell: bash
+        run: mise x node -- npx electron-builder --dir --publish never
+
+      - name: Check the packaged app
+        shell: bash
+        run: just check-packaged-app
+        timeout-minutes: 5
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-packaged-windows-results
+          path: |
+            e2e/test-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
       - name: Check the fixtures out with LF
         if: ${{ !cancelled() }}
         run: bun test scripts/source/fixture-line-endings.test.ts
@@ -397,6 +445,11 @@ jobs:
       - name: Edit a PATH in the registry
         if: ${{ !cancelled() }}
         run: bun test packages/app-main/src/system/windowsPath.test.ts
+
+      - name: Run a script beside a bash.exe
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bun test packages/cli/src/windowsPrograms.test.ts
 
   test-runbooks:
     name: Runbook Tests
@@ -498,22 +551,7 @@ jobs:
 
       - name: Ensure Electron binary is installed
         timeout-minutes: 10
-        run: |
-          # Workaround: https://github.com/electron/electron/issues/51619
-          rm -rf node_modules/electron/dist node_modules/electron/path.txt
-          version="$(jq -r .version node_modules/electron/package.json)"
-          for wait in 1 2 4 0; do
-            node node_modules/electron/install.js || true
-            if ls "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" >/dev/null 2>&1; then break; fi
-            if [ "$wait" = 0 ]; then echo "The Electron download failed 4 times, or node is missing." >&2; exit 1; fi
-            sleep "$wait"
-          done
-          zip="$(ls -1 "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" | head -n1)"
-          rm -rf node_modules/electron/dist
-          mkdir -p node_modules/electron/dist
-          unzip -q "$zip" -d node_modules/electron/dist
-          printf 'electron' > node_modules/electron/path.txt
-          test -f node_modules/electron/dist/chrome-sandbox
+        run: just _electron-binary
 
       - name: Fix Electron chrome-sandbox permissions
         run: |

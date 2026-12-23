@@ -3,6 +3,9 @@
 # core.autocrlf; renderWindowsLauncher gives the batch file its CRLF endings.
 packages/app-main/src/system/cli-launcher/* text eol=lf
 
+# The Linux .deb's command and install scripts, which a shell runs.
+build/deb/* text eol=lf
+
 # The runbooks' fixtures are LF in every checkout, including Windows ones with
 # core.autocrlf, which would write a template with CRLF: it renders CRLF, and a
 # runbook test's file_equals on its output is written with LF.

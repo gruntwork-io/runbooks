@@ -54,6 +54,7 @@ Stop and report the first check that fails.
 
    ```bash
    just check-plugin-pins                                           # exit 0
+   just test-plugins                                                # exit 0
    grep '"version"' resources/plugins.lock | sort -u               # the pinned plugin version
    gh release list -R gruntwork-io/runbooks-plugins --exclude-drafts --limit 1
    ```
@@ -175,12 +176,11 @@ If a job fails, read `gh run view <run id> --log-failed` and report the failing 
 
 ### Not proven before a release
 
-CI packages only the Linux app, as a folder (`electron-builder --dir`), and tests that. Nothing before the release build makes or runs these, so a green build doesn't prove them:
+Before it uploads, the release job starts the packaged macOS app (Apple silicon only, signed when the certificate secret is set) and the packaged Windows app on its runners: each trusts a runbook, renders a file and writes one (`just check-packaged-app`). CI's Windows job does the same with a folder package (`electron-builder --dir`) of its own, and CI's Packaged E2E Tests runs the `@packaged` specs against a Linux one, then installs a `.deb` made from it and runs its `runbooks` command. A green build doesn't prove these:
 
-- The signed and notarized macOS app.
-- The Windows package. The release job builds it and runs `check-packaged-cli` on its CLI, but nobody has run the app on Windows hardware.
-- The installers: `--dir` writes no dmg, zip, AppImage, deb or nsis.
-- The Intel Mac's CLI, which the release never runs either (`check-packaged-cli` runs on the arm64 pass only), and whose cross-compiled signature is valid only once electron-builder signs it.
+- The installers: nothing installs the release's dmg, zip, AppImage, deb or nsis.
+- The Intel Mac's app and CLI, which nothing runs (the release's checks run on the arm64 pass only). The CLI's cross-compiled signature is valid only once electron-builder signs it.
+- Anything only a person's own machine shows, such as Gatekeeper's check of a downloaded app, or Windows' warning about an unsigned installer.
 
 Tell the maintainer these are unproven, so they can install from the draft's assets and try them before publishing.
 

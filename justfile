@@ -51,6 +51,10 @@ check-plugin-schemas: _bun-install
 check-plugin-pins: _bun-install
     mise x bun -- bun scripts/plugins/lock.ts pins
 
+# Run the pinned plugins, for real but offline, through the credential contract tests
+test-plugins: _bun-install fetch-plugins
+    RUNBOOKS_PINNED_PLUGINS=1 mise x bun -- bun test packages/platform-node/src/integration/credential/contract.test.ts packages/platform-node/src/integration/credential/pinned.test.ts
+
 # macOS Finder can write a .DS_Store between readdir and rmdir, failing "Directory not empty".
 # Remove build artifacts
 clean:
@@ -158,11 +162,16 @@ compile-test-cli $target_os="" $target_arch="": _bun-install
 
 runbooks_test := "runbooks-test" + if os() == "windows" { ".exe" } else { "" }
 
-# Run a packaged app's runbooks-test on fixtures that use its bin and wasm folders
+# Run a packaged app's runbooks-test on fixtures that use its bin and wasm folders, and two that run scripts
 check-packaged-cli $bin_dir:
-    "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview
+    "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview blocks/command/testdata/end-to-end
     "$bin_dir/{{runbooks_test}}" test --test "reads the runbook's files from a fresh copy for each run" blocks/command/testdata/runbook-source-files
     env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
+
+[doc("Start the packaged app and check that it trusts a runbook, renders a file and writes one, and on Windows runs a script under the bash on PATH")]
+check-packaged-app: _bun-install
+    mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts --grep "renders each file once trusted"
+    mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts --grep "runs a script under the bash on PATH on Windows"
 
 [positional-arguments]
 [doc("Start the app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]

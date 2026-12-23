@@ -948,13 +948,21 @@ describe("the Electron download's retries", () => {
     )
   const asked = Array.from({ length: MORE_TRIES }, (_, i) => (LIMITS.retryMillis * 2 ** i) / 1000)
 
-  it("are asked, in the justfile and in each test.yml job, as often and as far apart as the fetchers ask", () => {
+  it("are asked by the justfile's recipe as often and as far apart as the fetchers ask, and test.yml installs Electron only by it", () => {
     const recipe = /^_electron-binary:[^\n]*\n((?:[ \t]+[^\n]*\n|\n)+)/m.exec(
       readFileSync(path.join(ROOT, "justfile"), "utf8"),
     )?.[1]
     expect(waitsIn(recipe ?? "")).toEqual([asked])
-    const jobs = waitsIn(readFileSync(path.join(ROOT, ".github/workflows/test.yml"), "utf8"))
-    expect(jobs.length).toBeGreaterThan(0)
-    expect(jobs).toEqual(jobs.map(() => [...asked, 0]))
+    const workflow = readFileSync(path.join(ROOT, ".github/workflows/test.yml"), "utf8")
+    expect(workflow).not.toContain("for wait in")
+    expect(workflow).not.toContain("electron/install.js")
+    expect(workflow).not.toContain("unzip")
+    const { jobs } = Bun.YAML.parse(workflow) as {
+      jobs: Record<string, { steps?: Array<{ run?: string }> }>
+    }
+    const installing = Object.keys(jobs).filter((id) =>
+      jobs[id]?.steps?.some((step) => step.run?.trim() === "just _electron-binary"),
+    )
+    expect(installing).toEqual(["test-e2e", "baseline-gate"])
   })
 })
