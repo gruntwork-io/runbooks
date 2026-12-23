@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Option } from "effect"
-import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
+import { GitHubApiError, GitLabApiError, RetryAfterMillis } from "../../errors/index.ts"
 import type { ForgeApiError } from "../../services/ForgeClient.ts"
 import type { SystemTrustShape } from "../../services/SystemTrust.ts"
 import {
@@ -144,7 +144,8 @@ describe("rateLimitText", () => {
           status: 429,
           message: "Too Many Requests",
           rateLimited: true,
-          retryAfterMillis,
+          retryAfterMillis:
+            retryAfterMillis === undefined ? undefined : RetryAfterMillis.make(retryAfterMillis),
         }),
         "GitHub at github.com",
         "Check again",

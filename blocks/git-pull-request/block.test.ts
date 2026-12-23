@@ -16,7 +16,13 @@ import type {
 import { markdownTree } from "@runbooks/core/document/markdown"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import type { TreeNode } from "@runbooks/core/document/tree"
-import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
+import {
+  type ForgeFailure,
+  GitError,
+  GitHubApiError,
+  GitLabApiError,
+  RetryAfterMillis,
+} from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StatusEntry } from "@runbooks/core/services/GitClient"
 import type {
@@ -628,7 +634,9 @@ const run = async (
       })
   const user = world.user
   const github = makeTestGitHubClient({
-    pullRequestState: stateOf((e) => (e instanceof GitHubApiError ? e : new GitHubApiError(e))),
+    pullRequestState: stateOf((e) =>
+      e instanceof GitHubApiError ? e : new GitHubApiError(e as ForgeFailure),
+    ),
     ...(user === undefined
       ? {}
       : { validateToken: () => Effect.map(Effect.suspend(user), (found) => ({ user: found })) }),
@@ -648,13 +656,15 @@ const run = async (
       Effect.suspend(() => {
         lookups.push({ token, query, ...(host === undefined ? {} : { host }) })
         return Effect.mapError(world.open?.(query) ?? Effect.succeedNone, (error) =>
-          error instanceof GitHubApiError ? error : new GitHubApiError(error),
+          error instanceof GitHubApiError ? error : new GitHubApiError(error as ForgeFailure),
         )
       }),
   })
   const gitlabUser = world.gitlabUser
   const gitlab = makeTestGitLabClient({
-    pullRequestState: stateOf((e) => (e instanceof GitLabApiError ? e : new GitLabApiError(e))),
+    pullRequestState: stateOf((e) =>
+      e instanceof GitLabApiError ? e : new GitLabApiError(e as ForgeFailure),
+    ),
     ...(gitlabUser === undefined
       ? {}
       : {
@@ -676,7 +686,7 @@ const run = async (
       Effect.suspend(() => {
         lookups.push({ token, query, ...(host === undefined ? {} : { host }) })
         return Effect.mapError(world.open?.(query) ?? Effect.succeedNone, (error) =>
-          error instanceof GitLabApiError ? error : new GitLabApiError(error),
+          error instanceof GitLabApiError ? error : new GitLabApiError(error as ForgeFailure),
         )
       }),
   })
@@ -1928,7 +1938,7 @@ describe("GitPullRequest's run", () => {
             status: 429,
             message: echo,
             rateLimited: true,
-            retryAfterMillis: 90_000,
+            retryAfterMillis: RetryAfterMillis.make(90_000),
           }),
         ),
       ])
@@ -2041,7 +2051,7 @@ describe("GitPullRequest's run", () => {
             status: 429,
             message: echo,
             rateLimited: true,
-            retryAfterMillis: 90_000,
+            retryAfterMillis: RetryAfterMillis.make(90_000),
           }),
         ),
         lookupFailing(new GitHubApiError({ status: 500, message: echo })),

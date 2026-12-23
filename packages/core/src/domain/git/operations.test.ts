@@ -4,6 +4,7 @@ import { isValidGitURL, deleteBranch, createPullRequest, createMergeRequest } fr
 import { repositoryChangeSummary } from "../files/changes.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import {
+  type ForgeFailure,
   GitError,
   GitHubApiError,
   GitLabApiError,
@@ -513,7 +514,9 @@ describe("the commit's fallback author, when the token's check fails", () => {
     kind?: "network",
   ) => {
     const used: string[] = []
-    const failure = { status, message: "Bad credentials", ...(kind === undefined ? {} : { kind }) }
+    const message = "Bad credentials"
+    const failure: ForgeFailure =
+      kind === undefined ? { status, message } : { status: 0, message, kind }
     const opened = (p: { readonly headBranch: string }) =>
       Effect.sync(() => {
         used.push("open")

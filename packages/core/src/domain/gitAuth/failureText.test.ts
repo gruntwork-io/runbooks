@@ -1,7 +1,12 @@
 import { describe, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Stream } from "effect"
 import type { ProviderConfig } from "../../credential/provider.ts"
-import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
+import {
+  type ForgeFailure,
+  GitHubApiError,
+  GitLabApiError,
+  RetryAfterMillis,
+} from "../../errors/index.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { GitHubClient, type GitHubClientShape } from "../../services/GitHubClient.ts"
@@ -102,12 +107,17 @@ const ANSWERS: ReadonlyArray<Answer> = [
   },
 ]
 
-const fieldsOf = (answer: Answer, message: string) => ({
-  status: answer.status,
-  message,
-  ...(answer.tls === true && { kind: "tls" as const }),
-  ...(answer.rateLimited === true && { rateLimited: true, retryAfterMillis: 12 * 60_000 }),
-})
+const failureOf = (answer: Answer, message: string): ForgeFailure =>
+  answer.tls === true
+    ? { status: 0, message, kind: "tls" }
+    : {
+        status: answer.status,
+        message,
+        ...(answer.rateLimited === true && {
+          rateLimited: true,
+          retryAfterMillis: RetryAfterMillis.make(12 * 60_000),
+        }),
+      }
 
 const deviceFlowError = async (answer: Answer, message: string, deviceCode: string) => {
   const provider = await opened({
@@ -120,7 +130,7 @@ const deviceFlowError = async (answer: Answer, message: string, deviceCode: stri
           interval: 0,
           expiresIn: 900,
         }),
-      pollOAuthToken: () => Effect.fail(new GitHubApiError(fieldsOf(answer, message))),
+      pollOAuthToken: () => Effect.fail(new GitHubApiError(failureOf(answer, message))),
     } as unknown as GitHubClientShape,
   })
   const result = await Effect.runPromise(
@@ -137,8 +147,8 @@ const firstLeakInSignInErrors = async (hidden: Hidden): Promise<Leak | undefined
   for (const answer of ANSWERS) {
     for (const at of ["github", "gitlab"] as const) {
       const provider = await opened({
-        github: github(new GitHubApiError(fieldsOf(answer, hidden.text))),
-        gitlab: gitlab(new GitLabApiError(fieldsOf(answer, hidden.text))),
+        github: github(new GitHubApiError(failureOf(answer, hidden.text))),
+        gitlab: gitlab(new GitLabApiError(failureOf(answer, hidden.text))),
       })
       const error = Option.getOrThrow(await signInError(provider, at, hidden.token))
       const leak = firstLeak(error.message, hidden.secrets)

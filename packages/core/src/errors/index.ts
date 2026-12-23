@@ -37,27 +37,48 @@ export class PathTraversalError extends Data.TaggedError("PathTraversalError")<{
   readonly message: string
 }> {}
 
-/** Only when no HTTP response came: a 401 or 403 never carries a kind. */
 export type VcsTransportErrorKind = "tls" | "server-cert" | "network"
 
-export class GitHubApiError extends Data.TaggedError("GitHubApiError")<{
-  readonly status: number
-  readonly message: string
-  readonly kind?: VcsTransportErrorKind | undefined
-  readonly rateLimited?: boolean | undefined
-  /** More than 0 and at most a day. */
-  readonly retryAfterMillis?: number | undefined
-  readonly trustNotRead?: string | undefined
-}> {}
+export const MAX_RETRY_AFTER_MILLIS = 24 * 60 * 60 * 1000
 
-export class GitLabApiError extends Data.TaggedError("GitLabApiError")<{
+export const RetryAfterMillis = Schema.Number.check(
+  Schema.isGreaterThan(0),
+  Schema.isLessThanOrEqualTo(MAX_RETRY_AFTER_MILLIS),
+).pipe(Schema.brand("RetryAfterMillis"))
+export type RetryAfterMillis = typeof RetryAfterMillis.Type
+
+interface ForgeErrorFields {
   readonly status: number
   readonly message: string
   readonly kind?: VcsTransportErrorKind | undefined
   readonly rateLimited?: boolean | undefined
-  readonly retryAfterMillis?: number | undefined
+  readonly retryAfterMillis?: RetryAfterMillis | undefined
   readonly trustNotRead?: string | undefined
-}> {}
+}
+
+/** Status 0 is no HTTP response, the one failure a transport kind goes with. */
+export type ForgeFailure =
+  | (Pick<ForgeErrorFields, "message" | "kind" | "trustNotRead"> & {
+      readonly status: 0
+      readonly rateLimited?: undefined
+      readonly retryAfterMillis?: undefined
+    })
+  | (Pick<ForgeErrorFields, "status" | "message" | "rateLimited" | "retryAfterMillis"> & {
+      readonly kind?: undefined
+      readonly trustNotRead?: undefined
+    })
+
+export class GitHubApiError extends Data.TaggedError("GitHubApiError")<ForgeErrorFields> {
+  constructor(failure: ForgeFailure) {
+    super(failure)
+  }
+}
+
+export class GitLabApiError extends Data.TaggedError("GitLabApiError")<ForgeErrorFields> {
+  constructor(failure: ForgeFailure) {
+    super(failure)
+  }
+}
 
 export class PullRequestAlreadyOpen extends Data.TaggedError("PullRequestAlreadyOpen")<{
   readonly refusal: string
