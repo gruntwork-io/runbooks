@@ -48,7 +48,7 @@ const watching = (
     runbook,
     files: () => files,
     copied: () => true,
-    source: () => nodeFs.readFileSync(runbook, "utf8"),
+    lastRead: () => nodeFs.readFileSync(runbook, "utf8"),
     sequence: () => undefined,
     events: () => Stream.never,
     filesChanged: (paths) => note(`files ${paths.join(" ")}`),

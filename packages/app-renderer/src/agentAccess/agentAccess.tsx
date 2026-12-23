@@ -171,7 +171,9 @@ function AgentAccessDialog({ view, control }: Shown) {
             onChange={(event) => control.change({ confirmAgentRuns: event.target.checked })}
           />
           <span>
-            <strong>Ask me before an agent runs a block or uses a login</strong>
+            <strong>
+              Ask me before an agent runs a block, uses a login, or stops or resets what I started
+            </strong>
           </span>
         </label>
 

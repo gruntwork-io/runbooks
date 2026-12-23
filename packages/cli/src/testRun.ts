@@ -575,6 +575,8 @@ const runBlock = (
             return { actual: "fail", message: "The block's next run changed.", view }
           case "NextFilesChanged":
             return { actual: "fail", message: "The block's next files changed.", view }
+          case "OpenedByAgent":
+            return { actual: "fail", message: reason.message, view }
           case "OutputChanged":
             return { actual: "fail", message: "A file the block writes changed.", view }
           case "QuestionGone":

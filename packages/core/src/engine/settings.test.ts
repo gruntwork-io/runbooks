@@ -244,24 +244,10 @@ describe("the settings store", () => {
     expect(stuck.text()).toBe("{not json")
   })
 
-  it("lets an agent read the settings, and refuses its change", async () => {
+  it("lets an agent read the settings", async () => {
     const file = memorySettingsFile(fileOf({ agentAccess: true }))
-    const refused = await withStore(
-      file,
-      (store) =>
-        Effect.gen(function* () {
-          expect((yield* store.get).settings.agentAccess).toBe(true)
-          return yield* store.change({ agentAccess: false, caBundleFile: "/tmp/mine.pem" })
-        }).pipe(Effect.flip),
-      "agent",
-    )
-    expect(refused).toMatchObject({
-      _tag: "Forbidden",
-      command: "ChangeSettings",
-      origin: "agent",
-      reason: "personOnly",
-    })
-    expect(file.replaced).toEqual([])
+    const { settings } = await withStore(file, (store) => store.get, "agent")
+    expect(settings.agentAccess).toBe(true)
   })
 
   it("never saves a setting the protocol does not have, whatever an in-process caller passes", async () => {
@@ -515,18 +501,5 @@ describe("the settings store hiding a key in a runbook", () => {
     const answer = await withStore(file, (store) => store.hide(A, "welcome"))
     expect(answer).toEqual({ _tag: "ReadOnly", problem: { _tag: "Newer", version: 2 } })
     expect(file.replaced).toEqual([])
-  })
-
-  it("refuses an agent", async () => {
-    const refused = await withStore(
-      memorySettingsFile(),
-      (store) => Effect.flip(store.hide(A, "welcome")),
-      "agent",
-    )
-    expect(refused).toMatchObject({
-      _tag: "Forbidden",
-      command: "HideInRunbook",
-      reason: "personOnly",
-    })
   })
 })

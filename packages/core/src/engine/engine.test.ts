@@ -52,7 +52,7 @@ import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test
 import { FileReadError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { countSteps } from "../stepCount.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import {
   type Approval,
   ApprovalId,
@@ -300,7 +300,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
 const withEngine = <A, E>(
   runbook: string,
   scripts: Readonly<Record<string, Script>>,
-  program: Effect.Effect<A, E, Engine | Caller | SettingsStore>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | SettingsStore>,
   origin: Origin = "person",
   database: MemorySessionDatabase = memorySessionDatabase(),
   settings: SettingsChange = {},
@@ -568,20 +568,7 @@ describe("Engine", () => {
     )
   })
 
-  it("forbids an agent to trust a session", async () => {
-    await withEngine(
-      '<Run id="a" command="ok" />',
-      { ok },
-      Effect.gen(function* () {
-        const rb = yield* commandsFor(yield* open)
-        expect((yield* Effect.flip(rb.trust))._tag).toBe("Forbidden")
-        expect((yield* rb.view).trust.trusted).toBe(false)
-      }),
-      "agent",
-    )
-  })
-
-  it("forbids an agent to answer an approval, and holds none for a person to answer", async () => {
+  it("holds no approval for a person to answer that no agent asked for", async () => {
     const approval = Schema.decodeSync(ApprovalId)("a1")
     const answer = (session: SessionId) =>
       Effect.gen(function* () {
@@ -597,12 +584,6 @@ describe("Engine", () => {
         expect(yield* answer(Schema.decodeSync(SessionId)("gone"))).toMatchObject({
           _tag: "UnknownSession",
           session: "gone",
-        })
-        expect(yield* asAgent(answer(session))).toMatchObject({
-          _tag: "Forbidden",
-          command: "ResolveApproval",
-          origin: "agent",
-          reason: "personOnly",
         })
       }),
     )
@@ -1480,6 +1461,63 @@ describe("Engine", () => {
         expect(yield* listedIds).toEqual([answered.session])
       }),
       database,
+    )
+  })
+
+  it("answers agents that share sessions and open a runbook at once with one session", async () => {
+    const files = testFileSystem({ [RUNBOOK]: '<Run id="a" command="ok" />' })
+    await withEngine(
+      "",
+      { ok },
+      Effect.gen(function* () {
+        const views = yield* Effect.all([agentOpen, agentOpen, agentOpen], {
+          concurrency: "unbounded",
+        })
+        const listed = yield* listedIds
+        expect(listed).toHaveLength(1)
+        expect(views.map(({ session }) => session)).toEqual(Array(3).fill(listed[0]))
+      }),
+      "person",
+      undefined,
+      {},
+      undefined,
+      Layer.succeed(FileSystem, {
+        ...files,
+        readFileUpTo: (path, limit) => Effect.andThen(settle, files.readFileUpTo(path, limit)),
+      }),
+      "shared",
+    )
+  })
+
+  it("opens a runbook for an agent that shares sessions once the open before it, whose read never ends, is given up", async () => {
+    const reached = Effect.runSync(Deferred.make<void>())
+    let reads = 0
+    const files = testFileSystem({ [RUNBOOK]: '<Run id="a" command="ok" />' })
+    await withEngine(
+      "",
+      { ok },
+      Effect.gen(function* () {
+        const stuck = yield* Effect.forkChild(agentOpen)
+        yield* Deferred.await(reached)
+        const next = yield* Effect.forkChild(agentOpen)
+        yield* settle
+        expect(next.pollUnsafe()).toBeUndefined()
+        yield* Fiber.interrupt(stuck)
+        const { session } = yield* Fiber.join(next)
+        expect(yield* listedIds).toEqual([session])
+      }),
+      "person",
+      undefined,
+      {},
+      undefined,
+      Layer.succeed(FileSystem, {
+        ...files,
+        readFileUpTo: (path, limit) =>
+          path === RUNBOOK && reads++ === 0
+            ? Effect.andThen(Deferred.succeed(reached, undefined), Effect.never)
+            : files.readFileUpTo(path, limit),
+      }),
+      "shared",
     )
   })
 
@@ -6013,7 +6051,7 @@ describe("the step count, from what the engine sends", () => {
         const reload = (text: string) =>
           Effect.gen(function* () {
             yield* files.writeFile(RUNBOOK, text)
-            yield* (yield* Engine).reloadRunbook(view.session, "read")
+            yield* (yield* RunbookReloads).reload(view.session, "read")
             yield* rb.trust
           })
         expect((yield* counted(view.session)).slice(0, 3)).toEqual([0, 6, 4])

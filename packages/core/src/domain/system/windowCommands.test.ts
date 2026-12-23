@@ -4,16 +4,11 @@ import {
   APP_COMMANDS,
   APP_COMMANDS_HELD,
   type AppCommand,
-  Caller,
-  Forbidden,
-  type Origin,
   WINDOW_COMMANDS,
   WINDOW_COMMANDS_HELD,
   type WindowCommand,
 } from "../../engine/protocol.ts"
 import { type CommandRelay, makeAppCommandRelay, makeWindowCommandRelay } from "./windowCommands.ts"
-
-const as = (origin: Origin) => Effect.provideService(Caller, { origin })
 
 const settle = Effect.gen(function* () {
   for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow
@@ -27,7 +22,7 @@ const watching = (relay: CommandRelay<WindowCommand>, reading?: Deferred.Deferre
         heard.push(command)
         return heard.length === 1 && reading !== undefined ? Deferred.await(reading) : Effect.void
       }),
-    ).pipe(as("person"), Effect.forkScoped)
+    ).pipe(Effect.forkScoped)
     return { heard, fiber }
   })
 
@@ -38,7 +33,7 @@ const untilHeard = (
 ) =>
   Effect.gen(function* () {
     while (heard.length === 0) {
-      yield* relay.send(probe).pipe(as("person"))
+      yield* relay.send(probe)
       yield* settle
     }
   })
@@ -55,7 +50,7 @@ describe("the window command relay", () => {
           yield* untilHeard(relay, two.heard, "find")
           one.heard.length = 0
           two.heard.length = 0
-          for (const command of WINDOW_COMMANDS) yield* relay.send(command).pipe(as("person"))
+          for (const command of WINDOW_COMMANDS) yield* relay.send(command)
           yield* settle
           return [one.heard, two.heard]
         }),
@@ -76,7 +71,7 @@ describe("the window command relay", () => {
           const reading = yield* Deferred.make<void>()
           const watch = yield* watching(relay, reading)
           yield* untilHeard(relay, watch.heard, "preferences")
-          for (const command of sent) yield* relay.send(command).pipe(as("person"))
+          for (const command of sent) yield* relay.send(command)
           yield* Deferred.succeed(reading, undefined)
           while (watch.heard.length < 1 + WINDOW_COMMANDS_HELD) yield* Effect.yieldNow
           yield* settle
@@ -92,7 +87,7 @@ describe("the window command relay", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const relay = yield* makeWindowCommandRelay
-          yield* relay.send("find").pipe(as("person"))
+          yield* relay.send("find")
           const watch = yield* watching(relay)
           yield* untilHeard(relay, watch.heard, "commandPalette")
           return watch.heard[0]
@@ -115,28 +110,10 @@ describe("the window command relay", () => {
     )
     expect(exit).toEqual(Exit.void)
   })
-
-  it("refuses an agent both, as personOnly", async () => {
-    const refused = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const relay = yield* makeWindowCommandRelay
-          return [
-            yield* Effect.flip(relay.send("find").pipe(as("agent"))),
-            yield* Effect.flip(Stream.runCollect(relay.watch).pipe(as("agent"))),
-          ]
-        }),
-      ),
-    )
-    expect(refused).toEqual([
-      new Forbidden({ command: "SendWindowCommand", origin: "agent", reason: "personOnly" }),
-      new Forbidden({ command: "WatchWindowCommands", origin: "agent", reason: "personOnly" }),
-    ])
-  })
 })
 
 describe("the app command relay", () => {
-  it("gives a watch each command a person sends, and refuses an agent both, as personOnly", async () => {
+  it("gives a watch each command sent", async () => {
     const result = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -144,29 +121,19 @@ describe("the app command relay", () => {
           const heard: string[] = []
           yield* Stream.runForEach(relay.watch, ({ command }) =>
             Effect.sync(() => heard.push(command)),
-          ).pipe(as("person"), Effect.forkScoped)
+          ).pipe(Effect.forkScoped)
           while (heard.length === 0) {
-            yield* relay.send("openRunbook").pipe(as("person"))
+            yield* relay.send("openRunbook")
             yield* settle
           }
           heard.length = 0
-          for (const command of APP_COMMANDS) yield* relay.send(command).pipe(as("person"))
+          for (const command of APP_COMMANDS) yield* relay.send(command)
           yield* settle
-          return {
-            heard,
-            refused: [
-              yield* Effect.flip(relay.send("installCli").pipe(as("agent"))),
-              yield* Effect.flip(Stream.runCollect(relay.watch).pipe(as("agent"))),
-            ],
-          }
+          return heard
         }),
       ),
     )
-    expect(result.heard).toEqual([...APP_COMMANDS])
-    expect(result.refused).toEqual([
-      new Forbidden({ command: "SendAppCommand", origin: "agent", reason: "personOnly" }),
-      new Forbidden({ command: "WatchAppCommands", origin: "agent", reason: "personOnly" }),
-    ])
+    expect(result).toEqual([...APP_COMMANDS])
   })
 
   it("keeps, for a watch that falls behind, the latest APP_COMMANDS_HELD it holds, in the order sent", async () => {
@@ -185,12 +152,12 @@ describe("the app command relay", () => {
               watched.push(command)
               return watched.length === 1 ? Deferred.await(reading) : Effect.void
             }),
-          ).pipe(as("person"), Effect.forkScoped)
+          ).pipe(Effect.forkScoped)
           while (watched.length === 0) {
-            yield* relay.send("openRunbook").pipe(as("person"))
+            yield* relay.send("openRunbook")
             yield* settle
           }
-          for (const command of sent) yield* relay.send(command).pipe(as("person"))
+          for (const command of sent) yield* relay.send(command)
           yield* Deferred.succeed(reading, undefined)
           for (let turn = 0; turn < 1_000 && watched.length < 1 + APP_COMMANDS_HELD; turn++)
             yield* Effect.yieldNow

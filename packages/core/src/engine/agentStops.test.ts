@@ -23,7 +23,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { FileSystem } from "../services/FileSystem.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import {
   type Approval,
   type ApprovalId,
@@ -136,7 +136,7 @@ const session = Effect.gen(function* () {
     outputs: Effect.map(engine.getOutputs({ session: id }), (outputs) => outputs["job"]?.["url"]),
     settings: (change: SettingsChange) =>
       Effect.flatMap(SettingsStore, (settings) => settings.change(change)),
-    reload: engine.reloadRunbook(id, "read"),
+    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(id, "read")),
     events: Effect.map(engine.readEvents({ session: id, timeoutMillis: 0 }), (page) =>
       page.events.flatMap(({ event }): ReadonlyArray<Approval["action"] | boolean> =>
         event._tag === "ApprovalRequested"
@@ -162,7 +162,7 @@ const machine = (runbook: string): Machine => ({
 const withSession = <A, E>(
   on: string | Machine,
   scripts: Readonly<Record<string, Script>>,
-  use: (rb: Session) => Effect.Effect<A, E, Engine | Caller | SettingsStore>,
+  use: (rb: Session) => Effect.Effect<A, E, Engine | RunbookReloads | Caller | SettingsStore>,
   settings: SettingsChange = { agentAccess: true },
 ): Promise<A> => {
   const { files, database } = typeof on === "string" ? machine(on) : on
@@ -533,7 +533,10 @@ describe("whose a run is, once the runbook is opened again", () => {
       readonly [
         string,
         string,
-        (rb: Session, by: "person" | "agent") => Effect.Effect<unknown, unknown, Engine | Caller>,
+        (
+          rb: Session,
+          by: "person" | "agent",
+        ) => Effect.Effect<unknown, unknown, Engine | RunbookReloads | Caller>,
       ]
     > = [
       ["Done", "job", (rb, by) => (by === "agent" ? agentRan(rb, "job") : rb.run("job"))],

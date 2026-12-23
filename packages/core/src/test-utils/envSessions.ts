@@ -20,7 +20,7 @@ import type {
 } from "../credential/lifecycle.ts"
 import type { CredentialProviders } from "../credential/provider.ts"
 import type { Registry } from "@runbooks/blocks-core/registry"
-import { Engine, type LiveEnvironment } from "../engine/engine.ts"
+import { Engine, type LiveEnvironment, RunbookReloads } from "../engine/engine.ts"
 import type { FormValues } from "../engine/session.ts"
 import type { SettingsStore } from "../engine/settings.ts"
 import {
@@ -359,6 +359,7 @@ export const withEnvSession = <A>(
   return Effect.runPromise(
     Effect.gen(function* () {
       const engine = yield* Engine
+      const reloads = yield* RunbookReloads
       const files = yield* FileSystem
       const opened = yield* engine.openSession({ path: setup.file })
       if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
@@ -433,7 +434,7 @@ export const withEnvSession = <A>(
         reload: (runbook) =>
           Effect.gen(function* () {
             yield* files.writeFile(setup.file, runbook)
-            yield* engine.reloadRunbook(session, "read")
+            yield* reloads.reload(session, "read")
             const reloaded = yield* engine.getSession({ session })
             yield* engine.trustSession({ session, hash: reloaded.trust.hash })
           }),

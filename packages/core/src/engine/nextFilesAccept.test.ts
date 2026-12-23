@@ -21,7 +21,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask } from "../test-utils/views.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import { Caller, type SettingsChange } from "./protocol.ts"
 import { SettingsStore } from "./settings.ts"
 
@@ -213,7 +213,7 @@ const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
 
 const withEngine = <A, E>(
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
   tag: "Writer" | "Asking" = "Writer",
 ): Promise<A> => {
   gates.clear()
@@ -556,7 +556,10 @@ describe("an agent's run that would wait for approval", () => {
 
 describe("an accept of next files that comes after the render was let go", () => {
   const after: ReadonlyArray<
-    readonly [string, (rb: Changed) => Effect.Effect<unknown, unknown, FileSystem | Caller>]
+    readonly [
+      string,
+      (rb: Changed) => Effect.Effect<unknown, unknown, FileSystem | Caller | RunbookReloads>,
+    ]
   > = [
     [
       "a reload",
@@ -564,7 +567,7 @@ describe("an accept of next files that comes after the render was let go", () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem
           yield* fs.writeFile(RUNBOOK, `${runbook("Writer")}\n\nMore.\n`)
-          yield* rb.engine.reloadRunbook(rb.session, "read")
+          yield* (yield* RunbookReloads).reload(rb.session, "read")
         }),
     ],
     ["a reset", (rb) => rb.engine.resetBlock(rb.target("gen"))],

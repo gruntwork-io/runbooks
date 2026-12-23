@@ -16,9 +16,7 @@ import type { FileHead, FileSystem } from "../services/FileSystem.ts"
 import { MAX_SETTINGS_BYTES, SettingsFile } from "../services/SettingsFile.ts"
 import { readLegacySettings } from "./legacySettings.ts"
 import {
-  Caller,
   type ChangeSettingsResult,
-  Forbidden,
   HIDDEN_LIMITS,
   HiddenKey,
   type Settings,
@@ -49,11 +47,11 @@ export interface SettingsStoreShape {
   readonly get: Effect.Effect<SettingsView>
   readonly change: (
     changes: SettingsChange,
-  ) => Effect.Effect<ChangeSettingsResult, Forbidden | SettingsNotSaved, Caller>
+  ) => Effect.Effect<ChangeSettingsResult, SettingsNotSaved>
   readonly hide: (
     runbook: string,
     key: string,
-  ) => Effect.Effect<ChangeSettingsResult, Forbidden | SettingsNotSaved, Caller>
+  ) => Effect.Effect<ChangeSettingsResult, SettingsNotSaved>
   readonly watch: Stream.Stream<SettingsView>
 }
 
@@ -238,13 +236,6 @@ const make = <R>(
 
         change: (changes) =>
           Effect.gen(function* () {
-            const { origin } = yield* Caller
-            if (origin !== "person")
-              return yield* new Forbidden({
-                command: "ChangeSettings",
-                origin,
-                reason: "personOnly",
-              })
             // The schema's message stays out: a proxy URL it refuses may hold a password.
             const decoded = yield* Schema.decodeUnknownEffect(SettingsChange)(changes).pipe(
               Effect.catch(() => bugInRunbooks("a settings change does not match its schema")),
@@ -261,13 +252,6 @@ const make = <R>(
 
         hide: (runbook, key) =>
           Effect.gen(function* () {
-            const { origin } = yield* Caller
-            if (origin !== "person")
-              return yield* new Forbidden({
-                command: "HideInRunbook",
-                origin,
-                reason: "personOnly",
-              })
             if (runbook.length > HIDDEN_LIMITS.runbookPath)
               return yield* new SettingsNotSaved({
                 file: file.path,

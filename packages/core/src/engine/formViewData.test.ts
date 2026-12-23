@@ -14,7 +14,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import {
   type BlockView,
   Caller,
@@ -43,7 +43,10 @@ const makeGate = (): Gate => ({
 const withFolders = <A, E>(
   runbook: string,
   files: Readonly<Record<string, string>>,
-  program: (fs: FileSystemShape, reads: Reads) => Effect.Effect<A, E, Engine | Caller>,
+  program: (
+    fs: FileSystemShape,
+    reads: Reads,
+  ) => Effect.Effect<A, E, Engine | RunbookReloads | Caller>,
   {
     links = {},
     gates = {},
@@ -112,7 +115,7 @@ const commandsFor = (view: SessionView) =>
       run: (block: string) => engine.runBlock(target(block)),
       wait: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 5000 }),
       reset: (block: string) => engine.resetBlock(target(block)),
-      reload: engine.reloadRunbook(session, "read"),
+      reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
       set: (block: string, path: string) =>
         engine.setValues({ ...target(block), values: { path } }),
       document: engine.getDocument({ session }),
