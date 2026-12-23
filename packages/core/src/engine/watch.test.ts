@@ -1637,6 +1637,40 @@ describe("a session's watcher", () => {
       expect(result).toEqual({ _tag: "Shown", value: "v2\n" })
     })
 
+    it("keeps an agent's run that waits for approval at that second read when nothing changed, and withdraws it for an unreported save", async () => {
+      const waitsAfter = async (save: boolean) => {
+        const { result } = await withWatch(
+          (watched) =>
+            Effect.gen(function* () {
+              const rb = yield* opened("runbookAndFiles")
+              yield* rb.trust
+              yield* tick(DEBOUNCE)
+              const asked = yield* Effect.provideService(rb.start("copy"), Caller, {
+                origin: "agent",
+              })
+              if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+              const before = folderReads(watched)
+              if (save) {
+                watched.dropping = true
+                yield* rb.write("/rb/lib.sh", "v2\n")
+                yield* settle
+                watched.dropping = false
+              }
+              yield* tick(SETTLES_IN)
+              yield* tick(DEBOUNCE)
+              return {
+                reads: folderReads(watched) - before,
+                waits: asTask(yield* rb.block("copy")).approval?.approval === asked.approval,
+              }
+            }),
+          { runbook: COPIES, files: COPY_FILES, settings: { agentAccess: true } },
+        )
+        return result
+      }
+      expect(await waitsAfter(false)).toEqual({ reads: 1, waits: true })
+      expect(await waitsAfter(true)).toEqual({ reads: 1, waits: false })
+    })
+
     it("may fail at its start, and a named file saved unreported just after shows all the same", async () => {
       const { result } = await withWatch(
         (watched) =>
