@@ -163,19 +163,19 @@ test.describe("Finish in the window", () => {
     await expect(done.getByText("Next: tell your team.")).toHaveCount(0)
     await expect(done.getByText("You finished this runbook!")).toHaveCount(0)
 
-    await done.getByRole("button", { name: "Finish", exact: true }).click()
-    await expect(done.getByText("You finished this runbook!")).toBeVisible()
-    await expect(done.getByText("Next: tell your team.")).toBeVisible()
-    await expect(confetti(page)).toHaveCount(1)
-    await page.keyboard.press("Escape")
-    await expect(confetti(page)).toHaveCount(0, { timeout: 1000 })
-
     await warned.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(warned.locator(".block-status")).toHaveText("Finished, with something to look at")
     await drawn(page)
     await expect(warned.getByText("Next: look at what it warned about.")).toHaveCount(0)
     await expect(warned.getByText("You finished this runbook!")).toHaveCount(0)
     expect(await confetti(page).count()).toBe(0)
+
+    await done.getByRole("button", { name: "Finish", exact: true }).click()
+    await expect(done.getByText("You finished this runbook!")).toBeVisible()
+    await expect(done.getByText("Next: tell your team.")).toBeVisible()
+    await expect(confetti(page)).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(confetti(page)).toHaveCount(0, { timeout: 1000 })
   })
 
   test("fires no confetti while the system asks for less motion, nor for a Finish it draws again already passed", async ({

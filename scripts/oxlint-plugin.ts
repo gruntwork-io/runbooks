@@ -497,12 +497,15 @@ const TEST_MODULE = /(^|\/)[^/]+\.(test|spec)(\.[cm]?[jt]sx?)?$/
 
 const CELEBRATE = "@runbooks/ui/celebrate"
 const CELEBRATE_OWNER = "packages/app-renderer/src/live.ts"
+const CONFETTI = /^canvas-confetti($|\/)/
 
 const celebrateOutsideOwner = {
   meta: {
     type: "problem",
     docs: { description: "Only the window's event reader starts the confetti" },
     messages: {
+      confetti:
+        "Only packages/ui imports {{spec}}. Start the confetti with `celebrate` from @runbooks/ui/celebrate, which only {{owner}} imports.",
       celebrate:
         "Only {{owner}} imports {{spec}}. It reads the session's events, so the confetti bursts once for the engine's SessionFinished. A view, or another file of the window, draws from what live.ts publishes.",
     },
@@ -511,15 +514,18 @@ const celebrateOutsideOwner = {
   create(context: Context) {
     const { file } = fileOf(context)
     const pkg = packageOf(file)
-    if (pkg === undefined || pkg === "ui" || file === CELEBRATE_OWNER || isTest(file)) return {}
+    if (pkg === "ui") return {}
+    const celebrates = pkg === undefined || file === CELEBRATE_OWNER || isTest(file)
     return imports((node) => {
       const spec = specOf(node)
-      if (spec !== CELEBRATE) return
-      context.report({
-        node: node.source,
-        messageId: "celebrate",
-        data: { owner: CELEBRATE_OWNER, spec },
-      })
+      if (spec === undefined) return
+      const messageId = CONFETTI.test(spec)
+        ? "confetti"
+        : spec === CELEBRATE && !celebrates
+          ? "celebrate"
+          : undefined
+      if (messageId === undefined) return
+      context.report({ node: node.source, messageId, data: { owner: CELEBRATE_OWNER, spec } })
     })
   },
 }

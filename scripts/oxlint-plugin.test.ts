@@ -502,6 +502,21 @@ describe("celebrate-outside-owner", () => {
     )
   })
 
+  it("reports an import of canvas-confetti outside the kit, in the event reader too", () => {
+    const fires = 'import confetti from "canvas-confetti"\nexport const a = confetti\n'
+    const found = lint({
+      "packages/app-renderer/src/frame.tsx": fires,
+      "packages/app-renderer/src/live.ts": fires,
+      "packages/ui/src/celebrate.ts": fires,
+    })
+    expect(brief(found)).toEqual([
+      "celebrate-outside-owner packages/app-renderer/src/frame.tsx:1",
+      "celebrate-outside-owner packages/app-renderer/src/live.ts:1",
+    ])
+    expect(found[0]?.message).toStartWith("Only packages/ui imports canvas-confetti.")
+    expect(found[0]?.message).toContain("@runbooks/ui/celebrate")
+  })
+
   it("leaves the event reader, the kit, tests and files outside the packages alone", () => {
     const celebrates =
       'import { celebrate } from "@runbooks/ui/celebrate"\nexport const a = celebrate\n'
