@@ -977,6 +977,319 @@ describe("a boilerplate config's form", () => {
   })
 })
 
+describe("a field's `x-suggest`", () => {
+  const variable = (name: string, more: Readonly<Record<string, unknown>>) => ({ name, ...more })
+  const form = (...variables: ReadonlyArray<Readonly<Record<string, unknown>>>) =>
+    readBoilerplateForm({ variables })
+  const problemsOf = (...variables: ReadonlyArray<Readonly<Record<string, unknown>>>) =>
+    form(...variables).problems
+  const at = (index: number, ...keys: ReadonlyArray<string>) => [
+    "variables",
+    index,
+    "x-suggest",
+    ...keys,
+  ]
+  const suggestOfField = (spec: { readonly fields: ReadonlyArray<Field> }, name: string) => {
+    const field = spec.fields.find((each) => each.name === name)
+    return field !== undefined && (field.type === "string" || field.type === "list")
+      ? field.suggest
+      : "not a string or list"
+  }
+
+  it("reads `from` as the provider and the list, `value` as id unless it says name, and `parent` and `prefill: current` as written, on a string or a list", () => {
+    const { spec, problems, warnings } = form(
+      variable("Region", { "x-suggest": { from: "aws/region", prefill: "current" } }),
+      variable("Role", {
+        "x-suggest": { from: "aws/role", parent: "{{ .Account }}", value: "name" },
+      }),
+      variable("Zones", { type: "list", "x-suggest": { from: "google/zone" } }),
+      variable("Who", { "x-suggest": { from: "azure/principal" } }),
+      variable("Plain", {}),
+    )
+    expect({ problems, warnings }).toEqual({ problems: [], warnings: [] })
+    expect(
+      ["Region", "Role", "Zones", "Who", "Plain"].map((name) => suggestOfField(spec, name)),
+    ).toEqual([
+      { provider: "aws", list: "region", value: "id", prefill: "current" },
+      { provider: "aws", list: "role", parent: "{{ .Account }}", value: "name" },
+      { provider: "google", list: "zone", value: "id" },
+      { provider: "azure", list: "principal", value: "id" },
+      undefined,
+    ])
+  })
+
+  it("refuses an `x-suggest` that isn't a map, a key it doesn't take with the nearest one, and a `from` missing or not written <provider>/<list>, each at its path", () => {
+    expect(
+      problemsOf(
+        variable("A", { "x-suggest": "aws/region" }),
+        variable("B", { "x-suggest": { from: "aws/region", prefil: "current", other: 1 } }),
+        variable("C", { "x-suggest": { value: "id" } }),
+        variable("D", { "x-suggest": { from: "aws" } }),
+        variable("E", { "x-suggest": { from: "/region" } }),
+        variable("F", { "x-suggest": { from: "aws/" } }),
+        variable("G", { "x-suggest": { from: "aws/region/extra" } }),
+        variable("H", { "x-suggest": { from: 3 } }),
+      ),
+    ).toEqual([
+      {
+        path: at(0),
+        message:
+          'the `x-suggest` of the field "A" must be a map with a `from`, such as { from: aws/region }',
+      },
+      {
+        path: at(1, "prefil"),
+        message:
+          'the `x-suggest` of the field "B" has no `prefil` setting (did you mean "prefill"?): it takes from, parent, value, prefill',
+      },
+      {
+        path: at(1, "other"),
+        message:
+          'the `x-suggest` of the field "B" has no `other` setting: it takes from, parent, value, prefill',
+      },
+      {
+        path: at(2),
+        message:
+          'the `x-suggest` of the field "C" needs a `from`, written <provider>/<list>, such as aws/region',
+      },
+      ...(
+        [
+          ["D", "aws"],
+          ["E", "/region"],
+          ["F", "aws/"],
+          ["G", "aws/region/extra"],
+        ] as const
+      ).map(([name, from], index) => ({
+        path: at(3 + index, "from"),
+        message: `the \`from\` of the \`x-suggest\` of the field "${name}" must be written <provider>/<list>, such as aws/region, not "${from}"`,
+      })),
+      {
+        path: at(7, "from"),
+        message:
+          'the `from` of the `x-suggest` of the field "H" must be written <provider>/<list>, such as aws/region',
+      },
+    ])
+  })
+
+  it("refuses it on a field that isn't a string or a list, a list whose `x-options` or tuple `x-schema` fix its items, and a sensitive field, and gives none of them a suggestion", () => {
+    const { spec, problems } = form(
+      ...(["int", "float", "bool", "map", "enum"] as const).map((type) =>
+        variable(type, {
+          type,
+          ...(type === "enum" ? { options: ["a"] } : {}),
+          "x-suggest": { from: "aws/region" },
+        }),
+      ),
+      variable("Picked", {
+        type: "list",
+        "x-options": ["a", "b"],
+        "x-suggest": { from: "aws/region" },
+      }),
+      variable("Tuple", {
+        type: "list",
+        "x-options": [],
+        "x-schema": { "0": "string" },
+        "x-suggest": { from: "aws/region" },
+      }),
+      variable("Secret", { sensitive: true, "x-suggest": { from: "aws/region" } }),
+    )
+    expect(problems).toEqual([
+      ...["int", "float", "bool", "map", "enum"].map((type, index) => ({
+        path: at(index),
+        message: `\`x-suggest\` is only for a string or list field, and "${type}" has the type ${type}`,
+      })),
+      {
+        path: at(5),
+        message:
+          '`x-suggest` can\'t go on the list "Picked", which fixes its items with its `x-options`: remove `x-suggest`, or the `x-options`',
+      },
+      {
+        path: at(6),
+        message:
+          '`x-suggest` can\'t go on the list "Tuple", which fixes its items with its `x-schema`: remove `x-suggest`, or the `x-schema`',
+      },
+      {
+        path: at(7),
+        message:
+          '`x-suggest` can\'t go on the sensitive field "Secret", whose value is never offered back: remove `x-suggest`, or `sensitive`',
+      },
+    ])
+    expect(
+      ["int", "float", "bool", "map", "enum"].map((name) => suggestOfField(spec, name)),
+    ).toEqual(Array.from({ length: 5 }, () => "not a string or list"))
+  })
+
+  it("refuses a sensitive field's `x-suggest` whatever it holds, and quotes none of it", () => {
+    const hostile = {
+      from: "from-hunter2",
+      parent: "parent-hunter2",
+      value: "value-hunter2",
+      prefill: "prefill-hunter2",
+      "key-hunter2": 1,
+    }
+    for (const [type, written] of [
+      [undefined, hostile],
+      ["int", hostile],
+      ["string", "text-hunter2"],
+    ] as const) {
+      const { spec, problems, warnings } = form(
+        variable("Secret", { type, sensitive: true, "x-suggest": written }),
+      )
+      expect({ problems, warnings }).toEqual({
+        problems: [
+          {
+            path: at(0),
+            message:
+              '`x-suggest` can\'t go on the sensitive field "Secret", whose value is never offered back: remove `x-suggest`, or `sensitive`',
+          },
+        ],
+        warnings: [],
+      })
+      expect(spec.fields[0]).not.toHaveProperty("suggest")
+    }
+  })
+
+  it("quotes none of the `x-suggest` of a field whose `sensitive` is badly written", () => {
+    for (const sensitive of ["true", "yes", "false", 1, 0, {}, []]) {
+      const { spec, problems, warnings } = form(
+        variable("Secret", {
+          sensitive,
+          "x-suggest": {
+            from: "from-hunter2",
+            parent: "parent-hunter2",
+            value: "value-hunter2",
+            prefill: "prefill-hunter2",
+            "key-hunter2": 1,
+          },
+        }),
+      )
+      expect({ problems, warnings }).toEqual({
+        problems: [
+          {
+            path: ["variables", 0, "sensitive"],
+            message: '`sensitive` on the field "Secret" must be true or false',
+          },
+          {
+            path: at(0),
+            message:
+              '`x-suggest` can\'t go on the sensitive field "Secret", whose value is never offered back: remove `x-suggest`, or `sensitive`',
+          },
+        ],
+        warnings: [],
+      })
+      expect(spec.fields[0]).toMatchObject({ sensitive: false })
+      expect(spec.fields[0]).not.toHaveProperty("suggest")
+    }
+  })
+
+  it("reads the `x-suggest` of a field whose `sensitive` is false or absent", () => {
+    for (const sensitive of [false, null, undefined])
+      expect(
+        problemsOf(variable("Plain", { sensitive, "x-suggest": { from: "bad" } })),
+      ).toMatchObject([{ path: at(0, "from"), message: expect.stringContaining('not "bad"') }])
+  })
+
+  it("refuses a `value` but id or name, a `prefill` but current, a `parent` that isn't text, `prefill` beside a `default` or on a list, and `value` or `parent` on principal, each at its key", () => {
+    expect(
+      problemsOf(
+        variable("A", { "x-suggest": { from: "aws/region", value: "label", prefill: "only" } }),
+        variable("B", { "x-suggest": { from: "aws/role", parent: 3, value: true } }),
+        variable("C", {
+          default: "us-east-1",
+          "x-suggest": { from: "aws/region", prefill: "current" },
+        }),
+        variable("D", { type: "list", "x-suggest": { from: "aws/region", prefill: "current" } }),
+        variable("E", {
+          "x-suggest": { from: "aws/principal", value: "name", parent: "{{ .A }}" },
+        }),
+      ),
+    ).toEqual([
+      {
+        path: at(0, "value"),
+        message:
+          'the `value` of the `x-suggest` of the field "A" must be `id` or `name`, not `label`',
+      },
+      {
+        path: at(0, "prefill"),
+        message: 'the `prefill` of the `x-suggest` of the field "A" must be `current`, not `only`',
+      },
+      {
+        path: at(1, "value"),
+        message: 'the `value` of the `x-suggest` of the field "B" must be `id` or `name`',
+      },
+      {
+        path: at(1, "parent"),
+        message:
+          'the `parent` of the `x-suggest` of the field "B" must be text, one value alone, such as "{{ .Region }}"',
+      },
+      {
+        path: at(2, "prefill"),
+        message:
+          'the field "C" has a `default` and a `prefill`: `prefill` is the field\'s default, so write one of them',
+      },
+      {
+        path: at(3, "prefill"),
+        message: '`prefill` is only for a string field, and "D" is a list, which starts empty',
+      },
+      {
+        path: at(4, "value"),
+        message: '`value` does nothing on "aws/principal": it names who signed in, one value',
+      },
+      {
+        path: at(4, "parent"),
+        message: '`parent` does nothing on "aws/principal": it names who signed in, one value',
+      },
+    ])
+  })
+
+  it("takes as `parent` only one value alone, a field's or a block output's, and refuses text, a condition, a function, two values and a sensitive field, at the `parent`", () => {
+    const parented = (parent: string) =>
+      variable("Child", { "x-suggest": { from: "aws/role", parent } })
+    const NOT_ONE = [
+      "account-1",
+      "{{ .Account }}-x",
+      "x {{ .Account }}",
+      "{{ .Account }}{{ .Other }}",
+      "{{ if .Account }}a{{ end }}",
+      "{{ upper .Account }}",
+      "{{ .Account | upper }}",
+      "",
+    ]
+    for (const parent of ["{{ .Account }}", "{{.Account}}", "{{ .outputs.mint.account }}"])
+      expect(problemsOf(variable("Account", {}), parented(parent)), parent).toEqual([])
+    for (const parent of NOT_ONE)
+      expect(problemsOf(variable("Account", {}), parented(parent)), parent).toEqual([
+        {
+          path: at(1, "parent"),
+          message: `the \`parent\` of the \`x-suggest\` of the field "Child" is \`${parent}\`, which is not one value alone: write one \`{{ .Field }}\` or \`{{ .outputs.<block>.<key> }}\`, with no condition, function or other text`,
+        },
+      ])
+    expect(
+      problemsOf(variable("Account", { sensitive: true }), parented("{{ .Account }}")),
+    ).toEqual([
+      {
+        path: at(1, "parent"),
+        message:
+          'the `parent` of the `x-suggest` of the field "Child" reads the sensitive field "Account": a sensitive value can\'t pick what a list suggests',
+      },
+    ])
+  })
+
+  it("is read from YAML at the line of each setting, as any other setting is", () => {
+    const { problems } = readBoilerplateForm(
+      data(
+        [
+          "variables:",
+          "  - name: Region",
+          "    x-suggest:",
+          "      from: aws",
+          "      prefil: current",
+        ].join("\n"),
+      ),
+    )
+    expect(problems.map((problem) => problem.path)).toEqual([at(0, "prefil"), at(0, "from")])
+  })
+})
+
 describe("prefilled values", () => {
   const { spec } = read(
     "variables:\n  - { name: Region, default: us-east-1 }\n  - { name: Count, type: int }",
@@ -1122,6 +1435,35 @@ describe("a message that quotes what a config wrote", () => {
       () => messages({ variables: [{ name: "a", type: ODD, "x-schema": { b: "string" } }] }),
     ],
     ["a name given twice", () => messages({ variables: [{ name: ODD }, { name: ODD }] })],
+    [
+      "the field an `x-suggest` is on",
+      () => messages({ variables: [{ name: ODD, "x-suggest": 1 }] }),
+    ],
+    [
+      "an `x-suggest` key it doesn't take",
+      () => messages({ variables: [{ name: "a", "x-suggest": { from: "aws/region", [ODD]: 1 } }] }),
+    ],
+    [
+      "an `x-suggest` `from` not written <provider>/<list>",
+      () => messages({ variables: [{ name: "a", "x-suggest": { from: ODD } }] }),
+    ],
+    [
+      "an `x-suggest` `value` but id or name",
+      () =>
+        messages({ variables: [{ name: "a", "x-suggest": { from: "aws/region", value: ODD } }] }),
+    ],
+    [
+      "an `x-suggest` `parent` that isn't one value",
+      () =>
+        messages({ variables: [{ name: "a", "x-suggest": { from: "aws/role", parent: ODD } }] }),
+    ],
+    [
+      "the provider of a principal given a `value`",
+      () =>
+        messages({
+          variables: [{ name: "a", "x-suggest": { from: `${ODD}/principal`, value: "id" } }],
+        }),
+    ],
     [
       "an `x-sections` name no field is in",
       () => messages({ variables: [{ name: "a" }], "x-sections": [{ name: ODD }] }),

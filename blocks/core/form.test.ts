@@ -178,6 +178,34 @@ describe("Field", () => {
     expect([oneLine.type, secret.type, markdown.type]).toEqual(["string", "string", "string"])
   })
 
+  it("takes a suggest on a string or a list, and on no markdown field or other type, in the type as in the decode", () => {
+    const suggest = { provider: "aws", list: "region", value: "id" } as const
+    expect(strict(Field, { ...COMMON, type: "string", suggest })).toBe("decoded")
+    expect(strict(Field, { ...COMMON, type: "list", suggest })).toBe("decoded")
+    expect(
+      strict(Field, { ...COMMON, type: "string", multiline: true, markdown: true, suggest }),
+    ).not.toBe("decoded")
+    const listed = { _tag: "Listed", values: ["a"] }
+    expect(
+      [
+        { type: "int" },
+        { type: "float" },
+        { type: "bool" },
+        { type: "map" },
+        { type: "enum", options: listed },
+      ].map((typed) => strict(Field, { ...COMMON, ...typed, suggest })),
+    ).toEqual(Array.from({ length: 5 }, () => expect.stringContaining('at ["suggest"]')))
+    const markdown: Field = {
+      ...COMMON,
+      type: "string",
+      multiline: true,
+      markdown: true,
+      // @ts-expect-error: a markdown field is the person's own prose, which no sign-in suggests.
+      suggest,
+    }
+    expect(markdown.type).toBe("string")
+  })
+
   it("gives an enum options, written out with at least one, or from an output", () => {
     expect(strict(Field, { ...COMMON, type: "enum" })).toContain('at ["options"]')
     expect(

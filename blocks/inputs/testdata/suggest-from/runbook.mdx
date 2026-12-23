@@ -1,0 +1,46 @@
+# Inputs, suggesting from sign-in blocks
+
+A form's `suggestFrom` names the sign-in blocks its fields' `x-suggest` read from, one block for each provider. Nothing waits for them: until a sign-in suggests, each field takes what is typed.
+
+<AwsAuth id="aws" title="Sign in to AWS" detectCredentials={false} />
+
+<GoogleAuth id="gcp" title="Sign in to Google Cloud" detectCredentials={false} />
+
+<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />
+
+`config` suggests AWS accounts, the roles of the account typed, and regions, starting with the sign-in's region. It suggests Google projects by name, starting with the current one, and the zones of the region typed. It suggests Azure tenants and the subscriptions of the tenant typed, starting with the current ones, and who signed in.
+
+<Inputs id="config" suggestFrom={["aws", "gcp", "azure"]}>
+```yaml
+variables:
+  - name: Account
+    x-suggest: { from: aws/account }
+  - name: Role
+    x-suggest: { from: aws/role, parent: "{{ .Account }}" }
+  - name: Region
+    x-suggest: { from: aws/region, prefill: current }
+  - name: Project
+    x-suggest: { from: google/project, value: name, prefill: current }
+  - name: GoogleRegion
+    x-suggest: { from: google/region }
+  - name: Zones
+    type: list
+    x-suggest: { from: google/zone, parent: "{{ .GoogleRegion }}" }
+  - name: Tenant
+    x-suggest: { from: azure/tenant, prefill: current }
+  - name: Subscription
+    x-suggest: { from: azure/subscription, parent: "{{ .Tenant }}", prefill: current }
+  - name: Signer
+    x-suggest: { from: azure/principal, prefill: current }
+```
+</Inputs>
+
+`deploy` reads what was typed.
+
+<Command
+  id="deploy"
+  inputsId="config"
+  env={{ ACCOUNT: "{{ .inputs.Account }}", REGION: "{{ .inputs.Region }}", PROJECT: "{{ .inputs.Project }}", SIGNER: "{{ .inputs.Signer }}" }}
+  outputs={["seen"]}
+  command={`echo "seen=$ACCOUNT/$REGION/$PROJECT/$SIGNER" >> "$RUNBOOK_OUTPUT"`}
+/>

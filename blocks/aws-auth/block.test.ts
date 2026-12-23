@@ -1743,3 +1743,15 @@ describe("AwsAuth and the outputs of a resumed script", () => {
     expect(awsAuth.outsideState).toBeUndefined()
   })
 })
+
+describe("AwsAuth's suggests", () => {
+  it("offers its accounts, each account's roles and regions, the region current from AWS_REGION, and no current account, role or principal, which its plugin doesn't give yet", () => {
+    expect(awsAuth.suggests?.(props({}))).toEqual({
+      lists: {
+        account: { from: "targets" },
+        role: { from: "targets", under: "account" },
+        region: { from: "choices", under: "account", current: { id: "AWS_REGION" } },
+      },
+    })
+  })
+})

@@ -139,6 +139,12 @@ export const SharedProps = Schema.Struct({
         "ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts.",
     }),
   ),
+  suggestFrom: Schema.optionalKey(
+    OneOrMoreIds.annotate({
+      description:
+        "ID of a sign-in block, or an array of IDs with one block per provider, that the form's `x-suggest` fields name by provider. Nothing waits for it.",
+    }),
+  ),
   envFrom: Schema.optionalKey(
     OneOrMoreIds.annotate({
       description:
