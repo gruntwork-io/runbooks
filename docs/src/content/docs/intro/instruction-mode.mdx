@@ -108,8 +108,11 @@ value through the block's `env`, so its values show in the `export` lines above 
 
 A block with `env` gets those lines in a copy block of their own, before its
 command, script or first copy block, one `export NAME='value'` for each variable,
-in the order `env` writes them. A Command, Check, Finish, Prerequisites, GitClone
-or GitPullRequest takes `env`. Paste them into bash, then run the script. A `'` in a value
+in the order `env` writes them. When the block names a cloud sign-in in its
+`envFrom`, a variable that the sign-in also sets under other names gets a line for
+each of them, as in a run: `AWS_REGION` is followed by `AWS_DEFAULT_REGION`. A
+Command, Check, Finish, Prerequisites, GitClone or GitPullRequest takes `env`.
+Paste the lines into bash, then run the script. A `'` in a value
 is written `'\''`. Each `{{ .inputs.* }}` or `{{ .outputs.* }}` in a value shows
 what a run started now would read, or a placeholder until there is one:
 

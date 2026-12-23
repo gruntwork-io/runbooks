@@ -58,6 +58,7 @@ import type {
   ViewInput,
 } from "@runbooks/blocks-core/contract"
 import {
+  BLOCK_ENV,
   labelsOf,
   LookupFailed,
   nestedMarkdownKey,
@@ -188,6 +189,7 @@ import {
   type MarkdownTrees,
   type DocumentView,
   type EngineEvent,
+  type EnvVariable,
   EventEnvelope,
   type EventPage,
   FieldView,
@@ -295,9 +297,12 @@ import {
   credentialFailed,
   credentialSource,
   type EnvConflict,
+  type EnvLayer,
   type EnvSource,
+  layerEnv,
   ownEnv,
   type PathNotRead,
+  signInContribution,
   taskSource,
   withoutNames,
   withReserved,
@@ -7102,11 +7107,52 @@ const openSession = Effect.fnUntraced(function* (
     })
   }
 
+  /** Only the names each source in `envFrom` sets: no value of a sign-in is read. */
+  const envLayersNamed = (slot: Slot): ReadonlyArray<EnvLayer<string>> => {
+    const named = (names: Iterable<string>) => new Map(Array.from(names, (name) => [name, name]))
+    return (slot.node.shared.envFrom ?? []).flatMap(({ id: block }): EnvLayer<string>[] => {
+      const target = slots.find((candidate) => candidate.id === block)
+      if (target === undefined) return []
+      const credential = credentialSlotAt.get(target.index)?.block
+      if (credential === undefined) {
+        const state = runAt(target.index)?.state
+        return state?._tag === "Done"
+          ? [{ block, set: named(state.env.keys()), unset: new Set() }]
+          : []
+      }
+      const signedIn = store.get(block)
+      const gave =
+        signedIn === undefined
+          ? undefined
+          : signInContribution(credential.envNames, signedIn.values)
+      return [
+        {
+          block,
+          groups: credential.envGroups ?? [],
+          set: named(gave?.set.keys() ?? []),
+          unset: gave?.unset ?? new Set(),
+        },
+      ]
+    })
+  }
+
+  /** Each written variable, then the names that take its value in a run. */
+  const withFollowers = (slot: Slot, written: ReadonlyArray<EnvVariable>) => {
+    const own = new Map(written.map(({ name }) => [name, name]))
+    const { given } = layerEnv(new Map(), envLayersNamed(slot), own)
+    return written.flatMap((variable) => [
+      variable,
+      ...Array.from(given).flatMap(([name, { from, follows }]) =>
+        from === BLOCK_ENV && follows === variable.name ? [{ ...variable, name }] : [],
+      ),
+    ])
+  }
+
   const withEnvExports = (slot: Slot, written: Instruction): Instruction => {
     const env = slot.node.shared.env
     if (env === undefined || Option.isNone(slot.runnable)) return written
     const drafted = draftEnv(env, referenceReaderOf(slot))
-    const exported = drafted === undefined ? undefined : envExports(drafted)
+    const exported = drafted === undefined ? undefined : envExports(withFollowers(slot, drafted))
     if (exported === undefined) return written
     const steps: Instruction = [
       { kind: "code", language: "bash", code: exported.code },

@@ -243,3 +243,4 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - `<GitAuth>`, `<GitHubAuth>` and `<GitLabAuth>` say when `gh` or `glab` doesn't answer, and for which host. They said that no credentials were found.
 - `runbooks test` and `runbooks mcp` hold a step that names a tenant in its `envFrom` until the tenant has a valid ID, for a service principal too. In v0.36.0-beta.1 the step ran with an empty `AZURE_TENANT_<ROLE>`.
 - A step that needs two tenants whose IDs are both read from the same block says once that it waits for that block, where it said so twice.
+- The commands [instruction mode](https://runbooks.gruntwork.io/intro/instruction-mode/) prints for a block's `env` set every name a cloud sign-in in its `envFrom` gives a value under, as a run does. With `AWS_REGION` in `env` they export `AWS_DEFAULT_REGION` too, where they exported `AWS_REGION` alone and left your own `AWS_DEFAULT_REGION` in place.
