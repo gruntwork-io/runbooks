@@ -3,10 +3,7 @@ import { join } from "node:path"
 import type { GitHubTokenType } from "../../services/GitHubClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
-import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
 import { readYamlData } from "../../document/yamlData.ts"
-import { detectCliToken, buildCliEnv } from "../git/cli-token.ts"
-import type { CliEnvOverrides } from "../git/cli-token.ts"
 import {
   DEFAULT_GITHUB_HOST,
   GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
@@ -16,6 +13,7 @@ import {
   tryNormalizeGitHubHost,
 } from "../git/github-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
+import { runGh } from "../vcs/forgeCli.ts"
 import { ENV_PREFIX_PATTERN } from "@runbooks/blocks-core/given"
 import { isSafeShellWord, shellWord } from "../exec/blockEnv.ts"
 
@@ -24,11 +22,6 @@ export const DEFAULT_GITHUB_OAUTH_CLIENT_ID = "Ov23liDbtds8EmGws3np"
 const GH_CLI_TIMEOUT_MS = 5_000
 
 const GH_STATUS_TIMEOUT_MS = 10_000
-
-export const GH_ENV_OVERRIDES: CliEnvOverrides = {
-  unset: [...GITHUB_TOKEN_ENV_VARS, ...GITHUB_ENTERPRISE_TOKEN_ENV_VARS, "GH_HOST"],
-  set: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" },
-}
 
 export const detectTokenType = (token: string): GitHubTokenType => {
   if (token.startsWith("ghp_")) return "classic_pat"
@@ -120,7 +113,12 @@ export const detectEnvCredentials = (host: string = DEFAULT_GITHUB_HOST, prefix?
   })
 
 export const detectCliCredentials = (host: string = DEFAULT_GITHUB_HOST) =>
-  detectCliToken("gh", ["auth", "token", "--hostname", host], GH_CLI_TIMEOUT_MS, GH_ENV_OVERRIDES)
+  runGh(["auth", "token", "--hostname", host], GH_CLI_TIMEOUT_MS).pipe(
+    Effect.map(({ exitCode, stdout }) =>
+      exitCode === 0 ? stdout[0]?.trim() || undefined : undefined,
+    ),
+    Effect.orElseSucceed(() => undefined),
+  )
 
 const GH_CLI_SCOPE_PATTERN = /Token scopes?:\s*(.+)/
 
@@ -141,23 +139,10 @@ export function parseGhCliScopes(statusOutput: string): string[] | undefined {
 
 /** gh writes `auth status` to stderr or to stdout, by version, so both are parsed. */
 export const cliScopes = (host: string = DEFAULT_GITHUB_HOST) =>
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const environment = yield* Environment
-
-    const result = yield* Effect.result(
-      Effect.gen(function* () {
-        const childEnv = buildCliEnv(yield* environment.getAll(), GH_ENV_OVERRIDES)
-        const proc = yield* spawner.spawn("gh", ["auth", "status", "--hostname", host], {
-          env: childEnv,
-        })
-        const { stdout, stderr } = yield* collectOutput(proc, GH_STATUS_TIMEOUT_MS)
-        return parseGhCliScopes([...stdout, ...stderr].join("\n"))
-      }).pipe(Effect.scoped),
-    )
-
-    return result._tag === "Failure" ? undefined : result.success
-  })
+  runGh(["auth", "status", "--hostname", host], GH_STATUS_TIMEOUT_MS).pipe(
+    Effect.map(({ stdout, stderr }) => parseGhCliScopes([...stdout, ...stderr].join("\n"))),
+    Effect.orElseSucceed(() => undefined),
+  )
 
 /** gh reads only the first config directory that is set, never a later one. */
 export function resolveGhHostsPath(opts: {

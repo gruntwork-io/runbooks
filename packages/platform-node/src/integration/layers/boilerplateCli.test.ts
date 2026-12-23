@@ -830,6 +830,7 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     it.each([
       [".. {{- .Name }}/f.txt", { Name: "" }, "a trim marker, which makes the folder `..`"],
       ["{{ print .Name }}.txt", { Name: "../escaped" }, "an action other than a value by name"],
+      ["{{{ .Name }}.txt", { Name: "escaped" }, "a third brace, which boilerplate can't render"],
       [
         "{{ .Name|print }}.txt",
         { Name: "../escaped", "Name|print": "inside" },

@@ -151,7 +151,9 @@ Test as the nearest block of its class does, through its public interface:
 - `blocks/<name>/View.test.tsx`: what the view draws from its props (`renderToStaticMarkup`), and in a page from `@runbooks/ui/test-dom` what it does on a click (`blocks/admonition/View.test.tsx`).
 - `blocks/<name>/cli.test.ts`, for a task that runs a process: `runbooks test` on its fixtures with a real shell (`blocks/check/cli.test.ts`).
 
-No check requires these files. The coverage matrix does require each cell of the block's row to be covered:
+No check requires these files. `bun test scripts/author-text/configErrors.test.ts` writes each prop of the block wrong, and expects a message for each. A case that gives none fails it by name: give the prop a check that reports it, or, where every value is right, list the case in `blocks/<name>/configErrors.dropped.txt`, one name a line, sorted, as the test prints it.
+
+The coverage matrix does require each cell of the block's row to be covered:
 
 ```bash
 bun test --isolate blocks/<name>  # "0 fail" and no "error" line

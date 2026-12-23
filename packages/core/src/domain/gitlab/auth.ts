@@ -1,12 +1,10 @@
-import { Effect, Option, Result, Schema, Semaphore } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import { join } from "node:path"
 import type { GitLabTokenType } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
-import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+import type { ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import { readYamlData } from "../../document/yamlData.ts"
-import { buildCliEnv } from "../git/cli-token.ts"
-import type { CliEnvOverrides } from "../git/cli-token.ts"
 import {
   DEFAULT_GITLAB_HOST,
   envTokenHost,
@@ -15,6 +13,7 @@ import {
   tryNormalizeGitLabBaseUrl,
 } from "../git/gitlab-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
+import { type GlabPermit, runGlab, withGlab } from "../vcs/forgeCli.ts"
 import { ENV_PREFIX_PATTERN } from "@runbooks/blocks-core/given"
 import { errorMessage } from "../../errors/message.ts"
 
@@ -27,30 +26,6 @@ const OAUTH_STALENESS_MARGIN_MS = 60_000
 /** As glab does, an empty variable counts as unset. */
 const isSetEnvVar = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0
-
-/** Every glab spawn runs with these, NO_PROMPT unset and never set: glab deprecates it, and warns on stdout ahead of what is parsed. */
-export const GLAB_ENV_OVERRIDES: CliEnvOverrides = {
-  unset: [...GITLAB_TOKEN_ENV_VARS, "NO_PROMPT"],
-  set: {
-    GLAB_CHECK_UPDATE: "false",
-    GLAB_SEND_TELEMETRY: "false",
-    GLAB_NO_PROMPT: "true",
-    NO_COLOR: "1",
-  },
-}
-
-const glabRuns = Semaphore.makeUnsafe(1)
-
-declare const permitted: unique symbol
-
-/** The right to run glab. One run at a time: before 1.115, glab rewrites config.yml, which holds every host's login, with no lock. */
-interface GlabPermit {
-  readonly [permitted]: true
-}
-
-const withGlab = <A, E, R>(
-  use: (permit: GlabPermit) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => glabRuns.withPermits(1)(Effect.suspend(() => use({} as GlabPermit)))
 
 export const detectTokenType = (token: string): GitLabTokenType =>
   token.startsWith("glpat-") ? "pat" : "unknown"
@@ -90,25 +65,6 @@ export type GlabCliRead =
   | { readonly kind: "keyring-blocked" }
   | { readonly kind: "not-installed" }
   | { readonly kind: "oauth-stale" }
-
-interface GlabRunResult {
-  readonly exitCode: number
-  readonly stdout: string[]
-  readonly stderr: string[]
-}
-
-const runGlab = (
-  _: GlabPermit,
-  args: string[],
-  timeoutMs: number,
-): Effect.Effect<GlabRunResult, unknown, ProcessSpawner | Environment> =>
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const environment = yield* Environment
-    const childEnv = buildCliEnv(yield* environment.getAll(), GLAB_ENV_OVERRIDES)
-    const proc = yield* spawner.spawn("glab", args, { env: childEnv })
-    return yield* collectOutput(proc, timeoutMs)
-  }).pipe(Effect.scoped)
 
 const isSpawnEnoent = (err: unknown): boolean => {
   const cause = (err as { cause?: unknown })?.cause

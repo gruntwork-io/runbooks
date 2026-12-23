@@ -2,7 +2,6 @@ import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
 import {
   cliScopes,
-  GH_ENV_OVERRIDES,
   detectTokenType,
   detectEnvCredentials,
   detectCliCredentials,
@@ -11,6 +10,7 @@ import {
   parseGhHostsToken,
   resolveGhHostsPath,
 } from "./auth.ts"
+import { GH_ENV_OVERRIDES } from "../vcs/forgeCli.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeTestSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"

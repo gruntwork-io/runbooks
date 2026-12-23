@@ -2,6 +2,7 @@ import path from "node:path"
 import { Effect, Layer } from "effect"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { BoilerplateRendererShape } from "@runbooks/core/services/BoilerplateRenderer"
+import { escapedActions } from "@runbooks/core/document/valueTemplate"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { drainOutput, ProcessSpawner, stdoutWithin } from "@runbooks/core/services/ProcessSpawner"
@@ -15,14 +16,12 @@ export function varFileContent(variables: Record<string, unknown> | undefined): 
   return `${JSON.stringify(literal(variables ?? {}), null, 2)}\n`
 }
 
-const literalText = (text: string): string => text.replaceAll("{{", '{{ "{{" }}')
-
 function literal(value: unknown): unknown {
-  if (typeof value === "string") return literalText(value)
+  if (typeof value === "string") return escapedActions(value)
   if (Array.isArray(value)) return value.map(literal)
   if (typeof value === "object" && value !== null)
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [literalText(key), literal(item)]),
+      Object.entries(value).map(([key, item]) => [escapedActions(key), literal(item)]),
     )
   return value
 }

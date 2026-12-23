@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { Schema } from "effect"
 import { MAX_ROW_NAME } from "@runbooks/core/credential/lifecycle"
+import { SessionView } from "@runbooks/core/protocol"
 import { HOSTILE_NAME, isGivenAsName, MARKED_NAME_START } from "../test-utils/hostileName.ts"
 import { AGENT_RESULTS, markedJson } from "./agentViews.ts"
 
@@ -53,8 +55,13 @@ const summaryMarkedAt = (marked: number) => {
 
 const given = (summary: ReturnType<typeof summaryOf>) => {
   const block = { class: "task", plan: { summary } }
-  const got = AGENT_RESULTS.GetBlock?.project?.(block) as { plan: { summary: typeof summary } }
-  const waited = AGENT_RESULTS.WaitForBlock?.project?.({ block, timedOut: false }) as {
+  const got = AGENT_RESULTS.GetBlock?.project?.(block as never) as unknown as {
+    plan: { summary: typeof summary }
+  }
+  const waited = AGENT_RESULTS.WaitForBlock?.project?.({
+    block: block as never,
+    timedOut: false,
+  }) as unknown as {
     block: typeof got
   }
   return { got: got.plan.summary, waited: waited.block.plan.summary }
@@ -98,7 +105,7 @@ const identity = {
 const credentialBlock = (credential: unknown) => ({ class: "credential", credential })
 
 const toolGives = (tag: keyof typeof AGENT_RESULTS, success: unknown): any =>
-  (AGENT_RESULTS[tag]?.project ?? ((same: unknown) => same))(success)
+  (AGENT_RESULTS[tag]?.project ?? ((same: unknown) => same))(success as never)
 
 const credentialGiven = (credential: unknown) => {
   const block = credentialBlock(credential)
@@ -357,5 +364,25 @@ describe("a sign-in block's approval, as an agent's tools give it", () => {
     expectGiven(page.events[0].event.approval)
     expect(page.events[1].event.approval.target).toEqual({ level: "tenant", id: null })
     expect(page.events[2].event.approval).toEqual(run)
+  })
+})
+
+describe("AGENT_RESULTS", () => {
+  it("fails the typecheck where a command is given another command's schema or projection", () => {
+    // @ts-expect-error: a page of events is not a session
+    const swapped: (typeof AGENT_RESULTS)["GetSession"] = AGENT_RESULTS.ReadEvents
+    expect(swapped).toBeDefined()
+  })
+
+  it("fails the typecheck where a command is given a schema that requires a key its result doesn't have", () => {
+    const wider = SessionView.mapFields((fields) => ({ ...fields, extra: Schema.String }))
+    const widerResult = {
+      schema: wider,
+      encode: (session: typeof wider.Type) =>
+        Schema.encodeEffect(Schema.toCodecJson(wider))(session),
+    }
+    // @ts-expect-error: a session has no `extra`
+    const assigned: (typeof AGENT_RESULTS)["GetSession"] = widerResult
+    expect(assigned).toBeDefined()
   })
 })

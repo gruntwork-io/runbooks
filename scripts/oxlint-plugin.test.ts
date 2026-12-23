@@ -28,12 +28,17 @@ const RULES = [
   "blocks-core-imports-only-effect",
   "no-throw-in-blocks",
   "no-import-meta-in-core-or-blocks",
-  "no-test-import-in-core-or-blocks",
+  "no-test-import-outside-tests",
   "die-outside-bug-in-runbooks",
   "no-focused-tests",
   "clipboard-outside-owner",
   "invisible-class-outside-owner",
   "celebrate-outside-owner",
+  "no-throw-in-effect",
+  "no-locale-order-in-core",
+  "held-value-revealed-outside-engine-values",
+  "forge-cli-outside-owner",
+  "template-action-outside-owner",
 ]
 
 interface Finding {
@@ -589,7 +594,7 @@ describe("git-outside-owner", () => {
         "export const i = (say: any) => say`git status failed`",
         "export const j = (suffix: string) => $`git${suffix} version`",
       ].join("\n"),
-    })
+    }).filter((f) => f.rule === "git-outside-owner")
     expect(brief(found)).toEqual([])
   })
 
@@ -606,7 +611,7 @@ describe("git-outside-owner", () => {
         "export const e = (spawner: any, name: string) => spawner.spawn(`${name}`, [])",
       ].join("\n"),
       "scripts/x.ts": 'export const x = () => Bun.spawnSync(["git", "ls-files"])\n',
-    })
+    }).filter((f) => f.rule === "git-outside-owner")
     expect(brief(found)).toEqual([])
   })
 })
@@ -878,43 +883,68 @@ describe("the packages that do no I/O", () => {
   })
 })
 
-describe("no-test-import-in-core-or-blocks", () => {
-  it("reports an import of a test file, in any form, in the core's and the blocks' code, and not in their tests or other packages", () => {
-    const code = [
-      'import a from "./zz.test"',
-      'import "./zz.test.ts"',
-      'export * from "./zz.test.tsx"',
-      'export { b } from "./zz.spec"',
-      'export const c = import("@runbooks/core/zz.test.js")',
-      'import d from "./test-utils/zz"',
-      'import e from "./latest"',
-      'import f from "./zz.testing"',
-    ].join("\n")
-    const found = lint({
-      "packages/core/src/a.ts": code,
-      "blocks/core/a.ts": code,
-      "blocks/command/block.ts": code,
-      "blocks/command/helper.ts": code,
-      "blocks/command/View.tsx": code,
-      "packages/core/src/a.test.ts": code,
-      "blocks/command/View.test.tsx": code,
-      "packages/platform-node/src/a.ts": code,
-      "packages/cli/src/a.ts": code,
-    }).filter((f) => f.rule === "no-test-import-in-core-or-blocks")
-    expect(brief(found)).toEqual(
-      [
-        "blocks/command/View.tsx",
-        "blocks/command/block.ts",
-        "blocks/command/helper.ts",
-        "blocks/core/a.ts",
-        "packages/core/src/a.ts",
-      ].flatMap((file) =>
-        [1, 2, 3, 4, 5].map((line) => `no-test-import-in-core-or-blocks ${file}:${line}`),
-      ),
+describe("no-test-import-outside-tests", () => {
+  const file = [
+    'import a from "./zz.test"',
+    'import "./zz.test.ts"',
+    'export * from "./zz.test.tsx"',
+    'export { b } from "./zz.spec"',
+    'export const c = import("@runbooks/core/zz.test.js")',
+  ]
+  const code = [
+    'import d from "@runbooks/core/test-utils/zz"',
+    'import e from "../integration/zz.ts"',
+    'import f from "./fixtures/zz.ts"',
+    'import g from "./testdata/zz.ts"',
+    'import { it } from "bun:test"',
+    'import { test } from "@playwright/test"',
+    'import { render } from "@testing-library/react"',
+  ]
+  const own = [
+    'import h from "./latest"',
+    'import i from "./zz.testing"',
+    'import j from "./test-utilities/zz"',
+  ]
+  const text = [...file, ...code, ...own].join("\n")
+  const reported = (files: ReadonlyArray<string>, lines: number) =>
+    files.flatMap((name) =>
+      Array.from({ length: lines }, (_, at) => `no-test-import-outside-tests ${name}:${at + 1}`),
     )
-    expect(found.at(-1)?.message).toBe(
-      "packages/core does no I/O, and a test may: @runbooks/core/zz.test.js, imported here, would run outside the tests' exemption. Move what both need into a file that is not a test.",
+  const found = (files: ReadonlyArray<string>) =>
+    lint(Object.fromEntries(files.map((name) => [name, text]))).filter(
+      (f) => f.rule === "no-test-import-outside-tests",
     )
+
+  it("reports an import of test code, in any form, in each package's own code and in the test support the lint checks", () => {
+    const files = [
+      "blocks/command/View.tsx",
+      "blocks/command/block.ts",
+      "blocks/core/a.ts",
+      "packages/app-main/src/a.ts",
+      "packages/app-renderer/src/a.tsx",
+      "packages/cli/src/a.ts",
+      "packages/core/src/a.ts",
+      "packages/platform-node/src/a.ts",
+      "packages/platform-node/src/test-utils/pluginStub.ts",
+      "packages/ui/src/a.tsx",
+    ]
+    const all = found(files)
+    expect(brief(all)).toEqual(reported(files, file.length + code.length))
+    expect(all[0]?.message).toBe(
+      "./zz.test is test code, which a program never loads. Move what both need into a file that is not a test's.",
+    )
+  })
+
+  it("reports only an import of a test file in the tests' support, and nothing in a test or outside the packages", () => {
+    const support = [
+      "blocks/iframe/testdata/pages/app.js",
+      "packages/app-renderer/src/fakeMain.ts",
+      "packages/app-renderer/src/testDom.ts",
+      "packages/cli/src/integration/a.ts",
+      "packages/core/src/test-utils/a.ts",
+    ]
+    const others = ["blocks/command/View.test.tsx", "packages/core/src/a.test.ts", "scripts/a.ts"]
+    expect(brief(found([...support, ...others]))).toEqual(reported(support, file.length))
   })
 })
 
@@ -1183,6 +1213,158 @@ describe("invisible-class-outside-owner", () => {
       [4, 7, 9, 19].map(
         (line) => `invisible-class-outside-owner packages/core/src/document/copy.ts:${line}`,
       ),
+    )
+  })
+})
+
+describe("no-throw-in-effect", () => {
+  it("reports a throw of anything but bugInRunbooksError in a generator or in an Effect's sync or suspend, in the core and the layers, and not in a function the callback calls, a test or another package", () => {
+    const code = [
+      "export const a = Effect.sync(() => { throw new Error() })",
+      "export const b = Effect.suspend(function () { if (x) throw new Error(); return y })",
+      "export const c = Effect.gen(function* () { throw new Error() })",
+      "export const d = Stream.suspend(() => { throw new Error() })",
+      "export const e = Effect.sync(() => { throw bugInRunbooksError('x') })",
+      "export const f = Effect.gen(function* () { throw bugInRunbooksError('x') })",
+      "export const g = Effect.try({ try: () => { throw new Error() }, catch: (e) => e })",
+      "export const h = Effect.sync(() => list.map(() => { throw new Error() }))",
+      "export function i() { throw new Error() }",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.ts": code,
+      "packages/platform-node/src/layers/a.ts": code,
+      "packages/core/src/errors/bug.ts": code,
+      "packages/core/src/a.test.ts": code,
+      "packages/core/src/test-utils/a.ts": code,
+      "packages/app-main/src/a.ts": code,
+    }).filter((f) => f.rule === "no-throw-in-effect")
+    expect(brief(found)).toEqual(
+      ["packages/core/src/a.ts", "packages/platform-node/src/layers/a.ts"].flatMap((file) =>
+        [1, 2, 3, 4].map((line) => `no-throw-in-effect ${file}:${line}`),
+      ),
+    )
+    expect(found[0]?.message).toBe(
+      "A throw here ends the Effect with a defect, which a person reads as an unexpected error. Fail the Effect with a typed error, or, for a state the code rules out, throw bugInRunbooksError (packages/core/src/errors/bug.ts).",
+    )
+  })
+})
+
+describe("no-locale-order-in-core", () => {
+  it("reports an order by the machine's language in the core and the contract, and not in the plan's list, a test or another package", () => {
+    const code = [
+      "export const a = (x: string, y: string) => x.localeCompare(y)",
+      'export const b = (x: any, y: string) => x["localeCompare"](y)',
+      "export const c = new Intl.Collator().compare",
+      "export const d = (names: string[]) => names.sort()",
+      "export const e = (x: string, y: string) => Order.String(x, y)",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.ts": code,
+      "blocks/core/a.ts": code,
+      "packages/core/src/domain/plan/summary.ts": code,
+      "packages/core/src/a.test.ts": code,
+      "packages/app-renderer/src/a.ts": code,
+      "blocks/git-clone/lookup.ts": code,
+    }).filter((f) => f.rule === "no-locale-order-in-core")
+    expect(brief(found)).toEqual(
+      ["blocks/core/a.ts", "packages/core/src/a.ts"].flatMap((file) =>
+        [1, 2, 3].map((line) => `no-locale-order-in-core ${file}:${line}`),
+      ),
+    )
+  })
+})
+
+describe("held-value-revealed-outside-engine-values", () => {
+  it("reports an import of reveal, by any form, but in the engine's four files, a test and an import of held.ts's other exports", () => {
+    const code = [
+      'import { reveal } from "./held.ts"',
+      'import { reveal as shown } from "./held.ts"',
+      'import * as held from "./held.ts"',
+      'export { reveal } from "./held.ts"',
+      'export * from "./held.ts"',
+      'export const f = () => import("./held.ts")',
+      'import { hold, visible, type Held } from "./held.ts"',
+      'import { reveal as other } from "./other.ts"',
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/engine/viewData.ts": code,
+      "packages/core/src/engine/form.ts": code,
+      "packages/core/src/engine/linked.ts": code,
+      "packages/core/src/engine/session.ts": code,
+      "packages/core/src/engine/credentials.ts": code,
+      "packages/core/src/engine/form.test.ts": code,
+    }).filter((f) => f.rule === "held-value-revealed-outside-engine-values")
+    expect(brief(found)).toEqual(
+      [1, 2, 3, 4, 5, 6].map(
+        (line) =>
+          `held-value-revealed-outside-engine-values packages/core/src/engine/viewData.ts:${line}`,
+      ),
+    )
+    expect(found[0]?.message).toStartWith(
+      "reveal gives a sensitive value as it is. Only the engine",
+    )
+  })
+})
+
+describe("forge-cli-outside-owner", () => {
+  it("reports each call that starts gh or glab, by name, path, array or shell line, anywhere in the packages but the owner", () => {
+    const code = [
+      'import * as cp from "node:child_process"',
+      'export const a = (spawner: any) => spawner.spawn("gh", ["version"])',
+      'export const b = () => cp.execFile("/opt/homebrew/bin/glab", ["version"])',
+      'export const c = () => Bun.spawn(["env", "GH_HOST=x", "gh", "auth", "token"])',
+      'export const d = () => cp.exec("glab auth status")',
+      "export const e = () => $`gh auth token`",
+      'export const f = (spawner: any) => spawner.spawn("ghostty", [])',
+      'export const g = { command: "gh", args: ["version"] }',
+      'export const h = (say: any) => say("run gh auth login")',
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/domain/github/auth.ts": code,
+      "blocks/git-auth/block.ts": code,
+      "packages/core/src/domain/vcs/forgeCli.ts": code,
+      "packages/core/src/domain/github/auth.test.ts": code,
+      "scripts/x.ts": code,
+    }).filter((f) => f.rule === "forge-cli-outside-owner")
+    expect(brief(found)).toEqual(
+      ["blocks/git-auth/block.ts", "packages/core/src/domain/github/auth.ts"].flatMap((file) =>
+        [2, 3, 4, 5, 6].map((line) => `forge-cli-outside-owner ${file}:${line}`),
+      ),
+    )
+    expect(found[0]?.message).toStartWith(
+      "This call starts `gh`. Only packages/core/src/domain/vcs/",
+    )
+  })
+})
+
+describe("template-action-outside-owner", () => {
+  it("reports a search of a text for a template's braces, in a pattern or a string method, and not a text that holds them, the owner, the app's own templates or a test", () => {
+    const code = [
+      "export const a = (text: string) => /\\{\\{(.*?)\\}\\}/.exec(text)",
+      'export const b = (text: string) => new RegExp("\\\\{\\\\{").test(text)',
+      'export const c = (text: string) => text.includes("{{")',
+      "export const d = (text: string) => text.split(`}}`)",
+      'export const e = (text: string) => text["replaceAll"]("{{", "x")',
+      "export const f = (name: string) => `{{ .${name} }}`",
+      'export const g = (text: string) => text.includes("{") || /[{}]/.test(text)',
+      'export const h = (text: string) => text.replace("x", "{{")',
+      "export const i = (text: string, name: string) => text.includes(`{{ .${name} }}`)",
+      "export const j = (text: string, name: string) => text.includes(`.${name}`)",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.ts": code,
+      "blocks/template/block.ts": code,
+      "packages/core/src/document/valueTemplate.ts": code,
+      "packages/app-main/src/system/cliInstall.ts": code,
+      "packages/core/src/a.test.ts": code,
+    }).filter((f) => f.rule === "template-action-outside-owner")
+    expect(brief(found)).toEqual(
+      ["blocks/template/block.ts", "packages/core/src/a.ts"].flatMap((file) =>
+        [1, 2, 3, 4, 5, 9].map((line) => `template-action-outside-owner ${file}:${line}`),
+      ),
+    )
+    expect(found[0]?.message).toBe(
+      "This looks for a template's braces in a text by hand. Only packages/core/src/document/valueTemplate.ts does: ask holdsAction, holdsBraces, actionSpans, escapedActions or outputNamed.",
     )
   })
 })

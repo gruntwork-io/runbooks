@@ -1,4 +1,5 @@
 /** Refuses a bad value or a missing field as the aws plugin does, in its words, and answers describe as the plugin does. */
+import { Order } from "effect"
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"
 
@@ -81,8 +82,8 @@ const constraintsCheck = (
   pins: { readonly [level: string]: string },
   requirements: ReadonlyArray<unknown>,
 ): string | undefined => {
-  for (const [level, value] of Object.entries(pins).sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0,
+  for (const [level, value] of Object.entries(pins).sort(
+    Order.mapInput(Order.String, ([name]) => name),
   )) {
     if (level === "account") {
       const refused = accountPinCheck(value)

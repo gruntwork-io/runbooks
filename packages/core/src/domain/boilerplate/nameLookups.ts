@@ -5,6 +5,12 @@ import {
   type NameText,
   type RunbookTexts,
 } from "@runbooks/blocks-core/contract"
+import {
+  actionSpans,
+  type ActionSpan,
+  holdsAction,
+  type UnclosedAction,
+} from "../../document/valueTemplate.ts"
 import { type BoilerplateConfig, type BoilerplateDependency, readConfigFile } from "./config.ts"
 import {
   dependencyConfig,
@@ -23,14 +29,33 @@ const MAX_FALLBACKS = 10 * MAX_TEMPLATES
 
 const OVER_LIMIT = `Runbooks can't check every name this template could write: it would look in more than ${MAX_TEMPLATES.toLocaleString("en-US")} template folders, and a name could read a sensitive value. Name fewer folders a dependency's \`template-url\` could render, or write each \`template-url\` without a value.`
 
-export const ACTION = /\{\{([^{}]*?)\}\}/g
-
 export const LOOKUP = /^(?:\.[A-Za-z_]\w*)+$/
 
 /** boilerplate v0.17.1 skips a folder only for skip_files' name/**, not name, name/* or name/. */
 const SKIPPED_FOLDER = /^(?:\.\/)?((?:[\w-]+\/)*[\w-]+)\/\*\*$/
 
-export const codeOf = (code: string): string => code.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")
+const codeIn = (text: string, span: ActionSpan | UnclosedAction): string | undefined =>
+  span._tag === "Unclosed" || span.trimBefore || span.trimAfter
+    ? undefined
+    : text.slice(span.codeStart, span.codeEnd).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")
+
+/** Undefined where an action has a trim marker, which drops the white space beside it: `.. {{- .Name }}` can render as `..`. */
+export function filledName(
+  text: string,
+  fills: (code: string) => string | undefined,
+): string | undefined {
+  let filled = ""
+  let at = 0
+  for (const span of actionSpans(text)) {
+    const code = codeIn(text, span)
+    const value = code === undefined ? undefined : fills(code)
+    if (span._tag === "Unclosed" || value === undefined) return undefined
+    filled += text.slice(at, span.start) + value
+    at = span.end
+  }
+  filled += text.slice(at)
+  return holdsAction(filled) ? undefined : filled
+}
 
 export function skippedFolders(list: BoilerplateConfig["skip_files"]): ReadonlyArray<string> {
   return (list ?? []).flatMap((entry) => {
@@ -77,7 +102,7 @@ const eachOf = (
 }
 
 function readsIn(text: string, eaches: ReadonlyArray<Stands | undefined>): ReadonlyArray<NameRead> {
-  return Array.from(text.matchAll(ACTION), ([, code = ""]) => codeOf(code)).flatMap((written) => {
+  return Array.from(actionSpans(text), (span) => codeIn(text, span) ?? "").flatMap((written) => {
     if (!LOOKUP.test(written)) return []
     const names = written.slice(1).split(".")
     const stood = names[0] === "__each__" ? eaches : [given(names)]
@@ -134,7 +159,7 @@ export function nameLookups(
     const prefix = folder === "." ? "" : `${folder}/`
     for (const path of texts.keys()) {
       const text = path.slice(prefix.length)
-      if (!path.startsWith(prefix) || !text.includes("{{")) continue
+      if (!path.startsWith(prefix) || !holdsAction(text)) continue
       if (skipped.some((skip) => text.startsWith(`${skip}/`))) continue
       const reads = readsIn(text, [each])
       if (reads.length > 0) names.push({ text, where: folder, ...along, reads })

@@ -1,0 +1,78 @@
+GitAuth own defaultTab HTTPS titled
+GitAuth own defaultTab httpTemplateLong titled
+GitAuth own defaultTab httpTemplateMarked titled
+GitAuth own host HTTPS titled
+GitAuth own host httpTemplateLong titled
+GitAuth own host httpTemplateMarked titled
+GitAuth own instanceUrl HTTPS titled
+GitAuth own oauthClientId HTTPS titled
+GitAuth own oauthClientId http titled
+GitAuth own oauthClientId httpTemplateLong titled
+GitAuth own oauthClientId httpTemplateMarked titled
+GitAuth own oauthClientId long titled
+GitAuth own oauthClientId text titled
+GitAuth own oauthScopes list titled
+GitAuth own oauthScopes markedList titled
+GitAuth own title HTTPS
+GitAuth own title http
+GitAuth own title httpTemplateLong
+GitAuth own title httpTemplateMarked
+GitAuth own title long
+GitAuth own title text
+GitAuth shared description HTTPS titled
+GitAuth shared description http titled
+GitAuth shared description httpTemplateLong titled
+GitAuth shared description httpTemplateMarked titled
+GitAuth shared description long titled
+GitAuth shared description text titled
+GitHubAuth own defaultTab HTTPS titled
+GitHubAuth own defaultTab httpTemplateLong titled
+GitHubAuth own defaultTab httpTemplateMarked titled
+GitHubAuth own host HTTPS titled
+GitHubAuth own host httpTemplateLong titled
+GitHubAuth own host httpTemplateMarked titled
+GitHubAuth own oauthClientId HTTPS titled
+GitHubAuth own oauthClientId http titled
+GitHubAuth own oauthClientId httpTemplateLong titled
+GitHubAuth own oauthClientId httpTemplateMarked titled
+GitHubAuth own oauthClientId long titled
+GitHubAuth own oauthClientId text titled
+GitHubAuth own oauthScopes list titled
+GitHubAuth own oauthScopes markedList titled
+GitHubAuth own title HTTPS
+GitHubAuth own title http
+GitHubAuth own title httpTemplateLong
+GitHubAuth own title httpTemplateMarked
+GitHubAuth own title long
+GitHubAuth own title text
+GitHubAuth shared description HTTPS titled
+GitHubAuth shared description http titled
+GitHubAuth shared description httpTemplateLong titled
+GitHubAuth shared description httpTemplateMarked titled
+GitHubAuth shared description long titled
+GitHubAuth shared description text titled
+GitLabAuth own defaultTab HTTPS titled
+GitLabAuth own defaultTab httpTemplateLong titled
+GitLabAuth own defaultTab httpTemplateMarked titled
+GitLabAuth own host HTTPS titled
+GitLabAuth own instanceUrl HTTPS titled
+GitLabAuth own oauthClientId HTTPS titled
+GitLabAuth own oauthClientId http titled
+GitLabAuth own oauthClientId httpTemplateLong titled
+GitLabAuth own oauthClientId httpTemplateMarked titled
+GitLabAuth own oauthClientId long titled
+GitLabAuth own oauthClientId text titled
+GitLabAuth own oauthScopes list titled
+GitLabAuth own oauthScopes markedList titled
+GitLabAuth own title HTTPS
+GitLabAuth own title http
+GitLabAuth own title httpTemplateLong
+GitLabAuth own title httpTemplateMarked
+GitLabAuth own title long
+GitLabAuth own title text
+GitLabAuth shared description HTTPS titled
+GitLabAuth shared description http titled
+GitLabAuth shared description httpTemplateLong titled
+GitLabAuth shared description httpTemplateMarked titled
+GitLabAuth shared description long titled
+GitLabAuth shared description text titled

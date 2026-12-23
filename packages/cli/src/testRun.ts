@@ -7,6 +7,7 @@ import {
   Fiber,
   Layer,
   Option,
+  Order,
   Random,
   Redacted,
   Result,
@@ -783,7 +784,7 @@ const inputLines = (
     return [
       `${prefix} --- Test Inputs: ${markedOneLine(testName)} ---`,
       ...entries
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .sort(Order.mapInput(Order.String, ([key]) => key))
         .map(([key, value]) => `${prefix}   ${markedOneLine(key)} = ${value}`),
     ]
   })
