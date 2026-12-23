@@ -78,6 +78,7 @@ import {
   type WrittenReference,
 } from "./graph.ts"
 import { said, saidInCode } from "../domain/boilerplate/said.ts"
+import { namedWord } from "../domain/exec/blockEnv.ts"
 import { bugInRunbooksError } from "../errors/bug.ts"
 import { refusals } from "./literalOnly.ts"
 import {
@@ -265,6 +266,8 @@ const toHash = Schema.decodeSync(ContentHash)
 
 const idSuggestion = (prop: string, id: string | undefined): string | undefined =>
   id === undefined || said(id) !== id ? undefined : `${prop}="${id}"`
+
+const saidList = (names: ReadonlyArray<string>): string => namedWord(names.join(", "), 400)
 
 const lineIn = (text: string, offset: number): number => text.slice(0, offset).split("\n").length
 
@@ -781,7 +784,7 @@ class Parse {
         this.error(
           "noRoleSource",
           source === undefined
-            ? `${blockName(reader)} names roles in \`${needs.prop}\` (${wanted.join(", ")}), but its \`envFrom\` names no ${kinds} block to list them. Name one in \`envFrom\`.`
+            ? `${blockName(reader)} names roles in \`${needs.prop}\` (${saidList(wanted)}), but its \`envFrom\` names no ${kinds} block to list them. Name one in \`envFrom\`.`
             : `${blockName(reader)} names roles in \`${needs.prop}\`, which belong to one block, but its \`envFrom\` names ${sources.map(({ node }) => blockName(node)).join(" and ")}. Name one of them in \`envFrom\`.`,
           span,
           where,
@@ -796,10 +799,10 @@ class Parse {
         const suggestion = nearest(role, listed)
         this.error(
           "unknownRole",
-          `${blockName(reader)} names the role "${role}" in \`${needs.prop}\`, which ${blockName(node)} ${
+          `${blockName(reader)} names the role "${said(role)}" in \`${needs.prop}\`, which ${blockName(node)} ${
             listed.length === 0
               ? `lists no ${reach.prop}. Add the role to its \`${reach.prop}\`.`
-              : `does not list. It lists: ${listed.join(", ")}.`
+              : `does not list. It lists: ${saidList(listed)}.`
           }`,
           span,
           { ...where, ...(suggestion === undefined ? {} : { suggestion }) },
