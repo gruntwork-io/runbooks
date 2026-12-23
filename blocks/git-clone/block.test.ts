@@ -42,6 +42,13 @@ import {
   makeTestGitHubClient,
   makeTestGitLabClient,
 } from "@runbooks/core/test-utils/TestLayer"
+import { runWritingEnv } from "@runbooks/core/test-utils/envSessions"
+import {
+  BLANK_TOKENS,
+  GIVEN_TOKEN,
+  GIVEN_TOKENS,
+  PERSON_TOKEN,
+} from "@runbooks/core/test-utils/givenForgeTokens"
 import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
@@ -72,7 +79,7 @@ const reads = defineTask({
   instruction: () => [],
 })
 
-const REGISTRY = { ...TOY_REGISTRY, GitClone: gitClone, Reads: reads }
+const REGISTRY = { ...TOY_REGISTRY, Run: runWritingEnv, GitClone: gitClone, Reads: reads }
 const blockId = Schema.decodeSync(BlockId)
 
 const TOKEN = "fake-token-for-tests-3c9a"
@@ -4503,7 +4510,10 @@ describe("the token a clone sends", () => {
       sensitive: { values: new Set(), outputs: new Map() },
       fileBytes: new Map(),
       envSources: new Map(
-        Object.entries(given.sources ?? {}).map(([name, block]) => [name, blockId(block)]),
+        Object.entries(given.sources ?? {}).map(([name, block]) => [
+          name,
+          block === BLOCK_ENV ? BLOCK_ENV : blockId(block),
+        ]),
       ),
       answer: Option.none(),
     }
@@ -4756,11 +4766,11 @@ describe("the token a clone sends", () => {
     const ownEnv = await cloneOf(
       "https://gitlab.com/acme/infra",
       { GITLAB_TOKEN: TOKEN, GITLAB_HOST: " " },
-      { sources: { GITLAB_TOKEN: "gitlab" } },
+      { sources: { GITLAB_TOKEN: "gitlab", GITLAB_HOST: BLOCK_ENV } },
     )
     expect(ownEnv.sent).toBeUndefined()
     expect(ownEnv.logs).toContain(
-      "The clone sends no token: GITLAB_TOKEN is for no host, as no block set GITLAB_HOST blank and gitlab gave GITLAB_TOKEN.",
+      `The clone sends no token: GITLAB_TOKEN is for no host, as ${BLOCK_ENV} set GITLAB_HOST blank and gitlab gave GITLAB_TOKEN.`,
     )
   })
 
@@ -5392,10 +5402,21 @@ describe("a person's own forge token, with no sign-in block named", () => {
 })
 
 describe("a person's own forge token, under a host the block's own env names", () => {
-  const sent = async (url: string, person: Record<string, string>, own: Record<string, string>) => {
+  const sent = async (
+    url: string,
+    person: Record<string, string>,
+    own: Record<string, string>,
+    by: "env" | "envFrom" = "env",
+  ) => {
+    const written = JSON.stringify(Object.entries(own).map(([name, value]) => `${name}=${value}`))
+    const gives = by === "env" ? `env={${JSON.stringify(own)}}` : 'envFrom={["gives"]}'
     const { status, spawns } = await withSession(
-      `<GitClone id="c" title="Clone" prefilledUrl="${url}" env={${JSON.stringify(own)}} />`,
-      (s) => Effect.map(s.run("c"), (ended) => ({ status: ended, spawns: s.spawns })),
+      `<Run id="gives" args={${written}} />\n\n<GitClone id="c" title="Clone" prefilledUrl="${url}" ${gives} />`,
+      (s) =>
+        Effect.map(Effect.andThen(s.run("gives"), s.run("c")), (ended) => ({
+          status: ended,
+          spawns: s.spawns,
+        })),
       { remotes: { [url]: { files: ["README.md"] } } },
       { env: person },
     )
@@ -5413,10 +5434,11 @@ describe("a person's own forge token, under a host the block's own env names", (
         ),
       ],
       token: JSON.stringify(spawns).includes(TOKEN),
+      person: JSON.stringify(spawns).includes(PERSON_TOKEN),
     }
   }
 
-  it("sends it to no host GITHUB_HOST, GH_HOST or GITLAB_HOST names there, and to no host it moves to when the block blanks the person's host", async () => {
+  it("sends it to no host GITHUB_HOST, GH_HOST, GITLAB_HOST, GITLAB_URI or GL_HOST names there, and to no host it moves to when the block blanks the person's host", async () => {
     const cases = [
       {
         url: "https://ghe.acme.dev/acme/infra.git",
@@ -5439,6 +5461,16 @@ describe("a person's own forge token, under a host the block's own env names", (
         own: { GITLAB_HOST: "code.example.org" },
       },
       {
+        url: "https://code.example.org/acme/infra.git",
+        person: { GITLAB_TOKEN: TOKEN },
+        own: { GITLAB_URI: "https://code.example.org" },
+      },
+      {
+        url: "https://code.example.org/acme/infra.git",
+        person: { GITLAB_TOKEN: TOKEN },
+        own: { GL_HOST: "code.example.org" },
+      },
+      {
         url: REPO_URL,
         person: { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" },
         own: { GITHUB_HOST: "" },
@@ -5452,7 +5484,9 @@ describe("a person's own forge token, under a host the block's own env names", (
     const seen = []
     for (const { url, person, own } of cases)
       seen.push({ url, person, own, ...(await sent(url, person, own)) })
-    expect(seen).toEqual(cases.map((each) => ({ ...each, headers: [], token: false })))
+    expect(seen).toEqual(
+      cases.map((each) => ({ ...each, headers: [], token: false, person: false })),
+    )
   })
 
   it("sends a token the block's own env gives to the host it names there, or to github.com when it blanks the person's GITHUB_HOST, and never to the person's host", async () => {
@@ -5492,6 +5526,22 @@ describe("a person's own forge token, under a host the block's own env names", (
     for (const { url, person, own } of cases)
       seen.push({ url, person, own, headers: (await sent(url, person, own)).headers })
     expect(seen).toEqual(cases)
+  })
+
+  it("sends a token the runbook gives, in env or from a block envFrom names, whatever token or host of that provider is the person's own, and none when it gives a blank one", async () => {
+    const seen = []
+    for (const { provider, host, person, given, by } of [...GIVEN_TOKENS, ...BLANK_TOKENS]) {
+      const found = await sent(`https://${host}/acme/infra.git`, person, given, by)
+      seen.push({ provider, host, person, given, by, headers: found.headers, own: found.person })
+    }
+    expect(seen).toEqual([
+      ...GIVEN_TOKENS.map((each) => ({
+        ...each,
+        headers: [`${each.provider === "github" ? "x-access-token" : "oauth2"}:${GIVEN_TOKEN}`],
+        own: false,
+      })),
+      ...BLANK_TOKENS.map((each) => ({ ...each, headers: [], own: false })),
+    ])
   })
 })
 
