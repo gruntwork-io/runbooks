@@ -32,6 +32,7 @@ import { ignoreStillPointer } from "./still-pointer.ts"
 import { cn } from "./cn.ts"
 import { ignoreHeldKey } from "./held-key.ts"
 import { openersOf, setOpeners } from "./openers.ts"
+import { ignoreRepeatedClicks } from "./repeated-clicks.ts"
 
 // Not the arrows: their repeats go on through the rows.
 function holdBackRepeats(event: React.KeyboardEvent): void {
@@ -47,11 +48,21 @@ function passOn<T>(ref: React.Ref<T> | undefined, node: T | null): void {
   else if (ref) ref.current = node
 }
 
-function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+function DropdownMenu({
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
   const trigger = React.useRef<HTMLButtonElement>(null)
   return (
     <TriggerContext value={trigger}>
-      <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+      <DropdownMenuPrimitive.Root
+        data-slot="dropdown-menu"
+        onOpenChange={(open) => {
+          if (!open) ignoreRepeatedClicks()
+          onOpenChange?.(open)
+        }}
+        {...props}
+      />
     </TriggerContext>
   )
 }

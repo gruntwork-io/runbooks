@@ -12,7 +12,7 @@ import {
 import { type PointerEvent, useContext } from "react"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { WindowCommandsContext } from "../palette/windowCommands.ts"
-import { ignoreRepeatedClicks } from "../repeatedClicks.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { ScriptText } from "../scriptText.tsx"
 import { landOnRow } from "../step.ts"
 import { capitalized, type ChapterRow, type ContentsRow, type Sign, type StepRow } from "./rows.ts"

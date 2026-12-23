@@ -13,6 +13,7 @@ import { useCopyToClipboard } from "./clipboard.ts"
 import { cn } from "./cn.ts"
 import { ignoreHeldKey } from "./held-key.ts"
 import { openersOf, setOpeners } from "./openers.ts"
+import { ignoreRepeatedClicks } from "./repeated-clicks.ts"
 
 export type ShellForm =
   | { readonly _tag: "Word"; readonly word: string }
@@ -73,6 +74,7 @@ export function PathMenu({
   useLayoutEffect(() => {
     if (list.current !== null) setOpeners(list.current, openers)
   }, [openers])
+  useLayoutEffect(() => ignoreRepeatedClicks, [])
   // Once, so that a caller drawn again leaves the focus on the row it has reached.
   useEffect(() => list.current?.querySelector("button")?.focus(), [])
   useEffect(() => {

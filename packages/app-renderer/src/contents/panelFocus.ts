@@ -6,7 +6,7 @@ import { ignoreHeldKey } from "../heldKey.ts"
 import { flash } from "../issues.tsx"
 import { lendFocus } from "../lendFocus.ts"
 import type { WindowCommands } from "../palette/windowCommands.ts"
-import { ignoreRepeatedClicks } from "../repeatedClicks.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { rowIn } from "./keptFocus.ts"
 import { buttonAt, type PanelAsked, type PanelStands } from "./open.ts"
 

@@ -13,6 +13,7 @@ import {
   overOthers,
   setOpeners,
 } from "./openers.ts"
+import { ignoreRepeatedClicks } from "./repeated-clicks.ts"
 
 const inDialog = (element: Element | null): boolean => element?.closest(DIALOG) != null
 
@@ -64,6 +65,7 @@ function AppModal({
     ignoreHeldKey()
     return () => {
       owed = opener.current
+      ignoreRepeatedClicks()
     }
   }, [open])
   return (

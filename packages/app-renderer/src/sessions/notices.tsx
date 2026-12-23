@@ -26,7 +26,7 @@ import { useDocument, useNotSaved, useOpening, useShownViews } from "../followin
 import { ignoreHeldKey } from "../heldKey.ts"
 import { lendFocus } from "../lendFocus.ts"
 import { progressText, useProgress } from "../progress.tsx"
-import { ignoreRepeatedClicks, isRepeatedClick } from "../repeatedClicks.ts"
+import { ignoreRepeatedClicks, isRepeatedClick } from "@runbooks/ui/repeated-clicks"
 import { lastReached } from "../scrolling.ts"
 import { readPage, writePage } from "../system/pageStorage.ts"
 import { useOpened, useSessionName } from "./following.ts"

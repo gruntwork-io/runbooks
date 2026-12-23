@@ -293,6 +293,202 @@ test("a double click on a session in the Sessions dialog presses nothing in that
   })
 })
 
+test("a double click on a row of Menu presses nothing behind the menu", async ({
+  launch,
+}, testInfo) => {
+  const runbook = written(testInfo)
+  const { page } = await opened(launch, runbook)
+  await page.getByRole("button", { name: "Menu", exact: true }).click()
+  const menu = page.getByRole("menu")
+  const row = menu.getByRole("menuitem", { name: /^Find in Runbook…/u })
+  await pressesNothing(page, runbook, await middleOf(row), "one", () => expect(menu).toHaveCount(0))
+})
+
+test("a double click on a dialog's × presses nothing behind the dialog", async ({
+  launch,
+}, testInfo) => {
+  const runbook = written(testInfo)
+  const { app, page } = await opened(launch, runbook)
+  await clickMenuItem(app, ["File", "Switch Session…"])
+  const dialog = page.getByRole("dialog", { name: "Sessions" })
+  const close = dialog.getByRole("button", { name: "Close" })
+  await pressesNothing(page, runbook, await middleOf(close), "one", () =>
+    expect(dialog).toHaveCount(0),
+  )
+})
+
+const testdata = (block: string, folder: string) =>
+  path.join(import.meta.dirname, "..", "blocks", block, "testdata", folder)
+
+async function openedFixture(launch: Launch, folder: string): Promise<Page> {
+  const { app, page } = await launch({ args: [folder], env: DEV_MODE })
+  await expectCleanRunbook(page, { timeout: 60_000 })
+  await sizeWindow(app, page, 1152, 760)
+  await trust(page)
+  return page
+}
+
+/** What gets a click from now on, by its words. One that is held back reaches nothing. */
+async function clicksFrom(page: Page): Promise<() => Promise<ReadonlyArray<string>>> {
+  await page.evaluate(() => {
+    const clicked: Array<string> = []
+    Object.assign(window, { clicked })
+    const hear = ({ target }: Event) =>
+      clicked.push((target as Element).closest("button, [role=option]")?.textContent ?? "")
+    document.addEventListener("click", hear, true)
+  })
+  return () => page.evaluate(() => Reflect.get(window, "clicked") as Array<string>)
+}
+
+const wordsAt = (page: Page, { x, y }: Point) =>
+  page.evaluate(
+    ([left, top]) =>
+      document.elementFromPoint(left, top)?.closest("button, [role=option]")?.textContent,
+    [x, y] as const,
+  )
+
+const rows = (page: Page) => page.getByRole("option")
+
+test("a double click on a region in a sign-in block's list doesn't sign in with the button the list covered", async ({
+  launch,
+}, testInfo) => {
+  const { page } = await opened(launch, written(testInfo))
+  const block = blockOf(page, "sign_in_one")
+  const picker = block.getByRole("combobox", { name: /^Default Region/u })
+  // High in the window, so that its list has the room to open downwards.
+  await picker.evaluate((element) => {
+    document.querySelector(".app-main")!.scrollTop += element.getBoundingClientRect().top - 200
+  })
+  await picker.click()
+  await expect(rows(page).first()).toBeVisible()
+  const at = await middleOf(signInOf(page, "one"))
+  const region = await wordsAt(page, at)
+  expect(region).toMatch(/^[a-z]+-[a-z]+\d/u)
+  const clicked = await clicksFrom(page)
+  await page.mouse.move(at.x, at.y)
+  await press(page, 1)
+  await expect(rows(page)).toHaveCount(0)
+  expect(await wordsAt(page, at)).toBe("Continue")
+  await press(page, 2)
+  await press(page, 3)
+  expect(await clicked()).toEqual([region])
+  await expect(signInOf(page, "one")).not.toBeFocused()
+
+  await press(page, 1)
+  await expect(block.getByText("Signed in.")).toBeVisible()
+})
+
+for (const { list, folder, open, signIn } of [
+  {
+    list: "a region in an AWS sign-in block",
+    folder: testdata("aws-auth", "sign-in"),
+    open: (page: Page) =>
+      blockOf(page, "sso")
+        .getByRole("combobox", { name: /^Default Region/u })
+        .click(),
+    signIn: (page: Page) => blockOf(page, "sso").getByRole("button", { name: "Sign in with SSO" }),
+  },
+  {
+    list: "a suggestion in a form",
+    folder: testdata("inputs", "suggest-from"),
+    open: async (page: Page) => {
+      const google = blockOf(page, "gcp")
+      await google.getByRole("tab", { name: "gcloud Config" }).click()
+      await google.getByRole("button", { name: "Continue" }).click()
+      await expect(google.getByText("Signed in.")).toBeVisible()
+      await blockOf(page, "config").getByTestId("field-GoogleRegion").getByRole("combobox").click()
+    },
+    signIn: (page: Page) =>
+      blockOf(page, "azure").getByRole("button", { name: "Sign in with browser" }),
+  },
+])
+  test(`a double click on ${list} doesn't sign in with a button behind the list`, async ({
+    launch,
+  }) => {
+    const page = await openedFixture(launch, folder)
+    await open(page)
+    const at = await middleOf(rows(page).first())
+    const row = await wordsAt(page, at)
+    const clicked = await clicksFrom(page)
+    await page.mouse.move(at.x, at.y)
+    await press(page, 1)
+    await expect(rows(page)).toHaveCount(0)
+    await bringUnder(signIn(page), at)
+    await press(page, 2)
+    await press(page, 3)
+    expect(await clicked()).toEqual([row])
+    await expect(signIn(page)).not.toBeFocused()
+
+    await press(page, 1)
+    await expect(signIn(page)).toHaveCount(0)
+  })
+
+for (const { block, id, signIn, first, second } of [
+  {
+    block: "aws-auth",
+    id: "sso",
+    signIn: "Sign in with SSO",
+    first: "AWS account",
+    second: "Role",
+  },
+  {
+    block: "azure-auth",
+    id: "cli",
+    signIn: "Sign in with browser",
+    first: "Tenant",
+    second: "Subscription",
+  },
+])
+  test(`a double click on the first ${first} doesn't choose the ${second} that takes its place`, async ({
+    launch,
+  }) => {
+    const page = await openedFixture(launch, testdata(block, "sign-in"))
+    const auth = blockOf(page, id)
+    await auth.getByRole("button", { name: signIn }).click()
+    const choices = (of: string) =>
+      auth.getByRole("group", { name: `Choose the ${of}` }).getByRole("button")
+    await expect(choices(first).first()).toBeVisible()
+    const { x, y, height } = (await choices(first).first().boundingBox())!
+    const at = { x: x + 24, y: y + height / 2 }
+    const chosen = await wordsAt(page, at)
+    const clicked = await clicksFrom(page)
+    await page.mouse.move(at.x, at.y)
+    await press(page, 1)
+    await expect(choices(second).first()).toBeVisible()
+    const next = await wordsAt(page, at)
+    expect(next).toBe(await choices(second).first().textContent())
+    await press(page, 2)
+    await press(page, 3)
+    expect(await clicked()).toEqual([chosen])
+
+    await press(page, 1)
+    await expect(auth.getByText("Signed in.")).toBeVisible()
+    expect(await clicked()).toEqual([chosen, next])
+  })
+
+test("a list where several can be chosen stays open, and takes both clicks of a double click", async ({
+  launch,
+}, testInfo) => {
+  const folder = testInfo.outputPath("several")
+  fs.mkdirSync(folder, { recursive: true })
+  const form = ["variables:", "  - name: Regions", "    type: list", "    x-options: [east, west]"]
+  fs.writeFileSync(
+    path.join(folder, "runbook.mdx"),
+    ["# Several", "", '<Inputs id="form">', "```yaml", ...form, "```", "</Inputs>", ""].join("\n"),
+  )
+  const page = await openedFixture(launch, folder)
+  await blockOf(page, "form")
+    .getByRole("combobox", { name: /Regions/u })
+    .click()
+  const east = page.getByRole("option", { name: "east" })
+  const { x, y } = await middleOf(east)
+  await page.mouse.move(x, y)
+  await press(page, 1)
+  await expect(east).toHaveAttribute("aria-checked", "true")
+  await press(page, 2)
+  await expect(east).toHaveAttribute("aria-checked", "false")
+})
+
 test("two quick clicks on the chapter bar's arrow go two chapters on", async ({
   launch,
 }, testInfo) => {

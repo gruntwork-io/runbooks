@@ -29,7 +29,7 @@ import { lendFocus } from "./lendFocus.ts"
 import { introductionOf } from "./markdown.tsx"
 import { requestsOf } from "./opening.ts"
 import type { Place } from "./place.ts"
-import { ignoreRepeatedClicks } from "./repeatedClicks.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { ScriptText } from "./scriptText.tsx"
 import { bringIntoView, placeAtOnce, scrollParent } from "./scrolling.ts"
 

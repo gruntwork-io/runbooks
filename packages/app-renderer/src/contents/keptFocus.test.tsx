@@ -9,7 +9,7 @@ const { act, cleanup, fireEvent, render, screen } = await import("@testing-libra
 const { userEvent } = await import("@testing-library/user-event")
 const { makeWindowCommands, WindowCommandsContext } = await import("../palette/windowCommands.ts")
 const { ContentsPanel } = await import("./contentsPanel.tsx")
-const { ignoreRepeatedClicks } = await import("../repeatedClicks.ts")
+const { ignoreRepeatedClicks } = await import("@runbooks/ui/repeated-clicks")
 afterEach(cleanup)
 
 const step = (index: number, name: string): ContentsRow => ({

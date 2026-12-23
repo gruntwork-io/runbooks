@@ -28,7 +28,7 @@ import {
 } from "./palette/windowCommands.ts"
 import type { Place } from "./place.ts"
 import { useProgress } from "./progress.tsx"
-import { ignoreRepeatedClicks } from "./repeatedClicks.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { useReturning } from "./returning.ts"
 import { runbookNameOf } from "./titleBar.tsx"
 import { TrustAsked, TrustPrompt } from "./trustPrompt.tsx"

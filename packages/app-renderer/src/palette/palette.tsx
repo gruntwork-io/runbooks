@@ -24,7 +24,6 @@ import type { Sign } from "../contents/rows.ts"
 import { FIND_BAR_WAITS } from "../find/findBar.tsx"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { ignoreHeldKey, sendKey } from "../heldKey.ts"
-import { ignoreRepeatedClicks } from "../repeatedClicks.ts"
 import { ScriptText } from "../scriptText.tsx"
 import { landOnRow } from "../step.ts"
 import { type Choices, COMMAND_GROUPS, type PaletteCommand, type Search } from "./commands.ts"
@@ -249,7 +248,6 @@ function PaletteBody({
 
   const closeThen = (action: () => void) => {
     ignoreHeldKey()
-    ignoreRepeatedClicks()
     // Run sooner, the palette would take the focus back from what the command gave it.
     chosen.set(action)
     commands.setPalette(false)

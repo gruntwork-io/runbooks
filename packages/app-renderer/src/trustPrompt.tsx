@@ -20,7 +20,7 @@ import {
   useTrusting,
 } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
-import { ignoreRepeatedClicks, isRepeatedClick } from "./repeatedClicks.ts"
+import { ignoreRepeatedClicks, isRepeatedClick } from "@runbooks/ui/repeated-clicks"
 import { RunbookFileContext } from "./runbookFile.ts"
 import { trustAskedOf } from "./trust.ts"
 

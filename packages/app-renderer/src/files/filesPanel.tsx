@@ -41,7 +41,7 @@ import {
   WindowCommandsContext,
 } from "../palette/windowCommands.ts"
 import { type FilesKept, keepFiles } from "../place.ts"
-import { ignoreRepeatedClicks } from "../repeatedClicks.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { filesBadge } from "./badge.ts"
 import { focusFilesButton, makeOpener, useFocusAcross } from "./focus.ts"
 import { afterRead, type FilesPlace, shownBy } from "./opens.ts"

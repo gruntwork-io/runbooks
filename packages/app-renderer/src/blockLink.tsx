@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useContext } from "react"
 import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
-import { ignoreRepeatedClicks } from "./repeatedClicks.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { bringIntoView } from "./scrolling.ts"
 
 /** An element, its id, or the index of a step's or a chapter's block. */
