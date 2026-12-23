@@ -39,6 +39,7 @@ const LISTS: { readonly [list: string]: SuggestList } = {
   role: { from: "targets", under: "account" },
   team: { from: "targets" },
   region: { from: "choices", under: "account" },
+  zone: { from: "choices", under: "region" },
 }
 
 const keys = defineTask({
@@ -77,6 +78,7 @@ const INFO: ProviderInfo = {
   sources: [],
   requirements: [],
   names: ["CLOUD_TOKEN", "principal", "account"],
+  choiceLists: ["region", "zone"],
 }
 
 const ACCOUNTS: ReadonlyArray<Target> = [
@@ -122,6 +124,11 @@ const signedInAt = (account: string, principal?: string): ScriptedProvider => ({
           ],
     ),
   select: ({ account: to }) => Effect.succeed(identityAt(to ?? "111", principal)),
+  choices: (list) =>
+    Effect.succeed([
+      { value: `${list}-1`, label: `${list} one`, detail: "(EU) one" },
+      { value: `${list}-2`, label: `${list} two` },
+    ]),
   env: Effect.succeed(envOf({ principal: principal ?? "ada@example.com", account })),
 })
 
@@ -140,33 +147,42 @@ const FIELDS = [
   { name: "RoleOf", type: "string", suggest: suggests("role", { parent: "{{ .Account }}" }) },
   { name: "Team", type: "string", suggest: suggests("team") },
   { name: "Region", type: "string", suggest: suggests("region") },
+  { name: "Regions", type: "list", suggest: suggests("region", { value: "name" }) },
+  { name: "Zone", type: "string", suggest: suggests("zone", { parent: "{{ .Region }}" }) },
   { name: "Elsewhere", type: "string", suggest: { ...suggests("account"), provider: "other" } },
   { name: "Who", type: "string", suggest: suggests("principal") },
   { name: "Locked", type: "string", locked: true, suggest: suggests("account") },
+  {
+    name: "RoleOfName",
+    type: "string",
+    suggest: suggests("role", { parent: "{{ .AccountName }}" }),
+  },
 ]
 
-const PAGE = `<CloudLogin id="cloud" detect={false} />
+const pageOf = (fields: ReadonlyArray<object>) => `<CloudLogin id="cloud" detect={false} />
 
 <Keys id="keys" />
 
 <Form id="form" suggestFrom={["cloud"]}>
 
 \`\`\`yaml
-${JSON.stringify(FIELDS)}
+${JSON.stringify(fields)}
 \`\`\`
 
 </Form>
 `
+const PAGE = pageOf(FIELDS)
 
 interface Page {
   readonly calls: ReadonlyArray<ProviderCall>
   readonly trust: Effect.Effect<unknown, unknown>
   readonly asks: (field: string, query?: string, block?: string) => Asked
   readonly save: (text: string) => Effect.Effect<unknown, unknown>
-  readonly act: (action: CredentialAction) => Effect.Effect<unknown, unknown>
-  readonly until: (tag: string) => Effect.Effect<void, unknown>
+  readonly type: (values: Readonly<Record<string, string>>) => Effect.Effect<unknown, unknown>
+  readonly act: (action: CredentialAction, signIn?: string) => Effect.Effect<unknown, unknown>
+  readonly until: (tag: string, signIn?: string) => Effect.Effect<void, unknown>
   readonly signIn: Effect.Effect<void, unknown>
-  readonly signInFromKeys: Effect.Effect<void, unknown>
+  readonly signInFromKeys: (signIn?: string) => Effect.Effect<void, unknown>
 }
 
 type Asked = ReturnType<EngineClient["Suggest"]>
@@ -187,12 +203,13 @@ const withPage = <A, E>(
         const { session, trust } = opened.session
         const files = yield* FileSystem
         const reloads = yield* RunbookReloads
-        const cloud = { session, block: blockId("cloud") }
-        const act = (action: CredentialAction) => person.ActOnCredential({ ...cloud, action })
-        const until = (tag: string) =>
+        const act = (action: CredentialAction, signIn = "cloud") =>
+          person.ActOnCredential({ session, block: blockId(signIn), action })
+        const until = (tag: string, signIn = "cloud") =>
           Effect.gen(function* () {
             for (let look = 0; look < 100; look++) {
-              const { credential } = asCredential(yield* person.GetBlock(cloud))
+              const view = yield* person.GetBlock({ session, block: blockId(signIn) })
+              const { credential } = asCredential(view)
               if (credential?._tag === tag) return
               yield* settle
             }
@@ -213,6 +230,7 @@ const withPage = <A, E>(
               yield* files.writeFile(RUNBOOK, text)
               return yield* reloads.reload(session, "read")
             }),
+          type: (values) => person.SetValues({ session, block: blockId("form"), values }),
           act,
           until,
           signIn: Effect.gen(function* () {
@@ -221,13 +239,14 @@ const withPage = <A, E>(
             yield* act({ _tag: "SignIn", method: "sso", fields: {} })
             yield* until("Ready")
           }),
-          signInFromKeys: Effect.gen(function* () {
-            yield* person.TrustSession({ session, hash: trust.hash })
-            yield* person.RunBlock({ session, block: blockId("keys") })
-            yield* until("Found")
-            yield* act({ _tag: "Confirm" })
-            yield* until("Ready")
-          }),
+          signInFromKeys: (signIn) =>
+            Effect.gen(function* () {
+              yield* person.TrustSession({ session, hash: trust.hash })
+              yield* person.RunBlock({ session, block: blockId("keys") })
+              yield* until("Found", signIn)
+              yield* act({ _tag: "Confirm" }, signIn)
+              yield* until("Ready", signIn)
+            }),
         })
       }).pipe(
         Effect.provide(
@@ -262,7 +281,7 @@ const withPage = <A, E>(
 
 const listCalls = (calls: ReadonlyArray<ProviderCall>) =>
   calls.flatMap(({ method, args }) =>
-    method === "targets"
+    method === "targets" || method === "choices"
       ? [[method, args[0], Option.getOrNull(args[1] as Option.Option<string>)]]
       : [],
   )
@@ -291,14 +310,68 @@ describe("what a field suggests from a sign-in", () => {
       }),
     ))
 
-  it("lists a level under the login's own target", () =>
-    withPage(signedInAt("111"), ({ asks, calls, signIn }) =>
+  it("lists a level under the login's own target, or under the parent the author names", () =>
+    withPage(signedInAt("111"), ({ asks, calls, signIn, type }) =>
       Effect.gen(function* () {
         yield* signIn
-        expect(yield* asks("Role")).toEqual(
-          items(["Admin", "Admin"], ["ReadOnly", "Read only", "ReadOnly"]),
+        yield* asks("Role")
+        expect(yield* asks("RoleOf")).toEqual({ _tag: "Waiting", on: ["Account"] })
+        yield* type({ Account: "222" })
+        yield* asks("RoleOf")
+        expect(listCalls(calls)).toEqual([
+          ["targets", "role", "111"],
+          ["targets", "role", "222"],
+        ])
+      }),
+    ))
+
+  it("waits under a parent that fails its field's check, or holds no text", () =>
+    withPage(
+      signedInAt("111"),
+      ({ asks, calls, signIn, type }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          yield* type({ Account: "staging" })
+          expect(yield* asks("RoleOfAccount")).toEqual({ _tag: "Waiting", on: ["Account"] })
+          expect(yield* asks("RoleOfBlank")).toEqual({ _tag: "Waiting", on: ["Blank"] })
+          expect(listCalls(calls)).toEqual([])
+        }),
+      {
+        page: pageOf([
+          {
+            name: "Account",
+            type: "string",
+            validations: [{ kind: "regex", pattern: "^[0-9]+$" }],
+          },
+          {
+            name: "RoleOfAccount",
+            type: "string",
+            suggest: suggests("role", { parent: "{{ .Account }}" }),
+          },
+          { name: "Blank", type: "string", default: "" },
+          {
+            name: "RoleOfBlank",
+            type: "string",
+            suggest: suggests("role", { parent: "{{ .Blank }}" }),
+          },
+        ]),
+      },
+    ))
+
+  it("lists what the provider's own lists hold, a parent sent only where the author names one", () =>
+    withPage(signedInAt("111"), ({ asks, calls, signIn, type }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        expect(yield* asks("Region")).toEqual(
+          items(["region-1", "region one", "(EU) one"], ["region-2", "region two"]),
         )
-        expect(listCalls(calls)).toEqual([["targets", "role", "111"]])
+        expect(yield* asks("Regions", "two")).toEqual(items(["region two", "region two"]))
+        yield* type({ Region: "region-1" })
+        yield* asks("Zone")
+        expect(listCalls(calls).slice(1)).toEqual([
+          ["choices", "region", null],
+          ["choices", "zone", "region-1"],
+        ])
       }),
     ))
 
@@ -333,28 +406,70 @@ describe("what a field suggests from a sign-in", () => {
 })
 
 describe("a list that isn't there", () => {
-  it("is not offered, with no call, where the provider has no such level", () =>
-    withPage(signedInAt("111"), ({ asks, calls, signIn }) =>
+  it("is not offered, with no call, where the provider has no such level, no such list, or no lists", async () => {
+    await withPage(
+      { ...signedInAt("111"), info: { ...INFO, choiceLists: ["zone"] } },
+      ({ asks, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          expect(yield* asks("Team")).toEqual({ _tag: "NotOffered" })
+          expect(yield* asks("Region")).toEqual({ _tag: "NotOffered" })
+          expect(listCalls(calls)).toEqual([])
+        }),
+    )
+    const { choices: _, ...without } = signedInAt("111")
+    await withPage(without, ({ asks, signIn }) =>
       Effect.gen(function* () {
         yield* signIn
-        for (const field of ["Team", "Region", "RoleOf"])
-          expect(yield* asks(field)).toEqual({ _tag: "NotOffered" })
-        expect(listCalls(calls)).toEqual([])
+        expect(yield* asks("Region")).toEqual({ _tag: "NotOffered" })
       }),
-    ))
+    )
+  })
 
-  it("is not offered, before the sign-in too, for who signed in and for a field no one can type in", () =>
+  it("is not offered, before the sign-in too, for who signed in, for a field no one can type in, and under a field that holds a name", () =>
     withPage(signedInAt("111"), ({ asks, calls, signIn, trust }) =>
       Effect.gen(function* () {
         yield* trust
         for (const ready of [Effect.void, signIn]) {
           yield* ready
-          for (const field of ["Who", "Locked"])
+          for (const field of ["Who", "Locked", "RoleOfName"])
             expect(yield* asks(field)).toEqual({ _tag: "NotOffered" })
         }
         expect(listCalls(calls)).toEqual([])
       }),
     ))
+
+  it("is not offered under a field that holds a name in a form it reads, the last that has the field", async () => {
+    const form = (id: string, reads: string, ...fields: ReadonlyArray<object>) =>
+      `<Form id="${id}" ${reads} suggestFrom={["cloud"]}>\n\`\`\`yaml\n${JSON.stringify(fields)}\n\`\`\`\n</Form>`
+    const above = (value: string) => ({
+      name: "Above",
+      type: "string",
+      suggest: suggests("account", { value }),
+    })
+    const role = { type: "string", suggest: suggests("role", { parent: "{{ .Above }}" }) }
+    const reads = 'inputsId={["ids", "names"]}'
+    const pageWith = (...own: ReadonlyArray<object>) =>
+      [
+        '<CloudLogin id="cloud" detect={false} />\n\n<Keys id="keys" />',
+        form("ids", "", above("id")),
+        form("names", "", above("name")),
+        form("form", reads, { name: "RoleOf", ...role }, ...own),
+      ].join("\n\n")
+    const answers = (page: string, _tag: string) =>
+      withPage(
+        signedInAt("111"),
+        ({ asks, signIn }) =>
+          Effect.gen(function* () {
+            yield* signIn
+            expect(yield* asks("RoleOf")).toMatchObject({ _tag })
+          }),
+        { page },
+      )
+    await answers(pageWith(), "NotOffered")
+    await answers(pageWith().replace(reads, 'inputsId={["ids", "names", "ids"]}'), "NotOffered")
+    await answers(pageWith(above("id")), "Waiting")
+  })
 
   it("waits for the sign-in, before it and once it is signed out", () =>
     withPage(signedInAt("111"), ({ act, asks, calls, signIn, trust, until }) =>
@@ -362,6 +477,7 @@ describe("a list that isn't there", () => {
         yield* trust
         yield* until("SignedOut")
         expect(yield* asks("Account")).toEqual(SIGN_IN)
+        expect(yield* asks("RoleOf")).toEqual(SIGN_IN)
         yield* signIn
         expect(yield* asks("Account")).toMatchObject({ _tag: "Items" })
         yield* act({ _tag: "SignOut" })
@@ -397,13 +513,13 @@ describe("a list that isn't there", () => {
     withPage(
       {
         ...signedInAt("111"),
-        targets: () =>
+        choices: () =>
           refusal("accessDenied", "needs compute.regions.list\u202E, token=abcdefgh12345678"),
       },
       ({ asks, signIn }) =>
         Effect.gen(function* () {
           yield* signIn
-          expect(yield* asks("Account")).toEqual({
+          expect(yield* asks("Region")).toEqual({
             _tag: "Unavailable",
             message: "needs compute.regions.list[U+202E], token=[REDACTED]",
           })
@@ -413,12 +529,19 @@ describe("a list that isn't there", () => {
   it("gives the login's own target, and why, where the provider's targets are fixed", () =>
     withPage(
       { ...signedInAt("111"), targets: () => refusal("invalidParams", "the account is fixed") },
-      ({ asks, signIn }) =>
+      ({ asks, signIn, type }) =>
         Effect.gen(function* () {
           yield* signIn
           expect(yield* asks("Account")).toEqual({
             ...items(["111", "production", "111"]),
             note: "the account is fixed",
+          })
+          yield* type({ Account: "111" })
+          expect(yield* asks("RoleOf")).toMatchObject({ _tag: "Items" })
+          yield* type({ Account: "222" })
+          expect(yield* asks("RoleOf")).toEqual({
+            _tag: "Unavailable",
+            message: "the account is fixed",
           })
         }),
     ))
@@ -427,17 +550,17 @@ describe("a list that isn't there", () => {
     withPage(
       {
         ...signedInAt("111"),
-        targets: (level) =>
-          level === "account" ? Effect.die(new Error("boom")) : Effect.succeed([]),
+        choices: (list) => (list === "region" ? Effect.die(new Error("boom")) : Effect.succeed([])),
       },
-      ({ asks, signIn }) =>
+      ({ asks, signIn, type }) =>
         Effect.gen(function* () {
           yield* signIn
-          expect(yield* asks("Account")).toEqual({
+          expect(yield* asks("Region")).toEqual({
             _tag: "Unavailable",
             message: "The credential provider stopped with an unexpected error: boom",
           })
-          expect(yield* asks("Role")).toEqual(items())
+          yield* type({ Region: "eu" })
+          expect(yield* asks("Zone")).toEqual(items())
         }),
     ))
 })
@@ -510,19 +633,20 @@ describe("a hidden value", () => {
       {
         ...signedInAt("111"),
         detect: () => Effect.succeed(Option.some({ identity: identityAt("111"), source: "keys" })),
-        targets: () =>
+        choices: () =>
           Effect.succeed([
-            { id: "eu", name: "Europe" },
-            { id: `x-${SECRET}`, name: "one" },
-            { id: "two", name: `of ${SECRET}` },
-            { id: "three", name: "<redacted>" },
+            { value: "eu", label: "Europe" },
+            { value: `x-${SECRET}`, label: "one" },
+            { value: "two", label: `of ${SECRET}` },
+            { value: "three", label: "three", detail: SECRET },
+            { value: "four", label: "<redacted>" },
           ]),
       },
       ({ asks, signInFromKeys }) =>
         Effect.gen(function* () {
-          yield* signInFromKeys
-          const shown = yield* asks("Account")
-          expect(shown).toEqual({ ...items(["eu", "Europe", "eu"]), more: true })
+          yield* signInFromKeys()
+          const shown = yield* asks("Region")
+          expect(shown).toEqual({ ...items(["eu", "Europe"]), more: true })
         }),
       { page: KEYED },
     ))
@@ -536,12 +660,55 @@ describe("a hidden value", () => {
       },
       ({ asks, signInFromKeys }) =>
         Effect.gen(function* () {
-          yield* signInFromKeys
+          yield* signInFromKeys()
           expect(yield* asks("Account")).toEqual({
             ...items(["111", "production", "111"]),
             note: "The keys <redacted> fix the account.",
           })
         }),
       { page: KEYED },
+    ))
+
+  it("reads no list under a parent that is masked, or that holds a hidden value", () =>
+    withPage(
+      {
+        ...signedInAt("111"),
+        detect: () => Effect.succeed(Option.some({ identity: identityAt("111"), source: "keys" })),
+      },
+      ({ asks, calls, signInFromKeys, type }) =>
+        Effect.gen(function* () {
+          yield* signInFromKeys()
+          for (const parent of ["<redacted>", SECRET]) {
+            yield* type({ Account: parent })
+            expect(yield* asks("RoleOf")).toMatchObject({ _tag: "Unavailable" })
+          }
+          expect(listCalls(calls)).toEqual([])
+        }),
+      { page: KEYED },
+    ))
+
+  it("reads no list under a parent that another sign-in's output holds as hidden", () =>
+    withPage(
+      {
+        ...signedInAt("111"),
+        detect: () => Effect.succeed(Option.some({ identity: identityAt("111"), source: "keys" })),
+        env: Effect.succeed(envOf({ account: `x-${SECRET}` })),
+      },
+      ({ asks, calls, signIn, signInFromKeys }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          yield* signInFromKeys("other")
+          expect(yield* asks("Role")).toMatchObject({ _tag: "Unavailable" })
+          expect(listCalls(calls)).toEqual([])
+        }),
+      {
+        page: `<CloudLogin id="other" keysFrom="keys" />\n\n${pageOf([
+          {
+            name: "Role",
+            type: "string",
+            suggest: suggests("role", { parent: "{{ .outputs.other.account }}" }),
+          },
+        ])}`,
+      },
     ))
 })

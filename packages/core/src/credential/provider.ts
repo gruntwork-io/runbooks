@@ -141,6 +141,7 @@ export const ProviderInfo = Schema.Struct({
   sources: Schema.Array(Schema.String),
   requirements: Schema.Array(Wire.RequirementKind),
   names: Schema.Array(Schema.String),
+  choiceLists: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type ProviderInfo = typeof ProviderInfo.Type
 
@@ -188,6 +189,12 @@ export interface CredentialEnv {
   readonly expiresAt: Option.Option<DateTime.Utc>
 }
 
+export interface Choice {
+  readonly value: string
+  readonly label: string
+  readonly detail?: string
+}
+
 export interface CredentialProvider {
   readonly describe: Effect.Effect<ProviderInfo, CredentialError>
   readonly detect: (
@@ -214,6 +221,11 @@ export interface CredentialProvider {
     ids: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<Reached>, CredentialError>
   readonly signInTo?: (level: string, id: string) => Stream.Stream<SignInPrompt, CredentialError>
+  /** A list of the signed-in target that no sign-in chooses from, such as its regions. */
+  readonly choices?: (
+    list: string,
+    parent: Option.Option<string>,
+  ) => Effect.Effect<ReadonlyArray<Choice>, CredentialError>
 }
 
 export interface ProviderConfig {

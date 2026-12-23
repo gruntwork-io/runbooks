@@ -278,6 +278,13 @@ export const AZURE_FAKE: FakeScript = {
   },
   settings: { cloud: CLOUD_NAMES },
   settingDefaults: { cloud: "public" },
+  choices: {
+    location: [
+      { value: "eastus", label: "East US", detail: "(US) East US" },
+      { value: "hostile", label: "Hos\u200Btile", detail: "(US) \u202Eelitsoh" },
+      { value: "westeurope", label: "West Europe", detail: "(Europe) West Europe" },
+    ],
+  },
   notSignedInWords: "This block isn't signed in to Azure. Sign in first.",
   settingChecks,
   constraintsCheck,

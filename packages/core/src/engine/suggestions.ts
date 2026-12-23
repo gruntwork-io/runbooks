@@ -6,7 +6,8 @@ import {
   type SuggestList,
 } from "@runbooks/blocks-core/contract"
 import { targetText } from "../credential/lifecycle.ts"
-import type { Identity, ProviderInfo, Target } from "../credential/provider.ts"
+import type { Choice, Identity, ProviderInfo, Target } from "../credential/provider.ts"
+import { type Held, visible } from "./held.ts"
 import { LIMITS, type Suggestion, type SuggestReply } from "./protocol.ts"
 
 interface Item {
@@ -27,6 +28,10 @@ export interface Login {
     level: string,
     parent: Option.Option<string>,
   ) => Effect.Effect<ReadonlyArray<Target>, CredentialError>
+  readonly choices?: (
+    list: string,
+    parent: Option.Option<string>,
+  ) => Effect.Effect<ReadonlyArray<Choice>, CredentialError>
   readonly hides: (text: string) => boolean
   readonly words: (text: string) => string
 }
@@ -35,6 +40,7 @@ interface ListAsk {
   readonly block: BlockId
   readonly name: string
   readonly list: SuggestList
+  readonly parent: Option.Option<Held<string>>
   readonly value: "id" | "name"
   readonly query: string
 }
@@ -43,6 +49,12 @@ const targetItem = ({ id, name }: Target): Item => ({
   id,
   name: name === "" ? id : name,
   ...(name === "" || name === id ? {} : { detail: id }),
+})
+
+const choiceItem = ({ value, label, detail }: Choice): Item => ({
+  id: value,
+  name: label === "" ? value : label,
+  ...(detail === undefined ? {} : { detail }),
 })
 
 function asksSignIn(kind: CredentialErrorKind): boolean {
@@ -111,23 +123,26 @@ function matching(
 
 type Call = Effect.Effect<Listed, CredentialError>
 
-function callOf({ info, identity, targets }: Login, { name, list }: ListAsk): Call | undefined {
+function callOf(
+  { info, identity, targets, choices }: Login,
+  { name, list }: ListAsk,
+  parent: Option.Option<string>,
+): Call | undefined {
   switch (list.from) {
     case "choices":
-      return undefined
+      return choices === undefined || info.choiceLists?.includes(name) !== true
+        ? undefined
+        : Effect.map(choices(name, parent), (found) => ({ items: found.map(choiceItem) }))
     case "targets": {
       if (!info.levels.some((level) => level.name === name)) return undefined
       const current = identity.targets[name]
-      const parent =
-        list.under === undefined
-          ? Option.none()
-          : Option.fromNullishOr(identity.targets[list.under]?.id)
+      const above = list.under === undefined ? undefined : identity.targets[list.under]?.id
       return targets(name, parent).pipe(
         Effect.map((found): Listed => ({ items: found.map(targetItem) })),
         Effect.catchIf(
           (error) => error.kind === "invalidParams",
           (error) =>
-            current == null
+            current == null || Option.getOrUndefined(parent) !== above
               ? Effect.fail(error)
               : Effect.succeed({ items: [targetItem(current)], note: error.message }),
         ),
@@ -138,11 +153,31 @@ function callOf({ info, identity, targets }: Login, { name, list }: ListAsk): Ca
   }
 }
 
+const visibleText = (held: Held<string>): Option.Option<string> => {
+  const seen = visible(held)
+  return seen._tag === "Shown" ? Option.some(seen.value) : Option.none()
+}
+
+const parentOf = ({ identity }: Login, { list, parent }: ListAsk): Option.Option<string> =>
+  Option.orElse(Option.flatMap(parent, visibleText), () =>
+    list.from === "targets" && list.under !== undefined
+      ? Option.fromNullishOr(identity.targets[list.under]?.id)
+      : Option.none(),
+  )
+
+const isHidden = (held: Held<string>, { hides }: Login): boolean =>
+  !Option.exists(visibleText(held), (text) => !hides(text))
+
 export const suggestionsIn = Effect.fnUntraced(function* (
   login: Login,
   ask: ListAsk,
 ): Effect.fn.Return<SuggestReply> {
-  const call = callOf(login, ask)
+  if (Option.exists(ask.parent, (held) => isHidden(held, login)))
+    return {
+      _tag: "Unavailable",
+      message: "The value this list is read under is hidden, so nothing is listed.",
+    }
+  const call = callOf(login, ask, parentOf(login, ask))
   if (call === undefined) return { _tag: "NotOffered" }
   const read = yield* Effect.result(call)
   if (Result.isFailure(read))

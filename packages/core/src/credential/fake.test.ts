@@ -326,6 +326,47 @@ describe("the fake credential plugin", () => {
     expect(gone).toBe("accessDenied")
   })
 
+  it("declares the lists its script holds, and answers one, all of it or under a parent, only once signed in", async () => {
+    const choices = {
+      region: [{ value: "eu", label: "Europe", detail: "eu-1" }],
+      zone: [
+        { value: "eu-a", label: "A", parent: "eu" },
+        { value: "us-a", label: "A", parent: "us" },
+      ],
+    }
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          const { choices: list } = provider
+          if (list === undefined) throw new Error("the fake lists nothing")
+          const { choiceLists } = yield* provider.describe
+          const before = yield* kindOf(list("region", Option.none()))
+          yield* signIn(provider, "browser", {})
+          return {
+            choiceLists,
+            before,
+            regions: yield* list("region", Option.none()),
+            zones: yield* list("zone", Option.none()),
+            zonesOfOne: yield* list("zone", Option.some("us")),
+            unknown: yield* kindOf(list("toString", Option.none())),
+          }
+        }),
+      { script: { ...FAKE_SCRIPT, choices } },
+    )
+    expect(result).toEqual({
+      choiceLists: ["region", "zone"],
+      before: "notSignedIn",
+      regions: [{ value: "eu", label: "Europe", detail: "eu-1" }],
+      zones: [
+        { value: "eu-a", label: "A" },
+        { value: "us-a", label: "A" },
+      ],
+      zonesOfOne: [{ value: "us-a", label: "A" }],
+      unknown: "invalidParams",
+    })
+    expect(await withFake(({ choices: list }) => Effect.succeed(list))).toBeUndefined()
+  })
+
   it("lists the targets the login may reach at each level, under a parent, and selects one", async () => {
     const result = await withFake((provider) =>
       Effect.gen(function* () {

@@ -65,6 +65,15 @@ function recording(
     }),
     ...(script.reach === undefined ? {} : { reach: script.reach }),
     ...(script.signInTo === undefined ? {} : { signInTo: script.signInTo }),
+    ...(script.choices === undefined
+      ? {}
+      : {
+          choices: (list, parent) =>
+            Effect.suspend(() => {
+              note("choices", [list, parent])
+              return script.choices?.(list, parent) ?? unscripted("choices")
+            }),
+        }),
   }
 }
 

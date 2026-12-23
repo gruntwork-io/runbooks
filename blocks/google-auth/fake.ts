@@ -375,6 +375,18 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   },
   moreTokenVariables: ACCESS_TOKEN_NAMES,
   parts: { configuration: { to: ["env"] }, defaultZone: { settingWins: true } },
+  choices: {
+    region: [
+      { value: "europe-west1", label: "europe-west1" },
+      { value: "us-central1", label: "us-central1" },
+      { value: "us-hostile1", label: "us-\u202Eelitsoh1", detail: "two\nlines" },
+    ],
+    zone: [
+      { value: "europe-west1-b", label: "europe-west1-b", parent: "europe-west1" },
+      { value: "us-central1-a", label: "us-central1-a", parent: "us-central1" },
+      { value: "us-central1-f", label: "us-central1-f", parent: "us-central1" },
+    ],
+  },
   sourceTargets: {
     project: ["CLOUDSDK_CORE_PROJECT", "GOOGLE_CLOUD_PROJECT", "GOOGLE_PROJECT", "GCLOUD_PROJECT"],
   },

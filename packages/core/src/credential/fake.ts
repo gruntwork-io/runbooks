@@ -1,5 +1,6 @@
 import path from "node:path"
 import { Clock, Effect, Layer, Option, Result, Schema } from "effect"
+import { CredentialError } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   memoryPluginProcess,
@@ -11,7 +12,12 @@ import { PROTOCOL_VERSION } from "../plugin/transport.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
 import { ANSWER_BEFORE_LIMIT_MILLIS, pluginCredentialProviders } from "./plugin.ts"
-import { CredentialProviders, type ReachStatus } from "./provider.ts"
+import {
+  type Choice,
+  type CredentialProvider,
+  CredentialProviders,
+  type ReachStatus,
+} from "./provider.ts"
 import { listed as listedUpTo } from "./rustDebug.ts"
 import { OWNER_ONLY_FILE_MODE } from "./stateDir.ts"
 import { trimLikeRust } from "@runbooks/blocks-core/given"
@@ -106,6 +112,10 @@ export interface FakeTarget {
   readonly domain?: string
   readonly unlisted?: true
   readonly read?: "refused" | "unavailable"
+}
+
+export interface FakeChoice extends Choice {
+  readonly parent?: string
 }
 
 interface RefusedRead {
@@ -239,6 +249,7 @@ export interface FakeScript {
     readonly badId?: string
     readonly field?: string
   }
+  readonly choices?: { readonly [list: string]: ReadonlyArray<FakeChoice> }
   readonly refuse?: { readonly [method: string]: PluginRefusal }
   readonly faults?: ReadonlyArray<FakeFault>
 }
@@ -1720,7 +1731,50 @@ const REFUSED_WORDS: { readonly [status in Exclude<ReachStatus, "reachable">]: s
   unknown: "The fake could not tell.",
 }
 
+/** The plugin client has no call for a list beside the levels, so a fake's are added here, after it. */
+const withChoices = (
+  provider: CredentialProvider,
+  choices: NonNullable<FakeScript["choices"]>,
+): CredentialProvider => ({
+  ...provider,
+  describe: Effect.map(provider.describe, (info) => ({
+    ...info,
+    choiceLists: Object.keys(choices),
+  })),
+  choices: (list, parent) =>
+    Effect.flatMap(provider.env, () => {
+      const listed = Object.hasOwn(choices, list) ? choices[list] : undefined
+      return listed === undefined
+        ? new CredentialError({ kind: "invalidParams", message: `The fake has no list ${list}.` })
+        : Effect.succeed(
+            listed
+              .filter((choice) => Option.isNone(parent) || choice.parent === parent.value)
+              .map(({ value, label, detail }) => ({
+                value,
+                label,
+                ...(detail === undefined ? {} : { detail }),
+              })),
+          )
+    }),
+})
+
 export const fakeCredentialProviders = (scripts: {
+  readonly [provider: string]: FakeScript
+}): Layer.Layer<CredentialProviders, never, FileSystem> =>
+  Layer.effect(
+    CredentialProviders,
+    Effect.map(CredentialProviders, ({ open }) =>
+      CredentialProviders.of({
+        open: (provider, config) =>
+          Effect.map(open(provider, config), (opened) => {
+            const choices = scripts[provider]?.choices
+            return choices === undefined ? opened : withChoices(opened, choices)
+          }),
+      }),
+    ),
+  ).pipe(Layer.provide(pluginProviders(scripts)))
+
+const pluginProviders = (scripts: {
   readonly [provider: string]: FakeScript
 }): Layer.Layer<CredentialProviders, never, FileSystem> =>
   pluginCredentialProviders.pipe(

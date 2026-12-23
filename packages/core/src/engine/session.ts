@@ -137,6 +137,7 @@ import {
 import { cutText } from "../cut-text.ts"
 import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
+import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { refusedName } from "../document/writtenNames.ts"
 import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
@@ -144,6 +145,7 @@ import { blockMarkdownTree } from "../document/markdown.ts"
 import { tickedItemsIn, tickedTree } from "../document/ticks.ts"
 import { nearest } from "../document/nearest.ts"
 import { signInFor, suggestsOfSignIn } from "../document/suggestFrom.ts"
+import { noListOf } from "../document/suggestParents.ts"
 import { blockName } from "../document/graph.ts"
 import {
   namedFileLocation,
@@ -1225,6 +1227,11 @@ const readBlocks = Effect.fnUntraced(function* (
     ),
   }
 })
+
+const namedAs = (reference: Reference): string =>
+  reference._tag === "Input"
+    ? reference.path.join(".")
+    : `${reference.blockAsWritten}.${reference.key}`
 
 const stillReadForm = (
   document: RunbookDocument,
@@ -4521,6 +4528,30 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
+  const parentField = (slot: Slot, written = ""): Field | undefined => {
+    const reference = oneValueOf(written)
+    if (reference?._tag !== "Input") return undefined
+    const [name] = reference.path
+    return [...slot.reads, slot]
+      .reverse()
+      .flatMap(({ index }) => formNowAt(index) ?? [])
+      .find(({ field }) => field.name === name)?.field
+  }
+
+  const parentRead = (
+    slot: Slot,
+    written: string,
+  ): Held<string> | { readonly waitsFor: string } => {
+    const reference = oneValueOf(written)
+    if (reference === undefined) return { waitsFor: written }
+    const formAt = (index: number) => (index === slot.index ? formNowAt(index) : readFormAt(index))
+    const read = lookupFrom(referenceReaderOf(slot, formAt))(reference, false)
+    const text = typeof read === "string" ? "" : templateText(read.value)
+    return typeof read === "string" || text === ""
+      ? { waitsFor: namedAs(reference) }
+      : hold(read.sensitive, text)
+  }
+
   const anySensitive = (slot: Slot, read: ReturnType<typeof referenceReaderOf>): boolean =>
     [...slot.reads, slot].some(({ index }) =>
       (readFormAt(index) ?? []).some(
@@ -7687,17 +7718,22 @@ const openSession = Effect.fnUntraced(function* (
             ? suggests.lists[suggest.list]
             : undefined
         if (
-          (suggests !== undefined && list === undefined) ||
+          (suggests !== undefined &&
+            (list === undefined ||
+              noListOf(suggest, suggests, parentField(slot, suggest.parent)) !== undefined)) ||
           isReadOnly(form, formSourcesOf(slot.index), named)
         )
           return { _tag: "NotOffered" }
         const login = credentials.login(signIn.index)
         if (list === undefined || login === undefined) return { _tag: "SignIn", block: from }
-        if (suggest.parent !== undefined) return { _tag: "NotOffered" }
+        const parent = suggest.parent === undefined ? undefined : parentRead(slot, suggest.parent)
+        if (parent !== undefined && "waitsFor" in parent)
+          return { _tag: "Waiting", on: [parent.waitsFor] }
         return yield* suggestionsIn(login, {
           block: from,
           name: suggest.list,
           list,
+          parent: Option.fromUndefinedOr(parent),
           value: suggest.value,
           query,
         })

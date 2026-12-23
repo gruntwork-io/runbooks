@@ -2301,6 +2301,7 @@ export const SuggestReply = Schema.Union([
     note: Schema.optionalKey(Schema.String),
   }),
   Schema.TaggedStruct("SignIn", { block: BlockId }),
+  Schema.TaggedStruct("Waiting", { on: Schema.NonEmptyArray(Schema.String) }),
   Schema.TaggedStruct("Unavailable", { message: Schema.String }),
   Schema.TaggedStruct("NotOffered", {}),
 ])
