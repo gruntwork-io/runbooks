@@ -222,6 +222,8 @@ export const LIMITS = {
   maxPreviewTreeChars: 24 * MAX_PREVIEW_MARKDOWN_CHARS,
   previewTimeLimitMillis: 2_000,
   maxRenderWaitMillis: 4_000,
+  maxFollowedSubmits: 100,
+  maxNamedSubmits: 100,
   maxInvisibleCharacters: 100,
   maxNextRunScripts: 4,
   maxNextRunEnv: MAX_VALUES,
@@ -255,6 +257,11 @@ export const NextRunVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32
   Schema.brand("NextRunVersion"),
 )
 export type NextRunVersion = typeof NextRunVersion.Type
+
+export const SubmitName = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+).pipe(Schema.brand("SubmitName"))
+export type SubmitName = typeof SubmitName.Type
 
 export const NextFilesVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(
   Schema.brand("NextFilesVersion"),
@@ -2471,6 +2478,11 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
   error: ClassError,
 }) {}
 
+const Follows = Schema.Array(Schema.Struct({ form: BlockId, submit: SubmitName })).check(
+  Schema.isMaxLength(LIMITS.maxFollowedSubmits),
+)
+export type Follows = typeof Follows.Type
+
 export class RunBlock extends Rpc.make("RunBlock", {
   payload: {
     ...block,
@@ -2482,6 +2494,8 @@ export class RunBlock extends Rpc.make("RunBlock", {
       }),
     ),
     nextFilesVersion: Schema.optionalKey(NextFilesVersion),
+    submit: Schema.optionalKey(SubmitName),
+    follows: Schema.optionalKey(Follows),
   },
   success: RunResult,
   error: StartError,
@@ -2494,7 +2508,7 @@ const nextFilesNamed = {
 }
 
 export class AcceptNextFiles extends Rpc.make("AcceptNextFiles", {
-  payload: nextFilesNamed,
+  payload: { ...nextFilesNamed, follows: Schema.optionalKey(Follows) },
   success: RunResult,
   error: StartError,
 }).middleware(PersonOnlyMiddleware) {}
@@ -2560,7 +2574,12 @@ export class ActOnCredential extends Rpc.make("ActOnCredential", {
 }) {}
 
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
-  payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },
+  payload: {
+    ...session,
+    approval: ApprovalId,
+    approve: Schema.Boolean,
+    follows: Schema.optionalKey(Follows),
+  },
   success: ResolveResult,
   error: Schema.Union([UnknownSession, UnknownApproval, Forbidden, InstructionModeOn]),
 }).middleware(PersonOnlyMiddleware) {}

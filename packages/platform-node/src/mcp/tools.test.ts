@@ -912,6 +912,28 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("offers no `submit` or `follows` in run_block, and refuses either as any key it doesn't name", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person(openTrusted)
+      const { tools } = await mcp.listTools()
+      const offered = propertyNames(tools.find((tool) => tool.name === "run_block")?.inputSchema)
+      expect(offered).toContain("block")
+      expect(offered).not.toContain("submit")
+      expect(offered).not.toContain("follows")
+      const name = "00000000-0000-4000-8000-000000000001"
+      const refusal = async (key: string, value: unknown) => {
+        const run = await call(mcp, "run_block", { session, block: "greet", [key]: value })
+        return [run.isError, run.structured, run.text.replaceAll(key, "KEY")]
+      }
+      const unknown = await refusal("nonsense", name)
+      expect(unknown[0]).toBe(true)
+      expect(await refusal("submit", name)).toEqual(unknown)
+      expect(await refusal("follows", [{ form: "greet", submit: name }])).toEqual(unknown)
+      const view = await call(mcp, "get_session", { session })
+      expect(view.text).not.toContain('"approval"')
+    })
+  })
+
   it("refuses at once, in words that send the agent to the window, a run in a session the agent opened, and takes no approval for it", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       await person(openTrusted)

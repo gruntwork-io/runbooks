@@ -1,0 +1,1409 @@
+import { describe, expect, it } from "bun:test"
+import {
+  DateTime,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Redacted,
+  Result,
+  Schema,
+  Stream,
+} from "effect"
+import { TestClock } from "effect/testing"
+import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
+import type { ScriptedProvider } from "../test-utils/TestCredentialProviders.ts"
+import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { FileSystem } from "../services/FileSystem.ts"
+import { heldRenders } from "../test-utils/heldRenders.ts"
+import {
+  form,
+  ownBlock,
+  type Ran,
+  recording,
+  stepBlock,
+  textOf,
+} from "../test-utils/probeBlocks.ts"
+import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeTestGitClient } from "../test-utils/TestLayer.ts"
+import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asCredential } from "../test-utils/views.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
+import { Caller, LIMITS, type RunResult, SubmitName } from "./protocol.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const WARNING = 5 * 60_000
+const blockId = Schema.decodeSync(BlockId)
+
+const named = (n: number) =>
+  SubmitName.make(`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`)
+
+const newWorld = () => ({
+  ran: [] as Ran[],
+  renders: heldRenders(),
+  given: "g0",
+  region: "",
+  expiresIn: undefined as number | undefined,
+  stamp: "s0",
+  envReads: 0,
+  detecting: undefined as Deferred.Deferred<void> | undefined,
+  settings: { agentAccess: true, confirmAgentRuns: false, autoAccept: false },
+})
+
+let world = newWorld()
+
+const noted = recording((ran) => void world.ran.push(ran))
+
+const give = defineTask({
+  name: "Give",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  effects: ["process"],
+  outputs: () => ({ v: { sensitive: false } }),
+  run: () =>
+    Stream.suspend(() =>
+      Stream.make({ _tag: "Output" as const, key: "v" as const, value: world.given }),
+    ),
+  instruction: () => [],
+})
+
+const write = defineTask({
+  name: "Write",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  effects: ["files", "process"],
+  outputs: () => ({}),
+  writtenNames: () => Result.succeed([]),
+  paths: () => ({ output: { root: "generated" as const, path: "." } }),
+  renderOutput: (_p, reads, into) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      for (const [name, value] of reads.values)
+        yield* Effect.orDie(
+          fs.writeFile(`${into}/${name}.txt`, `${textOf(Redacted.value(value))}\n`),
+        )
+    }),
+  run: (_p, input) =>
+    Stream.fromEffectDrain(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        const { rendered } = input
+        if (rendered === undefined) return yield* Effect.die("A Write's run is given its render.")
+        for (const at of rendered.files)
+          yield* Effect.orDie(
+            fs.copyFile(`${rendered.folder}/${at}`, `${input.paths.output}/${at}`),
+          )
+      }),
+    ),
+  instruction: () => [],
+})
+
+const REGISTRY = {
+  ...TOY_REGISTRY,
+  CloudLogin: {
+    ...TOY_REGISTRY.CloudLogin,
+    outputs: () => ({
+      account: { sensitive: false },
+      expires: { sensitive: false, renews: true as const },
+      stamp: { sensitive: false },
+    }),
+  },
+  Step: stepBlock(noted),
+  Own: ownBlock(noted),
+  Give: give,
+  Write: write,
+}
+
+const cloud = (): ScriptedProvider => {
+  let account = "none"
+  const identity = () => ({
+    principal: "me",
+    kind: "user" as const,
+    method: "sso",
+    targets: { account: { id: account, name: account } },
+  })
+  return {
+    info: {
+      methods: [{ name: "sso", label: "SSO", fields: [] }],
+      levels: [{ name: "account", label: "Account", chosen: "afterSignIn" }],
+      sources: [],
+      requirements: [],
+      names: ["CLOUD_TOKEN", "account"],
+    },
+    detect: (_sources, constraints) =>
+      Effect.suspend(() =>
+        world.detecting === undefined ? Effect.void : Deferred.await(world.detecting),
+      ).pipe(
+        Effect.map(() => {
+          account = constraints.pins["account"] ?? "none"
+          return Option.some({ identity: identity(), source: "env" })
+        }),
+      ),
+    signIn: () => Stream.suspend(() => Stream.make({ _tag: "SignedIn", identity: identity() })),
+    select: () => Effect.sync(identity),
+    env: Effect.sync(() => {
+      world.envReads += 1
+      const expiresAt = Option.fromUndefinedOr(world.expiresIn).pipe(
+        Option.map((millis) => DateTime.makeUnsafe(WARNING + millis)),
+      )
+      const output = (name: string, value: string) => ({
+        name,
+        value: Redacted.make(value),
+        sensitive: false,
+        to: ["output" as const],
+        file: false,
+      })
+      return {
+        values: [
+          {
+            name: "CLOUD_TOKEN",
+            value: Redacted.make(`tok-${account}`),
+            sensitive: false,
+            to: ["env" as const],
+            file: false,
+          },
+          output("account", account),
+          output("expires", `until-${world.expiresIn ?? "never"}`),
+          output("stamp", world.stamp),
+        ],
+        expiresAt,
+      }
+    }),
+    signOut: Effect.void,
+  }
+}
+
+const turns = Effect.gen(function* () {
+  for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
+})
+
+const settle = Effect.gen(function* () {
+  for (let round = 0; round < 10; round++) {
+    yield* turns
+    yield* TestClock.adjust(10)
+  }
+  yield* turns
+})
+
+const pastTheWait = Effect.andThen(TestClock.adjust(LIMITS.maxRenderWaitMillis), settle)
+
+const run = <A, E>(
+  runbook: string,
+  program: Effect.Effect<A, E, Engine | Caller | RunbookReloads | FileSystem>,
+): Promise<A> =>
+  Effect.runPromise(
+    program.pipe(
+      Effect.provide(
+        Engine.layer({
+          registry: REGISTRY,
+          appVersion: "0.31.0",
+          workingFolders: "/work",
+          stateFolders: "/state",
+          processEnvironment: {},
+        }),
+      ),
+      Effect.provide(testCredentialProviders({ cloud }, [])),
+      Effect.provide(testSettingsStore(world.settings)),
+      Effect.provide(testSessionStore({})),
+      Effect.provide(makeTestGitClient()),
+      Effect.provide(world.renders.layer),
+      Effect.provide(
+        Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb", "/work"])),
+      ),
+      Effect.provideService(Caller, { origin: "person" }),
+      Effect.provide(TestClock.layer()),
+    ),
+  )
+
+const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+  Effect.provideService(command, Caller, { origin: "agent" })
+
+type Values = Readonly<Record<string, string>>
+
+const opened = Effect.gen(function* () {
+  const engine = yield* Engine
+  const reloads = yield* RunbookReloads
+  const fs = yield* FileSystem
+  const result = yield* engine.openSession({ path: RUNBOOK })
+  if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join("\n"))
+  const { session, trust } = result.session
+  yield* engine.trustSession({ session, hash: trust.hash })
+  yield* settle
+  const target = (block: string) => ({ session, block: blockId(block) })
+  const { blocks } = yield* engine.getDocument({ session })
+  const has = (id: string) => blocks.some((block) => block.id === id)
+  for (const block of blocks)
+    if (block.class === "credential" && block.id !== undefined) {
+      yield* engine.actOnCredential({ ...target(block.id), action: { _tag: "Confirm" } })
+      yield* settle
+    }
+  const forked = <E, R>(command: Effect.Effect<RunResult | undefined, E, R>) =>
+    Effect.tap(Effect.forkChild(command), () => settle)
+  const following = (follows: ReadonlyArray<readonly [form: string, submit: number]>) =>
+    follows.length === 0
+      ? {}
+      : { follows: follows.map(([name, n]) => ({ form: blockId(name), submit: named(n) })) }
+  return {
+    engine,
+    session,
+    target,
+    has,
+    set: (block: string, values: Values) =>
+      Effect.andThen(Effect.forkChild(engine.setValues({ ...target(block), values })), settle),
+    agentSets: (block: string, values: Values) =>
+      Effect.andThen(
+        Effect.forkChild(asAgent(engine.setValues({ ...target(block), values }))),
+        settle,
+      ),
+    submit: (block: string, n?: number) =>
+      forked(
+        engine.runBlock({
+          ...target(block),
+          ...(n === undefined ? {} : { submit: named(n) }),
+        }),
+      ),
+    submitting: (block: string, n: number, follows: ReadonlyArray<readonly [string, number]>) =>
+      forked(engine.runBlock({ ...target(block), submit: named(n), ...following(follows) })),
+    run: (follows: ReadonlyArray<readonly [string, number]> = [], block = "gen") =>
+      forked(engine.runBlock({ ...target(block), ...following(follows) })),
+    following,
+    forked,
+    give: (value: string) =>
+      Effect.gen(function* () {
+        world.given = value
+        yield* engine.runBlock(target("up"))
+        yield* settle
+      }),
+    reset: (block: string) => Effect.andThen(engine.resetBlock(target(block)), settle),
+    stop: (block: string) => Effect.andThen(engine.cancelBlock(target(block)), settle),
+    reload: (next: string) =>
+      Effect.gen(function* () {
+        yield* fs.writeFile(RUNBOOK, next)
+        const reloaded = yield* reloads.reload(session, "read")
+        if (reloaded._tag !== "Reloaded") throw new Error(JSON.stringify(reloaded))
+        yield* settle
+      }),
+  }
+})
+
+/** What a request answered: its refusal's reason, or its tag. */
+const answer = <E>(fiber: Fiber.Fiber<RunResult | undefined, E>) =>
+  Effect.map(Fiber.join(fiber), (result): unknown =>
+    result?._tag === "Refused" ? result.reason : (result?._tag ?? "Started"),
+  )
+
+const waiting = (...fibers: ReadonlyArray<Fiber.Fiber<unknown, unknown>>) =>
+  expect(fibers.map((fiber) => fiber.pollUnsafe()?._tag)).toEqual(fibers.map(() => undefined))
+
+const given = () => world.ran.map(({ env }) => env)
+
+const page = (...blocks: ReadonlyArray<string>) => blocks.join("\n\n")
+
+const UPPER = "{{ .Name | upper }}"
+const SRC = form("src", [
+  ["Name", "web"],
+  ["Slow", UPPER],
+])
+const envOf = (env: Values) =>
+  `env={{ ${Object.entries(env)
+    .map(([name, value]) => `${name}: "${value}"`)
+    .join(", ")} }}`
+const step = (env: Values, attributes = "") => `<Step id="gen" ${attributes} ${envOf(env)} />`
+
+const VALUE_CHANGED = { _tag: "ValueChanged" }
+const unsubmitted = (...forms: ReadonlyArray<string>) => ({
+  _tag: "Blocked",
+  by: forms.map((block) => ({ _tag: "WaitingFor", block: blockId(block), capability: "values" })),
+})
+
+const test = <A, E>(
+  runbook: string,
+  body: (rb: Rb) => Effect.Effect<A, E, Engine | Caller | RunbookReloads | FileSystem>,
+  settings: Partial<typeof world.settings> = {},
+) => {
+  world = newWorld()
+  Object.assign(world.settings, settings)
+  return run(
+    runbook,
+    Effect.flatMap(opened, (rb) => body(rb)),
+  )
+}
+
+const UP = { V_UP: "{{ .outputs.up.v }}" }
+
+interface Kind {
+  readonly name: string
+  readonly gen: ReadonlyArray<string>
+  /**
+   * What the step is given of the value of the form's `Name` it starts with. None where the Submit
+   * changes the account of its sign-in, which starts over with a login the run's press never held.
+   */
+  readonly seen?: (name: string) => Values
+}
+
+const byName = (name: string): Values => ({ V_NAME: name })
+
+const KINDS: ReadonlyArray<Kind> = [
+  {
+    name: "a step that reads the form",
+    gen: [step({ V_NAME: "{{ .inputs.Name }}", ...UP }, 'inputsId="src"')],
+    seen: byName,
+  },
+  {
+    name: "a step with a form of its own that reads it",
+    gen: [
+      [
+        `<Own id="gen" ${envOf({ V_NAME: "{{ .inputs.Full }}", ...UP })}>`,
+        "```yaml",
+        "- name: Full",
+        "  type: string",
+        "  default: '{{ .outputs.src.Name }}'",
+        "```",
+        "</Own>",
+      ].join("\n"),
+    ],
+    seen: byName,
+  },
+  {
+    name: "a step that reads it through a second form",
+    gen: [
+      form("mid", [["Full", "{{ .outputs.src.Name }}"]]),
+      step({ V_NAME: "{{ .inputs.Full }}", ...UP }, 'inputsId="mid"'),
+    ],
+    seen: byName,
+  },
+  {
+    name: "a step that reads it through a sign-in",
+    gen: [
+      '<CloudLogin id="cloud" account="{{ .outputs.src.Name }}" />',
+      step(UP, 'envFrom={["cloud"]}'),
+    ],
+  },
+]
+
+type Rb = Effect.Success<typeof opened>
+
+interface Newer {
+  readonly name: string
+  readonly between?: (rb: Rb) => Effect.Effect<unknown, unknown, never>
+  readonly after?: (rb: Rb) => Effect.Effect<unknown, unknown, never>
+  /** The `Name` the run starts with, or none where it is refused. */
+  readonly starts?: string
+}
+
+const NEWER: ReadonlyArray<Newer> = [
+  { name: "nothing changes", starts: "api" },
+  {
+    name: "an agent enters another value in the form",
+    after: (rb) => rb.agentSets("src", { Name: "new" }) as never,
+  },
+  {
+    name: "another block gives another output",
+    after: (rb) => rb.give("g1") as never,
+  },
+  {
+    name: "a value is entered in a form it doesn't read",
+    after: (rb) => rb.set("note", { Text: "t1" }) as never,
+    starts: "api",
+  },
+  {
+    name: "another value is entered between the Submit and the Run",
+    between: (rb) => rb.set("src", { Name: "new" }) as never,
+    starts: "new",
+  },
+]
+
+describe("a run pressed behind a Submit whose form still renders", () => {
+  for (const kind of KINDS)
+    for (const newer of NEWER)
+      for (const before of [false, true])
+        it(`${kind.name}, ${before ? "submitted before" : "never submitted"}: ${newer.name}`, () =>
+          test(page('<Give id="up" />', SRC, form("note", [["Text", "t0"]]), ...kind.gen), (rb) =>
+            Effect.gen(function* () {
+              yield* rb.give("g0")
+              if (before) {
+                yield* rb.set("src", { Name: "old" })
+                yield* rb.submit("src")
+              }
+              if (rb.has("mid")) yield* rb.submit("mid")
+              yield* world.renders.hold("api")
+              yield* rb.set("src", { Name: "api" })
+              const submit = yield* rb.submit("src", 1)
+              if (newer.between !== undefined) yield* newer.between(rb)
+              const running = yield* rb.run([["src", 1]])
+              waiting(submit, running)
+              if (newer.after !== undefined) yield* newer.after(rb)
+              expect(given()).toEqual([])
+              yield* world.renders.release("api")
+              yield* settle
+              const { seen } = kind
+              const { starts } = newer
+              expect([yield* answer(submit), yield* answer(running), given()]).toEqual(
+                seen === undefined || starts === undefined
+                  ? ["Submitted", VALUE_CHANGED, []]
+                  : ["Submitted", "Started", [{ ...seen(starts), V_UP: "g0" }]],
+              )
+            }),
+          ))
+})
+
+describe("a run behind a Submit of the form that a sign-in reads its account from", () => {
+  const runbook = page(
+    '<Give id="up" />',
+    form("src", [
+      ["Name", "web"],
+      ["Zone", "z0"],
+      ["Slow", "{{ .Zone | upper }}"],
+    ]),
+    '<CloudLogin id="cloud" account="{{ .outputs.src.Name }}" />',
+    step(UP, 'envFrom={["cloud"]}'),
+  )
+  const startedAs = (account: string) => [
+    "Started",
+    [{ CLOUD_TOKEN: `tok-${account}`, V_UP: "g0" }],
+  ]
+  const pressedBoth = (rb: Rb, values: Values, held: string) =>
+    Effect.gen(function* () {
+      yield* rb.give("g0")
+      yield* rb.submit("src")
+      const login = yield* rb.engine.getBlock(rb.target("cloud"))
+      expect(asCredential(login).credential).toMatchObject({ _tag: "Ready" })
+      yield* world.renders.hold(held)
+      yield* rb.set("src", values)
+      const submit = yield* rb.submit("src", 1)
+      const running = yield* rb.run([["src", 1]])
+      waiting(submit, running)
+      return { submit, running }
+    })
+  const release = (held: string) => Effect.andThen(world.renders.release(held), settle)
+
+  it("starts with the login it was pressed with where the account stays", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        const { submit, running } = yield* pressedBoth(rb, { Zone: "z1" }, "z1")
+        yield* release("z1")
+        expect(yield* answer(submit)).toBe("Submitted")
+        expect([yield* answer(running), given()]).toEqual(startedAs("web"))
+      }),
+    ))
+
+  it("is Blocked by the sign-in where the account changes and the new sign-in takes a while", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        const { submit, running } = yield* pressedBoth(rb, { Name: "api", Zone: "z1" }, "z1")
+        world.detecting = yield* Deferred.make<void>()
+        yield* release("z1")
+        expect(yield* answer(submit)).toBe("Submitted")
+        expect([yield* answer(running), given()]).toEqual([
+          {
+            _tag: "Blocked",
+            by: [{ _tag: "WaitingFor", block: blockId("cloud"), capability: "env" }],
+          },
+          [],
+        ])
+        yield* Deferred.succeed(world.detecting, undefined)
+        yield* settle
+        expect(given()).toEqual([])
+      }),
+    ))
+
+  it("is refused ValueChanged where the new sign-in is ready at once, and the next Run has its token", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        const { submit, running } = yield* pressedBoth(rb, { Name: "api", Zone: "z1" }, "z1")
+        yield* release("z1")
+        expect(yield* answer(submit)).toBe("Submitted")
+        expect([yield* answer(running), given()]).toEqual([VALUE_CHANGED, []])
+        expect([yield* answer(yield* rb.run()), given()]).toEqual(startedAs("api"))
+      }),
+    ))
+})
+
+const REQUIRED = ["required: true"]
+const slow = (id: string, template = UPPER) =>
+  form(id, [
+    ["Name", "web"],
+    ["Slow", template],
+    ["Req", "r", REQUIRED],
+  ])
+const nameOf = (id: string, as: string) => ({ [as]: `{{ .outputs.${id}.Name }}` })
+const read = (id: string) => step(nameOf(id, "V_NAME"))
+
+describe("a step that reads two waiting forms", () => {
+  const runbook = page(slow("a"), slow("b"), step({ ...nameOf("a", "V_A"), ...nameOf("b", "V_B") }))
+  const bothPressed = (rb: Rb, empty?: "a" | "b") =>
+    Effect.gen(function* () {
+      yield* world.renders.hold("api")
+      yield* world.renders.hold("bee")
+      yield* rb.set("a", { Name: "api" })
+      yield* rb.set("b", { Name: "bee" })
+      if (empty !== undefined) yield* rb.set(empty, { Req: "" })
+      const first = yield* rb.submit("a", 1)
+      const second = yield* rb.submit("b", 2)
+      const running = yield* rb.run([
+        ["a", 1],
+        ["b", 2],
+      ])
+      return { first, second, running }
+    })
+
+  it("runs once both Submits have gone through", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        const { first, second, running } = yield* bothPressed(rb)
+        yield* world.renders.release("api")
+        yield* settle
+        expect(yield* answer(first)).toBe("Submitted")
+        waiting(second, running)
+        expect(given()).toEqual([])
+        yield* world.renders.release("bee")
+        yield* settle
+        expect([yield* answer(second), yield* answer(running), given()]).toEqual([
+          "Submitted",
+          "Started",
+          [{ V_A: "api", V_B: "bee" }],
+        ])
+      }),
+    ))
+
+  for (const refused of ["a", "b"] as const)
+    it(`names the one that was refused: ${refused}`, () =>
+      test(runbook, (rb) =>
+        Effect.gen(function* () {
+          const { running } = yield* bothPressed(rb, refused)
+          yield* world.renders.release("api")
+          yield* world.renders.release("bee")
+          yield* settle
+          expect([yield* answer(running), given()]).toEqual([unsubmitted(refused), []])
+        }),
+      ))
+})
+
+interface NotSubmitted {
+  readonly name: string
+  readonly press?: (rb: Rb) => Effect.Effect<unknown, unknown, never>
+  readonly meanwhile?: (rb: Rb) => Effect.Effect<unknown, unknown, never>
+  readonly submit: unknown
+}
+
+const NOT_SUBMITTED: ReadonlyArray<NotSubmitted> = [
+  {
+    name: "a required field was emptied before the press",
+    press: (rb) => rb.set("src", { Req: "" }) as never,
+    submit: { _tag: "NeedsInput" },
+  },
+  {
+    name: "what its rendering field renders from changes",
+    meanwhile: (rb) => rb.give("g1") as never,
+    submit: VALUE_CHANGED,
+  },
+  {
+    name: "the form is reset while it waits",
+    meanwhile: (rb) => rb.reset("src") as never,
+    submit: {},
+  },
+]
+
+describe("a run behind a Submit that doesn't go through", () => {
+  const runbook = page('<Give id="up" />', slow("src", `${UPPER}{{ .outputs.up.v }}`), read("src"))
+  for (const way of NOT_SUBMITTED)
+    for (const before of [false, true])
+      it(`doesn't start: ${way.name}, ${before ? "submitted before" : "never submitted"}`, () =>
+        test(runbook, (rb) =>
+          Effect.gen(function* () {
+            yield* rb.give("g0")
+            if (before) yield* rb.submit("src")
+            yield* world.renders.hold("api")
+            yield* rb.set("src", { Name: "api" })
+            if (way.press !== undefined) yield* way.press(rb)
+            const submit = yield* rb.submit("src", 1)
+            const running = yield* rb.run([["src", 1]])
+            if (way.meanwhile !== undefined) yield* way.meanwhile(rb)
+            yield* world.renders.release("api")
+            yield* settle
+            expect(yield* answer(submit)).toMatchObject(way.submit as object)
+            expect([yield* answer(running), given()]).toEqual([unsubmitted("src"), []])
+          }),
+        ))
+
+  it("doesn't start when the Submit's request is given up", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.give("g0")
+        yield* world.renders.hold("api")
+        yield* rb.set("src", { Name: "api" })
+        const submit = yield* rb.submit("src", 1)
+        const running = yield* rb.run([["src", 1]])
+        yield* Fiber.interrupt(submit)
+        yield* world.renders.release("api")
+        yield* settle
+        expect([yield* answer(running), given()]).toEqual([unsubmitted("src"), []])
+      }),
+    ))
+
+  it("doesn't start when the form is reset after its Submit went through, while the run waits for another", () =>
+    test(page(slow("a"), slow("b"), step({ ...nameOf("a", "V_A"), ...nameOf("b", "V_B") })), (rb) =>
+      Effect.gen(function* () {
+        yield* world.renders.hold("bee")
+        yield* rb.set("b", { Name: "bee" })
+        yield* world.renders.hold("api")
+        yield* rb.set("a", { Name: "api" })
+        const first = yield* rb.submit("a", 1)
+        const second = yield* rb.submit("b", 2)
+        const running = yield* rb.run([
+          ["a", 1],
+          ["b", 2],
+        ])
+        yield* world.renders.release("api")
+        yield* settle
+        expect(yield* answer(first)).toBe("Submitted")
+        waiting(second, running)
+        yield* rb.reset("a")
+        yield* world.renders.release("bee")
+        yield* settle
+        expect([yield* answer(running), given()]).toEqual([unsubmitted("a"), []])
+      }),
+    ))
+})
+
+describe("a run whose Submit had ended before it arrived", () => {
+  const runbook = page(slow("src"), read("src"))
+
+  it("is refused when the Submit it names was refused", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.set("src", { Req: "" })
+        expect(yield* answer(yield* rb.submit("src", 1))).toMatchObject({ _tag: "NeedsInput" })
+        expect([yield* answer(yield* rb.run([["src", 1]])), given()]).toEqual([
+          unsubmitted("src"),
+          [],
+        ])
+      }),
+    ))
+
+  it("is refused when it names a Submit the engine never got", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.submit("src", 1)
+        expect([yield* answer(yield* rb.run([["src", 2]])), given()]).toEqual([
+          unsubmitted("src"),
+          [],
+        ])
+      }),
+    ))
+
+  it("starts as ever when it names none, after a refused Submit", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.submit("src")
+        yield* rb.set("src", { Req: "" })
+        yield* rb.submit("src", 1)
+        yield* rb.set("src", { Req: "r" })
+        expect([yield* answer(yield* rb.run()), given()]).toEqual(["Started", [{ V_NAME: "web" }]])
+      }),
+    ))
+})
+
+const behindACondition = page(
+  slow("src"),
+  `<When id="cond" of="src" key="Name" is={["web", "api"]}>\n\n${step({ V_FIXED: "one" })}\n\n</When>`,
+)
+
+describe("a form that a step reads only through a condition of a block around it", () => {
+  it("holds the run behind its Submit", () =>
+    test(behindACondition, (rb) =>
+      Effect.gen(function* () {
+        yield* world.renders.hold("api")
+        yield* rb.set("src", { Name: "api" })
+        const submit = yield* rb.submit("src", 1)
+        const running = yield* rb.run([["src", 1]])
+        waiting(submit, running)
+        expect(given()).toEqual([])
+        yield* world.renders.release("api")
+        yield* settle
+        expect([yield* answer(running), given()]).toEqual(["Started", [{ V_FIXED: "one" }]])
+      }),
+    ))
+
+  it("refuses the run behind a refused Submit", () =>
+    test(behindACondition, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.set("src", { Req: "" })
+        yield* rb.submit("src", 1)
+        expect([yield* answer(yield* rb.run([["src", 1]])), given()]).toEqual([
+          unsubmitted("src"),
+          [],
+        ])
+      }),
+    ))
+})
+
+describe("a step that reads none of the waiting forms", () => {
+  const runbook = page(slow("src"), form("note", [["Name", "n0"]]), read("note"))
+
+  it("starts at once, also when it names the Submit it follows", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.submit("note")
+        yield* world.renders.hold("api")
+        yield* rb.set("src", { Name: "api" })
+        const submit = yield* rb.submit("src", 1)
+        const running = yield* rb.run([["src", 1]])
+        expect([yield* answer(running), given()]).toEqual(["Started", [{ V_NAME: "n0" }]])
+        waiting(submit)
+      }),
+    ))
+
+  it("starts when the form it names was refused, or its Submit never came", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.submit("note")
+        yield* rb.set("src", { Req: "" })
+        yield* rb.submit("src", 1)
+        expect(yield* answer(yield* rb.run([["src", 1]]))).toBe("Started")
+        yield* settle
+        expect(yield* answer(yield* rb.run([["src", 2]]))).toBe("Started")
+      }),
+    ))
+})
+
+describe("an approval behind a Submit", () => {
+  const runbook = page(
+    form("src", [
+      ["Name", "web"],
+      ["Spare", "s0"],
+      ["Slow", "{{ .Spare | upper }}"],
+      ["Req", "r", REQUIRED],
+    ]),
+    read("src"),
+  )
+  const asked = (rb: Rb) =>
+    Effect.gen(function* () {
+      yield* rb.submit("src")
+      yield* world.renders.hold("api")
+      yield* rb.set("src", { Spare: "api" })
+      yield* asAgent(rb.engine.confirmValues(rb.target("src")))
+      const request = yield* asAgent(rb.engine.runBlock(rb.target("gen")))
+      if (request._tag !== "AwaitingApproval") throw new Error(JSON.stringify(request))
+      return (submit: number) =>
+        rb.forked(
+          Effect.map(
+            rb.engine.resolveApproval({
+              session: rb.session,
+              approval: request.approval,
+              approve: true,
+              ...rb.following([["src", submit]]),
+            }),
+            (result): RunResult | undefined => result,
+          ),
+        )
+    })
+  const agents = { confirmAgentRuns: true }
+
+  it("starts once the Submit has gone through", () =>
+    test(
+      runbook,
+      (rb) =>
+        Effect.gen(function* () {
+          const approve = yield* asked(rb)
+          const submit = yield* rb.submit("src", 1)
+          const approving = yield* approve(1)
+          waiting(submit, approving)
+          expect(given()).toEqual([])
+          yield* world.renders.release("api")
+          yield* settle
+          expect([yield* answer(approving), given()]).toEqual(["Started", [{ V_NAME: "web" }]])
+        }),
+      agents,
+    ))
+
+  it("doesn't start when the form is reset while its Submit waits", () =>
+    test(
+      runbook,
+      (rb) =>
+        Effect.gen(function* () {
+          const approve = yield* asked(rb)
+          yield* rb.submit("src", 1)
+          const approving = yield* approve(1)
+          waiting(approving)
+          yield* rb.reset("src")
+          yield* world.renders.release("api")
+          yield* settle
+          expect([yield* answer(approving), given()]).toEqual([unsubmitted("src"), []])
+        }),
+      agents,
+    ))
+
+  it("doesn't start when the Submit ended without going through before it", () =>
+    test(
+      runbook,
+      (rb) =>
+        Effect.gen(function* () {
+          const approve = yield* asked(rb)
+          yield* Fiber.interrupt(yield* rb.submit("src", 1))
+          yield* world.renders.release("api")
+          yield* settle
+          expect([yield* answer(yield* approve(1)), given()]).toEqual([unsubmitted("src"), []])
+        }),
+      agents,
+    ))
+})
+
+describe("accepted files behind a Submit", () => {
+  const runbook = page(
+    form("cfg", [["main", "m1"]]),
+    form("src", [
+      ["Name", "web"],
+      ["Spare", "s0"],
+      ["Slow", "{{ .Spare | upper }}"],
+      ["Req", "r", REQUIRED],
+    ]),
+    `<When id="cond" of="src" key="Name" is={["web"]}>\n\n<Write id="gen" inputsId={["cfg"]} />\n\n</When>`,
+  )
+  const changed = (rb: Rb) =>
+    Effect.gen(function* () {
+      yield* rb.submit("cfg")
+      yield* rb.submit("src")
+      yield* rb.run()
+      yield* world.renders.hold("api")
+      yield* rb.set("src", { Spare: "api" })
+      yield* rb.set("cfg", { main: "m2" })
+      // The next files are drawn a while after the last entry.
+      for (let turn = 0; turn < 3; turn++) yield* settle
+      const next = yield* rb.engine.getNextFiles(rb.target("gen"))
+      const fs = yield* FileSystem
+      return {
+        written: Effect.map(fs.readFile(`/work/${rb.session}/generated/main.txt`), (text) =>
+          text.trim(),
+        ),
+        accept: (submit: number) =>
+          rb.forked(
+            rb.engine.acceptNextFiles({
+              ...rb.target("gen"),
+              nextFilesVersion: next.version,
+              files: ["main.txt"],
+              ...rb.following([["src", submit]]),
+            }),
+          ),
+      }
+    })
+
+  it("are written once the Submit has gone through", () =>
+    test(
+      runbook,
+      (rb) =>
+        Effect.gen(function* () {
+          const { accept, written } = yield* changed(rb)
+          const submit = yield* rb.submit("src", 1)
+          const accepting = yield* accept(1)
+          waiting(submit, accepting)
+          expect(yield* written).toBe("m1")
+          yield* world.renders.release("api")
+          yield* settle
+          expect([yield* answer(accepting), yield* written]).toEqual(["Started", "m2"])
+        }),
+      { autoAccept: false },
+    ))
+
+  it("aren't written when the form is reset while its Submit waits", () =>
+    test(
+      runbook,
+      (rb) =>
+        Effect.gen(function* () {
+          const { accept, written } = yield* changed(rb)
+          yield* rb.submit("src", 1)
+          const accepting = yield* accept(1)
+          waiting(accepting)
+          yield* rb.reset("src")
+          yield* world.renders.release("api")
+          yield* settle
+          expect([yield* answer(accepting), yield* written]).toEqual([unsubmitted("src"), "m1"])
+        }),
+      { autoAccept: false },
+    ))
+
+  it("aren't written when the Submit ended without going through before them", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        const { accept, written } = yield* changed(rb)
+        yield* Fiber.interrupt(yield* rb.submit("src", 1))
+        yield* world.renders.release("api")
+        yield* settle
+        expect([yield* answer(yield* accept(1)), yield* written]).toEqual([
+          unsubmitted("src"),
+          "m1",
+        ])
+      }),
+    ))
+})
+
+describe("Stop on a step whose run waits behind a Submit", () => {
+  it("ends the run at once with Stopped, and the Submit goes through", () =>
+    test(page(slow("src"), read("src")), (rb) =>
+      Effect.gen(function* () {
+        yield* world.renders.hold("api")
+        yield* rb.set("src", { Name: "api" })
+        const submit = yield* rb.submit("src", 1)
+        const running = yield* rb.run([["src", 1]])
+        waiting(submit, running)
+        yield* rb.stop("gen")
+        expect(yield* answer(running)).toEqual({ _tag: "Stopped", action: "cancel" })
+        waiting(submit)
+        yield* world.renders.release("api")
+        yield* settle
+        expect([yield* answer(submit), given()]).toEqual(["Submitted", []])
+      }),
+    ))
+})
+
+const signedInFrom = (field: string) =>
+  `<CloudLogin id="cloud" account="{{ .outputs.src.${field} }}" />`
+const withSignIn = (env: Values) => step(env, 'envFrom={["cloud"]}')
+
+describe("the values a Submit submits", () => {
+  it("are those of its press: a value set while it waited is in the form and read by the steps, and a sign-in has the press's", () =>
+    test(
+      page(
+        form("src", [
+          ["Name", "web"],
+          ["Zone", "z0"],
+          ["Slow", UPPER],
+        ]),
+        signedInFrom("Zone"),
+        withSignIn({ V_ZONE: "{{ .outputs.src.Zone }}" }),
+      ),
+      (rb) =>
+        Effect.gen(function* () {
+          yield* world.renders.hold("api")
+          yield* rb.set("src", { Name: "api", Zone: "z1" })
+          const submit = yield* rb.submit("src", 1)
+          yield* rb.set("src", { Zone: "z2" })
+          waiting(submit)
+          yield* world.renders.release("api")
+          yield* settle
+          expect(yield* answer(submit)).toBe("Submitted")
+          expect([yield* answer(yield* rb.run()), given()]).toEqual([
+            "Started",
+            [{ V_ZONE: "z2", CLOUD_TOKEN: "tok-z1" }],
+          ])
+        }),
+    ))
+
+  it("reach a sign-in as pressed when the press's own render ends after a newer one", () =>
+    test(
+      page(
+        form("src", [
+          ["Name", "web"],
+          ["Full", UPPER],
+        ]),
+        signedInFrom("Full"),
+        withSignIn({ V_FULL: "{{ .outputs.src.Full }}" }),
+      ),
+      (rb) =>
+        Effect.gen(function* () {
+          yield* world.renders.hold("west")
+          yield* rb.set("src", { Name: "west" })
+          const submit = yield* rb.submit("src", 1)
+          yield* rb.set("src", { Name: "east" })
+          waiting(submit)
+          yield* world.renders.release("west")
+          yield* settle
+          expect(yield* answer(submit)).toBe("Submitted")
+          expect([yield* answer(yield* rb.run()), given()]).toEqual([
+            "Started",
+            [{ V_FULL: "EAST", CLOUD_TOKEN: "tok-WEST" }],
+          ])
+        }),
+    ))
+
+  const coded = page(
+    form("src", [
+      ["Name", "web"],
+      ["Slow", UPPER],
+      ["Code", "ok0", ["validations: [{ kind: regex, pattern: '^ok' }]"]],
+    ]),
+    signedInFrom("Code"),
+    withSignIn({}),
+  )
+  const pressedWith = (rb: Rb, code: string, later: string) =>
+    Effect.gen(function* () {
+      yield* world.renders.hold("api")
+      yield* rb.set("src", { Name: "api", Code: code })
+      const submit = yield* rb.submit("src", 1)
+      yield* rb.set("src", { Code: later })
+      yield* world.renders.release("api")
+      yield* settle
+      return yield* answer(submit)
+    })
+
+  it("are judged for errors as pressed: a bad value entered later doesn't refuse them", () =>
+    test(coded, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* pressedWith(rb, "ok1", "bad")).toBe("Submitted")
+        yield* rb.set("src", { Code: "ok9" })
+        expect([yield* answer(yield* rb.run()), given()]).toEqual([
+          "Started",
+          [{ CLOUD_TOKEN: "tok-ok1" }],
+        ])
+      }),
+    ))
+
+  it("are judged for errors as pressed: a good value entered later doesn't save them", () =>
+    test(coded, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* pressedWith(rb, "bad", "ok2")).toMatchObject({ _tag: "NeedsInput" })
+      }),
+    ))
+})
+
+interface During {
+  readonly name: string
+  readonly fields?: ReadonlyArray<readonly [string, string?, string[]?]>
+  readonly meanwhile: (rb: Rb) => Effect.Effect<unknown, unknown, never>
+  /** The wait runs out before the render ends. */
+  readonly outlasts?: true
+  readonly submit: unknown
+}
+
+const FROM_UP = "{{ .outputs.up.v }}"
+
+const DURING: ReadonlyArray<During> = [
+  {
+    name: "another block's output, which the rendering field reads, changes: refused",
+    fields: [["Slow", `${UPPER}${FROM_UP}`]],
+    meanwhile: (rb) => rb.give("g1") as never,
+    submit: VALUE_CHANGED,
+  },
+  {
+    name: "another form's value, which the rendering field reads, changes: refused",
+    fields: [["Slow", `${UPPER}{{ .outputs.note.Name }}`]],
+    meanwhile: (rb) => rb.set("note", { Name: "n1" }) as never,
+    submit: VALUE_CHANGED,
+  },
+  {
+    name: "the render ends by itself: submitted",
+    meanwhile: () => Effect.void,
+    submit: "Submitted",
+  },
+  {
+    name: "what a field that wasn't rendering reads changes: submitted",
+    fields: [
+      ["Slow", UPPER],
+      ["Other", FROM_UP],
+    ],
+    meanwhile: (rb) => rb.give("g1") as never,
+    submit: "Submitted",
+  },
+  {
+    name: "the wait runs out with nothing changed: submitted",
+    meanwhile: () => Effect.void,
+    outlasts: true,
+    submit: "Submitted",
+  },
+  {
+    name: "the wait runs out while a field that wasn't rendering at the press renders again: submitted",
+    fields: [
+      ["Slow", UPPER],
+      ["Other", "{{ .outputs.up.v | upper }}"],
+    ],
+    meanwhile: (rb) => Effect.andThen(world.renders.hold("g1"), rb.give("g1")) as never,
+    outlasts: true,
+    submit: "Submitted",
+  },
+  {
+    name: "the wait runs out after what the rendering field reads changed: refused",
+    fields: [["Slow", `${UPPER}${FROM_UP}`]],
+    meanwhile: (rb) => rb.give("g1") as never,
+    outlasts: true,
+    submit: VALUE_CHANGED,
+  },
+]
+
+describe("a Submit that waits for a render", () => {
+  for (const during of DURING)
+    it(during.name, () =>
+      test(
+        page(
+          '<Give id="up" />',
+          form("note", [["Name", "n0"]]),
+          form("src", [["Name", "web"], ...(during.fields ?? [["Slow", UPPER]])]),
+        ),
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.give("g0")
+            yield* rb.submit("note")
+            yield* world.renders.hold("api")
+            yield* rb.set("src", { Name: "api" })
+            const submit = yield* rb.submit("src", 1)
+            waiting(submit)
+            yield* during.meanwhile(rb)
+            if (during.outlasts === true) yield* pastTheWait
+            else {
+              yield* world.renders.release("api")
+              yield* settle
+            }
+            expect(submit.pollUnsafe()).toBeDefined()
+            expect(yield* answer(submit)).toEqual(during.submit)
+          }),
+      ),
+    )
+
+  const SECRET = ["sensitive: true"]
+  for (const outlasts of [false, true])
+    it(`isn't refused by a secret entered in another form while its render holds one${outlasts ? ", past the wait" : ""}`, () =>
+      test(
+        page(
+          form("vault", [["Pw", undefined, SECRET]]),
+          form("src", [
+            ["Name", "web", SECRET],
+            ["Slow", UPPER, SECRET],
+          ]),
+        ),
+        (rb) =>
+          Effect.gen(function* () {
+            yield* world.renders.hold("api-SECRET")
+            yield* rb.set("src", { Name: "api-SECRET" })
+            const submit = yield* rb.submit("src", 1)
+            waiting(submit)
+            yield* rb.set("vault", { Pw: "pw-0123456789-SECRET" })
+            if (outlasts) yield* pastTheWait
+            else {
+              yield* world.renders.release("api-SECRET")
+              yield* settle
+            }
+            expect(yield* answer(submit)).toBe("Submitted")
+          }),
+      ))
+
+  it("is refused when the runbook is reloaded meanwhile", () => {
+    const runbook = (words: string) => page(slow("src"), read("src"), words)
+    return test(runbook("Words."), (rb) =>
+      Effect.gen(function* () {
+        yield* world.renders.hold("api")
+        yield* rb.set("src", { Name: "api" })
+        const submit = yield* rb.submit("src", 1)
+        const running = yield* rb.run([["src", 1]])
+        yield* rb.reload(runbook("Other words."))
+        yield* world.renders.release("api")
+        yield* settle
+        expect([yield* answer(submit), yield* answer(running), given()]).toEqual([
+          VALUE_CHANGED,
+          unsubmitted("src"),
+          [],
+        ])
+      }),
+    )
+  })
+})
+
+describe("two Submits of one form, the second ending first", () => {
+  const src = form("src", [
+    ["Name", "web"],
+    ["Zone", "z0"],
+    ["Slow", UPPER],
+  ])
+  const twice = (rb: Rb) =>
+    Effect.gen(function* () {
+      yield* world.renders.hold("api")
+      yield* rb.set("src", { Name: "api" })
+      const first = yield* rb.submit("src", 1)
+      const running = yield* rb.run([["src", 1]])
+      yield* rb.set("src", { Name: "web" })
+      const second = yield* rb.submit("src", 2)
+      expect(yield* answer(second)).toBe("Submitted")
+      waiting(first, running)
+      yield* world.renders.release("api")
+      yield* settle
+      expect(yield* answer(first)).toBe("Submitted")
+      return running
+    })
+
+  it("lets the first answer Submitted and put nothing back, and starts what follows the first", () =>
+    test(page(src, signedInFrom("Name"), step({ V_ZONE: "{{ .outputs.src.Zone }}" })), (rb) =>
+      Effect.gen(function* () {
+        const running = yield* twice(rb)
+        expect([yield* answer(running), given()]).toEqual(["Started", [{ V_ZONE: "z0" }]])
+        world.ran.length = 0
+        yield* rb.set("src", { Zone: "z1" })
+        expect(yield* answer(yield* rb.run())).toBe("Started")
+        const login = yield* rb.engine.getBlock(rb.target("cloud"))
+        expect(asCredential(login).credential).toMatchObject({
+          _tag: "Ready",
+          identity: { targets: { account: { id: "web" } } },
+        })
+      }),
+    ))
+
+  it("doesn't give a run that follows the first the value of the second", () =>
+    test(page(src, read("src")), (rb) =>
+      Effect.gen(function* () {
+        const running = yield* twice(rb)
+        expect([yield* answer(running), given()]).toEqual([VALUE_CHANGED, []])
+      }),
+    ))
+})
+
+describe("a Submit behind a Submit of a form it reads", () => {
+  const runbook = page(
+    slow("base"),
+    form("mid", [["Full", "{{ .outputs.base.Name }}-x"]]),
+    read("base"),
+  )
+  const both = (rb: Rb) =>
+    Effect.gen(function* () {
+      yield* world.renders.hold("api")
+      yield* rb.set("base", { Name: "api" })
+      const base = yield* rb.submit("base", 1)
+      const mid = yield* rb.submitting("mid", 2, [["base", 1]])
+      waiting(base, mid)
+      return { base, mid }
+    })
+
+  it("goes through once that one has", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        const { base, mid } = yield* both(rb)
+        yield* world.renders.release("api")
+        yield* settle
+        expect([yield* answer(base), yield* answer(mid)]).toEqual(["Submitted", "Submitted"])
+      }),
+    ))
+
+  it("is refused when that one's form is reset while it waits", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        const { mid } = yield* both(rb)
+        yield* rb.reset("base")
+        yield* world.renders.release("api")
+        yield* settle
+        expect(yield* answer(mid)).toEqual(unsubmitted("base"))
+      }),
+    ))
+
+  it("is refused when that one was refused before it arrived", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.set("base", { Req: "" })
+        yield* rb.submit("base", 1)
+        expect(yield* answer(yield* rb.submitting("mid", 2, [["base", 1]]))).toEqual(
+          unsubmitted("base"),
+        )
+      }),
+    ))
+})
+
+describe("a form whose Submit went through and that holds a value which isn't valid now", () => {
+  const src = form("src", [
+    ["Name", "web"],
+    ["Slow", UPPER],
+    ["Code", "ok0", ["validations: [{ kind: regex, pattern: '^ok' }]"]],
+  ])
+  const gen = step({ V_NAME: "{{ .inputs.Name }}" }, 'inputsId="src"')
+
+  it("leaves the step Blocked by WaitingFor its values, as the run behind the Submit answers", () =>
+    test(page(src, gen), (rb) =>
+      Effect.gen(function* () {
+        yield* world.renders.hold("api")
+        yield* rb.set("src", { Name: "api" })
+        const submit = yield* rb.submit("src", 1)
+        const running = yield* rb.run([["src", 1]])
+        yield* rb.set("src", { Code: "bad" })
+        yield* world.renders.release("api")
+        yield* settle
+        expect(yield* answer(submit)).toBe("Submitted")
+        const blocked = unsubmitted("src")
+        expect([yield* answer(running), given()]).toEqual([blocked, []])
+        expect(yield* rb.engine.getBlock(rb.target("gen"))).toMatchObject({ status: blocked })
+      }),
+    ))
+})
+
+const EXPIRY = "{{ .outputs.cloud.expires }}"
+const SLOW_NAME = "{{ .outputs.slow.Slow }}"
+const until = (V_EXPIRY: string) => ({ V_EXPIRY, V_SLOW: SLOW_NAME })
+
+const READERS = [
+  { by: "the step", gen: [withSignIn(until(EXPIRY))], shown: (at: string) => at },
+  {
+    by: "a form",
+    gen: [
+      form("f", [["Until", EXPIRY]]),
+      step(until("{{ .inputs.Until }}"), 'inputsId="f" envFrom={["cloud"]}'),
+    ],
+    shown: (at: string) => at,
+  },
+  {
+    by: "a template",
+    gen: [
+      form("f", [["Until", "{{ .outputs.cloud.expires | upper }}"]]),
+      step(until("{{ .inputs.Until }}"), 'inputsId="f" envFrom={["cloud"]}'),
+    ],
+    shown: (at: string) => at.toUpperCase(),
+  },
+]
+
+const RENEWS_AT = 2_000
+
+describe("a login that renews while a run waits", () => {
+  const renewal = (
+    gen: ReadonlyArray<string>,
+    also: () => void,
+    check: (answered: unknown) => void,
+  ) => {
+    world = newWorld()
+    world.expiresIn = RENEWS_AT
+    return run(
+      page(slow("slow"), '<CloudLogin id="cloud" />', ...gen),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.submit("slow")
+        if (rb.has("f")) yield* rb.submit("f")
+        yield* world.renders.hold("api")
+        yield* rb.set("slow", { Name: "api" })
+        const running = yield* rb.run()
+        waiting(running)
+        const reads = world.envReads
+        world.expiresIn = 100 * RENEWS_AT
+        also()
+        yield* TestClock.setTime(RENEWS_AT)
+        yield* settle
+        expect(world.envReads).toBeGreaterThan(reads)
+        waiting(running)
+        yield* world.renders.release("api")
+        yield* settle
+        check(yield* answer(running))
+      }),
+    )
+  }
+  const renewedAt = `until-${100 * RENEWS_AT}`
+
+  for (const reader of READERS)
+    it(`starts it with the new expiry, read by ${reader.by}`, () =>
+      renewal(
+        reader.gen,
+        () => {},
+        (answered) =>
+          expect([answered, given()]).toEqual([
+            "Started",
+            [{ V_EXPIRY: reader.shown(renewedAt), V_SLOW: "API", CLOUD_TOKEN: "tok-none" }],
+          ]),
+      ))
+
+  it("refuses it when another output it reads changes with the renewal", () =>
+    renewal(
+      [withSignIn({ V_STAMP: "{{ .outputs.cloud.stamp }}", V_SLOW: SLOW_NAME })],
+      () => {
+        world.stamp = "s1"
+      },
+      (answered) => expect([answered, given()]).toEqual([VALUE_CHANGED, []]),
+    ))
+})

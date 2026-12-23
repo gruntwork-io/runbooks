@@ -27,7 +27,7 @@ import { type Following, followingOf } from "../following.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 
 const CHANGED =
-  "It didn't run: a value it uses changed before it could start. Check it, then run it again."
+  "It didn't run: a value it uses changed while it was waiting. Check the values, then try again."
 const HALF = "HALF-TY"
 const RUNBOOK = "/rb/runbook.mdx"
 const id = Schema.decodeSync(BlockId)

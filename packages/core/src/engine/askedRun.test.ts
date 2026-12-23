@@ -21,6 +21,7 @@ import {
   type Fields,
   form,
   madeBlock,
+  ownBlock,
   PROBE_PROPS,
   type Ran,
   reachLoginBlock,
@@ -33,7 +34,7 @@ import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
-import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
 import { Caller, type RunResult } from "./protocol.ts"
 
@@ -61,20 +62,6 @@ const newWorld = () => ({
 let world = newWorld()
 
 const noted = recording((ran) => void world.ran.push(ran))
-
-const own = defineTask({
-  name: "Own",
-  since: "0.1.0",
-  class: "task",
-  props: Schema.Struct({ ...PROBE_PROPS, variables: Schema.Array(ToyField) }),
-  children: { kind: "yaml", prop: "variables" },
-  references: { repository: "repository" },
-  effects: ["process"],
-  outputs: () => ({}),
-  fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
-  run: (p, input) => noted(input.env, p.tag),
-  instruction: () => [],
-})
 
 const repo = defineTask({
   name: "Repo",
@@ -122,7 +109,7 @@ const REGISTRY = {
   ...TOY_REGISTRY,
   ReachLogin: reachLoginBlock,
   Step: stepBlock(noted),
-  Own: own,
+  Own: ownBlock(noted),
   Made: madeBlock,
   Repo: repo,
   Asker: asker,
