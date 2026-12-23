@@ -3,6 +3,7 @@ import { RpcSchema } from "effect/rpc"
 import {
   AGENT_ACTIONS,
   BASELINE_MCP_TOOLS,
+  BlockAction,
   EngineProtocol,
   PERSON_ONLY,
 } from "@runbooks/core/protocol"
@@ -70,5 +71,62 @@ describe("the MCP tools' contract", () => {
         name: tool.name,
         said: false,
       })
+  })
+
+  const WORDINGS = ["window", "headless"] as const
+
+  it("keeps each description under where Claude Code cuts it: 4,096 characters, and 2,048 for get_session", () => {
+    for (const served of WORDINGS) {
+      const tools = toolsFor(served)
+      for (const { name, description } of Object.values(tools))
+        expect({ served, name, over: description.length > 4_096 }).toEqual({
+          served,
+          name,
+          over: false,
+        })
+      expect(tools.GetSession.description.length).toBeLessThanOrEqual(2_048)
+    }
+  })
+
+  it("sends no agent to an output schema, which a model is not given", () => {
+    for (const served of WORDINGS)
+      for (const { name, description } of Object.values(toolsFor(served)))
+        expect({ served, name, said: /output schema/i.test(description) }).toEqual({
+          served,
+          name,
+          said: false,
+        })
+  })
+
+  it("says first in run_block that it runs scripts for real, and not in act_on_block", () => {
+    const warning =
+      "It runs the block's scripts on the person's machine, with their environment and credentials: they can create, change or destroy real resources."
+    for (const served of WORDINGS) {
+      const tools = toolsFor(served)
+      expect(tools.RunBlock.description.slice(0, 250)).toContain(warning)
+      expect(tools.ActOnCredential.description).not.toContain(warning)
+    }
+  })
+
+  it("names in get_session the tool for each of a block's actions", () => {
+    for (const served of WORDINGS) {
+      const tools = toolsFor(served)
+      const names = Object.values(tools).map(({ name }) => name)
+      for (const action of BlockAction.literals) {
+        const [, tool] = new RegExp(`\\x60${action}\\x60 (\\w+)`).exec(
+          tools.GetSession.description,
+        ) ?? [undefined, ""]
+        expect({ served, action, named: names.includes(tool ?? "") }).toEqual({
+          served,
+          action,
+          named: true,
+        })
+      }
+    }
+  })
+
+  it("says open_session is idempotent only where it answers with the session that is open", () => {
+    expect(toolsFor("headless").OpenSession.hints.idempotentHint).toBe(true)
+    expect(toolsFor("window").OpenSession.hints.idempotentHint).toBe(false)
   })
 })

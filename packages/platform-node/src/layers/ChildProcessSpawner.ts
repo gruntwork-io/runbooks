@@ -32,7 +32,7 @@ const exitCodeOfSignal = (signal: NodeJS.Signals | null): number =>
 
 export const STOP_GRACE_MS = 5000
 
-const STOPPED_GROUP_POLL_MS = 100
+const STOPPED_GROUP_POLL_MS = 10
 
 const unfinished = new Set<(signal: NodeJS.Signals) => void>()
 

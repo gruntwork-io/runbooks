@@ -16,6 +16,7 @@ export interface VendoredPlugins {
 export interface NodeCredentialProvidersConfig {
   readonly plugins: VendoredPlugins
   readonly runDir: string
+  readonly runFolders?: Set<string>
   /** The calling app and its version, sent to each plugin: runbooks/<version>. */
   readonly caller: string
   readonly host: { readonly platform: string; readonly arch: string }
@@ -60,6 +61,7 @@ export const nodeCredentialProviders = (
           nodePluginProcess({
             binDir: config.plugins.binDir,
             runDir: config.runDir,
+            ...(config.runFolders === undefined ? {} : { runFolders: config.runFolders }),
             platform: platform.value,
             plugins: pinned.success,
             caller: config.caller,

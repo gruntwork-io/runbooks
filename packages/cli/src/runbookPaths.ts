@@ -6,6 +6,8 @@ import type { CliFailure } from "./contract.ts"
 
 export const RUNBOOK_FILE = "runbook.mdx"
 
+export const TEST_FILE = "runbook_test.yml"
+
 export const MAX_WALKED_ENTRIES = 20_000
 
 const RECURSIVE = "/..."

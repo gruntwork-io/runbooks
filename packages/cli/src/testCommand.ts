@@ -16,8 +16,7 @@ import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import type { AtOnce } from "./atOnce.ts"
-import { describeFailure } from "./cliFailure.ts"
+import { describeFailure, untestedWords } from "./cliFailure.ts"
 import { shownPath } from "./configProblems.ts"
 import type {
   CliFailure,
@@ -27,12 +26,10 @@ import type {
   TestReport,
 } from "./contract.ts"
 import { openingProblems } from "./openingProblems.ts"
-import { findRunbooks } from "./runbookPaths.ts"
+import { findRunbooks, TEST_FILE } from "./runbookPaths.ts"
 import { boundTestFile, isFuzzInput, readTestFile, targetsOf, type TestFile } from "./testFile.ts"
 import { renderTestReport } from "./testReport.ts"
 import { type Loaded, millisSince, runTests } from "./testRun.ts"
-
-const TEST_FILE = "runbook_test.yml"
 
 interface TestOptions<R extends Registry> {
   readonly registry: R
@@ -41,7 +38,6 @@ interface TestOptions<R extends Registry> {
   readonly env: Readonly<Record<string, string>>
   readonly stop: Deferred.Deferred<void>
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
-  readonly atOnce?: AtOnce
 }
 
 type Services<R extends Registry> =
@@ -67,6 +63,7 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const found = new Set<string>()
+    const untested = new Set<string>()
     for (const pattern of paths) {
       const files = yield* findRunbooks([pattern], cwd).pipe(
         Effect.catchIf(
@@ -84,14 +81,18 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
           }),
         )
         if (tested) found.add(file)
-        else if (!pattern.endsWith("/..."))
-          yield* Console.error(
-            `warning: ${shownPath(file, cwd)} has no ${TEST_FILE} next to it, so it was not tested.`,
-          )
+        else untested.add(file)
       }
     }
+    const [first, ...rest] = [...untested].sort()
     if (found.size === 0)
-      return yield* Effect.fail<CliFailure>({ _tag: "NoRunbooks", patterns: [...paths] })
+      return yield* Effect.fail<CliFailure>(
+        first === undefined
+          ? { _tag: "NoRunbooks", patterns: [...paths] }
+          : { _tag: "NoTestFiles", runbooks: [first, ...rest] },
+      )
+    if (first !== undefined)
+      yield* Console.error(`warning: ${untestedWords([first, ...rest], cwd)}`)
     return [...found].sort()
   })
 
@@ -212,7 +213,6 @@ export const test = <R extends Registry>(
                       stop: options.stop,
                       fuzzSeed,
                       credentialProviders: options.credentialProviders,
-                      atOnce: options.atOnce,
                     },
                     { ...found, document, testFile: testFile.success },
                     found.tests,
@@ -258,7 +258,7 @@ export const test = <R extends Registry>(
       ...(fuzzed ? { fuzzSeed } : {}),
       ...(failure === undefined ? {} : { failure }),
     }
-    if (failure !== undefined) yield* Console.error(describeFailure(failure, "test"))
+    if (failure !== undefined) yield* Console.error(describeFailure(failure, "test", options.cwd))
     const rendered = renderTestReport(report, args.output, {
       cwd: options.cwd,
       verbose: args.verbose,
