@@ -1333,6 +1333,21 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
     ...(suggestion === undefined ? {} : { suggestion }),
   })
 
+  it("lists a suggestFrom that names no block beside a wrong prop, and says nothing of the fields it did not check", async () => {
+    const { errors, warnings } = await found(
+      form(
+        '<Inputs id="form" suggestFrom={["gone"]} prefilledVariables={5}>',
+        "  - name: Rak",
+        "    x-suggest: { from: cloud/rak }",
+      ),
+    )
+    expect(errors.map((error) => [error.code, error.prop])).toEqual([
+      ["missingReference", "suggestFrom"],
+      ["badProp", "prefilledVariables"],
+    ])
+    expect(warnings).toEqual([])
+  })
+
   it("takes each list the bound sign-in offers: a parent under a level or a choice list, `prefill: current` with its name where the sign-in has one, and who signed in", async () => {
     expect(
       await found(
