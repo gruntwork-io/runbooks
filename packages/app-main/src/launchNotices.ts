@@ -57,6 +57,8 @@ export function makeLaunchNotices({
   // Only here are a launch and its target kept: its URL can hold a secret.
   let shown: Shown | Exclude<LaunchNotice, NotOpenedNotice> | undefined
   const others = new Set<string>()
+  /** Those that "N more runbooks couldn't be opened" counts. */
+  let counted: ReadonlySet<string> = new Set()
   let pageless = false
 
   const failureShown = () => (shown !== undefined && "failure" in shown ? shown : undefined)
@@ -89,6 +91,8 @@ export function makeLaunchNotices({
       }
       // Another runbook opened while it ran, which took its dialog away.
       if (retried && current === undefined) {
+        if (shown !== undefined && "_tag" in shown && shown._tag === "OthersNotOpened")
+          for (const target of counted) if (target !== targetOf(launch)) others.add(target)
         shown = { launch, failure }
         return changed()
       }
@@ -121,6 +125,7 @@ export function makeLaunchNotices({
       const running = failureShown()?.retrying
       if (running !== undefined) Deferred.doneUnsafe(running, Effect.void)
       shown = others.size > 0 ? { _tag: "OthersNotOpened", count: others.size } : undefined
+      counted = new Set(others)
       others.clear()
       changed()
     },

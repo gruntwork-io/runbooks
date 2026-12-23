@@ -152,6 +152,19 @@ describe("redactSourceCredentials", () => {
     expect(redactSourceCredentials(source)).toBe(source)
   })
 
+  it.each([
+    [`https://CORP\\me:${PASSWORD}@host/o/r.git`, "https://CORP\\me:[REDACTED]@host/o/r.git"],
+    [
+      `git::https://CORP\\me:${PASSWORD}@host/o/r.git//x`,
+      "git::https://CORP\\me:[REDACTED]@host/o/r.git//x",
+    ],
+    [`https://CORP\\me:p@${PASSWORD}@host/o/r.git`, "https://CORP\\me:[REDACTED]@host/o/r.git"],
+    [`git::ssh://CORP\\me:${PASSWORD}@host/o/r.git`, "git::ssh://CORP\\me@host/o/r.git"],
+    [`CORP\\me:${PASSWORD}@host/o/r.git`, "host/o/r.git"],
+  ])("takes the password out of a Windows domain login: %s", (input, expected) => {
+    expect(redactSourceCredentials(input)).toBe(expected)
+  })
+
   it("drops tabs and newlines as the URL parser does: a git:: source with one still opens", () => {
     const source = withUserinfo("git::ht\ttps", `user:${PASSWORD}`, "git.example.com/o/r.git//x")
     expect(parse(source).cloneURL).toBe("https://git.example.com/o/r.git")

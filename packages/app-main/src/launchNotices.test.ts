@@ -140,6 +140,24 @@ describe("the launch notice main keeps", () => {
     expect(notice()).toEqual(failure("a").notice)
   })
 
+  it("says how many others didn't open after a retry that failed late, with those it said before", () => {
+    const { notices, notice, queued } = setUp()
+    notices.failed(launch("a"), failure("a"))
+    notices.retry()
+    const [again] = queued()
+    notices.opened(launch("b"), "/work/b/runbook.mdx", undefined)
+    for (const name of ["c", "d", "e", "a"]) notices.failed(launch(name), failure(name))
+    notices.close()
+    expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 3 })
+    notices.failed(launch("f"), failure("f"))
+    notices.failed(again!, failure("a"))
+    expect(notice()).toEqual(failure("a").notice)
+    notices.close()
+    expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 3 })
+    notices.close()
+    expect(notice()).toBeNull()
+  })
+
   it.each<[string, Launch, Launch]>([
     ["by its path", launch("a"), { argument: "/work/a", startedIn: undefined }],
     ["by its folder's path", launch("a/runbook.mdx"), launch("a")],

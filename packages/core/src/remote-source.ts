@@ -26,6 +26,9 @@ const URL_USERINFO = /^(([a-z][a-z0-9+.-]*):\/\/?)([^/]*)@/i
 const BROKEN_USERINFO =
   /^([a-z][a-z0-9+.-]*:[/\\]*)([^:/\\?#@[\]]*):(?!\d*(?:[/\\?#]|$))[^/\\?#@]*[/\\?#][^]*@/i
 
+/** `CORP\me:password@host`, whose host is CORP to the URL parser, so only the password goes. */
+const DOMAIN_LOGIN = /^((?:https?|ftp|wss?):[/\\]*[^:/\\?#@]+\\[^:/\\?#@]*:)[^/\\?#]*@/i
+
 const SCHEMELESS_USERINFO = /^(?:[^:/@]+:[^/]*@|[^:/@]+@(?![^/]*:))/
 
 const QUERY_PARAM = /([?&])([^?&#=]*)=([^&#]*)/g
@@ -47,6 +50,7 @@ export function redactSourceCredentials(source: string): string {
       .replace(BROKEN_USERINFO, (_match, lead: string, user: string) =>
         /^ssh:/i.test(lead) ? `${lead}${user}@` : lead,
       )
+      .replace(DOMAIN_LOGIN, "$1[REDACTED]@")
       .replace(QUERY_PARAM, (param, separator: string, name: string) =>
         isSecretParam(name) ? `${separator}${name}=[REDACTED]` : param,
       )
