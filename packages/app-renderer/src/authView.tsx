@@ -39,6 +39,7 @@ import {
   whyUnreached,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { NO_ROW } from "@runbooks/ui/command"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import {
   anyShown,
@@ -1307,9 +1308,6 @@ function ChoiceList({
     </>
   )
 }
-
-/** No row's value: cmdk trims each one. An empty value would highlight the first row. */
-const NO_ROW = " "
 
 function SearchPopover({
   id,

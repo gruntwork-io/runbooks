@@ -92,6 +92,7 @@ export function GitCloneView({
                   lookup={lookup}
                   disabled={status?._tag === "Running"}
                   seed={seedOf(textOf("gitUrl", "default"), forge.host)}
+                  named={seedOf(gitUrl, forge.host)}
                   onRepository={(url) => set({ gitUrl: url })}
                   onRef={(ref) => set({ ref })}
                 />

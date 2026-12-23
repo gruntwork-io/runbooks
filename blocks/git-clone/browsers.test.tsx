@@ -12,6 +12,7 @@ afterAll(uninstall)
 const {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -766,5 +767,166 @@ describe("the note under the Git URL, for an SSH URL on the sign-in's host", () 
       urlValue: "git@gitlab.acme.dev:acme/app.git",
     })
     await waitFor(() => expect(screen.queryByText(/SSH keys/)).toBeNull())
+  })
+})
+
+describe("a browser's list, as it opens", () => {
+  const INFRA = "https://github.com/acme/infra"
+  const SECRETS = "https://github.com/acme/secrets"
+
+  const box = (name: RegExp) => screen.findByRole("combobox", { name })
+  const highlighted = () =>
+    screen.queryAllByRole("option", { selected: true }).map((option) => option.textContent)
+  const texts = (...boxes: ReadonlyArray<HTMLElement>) => boxes.map((each) => each.textContent)
+
+  async function browsing(options: DrawOptions = {}, account: Account = GITHUB) {
+    const user = userEvent.setup()
+    const drawn = draw(account, options)
+    await user.click(await browserButton("Browse GitHub repositories"))
+    return { ...drawn, user }
+  }
+  const on = (url: string, account?: Account) =>
+    browsing({ urlValue: url, prefilled: url }, account)
+
+  it("highlights the picked organization, and Enter changes nothing", async () => {
+    const { user, sent } = await on("https://github.com/zeta/site")
+    const repositoryBox = await box(/^Repository site$/)
+    const ref = await box(/^Ref Select ref/)
+    const before = texts(repositoryBox, ref)
+    await user.click(await box(/^Organization zeta$/))
+    expect(highlighted()).toEqual(["zeta"])
+    await user.keyboard("{Enter}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(texts(repositoryBox, ref)).toEqual(before)
+    expect(sent).toEqual([])
+  })
+
+  it("highlights the picked repository, and Enter changes nothing", async () => {
+    const { user, sent } = await on(SECRETS)
+    const organization = await box(/^Organization acme$/)
+    const ref = await box(/^Ref Select ref/)
+    const before = texts(organization, ref)
+    await user.click(await box(/^Repository secrets$/))
+    expect(highlighted()).toEqual(["secrets"])
+    await user.keyboard("{Enter}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(texts(organization, ref)).toEqual(before)
+    expect(sent).toEqual([])
+  })
+
+  it("highlights the picked Ref, and Enter sends that Ref again and nothing else", async () => {
+    const { user, sent } = await browsing()
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /Select repository/, /infra/)
+    await waitFor(() => expect(sentValues(sent)).toContainEqual({ ref: "main" }))
+    await pickIn(user, /^Ref/, /^release$/)
+    const organization = await box(/^Organization/)
+    const repositoryBox = await box(/^Repository/)
+    const before = texts(organization, repositoryBox)
+    const count = sent.length
+    await user.click(await box(/^Ref release$/))
+    expect(highlighted()).toEqual(["release"])
+    await user.keyboard("{Enter}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(sentValues(sent).slice(count)).toEqual([{ ref: "release" }])
+    expect(texts(organization, repositoryBox)).toEqual(before)
+  })
+
+  it("highlights no row where nothing is picked, and Enter picks nothing", async () => {
+    const { user, sent } = await browsing()
+    const nothing = async (name: RegExp) => {
+      const closed = await box(name)
+      const before = closed.textContent
+      await user.click(closed)
+      expect((await screen.findAllByRole("option")).length).toBeGreaterThan(0)
+      expect(highlighted()).toEqual([])
+      await user.keyboard("{Enter}")
+      expect(screen.queryByRole("dialog")).not.toBeNull()
+      expect(closed.textContent).toBe(before)
+      await user.keyboard("{Escape}")
+    }
+    await nothing(/Select organization/)
+    await pickIn(user, /Select organization/, /^acme$/)
+    await nothing(/Select repository/)
+    expect(sent).toEqual([])
+    cleanup()
+    const seeded = await on(INFRA)
+    await box(/Select ref/)
+    await nothing(/Select ref/)
+    expect(seeded.sent).toEqual([])
+  })
+
+  it.each([
+    ["organization", "https://github.com/gone/app", /^Organization gone$/],
+    ["repository", "https://github.com/acme/gone", /^Repository gone$/],
+  ])("highlights no row for a picked %s that isn't listed", async (_list, url, name) => {
+    const { user, sent } = await on(url)
+    const closed = await box(name)
+    await waitFor(() => expect((closed as HTMLButtonElement).disabled).toBe(false))
+    await user.click(closed)
+    expect((await screen.findAllByRole("option")).length).toBeGreaterThan(0)
+    expect(highlighted()).toEqual([])
+    await user.keyboard("{Enter}")
+    expect(screen.queryByRole("dialog")).not.toBeNull()
+    expect(sent).toEqual([])
+  })
+
+  it.each([`${INFRA}.git`, "https://github.com/Acme/Infra"])(
+    "leaves the Git URL %s as it is on Enter, as it names the repository picked",
+    async (url) => {
+      const { user, sent } = await browsing({ urlValue: url, prefilled: `${INFRA}.git` })
+      await user.click(await box(/^Repository infra$/))
+      await user.keyboard("{Enter}")
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(sent).toEqual([])
+    },
+  )
+
+  it("sends the picked repository's URL once the Git URL was edited to name another", async () => {
+    const { user, sent } = await browsing({
+      urlValue: "https://github.com/acme/empty",
+      prefilled: INFRA,
+    })
+    await user.click(await box(/^Repository infra$/))
+    await user.keyboard("{Enter}")
+    expect(sentValues(sent)).toEqual([{ gitUrl: INFRA }])
+  })
+
+  it.each([/^Organization acme$/, /^Repository secrets$/, /^Ref Select ref/])(
+    "opens %s on ArrowDown, without scrolling the page",
+    async (name) => {
+      await on(SECRETS)
+      const closed = await box(name)
+      await waitFor(() => expect((closed as HTMLButtonElement).disabled).toBe(false))
+      closed.focus()
+      const press = createEvent.keyDown(closed, { key: "ArrowDown" })
+      await act(async () => void fireEvent(closed, press))
+      expect(press.defaultPrevented).toBe(true)
+      expect(screen.getByRole("dialog")).toBeTruthy()
+    },
+  )
+
+  it("opens no list on ArrowDown while it is disabled", async () => {
+    await browsing()
+    const closed = await box(/Select an organization first/)
+    await act(async () => void fireEvent.keyDown(closed, { key: "ArrowDown" }))
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it.each([
+    ["the window", GITHUB],
+    ["the forge", { ...GITHUB, truncated: { repositories: true } } satisfies Account],
+  ])("picks the first match on Enter in a list %s searches", async (_searcher, account) => {
+    const { user, sent } = await on(SECRETS, account)
+    await user.click(await box(/^Repository secrets$/))
+    await user.type(screen.getByPlaceholderText("Search repositories..."), "emp")
+    await waitFor(() =>
+      expect(screen.queryAllByRole("option").map((option) => option.textContent)).toEqual([
+        "empty",
+      ]),
+    )
+    await waitFor(() => expect(highlighted()).toEqual(["empty"]))
+    await user.keyboard("{Enter}")
+    expect(sentValues(sent)[0]).toEqual({ gitUrl: "https://github.com/acme/empty" })
   })
 })

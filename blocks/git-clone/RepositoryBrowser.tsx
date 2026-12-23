@@ -18,6 +18,7 @@ import {
   CommandItem,
   CommandList,
   CommandRoot,
+  NO_ROW,
 } from "@runbooks/ui/command"
 import type { Listing, Lookup } from "@runbooks/ui/lookup"
 import { Popover, PopoverContent, PopoverTrigger } from "@runbooks/ui/popover"
@@ -89,6 +90,7 @@ function Picker({
   search,
   onSearch,
   onServer,
+  ticked,
   children,
   open,
   onOpen,
@@ -100,6 +102,7 @@ function Picker({
   readonly search: string
   readonly onSearch: (text: string) => void
   readonly onServer: boolean
+  readonly ticked: string | undefined
   readonly children: ReactNode
   readonly open: boolean
   readonly onOpen: (open: boolean) => void
@@ -107,8 +110,8 @@ function Picker({
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (open && list.current !== null) list.current.scrollTop = 0
-  }, [open, search])
+    if (list.current !== null) list.current.scrollTop = 0
+  }, [search])
   return (
     <div>
       {/* Not Tailwind's `block`: app.css's `.block` draws a block's card. */}
@@ -130,6 +133,11 @@ function Picker({
             aria-labelledby={`${id}-label ${id}-value`}
             className="w-full justify-between font-normal bg-card border-input hover:bg-accent"
             disabled={disabled}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowDown" || disabled) return
+              event.preventDefault()
+              onOpen(true)
+            }}
           >
             <span id={`${id}-value`} className="contents">
               {trigger}
@@ -143,7 +151,7 @@ function Picker({
           side="bottom"
           avoidCollisions={false}
         >
-          <CommandRoot shouldFilter={!onServer}>
+          <CommandRoot shouldFilter={!onServer} defaultValue={ticked ?? NO_ROW}>
             <CommandInput placeholder={searchPlaceholder} value={search} onValueChange={onSearch} />
             <CommandList ref={list} className="max-h-[300px]">
               {children}
@@ -166,6 +174,7 @@ export function RepositoryBrowser({
   lookup,
   disabled,
   seed,
+  named,
   onRepository,
   onRef,
 }: {
@@ -173,6 +182,7 @@ export function RepositoryBrowser({
   readonly lookup: Lookup
   readonly disabled: boolean
   readonly seed: string | undefined
+  readonly named: string | undefined
   readonly onRepository: (url: string) => void
   readonly onRef: (ref: string) => void
 }) {
@@ -236,19 +246,21 @@ export function RepositoryBrowser({
   }, [defaultListed, repository])
 
   const pickOwner = (next: Owner) => {
+    setOwnerOpen(false)
+    setOwnerSearch("")
+    if (next.path === owner?.path) return
     setPicked(next)
     setRepository("")
     setPickedDefault("")
     setChosenRef(undefined)
     setRepositorySearch("")
-    setOwnerOpen(false)
-    setOwnerSearch("")
   }
   const pickRepository = (next: Repository) => {
     setRepositoryOpen(false)
     setRepositorySearch("")
-    onRepository(next.url)
-    if (next.path.toLowerCase() === repository.toLowerCase()) return
+    const same = next.path.toLowerCase() === repository.toLowerCase()
+    if (!same || next.path.toLowerCase() !== named?.toLowerCase()) onRepository(next.url)
+    if (same) return
     setRepository(next.path)
     setPickedDefault(next.defaultBranch ?? "")
     setChosenRef(undefined)
@@ -291,6 +303,7 @@ export function RepositoryBrowser({
               search={ownerSearch}
               onSearch={setOwnerSearch}
               onServer={owners.onServer}
+              ticked={owner?.path}
               trigger={
                 owners.listing._tag === "Loading" && !owners.onServer ? (
                   muted(`Loading ${words.owners}...`)
@@ -352,6 +365,7 @@ export function RepositoryBrowser({
               search={repositorySearch}
               onSearch={setRepositorySearch}
               onServer={repositories.onServer}
+              ticked={chosen?.path}
               trigger={
                 repositories.listing._tag === "Loading" && !repositories.onServer ? (
                   muted(`Loading ${words.repositories}...`)
@@ -476,6 +490,7 @@ function RefPicker({
         search={search}
         onSearch={onSearch}
         onServer={onServer}
+        ticked={selectedRef?.name}
         trigger={
           listing._tag === "Loading" && !onServer ? (
             muted("Loading refs...")
