@@ -31,9 +31,10 @@ export function copyShellForm(
   form: ShellForm,
   copy: (word: string) => void,
   notCopied: (reason: string) => void,
+  toDo = "Right-click and choose Copy path.",
 ): void {
   if (form._tag === "Word") copy(form.word)
-  else notCopied(`${form.reason}. Right-click and choose Copy path.`)
+  else notCopied(`${form.reason}. ${toDo}`)
 }
 
 const MENU_ITEM =

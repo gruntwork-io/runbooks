@@ -1009,7 +1009,7 @@ test.describe("Saved sessions", () => {
   }
 
   const noticeOf = (page: Page) => page.locator(".session-notice")
-  const countOf = (page: Page) => page.getByTestId("runbook-progress-count")
+  const countOf = (page: Page) => page.getByTestId("runbook-progress-count").locator(".sr-only")
 
   test("the notice of a resumed session says how far you are, once, and not after a reload or from behind", async ({
     launch,
@@ -1270,7 +1270,7 @@ test.describe("Saved sessions", () => {
     const long = "n".repeat(63)
     try {
       await expectRunbook(page, "Steps")
-      await page.getByTestId("session-name").click()
+      await chooseInSessionMenu(page, "Rename Session")
       const field = page.getByRole("textbox", { name: "Session name" })
       await field.fill(long)
       await field.press("Enter")
@@ -1352,6 +1352,89 @@ test.describe("Saved sessions", () => {
           ),
         )
         .toEqual([asks])
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("the session menu lists the recent sessions, fits long names, and asks before switching from a running script", async ({
+    launch,
+  }) => {
+    const words = "w".repeat(300)
+    const listedWords = `${"w".repeat(200)}…`
+    const long = folderOf("long", titledRunbook(words, [["create", words]]))
+    const local = folderOf("local-setup", LOCAL_RUNBOOK)
+    const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
+    const launched = await launcher(launch)(terminalDir("project"), [long])
+    const { app, page } = launched
+    const longName = "n".repeat(63)
+    const session = page.locator(".title-bar-session")
+    const menu = page.getByRole("menu")
+    const recent = menu.getByRole("group", { name: "Recent" })
+    try {
+      await expectRunbook(page, "Steps")
+      await chooseInSessionMenu(page, "Rename Session")
+      const field = page.getByRole("textbox", { name: "Session name" })
+      await field.fill(longName)
+      await field.press("Enter")
+      await expect(page.getByTestId("session-name")).toHaveText(longName)
+      const localName = await openStepsRunbook(launched, local)
+      await run(page, "clone")
+      const serviceName = await openStepsRunbook(launched, service)
+      await sizeWindow(app, page, 1024, 600)
+
+      await session.focus()
+      await page.keyboard.down("Enter")
+      await page.keyboard.down("Enter")
+      const first = menu.getByRole("menuitem", { name: "Rename Session" })
+      await expect(first).toBeFocused()
+      await page.keyboard.down("Enter")
+      await page.keyboard.up("Enter")
+      await expect(first).toBeFocused()
+      await expect(recent.locator("span > span")).toHaveText([
+        LOCAL,
+        `1 of 2 steps done · ${localName}`,
+        listedWords,
+        `0 of 1 step done · ${longName}`,
+      ])
+      await expect(recent.getByTitle(listedWords, { exact: true })).toHaveCount(1)
+      await expect(recent.getByTitle(`0 of 1 step done · ${longName}`)).toHaveCount(1)
+      expect(
+        await menu.evaluate((element) => {
+          const right = element.getBoundingClientRect().right
+          return [
+            element.scrollWidth - element.clientWidth,
+            right <= window.innerWidth,
+            [...element.querySelectorAll("[role='menuitem']")].every(
+              (row) => row.getBoundingClientRect().right <= right,
+            ),
+          ]
+        }),
+      ).toEqual([0, true, true])
+      expect(await sidewaysIn(page)).toEqual([])
+      await page.keyboard.press("Escape")
+      await expect(menu).toHaveCount(0)
+
+      await blockOf(page, "wait").getByRole("button", { name: "Run", exact: true }).click()
+      await expect(blockOf(page, "wait").getByLabel("Log output", { exact: true })).toContainText(
+        "waiting",
+        { timeout: 30_000 },
+      )
+      const chooseLocal = async () => {
+        await session.click()
+        await recent.getByRole("menuitem", { name: localName }).click()
+      }
+      await chooseLocal()
+      const confirm = page.getByRole("alertdialog")
+      await expect(confirm).toContainText("A script is still running. Switching sessions stops it.")
+      await confirm.getByRole("button", { name: "Keep running" }).click()
+      await expect(session).toBeFocused()
+      await expect(page.getByTestId("session-name")).toHaveText(serviceName)
+
+      await chooseLocal()
+      await confirm.getByRole("button", { name: "Stop and switch" }).click()
+      await expect(page.getByTestId("session-name")).toHaveText(localName)
+      await expect(page.getByRole("dialog")).toHaveCount(0)
     } finally {
       await app.close()
     }

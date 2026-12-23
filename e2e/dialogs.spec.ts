@@ -274,7 +274,7 @@ test("a dialog you open to use closes on Escape and on its close button, a quest
     () => page.keyboard.press("Escape"),
     () => question.getByRole("button", { name: "Keep running" }).click(),
   ]) {
-    await choose("Reset Session")
+    await choose("Start New Session")
     await expect(question).toBeVisible()
     await expect(closeOf(question)).toHaveCount(0)
     await answer()

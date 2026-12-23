@@ -1,6 +1,11 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { Effect, Exit, Schema, Scope } from "effect"
-import { type EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
+import { DateTime, Effect, Exit, Schema, Scope } from "effect"
+import {
+  type EngineClient,
+  type SavedSessionSummary,
+  SessionId,
+  SessionSummary,
+} from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
@@ -1103,6 +1108,65 @@ describe("a window that closes while the engine has not answered", () => {
     act(() => requests.resetSession())
     await waitFor(() => expect(asked(main, "ResetSession")).toHaveLength(1))
     await closeMidCall()
+  })
+})
+
+describe("a session chosen outside the dialog", () => {
+  const CHOSEN: SavedSessionSummary = {
+    session: OTHER,
+    name: "calm-cedar",
+    path: "/work/network/runbook.mdx",
+    createdAt: DateTime.makeUnsafe(0),
+    usedAt: DateTime.makeUnsafe(0),
+    runbookFound: true,
+  }
+
+  it("opens in place of the shown one", async () => {
+    const { main, opened, requests } = await sessionsOf()
+    act(() => requests.openSession(CHOSEN))
+    await waitFor(() => expect(opened).toEqual([OTHER]))
+    expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER, replacing: SHOWN }])
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("asks before it stops a running script, and Keep running gives the focus back to what had it", async () => {
+    const user = userEvent.setup()
+    const button = document.body.appendChild(document.createElement("button"))
+    const { main, opened, requests } = await sessionsOf({ GetSession: () => viewWith(true) })
+    button.focus()
+    act(() => requests.openSession(CHOSEN))
+    const confirm = await screen.findByRole("alertdialog")
+    expect(confirm.textContent).toContain("A script is still running. Switching sessions stops it.")
+    await user.click(within(confirm).getByRole("button", { name: "Keep running" }))
+    await waitFor(() => expect(document.activeElement).toBe(button))
+    expect(asked(main, "ResumeSession")).toEqual([])
+    act(() => requests.openSession(CHOSEN))
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Stop and switch",
+      }),
+    )
+    await waitFor(() => expect(opened).toEqual([OTHER]))
+    button.remove()
+  })
+
+  it("says why it did not open above the runbook, until dismissed or another is chosen", async () => {
+    const user = userEvent.setup()
+    let answers = 0
+    const { opened, requests } = await sessionsOf({
+      ResumeSession: () =>
+        answers++ < 2 ? fails({ _tag: "UnknownSession", session: OTHER }) : openedAs(OTHER),
+    })
+    const why = "calm-cedar is no longer saved, so it can't be opened."
+    act(() => requests.openSession(CHOSEN))
+    expect((await screen.findByRole("alert")).textContent).toBe(why)
+    await user.click(screen.getByRole("button", { name: "Dismiss" }))
+    expect(screen.queryByRole("alert")).toBeNull()
+    act(() => requests.openSession(CHOSEN))
+    await screen.findByRole("alert")
+    act(() => requests.openSession(CHOSEN))
+    await waitFor(() => expect(opened).toEqual([OTHER]))
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 })
 

@@ -159,8 +159,14 @@ const renames = (main: FakeMain) =>
 const field = () => screen.getByRole("textbox", { name: "Session name" })
 const nameButton = () => screen.getByTestId("session-name")
 const sessionButton = () => screen.getByRole("button", { name: /^Session / })
-const choose = async (user: ReturnType<typeof userEvent.setup>, item: string) => {
+/** The menu opens once its recent sessions are listed. */
+const menuOpen = () => screen.findByRole("menuitem", { name: "Rename Session" })
+const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(sessionButton())
+  await menuOpen()
+}
+const choose = async (user: ReturnType<typeof userEvent.setup>, item: string) => {
+  await openMenu(user)
   await user.click(screen.getByRole("menuitem", { name: item }))
 }
 const rename = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -513,7 +519,7 @@ describe("the session menu", () => {
   it("says what a session is, then lists its commands in three groups", async () => {
     const user = userEvent.setup()
     await barOf(renaming(), { name: "brave-badger" })
-    await user.click(sessionButton())
+    await openMenu(user)
     const menu = screen.getByRole("menu")
     expect(document.getElementById(menu.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
       "A session is one run through a runbook, saved as you go.",
@@ -539,7 +545,7 @@ describe("the session menu", () => {
   it("greys the copy of the folder's path until the engine has said where the folder is", async () => {
     const user = userEvent.setup()
     await barOf(renaming(), { name: "brave-badger" }, { folder: null })
-    await user.click(sessionButton())
+    await openMenu(user)
     expect(items().filter((each) => each.getAttribute("aria-disabled") === "true")).toEqual([
       item("Copy Session Folder Path"),
     ])
@@ -567,7 +573,7 @@ describe("the session menu", () => {
     repeat()
     expect(screen.queryByRole("textbox")).toBeNull()
     await user.keyboard("{/Enter}")
-    expect(document.activeElement).toBe(item("Rename Session"))
+    await waitFor(() => expect(document.activeElement).toBe(item("Rename Session")))
     await user.keyboard("{Enter>}")
     await waitFor(() => expect(document.activeElement).toBe(field()))
     expect(repeat()).toBe(false)
@@ -694,7 +700,7 @@ describe("both forms of a path, from the session menu", () => {
   const gone = () => expect(screen.queryByRole("menu")).toBeNull()
   const box = () => screen.queryByRole("group")?.textContent
   const offer = async (user: User, name = "Copy Runbook Path") => {
-    await user.click(sessionButton())
+    await openMenu(user)
     await rightClick(user, name)
     return offered()
   }
@@ -707,7 +713,7 @@ describe("both forms of a path, from the session menu", () => {
     const user = userEvent.setup()
     const written = installClipboard()
     await barOf(renaming(), {}, { path: PATH })
-    await user.click(sessionButton())
+    await openMenu(user)
     await WAYS[way](user, name)
     const menu = await offered()
     expect(screen.getAllByRole("menu")).toEqual([menu])
@@ -777,7 +783,7 @@ describe("both forms of a path, from the session menu", () => {
     await user.keyboard("{Escape}")
     gone()
     expect(document.activeElement).toBe(sessionButton())
-    await user.click(sessionButton())
+    await openMenu(user)
     const session = sessionButton()
     session.style.display = "none"
     await pressOn(user, "Copy Runbook Path", "{ContextMenu}")
@@ -817,7 +823,7 @@ describe("both forms of a path, from the session menu", () => {
     await barOf(renaming())
     const repeat = (key: string, shiftKey = false) =>
       fireEvent.keyDown(document.activeElement!, { key, shiftKey, repeat: true })
-    await user.click(sessionButton())
+    await openMenu(user)
     act(() => row("Copy Runbook Path").focus())
     await user.keyboard("{Shift>}{F10>}")
     expect(repeat("F10", true)).toBe(false)
@@ -835,13 +841,215 @@ describe("both forms of a path, from the session menu", () => {
   it("offers nothing on the grey row of a folder not yet known", async () => {
     const user = userEvent.setup()
     await barOf(renaming(), {}, { folder: null })
-    await user.click(sessionButton())
+    await openMenu(user)
     const menu = screen.getByRole("menu")
     fireEvent.contextMenu(row("Copy Session Folder Path"))
     fireEvent.keyDown(row("Copy Session Folder Path"), { key: "ContextMenu" })
     await act(() => Effect.runPromise(Effect.sleep(20)))
     expect(screen.getAllByRole("menu")).toEqual([menu])
     expect(screen.queryByRole("menuitem", { name: "Copy path" })).toBeNull()
+  })
+})
+
+describe("a path that can't be quoted for a shell, copied by a command", () => {
+  const HIDDEN = "/work/dep\u202Eloy"
+  const box = () => screen.queryByRole("group")?.textContent ?? ""
+
+  it.each([
+    ["copyRunbook", "Copy Runbook Path"],
+    ["copyFolder", "Copy Session Folder Path"],
+  ] as const)("says where the row for %s is, and copies nothing", async (action, row) => {
+    const written = installClipboard()
+    const { requests } = await barOf(
+      renaming(),
+      {},
+      { path: `${HIDDEN}/runbook.mdx`, folder: HIDDEN },
+    )
+    act(() => requests.actOnSession(action))
+    await waitFor(() => expect(box()).not.toBe(""))
+    expect(box()).toStartWith("Not copied: it holds U+202E")
+    expect(box()).toEndWith(
+      `or the window doesn't show. In the session menu, right-click ${row} and choose Copy path.`,
+    )
+    expect(written).toEqual([])
+  })
+
+  it.each(["Copy Runbook Path", "Copy Session Folder Path"])(
+    "keeps the short words on the menu's own %s row",
+    async (row) => {
+      const user = userEvent.setup()
+      const written = installClipboard()
+      await barOf(renaming(), {}, { path: `${HIDDEN}/runbook.mdx`, folder: HIDDEN })
+      await choose(user, row)
+      await waitFor(() => expect(box()).not.toBe(""))
+      expect(box()).toEndWith("or the window doesn't show. Right-click and choose Copy path.")
+      expect(written).toEqual([])
+    },
+  )
+})
+
+describe("the session menu's recent sessions", () => {
+  const savedAs = (at: number, name: string, fields: Record<string, unknown> = {}) => ({
+    session: `0199a5c2-7e3b-7c4d-9a1f-00000000000${at}`,
+    name,
+    path: `/work/${name}/runbook.mdx`,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    usedAt: "2026-01-01T00:00:00.000Z",
+    runbookFound: true,
+    ...fields,
+  })
+  const SHOWN = { ...savedAs(9, "brave-badger", { openedBy: "person" }), session: SESSION }
+  const SAVED = [
+    SHOWN,
+    savedAs(1, "calm-cedar", {
+      title: "Launch a new\u202E service",
+      progress: { done: 2, total: 6, cantRun: 1, next: "Staging" },
+    }),
+    savedAs(2, "lucky-comet", { openedBy: "agent" }),
+    savedAs(3, "swift-heron", { runbookFound: false }),
+    savedAs(4, "quiet-otter", { openedBy: "person", progress: { done: 0, total: 1, cantRun: 0 } }),
+    savedAs(5, "keen-kiwi"),
+    savedAs(6, "spry-ant"),
+  ]
+  const listOf = (answer: (details: boolean) => unknown) =>
+    fakeMain((tag, payload) =>
+      tag === "ListSavedSessions"
+        ? answer((payload as { details?: boolean }).details === true)
+        : undefined,
+    )
+  const listed = () => listOf(() => ({ sessions: SAVED, more: false }))
+  const texts = () =>
+    screen
+      .getAllByRole("menuitem")
+      .map((each) => Array.from(each.querySelectorAll("span > span"), (line) => line.textContent))
+      .filter((lines) => lines.length > 0)
+  const listings = (main: FakeMain) => main.asked.filter(({ tag }) => tag === "ListSavedSessions")
+
+  it("lists the three used last that can be chosen, under Recent and above Switch Session…", async () => {
+    const user = userEvent.setup()
+    const main = listed()
+    await barOf(main, { name: "brave-badger" })
+    expect(listings(main)).toEqual([])
+    await openMenu(user)
+    expect(texts()).toEqual([
+      ["Launch a newU+202E service", "2 of 6 steps done · calm-cedar"],
+      ["quiet-otter", "0 of 1 step done · quiet-otter"],
+      ["keen-kiwi", "keen-kiwi"],
+    ])
+    const group = screen.getByRole("group", { name: "Recent" })
+    expect(within(group).getAllByRole("menuitem")).toHaveLength(3)
+    expect(group.nextElementSibling?.textContent).toBe("Switch Session…")
+    expect(within(group).getByTitle("Launch a new[U+202E] service")).toBeTruthy()
+    expect(within(group).getByTitle("2 of 6 steps done · calm-cedar")).toBeTruthy()
+  })
+
+  it.each([
+    ["there is no other session", () => ({ sessions: [SHOWN], more: false })],
+    ["the sessions can't be listed", () => fails({ _tag: "SessionsUnreadable", message: "No." })],
+  ])("has no heading when %s", async (_, answer) => {
+    const user = userEvent.setup()
+    await barOf(listOf(answer))
+    await openMenu(user)
+    expect(screen.queryByText("Recent")).toBeNull()
+    expect(screen.queryByRole("group")).toBeNull()
+  })
+
+  it("asks its window to open the one chosen", async () => {
+    const user = userEvent.setup()
+    const { requests } = await barOf(listed())
+    const asked: string[] = []
+    requests.onOpenSession(({ name }) => asked.push(name))
+    await openMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: /quiet-otter/ }))
+    await waitFor(() => expect(asked).toEqual(["quiet-otter"]))
+  })
+
+  it.each([
+    ["the plain list", false],
+    ["no list", true],
+  ])("opens with %s when the rest is late, and a late answer changes nothing", async (_, all) => {
+    const user = userEvent.setup()
+    let answer = () => {}
+    const main = listOf((details) =>
+      details || all
+        ? new Promise((resolve) => {
+            answer = () => resolve({ sessions: [{ ...SAVED[1], title: "Too late" }], more: false })
+          })
+        : { sessions: SAVED, more: false },
+    )
+    await barOf(main)
+    await openMenu(user)
+    const shown = screen.getByRole("menu").textContent
+    expect(screen.queryByRole("group", { name: "Recent" }) === null).toBe(all)
+    await act(async () => {
+      answer()
+      await Effect.runPromise(Effect.sleep(20))
+    })
+    expect(screen.getByRole("menu").textContent).toBe(shown)
+    expect(main.interrupted).toContain("ListSavedSessions")
+  })
+
+  it("waits once for a button pressed twice", async () => {
+    const user = userEvent.setup()
+    const main = listOf(() => new Promise(() => {}))
+    await barOf(main)
+    await user.click(sessionButton())
+    await user.click(sessionButton())
+    await menuOpen()
+    expect(listings(main)).toHaveLength(1)
+  })
+
+  const stillClosed = async () => {
+    await act(() => Effect.runPromise(Effect.sleep(250)))
+    expect(screen.queryByRole("menu")).toBeNull()
+  }
+
+  it.each([
+    ["Escape", (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}")],
+    ["Tab", (user: ReturnType<typeof userEvent.setup>) => user.tab()],
+    [
+      "a press elsewhere",
+      (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByTestId("runbook-name")),
+    ],
+  ])("doesn't open after %s during the wait", async (_, leave) => {
+    const user = userEvent.setup()
+    await barOf(listOf(() => new Promise(() => {})))
+    act(() => sessionButton().focus())
+    await user.keyboard("{Enter}")
+    await leave(user)
+    await stillClosed()
+  })
+
+  it("doesn't open once it has gone from the window", async () => {
+    const user = userEvent.setup()
+    const main = listOf(() => new Promise(() => {}))
+    const { shown } = await barOf(main)
+    await user.click(sessionButton())
+    shown.unmount()
+    await stillClosed()
+    expect(main.interrupted).toContain("ListSavedSessions")
+  })
+
+  it("chooses nothing for an Enter held through the wait, while the arrows go on", async () => {
+    const user = userEvent.setup()
+    const { requests } = await barOf(listed())
+    let asked = 0
+    requests.onOpenSession(() => asked++)
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key, repeat: true })
+    act(() => sessionButton().focus())
+    await user.keyboard("{Enter>}")
+    expect(press("Enter")).toBe(false)
+    await menuOpen()
+    const first = screen.getByRole("menuitem", { name: "Rename Session" })
+    await waitFor(() => expect(document.activeElement).toBe(first))
+    expect(press("Enter")).toBe(false)
+    expect(screen.queryByRole("textbox")).toBeNull()
+    await user.keyboard("{/Enter}")
+    await user.keyboard("{ArrowDown}")
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Start New Session"))
+    press("ArrowDown")
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("calm-cedar"))
+    expect(asked).toBe(0)
   })
 })
 

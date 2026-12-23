@@ -5,7 +5,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-const { CopyPath, PathCopyingContext, PathMenu } = await import("./copy-path.tsx")
+const { CopyPath, copyShellForm, PathCopyingContext, PathMenu } = await import("./copy-path.tsx")
 afterEach(cleanup)
 
 const OVERRIDE = String.fromCodePoint(0x202e)
@@ -230,6 +230,22 @@ describe("the kit's path copier", () => {
     } finally {
       jest.useRealTimers()
     }
+  })
+})
+
+describe("why a path isn't copied for a shell", () => {
+  it.each([
+    [undefined, "it can't. Right-click and choose Copy path."],
+    ["Look elsewhere.", "it can't. Look elsewhere."],
+  ])("goes on with what to do: %s", (toDo, said) => {
+    const why: string[] = []
+    copyShellForm(
+      { _tag: "Unsafe", reason: "it can't" },
+      () => {},
+      (reason) => why.push(reason),
+      toDo,
+    )
+    expect(why).toEqual([said])
   })
 })
 

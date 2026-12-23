@@ -1,4 +1,4 @@
-import type { SessionId } from "@runbooks/core/protocol"
+import type { SavedSessionSummary, SessionId } from "@runbooks/core/protocol"
 import { makeListeners } from "../store.ts"
 
 export type SessionAction = "copyName" | "openFolder" | "copyFolder" | "copyRunbook"
@@ -10,6 +10,8 @@ export interface SessionRequests {
   readonly onRenameSession: (listener: () => void) => () => void
   readonly switchSession: () => void
   readonly onSwitchSession: (listener: () => void) => () => void
+  readonly openSession: (target: SavedSessionSummary) => void
+  readonly onOpenSession: (listener: (target: SavedSessionSummary) => void) => () => void
   readonly resetSession: () => void
   readonly onResetSession: (listener: () => void) => () => void
   readonly sessionDeleted: (session: SessionId) => void
@@ -21,6 +23,7 @@ export function makeSessionRequests(): SessionRequests {
   const renames = makeListeners()
   const switches = makeListeners()
   const resets = makeListeners()
+  const openings = makeListeners<SavedSessionSummary>()
   const deletions = makeListeners<SessionId>()
   return {
     actOnSession: actions.notify,
@@ -29,6 +32,8 @@ export function makeSessionRequests(): SessionRequests {
     onRenameSession: renames.add,
     switchSession: switches.notify,
     onSwitchSession: switches.add,
+    openSession: openings.notify,
+    onOpenSession: openings.add,
     resetSession: resets.notify,
     onResetSession: resets.add,
     sessionDeleted: deletions.notify,

@@ -822,7 +822,7 @@ test.describe("Find in page", () => {
     const session = page.getByTestId("session-name")
     await expect(session).toHaveText(/^[a-z]+-[a-z]+$/)
     const first = await session.innerText()
-    await clickMenuItem(app, ["File", "Reset Session"])
+    await clickMenuItem(app, ["File", "Start New Session"])
     await expect(session).not.toHaveText(first)
     await openFind()
     await page.keyboard.type("needle")

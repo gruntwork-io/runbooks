@@ -1,9 +1,15 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Exit, Fiber, Schema } from "effect"
+import { DateTime, Effect, Exit, Fiber, Schema } from "effect"
 import { type EngineClient, SavedSessionSummary, SessionId } from "@runbooks/core/protocol"
 import { type EngineBridge, makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
-import { deleting, focusAfterDelete, groupByRunbook, scriptRunning } from "./savedSessions.ts"
+import {
+  deleting,
+  focusAfterDelete,
+  groupByRunbook,
+  scriptRunning,
+  sessionMenuRecent,
+} from "./savedSessions.ts"
 
 const rowOf = (
   name: string,
@@ -53,6 +59,49 @@ describe("what a delete that stops halfway says", () => {
     expect(await saidFor({ ...folderKept, message: "The disk is full." }, "darwin")).toContain(
       "couldn't be deleted: The disk is full. The session is still listed.",
     )
+  })
+})
+
+describe("the session menu's recent sessions", () => {
+  const savedAs = (
+    name: string,
+    fields: { openedBy?: "person" | "agent"; runbookFound?: boolean } = {},
+  ): SavedSessionSummary => ({
+    session: Schema.decodeSync(SessionId)(name),
+    name,
+    path: "/work/deploy/runbook.mdx",
+    createdAt: DateTime.makeUnsafe(0),
+    usedAt: DateTime.makeUnsafe(0),
+    runbookFound: true,
+    ...fields,
+  })
+  const shown = Schema.decodeSync(SessionId)("shown")
+  const names = (sessions: ReadonlyArray<SavedSessionSummary>) =>
+    sessionMenuRecent(sessions, shown).map(({ name }) => name)
+
+  it("are the first three in the engine's order that can be chosen", () => {
+    expect(
+      names([
+        savedAs("shown", { openedBy: "person" }),
+        savedAs("agents", { openedBy: "agent" }),
+        savedAs("gone", { runbookFound: false }),
+        savedAs("behind", { openedBy: "person", runbookFound: false }),
+        savedAs("b"),
+        savedAs("a"),
+        savedAs("c"),
+      ]),
+    ).toEqual(["behind", "b", "a"])
+  })
+
+  it("leave out the one on screen though the list has it closed", () => {
+    expect(names([savedAs("shown")])).toEqual([])
+  })
+
+  it("are found past the ten the start screen lists", () => {
+    const gone = Array.from({ length: 11 }, (_, at) =>
+      savedAs(`gone-${at}`, { runbookFound: false }),
+    )
+    expect(names([...gone, savedAs("found")])).toEqual(["found"])
   })
 })
 

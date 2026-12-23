@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, type Fiber } from "effect"
 import { ChevronDown, History } from "lucide-react"
 import {
   Fragment,
@@ -11,13 +11,21 @@ import {
   useSyncExternalStore,
 } from "react"
 import { createPortal } from "react-dom"
-import { type EngineClient, markedOneLine, type SessionId } from "@runbooks/core/protocol"
+import {
+  type EngineClient,
+  markedOneLine,
+  runbookNameOf,
+  type SavedSessionSummary,
+  type SessionId,
+} from "@runbooks/core/protocol"
 import { copyToClipboard } from "@runbooks/ui/clipboard"
 import { askedForMenu, copyShellForm, PathCopyingContext, PathMenu } from "@runbooks/ui/copy-path"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
@@ -30,7 +38,10 @@ import { ignoreHeldKey } from "../heldKey.ts"
 import type { Action } from "../palette/commands.ts"
 import { useAfterClose } from "../palette/headerMenu.tsx"
 import { usePublished, type WindowCommands } from "../palette/windowCommands.ts"
+import { progressText } from "../progress.tsx"
+import { ScriptText } from "../scriptText.tsx"
 import type { SessionAction, SessionRequests } from "./requests.ts"
+import { listingRecent, sessionMenuRecent } from "./savedSessions.ts"
 import { NameField } from "./sessionName.tsx"
 
 const NOT_OPENED = failureLines(", so the folder was not opened")
@@ -74,6 +85,54 @@ const hangsFrom = (button: HTMLElement | null): HTMLElement | null =>
 
 const stay = (event: Event) => event.preventDefault()
 
+/** A row that came later would move the rows under the pointer. */
+const MENU_WAITS = "150 millis"
+
+/** Ends on Escape, Tab, or a press beside the button. */
+const leaving = (button: Element | null) =>
+  Effect.callback<void>((resume) => {
+    const leave = (event: Event) => {
+      const gone =
+        event instanceof KeyboardEvent
+          ? event.key === "Escape" || event.key === "Tab"
+          : !(event.target instanceof Node && button?.contains(event.target) === true)
+      if (!gone) return
+      stop()
+      resume(Effect.void)
+    }
+    const stop = () => {
+      document.removeEventListener("keydown", leave, true)
+      document.removeEventListener("pointerdown", leave, true)
+    }
+    document.addEventListener("keydown", leave, true)
+    document.addEventListener("pointerdown", leave, true)
+    return Effect.sync(stop)
+  })
+
+function RecentRow({
+  session,
+  onSelect,
+}: {
+  readonly session: SavedSessionSummary
+  readonly onSelect: () => void
+}) {
+  const { name, path, progress } = session
+  const title = session.title ?? runbookNameOf(path)
+  const line = progress === undefined ? name : `${progressText(progress)} · ${name}`
+  return (
+    <DropdownMenuItem onSelect={onSelect}>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate" title={markedOneLine(title)}>
+          <ScriptText text={title} oneLine />
+        </span>
+        <span className="truncate text-xs text-muted-foreground" title={line}>
+          {line}
+        </span>
+      </span>
+    </DropdownMenuItem>
+  )
+}
+
 export function SessionMenu({
   commands,
   engine,
@@ -100,6 +159,9 @@ export function SessionMenu({
   const [naming, setNaming] = useState(false)
   const [said, setSaid] = useState<Said | undefined>(undefined)
   const [cut, setCut] = useState(false)
+  const [recent, setRecent] = useState<ReadonlyArray<SavedSessionSummary>>([])
+  const waiting = useRef<Fiber.Fiber<void> | undefined>(undefined)
+  const recentHeading = useId()
   const button = useRef<HTMLButtonElement>(null)
   const nameText = useRef<HTMLSpanElement>(null)
   const anchor = useRef({
@@ -132,12 +194,16 @@ export function SessionMenu({
         ? setSaid({ words: "Copied", lasts })
         : fail(`Not copied: ${result.reason}`),
     )
-  const copyPath = (written: string) =>
+  const copyPath = (written: string, toDo?: string) =>
     copyShellForm(
       shellForm(written),
       (word) => copy(word, PATH_COPIED_FOR_MS),
       (reason) => fail(`Not copied: ${reason}`),
+      toDo,
     )
+  // The palette has no row to right-click, so it says where one is.
+  const inMenu = (row: "Copy Session Folder Path" | "Copy Runbook Path") =>
+    `In the session menu, right-click ${row} and choose Copy path.`
   const act = useEffectEvent((action: SessionAction) => {
     setOffered(undefined)
     setSaid(undefined)
@@ -154,10 +220,10 @@ export function SessionMenu({
         )
         return
       case "copyFolder":
-        if (folder !== undefined) copyPath(folder)
+        if (folder !== undefined) copyPath(folder, inMenu("Copy Session Folder Path"))
         return
       case "copyRunbook":
-        return copyPath(path)
+        return copyPath(path, inMenu("Copy Runbook Path"))
       default: {
         const unhandled: never = action
         throw new Error(`The session menu has no way to do ${JSON.stringify(unhandled)}.`)
@@ -165,6 +231,36 @@ export function SessionMenu({
     }
   })
   useEffect(() => requests.onSessionAction(act), [requests])
+
+  const stopWaiting = () => {
+    waiting.current?.interruptUnsafe()
+    waiting.current = undefined
+  }
+  // Another session on screen, or none, ends the wait.
+  useEffect(() => stopWaiting, [session])
+  // Nothing is listed, and so no title decrypted, before the button is pressed.
+  const openOnceListed = () => {
+    if (waiting.current !== undefined) return
+    let listed: ReadonlyArray<SavedSessionSummary> = []
+    const listing = listingRecent(
+      engine,
+      (result) => {
+        if (!("_tag" in result)) listed = result.sessions
+      },
+      0,
+    ).pipe(Effect.timeoutOption(MENU_WAITS), Effect.as(true))
+    const left = leaving(button.current).pipe(Effect.as(false))
+    waiting.current = Effect.runFork(
+      Effect.flatMap(Effect.raceFirst(listing, left), (show) =>
+        Effect.sync(() => {
+          waiting.current = undefined
+          if (!show) return
+          setRecent(sessionMenuRecent(listed, session))
+          setOpen(true)
+        }),
+      ),
+    )
+  }
 
   const closeBox = (refocus: boolean) => {
     setNaming(false)
@@ -213,10 +309,13 @@ export function SessionMenu({
         modal={false}
         open={open}
         onOpenChange={(next) => {
-          setOpen(next)
-          if (!next) return
+          if (!next) {
+            stopWaiting()
+            return setOpen(false)
+          }
           setOffered(undefined)
           setSaid(undefined)
+          openOnceListed()
         }}
       >
         <DropdownMenuTrigger
@@ -247,6 +346,18 @@ export function SessionMenu({
           {ROWS.map((ids, group) => (
             <Fragment key={ids.join()}>
               {group === 0 ? null : <DropdownMenuSeparator />}
+              {ids.includes("switchSession") && recent.length > 0 ? (
+                <DropdownMenuGroup aria-labelledby={recentHeading}>
+                  <DropdownMenuLabel id={recentHeading}>Recent</DropdownMenuLabel>
+                  {recent.map((each) => (
+                    <RecentRow
+                      key={each.session}
+                      session={each}
+                      onSelect={() => after.later(() => requests.openSession(each))}
+                    />
+                  ))}
+                </DropdownMenuGroup>
+              ) : null}
               {ids
                 .flatMap((id) => actions.filter((action) => action.id === id))
                 .map(({ id, label, icon: Icon, disabled, run }) => {
@@ -260,7 +371,9 @@ export function SessionMenu({
                     <DropdownMenuItem
                       key={id}
                       disabled={disabled === true}
-                      onSelect={() => after.later(run)}
+                      onSelect={() =>
+                        after.later(written === undefined ? run : () => copyPath(written))
+                      }
                       onContextMenu={(event) => {
                         if (written !== undefined) offerBoth(event, written)
                       }}
