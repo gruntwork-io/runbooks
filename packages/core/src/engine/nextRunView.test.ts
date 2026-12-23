@@ -1412,8 +1412,7 @@ describe("a value a person enters in place of an output a task's env reads", () 
         yield* rb.run("give")
         const asked = yield* asAgent(rb.start("use"))
         yield* rb.enter("use", [["give", "k", "typed"]])
-        const refused = yield* Effect.flip(asAgent(rb.enter("use", [["give", "k", "agent's"]])))
-        return { asked, events: yield* rb.events, refused, next: yield* rb.nextRun }
+        return { asked, events: yield* rb.events, next: yield* rb.nextRun }
       }),
       {},
       { agentAccess: true },
@@ -1425,12 +1424,6 @@ describe("a value a person enters in place of an output a task's env reads", () 
         event._tag === "ApprovalResolved" && event.approval === approval ? [event.approved] : [],
       ),
     ).toEqual([false])
-    expect(result.refused).toMatchObject({
-      _tag: "Forbidden",
-      command: "EnterOutputs",
-      origin: "agent",
-      reason: "personOnly",
-    })
     expect(statesOf(result.next)).toEqual({
       GOT: [{ _tag: "Entered", value: { _tag: "Shown", value: "typed" } }],
     })

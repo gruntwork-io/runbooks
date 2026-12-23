@@ -36,7 +36,6 @@ import {
   type ApprovalId,
   Caller,
   type EditedFiles,
-  Forbidden,
   LIMITS,
   NextFiles,
   type NextFilesState,
@@ -999,7 +998,7 @@ describe("a task's next files", () => {
   describe("for an agent", () => {
     const AGENTS: SettingsChange = { agentAccess: true, confirmAgentRuns: false }
 
-    it("show where the engine is, never a file, a line or whether any differs, and GetNextFiles is the person's only", async () => {
+    it("show where the engine is, never a file, a line or whether any differs", async () => {
       await withEngine(
         RUNBOOK_TEXT,
         Effect.gen(function* () {
@@ -1018,9 +1017,6 @@ describe("a task's next files", () => {
             { _tag: "Rendered", version: changed.version },
           ])
           expect(JSON.stringify(seen)).not.toContain("s3cret")
-          expect(yield* Effect.flip(asAgent(rb.getNextFiles))).toEqual(
-            new Forbidden({ command: "GetNextFiles", origin: "agent", reason: "personOnly" }),
-          )
         }),
         AGENTS,
       )
@@ -4278,7 +4274,7 @@ describe("auto-accept", () => {
       },
     )
 
-    it("writes only the files a person's Accept names, at the version they saw, and refuses a file it would not write, a version since changed, an agent and instruction mode", async () => {
+    it("writes only the files a person's Accept names, at the version they saw, and refuses a file it would not write, a version since changed and instruction mode", async () => {
       await withEngine(
         RUNBOOK_TEXT,
         Effect.gen(function* () {
@@ -4292,9 +4288,6 @@ describe("auto-accept", () => {
             { _tag: "Refused", reason: { _tag: "NotOffered", offered: ["extra.txt", "main.txt"] } },
             { _tag: "Refused", reason: { _tag: "NextFilesChanged" } },
           ])
-          expect(yield* Effect.flip(asAgent(rb.accept(shown.version, ["main.txt"])))).toEqual(
-            new Forbidden({ command: "AcceptNextFiles", origin: "agent", reason: "personOnly" }),
-          )
           const settings = yield* SettingsStore
           yield* settings.change({ instructionMode: true })
           expect(yield* Effect.flip(rb.accept(shown.version, ["main.txt"]))).toMatchObject({
@@ -4317,7 +4310,7 @@ describe("auto-accept", () => {
       )
     })
 
-    it("keeps a person's edited file on their Keep, at a new version, refusing a file that isn't edited, a version since changed and an agent, and the keep holds through the person's next change", async () => {
+    it("keeps a person's edited file on their Keep, at a new version, refusing a file that isn't edited and a version since changed, and the keep holds through the person's next change", async () => {
       await withEngine(
         RUNBOOK_TEXT,
         Effect.gen(function* () {
@@ -4331,9 +4324,6 @@ describe("auto-accept", () => {
             { _tag: "Refused", reason: { _tag: "NotOffered", offered: ["main.txt"] } },
             { _tag: "Refused", reason: { _tag: "NextFilesChanged" } },
           ])
-          expect(yield* Effect.flip(asAgent(rb.keep(held.version, ["main.txt"])))).toEqual(
-            new Forbidden({ command: "KeepNextFiles", origin: "agent", reason: "personOnly" }),
-          )
           expect(yield* rb.keep(held.version, ["main.txt"])).toEqual({ _tag: "Kept" })
           const kept = yield* rb.rendered()
           expect([kept.version === held.version, marks(kept)]).toEqual([

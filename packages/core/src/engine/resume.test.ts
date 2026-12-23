@@ -2171,7 +2171,7 @@ describe("a session's name", () => {
     expect(again).toBe("prod-deploy")
   })
 
-  it("refuses a name a session may not have, one another open or saved session has, and an agent's rename", async () => {
+  it("refuses a name a session may not have, and one another open or saved session has", async () => {
     const on = machine(FORM)
     await putSession(on, savedRow("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70", "calm-cedar"))
     const found = await start(
@@ -2186,9 +2186,6 @@ describe("a session's name", () => {
           long: yield* rename(session, "a".repeat(64)),
           open: yield* rename(session, a.view.name),
           saved: yield* rename(session, "calm-cedar"),
-          agent: yield* Effect.flip(
-            rename(session, "agent-pick").pipe(Effect.provideService(Caller, { origin: "agent" })),
-          ),
           unknown: yield* Effect.flip(rename(Schema.decodeSync(SessionId)("nope"), "fine")),
           names: (yield* listed).map(({ name }) => name),
           before: { a: a.view.name, b: b.view.name },
@@ -2207,11 +2204,6 @@ describe("a session's name", () => {
     })
     expect(found.open).toEqual({ _tag: "NameTaken" })
     expect(found.saved).toEqual({ _tag: "NameTaken" })
-    expect(found.agent).toMatchObject({
-      _tag: "Forbidden",
-      command: "RenameSession",
-      reason: "personOnly",
-    })
     expect(found.unknown).toMatchObject({ _tag: "UnknownSession" })
     expect(found.names).toEqual([found.before.a, found.before.b])
   })
@@ -3260,32 +3252,6 @@ describe("the saved sessions", () => {
     for (const error of Object.values(found)) expect(error).toBeInstanceOf(SessionsUnreadable)
     expect(on.database.sessions().map((saved) => saved.id)).toEqual([row.id])
     expect(on.files[`/work/${row.id}/repo/main.tf`]).toBe("terraform {}")
-  })
-
-  it("refuses an agent each command on saved sessions", async () => {
-    const on = machine(FORM)
-    const row = await leftAlone(on)
-    const id = decodeId(row.id)
-    const refused = await start(
-      on,
-      Effect.all([
-        Effect.flip(list),
-        Effect.flip(engineDo((engine) => engine.resumeSession({ session: id }))),
-        Effect.flip(engineDo((engine) => engine.resetSession({ session: id }))),
-        Effect.flip(engineDo((engine) => engine.deleteSavedSession({ session: id }))),
-        Effect.flip(engineDo((engine) => engine.launchRunbook({}))),
-        Effect.flip(engineDo((engine) => engine.launchRunbook({ path: RUNBOOK }))),
-      ]).pipe(Effect.provideService(Caller, { origin: "agent" })),
-    )
-    expect(refused.map((error) => error._tag === "Forbidden" && error.command)).toEqual([
-      "ListSavedSessions",
-      "ResumeSession",
-      "ResetSession",
-      "DeleteSavedSession",
-      "LaunchRunbook",
-      "LaunchRunbook",
-    ])
-    expect(on.database.sessions().map((saved) => saved.id)).toEqual([row.id])
   })
 })
 

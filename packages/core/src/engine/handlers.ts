@@ -16,6 +16,7 @@ import {
   type EngineServed,
   Forbidden,
   type Origin,
+  PersonOnlyMiddleware,
   type SettingsView,
 } from "./protocol.ts"
 import { SettingsStore } from "./settings.ts"
@@ -46,6 +47,20 @@ const agentAccess = Layer.effect(
       }),
     )
   }),
+)
+
+const personOnly = Layer.succeed(
+  PersonOnlyMiddleware,
+  PersonOnlyMiddleware.of((effect, { rpc }) =>
+    Effect.flatMap(Caller, ({ origin }) => {
+      switch (origin) {
+        case "person":
+          return effect
+        case "agent":
+          return Effect.fail(new Forbidden({ command: rpc._tag, origin, reason: "personOnly" }))
+      }
+    }),
+  ),
 )
 
 const readBy =
@@ -90,12 +105,7 @@ const handlers = EngineProtocol.toLayer(
         Effect.service(TrustedCustomCa).pipe(Effect.provide(TrustedCustomCa.readingTheFile)),
     })
     const caBundleFile = Effect.map(settings.get, ({ settings: now }) => now.caBundleFile)
-    const getCustomCa = Effect.gen(function* () {
-      const { origin } = yield* Caller
-      if (origin !== "person")
-        return yield* new Forbidden({ command: "GetCustomCa", origin, reason: "personOnly" })
-      return yield* trustedCustomCaView(trusted.changes, caBundleFile)
-    })
+    const getCustomCa = trustedCustomCaView(trusted.changes, caBundleFile)
     return EngineProtocol.of({
       OpenSession: engine.openSession,
       CloseSession: engine.closeSession,
@@ -110,25 +120,11 @@ const handlers = EngineProtocol.toLayer(
       GetSessionFolder: engine.getSessionFolder,
       OpenSessionFolder: ({ session }) =>
         Effect.gen(function* () {
-          const { origin } = yield* Caller
-          if (origin !== "person")
-            return yield* new Forbidden({
-              command: "OpenSessionFolder",
-              origin,
-              reason: "personOnly",
-            })
           const { folder } = yield* engine.getSessionFolder({ session })
           return yield* folderOpener.open(folder)
         }),
       ShowRunbookFile: ({ session }) =>
         Effect.gen(function* () {
-          const { origin } = yield* Caller
-          if (origin !== "person")
-            return yield* new Forbidden({
-              command: "ShowRunbookFile",
-              origin,
-              reason: "personOnly",
-            })
           const { path } = yield* engine.getSession({ session })
           return yield* folderOpener.showFile(path)
         }),
@@ -172,9 +168,6 @@ const handlers = EngineProtocol.toLayer(
       ChangeSettings: ({ changes }) => settings.change(changes),
       HideInRunbook: ({ session, key }) =>
         Effect.gen(function* () {
-          const { origin } = yield* Caller
-          if (origin !== "person")
-            return yield* new Forbidden({ command: "HideInRunbook", origin, reason: "personOnly" })
           const { path } = yield* engine.getSession({ session })
           return yield* settings.hide(path, key)
         }),
@@ -185,63 +178,24 @@ const handlers = EngineProtocol.toLayer(
             return Stream.map(settings.watch, readBy(origin))
           }),
         ),
-      WatchAgentListener: () =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const { origin } = yield* Caller
-            if (origin !== "person")
-              return yield* new Forbidden({
-                command: "WatchAgentListener",
-                origin,
-                reason: "personOnly",
-              })
-            return listener
-          }),
-        ),
+      WatchAgentListener: () => listener,
       WatchLoginPath: () => engine.watchLoginPath,
       SendWindowCommand: ({ command }) => windowCommands.send(command),
       WatchWindowCommands: () => windowCommands.watch,
       SendAppCommand: ({ command }) => appCommands.send(command),
       WatchAppCommands: () => appCommands.watch,
-      OpenFromUrl: ({ source }) =>
-        Effect.gen(function* () {
-          const { origin } = yield* Caller
-          if (origin !== "person")
-            return yield* new Forbidden({ command: "OpenFromUrl", origin, reason: "personOnly" })
-          return yield* remoteRunbooks.open(source)
-        }),
-      InstallCli: () =>
-        Effect.gen(function* () {
-          const { origin } = yield* Caller
-          if (origin !== "person")
-            return yield* new Forbidden({ command: "InstallCli", origin, reason: "personOnly" })
-          return yield* cliInstaller.install
-        }),
+      OpenFromUrl: ({ source }) => Effect.suspend(() => remoteRunbooks.open(source)),
+      InstallCli: () => cliInstaller.install,
       PickPath: ({ kind, startIn }) =>
-        Effect.gen(function* () {
-          const { origin } = yield* Caller
-          if (origin !== "person")
-            return yield* new Forbidden({ command: "PickPath", origin, reason: "personOnly" })
-          return yield* pathPicker.pick(startIn === undefined ? { kind } : { kind, startIn })
-        }),
+        Effect.suspend(() => pathPicker.pick(startIn === undefined ? { kind } : { kind, startIn })),
       GetCustomCa: () => getCustomCa,
-      TakeLaunchNotice: () =>
-        Effect.gen(function* () {
-          const { origin } = yield* Caller
-          if (origin !== "person")
-            return yield* new Forbidden({
-              command: "TakeLaunchNotice",
-              origin,
-              reason: "personOnly",
-            })
-          return yield* firstLaunch.takeNotice
-        }),
+      TakeLaunchNotice: () => firstLaunch.takeNotice,
     })
   }),
 )
 
 export const EngineHandlers: Layer.Layer<EngineServed, never, Engine | SettingsStore | FileSystem> =
-  Layer.merge(handlers, agentAccess)
+  Layer.mergeAll(handlers, agentAccess, personOnly)
 
 export { Engine, type LiveEnvironment } from "./engine.ts"
 export type { PathNotRead } from "./env.ts"

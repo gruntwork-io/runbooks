@@ -255,33 +255,6 @@ describe("trusting a runbook until it changes", () => {
     expect(result.trust).toEqual({ trusted: true, hash: result.trust.hash, remembered: true })
   })
 
-  it("refuses an agent's trust, with or without remember, and its forget: an agent can't trust, so it remembers nothing", async () => {
-    const on = machine()
-    const { result } = await start(
-      on,
-      Effect.gen(function* () {
-        const engine = yield* Engine
-        const { session, trust: state } = yield* open
-        const refusals = yield* Effect.all([
-          Effect.flip(engine.trustSession({ session, hash: state.hash, remember: true })),
-          Effect.flip(engine.trustSession({ session, hash: state.hash })),
-          Effect.flip(engine.forgetTrust({ session })),
-        ])
-        return { refusals, trust: yield* trustOf(session) }
-      }),
-      "agent",
-    )
-    expect(
-      result.refusals.map((error) => [error._tag, "command" in error && error.command]),
-    ).toEqual([
-      ["Forbidden", "TrustSession"],
-      ["Forbidden", "TrustSession"],
-      ["Forbidden", "ForgetTrust"],
-    ])
-    expect(result.trust.trusted).toBe(false)
-    expect(on.database.rememberedTrust()).toEqual([])
-  })
-
   it("forgets the runbook's trust: its open session stays trusted, no longer remembered, and each session after asks", async () => {
     const on = machine()
     const { result } = await start(

@@ -568,20 +568,7 @@ describe("Engine", () => {
     )
   })
 
-  it("forbids an agent to trust a session", async () => {
-    await withEngine(
-      '<Run id="a" command="ok" />',
-      { ok },
-      Effect.gen(function* () {
-        const rb = yield* commandsFor(yield* open)
-        expect((yield* Effect.flip(rb.trust))._tag).toBe("Forbidden")
-        expect((yield* rb.view).trust.trusted).toBe(false)
-      }),
-      "agent",
-    )
-  })
-
-  it("forbids an agent to answer an approval, and holds none for a person to answer", async () => {
+  it("holds no approval for a person to answer that no agent asked for", async () => {
     const approval = Schema.decodeSync(ApprovalId)("a1")
     const answer = (session: SessionId) =>
       Effect.gen(function* () {
@@ -597,12 +584,6 @@ describe("Engine", () => {
         expect(yield* answer(Schema.decodeSync(SessionId)("gone"))).toMatchObject({
           _tag: "UnknownSession",
           session: "gone",
-        })
-        expect(yield* asAgent(answer(session))).toMatchObject({
-          _tag: "Forbidden",
-          command: "ResolveApproval",
-          origin: "agent",
-          reason: "personOnly",
         })
       }),
     )

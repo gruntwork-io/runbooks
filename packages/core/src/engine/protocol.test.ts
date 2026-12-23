@@ -89,6 +89,7 @@ import {
   QuestionView,
   type Origin,
   PERSON_ONLY,
+  PersonOnlyMiddleware,
   ReadEvents,
   ReloadFiles,
   Refusal,
@@ -270,7 +271,10 @@ const Handlers = EngineProtocol.toLayer({
 const callerIs = (origin: Origin) =>
   Layer.succeed(CallerMiddleware)((effect) => Effect.provideService(effect, Caller, { origin }))
 
-const everyoneThrough = Layer.succeed(AgentAccessMiddleware)((effect) => effect)
+const everyoneThrough = Layer.merge(
+  Layer.succeed(AgentAccessMiddleware)((effect) => effect),
+  Layer.succeed(PersonOnlyMiddleware)((effect) => effect),
+)
 
 const withClient = <A, E>(
   origin: Origin,

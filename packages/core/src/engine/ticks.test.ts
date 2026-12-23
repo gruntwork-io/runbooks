@@ -185,34 +185,6 @@ describe("ticking an item (TickItem)", () => {
 })
 
 describe("what TickItem refuses or ignores", () => {
-  it("refuses an agent as personOnly, and leaves the session, its events and its saved state as they were", async () => {
-    const database = memorySessionDatabase()
-    const result = await withEngine(
-      RUNBOOK_TEXT,
-      Effect.gen(function* () {
-        const rb = yield* opened
-        const recording = yield* rb.record
-        const install = keyOf((yield* rb.document).tree, "Install tools")
-        const refused = yield* Effect.flip(
-          Effect.provideService(rb.tick(install, true), Caller, { origin: "agent" }),
-        )
-        const view = yield* rb.session
-        yield* rb.close
-        return { refused, view, events: yield* Fiber.join(recording) }
-      }),
-      database,
-    )
-    expect(result.refused).toMatchObject({
-      _tag: "Forbidden",
-      command: "TickItem",
-      origin: "agent",
-      reason: "personOnly",
-    })
-    expect(result.view.ticks).toBeUndefined()
-    expect(changes(result.events)).toEqual([])
-    expect(savedTicks(database)).toEqual([])
-  })
-
   it("ignores a key no item has: no event, no tick in the view, nothing saved", async () => {
     const database = memorySessionDatabase()
     const result = await withEngine(

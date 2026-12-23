@@ -84,7 +84,6 @@ import {
   type ListSessions,
   type OpenSession,
   type Origin,
-  type PersonOnly,
   type PreviewMarkdown,
   type ReadEvents,
   type ReloadFiles,
@@ -167,47 +166,47 @@ export interface EngineShape {
   readonly listSessions: Effect.Effect<Rpc.Success<typeof ListSessions>>
   readonly getSession: Command<typeof GetSession>
   readonly getDocument: Command<typeof GetDocument>
-  readonly trustSession: Command<typeof TrustSession, Caller>
-  readonly forgetTrust: Command<typeof ForgetTrust, Caller>
-  readonly renameSession: Command<typeof RenameSession, Caller>
-  readonly listSavedSessions: Command<typeof ListSavedSessions, Caller>
-  readonly launchRunbook: Command<typeof LaunchRunbook, Caller>
-  readonly getSessionFolder: Command<typeof GetSessionFolder, Caller>
-  readonly resumeSession: Command<typeof ResumeSession, Caller>
-  readonly resetSession: Command<typeof ResetSession, Caller>
-  readonly deleteSavedSession: Command<typeof DeleteSavedSession, Caller>
+  readonly trustSession: Command<typeof TrustSession>
+  readonly forgetTrust: Command<typeof ForgetTrust>
+  readonly renameSession: Command<typeof RenameSession>
+  readonly listSavedSessions: Command<typeof ListSavedSessions>
+  readonly launchRunbook: Command<typeof LaunchRunbook>
+  readonly getSessionFolder: Command<typeof GetSessionFolder>
+  readonly resumeSession: Command<typeof ResumeSession>
+  readonly resetSession: Command<typeof ResetSession>
+  readonly deleteSavedSession: Command<typeof DeleteSavedSession>
   readonly events: (
     payload: Rpc.Payload<typeof Events>,
   ) => Stream.Stream<EventEnvelope, UnknownSession | UnknownSequence>
   readonly readEvents: Command<typeof ReadEvents>
   readonly getBlock: Command<typeof GetBlock>
   readonly getScriptFiles: Command<typeof GetScriptFiles>
-  readonly getNextFiles: Command<typeof GetNextFiles, Caller>
-  readonly acceptNextFiles: Command<typeof AcceptNextFiles, Caller>
-  readonly keepNextFiles: Command<typeof KeepNextFiles, Caller>
-  readonly getGeneratedFiles: Command<typeof GetGeneratedFiles, Caller>
-  readonly reviewGeneratedFiles: Command<typeof ReviewGeneratedFiles, Caller>
-  readonly getRepositories: Command<typeof GetRepositories, Caller>
-  readonly getRepositoryChanges: Command<typeof GetRepositoryChanges, Caller>
-  readonly getRepositoryInfo: Command<typeof GetRepositoryInfo, Caller>
-  readonly getRepositoryFolder: Command<typeof GetRepositoryFolder, Caller>
-  readonly getRepositoryFile: Command<typeof GetRepositoryFile, Caller>
-  readonly lookup: Command<typeof Lookup, Caller>
-  readonly previewMarkdown: Command<typeof PreviewMarkdown, Caller>
+  readonly getNextFiles: Command<typeof GetNextFiles>
+  readonly acceptNextFiles: Command<typeof AcceptNextFiles>
+  readonly keepNextFiles: Command<typeof KeepNextFiles>
+  readonly getGeneratedFiles: Command<typeof GetGeneratedFiles>
+  readonly reviewGeneratedFiles: Command<typeof ReviewGeneratedFiles>
+  readonly getRepositories: Command<typeof GetRepositories>
+  readonly getRepositoryChanges: Command<typeof GetRepositoryChanges>
+  readonly getRepositoryInfo: Command<typeof GetRepositoryInfo>
+  readonly getRepositoryFolder: Command<typeof GetRepositoryFolder>
+  readonly getRepositoryFile: Command<typeof GetRepositoryFile>
+  readonly lookup: Command<typeof Lookup>
+  readonly previewMarkdown: Command<typeof PreviewMarkdown>
   readonly setValues: Command<typeof SetValues, Caller>
-  readonly enterOutputs: Command<typeof EnterOutputs, Caller>
-  readonly markDone: Command<typeof MarkDone, Caller>
-  readonly tickItem: Command<typeof TickItem, Caller>
+  readonly enterOutputs: Command<typeof EnterOutputs>
+  readonly markDone: Command<typeof MarkDone>
+  readonly tickItem: Command<typeof TickItem>
   readonly confirmValues: Command<typeof ConfirmValues, Caller>
   readonly runBlock: Command<typeof RunBlock, Caller>
   readonly cancelBlock: Command<typeof CancelBlock, Caller>
   readonly resetBlock: Command<typeof ResetBlock, Caller>
-  readonly reloadFiles: Command<typeof ReloadFiles, Caller>
+  readonly reloadFiles: Command<typeof ReloadFiles>
   readonly waitForBlock: Command<typeof WaitForBlock>
   readonly getOutputs: Command<typeof GetOutputs>
   readonly actOnCredential: Command<typeof ActOnCredential, Caller>
-  readonly resolveApproval: Command<typeof ResolveApproval, Caller>
-  readonly watchLoginPath: Stream.Stream<LoginPathState, Forbidden, Caller>
+  readonly resolveApproval: Command<typeof ResolveApproval>
+  readonly watchLoginPath: Stream.Stream<LoginPathState>
   /**
    * Not a protocol command: only a session's watcher and the app's View > Reload call this, and
    * only the watcher calls `filesChanged`, no client. View > Reload passes `by` "reread".
@@ -686,13 +685,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return repository.path
           })
 
-        const personOnly = (command: PersonOnly) =>
-          Effect.gen(function* () {
-            const { origin } = yield* Caller
-            if (origin !== "person")
-              return yield* new Forbidden({ command, origin, reason: "personOnly" })
-          })
-
         const homeFolders = homeFoldersOf((name) => {
           const value = base.get(name)
           return value === undefined ? undefined : Redacted.value(value)
@@ -1120,9 +1112,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             hash,
             remember = false,
           }) {
-            const { origin } = yield* Caller
-            if (origin !== "person")
-              return yield* new Forbidden({ command: "TrustSession", origin, reason: "personOnly" })
             const found = yield* lookup(session)
             const trusted = yield* found.trust(hash, runner)
             if (trusted._tag !== "Trusted" || !remember) return trusted
@@ -1140,7 +1129,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           forgetTrust: Effect.fn("Engine.forgetTrust")(function* ({ session }) {
-            yield* personOnly("ForgetTrust")
             const file = (yield* lookup(session)).summary().path
             yield* store
               .forgetTrust(file)
@@ -1155,13 +1143,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           renameSession: Effect.fn("Engine.renameSession")(function* ({ session, name }) {
-            const { origin } = yield* Caller
-            if (origin !== "person")
-              return yield* new Forbidden({
-                command: "RenameSession",
-                origin,
-                reason: "personOnly",
-              })
             const found = yield* lookup(session)
             const problem = sessionNameProblem(name)
             if (problem !== undefined) return { _tag: "NameInvalid", problem } as const
@@ -1183,7 +1164,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             launchedFrom,
             watch,
           }) {
-            yield* personOnly("LaunchRunbook")
             const from = Option.fromUndefinedOr(launchedFrom)
             if (file !== undefined) {
               const answer = yield* answeredBy(file, remote, "person")
@@ -1214,13 +1194,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           getSessionFolder: Effect.fn("Engine.getSessionFolder")(function* ({ session }) {
-            yield* personOnly("GetSessionFolder")
             const found = yield* lookup(session)
             return { folder: sessionRoots(found.summary().path, workingFolders, found.id).working }
           }),
 
           listSavedSessions: Effect.fn("Engine.listSavedSessions")(function* ({ details }) {
-            yield* personOnly("ListSavedSessions")
             const { rows, more } = yield* store
               .list(LIMITS.maxSavedSessions)
               .pipe(Effect.mapError(sessionsUnreadable))
@@ -1256,7 +1234,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           resumeSession: Effect.fn("Engine.resumeSession")(function* ({ session, replacing }) {
-            yield* personOnly("ResumeSession")
             const resume = Effect.fnUntraced(function* (
               replaced: { readonly id: SessionId; readonly found: Session } | undefined,
             ) {
@@ -1278,7 +1255,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           resetSession: Effect.fn("Engine.resetSession")(function* ({ session }) {
-            yield* personOnly("ResetSession")
             return yield* withReplaced(
               session,
               Effect.fnUntraced(function* (found: Session) {
@@ -1304,7 +1280,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           deleteSavedSession: Effect.fn("Engine.deleteSavedSession")(function* ({ session }) {
-            yield* personOnly("DeleteSavedSession")
             // Taken in an acquire, so no interrupt comes between the take and its release.
             return yield* Effect.acquireUseRelease(
               Effect.sync(() => {
@@ -1370,7 +1345,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           getNextFiles: Effect.fn("Engine.getNextFiles")(function* ({ session, block }) {
-            yield* personOnly("GetNextFiles")
             return yield* (yield* lookup(session)).getNextFiles(block)
           }),
 
@@ -1380,7 +1354,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             nextFilesVersion,
             files: named,
           }) {
-            yield* personOnly("AcceptNextFiles")
             return yield* (yield* lookup(session)).acceptNextFiles(block, nextFilesVersion, named)
           }),
 
@@ -1390,12 +1363,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             nextFilesVersion,
             files: named,
           }) {
-            yield* personOnly("KeepNextFiles")
             return yield* (yield* lookup(session)).keepNextFiles(block, nextFilesVersion, named)
           }),
 
           getGeneratedFiles: Effect.fn("Engine.getGeneratedFiles")(function* ({ session }) {
-            yield* personOnly("GetGeneratedFiles")
             const found = yield* lookup(session)
             const { generated } = sessionRoots(found.summary().path, workingFolders, found.id)
             const read = yield* Effect.provideContext(readGeneratedFiles(generated), fileSystem)
@@ -1414,7 +1385,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           reviewGeneratedFiles: Effect.fn("Engine.reviewGeneratedFiles")(function* (request) {
-            yield* personOnly("ReviewGeneratedFiles")
             const found = yield* lookup(request.session)
             const review = yield* reviewOf(found.id)
             yield* review.one.withPermits(1)(
@@ -1426,7 +1396,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           getRepositories: Effect.fn("Engine.getRepositories")(function* ({ session }) {
-            yield* personOnly("GetRepositories")
             return (yield* lookup(session))
               .repositories()
               .filter(({ unlisted }) => unlisted !== true)
@@ -1437,13 +1406,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             session,
             block,
           }) {
-            yield* personOnly("GetRepositoryChanges")
             const folder = yield* registered(session, block)
             return yield* Effect.provideContext(readRepositoryChanges(folder), repositoryReads)
           }),
 
           getRepositoryInfo: Effect.fn("Engine.getRepositoryInfo")(function* ({ session, block }) {
-            yield* personOnly("GetRepositoryInfo")
             const folder = yield* registered(session, block)
             return yield* Effect.provideContext(readRepositoryInfo(folder), repositoryReads)
           }),
@@ -1453,7 +1420,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             block,
             path: relative,
           }) {
-            yield* personOnly("GetRepositoryFolder")
             const folder = yield* registered(session, block)
             return yield* Effect.provideContext(
               readRepositoryFolder(folder, relative),
@@ -1466,7 +1432,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             block,
             path: relative,
           }) {
-            yield* personOnly("GetRepositoryFile")
             const folder = yield* registered(session, block)
             return yield* Effect.provideContext(
               readRepositoryFile(folder, relative),
@@ -1475,12 +1440,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           lookup: Effect.fn("Engine.lookup")(function* ({ session, block, request }) {
-            yield* personOnly("Lookup")
             return yield* (yield* lookup(session)).lookup(block, request)
           }),
 
           previewMarkdown: Effect.fn("Engine.previewMarkdown")(function* ({ text }) {
-            yield* personOnly("PreviewMarkdown")
             return yield* previews.parse(text, MAX_PREVIEW_TREE_CHARS)
           }),
 
@@ -1490,19 +1453,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           enterOutputs: Effect.fn("Engine.enterOutputs")(function* ({ session, block, outputs }) {
-            const { origin } = yield* Caller
-            if (origin !== "person")
-              return yield* new Forbidden({ command: "EnterOutputs", origin, reason: "personOnly" })
             return yield* (yield* lookup(session)).enterOutputs(block, outputs)
           }),
 
           markDone: Effect.fn("Engine.markDone")(function* ({ session, block, done }) {
-            yield* personOnly("MarkDone")
             return yield* (yield* lookup(session)).markDone(block, done)
           }),
 
           tickItem: Effect.fn("Engine.tickItem")(function* ({ session, tick, ticked }) {
-            yield* personOnly("TickItem")
             return yield* (yield* lookup(session)).tick(tick, ticked)
           }),
 
@@ -1533,9 +1491,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           reloadFiles: Effect.fn("Engine.reloadFiles")(function* ({ session, block, hash }) {
-            const { origin } = yield* Caller
-            if (origin !== "person")
-              return yield* new Forbidden({ command: "ReloadFiles", origin, reason: "personOnly" })
             const found = yield* lookup(session)
             return yield* found.reloadFiles(
               block,
@@ -1574,22 +1529,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             approval,
             approve,
           }) {
-            const { origin } = yield* Caller
-            if (origin !== "person")
-              return yield* new Forbidden({
-                command: "ResolveApproval",
-                origin,
-                reason: "personOnly",
-              })
             return yield* (yield* lookup(session)).resolveApproval(approval, approve)
           }),
 
-          watchLoginPath: Stream.unwrap(
-            Effect.as(
-              personOnly("WatchLoginPath"),
-              options.liveEnvironment?.reads ?? NO_PATH_READS,
-            ),
-          ),
+          watchLoginPath: options.liveEnvironment?.reads ?? NO_PATH_READS,
 
           reloadRunbook: Effect.fn("Engine.reloadRunbook")(function* (session, from, by) {
             return yield* reloadOf(yield* lookup(session), from, by)
