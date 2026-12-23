@@ -714,10 +714,9 @@ function partRefusal(
     : `The template "${said(field.name)}" holds has no part "${said(missing.key)}": it has ${keys.size === 0 ? "none" : Array.from(keys, (key) => `"${said(key)}"`).join(", ")}.`
 }
 
-/** A part entered in a prefilled link leaves the link the form's, to change with the sign-in. */
-const isUnedited = (entry: Entry): boolean =>
-  (entry.entered.size === 0 || isPrefilled(entry.field)) &&
-  sameValue(revealed(entry), startOf(entry.field))
+const isAtStart = (entry: Entry): boolean => sameValue(revealed(entry), startOf(entry.field))
+
+const isUnedited = (entry: Entry): boolean => entry.entered.size === 0 && isAtStart(entry)
 
 export function savedValuesOf(form: Form): SavedValues {
   const kept = form.filter(({ field }) => !field.locked && !field.hidden)
@@ -732,10 +731,24 @@ export function savedValuesOf(form: Form): SavedValues {
           ] as const,
         ],
   )
+  const prefilled = kept
+    .filter((entry) => isPrefilled(entry.field) && entry.entered.size > 0 && isAtStart(entry))
+    .map(({ field }) => field.name)
   return {
     values: Object.fromEntries(kept.map((entry) => [entry.field.name, revealed(entry) ?? null])),
     ...(parts.length === 0 ? {} : { parts: Object.fromEntries(parts) }),
+    ...(prefilled.length === 0 ? {} : { prefilled }),
     ...(unedited.length === 0 ? {} : { unedited }),
+  }
+}
+
+/** A value with `{{ }}` in it is a template: each part of it holds its own text, so none is read. */
+const holdingText = (entry: Entry, text: string): Entry => {
+  const own = entry.field.sensitive ? [] : partsIn(shapeOf(text))
+  return {
+    ...entry,
+    value: fill(entry.field, text),
+    entered: new Map(own.map(({ key, written }) => [key, hold(false, written)])),
   }
 }
 
@@ -751,6 +764,10 @@ export const restoreValues = (form: Form, saved: SavedValues): Form =>
       reviewed: false,
     }
     const parts = saved.parts?.[field.name]
+    if (saved.prefilled?.includes(field.name) === true && !isAtStart(restored)) {
+      const [text, ...more] = Object.values(parts ?? {})
+      if (text !== undefined && more.length === 0) return holdingText(restored, text)
+    }
     const holds = parts === undefined || field.sensitive ? undefined : holdsOf(restored)
     if (holds === undefined) return restored
     const template = holds === "default" ? field.default! : reveal(restored.value!)
@@ -765,22 +782,21 @@ export const restoreValues = (form: Form, saved: SavedValues): Form =>
 
 export const resumeValues = (form: Form, saved: SavedValues): Form => {
   const unedited = new Set(saved.unedited)
-  const starts = new Map(form.map(({ field }) => [field.name, startOf(field) ?? null]))
   return restoreValues(form, {
     ...saved,
     values: Object.fromEntries(
-      Object.entries(saved.values).flatMap(([name, value]) => {
-        if (!unedited.has(name)) return [[name, value]]
-        // Parts go back only onto a value: this one is the start the form has now.
-        const start = saved.parts?.[name] === undefined ? undefined : starts.get(name)
-        return start === undefined ? [] : [[name, start]]
-      }),
+      Object.entries(saved.values).filter(([name]) => !unedited.has(name)),
     ),
   })
 }
 
-const prefillDefaults = (form: Form): ReadonlyArray<readonly [string, FieldValue | undefined]> =>
-  form.flatMap(({ field }) => (isPrefilled(field) ? [[field.name, field.default] as const] : []))
+const prefillDefaults = (
+  form: Form,
+  leftOut: ReadonlySet<string> = new Set(),
+): ReadonlyArray<readonly [string, FieldValue | undefined]> =>
+  form.flatMap(({ field }) =>
+    isPrefilled(field) && !leftOut.has(field.name) ? [[field.name, field.default] as const] : [],
+  )
 
 const samePairs = Schema.toEquivalence(
   Schema.Array(Schema.Tuple([Schema.String, Schema.UndefinedOr(FieldValue)])),
@@ -788,6 +804,12 @@ const samePairs = Schema.toEquivalence(
 
 export const samePrefills = (a: Form, b: Form): boolean =>
   samePairs(prefillDefaults(a), prefillDefaults(b))
+
+/** Leaves out each field that holds what a person entered: it holds that whatever its start is. */
+export const sameUneditedPrefills = (now: Form, fresh: Form): boolean => {
+  const edited = new Set(now.flatMap((entry) => (isUnedited(entry) ? [] : [entry.field.name])))
+  return samePairs(prefillDefaults(now, edited), prefillDefaults(fresh, edited))
+}
 
 export const reloadedValues = (fresh: Form, before: Form): Form => {
   const prefilled = new Set(
@@ -798,6 +820,15 @@ export const reloadedValues = (fresh: Form, before: Form): Form => {
     ...saved,
     unedited: (saved.unedited ?? []).filter((name) => prefilled.has(name)),
   })
+}
+
+/** For a form that a reload keeps while the start of a field in it changes. */
+export const keptValues = (fresh: Form, before: Form): Form => {
+  const reviewed = new Map(before.map((entry) => [entry.field.name, entry.reviewed]))
+  return reloadedValues(fresh, before).map((entry) => ({
+    ...entry,
+    reviewed: reviewed.get(entry.field.name) ?? entry.reviewed,
+  }))
 }
 
 function reviewedAfter(origin: Origin): boolean {

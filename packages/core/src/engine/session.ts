@@ -268,6 +268,7 @@ import {
   readValuesOf,
   fieldOutputsOf,
   hasPrefill,
+  keptValues,
   prefillWaits,
   reloadedValues,
   readByForm,
@@ -289,6 +290,7 @@ import {
   type FormOutputs,
   resumeValues,
   samePrefills,
+  sameUneditedPrefills,
   savedValuesOf,
   unreviewedOf,
 } from "./form.ts"
@@ -843,6 +845,15 @@ const withoutPerson = (changed: ReadsChanged | undefined): ReadsChanged | undefi
     ? { ...changed, by: new Set([...changed.by].filter((by) => by !== "person")) }
     : changed
 
+const keptForm = ({ now, start, submit }: BlockForm, fresh: Form): BlockForm => {
+  if (samePrefills(start, fresh)) return { now, start: fresh, submit }
+  return {
+    now: keptValues(fresh, now),
+    start: fresh,
+    submit: submit.state === "never" ? submit : { ...submit, last: keptValues(fresh, submit.last) },
+  }
+}
+
 const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
   const kept = before._tag === "Kept" ? before.record : undefined
   const had = before._tag === "New" ? undefined : before.record
@@ -855,11 +866,13 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     form:
       fresh === undefined
         ? undefined
-        : {
-            now: kept?.form?.now ?? (values === undefined ? fresh : reloadedValues(fresh, values)),
-            start: fresh,
-            submit: kept?.form?.submit ?? NEVER_SUBMITTED,
-          },
+        : kept?.form !== undefined
+          ? keptForm(kept.form, fresh)
+          : {
+              now: values === undefined ? fresh : reloadedValues(fresh, values),
+              start: fresh,
+              submit: NEVER_SUBMITTED,
+            },
     notices: kept?.notices,
     fieldRenders,
     published: had?.published,
@@ -2468,7 +2481,8 @@ function keepKeyOf(node: BlockNode): string | undefined {
   const { block } = node
   const cosmetic = new Set(cosmeticPropsOf(block))
   const shared = Object.entries(node.shared)
-    .filter(([prop]) => !SHOWN_SHARED_PROPS.has(prop))
+    // `suggestFrom` decides what prefilled fields start with, compared apart, and lists.
+    .filter(([prop]) => !SHOWN_SHARED_PROPS.has(prop) && prop !== "suggestFrom")
     .sort(([a], [b]) => (a < b ? -1 : 1))
   const encoded = Result.flatMap(Schema.encodeUnknownResult(block.props)(node.props), (props) =>
     Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Json))(props),
@@ -7559,11 +7573,11 @@ const openSession = Effect.fnUntraced(function* (
           nextSlots.flatMap((slot) => {
             const was = before.get(slot.id)
             const key = keepKeyOf(slot.node)
-            const startBefore = was === undefined ? undefined : records.get(was.index)?.form?.start
+            const nowBefore = was === undefined ? undefined : records.get(was.index)?.form?.now
             return was !== undefined &&
               key !== undefined &&
               key === keepKeyOf(was.node) &&
-              samePrefills(startBefore ?? [], read.forms.get(slot.index) ?? []) &&
+              sameUneditedPrefills(nowBefore ?? [], read.forms.get(slot.index) ?? []) &&
               sameRecord(fileHashes.get(slot.id) ?? {}, nextFileHashes.get(slot.id) ?? {})
               ? [slot.id]
               : []

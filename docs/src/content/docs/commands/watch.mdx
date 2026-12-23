@@ -47,7 +47,7 @@ A form a reload keeps gives each field's templates their [2 seconds of rendering
 Any other change to a block starts it over, because what it ran or signed in to may no longer be what the runbook says:
 
 - A script block forgets its last run and its outputs, so the blocks that read them wait for it again. A change to the script file it runs starts it over too.
-- A form keeps the values of the fields it still has, for you to submit again. A field with `prefill: current` that you never edited takes what the runbook says now. Its form starts over too when the sign-in block it names gets another ID, or becomes another cloud's.
+- A form keeps the values of the fields it still has, for you to submit again. A field with `prefill: current` that you never edited takes what the runbook says now, and its form starts over when that isn't what it started with, as when the sign-in block it names gets another ID or becomes another cloud's. What you typed or picked in such a field stays.
 - An auth block drops the sign-in it gave, and looks for one again: it tries the one it had only if it still fits the new props, so a sign-in never carries over to an account, project or role the block now pins, nor from a source its `detectCredentials` no longer lists.
 
 A step you [marked as done](/intro/instruction-mode/#tracking-your-progress) in instruction mode stays marked through a reload, whether the reload keeps the block or starts it over, as long as the runbook still has its ID.
@@ -56,7 +56,7 @@ A task-list item you ticked or unticked keeps its box through a reload, as long 
 
 What an agent asked to run is withdrawn on every reload, in a block it keeps too, so the agent asks again.
 
-Besides `title` and `description`, these blocks keep what they had when you change only the props listed. A block not listed keeps it through a change to its `title` or `description` only.
+Besides `title` and `description`, these blocks keep what they had when you change only the props listed. A block not listed keeps it through a change to its `title` or `description` only, and through a change to `suggestFrom` if it takes that prop. After such a change a form's lists come from the sign-in block that `suggestFrom` names now.
 
 | Block | Props you can change and keep it |
 | --- | --- |
