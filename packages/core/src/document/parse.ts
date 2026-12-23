@@ -814,7 +814,8 @@ class Parse {
     )
     for (const reader of blocks) {
       const written = this.suggestAt.get(reader.index)
-      const named = reader.shared.suggestFrom ?? []
+      const listed = reader.shared.suggestFrom ?? []
+      const named = [...new Set(listed)]
       const fields = this.found.hasErrorIn(reader.index)
         ? undefined
         : this.formFields(reader, texts)
@@ -831,6 +832,15 @@ class Parse {
       const asWritten = idsAsWritten(written)
       const providers = new Map<string, Walked>()
       const suggestsOfProvider = new Map<string, Suggests>()
+      const signsIn = new Set<string>()
+      const repeated = named.filter((id) => listed.indexOf(id) !== listed.lastIndexOf(id))
+      if (repeated.length > 0)
+        this.error(
+          "badProp",
+          `\`suggestFrom\` on ${blockName(reader)} names ${andList(repeated.map((id) => `"${said(asWritten.get(id) ?? id)}"`))} more than once. Name each block once.`,
+          span,
+          detail,
+        )
       for (const id of named) {
         const target = byId.get(id)
         const shown = said(asWritten.get(id) ?? id)
@@ -844,6 +854,7 @@ class Parse {
           continue
         }
         const { block } = target
+        if (block.class === "credential") signsIn.add(block.provider)
         if (block.class !== "credential" || block.suggests === undefined) {
           this.error(
             "badProp",
@@ -878,7 +889,7 @@ class Parse {
       for (const { field, suggest } of suggesting) {
         const list = `${said(suggest.provider)}/${said(suggest.list)}`
         const subject = `the field "${said(field.name)}" suggests from "${list}" in its \`x-suggest\``
-        if (!providers.has(suggest.provider)) {
+        if (!signsIn.has(suggest.provider)) {
           this.warn(
             "ignoredSetting",
             `${subject}, but ${written === undefined ? "the block has no `suggestFrom`" : `\`suggestFrom\` names no ${said(suggest.provider)} sign-in block`}, so the field has no suggestions.`,

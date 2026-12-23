@@ -264,6 +264,13 @@ function readSuggest(raw: Raw, at: Path, site: SuggestSite, report: Report): Sug
   const written = raw["x-suggest"]
   if (isAbsent(written)) return undefined
   const { shown, type } = site
+  if (site.sensitive) {
+    report(
+      at,
+      `\`x-suggest\` can't go on the sensitive field "${shown}", whose value is never offered back: remove \`x-suggest\`, or \`sensitive\``,
+    )
+    return undefined
+  }
   const of = `\`x-suggest\` of the field "${shown}"`
   if (!isMap(written)) {
     report(at, `the ${of} must be a map with a \`from\`, such as { from: aws/region }`)
@@ -288,11 +295,6 @@ function readSuggest(raw: Raw, at: Path, site: SuggestSite, report: Report): Sug
     report(
       at,
       `\`x-suggest\` can't go on the list "${shown}", which fixes its items with its \`${site.fixes.join("` and `")}\`: remove \`x-suggest\`, or the \`${site.fixes.join("` and `")}\``,
-    )
-  if (site.sensitive)
-    report(
-      at,
-      `\`x-suggest\` can't go on the sensitive field "${shown}", whose value is never offered back: remove \`x-suggest\`, or \`sensitive\``,
     )
   const value = settingOf(
     written["value"],

@@ -1118,6 +1118,36 @@ describe("a field's `x-suggest`", () => {
     ).toEqual(Array.from({ length: 5 }, () => "not a string or list"))
   })
 
+  it("refuses a sensitive field's `x-suggest` whatever it holds, and quotes none of it", () => {
+    const hostile = {
+      from: "from-hunter2",
+      parent: "parent-hunter2",
+      value: "value-hunter2",
+      prefill: "prefill-hunter2",
+      "key-hunter2": 1,
+    }
+    for (const [type, written] of [
+      [undefined, hostile],
+      ["int", hostile],
+      ["string", "text-hunter2"],
+    ] as const) {
+      const { spec, problems, warnings } = form(
+        variable("Secret", { type, sensitive: true, "x-suggest": written }),
+      )
+      expect({ problems, warnings }).toEqual({
+        problems: [
+          {
+            path: at(0),
+            message:
+              '`x-suggest` can\'t go on the sensitive field "Secret", whose value is never offered back: remove `x-suggest`, or `sensitive`',
+          },
+        ],
+        warnings: [],
+      })
+      expect(spec.fields[0]).not.toHaveProperty("suggest")
+    }
+  })
+
   it("refuses a `value` but id or name, a `prefill` but current, a `parent` that isn't text, `prefill` beside a `default` or on a list, and `value` or `parent` on principal, each at its key", () => {
     expect(
       problemsOf(

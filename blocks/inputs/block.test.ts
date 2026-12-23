@@ -15,6 +15,7 @@ import {
   type ConfigWarning,
   MAX_WARNINGS,
 } from "@runbooks/core/document/configError"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { MAX_DOCUMENT_PROGRAM } from "@runbooks/core/domain/boilerplate/goRegex"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -35,6 +36,7 @@ const blockId = Schema.decodeSync(BlockId)
 
 const reader = () => {
   const runs: Array<Record<string, FieldValue>> = []
+  const envs: Array<ReadonlyArray<string>> = []
   const echo = defineTask({
     name: "Echo",
     since: "0.1.0",
@@ -65,7 +67,34 @@ const reader = () => {
       },
     ],
   })
-  return { echo, runs }
+  const fill = defineTask({
+    ...echo,
+    name: "Fill",
+    effects: ["process"],
+    fields: () =>
+      Effect.succeed({
+        fields: [
+          {
+            name: "Org",
+            type: "string" as const,
+            description: "",
+            required: false,
+            validations: [],
+            sensitive: false,
+            locked: false,
+            hidden: false,
+            suggest: { provider: "cloud", list: "org", value: "id" as const },
+          },
+        ],
+        sections: [],
+      }),
+    run: (_p, input) =>
+      Stream.suspend(() => {
+        envs.push(Object.keys(input.env))
+        return Stream.empty
+      }),
+  })
+  return { echo, fill, runs, envs }
 }
 
 const listRegions = defineTask({
@@ -97,6 +126,7 @@ interface Session {
   readonly blocks: ReadonlyArray<DocumentBlock>
   readonly warnings: ReadonlyArray<ConfigWarning>
   readonly runs: ReadonlyArray<Record<string, FieldValue>>
+  readonly envs: ReadonlyArray<ReadonlyArray<string>>
   readonly shown: (block: string) => Effect.Effect<string | undefined, unknown>
   readonly set: (block: string, values: Record<string, FieldValue>) => Effect.Effect<void, unknown>
   readonly submit: (block: string) => Effect.Effect<unknown, unknown>
@@ -140,7 +170,7 @@ const withSession = <A>(
   use: (s: Session) => Effect.Effect<A, unknown>,
   files: Record<string, string> = {},
 ): Promise<A> => {
-  const { echo, runs } = reader()
+  const { echo, fill, runs, envs } = reader()
   const all = {
     [RUNBOOK]: runbook,
     ...Object.fromEntries(Object.entries(files).map(([file, text]) => [`/rb/${file}`, text])),
@@ -171,6 +201,7 @@ const withSession = <A>(
           blocks: document.blocks,
           warnings: document.warnings,
           runs,
+          envs,
           shown: (block) =>
             Effect.map(view(block), (shown) => {
               const [part] = asTask(shown).instruction ?? []
@@ -208,6 +239,7 @@ const withSession = <A>(
               ...SIGN_INS,
               Inputs: inputs,
               Echo: echo,
+              Fill: fill,
               ListRegions: listRegions,
             },
             appVersion: "0.31.0",
@@ -1405,6 +1437,127 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
         line: FORM_LINE + after(PLAIN),
       },
     ])
+  })
+
+  it("warns of no field whose provider a named sign-in block has, though it offers nothing, and still warns for an id no block has", async () => {
+    const bound = async (suggestFrom: string) =>
+      found(
+        `<CloudLogin id="plain" />\n\n${fenced(`<Inputs id="form" suggestFrom="${suggestFrom}">`, [
+          "variables:",
+          "  - name: Org",
+          "    x-suggest: { from: cloud/org }",
+        ])}`,
+      )
+    const named = await bound("plain")
+    expect(named.errors.map(({ code, message }) => [code, message])).toEqual([
+      ["badProp", expect.stringContaining("which offers nothing for a form to suggest")],
+    ])
+    expect(named.warnings).toEqual([])
+    const missing = await bound("plian")
+    expect(missing.errors.map(({ code }) => code)).toEqual(["missingReference"])
+    expect(missing.warnings.map(({ message }) => message)).toEqual([
+      `${subject("Org", "cloud/org")}, but \`suggestFrom\` names no cloud sign-in block, so the field has no suggestions.`,
+    ])
+  })
+
+  it("says once to name once a block suggestFrom names again and again", async () => {
+    for (const times of [2, 3])
+      expect(
+        await found(
+          form(
+            `<Inputs id="form" suggestFrom={${JSON.stringify(Array.from({ length: times }, () => "signin"))}}>`,
+            "  - name: Org",
+            "    x-suggest: { from: cloud/org }",
+          ),
+        ),
+      ).toEqual({
+        errors: [
+          atSuggestFrom(
+            '`suggestFrom` on <Inputs id="form"> names "signin" more than once. Name each block once.',
+          ),
+        ],
+        warnings: [],
+      })
+  })
+
+  it("quotes marked and cut what a binding message takes from the runbook", async () => {
+    const hostile = `a\u001b\u202E\u200B\n\t${"x".repeat(10_000)}`
+    const long = "b".repeat(10_000)
+    const suggesting = (from: string, more = "") =>
+      `    x-suggest: { from: ${JSON.stringify(from)}${more} }`
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      [
+        "names no a<U+001B>",
+        form(
+          '<Inputs id="form" suggestFrom="signin">',
+          "  - name: A",
+          suggesting(`${hostile}/org`),
+        ),
+      ],
+      [
+        "offers no such list",
+        form(
+          '<Inputs id="form" suggestFrom="signin">',
+          "  - name: A",
+          suggesting(`cloud/${hostile}`),
+        ),
+      ],
+      [
+        "which is sensitive",
+        form(
+          '<Inputs id="form" suggestFrom="signin">',
+          "  - name: Secret",
+          "    sensitive: true",
+          "  - name: Copy",
+          '    default: "{{ .Secret }}"',
+          "  - name: A",
+          suggesting(
+            "cloud/rack",
+            `, parent: ${JSON.stringify(`{{\n\t${" ".repeat(10_000)}.Copy }}`)}`,
+          ),
+        ),
+      ],
+      [
+        "no block has that id",
+        form(`<Inputs id="form" suggestFrom="${long}">`, "  - name: A", suggesting("cloud/org")),
+      ],
+      [
+        "more than once",
+        form(
+          `<Inputs id="form" suggestFrom={["${long}", "${long}"]}>`,
+          "  - name: A",
+          suggesting("cloud/org"),
+        ),
+      ],
+      [
+        "is not a sign-in block",
+        `<Note id="${long}" type="info" />\n\n${form(`<Inputs id="form" suggestFrom="${long}">`, "  - name: A", suggesting("cloud/org"))}`,
+      ],
+    ]
+    for (const [says, runbook] of cases) {
+      const { errors, warnings } = await found(runbook)
+      const texts = [...errors, ...warnings].flatMap((problem) =>
+        Object.values(problem).filter((value) => typeof value === "string"),
+      )
+      expect(texts.join(" "), says).toContain(says)
+      expect(
+        texts.filter(
+          (text) => text.length > 2_000 || /[\n\r\t]/.test(text) || INVISIBLE_CHARACTER.test(text),
+        ),
+        says,
+      ).toEqual([])
+    }
+  })
+
+  it("makes no task wait for the sign-in suggestFrom names, and gives its run none of its variables", async () => {
+    await withSession(`${SIGNED_IN}<Fill id="fill" suggestFrom="signin" />`, (s) =>
+      Effect.gen(function* () {
+        expect((yield* s.status("signin"))?._tag).not.toBe("Done")
+        expect((yield* s.run("fill"))?._tag).toBe("Done")
+        expect(s.envs).toHaveLength(1)
+        expect(s.envs[0]?.filter((name) => name.startsWith("CLOUD_"))).toEqual([])
+      }),
+    )
   })
 
   it("warns, as a setting that does nothing, of a field whose provider suggestFrom doesn't bind, at suggestFrom or at the block with none, and of a suggestFrom no field reads", async () => {
