@@ -133,10 +133,10 @@ const items = () =>
 
 const focusedText = () => globalThis.document.activeElement?.textContent
 
-async function chooseWithHeldEnter(item: string) {
+async function chooseWithHeldEnter(item: string, role = "menuitem") {
   const user = userEvent.setup()
   await user.click(screen.getByRole("button", { name: "Menu" }))
-  act(() => screen.getByRole("menuitem", { name: item }).focus())
+  act(() => screen.getByRole(role, { name: item }).focus())
   await user.keyboard("{Enter>}")
   await settle()
   return user
@@ -248,6 +248,36 @@ describe("the Header menu", () => {
       ).toBe(true)
     },
   )
+
+  it.each([
+    ["menuitemradio", "Dark", { theme: "dark" }],
+    ["menuitemcheckbox", "Instruction mode", { instructionMode: true }],
+    ["menuitemradio", "Ask me", { editedFiles: "ask" }],
+  ])(
+    "from the %s %s, changes the setting once though Enter is held, and stays closed",
+    async (role, name, changes) => {
+      const main = await app()
+      await streamSettings(main, "light")
+      await chooseWithHeldEnter(name, role)
+      expect(repeatEnter()).toBe(false)
+      await settle()
+      expect(
+        main.asked.flatMap(({ tag, payload }) => (tag === "ChangeSettings" ? [payload] : [])),
+      ).toEqual([{ changes }])
+      expect(screen.queryByRole("menu")).toBeNull()
+      expect(focusedText()).toBe("Menu")
+    },
+  )
+
+  it("opened with Enter held, runs none of its rows", async () => {
+    await app()
+    act(() => screen.getByRole("button", { name: "Menu" }).focus())
+    await userEvent.setup().keyboard("{Enter>}")
+    await settle()
+    expect(repeatEnter()).toBe(false)
+    expect(screen.queryByRole("menu")).not.toBeNull()
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
 
   it.each([{ runbook: false }, { runbook: true }])(
     "from Find in page…, leaves the keyboard in the find bar, where the held Enter does nothing (%j)",

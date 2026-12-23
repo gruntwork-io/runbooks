@@ -68,7 +68,6 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
           if (then === undefined) return
           afterClose.current = undefined
           event.preventDefault()
-          ignoreHeldKey()
           button.current?.focus({ preventScroll: true })
           then()
         }}

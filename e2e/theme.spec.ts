@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { readFromMain } from "./main-process.ts"
 import { expect, expectFirstDraw, type Launched, test } from "./fixtures.ts"
 
@@ -60,6 +60,37 @@ test.describe("The theme from the Header menu", () => {
     const second = await launch()
     expect(await nativeThemeOf(second.app)).toBe("dark")
     await expect.poll(() => isDark(second.page)).toBe(true)
+  })
+})
+
+test.describe("A row of the Header menu chosen with Enter held down", () => {
+  test("changes its setting once, a theme and a mode, and the repeats leave the menu closed", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const { page } = await launch()
+    const menu = page.getByRole("button", { name: "Menu" })
+    const holdEnterOn = async (row: Locator) => {
+      await menu.click()
+      await row.focus()
+      await expect(row).toBeFocused()
+      await page.keyboard.down("Enter")
+      // A second down of a key already down is a repeat: here while the menu fades, then on the button.
+      await page.keyboard.down("Enter")
+      await expect(page.getByRole("menu")).toHaveCount(0)
+      await expect(menu).toBeFocused()
+      await page.keyboard.down("Enter")
+      await expect(page.getByRole("menu")).toHaveCount(0)
+      await page.keyboard.up("Enter")
+    }
+
+    await holdEnterOn(page.getByRole("menuitemradio", { name: "Dark" }))
+    await expect.poll(() => savedTheme(userDataDir)).toBe("dark")
+
+    const instructions = page.getByRole("menuitemcheckbox", { name: "Instruction mode" })
+    await holdEnterOn(instructions)
+    await menu.click()
+    await expect(instructions).toBeChecked()
   })
 })
 

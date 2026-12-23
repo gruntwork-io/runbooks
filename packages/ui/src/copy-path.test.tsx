@@ -4,6 +4,7 @@ import { installClipboard, installDom } from "./test-utils/test-dom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
 const { CopyPath, PathCopyingContext } = await import("./copy-path.tsx")
 afterEach(cleanup)
 
@@ -113,6 +114,31 @@ describe("the kit's path copier", () => {
     fireEvent.keyDown(document, { key: "Escape" })
     expect(screen.queryByRole("menu")).toBeNull()
     expect(document.activeElement).toBe(button())
+  })
+
+  it("lets nothing around it hear the repeats of the Escape that closed the menu", () => {
+    const heard: boolean[] = []
+    render(
+      <div onKeyDown={(event) => void heard.push(event.repeat)}>
+        <CopyPath path="/work/x" shown="/work/x" />
+      </div>,
+    )
+    fireEvent.contextMenu(button())
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    expect(document.activeElement).toBe(button())
+    fireEvent.keyDown(document.activeElement!, { key: "Escape", repeat: true })
+    expect(heard).toEqual([false])
+  })
+
+  it("copies once for an Enter held on a row, whose repeats find no button", async () => {
+    const written = installClipboard()
+    draw()
+    fireEvent.contextMenu(button())
+    const user = userEvent.setup()
+    await user.keyboard("{Enter>}")
+    expect(document.activeElement).toBe(document.body)
+    await user.keyboard("{Enter>}")
+    expect(written).toEqual(["/work/deploy/runbook.mdx"])
   })
 
   it("closes the menu on a press outside it, on Tab, and when the window loses focus, copying nothing", () => {
