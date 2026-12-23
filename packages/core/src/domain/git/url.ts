@@ -44,13 +44,35 @@ export function sameHttpOrigin(a: string, b: string): boolean {
 
 type Variables = Readonly<Record<string, string | undefined>>
 
-export const withVariables = <E extends Variables>(
+type GitConfigVariable = `GIT_CONFIG${string}`
+
+export const withVariables = <E extends Variables, V extends Readonly<Record<string, string>>>(
   env: E,
-  variables: Readonly<Record<string, string>>,
-): E & Variables => ({ ...env, ...variables })
+  variables: V & {
+    readonly [Name in keyof V as Name extends GitConfigVariable ? Name : never]: never
+  },
+): E & Variables => {
+  const added = Object.entries<string>(variables).filter(
+    ([name]) => !name.toUpperCase().startsWith("GIT_CONFIG"),
+  )
+  return { ...env, ...Object.fromEntries(added) }
+}
+
+/** An older git ignores this config without a word: the GitClient layer refuses a git older than MINIMUM_GIT_VERSION before it starts any. */
+const UNTRUSTED_REPO_CONFIG = [
+  ["core.fsmonitor", "false"],
+  ["safe.bareRepository", "explicit"],
+  ["protocol.ext.allow", "never"],
+] as const
+
+type GuardedKey = Lowercase<(typeof UNTRUSTED_REPO_CONFIG)[number][0]>
+
+const GUARDED_KEYS: ReadonlySet<string> = new Set(
+  UNTRUSTED_REPO_CONFIG.map(([key]) => key.toLowerCase()),
+)
 
 /** git reads GIT_CONFIG_<n> (2.31+) up to GIT_CONFIG_COUNT; a single-valued key takes the last. */
-export function withGitConfig<E extends Variables>(
+function addGitConfig<E extends Variables>(
   env: E,
   entries: ReadonlyArray<readonly [key: string, value: string]>,
 ): E & Variables {
@@ -61,7 +83,22 @@ export function withGitConfig<E extends Variables>(
     added[`GIT_CONFIG_KEY_${offset + i}`] = key
     added[`GIT_CONFIG_VALUE_${offset + i}`] = value
   })
-  return withVariables(env, added)
+  return { ...env, ...added }
+}
+
+export const withRepoGuards = <E extends Variables>(env: E): E & Variables =>
+  addGitConfig(env, UNTRUSTED_REPO_CONFIG)
+
+export function withGitConfig<E extends Variables, K extends string>(
+  env: E,
+  entries: ReadonlyArray<
+    readonly [key: Lowercase<K> extends GuardedKey ? never : K, value: string]
+  >,
+): E & Variables {
+  return addGitConfig(
+    env,
+    entries.filter(([key]) => !GUARDED_KEYS.has(key.toLowerCase())),
+  )
 }
 
 export function withGitHttpAuth<E extends Variables>(

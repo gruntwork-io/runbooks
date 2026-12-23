@@ -7,6 +7,7 @@ import { Effect, Fiber, Layer, Result, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { gitSpawnEnv } from "@runbooks/core/domain/git/env"
 import { gitCliClient } from "@runbooks/core/domain/git/gitCliClient"
+import { withGitConfig, withVariables } from "@runbooks/core/domain/git/url"
 import { resolveRef } from "@runbooks/core/remote-source"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
@@ -358,7 +359,7 @@ describe("git's variables from the program that started Runbooks (real git)", ()
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 
-  const gitAsParent = (cwd: string, args: string[], config: Record<string, string> = {}) =>
+  const gitAsParent = (cwd: string, args: string[], config: Readonly<NodeJS.ProcessEnv> = {}) =>
     execFileSync("git", args, {
       cwd,
       env: {
@@ -377,6 +378,24 @@ describe("git's variables from the program that started Runbooks (real git)", ()
       (name) => name in gitSpawnEnv({ ...parent, [name]: "0" }, process.platform),
     )
     expect(kept).toEqual(["GIT_CONFIG_COUNT"])
+  })
+
+  it("can't have its guards undone by variables or config added to a git's environment", () => {
+    const repo = path.join(tmp, "repo")
+    gitAsParent(tmp, ["init", "-q", repo])
+    const command = "echo ran > fsmonitor-ran; false"
+    gitAsParent(repo, ["config", "core.fsmonitor", command])
+    const ran = () => fs.existsSync(path.join(repo, "fsmonitor-ran"))
+    const built = gitSpawnEnv(parent, process.platform)
+    const variables: Record<string, string> = { GIT_CONFIG_COUNT: "0" }
+    const entries: Array<[string, string]> = [["core.fsmonitor", command]]
+
+    for (const env of [withVariables(built, variables), withGitConfig(built, entries)])
+      gitAsParent(repo, ["status", "--porcelain"], env)
+    expect(ran()).toBe(false)
+
+    gitAsParent(repo, ["status", "--porcelain"])
+    expect(ran()).toBe(true)
   })
 
   it("can't run the command a `git -c core.fsmonitor` names in GIT_CONFIG_PARAMETERS, in a git the client runs or starts", async () => {

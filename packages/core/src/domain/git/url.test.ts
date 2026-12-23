@@ -239,4 +239,47 @@ describe("a GitEnvironment", () => {
     ])
       expect(start(env)).toMatchObject({ GIT_TERMINAL_PROMPT: "0" })
   })
+
+  it("takes no GIT_CONFIG variable and no guard's key written out in a call", () => {
+    const built = gitSpawnEnv({}, "linux")
+    // @ts-expect-error the count says how many guards git reads
+    withVariables(built, { GIT_CONFIG_COUNT: "0" })
+    // @ts-expect-error git reads config from it
+    withVariables(built, { GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='true'" })
+    // @ts-expect-error it could replace a guard's key
+    withVariables(built, { GIT_CONFIG_KEY_0: "user.name" })
+    // @ts-expect-error a guard's key
+    withGitConfig(built, [["core.fsmonitor", "true"]])
+    // @ts-expect-error a guard's key, in another case
+    withGitConfig(built, [["core.fsMonitor", "true"]])
+  })
+
+  it("leaves out a GIT_CONFIG variable known only at run time, in any case", () => {
+    const built: Readonly<Record<string, string | undefined>> = gitSpawnEnv({}, "linux")
+    const variables: Record<string, string> = {
+      GIT_CONFIG_COUNT: "0",
+      git_config_parameters: "'core.fsmonitor'='true'",
+      GIT_AUTHOR_NAME: "Someone",
+    }
+    expect(withVariables(built, variables)).toEqual({ ...built, GIT_AUTHOR_NAME: "Someone" })
+  })
+
+  it("leaves out a guard's key known only at run time, and counts the entries it keeps", () => {
+    const built: Readonly<Record<string, string | undefined>> = gitSpawnEnv({}, "linux")
+    const entries: Array<[string, string]> = [
+      ["Core.FSMonitor", "true"],
+      ["core.quotePath", "true"],
+      ["safe.bareRepository", "all"],
+      ["protocol.ext.allow", "always"],
+      ["user.name", "Someone"],
+    ]
+    expect(withGitConfig(built, entries)).toEqual({
+      ...built,
+      GIT_CONFIG_COUNT: "5",
+      GIT_CONFIG_KEY_3: "core.quotePath",
+      GIT_CONFIG_VALUE_3: "true",
+      GIT_CONFIG_KEY_4: "user.name",
+      GIT_CONFIG_VALUE_4: "Someone",
+    })
+  })
 })
