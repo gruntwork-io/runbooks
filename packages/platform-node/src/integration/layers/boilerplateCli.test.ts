@@ -441,6 +441,10 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       ["an empty for_each", "for_each: []"],
       ["an empty for_each_reference", 'for_each_reference: ""'],
       ["an empty list its for_each_reference names", "for_each_reference: Items"],
+      [
+        "an empty list its for_each_reference names, beside a for_each with items",
+        "for_each_reference: Items\n    for_each: [ignored]",
+      ],
     ])(
       "fills in {{ .__each__ }} from the dependency around it, for one with %s",
       async (_name, repeats) => {

@@ -1,12 +1,13 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Effect, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
 import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { nameLookups } from "@runbooks/core/domain/boilerplate/nameLookups"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
@@ -2213,6 +2214,15 @@ describe("Template's patterns compile once for the document", () => {
 describe("a name Template writes that reads a sensitive value", () => {
   const TOKEN = ["  - name: Token", "    type: string", "    sensitive: true"]
   const KEYS = ["  - name: Keys", "    type: list", "    sensitive: true"]
+  const NONE = [
+    "  - name: Empty",
+    "    type: list",
+    "    default: []",
+    "  - name: Open",
+    "    type: list",
+    "    default: [a]",
+  ]
+
   const configOf = (
     variables: ReadonlyArray<string>,
     depends?: {
@@ -2351,6 +2361,48 @@ describe("a name Template writes that reads a sensitive value", () => {
       variables: KEYS,
       depends: { folder: "outer", url: "dep_own_items", each: "Keys" },
     },
+    outer_each_empty_list: {
+      variables: [...KEYS, ...NONE],
+      depends: { folder: "outer", url: "dep_empty_list", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys", folder: "templates/dep_empty_list" },
+    },
+    outer_each_empty_list_and_items: {
+      variables: [...KEYS, ...NONE],
+      depends: { folder: "outer", url: "dep_empty_list_items", each: "Keys" },
+      says: {
+        written: "{{ .__each__ }}",
+        lookup: "Keys",
+        folder: "templates/dep_empty_list_items",
+      },
+    },
+    outer_each_two_empty_lists: {
+      variables: [...KEYS, ...NONE],
+      depends: { folder: "outer", url: "dep_two_deep", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys", folder: "templates/dep_empty_list" },
+    },
+    outer_each_file_under_empty_list: {
+      variables: [...KEYS, ...NONE],
+      depends: { folder: "outer", url: "dep_to_named_each", each: "Keys" },
+      says: {
+        written: "{{ .__each__ }}.txt",
+        lookup: "Keys",
+        folder: "templates/dep_named_each",
+      },
+    },
+    both_lists_sensitive: {
+      variables: [...KEYS, "  - name: More", "    type: list", "    sensitive: true"],
+      depends: { folder: "outer", url: "dep_more", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "`More`", folder: "templates/dep_more" },
+    },
+    open_outer_empty_list: {
+      variables: NONE,
+      depends: { folder: "outer", url: "dep_empty_list", each: "Open" },
+    },
+    open_outer_sensitive_list: {
+      variables: [...KEYS, ...NONE],
+      depends: { folder: "outer", url: "dep_keys", each: "Open" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys", folder: "templates/dep_keys" },
+    },
     inherited: {
       variables: TOKEN,
       depends: { folder: "inherited", url: "dep_named" },
@@ -2401,6 +2453,35 @@ describe("a name Template writes that reads a sensitive value", () => {
         folder: "{{ .__each__ }}",
         each: '""',
         items: "[a]",
+      }),
+      "templates/dep_empty_list/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: "Empty",
+      }),
+      "templates/dep_empty_list_items/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: "Empty",
+        items: "[a]",
+      }),
+      "templates/dep_two_deep/boilerplate.yml": configOf([], {
+        folder: "inner",
+        url: "dep_empty_list",
+        each: "Empty",
+      }),
+      "templates/dep_to_named_each/boilerplate.yml": configOf([], {
+        folder: "inner",
+        url: "dep_named_each",
+        each: "Empty",
+      }),
+      "templates/dep_named_each/boilerplate.yml": "variables: []\n",
+      "templates/dep_named_each/{{ .__each__ }}.txt": "named\n",
+      "templates/dep_more/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: "More",
+      }),
+      "templates/dep_keys/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: "Keys",
       }),
       "templates/dep_deep/boilerplate.yml": "variables: []\n",
       "templates/dep_deep/d.txt": "d\n",
@@ -2469,6 +2550,73 @@ describe("a name Template writes that reads a sensitive value", () => {
     )
     expect(found.size).toBe(Object.values(CASES).filter(({ says }) => says !== undefined).length)
   })
+
+  it("says once, of a name under an empty for_each_reference list, that it reads the item of the sensitive list around it, without its value, and nothing of the same template over a list that isn't sensitive", async () => {
+    const files = (sensitive: boolean) => ({
+      "templates/t/boilerplate.yml": configOf(
+        [...KEYS.slice(0, sensitive ? 3 : 2), "    default: [s3cr3t]", ...NONE],
+        { folder: "sub", url: "dep_empty_list", each: "Keys" },
+      ),
+      "templates/dep_empty_list/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: "Empty",
+      }),
+      "templates/dep/boilerplate.yml": "variables: []\n",
+    })
+    const shown = (sensitive: boolean) =>
+      withSession(
+        '<Template id="t" path="templates/t" />',
+        (s) =>
+          Effect.succeed({
+            errors: s.blocks.flatMap((block) =>
+              block._tag === "Misconfigured" ? block.errors.map(({ message }) => message) : [],
+            ),
+            warnings: s.warnings,
+          }),
+        { files: files(sensitive) },
+      )
+    const [hidden, open] = [await shown(true), await shown(false)]
+    expect(hidden.errors).toEqual([
+      "The name `{{ .__each__ }}` in `templates/dep_empty_list/boilerplate.yml` reads `.__each__`, each item of `Keys`, which is sensitive. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.",
+    ])
+    expect(JSON.stringify([hidden, open])).not.toContain("s3cr3t")
+    expect([open.errors, open.warnings]).toEqual([[], []])
+  })
+
+  const manyFolders = (folders: number, around: number) => {
+    const lists = Array.from({ length: around }, (_, i) => `Around${i}`)
+    const dependency = (name: string, url: string, list: string) => [
+      `  - name: ${name}`,
+      `    template-url: "{{ templateFolder }}/../${url}"`,
+      `    output-folder: ${name}`,
+      `    for_each_reference: ${list}`,
+    ]
+    return new Map([
+      [
+        "t/boilerplate.yml",
+        ["dependencies:", ...lists.flatMap((list) => dependency(list, "mid", list))].join("\n"),
+      ],
+      [
+        "mid/boilerplate.yml",
+        [
+          "dependencies:",
+          ...Array.from({ length: folders }, (_, i) => dependency(`f${i}`, `f${i}`, "Own")).flat(),
+        ].join("\n"),
+      ],
+      ...Array.from({ length: folders }, (_, i): [string, string] => [
+        `f${i}/boilerplate.yml`,
+        "variables: []\n",
+      ]),
+    ])
+  }
+
+  it("doesn't count what an empty list adds against the number of template folders it checks", () => {
+    expect(Result.isSuccess(nameLookups("t", manyFolders(400, 2)))).toBe(true)
+  })
+
+  it("stops, however many items of the lists around it could reach a folder through empty lists", () => {
+    expect(Result.isFailure(nameLookups("t", manyFolders(450, 25)))).toBe(true)
+  }, 30_000)
 
   it("quotes a name that reads a sensitive value, and the folder it is in, marked and cut, however they are written", async () => {
     const hidden = `${String.fromCodePoint(0x202e)}a${String.fromCodePoint(0x200b)}b\nc\td`
