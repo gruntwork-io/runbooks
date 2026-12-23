@@ -1,19 +1,14 @@
 import { type ComponentType, createElement, type ReactNode } from "react"
 import { type Array as Arr, Option, Schema } from "effect"
 import type { Rpc } from "effect/rpc"
-import {
-  blocksOf,
-  type BlockTags,
-  type FindingsOf,
-  findingsSchemaOf,
-  isAlias,
-  type PropsOf,
-  type Registry,
-  type TagsOfClass,
-  type ViewDataOf,
-  viewDataOf,
-  type ViewPropsOf,
-  viewPropsSchema,
+import type {
+  BlockTags,
+  FindingsOf,
+  PropsOf,
+  Registry,
+  TagsOfClass,
+  ViewDataOf,
+  ViewPropsOf,
 } from "@runbooks/blocks-core/registry"
 import type { BlockClass, NestedMarkdownKey, StringPropOf } from "@runbooks/blocks-core/contract"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
@@ -30,7 +25,7 @@ import type {
   ViewDataDecoded,
 } from "@runbooks/core/protocol"
 import type { Lookup } from "@runbooks/ui/lookup"
-import * as registry from "./index.ts"
+import type * as registry from "./index.ts"
 import * as ownViews from "./views.ts"
 
 type ViewRpc =
@@ -120,14 +115,13 @@ type TakesItsShapes<O> = {
   readonly [T in keyof O]: O[T] extends Shaped<infer L>
     ? View<PropsRead<L[number]>, FindingsRead<L[number]>, ViewDataRead<L[number]>> &
         NothingBeside<Exclude<KeysOf<PropsTaken<O[T]>>, KeysOf<PropsRead<L[number]>>>>
-    : O[T]
+    : never
 }
 
 export type ViewsFor<R extends Registry> = {
-  readonly [T in TagsOfClass<R, "display">]: Partial<Shaped> &
-    View<PropsOf<R[T]>, never, ViewDataOf<R[T]>>
+  readonly [T in TagsOfClass<R, "display">]: Shaped & View<PropsOf<R[T]>, never, ViewDataOf<R[T]>>
 } & {
-  readonly [T in Exclude<BlockTags<R>, TagsOfClass<R, "display">>]?: Partial<Shaped> &
+  readonly [T in Exclude<BlockTags<R>, TagsOfClass<R, "display">>]?: Shaped &
     View<ViewPropsOf<R[T]>, FindingsOf<R[T]>, ViewDataOf<R[T]>>
 }
 
@@ -187,37 +181,16 @@ export const variantViewKey = (block: {
   readonly class: BlockClass
 }): string => `${block.block} ${block.class}`
 
-const shapesOf = (blocks: Registry, tag: string): ReadonlyArray<ViewShape> =>
-  blocksOf(blocks, tag).flatMap((block) => {
-    const props = viewPropsSchema(block)
-    if (props === undefined) return []
-    const findings = findingsSchemaOf(block)
-    const viewData = viewDataOf(block)?.schema
-    return [
-      {
-        class: block.class,
-        props,
-        ...(findings === undefined ? {} : { findings }),
-        ...(viewData === undefined ? {} : { viewData }),
-      },
-    ]
-  })
-
-export function viewsFromJson<R extends Registry, O extends ViewsFor<R>>(
-  blocks: R,
+export const viewsFromJson = <O extends Readonly<Record<string, Shaped>>>(
   own: O & TakesItsShapes<O>,
-): JsonViews {
-  return Object.fromEntries(
-    Object.entries<Partial<Shaped> & View<any, any, any>>(own).flatMap(([tag, Own]) => {
-      const entry = Object.hasOwn(blocks, tag) ? blocks[tag] : undefined
-      if (entry === undefined || isAlias(entry)) return []
-      const shapes = Own.shapes ?? shapesOf(blocks, tag)
-      return shapes.map((shape) => [
-        shapes.length === 1 ? tag : variantViewKey({ block: tag, class: shape.class }),
+): JsonViews =>
+  Object.fromEntries(
+    Object.entries(own as Record<string, Shaped & View<any, any, any>>).flatMap(([tag, Own]) =>
+      Own.shapes.map((shape) => [
+        Own.shapes.length === 1 ? tag : variantViewKey({ block: tag, class: shape.class }),
         fromJson(tag, shape, Own),
-      ])
-    }),
+      ]),
+    ),
   )
-}
 
-export const views = viewsFromJson(registry, ownViews)
+export const views = viewsFromJson(ownViews satisfies ViewsFor<typeof registry>)

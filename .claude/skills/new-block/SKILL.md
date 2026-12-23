@@ -78,11 +78,11 @@ bun run lint                   # no-throw-in-blocks, no-node-in-block-ts, no-rea
 
 ## 3. Write the view, if it has one
 
-A display block always has one; another class has one only if it draws more than its class's view. Write it before the registry lines: a display block registered with no view fails the typecheck at `blocks/viewMap.ts`.
+A display block always has one; another class has one only if it draws more than its class's view. Write it before the registry lines: a display block registered with no view fails the typecheck at `blocks/viewMap.ts`, and so does a view that carries no shape.
 
 What the view reads of the block is declared in its `shape.ts`, as `<camelName>Shape`: the block's `class`, the `props` the view reads, and the block's `findings` and `viewData` schemas if it has them. The window loads this file, so it imports nothing the block runs. `block.ts` spreads `...<camelName>Shape.props.fields` into its own props, so each is written once, and a block that isn't a display names them in `shown`, which is what the engine sends.
 
-The view's props are `typeof <camelName>Shape.props.Type`, and `View.tsx` ends with `<Tag>View.shapes = [<camelName>Shape] as const`; a chooser's view has one shape for each class (`blocks/iframe/`). Once the view is registered, `blocks/viewMap.ts` fails the typecheck on a view that reads a prop its shape lacks, and `blocks/views.test.ts` fails on a shape with another schema than its block's, or with a prop the engine doesn't send. Draw the runbook's own text (a title, a prop) through `markedOneLine` or `markedInvisible` from `@runbooks/core/protocol`, or `scripts/author-text/guard.test.ts` fails it.
+The view's props are `typeof <camelName>Shape.props.Type`, and `View.tsx` ends with `<Tag>View.shapes = [<camelName>Shape] as const`; a chooser's view has one shape for each class (`blocks/iframe/View.tsx`). Once the view is registered, `blocks/viewMap.ts` fails the typecheck on a view that reads a prop its shape lacks, and `blocks/views.test.ts` fails on a shape with another schema than its block's, or with a prop the engine doesn't send. Draw the runbook's own text (a title, a prop) through `markedOneLine` or `markedInvisible` from `@runbooks/core/protocol`, or `scripts/author-text/guard.test.ts` fails it.
 
 Check: `bun check` passes.
 

@@ -16,7 +16,8 @@ import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asDisplay, asForm, statusOf } from "@runbooks/core/test-utils/views"
-import { cssHeight, iframe, iframeForm, iframePage, type IframeProps } from "./block.ts"
+import { iframe, iframeForm, iframePage } from "./block.ts"
+import { cssHeight, type IframeProps } from "./shape.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, Iframe: iframe }

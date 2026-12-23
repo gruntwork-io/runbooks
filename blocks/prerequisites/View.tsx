@@ -1,15 +1,14 @@
 import { Check as Tick, Dot, Minus, X } from "lucide-react"
 import type { ReactNode } from "react"
 import { type NestedMarkdownKey, nestedMarkdownKey } from "@runbooks/blocks-core/contract"
-import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 import { markedOneLineWithin, MAX_SHELL_WORD } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import type { prerequisites } from "./block.ts"
 import type { CheckFindings, ToolFinding } from "./results.ts"
+import { prerequisitesShape } from "./shape.ts"
 import { type ListText, type Requirement, type Tool, textKey, versionCommand } from "./toolList.ts"
 
-type Props = ViewPropsOf<typeof prerequisites>
+type Props = typeof prerequisitesShape.props.Type
 type Markdown = { readonly [K in NestedMarkdownKey<Props>]?: ReactNode }
 
 type Mark = "unchecked" | "found" | "notNeeded" | "warn" | "fail"
@@ -262,3 +261,5 @@ export function PrerequisitesView({
     </div>
   )
 }
+
+PrerequisitesView.shapes = [prerequisitesShape] as const

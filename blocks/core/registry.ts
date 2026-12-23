@@ -193,9 +193,6 @@ export function markdownPropsOf(block: AnyBlock): ReadonlyArray<string> {
   }
 }
 
-export const findingsSchemaOf = (block: AnyBlock): Schema.Codec<unknown, unknown> | undefined =>
-  block.class === "task" ? block.findings : undefined
-
 export const repositoryOutputOf = (block: AnyBlock): string | undefined =>
   block.class === "task" ? block.repository?.output : undefined
 

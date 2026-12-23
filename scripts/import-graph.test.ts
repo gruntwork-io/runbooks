@@ -240,7 +240,8 @@ const VIEWS_MAY_LOAD: Readonly<Record<string, string>> = {
 }
 
 const WINDOW_MAY_LOAD: Readonly<Record<string, string>> = {
-  ...Object.fromEntries(Object.entries(CORE_MAY_LOAD).filter(([name]) => !isBuiltin(name))),
+  effect: "data types, schemas and the runtime, in the page",
+  "effect/rpc": "the protocol's schemas and the window's client of the engine",
   ...VIEWS_MAY_LOAD,
   "react-dom": "draws React's tree into the page",
   "react-dom/client": "starts the window's React tree in the page",

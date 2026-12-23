@@ -8,8 +8,15 @@ import {
   markedOneLine,
   type ViewDataDecoded,
 } from "@runbooks/core/protocol"
-import { cssHeight, type IframeProps, outputsOf, type PageValues } from "./block.ts"
 import { inputsMessage, pageMessageOf, showsPage, submitStep } from "./messages.ts"
+import {
+  cssHeight,
+  iframeFormShape,
+  iframePageShape,
+  type IframeProps,
+  outputsOf,
+  type PageValues,
+} from "./shape.ts"
 
 interface EmbedWebview extends HTMLElement {
   /** Electron throws until the guest is attached and has fired dom-ready. */
@@ -237,3 +244,5 @@ export function IframeView({
     </div>
   )
 }
+
+IframeView.shapes = [iframePageShape, iframeFormShape] as const

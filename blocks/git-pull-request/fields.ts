@@ -20,6 +20,8 @@ export const fieldsFor = (abbrev: "PR" | "MR") =>
     replaceExistingBranch: "replaceExistingBranch",
   }) as const
 
+export const COMMIT_SECTION = "Customize commit"
+
 export const MAX_BRANCH_CHARS = 80
 
 export const formNoun = (provider: Provider | undefined) => NOUN[provider ?? "github"]
