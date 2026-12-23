@@ -873,6 +873,18 @@ const KEPT: ReadonlyArray<Kept> = [
     seen: { V_NAME: "api" },
   },
   {
+    name: "another step runs again and gives the same outputs in another order",
+    page: fromMade({ V_ZONE: "{{ .outputs.made.zone }}", V_FIXED: "{{ .outputs.made.fixed }}" }),
+    change: (rb) => rb.run("made"),
+    seen: { V_ZONE: "z0", V_FIXED: "same" },
+  },
+  {
+    name: "an envFrom task runs again and exports the same variables in another order",
+    page: madeExport,
+    change: (rb) => rb.run("made"),
+    seen: { X_ZONE: "z0", X_FIXED: "same" },
+  },
+  {
     name: "an entry in a form the step doesn't read",
     page: { ...byId, forms: [NAME, form("unread", [["Note", "n0"]])] },
     change: enters("unread", { Note: "n1" }),

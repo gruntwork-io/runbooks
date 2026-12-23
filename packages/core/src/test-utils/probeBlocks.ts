@@ -45,7 +45,12 @@ export const stepBlock = (noted: ReturnType<typeof recording>) =>
     instruction: () => [],
   })
 
-/** Publishes its form's `Zone` as an output, and exports it as `X_ZONE`. */
+let madeRuns = 0
+
+/**
+ * Publishes its form's `Zone` as an output, and exports it as `X_ZONE`, each beside a second value
+ * that stays the same. Every other run gives the two the other way round.
+ */
 export const madeBlock = defineTask({
   name: "Made",
   since: "0.1.0",
@@ -55,14 +60,25 @@ export const madeBlock = defineTask({
   references: {},
   provides: ["env"],
   effects: ["process"],
-  outputs: () => ({ zone: { sensitive: false } }),
+  outputs: () => ({ zone: { sensitive: false }, fixed: { sensitive: false } }),
   run: (_p, input) => {
     const zone = textOf(Redacted.value(input.values.get("Zone")!))
     const file = Redacted.value(input.env["RUNBOOK_ENV"]!)
+    const turned = (madeRuns += 1) % 2 === 0
+    const inTurn = <A>(pair: ReadonlyArray<A>) => (turned ? [...pair].reverse() : pair)
     return Stream.fromEffectDrain(
-      Effect.flatMap(FileSystem, (fs) => Effect.orDie(fs.writeFile(file, `X_ZONE=${zone}\n`))),
+      Effect.flatMap(FileSystem, (fs) =>
+        Effect.orDie(fs.writeFile(file, inTurn([`X_ZONE=${zone}\n`, "X_FIXED=same\n"]).join(""))),
+      ),
     ).pipe(
-      Stream.concat(Stream.make({ _tag: "Output" as const, key: "zone" as const, value: zone })),
+      Stream.concat(
+        Stream.fromIterable(
+          inTurn([
+            { _tag: "Output" as const, key: "zone" as const, value: zone },
+            { _tag: "Output" as const, key: "fixed" as const, value: "same" },
+          ]),
+        ),
+      ),
     )
   },
   instruction: () => [],
