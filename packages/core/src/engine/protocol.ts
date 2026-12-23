@@ -698,6 +698,8 @@ const viewKeys = {
   fields: Schema.optionalKey(Schema.Array(FieldView)),
   sections: Schema.optionalKey(Schema.Array(Section).annotate({ identifier: "Sections" })),
   credential: Schema.optionalKey(CredentialState),
+  /** The login saved with the session is checked again. The block isn't signed in yet, and what needs it still waits. */
+  checkingSavedLogin: Schema.optionalKey(Schema.Literal(true)),
   credentialActions: Schema.optionalKey(
     Schema.NonEmptyArray(
       Schema.Literals([...APPROVED_CREDENTIAL_ACTIONS, ...NEVER_WAITING_CREDENTIAL_ACTIONS]),
@@ -767,6 +769,7 @@ export const BlockView = everyClass(
         "instruction",
         "outputs",
         "credential",
+        "checkingSavedLogin",
         "credentialActions",
         "filesOnDisk",
       ]),
@@ -1613,6 +1616,8 @@ export const EngineEvent = Schema.Union([
   Schema.TaggedStruct("NoticesChanged", { block: BlockId }),
   Schema.TaggedStruct("CredentialChanged", { block: BlockId, state: CredentialState }),
   Schema.TaggedStruct("CredentialStartedOver", { block: BlockId }),
+  /** `checkingSavedLogin` ends while the block goes on looking for another login. */
+  Schema.TaggedStruct("SavedLoginRefused", { block: BlockId }),
   Schema.TaggedStruct("ApprovalRequested", { approval: Approval }),
   Schema.TaggedStruct("ApprovalResolved", { approval: ApprovalId, approved: Schema.Boolean }),
   Schema.TaggedStruct("QuestionChanged", {

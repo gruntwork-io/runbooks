@@ -62,6 +62,8 @@ A notice says when you last used the session and how many of the runbook's steps
 - **Resumed at your next step** also names that step. It stands above the page, and goes by itself once you run a step, unless it lists steps that start over: then it stays until you close it.
 - **Resumed session**, with the session's name, is at the top of the page, scrolls with it and stays until you close it. If you had finished the runbook in that session, it says when.
 
+Runbooks checks a saved sign-in again when you come back, and counts it as done meanwhile. The steps that need it wait for the check. If the login no longer works, the page stays where it is, and the notice becomes **Resumed session**, with the sign-in as the next step.
+
 The notice shows once each time you come back to a session. It isn't there again after **Reload**, or when the session comes back from behind another one, and the same goes for the notice of a session that opened [in place of a finished one](#finishing-a-session).
 
 A form comes back with the values you left in it, except for a field you never edited: it starts from the runbook's default as it is now, so a field that defaulted to `v0.6.0` when you last used the session shows `v0.7.1` once the runbook's default moves there. A field you changed keeps your value, and so does one you cleared, but for a number box with no default: emptied, it holds nothing, as it started, so it counts as never edited and takes a default the runbook gives it later. A field you set back to its default counts as never edited. A [reload in watch mode](/commands/watch/#what-a-reload-keeps) keeps the values a form holds, edited or not.

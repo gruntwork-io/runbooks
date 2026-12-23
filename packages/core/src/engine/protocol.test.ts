@@ -1541,7 +1541,12 @@ describe("engine protocol", () => {
       | "notices"
     >()
     expectTypeOf<Keys<BlockView, "credential">>().toEqualTypeOf<
-      Lifecycle | "approval" | "instruction" | "credential" | "credentialActions"
+      | Lifecycle
+      | "approval"
+      | "instruction"
+      | "credential"
+      | "checkingSavedLogin"
+      | "credentialActions"
     >()
 
     const json = Schema.toCodecJson(BlockView)
@@ -3310,22 +3315,20 @@ describe("engine protocol", () => {
     )
   })
 
-  it("says a credential block's lifecycle started over, naming the block, through JSON", () => {
-    const json = Schema.toCodecJson(EventEnvelope)
-    const block = Schema.decodeUnknownSync(BlockId)("aws")
-    const over: EventEnvelope = {
-      session,
-      sequence: 3,
-      at,
-      event: { _tag: "CredentialStartedOver", block },
-    }
-    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(over)))
-    expect(wire.event).toEqual({ _tag: "CredentialStartedOver", block: "aws" })
-    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(over)
-    expect(() =>
-      Schema.decodeUnknownSync(json)({ ...wire, event: { _tag: "CredentialStartedOver" } }),
-    ).toThrow(/at \["event"\]\["block"\]/)
-  })
+  it.each(["CredentialStartedOver", "SavedLoginRefused"] as const)(
+    "names the credential block of a %s, through JSON",
+    (_tag) => {
+      const json = Schema.toCodecJson(EventEnvelope)
+      const block = Schema.decodeUnknownSync(BlockId)("aws")
+      const said: EventEnvelope = { session, sequence: 3, at, event: { _tag, block } }
+      const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(said)))
+      expect(wire.event).toEqual({ _tag, block: "aws" })
+      expect(Schema.decodeUnknownSync(json)(wire)).toEqual(said)
+      expect(() => Schema.decodeUnknownSync(json)({ ...wire, event: { _tag } })).toThrow(
+        /at \["event"\]\["block"\]/,
+      )
+    },
+  )
 
   it("serves every baseline MCP tool with a command", () => {
     expect(Object.keys(BASELINE_MCP_TOOLS)).toHaveLength(10)

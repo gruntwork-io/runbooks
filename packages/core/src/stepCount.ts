@@ -11,6 +11,7 @@ import { bugInRunbooksError } from "./errors/bug.ts"
 type Shown = Pick<BlockSummary | BlockView, "class"> & {
   readonly status?: BlockStatus | undefined
   readonly markedDone?: boolean | undefined
+  readonly checkingSavedLogin?: boolean | undefined
 }
 
 export function statusOf(shown: Shown | undefined): BlockStatus | undefined {
@@ -68,6 +69,8 @@ export interface CountedStep {
   readonly state: StepState
   readonly failed: boolean
   readonly running: boolean
+  /** A sign-in that counts as done while the login saved with the session is checked again. */
+  readonly checking: boolean
 }
 
 export interface StepCount {
@@ -79,6 +82,8 @@ export interface StepCount {
   readonly running: number
   readonly next: CountedStep | undefined
 }
+
+const checking = (view: Shown | undefined): boolean => view?.checkingSavedLogin === true
 
 function stepDone(block: DocumentBlock, view: Shown | undefined, instructionMode: boolean) {
   if (markedIn(view, instructionMode)) return true
@@ -104,24 +109,30 @@ export function countSteps(
     const form = ownForms.get(block.index)
     if (block._tag === "Misconfigured" || form?._tag === "Misconfigured") return "cantRun"
     const view = viewOf(block)
-    if (stepDone(block, view, instructionMode)) return "done"
+    if (checking(view) || stepDone(block, view, instructionMode)) return "done"
     const status = statusOf(view)
     const waits =
       !instructionMode &&
       status?._tag === "Blocked" &&
-      !status.by.every((blocker) => "block" in blocker && blocker.block === form?.id)
+      !status.by.every(
+        (blocker) =>
+          ("block" in blocker && blocker.block === form?.id) ||
+          (blocker._tag === "WaitingFor" && checking(views.get(blocker.block))),
+      )
     return waits ? "waiting" : "open"
   }
   const counted = (block: DocumentBlock): CountedStep => {
     const state = stateOf(block)
     const status = state === "cantRun" ? undefined : statusOf(viewOf(block))
+    const checks = state === "done" && checking(viewOf(block))
     return {
       index: block.index,
       block,
       state,
       failed:
         state !== "done" && status?._tag === "Failed" && status.error._tag !== "TaskCancelled",
-      running: status?._tag === "Running",
+      running: !checks && status?._tag === "Running",
+      checking: checks,
     }
   }
   const steps = stepsAmong(framedBlocksIn(document.tree, document.blocks))
