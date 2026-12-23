@@ -327,6 +327,8 @@ By default, the block looks for credentials in the standard Google environment v
 | `'gcloud'` | The active gcloud configuration's project, region and zone, with those Application Default Credentials. For a user's login, a configuration set up for another user is refused, with a message naming both: list `'adc'` to take the credentials without the configuration's settings |
 | `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a key. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per GoogleAuth block |
 
+The paths in `GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_CONFIG` must be absolute. A relative one is refused, and the block names the variable.
+
 `detectCredentials={false}` turns detection off: the user always signs in, and the block has nothing to look in again, so it offers **Check again** only when it can't sign in at all, such as when a tool it needs is missing.
 
 The block looks once the runbook is trusted, at each source in order, and offers the first credentials it finds that fit the block: that reach the project it pins, and grant the scopes it requires. Credentials that don't fit don't stop it: it goes on to the next source. At a `{ block }` source whose block hasn't run yet, it waits for that block, and shows that it does, before it looks at any source after it. Once that block has run, the block looks at its outputs. If that block failed, or its outputs hold no credentials, or credentials that don't work, the block goes on to the next source.
