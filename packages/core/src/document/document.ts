@@ -215,6 +215,13 @@ export const SharedProps = Schema.Struct({
         'Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean. A string can hold `{{ .inputs.<name> }}`, `{{ .outputs.<block>.<key> }}`, and `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}` whose condition is a value, or `eq` or `ne` of two values: no pipe or other function. The block waits for each value a condition reads and each value in the text a condition picks, and for none in the text left out. Variables `envFrom` gives are overridden.',
     }),
   ),
+  exclusive: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running.",
+      default: false,
+    }),
+  ),
   showWhenBlock: Schema.optionalKey(
     ShowWhenBlock.annotate({
       description:

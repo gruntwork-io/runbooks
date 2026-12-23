@@ -49,7 +49,6 @@ export const check = defineTask({
   references: { repository: "repository" },
   scripts,
   timeLimit: scriptTimeLimit,
-  exclusive: (p) => p.exclusive === true,
   provides: ["env"],
   effects: ["process"],
   icon: "circle-question-mark",

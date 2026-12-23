@@ -134,7 +134,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
   return {
     ...TOY_REGISTRY,
     Run: scripted,
-    Solo: defineTask({ ...scripted, name: "Solo", exclusive: (p) => p.shell !== "beside" }),
+    Solo: defineTask({ ...scripted, name: "Solo" }),
     Quiet: defineTask({ ...scripted, name: "Quiet", effects: [] }),
     Wrap: defineTask({
       ...scripted,
@@ -2028,9 +2028,9 @@ describe("Engine exclusive runs", () => {
   it("holds every task that runs commands while one that runs alone runs, naming it, and lets the others run", async () => {
     const gate = makeGate()
     const runbook = [
-      '<Solo id="migrate" command="migrate" />',
+      '<Solo exclusive id="migrate" command="migrate" />',
       '<Run id="build" command="ok" />',
-      '<Solo id="seed" command="ok" />',
+      '<Solo exclusive id="seed" command="ok" />',
       '<Solo id="beside" shell="beside" command="ok" />',
       '<Quiet id="note" command="ok" />',
     ].join("\n\n")
@@ -2075,7 +2075,7 @@ describe("Engine exclusive runs", () => {
     const gate = makeGate()
     const cancelled = makeGate()
     const runbook = [
-      '<Solo id="migrate" command="migrate" />',
+      '<Solo exclusive id="migrate" command="migrate" />',
       '<Run id="build" command="ok" />',
       '<Run id="lint" command="lint" />',
     ].join("\n\n")
@@ -2137,7 +2137,7 @@ describe("Engine exclusive runs", () => {
     const runbook = [
       '<Run id="build" command="build" />',
       '<Run id="lint" command="lint" />',
-      '<Solo id="migrate" command="ok" />',
+      '<Solo exclusive id="migrate" command="ok" />',
       '<Solo id="beside" shell="beside" command="ok" />',
       '<Quiet id="note" command="note" />',
     ].join("\n\n")
@@ -2180,7 +2180,9 @@ describe("Engine exclusive runs", () => {
   it("holds a done task that runs commands from running again while one that runs alone runs, and offers it no run", async () => {
     const gate = makeGate()
     await withEngine(
-      ['<Run id="build" command="ok" />', '<Solo id="migrate" command="migrate" />'].join("\n\n"),
+      ['<Run id="build" command="ok" />', '<Solo exclusive id="migrate" command="migrate" />'].join(
+        "\n\n",
+      ),
       { migrate: gated(gate), ok },
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
@@ -2206,7 +2208,7 @@ describe("Engine exclusive runs", () => {
   it("holds the tasks that run commands in the step that starts one that runs alone", async () => {
     const gate = makeGate()
     const runbook = [
-      '<Solo id="migrate" command="migrate" />',
+      '<Solo exclusive id="migrate" command="migrate" />',
       '<Run id="build" command="ok" />',
       '<Quiet id="note" command="ok" />',
     ].join("\n\n")
@@ -2249,7 +2251,7 @@ describe("Engine exclusive runs", () => {
     const gate = makeGate()
     const runbook = [
       '<Run id="build" command="build" />',
-      '<Solo id="migrate" command="ok" />',
+      '<Solo exclusive id="migrate" command="ok" />',
       '<Quiet id="note" command="ok" />',
     ].join("\n\n")
     await withEngine(

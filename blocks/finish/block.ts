@@ -58,7 +58,6 @@ export const finish = defineTask({
   references: { repository: "repository" },
   scripts,
   timeLimit: scriptTimeLimit,
-  exclusive: (p) => p.exclusive === true,
   provides: ["env"],
   effects: ["process"],
   icon: "flag",

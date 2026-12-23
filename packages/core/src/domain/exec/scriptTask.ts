@@ -57,13 +57,6 @@ export const scriptProps = {
       default: DEFAULT_TIMEOUT_MS,
     }),
   ),
-  exclusive: Schema.optionalKey(
-    Schema.Boolean.annotate({
-      description:
-        "Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running.",
-      default: false,
-    }),
-  ),
   repository: Schema.optionalKey(
     BlockId.annotate({
       description:
@@ -77,7 +70,6 @@ export interface ScriptProps {
   readonly path?: RunbookPath
   readonly outputs?: ReadonlyArray<string>
   readonly timeoutMs?: number
-  readonly exclusive?: boolean
   readonly repository?: BlockId
 }
 

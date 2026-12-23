@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BLOCK_ENV, BlockId } from "@runbooks/blocks-core/contract"
+import { BLOCK_ENV, BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
@@ -72,11 +72,19 @@ import { branchProblem } from "./branch.ts"
 import { runPullRequest } from "./run.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
+
+const hanging = defineTask({
+  ...TOY_REGISTRY.Run,
+  name: "Hangs",
+  run: () => Stream.never,
+})
+
 const REGISTRY = {
   ...TOY_REGISTRY,
   Run: runWritingEnv,
   Bash: { ...TOY_REGISTRY.Bash, of: runWritingEnv },
   GitPullRequest: gitPullRequest,
+  Hangs: hanging,
 }
 const blockId = Schema.decodeSync(BlockId)
 const decodeProps = Schema.decodeUnknownSync(gitPullRequest.props)
@@ -2992,17 +3000,23 @@ describe("Two GitPullRequest blocks on one page", () => {
     "pr-infra": "fake-github-token-infra-7a1c",
     "pr-platform": "fake-github-token-platform-3b2e",
   }
-  const pullRequest = (id: PrBlock) =>
-    `<GitPullRequest id="${id}" title="Open ${PAGE[id].repository}'s request" provider="github" repository="${PAGE[id].repository}" env={{ GITHUB_TOKEN: "${TOKEN[id]}" }} prefilledPullRequestTitle="Change ${PAGE[id].repository}" prefilledBranchName="${PAGE[id].branch}" />`
-  const PAGE_RUNBOOK = [
-    '<Clone id="infra" url="https://github.com/acme/infra" />',
-    '<Clone id="platform" url="https://github.com/acme/platform" />',
-    pullRequest("pr-infra"),
-    pullRequest("pr-platform"),
-  ].join("\n\n")
+  const pullRequest = (id: PrBlock, more = "") =>
+    `<GitPullRequest id="${id}"${more} title="Open ${PAGE[id].repository}'s request" provider="github" repository="${PAGE[id].repository}" env={{ GITHUB_TOKEN: "${TOKEN[id]}" }} prefilledPullRequestTitle="Change ${PAGE[id].repository}" prefilledBranchName="${PAGE[id].branch}" />`
+  const pageRunbook = (infra = "") =>
+    [
+      '<Clone id="infra" url="https://github.com/acme/infra" />',
+      '<Clone id="platform" url="https://github.com/acme/platform" />',
+      pullRequest("pr-infra", infra),
+      pullRequest("pr-platform"),
+      '<Hangs id="build" />',
+    ].join("\n\n")
 
   const onPage = <A>(
-    { holds, fails = new Set() }: { holds: ReadonlySet<string>; fails?: ReadonlySet<string> },
+    {
+      holds,
+      fails = new Set(),
+      infra,
+    }: { holds: ReadonlySet<string>; fails?: ReadonlySet<string>; infra?: string },
     use: (page: {
       readonly client: EngineClient
       readonly session: SessionId
@@ -3102,7 +3116,7 @@ describe("Two GitPullRequest blocks on one page", () => {
           Effect.provide(testSessionStore()),
           Effect.provide(
             Layer.mergeAll(
-              Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: PAGE_RUNBOOK }, ["/rb"])),
+              Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: pageRunbook(infra) }, ["/rb"])),
               makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
               git,
               forge,
@@ -3117,6 +3131,40 @@ describe("Two GitPullRequest blocks on one page", () => {
   const FAILURE = "pr-platform's create broke, 9f2d"
 
   const linesOf = (view: BlockView) => asTask(view).log?.lines.map((line) => line.text) ?? []
+
+  it("with `exclusive` on the first, it holds the second while it runs, and waits for the second or a command that is running", async () => {
+    const whileRunning = (runs: PrBlock, held: PrBlock) =>
+      onPage({ holds: new Set([PAGE[runs].branch]), infra: " exclusive" }, (page) =>
+        Effect.gen(function* () {
+          yield* page.client.RunBlock(page.target(runs))
+          yield* Deferred.await(page.reached)
+          const { status } = asTask(yield* page.client.GetBlock(page.target(held)))
+          yield* Deferred.succeed(page.release, undefined)
+          yield* page.client.WaitForBlock({ ...page.target(runs), timeoutMillis: 10_000 })
+          return status
+        }),
+      )
+    expect(await whileRunning("pr-infra", "pr-platform")).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("pr-infra"), runsAlone: "running" }],
+    })
+    expect(await whileRunning("pr-platform", "pr-infra")).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("pr-platform"), runsAlone: "waiting" }],
+    })
+    const whileACommandRuns = await onPage({ holds: new Set(), infra: " exclusive" }, (page) =>
+      Effect.gen(function* () {
+        yield* page.client.RunBlock(page.target("build"))
+        const { status } = asTask(yield* page.client.GetBlock(page.target("pr-infra")))
+        yield* page.client.CancelBlock(page.target("build"))
+        return status
+      }),
+    )
+    expect(whileACommandRuns).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("build"), runsAlone: "waiting" }],
+    })
+  })
 
   it("each shows only its own log, status, request and outputs, the second started while the first runs", async () => {
     const seen = await onPage({ holds: new Set([PAGE["pr-infra"].branch]) }, (page) =>

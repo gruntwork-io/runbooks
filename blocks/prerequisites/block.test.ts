@@ -71,7 +71,6 @@ const solo = defineTask({
   outputs: () => ({}),
   run: () => Stream.never,
   instruction: () => [],
-  exclusive: () => true,
 })
 
 const installer = defineTask({
@@ -826,8 +825,8 @@ describe("beside an exclusive task", () => {
   it("waits while one runs, and holds one back while it runs, as a task that runs processes does", async () => {
     // The stand-in's processes take 300ms to end, so the check is still running when `seed` is asked.
     const runbook = [
-      '<Solo id="migrate" />',
-      '<Solo id="seed" />',
+      '<Solo exclusive id="migrate" />',
+      '<Solo exclusive id="seed" />',
       block('id="tools" title="Tools"', "tools:\n  - git"),
     ].join("\n\n")
     const slow = computer(USUAL, { delayMs: 300 })
@@ -858,6 +857,40 @@ describe("beside an exclusive task", () => {
     expect(seedWhileChecking).toEqual({
       _tag: "Blocked",
       by: [{ _tag: "Exclusive", block: blockId("tools"), runsAlone: "waiting" }],
+    })
+  })
+
+  it("with `exclusive` itself, holds back a task that runs processes while it runs, and waits for one that is running", async () => {
+    const runbook = [
+      '<Solo id="migrate" />',
+      '<Solo id="seed" />',
+      block('id="tools" title="Tools" exclusive', "tools:\n  - git"),
+    ].join("\n\n")
+    const [seed, tools] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("migrate")
+          const whileSeeding = statusOf(yield* s.block("tools"))
+          yield* s.stop("migrate")
+          yield* s.start("tools")
+          const whileChecking = statusOf(yield* s.block("seed"))
+          yield* s.client.WaitForBlock({
+            session: s.session,
+            block: blockId("tools"),
+            timeoutMillis: 10_000,
+          })
+          return [whileChecking, whileSeeding] as const
+        }),
+      computer(USUAL, { delayMs: 300 }),
+    )
+    expect(seed).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("tools"), runsAlone: "running" }],
+    })
+    expect(tools).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("migrate"), runsAlone: "waiting" }],
     })
   })
 })

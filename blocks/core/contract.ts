@@ -699,7 +699,6 @@ export interface TaskBlock<
   readonly question?: TaskQuestion<P, N, C, R>
   readonly scripts?: TaskScripts<NoInfer<P>>
   readonly timeLimit?: (p: P) => number | undefined
-  readonly exclusive?: (p: P) => boolean
   readonly freshPath?: true
   readonly templates?: Templates<P>
   readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
@@ -1072,7 +1071,6 @@ export const BEFORE_TRUST = {
   sources: true,
   language: true,
   timeLimit: true,
-  exclusive: true,
   listed: true,
   sourceFolders: true,
   checkResumed: false,

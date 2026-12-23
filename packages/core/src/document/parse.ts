@@ -266,6 +266,7 @@ function takes(block: AnyBlock, key: SharedKey): boolean {
       return classTakes(block).run
     case "envFrom":
     case "env":
+    case "exclusive":
       return classTakes(block).run && effectsOf(block).includes("process")
     case "suggestFrom":
       return classTakes(block).fields && block.ignoredSettings !== undefined

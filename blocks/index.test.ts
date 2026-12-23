@@ -257,7 +257,6 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         paths: block.paths?.(p, new Map()),
         scripts: block.scripts?.sources(p),
         timeLimit: block.timeLimit?.(p),
-        exclusive: block.exclusive?.(p),
         rendered: templateTexts(block, p, "boilerplate"),
         filled: templateTexts(block, p, "runbooks"),
         labels: block.labels?.(p, new Map()),
@@ -544,6 +543,46 @@ describe("a task's prop whose names envFrom holds now", () => {
           `\`${signIn.before}\` is part of \`envFrom\` now. In place of \`${signIn.before}\`, write envFrom={[{ id: "login", ${signIn.list}: ["billing"] }]}.`,
         ])
       }
+  })
+})
+
+describe("exclusive", () => {
+  const problemsWith = (tag: string, written: string) => {
+    const result = parseRunbook(`<${tag} id="a" title="t" ${written} />`, registry, {
+      file: "/rb/runbook.mdx",
+      appVersion: "9.9.9",
+    })
+    return result._tag === "Parsed"
+      ? [...configErrors(result), ...result.document.warnings].flatMap(({ location, message }) =>
+          location.prop === "exclusive" ? [message] : [],
+        )
+      : [result._tag]
+  }
+  const all = Object.keys(registry).flatMap((tag) =>
+    blocksOf(registry, tag).map((block) => ({ tag, block })),
+  )
+  const runsCommands = ({ block }: (typeof all)[number]) =>
+    block.class === "task" && block.effects.includes("process")
+
+  it("is a prop of every task that runs commands, where a value that isn't true or false is an error", () => {
+    const tags = all.filter(runsCommands).map(({ tag }) => tag)
+    expect(tags.length).toBeGreaterThan(1)
+    for (const tag of tags) {
+      expect([tag, problemsWith(tag, "exclusive")]).toEqual([tag, []])
+      expect([tag, problemsWith(tag, 'exclusive="yes"')]).toEqual([
+        tag,
+        [expect.stringContaining(`the \`exclusive\` prop of <${tag}>`)],
+      ])
+    }
+  })
+
+  it("is ignored, with a warning, on every other block", () => {
+    const tags = all.filter((each) => !runsCommands(each)).map(({ tag }) => tag)
+    expect(tags).not.toEqual([])
+    for (const tag of tags)
+      expect(problemsWith(tag, "exclusive")).toEqual([
+        `<${tag}> has no \`exclusive\` prop, so it is ignored.`,
+      ])
   })
 })
 

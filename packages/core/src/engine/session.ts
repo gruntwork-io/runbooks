@@ -1964,11 +1964,11 @@ function formOutputsOf(node: BlockNode): FormOutputDecls {
 
 function runnableOf(node: BlockNode): Option.Option<Runnable> {
   if (node._tag === "Misconfigured" || node.class !== "task") return Option.none()
-  const { block, props } = node
+  const { block, props, shared } = node
   return Option.some({
     node,
     outputs: block.outputs(props),
-    exclusive: block.exclusive?.(props) ?? false,
+    exclusive: shared.exclusive === true,
     staysDone: staysDoneOf(block, props),
     listsRepository: block.repository?.listed?.(props) ?? true,
     runsCommands: block.effects.includes("process"),

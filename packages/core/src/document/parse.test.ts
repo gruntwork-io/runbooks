@@ -4074,6 +4074,7 @@ describe("writtenProps", () => {
         "dependsOn",
         "envFrom",
         "env",
+        "exclusive",
         "showWhenBlock",
       ),
       ...["githubAuthId", "gitAuthId", "awsAuthId", "googleAuthId", "azureAuthId"].map((name) => ({
