@@ -4766,8 +4766,18 @@ describe("the token a clone sends", () => {
     const both = { GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: TOKEN, ...hosts }
     const give = (host: string, named: string) =>
       ` To clone a private repository, give this block a token for ${host}, with ${named}, then run it again.`
+    const condition =
+      " If git.acme.dev is a GitHub Enterprise server, give this block a token for it, with GITHUB_HOST=git.acme.dev"
     expect(await note("https://git.acme.dev/acme/infra", both)).toEndWith(
-      give("git.acme.dev", "GITHUB_HOST=git.acme.dev or GITLAB_HOST=git.acme.dev"),
+      `${condition}, or if it is a self-managed GitLab, with GITLAB_HOST=git.acme.dev, then run it again.`,
+    )
+    expect(
+      await note("https://git.acme.dev/acme/infra", { GITHUB_TOKEN: TOKEN, ...hosts }),
+    ).toEndWith(`${condition}, then run it again.`)
+    expect(
+      await note("https://git.acme.dev/acme/infra", { GITLAB_TOKEN: TOKEN, ...hosts }),
+    ).toEndWith(
+      " If git.acme.dev is a self-managed GitLab, give this block a token for it, with GITLAB_HOST=git.acme.dev, then run it again.",
     )
     expect(await note(REPO_URL, both)).toEndWith(give("github.com", "GITHUB_HOST=github.com"))
     expect(await note("https://gitlab.com/acme/infra", both)).toEndWith(

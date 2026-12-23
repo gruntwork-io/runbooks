@@ -1660,7 +1660,7 @@ describe("GitPullRequest's run", () => {
     )
     const neither = await run({}, { repo: corp }, { env: { GITLAB_TOKEN: GITLAB } })
     expect(neither.failure).toBe(
-      "Neither token is for git.acme.dev, the host of this repository's origin: GITHUB_TOKEN is for github.com, and GITLAB_TOKEN is for gitlab.com. Give this block a token for git.acme.dev, with GITHUB_HOST=git.acme.dev or GITLAB_HOST=git.acme.dev, then run it again.",
+      "Neither token is for git.acme.dev, the host of this repository's origin: GITHUB_TOKEN is for github.com, and GITLAB_TOKEN is for gitlab.com. If git.acme.dev is a GitHub Enterprise server, give this block a token for it, with GITHUB_HOST=git.acme.dev, or if it is a self-managed GitLab, with GITLAB_HOST=git.acme.dev, then run it again.",
     )
     const nowhere = await run(
       {},
