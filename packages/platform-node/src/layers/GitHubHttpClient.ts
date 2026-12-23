@@ -1,5 +1,5 @@
 import { Effect, Layer, Option, Redacted, Result, Schema, SchemaIssue } from "effect"
-import { GitHubClient } from "@runbooks/core/services/GitHubClient"
+import { DEVICE_CODE_SECONDS, GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitHubClientShape, GitHubRepo } from "@runbooks/core/services/GitHubClient"
 import type { ForgeRef, TokenValidation } from "@runbooks/core/services/ForgeClient"
 import { GitHubApiError } from "@runbooks/core/errors"
@@ -46,9 +46,6 @@ const resolveHost = (host?: string): Effect.Effect<string, GitHubApiError> => {
 
 /** RFC 8628 §3.2: with no interval given, a client polls every 5 seconds. */
 const DEFAULT_POLL_SECONDS = 5
-
-/** GitHub's device code lasts 15 minutes. */
-const DEFAULT_CODE_SECONDS = 900
 
 const PollSeconds = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
@@ -299,7 +296,7 @@ export const makeGitHubHttpClient = (
           userCode: data.user_code,
           verificationUri: data.verification_uri,
           interval: data.interval ?? DEFAULT_POLL_SECONDS,
-          expiresIn: data.expires_in ?? DEFAULT_CODE_SECONDS,
+          expiresIn: data.expires_in ?? DEVICE_CODE_SECONDS,
         }
       }),
 

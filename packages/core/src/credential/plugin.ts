@@ -1,5 +1,16 @@
 import path from "node:path"
-import { Effect, Exit, Layer, Option, Redacted, Schema, Scope, Semaphore, Stream } from "effect"
+import {
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Predicate,
+  Redacted,
+  Schema,
+  Scope,
+  Semaphore,
+  Stream,
+} from "effect"
 import {
   CredentialError,
   MAX_REACH_ID,
@@ -22,14 +33,16 @@ import { errorMessage } from "../errors/message.ts"
 import { ISSUES_URL } from "../engine/protocol.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { bugInRunbooks } from "../errors/bug.ts"
-import { quoteLines } from "../services/ProcessSpawner.ts"
+import { characterCount, quoteLines } from "../services/ProcessSpawner.ts"
 import {
   type Constraints,
+  CHOICE_PARENT_TOO_LONG,
   type CredentialEnv,
   type CredentialProvider,
   CredentialProviders,
   type CredentialValue,
   Identity,
+  MAX_CHOICE_PARENT,
   type ProviderConfig,
   ProviderInfo,
   type Reached,
@@ -48,6 +61,7 @@ export const CREDENTIAL_LIMITS = {
   targets: 120_000,
   select: 120_000,
   reach: 45_000,
+  choices: 30_000,
   env: 120_000,
   signOut: 60_000,
   signIn: 15 * 60_000,
@@ -65,6 +79,7 @@ export const CREDENTIAL_CALL_BOUNDS = {
       CREDENTIAL_LIMITS.targets,
       CREDENTIAL_LIMITS.select,
       CREDENTIAL_LIMITS.reach,
+      CREDENTIAL_LIMITS.choices,
       CREDENTIAL_LIMITS.env,
       CREDENTIAL_LIMITS.signOut,
     ),
@@ -91,6 +106,7 @@ const SignInTo: StreamMethod<Wire.SignInToParams, Wire.SignInPrompt, Wire.SignIn
   ...method("signInTo", Wire.SignInToParams, Wire.SignInToResult),
   notification: { method: "signIn.prompt", params: Wire.SignInPrompt },
 }
+const Choices = method("choices", Wire.ChoicesParams, Wire.ChoicesResult)
 const Env = method("env", Schema.Struct({}), Wire.EnvResult)
 const SignOut = method("signOut", Schema.Struct({}), Wire.SignOutResult)
 
@@ -102,7 +118,7 @@ export const CREDENTIAL_PROTOCOL: PluginProtocol<
   kind: "credential",
   errorKinds: Wire.ErrorKind.literals,
   configure: Configure,
-  methods: [Detect, SignIn, Targets, Select, Reach, SignInTo, Env, SignOut],
+  methods: [Detect, SignIn, Targets, Select, Reach, SignInTo, Choices, Env, SignOut],
 }
 
 const fixedPartOf = (info: ProviderInfo) =>
@@ -115,7 +131,7 @@ export const stringsIn = (value: unknown): ReadonlyArray<string> => {
   while (pending.length > 0) {
     const next = pending.pop()
     if (typeof next === "string") found.push(next)
-    else if (typeof next === "object" && next !== null && !seen.has(next)) {
+    else if (Predicate.isObjectOrArray(next) && !seen.has(next)) {
       seen.add(next)
       for (const [key, inner] of Object.entries(next)) {
         if (!Array.isArray(next)) found.push(key)
@@ -385,6 +401,7 @@ export const openPluginProvider = (
         sources: configured.sources,
         requirements: configured.requirements,
         names: configured.names,
+        ...(configured.choiceLists === undefined ? {} : { choiceLists: configured.choiceLists }),
       }).pipe(
         Effect.mapError(() => failed(`${name} described itself in a way this app cannot use.`)),
       )
@@ -585,7 +602,11 @@ export const openPluginProvider = (
               ...Option.match(typed, { onNone: () => ({}), onSome: (text) => ({ typed: text }) }),
             })
             yield* noSecretIn("a target", result.targets)
-            return result.targets.map(({ id, name: label }): Target => ({ id, name: label }))
+            const targets = result.targets.map(({ id, name: label }): Target => ({
+              id,
+              name: label,
+            }))
+            return result.more === true ? Object.assign(targets, { more: true as const }) : targets
           }),
         ),
 
@@ -625,6 +646,29 @@ export const openPluginProvider = (
             ),
           ),
         ),
+
+      choices: (list, parent) =>
+        Option.exists(parent, (id) => characterCount(id) > MAX_CHOICE_PARENT)
+          ? Effect.fail(
+              new CredentialError({
+                kind: "invalidParams",
+                message: CHOICE_PARENT_TOO_LONG,
+              }),
+            )
+          : withSession((session) =>
+              Effect.gen(function* () {
+                const result = yield* session.call(Choices, {
+                  list,
+                  ...Option.match(parent, { onNone: () => ({}), onSome: (id) => ({ parent: id }) }),
+                })
+                yield* noSecretIn("a choice", result.choices)
+                return result.choices.flatMap(({ value, label, detail, unavailable }) =>
+                  unavailable === undefined
+                    ? [{ value, label, ...(detail === undefined ? {} : { detail }) }]
+                    : [],
+                )
+              }),
+            ),
 
       env: withSession((session) => Effect.flatMap(session.call(Env, {}), envOf)),
 

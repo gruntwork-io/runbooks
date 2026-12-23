@@ -15,7 +15,7 @@ import { EVENTS_AHEAD, follow, type Live } from "./live.ts"
 import { makeSettingsStore, type SettingsStore } from "./settings.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const HASH = `sha256:${"0".repeat(64)}`
 const RELOADED = `sha256:${"1".repeat(64)}`
 

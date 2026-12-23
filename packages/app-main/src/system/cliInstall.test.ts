@@ -3,11 +3,11 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 import { spawn, spawnSync } from "node:child_process"
+import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
 import { launchArgument } from "../launch.ts"
 import {
   LAUNCHER_MARKER,
   resolveLaunchTarget,
-  shellSingleQuote,
   renderTemplate,
   renderUnixLauncher,
   renderAppImageLauncher,
@@ -226,7 +226,7 @@ describe("renderUnixLauncher", () => {
   })
 
   it("quotes a path with a single quote in it", () => {
-    expect(shellSingleQuote("/Users/o'brien/Runbooks")).toBe("'/Users/o'\\''brien/Runbooks'")
+    expect(shellQuote("/Users/o'brien/Runbooks")).toBe("'/Users/o'\\''brien/Runbooks'")
     expect(renderUnixLauncher("/Users/o'brien/Runbooks")).toContain(
       `runbooks_app='/Users/o'\\''brien/Runbooks'\n`,
     )
@@ -321,7 +321,7 @@ describe("renderUnixLauncher", () => {
       const scriptArgs =
         process.platform === "darwin"
           ? ["-q", "/dev/null", launcher, "."]
-          : ["-q", "-e", "-c", `${shellSingleQuote(launcher)} .`, "/dev/null"]
+          : ["-q", "-e", "-c", `${shellQuote(launcher)} .`, "/dev/null"]
       try {
         const result = spawnSync("script", scriptArgs, {
           env: { ...process.env, SHELL: "/bin/sh", INFO: info, GO: go, SURVIVED: survived },

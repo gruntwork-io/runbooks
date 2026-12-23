@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Clock, Effect, Layer, Option, Result, Schema } from "effect"
+import { Clock, Effect, Layer, Option, Predicate, Result, Schema } from "effect"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   memoryPluginProcess,
@@ -11,7 +11,7 @@ import { PROTOCOL_VERSION } from "../plugin/transport.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
 import { ANSWER_BEFORE_LIMIT_MILLIS, pluginCredentialProviders } from "./plugin.ts"
-import { CredentialProviders, type ReachStatus } from "./provider.ts"
+import { type Choice, CredentialProviders, type ReachStatus } from "./provider.ts"
 import { listed as listedUpTo } from "./rustDebug.ts"
 import { OWNER_ONLY_FILE_MODE } from "./stateDir.ts"
 import { trimLikeRust } from "@runbooks/blocks-core/given"
@@ -106,6 +106,10 @@ export interface FakeTarget {
   readonly domain?: string
   readonly unlisted?: true
   readonly read?: "refused" | "unavailable"
+}
+
+export interface FakeChoice extends Choice {
+  readonly parent?: string
 }
 
 interface RefusedRead {
@@ -239,6 +243,7 @@ export interface FakeScript {
     readonly badId?: string
     readonly field?: string
   }
+  readonly choices?: { readonly [list: string]: ReadonlyArray<FakeChoice> }
   readonly refuse?: { readonly [method: string]: PluginRefusal }
   readonly faults?: ReadonlyArray<FakeFault>
 }
@@ -520,6 +525,7 @@ export const fakeCredentialPlugin =
             sources: Object.keys(script.named ?? {}),
             requirements: script.requirements,
             names: fakeNames(script),
+            ...(script.choices === undefined ? {} : { choiceLists: Object.keys(script.choices) }),
             protocolVersion: PROTOCOL_VERSION,
             driverVersion: "0.0.0-fake",
           } satisfies Wire.ConfigureResult
@@ -771,8 +777,7 @@ export const fakeCredentialPlugin =
           const text = yield* Effect.orElseSucceed(files.readFile(file), () => "")
           try {
             const held: unknown = JSON.parse(text)
-            return typeof held === "object" &&
-              held !== null &&
+            return Predicate.isObjectOrArray(held) &&
               "token" in held &&
               typeof held.token === "string"
               ? held.token
@@ -1130,17 +1135,12 @@ export const fakeCredentialPlugin =
 
       const reach = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
-          const held =
-            typeof params === "object" && params !== null && "ids" in params
-              ? params.ids
-              : undefined
+          const held = Predicate.isObjectOrArray(params) && "ids" in params ? params.ids : undefined
           const asked = Array.isArray(held) ? held.length : 0
           const checks = yield* reachLevel(
             script,
             "reach",
-            typeof params === "object" && params !== null && "level" in params
-              ? String(params.level)
-              : "",
+            Predicate.isObjectOrArray(params) && "level" in params ? String(params.level) : "",
           )
           if (asked > MAX_REACH_IDS)
             return yield* invalid(`reach: ids holds ${asked} ids, more than ${MAX_REACH_IDS}`)
@@ -1202,6 +1202,25 @@ export const fakeCredentialPlugin =
           signedInTo.add(lowerCase(target.id))
           state.lost = checks.putBackFails
           return {}
+        })
+
+      const choices = (script: FakeScript, params: unknown) =>
+        Effect.gen(function* () {
+          const { list, parent } = yield* decodeParams(Wire.ChoicesParams, params, "choices")
+          const lists = script.choices ?? {}
+          const listed = Object.hasOwn(lists, list) ? lists[list] : undefined
+          if (listed === undefined)
+            return yield* invalid(`choices: this plugin has no list ${shownName(list)}`)
+          if (signedIn === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
+          return {
+            choices: listed
+              .filter((choice) => parent === undefined || choice.parent === parent)
+              .map(({ value, label, detail }) => ({
+                value,
+                label,
+                ...(detail === undefined ? {} : { detail }),
+              })),
+          } satisfies Wire.ChoicesResult
         })
 
       const env = (config: Configured) =>
@@ -1403,6 +1422,8 @@ export const fakeCredentialPlugin =
                 return yield* reach(config.script, params)
               case "signInTo":
                 return yield* signInTo(config.script, params, notify)
+              case "choices":
+                return yield* choices(config.script, params)
               case "env":
                 return yield* env(config)
               case "signOut":

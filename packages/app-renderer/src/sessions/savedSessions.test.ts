@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { DateTime, Effect, Exit, Fiber, Schema } from "effect"
-import { type EngineClient, SavedSessionSummary, SessionId } from "@runbooks/core/protocol"
+import {
+  type EngineClient,
+  SavedSessionSummary,
+  SessionId,
+  SessionName,
+} from "@runbooks/core/protocol"
 import { type EngineBridge, makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
 import {
@@ -11,17 +16,22 @@ import {
   sessionMenuRecent,
 } from "./savedSessions.ts"
 
+const sessionName = Schema.decodeSync(SessionName)
+
 const rowOf = (
   name: string,
   fields: { openedBy?: "person" | "agent"; runbookFound?: boolean } = {},
 ) => ({
-  session: Schema.decodeSync(SessionId)(name),
+  session: name as SessionId,
   runbookFound: true,
   ...fields,
 })
 
 describe("what a delete that stops halfway says", () => {
-  const target = { name: "calm-cedar", session: Schema.decodeSync(SessionId)("s1") }
+  const target = {
+    name: sessionName("calm-cedar"),
+    session: "00000000-0000-7000-8000-000000000001" as SessionId,
+  }
   const saidFor = (answer: unknown, platform: "darwin" | "win32") =>
     Effect.runPromise(
       Effect.scoped(
@@ -67,15 +77,15 @@ describe("the session menu's recent sessions", () => {
     name: string,
     fields: { openedBy?: "person" | "agent"; runbookFound?: boolean } = {},
   ): SavedSessionSummary => ({
-    session: Schema.decodeSync(SessionId)(name),
-    name,
+    session: name as SessionId,
+    name: sessionName(name),
     path: "/work/deploy/runbook.mdx",
     createdAt: DateTime.makeUnsafe(0),
     usedAt: DateTime.makeUnsafe(0),
     runbookFound: true,
     ...fields,
   })
-  const shown = Schema.decodeSync(SessionId)("shown")
+  const shown = "shown" as SessionId
   const names = (sessions: ReadonlyArray<SavedSessionSummary>) =>
     sessionMenuRecent(sessions, shown).map(({ name }) => name)
 
@@ -90,7 +100,7 @@ describe("the session menu's recent sessions", () => {
         savedAs("a"),
         savedAs("c"),
       ]),
-    ).toEqual(["behind", "b", "a"])
+    ).toEqual(["behind", "b", "a"].map((name) => sessionName(name)))
   })
 
   it("leave out the one on screen though the list has it closed", () => {
@@ -101,17 +111,13 @@ describe("the session menu's recent sessions", () => {
     const gone = Array.from({ length: 11 }, (_, at) =>
       savedAs(`gone-${at}`, { runbookFound: false }),
     )
-    expect(names([...gone, savedAs("found")])).toEqual(["found"])
+    expect(names([...gone, savedAs("found")])).toEqual([sessionName("found")])
   })
 })
 
 describe("where the focus goes after a delete", () => {
   const after = (rows: ReadonlyArray<ReturnType<typeof rowOf>>, deleted: string) => {
-    const to = focusAfterDelete(
-      rows,
-      Schema.decodeSync(SessionId)(deleted),
-      Schema.decodeSync(SessionId)("shown"),
-    )
+    const to = focusAfterDelete(rows, deleted as SessionId, "shown" as SessionId)
     return to === undefined ? "filter" : `${to.session} ${to.part}`
   }
   const [a, b, c, d] = [rowOf("a"), rowOf("b"), rowOf("c"), rowOf("d")]
@@ -170,10 +176,10 @@ const saved = (session: string, name: string, path: string) =>
   })
 
 const LISTED = [
-  saved("s1", "calm-cedar", "/work/network/runbook.mdx"),
-  saved("s2", "brave-badger", "/work/deploy/runbook.mdx"),
-  saved("s3", "quiet-otter", "/work/network/runbook.mdx"),
-  saved("s4", "swift-heron", "/work/Moved/runbook.mdx"),
+  saved("00000000-0000-7000-8000-000000000001", "calm-cedar", "/work/network/runbook.mdx"),
+  saved("00000000-0000-7000-8000-000000000002", "brave-badger", "/work/deploy/runbook.mdx"),
+  saved("00000000-0000-7000-8000-000000000003", "quiet-otter", "/work/network/runbook.mdx"),
+  saved("00000000-0000-7000-8000-000000000004", "swift-heron", "/work/Moved/runbook.mdx"),
 ]
 
 const shape = (groups: ReturnType<typeof groupByRunbook>) =>
@@ -182,23 +188,23 @@ const shape = (groups: ReturnType<typeof groupByRunbook>) =>
 describe("the Sessions dialog's groups", () => {
   it("groups by runbook in the order the engine lists, the shown runbook's first", () => {
     expect(shape(groupByRunbook(LISTED, "", "/work/deploy/runbook.mdx"))).toEqual([
-      ["/work/deploy/runbook.mdx", ["brave-badger"]],
-      ["/work/network/runbook.mdx", ["calm-cedar", "quiet-otter"]],
-      ["/work/Moved/runbook.mdx", ["swift-heron"]],
+      ["/work/deploy/runbook.mdx", [sessionName("brave-badger")]],
+      ["/work/network/runbook.mdx", [sessionName("calm-cedar"), sessionName("quiet-otter")]],
+      ["/work/Moved/runbook.mdx", [sessionName("swift-heron")]],
     ])
     expect(shape(groupByRunbook(LISTED, "", undefined))).toEqual([
-      ["/work/network/runbook.mdx", ["calm-cedar", "quiet-otter"]],
-      ["/work/deploy/runbook.mdx", ["brave-badger"]],
-      ["/work/Moved/runbook.mdx", ["swift-heron"]],
+      ["/work/network/runbook.mdx", [sessionName("calm-cedar"), sessionName("quiet-otter")]],
+      ["/work/deploy/runbook.mdx", [sessionName("brave-badger")]],
+      ["/work/Moved/runbook.mdx", [sessionName("swift-heron")]],
     ])
   })
 
   it("keeps the sessions whose name or runbook has the filter in it, ignoring case and spaces around it", () => {
     expect(shape(groupByRunbook(LISTED, "  moved ", undefined))).toEqual([
-      ["/work/Moved/runbook.mdx", ["swift-heron"]],
+      ["/work/Moved/runbook.mdx", [sessionName("swift-heron")]],
     ])
     expect(shape(groupByRunbook(LISTED, "OTTER", "/work/deploy/runbook.mdx"))).toEqual([
-      ["/work/network/runbook.mdx", ["quiet-otter"]],
+      ["/work/network/runbook.mdx", [sessionName("quiet-otter")]],
     ])
     expect(groupByRunbook(LISTED, "nothing", undefined)).toEqual([])
   })

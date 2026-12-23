@@ -267,16 +267,13 @@ export const dirPicker = defineForm({
   props: DirPickerProps,
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: () => ({ PATH: { field: PATH_FIELD } }),
   fields: (p) => Effect.succeed(formOf(p)),
   shown: {
     props: ["dirLabels", "dirLabelsExtra", "pathLabel", "pathLabelDescription"],
     markdown: ["pathLabelDescription"],
   },
-  cosmetic: ["title", "pathLabel", "pathLabelDescription"],
+  cosmetic: ["pathLabel", "pathLabelDescription"],
   viewData: {
     schema: DirPickerFolders,
     does: "list folders in the runbook's folder, or in a repository it uses",

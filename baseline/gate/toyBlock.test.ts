@@ -192,8 +192,6 @@ describe("a toy's block, read from the registry with the toys in", () => {
     props: Schema.Struct({ after: BlockId, loud: Schema.optionalKey(Schema.Boolean) }),
     children: { kind: "none" },
     references: { after: "run" },
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: [],
     outputs: (p): OutputDecls<string> => (p.loud === true ? { said: { sensitive: false } } : {}),
     run: () => Stream.empty,
@@ -375,7 +373,7 @@ describe("a toy's patch, read", () => {
 })
 
 describe("the toy block gate", () => {
-  it("runs, with the toy in, the fifteen unit tests known to read every block, its docs page or the frozen tags, each of which exists, and not itself", () => {
+  it("runs, with the toy in, the sixteen unit tests known to read every block, its docs page or the frozen tags, each of which exists, and not itself", () => {
     const runs = (file: string) =>
       UNIT_TESTS.some((named) => file === named || file.startsWith(`${named}/`))
     expect(
@@ -390,6 +388,7 @@ describe("the toy block gate", () => {
         "blocks/fakes.test.ts",
         "blocks/heldRequests.test.ts",
         "blocks/returningSignIn.test.ts",
+        "blocks/suggest.test.ts",
         "scripts/docs/coverage.test.ts",
         "scripts/docs/site-pages.test.ts",
         "scripts/import-graph.test.ts",

@@ -24,7 +24,7 @@ const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
 const RUNBOOK = "/work/demo/runbook.mdx"
-const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+const SESSION = "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"
 const HASH = `sha256:${"4".repeat(64)}`
 const DRAWN = `sha256:${"7".repeat(64)}`
 const blockId = Schema.decodeSync(BlockId)
@@ -133,6 +133,7 @@ const pageOf = (
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   return (
     <FollowingContext value={following}>

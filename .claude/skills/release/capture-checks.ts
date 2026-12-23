@@ -14,6 +14,10 @@ export const BASE_ENV = {
   GIT_COMMITTER_EMAIL: "ada@example.com",
 } as const
 
+export const ID_WORD = /^[A-Za-z0-9_-]+$/
+
+export const frameIdOf = (block: string): string => `runbook-block-${block.replaceAll("-", "_")}`
+
 const ENABLED_MS = 10_000
 
 export interface Clock {

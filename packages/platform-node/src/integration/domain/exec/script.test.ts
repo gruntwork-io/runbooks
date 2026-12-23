@@ -1,3 +1,4 @@
+import { PermissionBits } from "@runbooks/blocks-core/contract"
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer, Option, Redacted, Stream } from "effect"
 import { spawnSync } from "node:child_process"
@@ -299,7 +300,9 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
                 runbookFolder: {
                   path: file.runbookFolder,
                   files: Option.some(
-                    new Map([["helper.sh", { bytes: new Uint8Array(), mode: 0o644 }]]),
+                    new Map([
+                      ["helper.sh", { bytes: new Uint8Array(), mode: PermissionBits.make(0o644) }],
+                    ]),
                   ),
                   placeOf: () => undefined,
                 },

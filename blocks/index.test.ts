@@ -3,17 +3,23 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { inspect } from "node:util"
 import { Effect, Layer, Redacted, Result, Schema } from "effect"
-import { type BlockId, type Instruction, labelsOf } from "@runbooks/blocks-core/contract"
+import { type BlockId, type Instruction } from "@runbooks/blocks-core/contract"
 import { SUGGEST_PRINCIPAL } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
   blocksOf,
   cosmeticPropsOf,
+  folderOf,
   isAlias,
   registryProblems,
+  rolesPropOf,
+  staysDoneOf,
+  suggestsOf,
+  templateTexts,
 } from "@runbooks/blocks-core/registry"
 import type { ConfiguredNode } from "@runbooks/core/document/document"
 import type { TreeNode } from "@runbooks/core/document/tree"
+import { IDENTIFIER } from "@runbooks/core/document/envName"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { markdownTree } from "@runbooks/core/document/markdown"
@@ -45,7 +51,7 @@ describe("every block in the registry", () => {
   it("is the block.ts of the folder its name names (AwsAuth: aws-auth), and each such folder's is in it", () => {
     const folders = Object.values(registry)
       .flatMap((entry) => (isAlias(entry) ? [] : [entry.name]))
-      .map((name) => name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase())
+      .map(folderOf)
     expect(folders.sort()).toEqual(BLOCK_FOLDERS)
   })
 
@@ -147,7 +153,7 @@ async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
       if (node._tag !== "Configured") continue
       const { block } = node
       const files = new Map(
-        block.runbookFiles(node.props).flatMap((named) => {
+        (block.runbookFiles ?? (() => []))(node.props).flatMap((named) => {
           const text = texts[path.join(folder, named)]
           return text === undefined ? [] : [[named, text] as const]
         }),
@@ -236,13 +242,12 @@ const isStruct = (
 type Holding = Exclude<AnyBlock, { readonly class: "display" }>
 
 function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>): unknown {
-  const common = { outputs: block.outputs(p), files: block.runbookFiles(p) }
+  const common = { outputs: block.outputs(p), files: (block.runbookFiles ?? (() => []))(p) }
   switch (block.class) {
     case "form":
       return {
         ...common,
         fields: Effect.runSyncExit(block.fields(p, files)),
-        viewDataTemplates: block.viewData?.templates?.(p),
         viewValues: block.viewValues?.(p),
       }
     case "task":
@@ -250,11 +255,11 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         ...common,
         fields: block.fields === undefined ? undefined : Effect.runSyncExit(block.fields(p, files)),
         paths: block.paths?.(p, new Map()),
-        scripts: block.scripts?.(p),
+        scripts: block.scripts?.sources(p),
         timeLimit: block.timeLimit?.(p),
-        exclusive: block.exclusive?.(p),
-        viewDataTemplates: block.viewData?.templates?.(p),
-        labels: labelsOf(block, p, new Map()),
+        rendered: templateTexts(block, p, "boilerplate"),
+        filled: templateTexts(block, p, "runbooks"),
+        labels: block.labels?.(p, new Map()),
         instruction: block.instruction(p, {
           values: new Map(),
           outputs: new Map(),
@@ -280,9 +285,9 @@ describe("every task a pass leaves done", () => {
   it("names the words of its reset, for each task in each block's testdata", async () => {
     const seen = new Set<string>()
     for (const { runbook, node, block } of await testdataBlocks()) {
-      if (block.class !== "task" || block.staysDone?.(node.props) !== true) continue
+      if (block.class !== "task" || !staysDoneOf(block, node.props)) continue
       seen.add(`${runbook}: ${node.tag} ${node.id}`)
-      const reset = labelsOf(block, node.props, new Map())?.reset
+      const reset = block.labels?.(node.props, new Map()).reset
       expect(reset?.trim() ?? "", `${runbook}: ${node.tag} ${node.id}`).not.toBe("")
     }
     expect(seen.size).toBeGreaterThan(0)
@@ -292,7 +297,7 @@ describe("every task a pass leaves done", () => {
     const seen = new Set<string>()
     for (const { runbook, node, block } of await testdataBlocks()) {
       if (block.class !== "task") continue
-      const labels = labelsOf(block, node.props, new Map())
+      const labels = block.labels?.(node.props, new Map())
       if (labels === undefined) continue
       seen.add(`${runbook}: ${node.tag} ${node.id}`)
       for (const word of [labels.run, labels.running, labels.again, labels.reset])
@@ -302,12 +307,30 @@ describe("every task a pass leaves done", () => {
   })
 })
 
+describe("every output a block declares", () => {
+  it("is an identifier, as a template reads it, for each block in each block's testdata", async () => {
+    const declared = (await testdataBlocks()).flatMap(({ runbook, node, block }) =>
+      block.class === "display"
+        ? []
+        : Object.keys(block.outputs(node.props)).map((name) => ({
+            name,
+            where: `${runbook}: ${node.tag}'s ${name}`,
+          })),
+    )
+    expect(declared.length).toBeGreaterThan(0)
+    expect(declared.flatMap(({ name, where }) => (IDENTIFIER.test(name) ? [] : [where]))).toEqual(
+      [],
+    )
+  })
+})
+
 describe("every block's cosmetic props", () => {
   it("change nothing its functions give, for each block in each block's testdata", async () => {
     const seen = new Set<string>()
     for (const { runbook, node, block, files } of await testdataBlocks()) {
       if (block.class === "display") continue
-      for (const prop of block.cosmetic ?? []) {
+      for (const prop of cosmeticPropsOf(block)) {
+        if (prop === rolesPropOf(block)) continue
         seen.add(block.name)
         const edited = { ...(node.props as object), [prop]: `${prop}, edited` }
         expect(givenFor(block, edited, files), `${runbook}: ${node.tag}'s ${prop}`).toEqual(
@@ -523,6 +546,46 @@ describe("a task's prop whose names envFrom holds now", () => {
   })
 })
 
+describe("exclusive", () => {
+  const problemsWith = (tag: string, written: string) => {
+    const result = parseRunbook(`<${tag} id="a" title="t" ${written} />`, registry, {
+      file: "/rb/runbook.mdx",
+      appVersion: "9.9.9",
+    })
+    return result._tag === "Parsed"
+      ? [...configErrors(result), ...result.document.warnings].flatMap(({ location, message }) =>
+          location.prop === "exclusive" ? [message] : [],
+        )
+      : [result._tag]
+  }
+  const all = Object.keys(registry).flatMap((tag) =>
+    blocksOf(registry, tag).map((block) => ({ tag, block })),
+  )
+  const runsCommands = ({ block }: (typeof all)[number]) =>
+    block.class === "task" && block.effects.includes("process")
+
+  it("is a prop of every task that runs commands, where a value that isn't true or false is an error", () => {
+    const tags = all.filter(runsCommands).map(({ tag }) => tag)
+    expect(tags.length).toBeGreaterThan(1)
+    for (const tag of tags) {
+      expect([tag, problemsWith(tag, "exclusive")]).toEqual([tag, []])
+      expect([tag, problemsWith(tag, 'exclusive="yes"')]).toEqual([
+        tag,
+        [expect.stringContaining(`the \`exclusive\` prop of <${tag}>`)],
+      ])
+    }
+  })
+
+  it("is ignored, with a warning, on every other block", () => {
+    const tags = all.filter((each) => !runsCommands(each)).map(({ tag }) => tag)
+    expect(tags).not.toEqual([])
+    for (const tag of tags)
+      expect(problemsWith(tag, "exclusive")).toEqual([
+        `<${tag}> has no \`exclusive\` prop, so it is ignored.`,
+      ])
+  })
+})
+
 describe("every credential block's suggests", () => {
   const SUGGESTING = CREDENTIAL_BLOCKS.flatMap((block) => {
     const suggests = block.suggests?.(Schema.decodeUnknownSync(block.props)({ title: "Sign in" }))
@@ -668,4 +731,26 @@ describe("every credential block's detectCredentials", () => {
         "it names more than one block",
       )
     })
+})
+
+describe("every credential block's suggestions", () => {
+  const scripts: Readonly<Record<string, FakeScript>> = fakeScripts
+
+  it("are lists its fake gives: a level of the sign-in's targets, or one of the fake's choices", () => {
+    const missing = CREDENTIAL_BLOCKS.flatMap((block) => {
+      const suggests = suggestsOf(
+        block,
+        Schema.decodeUnknownSync(block.props)({ title: "Sign in" }),
+      )
+      const { choices = {}, levels = [] } = scripts[block.provider] ?? {}
+      return Object.entries(suggests?.lists ?? {}).flatMap(([list, { from }]) => {
+        const given =
+          from === "targets"
+            ? levels.some(({ name }) => name === list)
+            : (choices[list] ?? []).length > 0
+        return given ? [] : [`${block.name}'s ${list}`]
+      })
+    })
+    expect(missing).toEqual([])
+  })
 })

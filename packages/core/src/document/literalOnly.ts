@@ -1,3 +1,4 @@
+import { Predicate } from "effect"
 import type { Node as EstreeNode, Program } from "estree"
 import { cutText } from "../cut-text.ts"
 import type { MdxNode } from "./mdx.ts"
@@ -117,7 +118,11 @@ function elementRefusals(element: MdxNode): Refusal[] {
       refuseProp(`the \`${prop}\` prop of ${tag} is not allowed in runbooks.`)
     }
     const value = attribute.value
-    if (typeof value === "object" && value !== null && !isLiteralProgram(value.data?.estree)) {
+    if (
+      Predicate.isNotNullish(value) &&
+      typeof value !== "string" &&
+      !isLiteralProgram(value.data?.estree)
+    ) {
       refuseProp(
         `the \`${prop}\` prop of ${tag} must be a literal value, not {${excerpt(value.value)}}. ${LITERALS_HINT}`,
       )

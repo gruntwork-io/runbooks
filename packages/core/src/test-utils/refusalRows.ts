@@ -74,6 +74,8 @@ export const refusalRows = (
   row("select", { targets: { zone: "x", aaa: null } }, "select: this plugin has no level aaa")
   row("reach", { level: "zone", ids: [TENANT] }, "reach: this plugin has no level zone")
   row("signInTo", { level: "zone", id: TENANT }, "signInTo: this plugin has no level zone")
+  row("choices", { list: "policy" }, "choices: this plugin has no list policy")
+  row("choices", { list: "no pe" }, `choices: this plugin has no list ${HIDDEN}`)
 
   for (const { name, optional, typed, reach } of offered.levels) {
     const typing = { level: name, typed: "x" }

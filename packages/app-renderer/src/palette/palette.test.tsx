@@ -286,7 +286,9 @@ describe("a command's old name, typed whole", () => {
         version: "0.31.0",
       }),
     )
-    const sessionId = Schema.decodeUnknownSync(SessionSummary.fields.session)("s-1")
+    const sessionId = Schema.decodeUnknownSync(SessionSummary.fields.session)(
+      "00000000-0000-7000-8000-000000000001",
+    )
     const live = makeLiveStore()
     live.set({
       blocks: new Map(),
@@ -878,9 +880,10 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   const session = Schema.decodeUnknownSync(SessionSummary)({
-    session: "s-1",
+    session: "00000000-0000-7000-8000-000000000001",
     name: "demo",
     path: "/work/demo/runbook.mdx",
     blocks: 2,
@@ -1049,7 +1052,7 @@ const chaptersWindow = async (title?: string) => (await chaptersCommanded(title)
 
 async function chaptersCommanded(title = "Chapters") {
   const session = {
-    session: "s-1",
+    session: "00000000-0000-7000-8000-000000000001",
     name: "chapters",
     path: "/work/chapters/runbook.mdx",
     blocks: 3,

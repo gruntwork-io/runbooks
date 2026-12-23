@@ -61,7 +61,7 @@ beforeEach(() => void installClipboard())
 
 const revealedLine = () => revealed.at(-1)?.textContent
 
-const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
 const BLOCK = Schema.decodeSync(BlockId)("apply-vpc")
 const decodeStatus = Schema.decodeUnknownSync(BlockStatus)

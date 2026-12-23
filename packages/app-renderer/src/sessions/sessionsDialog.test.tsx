@@ -4,6 +4,7 @@ import {
   type EngineClient,
   type SavedSessionSummary,
   SessionId,
+  SessionName,
   SessionSummary,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
@@ -1114,7 +1115,7 @@ describe("a window that closes while the engine has not answered", () => {
 describe("a session chosen outside the dialog", () => {
   const CHOSEN: SavedSessionSummary = {
     session: OTHER,
-    name: "calm-cedar",
+    name: Schema.decodeSync(SessionName)("calm-cedar"),
     path: "/work/network/runbook.mdx",
     createdAt: DateTime.makeUnsafe(0),
     usedAt: DateTime.makeUnsafe(0),

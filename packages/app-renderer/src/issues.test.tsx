@@ -13,7 +13,7 @@ const { Markdown } = await import("./markdown.tsx")
 afterEach(() => cleanup())
 
 const RUNBOOK = "/work/demo/runbook.mdx"
-const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+const SESSION = "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"
 
 const span = (line: number) => ({
   start: { line, column: 1 },

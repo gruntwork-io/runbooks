@@ -43,6 +43,8 @@ import { envNameProblem } from "../document/envName.ts"
 import { TickKey, TreeNode } from "../document/tree.ts"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { PlanSummary } from "../domain/plan/summary.ts"
+import { SessionName } from "../domain/sessions/names.ts"
+import { PATH_MAX } from "../relative-path.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
 export type { EngineBridge } from "./pageBridge.ts"
@@ -50,8 +52,6 @@ export type { EngineBridge } from "./pageBridge.ts"
 export { RemoteSourceError } from "../errors/index.ts"
 
 export { CliInstallError } from "../errors/index.ts"
-
-export { MarkdownNotPreviewed, PreviewFailed } from "../errors/index.ts"
 
 export { MarkdownPart, TickKey } from "../document/tree.ts"
 
@@ -68,7 +68,7 @@ export {
 
 export { BlockId, MachineEffect, TargetNoun } from "@runbooks/blocks-core/contract"
 export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
-export { PathKind } from "@runbooks/blocks-core/form"
+export { emptyValueOf, PathKind } from "@runbooks/blocks-core/form"
 
 export {
   type CountedStep,
@@ -93,7 +93,11 @@ export { fullPathIn } from "../domain/files/folderInside.ts"
 
 export type { IconName } from "@runbooks/blocks-core/form"
 
-export { SESSION_NAME_MAX_LENGTH, sessionNameProblem } from "../domain/sessions/names.ts"
+export {
+  SESSION_NAME_MAX_LENGTH,
+  SessionName,
+  sessionNameProblem,
+} from "../domain/sessions/names.ts"
 
 export { MAX_TYPED_TARGET } from "../credential/provider.ts"
 
@@ -137,7 +141,12 @@ export {
 
 export { markedInvisible } from "../document/invisible.ts"
 
-export { type ShellPlatform, shellPathFor } from "../domain/exec/blockEnv.ts"
+export {
+  MAX_SHELL_WORD,
+  type ShellPlatform,
+  shellPathFor,
+  shellQuote,
+} from "../domain/exec/blockEnv.ts"
 
 export { recentSessionsOf, runbookNameOf } from "../domain/system/recentSessions.ts"
 
@@ -145,7 +154,11 @@ export { type ScriptCheck, scriptRunningIn, type StopCheck, stopAsk } from "./st
 
 export { MAX_MARKS } from "../document/invisible.ts"
 
-export const SessionId = Schema.NonEmptyString.pipe(Schema.brand("SessionId"))
+export const SessionId = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, {
+    expected: "a session id",
+  }),
+).pipe(Schema.brand("SessionId"))
 export type SessionId = typeof SessionId.Type
 
 export const RunId = Schema.NonEmptyString.pipe(Schema.brand("RunId"))
@@ -160,19 +173,27 @@ export const AbsolutePath = Schema.NonEmptyString.check(
 
 export const Sequence = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
+const MAX_VALUES = 256
+const MAX_RUN_FILES = 10_000
+const MAX_PREVIEW_MARKDOWN_CHARS = 65_536
+const MAX_LISTED_FILES = 500
+const MAX_FILE_BYTES = 524_288
+const MAX_FILES_CHARS = 4_194_304
+
 export const LIMITS = {
   defaultLogLimit: 200,
   maxLogLimit: 5000,
   maxLogLineLength: 16_384,
   maxWaitMillis: 50_000,
   defaultWaitMillis: 30_000,
-  maxRunFiles: 10_000,
+  maxRunLogLines: 10_000,
+  maxRunLogChars: 2_097_152,
+  maxRunFiles: MAX_RUN_FILES,
   maxFindingsChars: 65_536,
   maxPlanChars: 1_048_576,
   maxNotices: 4,
   maxNoticeChars: 4_096,
-  /** PATH_MAX (4,096), Linux's longest path. */
-  maxQuestionChars: 4_096,
+  maxQuestionChars: PATH_MAX,
   maxChoiceKeyChars: MAX_CHOICE_KEY_CHARS,
   keptEvents: 10_000,
   keptEventChars: 8_388_608,
@@ -180,7 +201,7 @@ export const LIMITS = {
   defaultEventPage: 100,
   maxEventPage: 1_000,
   maxEventPageChars: 262_144,
-  maxValues: 256,
+  maxValues: MAX_VALUES,
   maxValuesChars: 1_048_576,
   maxDiffChars: 65_536,
   maxScriptChars: 1_048_576,
@@ -192,46 +213,42 @@ export const LIMITS = {
   maxLookupReplyChars: 524_288,
   lookupTimeLimitMillis: 60_000,
   maxLookupsInFlight: 4,
+  maxSuggestQueryChars: 256,
+  maxSuggestions: 50,
+  suggestWaitMillis: 30_000,
+  maxSuggestReadsInFlight: 4,
   /** GitHub's limit on a pull request's body; counted here in UTF-16 code units, as a string's length counts them. */
-  maxPreviewMarkdownChars: 65_536,
+  maxPreviewMarkdownChars: MAX_PREVIEW_MARKDOWN_CHARS,
+  maxPreviewTreeChars: 24 * MAX_PREVIEW_MARKDOWN_CHARS,
   previewTimeLimitMillis: 2_000,
   maxRenderWaitMillis: 4_000,
   maxInvisibleCharacters: 100,
   maxNextRunScripts: 4,
-  /** maxNextRunEnv and maxEnvParts equal maxValues. */
-  maxNextRunEnv: 256,
-  maxEnvParts: 256,
+  maxNextRunEnv: MAX_VALUES,
+  maxEnvParts: MAX_VALUES,
   maxNextRunChars: 65_536,
   maxGeneratedFiles: 500,
-  maxGeneratedFileBytes: 524_288,
-  maxGeneratedChars: 4_194_304,
-  maxRepositoryChanges: 500,
-  /** Equals maxGeneratedFileBytes. */
-  maxRepositoryFileBytes: 524_288,
-  /** Equals maxGeneratedChars. */
-  maxRepositoryDiffChars: 4_194_304,
+  maxGeneratedFileBytes: MAX_FILE_BYTES,
+  maxGeneratedChars: MAX_FILES_CHARS,
+  maxRepositoryChanges: MAX_LISTED_FILES,
+  maxRepositoryFileBytes: MAX_FILE_BYTES,
+  maxRepositoryDiffChars: MAX_FILES_CHARS,
   maxRepositoryEntries: 1000,
-  /** Equals maxRunFiles. */
-  maxRenderedFiles: 10_000,
+  maxRenderedFiles: MAX_RUN_FILES,
   maxRenderedBytes: 67_108_864,
   maxRenderMemoryBytes: 1_073_741_824,
-  /** Equals maxRepositoryChanges. */
-  maxNextFiles: 500,
-  /** Equals maxGeneratedFileBytes. */
-  maxNextFileBytes: 524_288,
+  maxNextFiles: MAX_LISTED_FILES,
+  maxNextFileBytes: MAX_FILE_BYTES,
   maxNextFileLines: 5_000,
   maxNextFilesLines: 20_000,
   maxNextFilesChars: 1_048_576,
   maxSavedSessions: 200,
   maxListedTitleChars: 200,
-  /** PATH_MAX (4,096), Linux's longest path. */
-  maxLaunchFolderLength: 4096,
-  /** PATH_MAX (4,096), as maxLaunchFolderLength. */
-  maxRemoteSourceLength: 4096,
+  maxLaunchFolderLength: PATH_MAX,
+  maxRemoteSourceLength: PATH_MAX,
   maxTrustChanges: 20,
   maxTrustChangePathChars: 1_024,
-  /** PATH_MAX (4,096), as maxLaunchFolderLength. */
-  maxPickedPathLength: 4096,
+  maxPickedPathLength: PATH_MAX,
 } as const
 
 export const NextRunVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(
@@ -321,9 +338,7 @@ const fieldViewFields = {
   sensitive: Schema.Boolean,
   section: Schema.optionalKey(Schema.String),
   value: Schema.optionalKey(FieldValueView),
-  /** Left out for a sensitive field and for an inherited one. */
   default: Schema.optionalKey(FieldValue),
-  /** False when default is left out. */
   linkedDefault: Schema.Boolean,
   readOnly: Schema.optionalKey(Schema.Literals(["locked", "inherited", "view"])),
   setBy: Schema.optionalKey(Schema.Literal("person")),
@@ -334,7 +349,6 @@ const fieldViewFields = {
   unresolved: Schema.Array(Schema.String),
   fromEarlierRun: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
   optionsWaitFor: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
-  /** Absent for a sensitive field, and at most LIMITS.maxValues parts. */
   parts: Schema.optionalKey(Schema.Array(ValueLine)),
 }
 
@@ -345,6 +359,30 @@ const suggestView = Schema.optionalKey(
     value: Schema.Literals(["id", "name"]),
     prefill: Schema.optionalKey(Schema.Literal("current")),
   }),
+)
+
+const partCount = (lines: ReadonlyArray<ValueLine>): number =>
+  lines.flatMap(({ key = [], value }) => [...key, ...value]).filter(({ _tag }) => _tag === "Part")
+    .length
+
+const fieldKeepsBack = Schema.makeFilter(
+  (view: {
+    readonly sensitive: boolean
+    readonly readOnly?: string
+    readonly default?: unknown
+    readonly linkedDefault: boolean
+    readonly parts?: ReadonlyArray<ValueLine>
+  }) => {
+    const kept = view.sensitive || view.readOnly === "inherited"
+    if (kept && (view.default !== undefined || view.parts !== undefined))
+      return "Expected no default and no parts of a sensitive or an inherited field."
+    if (view.linkedDefault && view.default === undefined)
+      return "Expected a linked default only with the default it is of."
+    const count = partCount(view.parts ?? [])
+    return count > LIMITS.maxValues
+      ? `Expected at most ${LIMITS.maxValues} parts, got ${count}.`
+      : undefined
+  },
 )
 
 export const FieldView = Schema.Union([
@@ -381,7 +419,9 @@ export const FieldView = Schema.Union([
     schema: Schema.optionalKey(ElementTypes),
     schemaInstanceLabel: Schema.optionalKey(Schema.String),
   }),
-]).annotate({ identifier: "FieldView" })
+])
+  .check(fieldKeepsBack)
+  .annotate({ identifier: "FieldView" })
 export type FieldView = typeof FieldView.Type
 
 export const LogLine = Schema.Struct({
@@ -503,8 +543,13 @@ export const QuestionView = Schema.Struct({
   subjectLabel: Schema.optionalKey(QuestionText),
   heading: QuestionText,
   message: QuestionText,
-  /** Each choice's key once. */
-  choices: Schema.NonEmptyArray(ChoiceView),
+  choices: Schema.NonEmptyArray(ChoiceView).check(
+    Schema.makeFilter((choices: ReadonlyArray<ChoiceView>) =>
+      new Set(choices.map(({ key }) => key)).size === choices.length
+        ? undefined
+        : "Expected each choice's key once.",
+    ),
+  ),
   origin: Origin,
 })
 export type QuestionView = typeof QuestionView.Type
@@ -737,6 +782,7 @@ const viewKeys = {
     ),
   ),
   plan: Schema.optionalKey(PlanView),
+  checkingSignIns: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
   filesOnDisk: Schema.optionalKey(FilesOnDisk),
   viewData: Schema.optionalKey(ViewDataView),
   notices: Schema.optionalKey(
@@ -780,6 +826,7 @@ export const BlockView = everyClass(
         "filesTruncated",
         "findings",
         "plan",
+        "checkingSignIns",
         "filesOnDisk",
         "viewData",
         "notices",
@@ -976,7 +1023,6 @@ export const TrustChange = Schema.Struct({
 export type TrustChange = typeof TrustChange.Type
 
 export const TrustChanges = Schema.Union([
-  /** The runbook first if it changed, then the other files in path order. */
   Schema.TaggedStruct("Named", {
     files: Schema.NonEmptyArray(TrustChange).check(Schema.isMaxLength(LIMITS.maxTrustChanges)),
     more: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -1001,7 +1047,7 @@ export type TrustState = typeof TrustState.Type
 
 export const SessionSummary = Schema.Struct({
   session: SessionId,
-  name: Schema.String,
+  name: SessionName,
   path: Schema.String,
   title: Schema.optionalKey(Schema.String),
   blocks: Schema.Int,
@@ -1044,7 +1090,7 @@ export type Finished = typeof Finished.Type
 
 export const PreviousFinished = Schema.Struct({
   at: Schema.DateTimeUtc,
-  name: Schema.String,
+  name: SessionName,
 })
 export type PreviousFinished = typeof PreviousFinished.Type
 
@@ -1085,10 +1131,7 @@ export const SessionView = Schema.Struct({
 })
 export type SessionView = typeof SessionView.Type
 
-export const Page = Schema.Struct({
-  /** Lower case. */
-  noun: Schema.String,
-})
+export const Page = Schema.Struct({ noun: Schema.String.check(Schema.isLowercased()) })
 export type Page = typeof Page.Type
 
 const Index = Schema.Int.annotate({ identifier: "Index" })
@@ -1228,9 +1271,11 @@ export const DocumentBlock = everyClass(
 )
 export type DocumentBlock = typeof DocumentBlock.Type
 
-export function waitsForTrust(
-  block: Extract<DocumentBlock, { readonly _tag: "Configured" }>,
-): boolean {
+type HeldByTrust =
+  | { readonly class: Exclude<BlockClass, "display"> }
+  | { readonly class: "display"; readonly viewDataDoes?: string | undefined }
+
+export function waitsForTrust(block: HeldByTrust): boolean {
   switch (block.class) {
     case "form":
     case "task":
@@ -1283,8 +1328,13 @@ const BlockedRefusal = Schema.TaggedStruct("Blocked", { by: Schema.NonEmptyArray
 const OpenedByAgent = Schema.TaggedStruct("OpenedByAgent", { message: Schema.String })
 export type OpenedByAgent = typeof OpenedByAgent.Type
 
+const StoppedRefusal = Schema.TaggedStruct("Stopped", {
+  action: Schema.Literals(["cancel", "reset"]),
+})
+
 export const Refusal = Schema.Union([
   BlockedRefusal,
+  StoppedRefusal,
   Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
   Schema.TaggedStruct("NeedsReview", {
     form: BlockId,
@@ -1314,6 +1364,11 @@ export const RunResult = Schema.Union([
   Schema.TaggedStruct("Asked", { subject: QuestionText }),
 ])
 export type RunResult = typeof RunResult.Type
+
+export const ResolveResult = Schema.UndefinedOr(
+  Schema.TaggedStruct("Refused", { reason: StoppedRefusal }),
+)
+export type ResolveResult = typeof ResolveResult.Type
 
 export const KeepResult = Schema.Union([
   Schema.TaggedStruct("Kept", {}),
@@ -1397,7 +1452,7 @@ export type StepProgress = typeof StepProgress.Type
 
 export const SavedSessionSummary = Schema.Struct({
   session: SessionId,
-  name: Schema.String,
+  name: SessionName,
   path: Schema.String,
   createdAt: Schema.DateTimeUtc,
   usedAt: Schema.DateTimeUtc,
@@ -1410,8 +1465,7 @@ export const SavedSessionSummary = Schema.Struct({
 export type SavedSessionSummary = typeof SavedSessionSummary.Type
 
 export const SavedSessions = Schema.Struct({
-  /** At most LIMITS.maxSavedSessions. */
-  sessions: Schema.Array(SavedSessionSummary),
+  sessions: Schema.Array(SavedSessionSummary).check(Schema.isMaxLength(LIMITS.maxSavedSessions)),
   more: Schema.Boolean,
 })
 export type SavedSessions = typeof SavedSessions.Type
@@ -1438,7 +1492,7 @@ export const LaunchResult = Schema.Union([
 export type LaunchResult = typeof LaunchResult.Type
 
 export const RenameResult = Schema.Union([
-  Schema.TaggedStruct("Renamed", { name: Schema.String }),
+  Schema.TaggedStruct("Renamed", { name: SessionName }),
   Schema.TaggedStruct("NameInvalid", { problem: Schema.String }),
   Schema.TaggedStruct("NameTaken", {}),
 ])
@@ -1488,7 +1542,7 @@ export const Settings = Schema.Struct({
   askAboutGeneratedFiles: Schema.Boolean,
   autoAccept: Schema.Boolean,
   editedFiles: EditedFiles,
-  caBundleFile: Schema.NullOr(AbsolutePath.check(Schema.isMaxLength(4096))),
+  caBundleFile: Schema.NullOr(AbsolutePath.check(Schema.isMaxLength(PATH_MAX))),
   proxy: Schema.NullOr(ProxyUrl),
   agentAccess: Schema.Boolean,
   confirmAgentRuns: Schema.Boolean,
@@ -1683,7 +1737,7 @@ export const EngineEvent = Schema.Union([
   }),
   Schema.TaggedStruct("TickChanged", { tick: TickKey, ticked: Schema.Boolean }),
   Schema.TaggedStruct("SessionFinished", { block: BlockId }),
-  Schema.TaggedStruct("SessionRenamed", { name: Schema.String }),
+  Schema.TaggedStruct("SessionRenamed", { name: SessionName }),
   Schema.TaggedStruct("SessionClosed", {}),
 ])
 export type EngineEvent = typeof EngineEvent.Type
@@ -2296,6 +2350,47 @@ export class Lookup extends Rpc.make("Lookup", {
   ]),
 }).middleware(PersonOnlyMiddleware) {}
 
+export const Suggestion = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+})
+export type Suggestion = typeof Suggestion.Type
+
+export const SuggestReply = Schema.Union([
+  Schema.TaggedStruct("Items", {
+    items: Schema.Array(Suggestion).check(Schema.isMaxLength(LIMITS.maxSuggestions)),
+    /** The list holds items that these leave out. */
+    more: Schema.Boolean,
+    note: Schema.optionalKey(Schema.String),
+  }),
+  Schema.TaggedStruct("SignIn", { block: BlockId }),
+  Schema.TaggedStruct("Waiting", { on: Schema.NonEmptyArray(Schema.String) }),
+  Schema.TaggedStruct("Unavailable", { message: Schema.String }),
+  Schema.TaggedStruct("NotOffered", {}),
+])
+export type SuggestReply = typeof SuggestReply.Type
+
+export const SuggestRefusal = Schema.Literals(["notTrusted", "noSuggest", "busy", "tookTooLong"])
+export type SuggestRefusal = typeof SuggestRefusal.Type
+
+export class SuggestRefused extends Schema.TaggedError<SuggestRefused>()("SuggestRefused", {
+  block: BlockId,
+  reason: SuggestRefusal,
+  message: Schema.String,
+}) {}
+
+export class Suggest extends Rpc.make("Suggest", {
+  payload: {
+    ...block,
+    field: Schema.String,
+    query: Schema.String.check(Schema.isMaxLength(LIMITS.maxSuggestQueryChars)),
+    refresh: Schema.optionalKey(Schema.Literal(true)),
+  },
+  success: SuggestReply,
+  error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, InstructionModeOn, SuggestRefused]),
+}).middleware(PersonOnlyMiddleware) {}
+
 export class PreviewMarkdown extends Rpc.make("PreviewMarkdown", {
   payload: { text: Schema.String.check(Schema.isMaxLength(LIMITS.maxPreviewMarkdownChars)) },
   success: TreeNode,
@@ -2459,6 +2554,7 @@ export class ActOnCredential extends Rpc.make("ActOnCredential", {
 
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
   payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },
+  success: ResolveResult,
   error: Schema.Union([UnknownSession, UnknownApproval, Forbidden, InstructionModeOn]),
 }).middleware(PersonOnlyMiddleware) {}
 
@@ -2607,7 +2703,11 @@ export class InstallCli extends Rpc.make("InstallCli", {
 const PickedPathText = AbsolutePath.check(Schema.isMaxLength(LIMITS.maxPickedPathLength))
 
 export const PickedPath = Schema.Union([
-  Schema.TaggedStruct("Picked", { path: PickedPathText }),
+  Schema.TaggedStruct("Picked", {
+    path: PickedPathText.check(
+      Schema.isPattern(/^\P{Cc}*$/u, { expected: "a path with no control character" }),
+    ),
+  }),
   Schema.TaggedStruct("Cancelled", {}),
 ]).annotate({ identifier: "PickedPath" })
 export type PickedPath = typeof PickedPath.Type
@@ -2712,6 +2812,7 @@ export const EngineProtocol = RpcGroup.make(
   GetRepositoryFile,
   GetNextFiles,
   Lookup,
+  Suggest,
   PreviewMarkdown,
   SetValues,
   EnterOutputs,
@@ -2786,6 +2887,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "ResetBlock":
     case "ActOnCredential":
     case "Lookup":
+    case "Suggest":
       return false
     case "ResolveApproval":
       return !request.approve

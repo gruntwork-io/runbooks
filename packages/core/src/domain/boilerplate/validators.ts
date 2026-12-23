@@ -1,3 +1,4 @@
+import { Predicate } from "effect"
 import type { RegexRule, Validation } from "@runbooks/blocks-core/form"
 import { MAX_MATCH_WORK } from "./goRegex.ts"
 
@@ -141,17 +142,14 @@ export const validateVariableValue = (
       (Array.isArray(value) &&
         (value.length === 0 ||
           (value.some(isBlank) && value.every((v) => isBlank(v) || v === false)))) ||
-      (typeof value === "object" &&
-        value !== null &&
-        !Array.isArray(value) &&
-        Object.keys(value).length === 0)
+      (Predicate.isObject(value) && Object.keys(value).length === 0)
     if (isEmpty) {
       return requiredMessage(label)
     }
   }
 
   const stringValue = stringForm(value)
-  const isCollection = typeof value === "object" && value !== null
+  const isCollection = Predicate.isObjectOrArray(value)
 
   for (const rule of variable.validations ?? []) {
     const error =

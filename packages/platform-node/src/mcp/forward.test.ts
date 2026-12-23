@@ -4,7 +4,11 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client"
+import {
+  Client,
+  InMemoryTransport,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client"
 import { Effect, Exit, Scope } from "effect"
 import { type EngineClient, type SettingsView, UnknownSession } from "@runbooks/core/protocol"
 import { DEFAULT_SETTINGS } from "@runbooks/core/settings"
@@ -21,7 +25,7 @@ let folders = 0
 const userDataFolder = () => mkdtempSync(path.join(work, `${folders++}-`))
 
 function appClient() {
-  const state = { started: false, stopped: false }
+  const state = { started: false, stopped: false, suggested: 0 }
   const client = {
     GetSettings: () => Effect.succeed(VIEW),
     GetSession: ({ session }: { readonly session: string }) =>
@@ -31,6 +35,7 @@ function appClient() {
         Effect.andThen(Effect.never),
         Effect.onInterrupt(() => Effect.sync(() => (state.stopped = true))),
       ),
+    Suggest: () => Effect.sync(() => (state.suggested += 1)),
   } as unknown as EngineClient
   return { client, state }
 }
@@ -120,9 +125,15 @@ describe("runbooks mcp --app's forwarding", () => {
       const settings = await agent.mcp.callTool({ name: "get_settings", arguments: {} })
       expect(settings.isError ?? false).toBe(false)
       expect(settings.structuredContent).toEqual({ result: VIEW })
-      const unknown = await agent.mcp.callTool({ name: "get_session", arguments: { session: "s" } })
+      const unknown = await agent.mcp.callTool({
+        name: "get_session",
+        arguments: { session: "00000000-0000-7000-8000-000000000001" },
+      })
       expect(unknown.isError).toBe(true)
-      expect(errorOf(unknown)).toEqual({ _tag: "UnknownSession", session: "s" })
+      expect(errorOf(unknown)).toEqual({
+        _tag: "UnknownSession",
+        session: "00000000-0000-7000-8000-000000000001",
+      })
       const extra = await agent.mcp.callTool({
         name: "get_settings",
         arguments: { origin: "person" },
@@ -130,6 +141,36 @@ describe("runbooks mcp --app's forwarding", () => {
       expect(extra.isError).toBe(true)
       expect(JSON.stringify(extra.content)).toContain("Input validation error")
     } finally {
+      await agent.close()
+      await app.stop()
+    }
+  })
+
+  it("has no call that asks for what a field suggests, forwarded or sent to the app itself", async () => {
+    const userData = userDataFolder()
+    const app = await appListening(userData, "token-1")
+    const agent = await forwarding(userData)
+    const direct = new Client({ name: "agent", version: "0.0.0" })
+    await direct.connect(
+      new StreamableHTTPClientTransport(new URL(app.endpoint.url), {
+        requestInit: { headers: app.endpoint.headers },
+      }),
+    )
+    const ask = { session: "s", block: "form", field: "Account", query: "" }
+    try {
+      for (const mcp of [agent.mcp, direct]) {
+        const { tools } = await mcp.listTools()
+        expect(tools.filter(({ name }) => /suggest/i.test(name))).toEqual([])
+        for (const name of ["suggest", "Suggest", "get_suggestions"]) {
+          const answer = await mcp.callTool({ name, arguments: ask }).catch((error: Error) => error)
+          expect(answer).toBeInstanceOf(Error)
+        }
+        const settings = await mcp.callTool({ name: "get_settings", arguments: {} })
+        expect(settings.structuredContent).toEqual({ result: VIEW })
+      }
+      expect(app.state.suggested).toBe(0)
+    } finally {
+      await direct.close()
       await agent.close()
       await app.stop()
     }
@@ -172,7 +213,10 @@ describe("runbooks mcp --app's forwarding", () => {
       const cancel = new AbortController()
       const waiting = agent.mcp
         .callTool(
-          { name: "wait_for_block", arguments: { session: "s", block: "b" } },
+          {
+            name: "wait_for_block",
+            arguments: { session: "00000000-0000-7000-8000-000000000001", block: "b" },
+          },
           { signal: cancel.signal },
         )
         .then(

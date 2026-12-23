@@ -13,7 +13,6 @@ import { SharedProps } from "@runbooks/core/document/document"
 import { toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
 import { parsedTable } from "./mdx-table.ts"
 import {
-  folderOf,
   type PropRow,
   propRows,
   propsTable,
@@ -41,8 +40,7 @@ const deploy = defineTask({
   }),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -66,8 +64,6 @@ const signIn = defineCredential({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network"],
   scope: "cloud",
   provider: "cloud",
@@ -103,9 +99,6 @@ const pageShown = defineDisplay({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
 })
 
 const pageAsked = defineForm({
@@ -118,9 +111,6 @@ const pageAsked = defineForm({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: () => ({}),
   fields: () => Effect.succeed(toyFormSpec([])),
 })
@@ -136,7 +126,7 @@ const REGISTRY = {
   Deploy: deploy,
   SignIn: signIn,
   Page: page,
-  Ship: { name: "Ship", since: "0.1.0", of: "Deploy", locked: { script: "ship.sh" } },
+  Ship: { name: "Ship", since: "0.1.0", of: deploy, locked: { script: "ship.sh" } },
 }
 
 const rowsOf = (from: Parameters<typeof propRows>[0], tag: string): ReadonlyArray<PropRow> => {
@@ -162,6 +152,7 @@ describe("propRows", () => {
       "dependsOn",
       "envFrom",
       "env",
+      "exclusive",
       "showWhenBlock",
       "signInId",
       "cloudAuthId",
@@ -231,10 +222,8 @@ describe("propRows", () => {
       "inputsId",
       "description",
       "autoCollapse",
-      "suggestFrom",
     ])
     expect(row(rows, "id")).toMatchObject({ required: false })
-    expect(row(rows, "suggestFrom")).toMatchObject({ required: false })
     expect(row(rows, "src")).toMatchObject({ required: true, shown: false })
     expect(row(rows, "outputs")).toMatchObject({
       type: "string[]",
@@ -255,9 +244,6 @@ describe("propRows", () => {
       }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
     })
     expect(row(rowsOf({ Filled: filled }, "Filled"), "mode")).toMatchObject({
       type: "string",
@@ -282,9 +268,6 @@ describe("propRows", () => {
       }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
     })
     const splitShown = { ...pageShown, name: "Split" }
     const split = defineChooser({
@@ -309,9 +292,6 @@ describe("propRows", () => {
       class: "display",
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
       props: Schema.Struct({
         braces: Schema.String.annotate({ description: "Reads {like this}." }),
         tag: Schema.String.annotate({ description: "Is <b>bold</b>." }),
@@ -443,17 +423,6 @@ describe("tableRegion", () => {
   })
 })
 
-describe("folderOf", () => {
-  it("is the block's name in kebab case, as blocks/ names its folders", () => {
-    expect(["Command", "AwsAuth", "GitPullRequest", "TemplateInline"].map(folderOf)).toEqual([
-      "command",
-      "aws-auth",
-      "git-pull-request",
-      "template-inline",
-    ])
-  })
-})
-
 describe("the registry's tables", () => {
   it("lists Command's (a task's) id, its script props, its messages it only shows, the shared props a process takes, then the *AuthId names", () => {
     const rows = rowsOf(registry, "Command")
@@ -463,7 +432,6 @@ describe("the registry's tables", () => {
       "path",
       "outputs",
       "timeoutMs",
-      "exclusive",
       "repository",
       "successMessage",
       "failMessage",
@@ -475,6 +443,7 @@ describe("the registry's tables", () => {
       "dependsOn",
       "envFrom",
       "env",
+      "exclusive",
       "showWhenBlock",
       "awsAuthId",
       "azureAuthId",

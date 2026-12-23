@@ -19,6 +19,15 @@ export const RUN_FILE_LIMITS = {
 
 export type RunFile = "RUNBOOK_OUTPUT" | "RUNBOOK_ENV"
 
+/** The variables the engine sets for a process task's run: its files, the folders it writes to, and its repository. */
+export const RUN_VARIABLES = [
+  "RUNBOOK_OUTPUT",
+  "RUNBOOK_ENV",
+  "GENERATED_FILES",
+  "RUNBOOK_PLAN_DIR",
+  "REPO_FILES",
+] as const
+
 type LineProblem =
   | { readonly _tag: "NotNameValue" }
   | { readonly _tag: "NoDelimiter" }
@@ -171,7 +180,7 @@ export const runFilesFailed = (problems: ReadonlyArray<RunFileProblem>): TaskFai
 }
 
 export type RunFiles = {
-  readonly [file in RunFile | "GENERATED_FILES" | "RUNBOOK_PLAN_DIR"]: string
+  readonly [file in Exclude<(typeof RUN_VARIABLES)[number], "REPO_FILES">]: string
 }
 
 export interface RunWrote {

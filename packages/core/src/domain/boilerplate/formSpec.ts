@@ -1,4 +1,4 @@
-import { Array as Arr, Option, Result, Schema } from "effect"
+import { Array as Arr, Function, Option, Predicate, Result, Schema } from "effect"
 import type { IgnoredSetting, RunbookTexts, WrittenAt } from "@runbooks/blocks-core/contract"
 import {
   ElementType,
@@ -57,9 +57,6 @@ type IgnoredAs = keyof Pick<ConfigRead, "problems" | "warnings">
 type Path = ReadonlyArray<PropertyKey>
 type Raw = { readonly [key: string]: unknown }
 
-const isMap = (value: unknown): value is Raw =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-
 const isAbsent = (value: unknown): value is null | undefined =>
   value === undefined || value === null
 
@@ -103,14 +100,14 @@ export function readBoilerplateForm(
   const ignored = reportTo(found[ignoredAs])
   const shape = readShape(data)
   if (Result.isFailure(shape)) for (const { path, message } of shape.failure) report(path, message)
-  const listed = isMap(data) ? data["variables"] : undefined
+  const listed = Predicate.isReadonlyObject(data) ? data["variables"] : undefined
   const variables: ReadonlyArray<unknown> = Array.isArray(listed) ? listed : []
   const read: Array<{ readonly field: Field; readonly order: number }> = []
   const indexOf = new Map<string, number>()
   variables.forEach((raw, index) => {
-    const name = isMap(raw) ? nameOf(raw["name"]) : undefined
-    if (!isMap(raw) || name === undefined) {
-      const problem = isMap(raw) ? nameProblem(raw["name"]) : undefined
+    const name = Predicate.isReadonlyObject(raw) ? nameOf(raw["name"]) : undefined
+    if (!Predicate.isReadonlyObject(raw) || name === undefined) {
+      const problem = Predicate.isReadonlyObject(raw) ? nameProblem(raw["name"]) : undefined
       report(
         ["variables", index, ...(problem?.path ?? [])],
         problem?.message ?? VARIABLE_NEEDS_A_NAME,
@@ -140,7 +137,11 @@ export function readBoilerplateForm(
     )
   for (const { name, message } of parentProblems(fields))
     report(["variables", indexOf.get(name) ?? 0, "x-suggest", "parent"], message)
-  const folded = foldedOf(isMap(data) ? data["x-sections"] : undefined, fields, report)
+  const folded = foldedOf(
+    Predicate.isReadonlyObject(data) ? data["x-sections"] : undefined,
+    fields,
+    report,
+  )
   const sections = [...new Set(fields.flatMap((field) => field.section ?? []))].map((name) => ({
     name,
     collapsed: folded.get(name) ?? false,
@@ -298,7 +299,7 @@ function readSuggest(raw: Raw, at: Path, site: SuggestSite, report: Report): Sug
     return undefined
   }
   const of = `\`x-suggest\` of the field "${shown}"`
-  if (!isMap(written)) {
+  if (!Predicate.isReadonlyObject(written)) {
     report(at, `the ${of} must be a map with a \`from\`, such as { from: aws/region }`)
     return undefined
   }
@@ -437,6 +438,13 @@ function parentProblems(
       ]
     const named =
       read._tag === "Input" ? fields.find(({ name }) => name === read.path[0]) : undefined
+    if (named === field)
+      return [
+        {
+          name: field.name,
+          message: `${of} reads the field itself: write what holds the id of the item to list under`,
+        },
+      ]
     return named?.sensitive === true
       ? [
           {
@@ -480,7 +488,11 @@ function schemaPlaced(
         of("x-schema"),
         `\`x-schema\` does nothing on the list "${shown}", which chooses its items from its \`x-options\`: remove \`x-schema\`, or remove \`x-options\` to make the list a tuple`,
       )
-    else if (type === "list" && isMap(schema) && Object.keys(schema).length === 0)
+    else if (
+      type === "list" &&
+      Predicate.isReadonlyObject(schema) &&
+      Object.keys(schema).length === 0
+    )
       ignored(
         of("x-schema"),
         `\`x-schema\` on the list "${shown}" names no element, so the list takes any items: remove it, or give each element's type, such as { '0': string, '1': int }`,
@@ -561,7 +573,12 @@ function validationsOf(
     return { validations: [], required: false }
   }
   const validations = raw.flatMap((entry: unknown, index): Validation[] => {
-    const written = typeof entry === "string" ? { type: entry } : isMap(entry) ? entry : undefined
+    const written =
+      typeof entry === "string"
+        ? { type: entry }
+        : Predicate.isReadonlyObject(entry)
+          ? entry
+          : undefined
     const typeText =
       written !== undefined && typeof written["type"] === "string" ? written["type"] : ""
     const type = typeText.toLowerCase()
@@ -647,7 +664,7 @@ function validationsOf(
 
 function schemaOf(raw: unknown, at: Path, shown: string, report: Report): ElementTypes | undefined {
   if (isAbsent(raw)) return undefined
-  if (!isMap(raw)) {
+  if (!Predicate.isReadonlyObject(raw)) {
     report(
       at,
       `the \`x-schema\` of the field "${shown}" must map each key to its type, such as { email: string }`,
@@ -678,8 +695,8 @@ function foldedOf(
   }
   const named = new Set(fields.flatMap((field) => field.section ?? []))
   raw.forEach((entry: unknown, index) => {
-    const name = isMap(entry) ? entry["name"] : undefined
-    if (!isMap(entry) || typeof name !== "string" || name === "") {
+    const name = Predicate.isReadonlyObject(entry) ? entry["name"] : undefined
+    if (!Predicate.isReadonlyObject(entry) || typeof name !== "string" || name === "") {
       report(["x-sections", index], "each section in `x-sections` needs a `name`, its text")
       return
     }
@@ -701,6 +718,25 @@ function foldedOf(
   return folded
 }
 
+function startingWith(field: Field, value: FieldValue): Field {
+  switch (field.type) {
+    case "string":
+    case "list": {
+      if (field.suggest === undefined) return { ...field, default: value }
+      const { prefill: _, ...suggest } = field.suggest
+      return { ...field, default: value, suggest }
+    }
+    case "int":
+    case "float":
+    case "bool":
+    case "enum":
+    case "map":
+      return { ...field, default: value }
+    default:
+      return Function.absurd(field)
+  }
+}
+
 export function withPrefilled(
   spec: FormSpec,
   prefilled: Readonly<Record<string, FieldValue>> | undefined,
@@ -709,7 +745,7 @@ export function withPrefilled(
   return {
     ...spec,
     fields: spec.fields.map((field) =>
-      Object.hasOwn(prefilled, field.name) ? { ...field, default: prefilled[field.name]! } : field,
+      Object.hasOwn(prefilled, field.name) ? startingWith(field, prefilled[field.name]!) : field,
     ),
   }
 }
@@ -744,7 +780,7 @@ export function joinedPath(folder: string, name: string): string {
   return absolute ? `/${joined}` : joined === "" ? "." : joined
 }
 
-export const BOILERPLATE_FILES = ["boilerplate.yml", "boilerplate.yaml"] as const
+const BOILERPLATE_FILES = ["boilerplate.yml", "boilerplate.yaml"] as const
 
 export function boilerplateFileIn(
   files: RunbookTexts,

@@ -38,7 +38,10 @@ const CHOICES = [
   ["packages/cli/src/testFile.ts", "asksOf"],
   ["blocks/core/registry.ts", "shownPropsOf"],
   ["blocks/core/registry.ts", "markdownPropsOf"],
+  ["blocks/core/registry.ts", "cosmeticPropsOf"],
+  ["blocks/core/registry.ts", "templatesOf"],
   ["blocks/core/registry.ts", "providesOf"],
+  ["blocks/core/registry.ts", "effectsOf"],
   ["blocks/core/registry.ts", "suggestsOf"],
   ["packages/core/src/engine/protocol.ts", "waitsForTrust"],
 ] as const
@@ -268,6 +271,18 @@ interface FifthClassOutcome {
   readonly errors: ReadonlyArray<CheckError>
 }
 
+const quietClients = (
+  errors: ReadonlyArray<CheckError>,
+  inChoice: (error: CheckError) => boolean,
+): ReadonlyArray<string> =>
+  CLIENTS.filter(
+    (client) =>
+      !errors.some(
+        (error) =>
+          error.file.startsWith(client) && !TEST_SUPPORT.test(error.file) && !inChoice(error),
+      ),
+  )
+
 function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>): FifthClassOutcome {
   const dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
   try {
@@ -309,7 +324,7 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
           !(error.code === MISSING_CASE_ERROR && inChoice(error)) &&
           !neverDefault(error),
       ),
-      quiet: CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client))),
+      quiet: quietClients(errors, inChoice),
       unlisted: [
         ...new Set(
           errors
@@ -333,6 +348,26 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+describe("quietClients", () => {
+  it("names a client whose own code doesn't fail, though a test of it or a choice listed in CHOICES does", () => {
+    const failsIn = (file: string): CheckError => ({ file, line: 1, code: CHOICE_ERROR })
+    const inOwnCode = CLIENTS.map((client) => failsIn(`${client}own.ts`))
+    const quietWith = (engine: ReadonlyArray<CheckError>) =>
+      quietClients(
+        [
+          ...inOwnCode.filter(({ file }) => !file.startsWith("packages/core/src/engine/")),
+          ...engine,
+        ],
+        ({ file }) => file.endsWith("/protocol.ts"),
+      )
+    expect(quietWith([failsIn("packages/core/src/engine/session.ts")])).toEqual([])
+    for (const file of ["protocol.ts", "engine.test.ts"])
+      expect(quietWith([failsIn(`packages/core/src/engine/${file}`)]), file).toEqual([
+        "packages/core/src/engine/",
+      ])
+  })
+})
 
 describe("a fifth class", () => {
   it("fails the typecheck in each client, at each choice that names every class", () => {

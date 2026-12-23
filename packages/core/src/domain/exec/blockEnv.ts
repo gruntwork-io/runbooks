@@ -7,6 +7,7 @@ import {
   ONE_LINE_CHARACTER,
   startMarkedWithin,
 } from "../../document/invisible.ts"
+import { PATH_MAX } from "../../relative-path.ts"
 
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
@@ -74,7 +75,7 @@ export function shellPathFor(platform: ShellPlatform, path: string): ShellPathFo
     : { _tag: "Unsafe", reason: unsafe }
 }
 
-export const MAX_SHELL_WORD = 4096
+export const MAX_SHELL_WORD = PATH_MAX
 
 const ZERO_WIDTH_JOINER = 0x200d
 

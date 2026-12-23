@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Schema } from "effect"
+import type { BlockId } from "@runbooks/blocks-core/contract"
 import {
   BlockErrorCode,
   ConfigError,
@@ -155,6 +156,14 @@ describe("ConfiguredNode", () => {
     expectTypeOf<Extract<MisconfiguredNode, { readonly class: "display" }>>().toEqualTypeOf<
       MisconfiguredNode<"display">
     >()
+  })
+
+  it("has an id unless its class is display, and a misconfigured node may have none", () => {
+    expectTypeOf<ConfiguredNode<"task">["id"]>().toEqualTypeOf<BlockId>()
+    expectTypeOf<ConfiguredNode<"form">["id"]>().toEqualTypeOf<BlockId>()
+    expectTypeOf<ConfiguredNode<"credential">["id"]>().toEqualTypeOf<BlockId>()
+    expectTypeOf<undefined>().toExtend<ConfiguredNode<"display">["id"]>()
+    expectTypeOf<undefined>().toExtend<MisconfiguredNode<"task">["id"]>()
   })
 
   it("has props, and a misconfigured node has one error or more and no props", () => {

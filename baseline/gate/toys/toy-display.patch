@@ -43,10 +43,10 @@ index 0000000000000000000000000000000000000000..43eb65643dcb2cc510b142b94e81d04b
 +}
 diff --git a/blocks/toy-display/block.ts b/blocks/toy-display/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7605a219702e7f503984fd62ff4f6c217af747fd
+index 0000000000000000000000000000000000000000..3f2c95789de4b47f073879dd80d473a99f2483f8
 --- /dev/null
 +++ b/blocks/toy-display/block.ts
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,47 @@
 +/**
 + * ToyDisplay: the baseline gate's display block (baseline/gate/toyBlock.ts),
 + * added in this folder and its registry lines, then taken out again, to
@@ -86,11 +86,8 @@ index 0000000000000000000000000000000000000000..7605a219702e7f503984fd62ff4f6c21
 +  props: ToyDisplayProps,
 +  children: { kind: "none" },
 +  references: {},
-+  runbookFiles: () => [],
-+  provides: [],
-+  effects: [],
 +  // Its text is drawn filled: its read renders no template.
-+  asWritten: [],
++  templates: {},
 +  viewData: {
 +    schema: ToyDisplayCount,
 +    does: "count the files and folders in the runbook's folder",

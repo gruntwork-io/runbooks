@@ -7,7 +7,7 @@ import { followingOf } from "./following.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 
-const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+const SESSION = "3fa85f64-5717-7562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
 const WORKING = "/work/sessions/3fa85f64"
 
@@ -239,6 +239,35 @@ describe("ticking a task-list item, as the person", () => {
         true,
       ),
     ).toHaveLength(1)
+  })
+})
+
+describe("asking for a field's suggestions", () => {
+  it("asks once the values typed before it are in, and holds up none typed after it", async () => {
+    const entered = Promise.withResolvers<unknown>()
+    const main = mainPicking(
+      { _tag: "Cancelled" },
+      { SetValues: entered.promise, Suggest: Promise.withResolvers().promise },
+    )
+    const block = Schema.decodeSync(BlockId)("cfg")
+    const sent = () =>
+      main.asked.flatMap(({ tag }) => (tag === "SetValues" || tag === "Suggest" ? [tag] : []))
+    await following(main, (followed) =>
+      Effect.gen(function* () {
+        yield* Effect.forkChild(followed.enter(block, { region: "eu-west-1" }))
+        yield* Effect.sleep("5 millis")
+        yield* Effect.forkChild(
+          followed.suggest(block, { field: "zone", query: "", refresh: false }),
+        )
+        yield* Effect.sleep("20 millis")
+        expect(sent()).toEqual(["SetValues"])
+        entered.resolve({ errors: {}, sequence: 1 })
+        yield* Effect.sleep("20 millis")
+        expect(sent()).toEqual(["SetValues", "Suggest"])
+        yield* followed.enter(block, { region: "us-east-1" })
+        expect(sent()).toEqual(["SetValues", "Suggest", "SetValues"])
+      }),
+    )
   })
 })
 

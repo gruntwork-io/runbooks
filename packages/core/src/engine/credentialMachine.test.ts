@@ -11,7 +11,7 @@ const identity = {
   targets: { account: { id: "123456789012", name: "prod" }, role: { id: "Admin", name: "Admin" } },
 }
 
-describe("credential lifecycle", () => {
+describe("the states of a sign-in", () => {
   it("can reach Ready from every state", () => {
     const tags = Object.keys(TRANSITIONS) as CredentialStateTag[]
     for (const start of tags) {

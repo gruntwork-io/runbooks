@@ -1,4 +1,4 @@
-import { Effect, Exit, Fiber, type Schema } from "effect"
+import { Effect, Exit, Fiber, Predicate, type Schema } from "effect"
 import {
   AlertTriangle,
   Check,
@@ -70,6 +70,7 @@ import { BlockLink, frameId } from "./blockLink.tsx"
 import { approvalOf, instructionOf, pageOf, runNeedsInputOf, viewDataDoesOf } from "./byClass.ts"
 import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import {
+  STOPPED_LINE,
   type Following,
   FollowingContext,
   useBlockView,
@@ -96,10 +97,12 @@ import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
 import { ignoreHeldKey } from "./heldKey.ts"
+import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
 import { tellWaiting } from "./jumps.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { landOnTrust } from "./step.ts"
 import { TrustAskedContext } from "./trustPrompt.tsx"
+import type { SuggestAsk } from "./suggest.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
@@ -264,12 +267,21 @@ export function BlockFrame({
     request._tag === "RunBlock" && drawn !== undefined
       ? { ...request, nextRunVersion: drawn.version }
       : request
+  const sayingAnswer = (target: BlockId, request: ViewRequest) =>
+    Effect.suspend(() => {
+      const { _tag } = request
+      if (_tag === "RunBlock" || _tag === "CancelBlock" || _tag === "ResetBlock") setSaid(undefined)
+      return Effect.tap(following.act(target, request), (line) =>
+        Effect.sync(() => {
+          // A stopped run's line may be there before its Cancel is answered.
+          if (line !== undefined || _tag !== "CancelBlock") setSaid(line)
+        }),
+      )
+    })
   const ask = (request: ViewRequest): Effect.Effect<void> =>
     block.id === undefined || (instructionMode && !takenInInstructionMode(request))
       ? Effect.void
-      : Effect.flatMap(following.act(block.id, read(request)), (line) =>
-          Effect.sync(() => setSaid(line)),
-        )
+      : Effect.asVoid(sayingAnswer(block.id, read(request)))
   const act = (request: ViewRequest) => {
     if (request._tag === "RunBlock") {
       const held = runNeedsInputOf(view) && answeredView
@@ -292,22 +304,14 @@ export function BlockFrame({
     }
   }
   const tell = (request: ViewRequest): Effect.Effect<string | undefined> =>
-    block.id === undefined
-      ? Effect.succeed(undefined)
-      : Effect.tap(following.act(block.id, read(request)), (line) =>
-          Effect.sync(() => setSaid(line)),
-        )
+    block.id === undefined ? Effect.succeed(undefined) : sayingAnswer(block.id, read(request))
   const answer = (request: ViewRequest): Effect.Effect<string | undefined> =>
     block.id === undefined ? Effect.succeed(undefined) : following.act(block.id, request)
   const cancel: Cancel | undefined =
     instructionMode && !takenInInstructionMode({ _tag: "CancelBlock" })
       ? undefined
       : (target) => {
-          Effect.runFork(
-            Effect.flatMap(following.act(target, { _tag: "CancelBlock" }), (line) =>
-              Effect.sync(() => setSaid(line)),
-            ),
-          )
+          Effect.runFork(sayingAnswer(target, { _tag: "CancelBlock" }))
         }
   const enter = (
     values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"],
@@ -343,6 +347,11 @@ export function BlockFrame({
     task?.findings,
   )
   const formFolded = foldedFor !== undefined
+  const { id: suggestTo } = block
+  const suggest =
+    suggestTo === undefined || (instructionMode && !takenInInstructionMode({ _tag: "Suggest" }))
+      ? undefined
+      : (asked: SuggestAsk) => following.suggest(suggestTo, asked)
   const fields =
     withForm?.fields === undefined || formFolded ? null : (
       <FormView
@@ -360,6 +369,7 @@ export function BlockFrame({
         enter={enter}
         pick={following.pickPath}
         preview={following.previewMarkdown}
+        suggest={suggest}
         runbook={runbook}
         session={session}
         onPage={onPage}
@@ -431,9 +441,10 @@ export function BlockFrame({
     doneOrMarked &&
     !opened &&
     !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
+  const stoppedSaid = said === STOPPED_LINE
   const saying =
     said === undefined ? null : (
-      <p className="block-said" role="status">
+      <p className="block-said" role={stoppedSaid ? undefined : "status"}>
         {said}
       </p>
     )
@@ -504,8 +515,10 @@ export function BlockFrame({
           }
           switching={view.class === "credential" && view.credential?._tag === "Switching"}
           noun={view.class === "credential" ? view.targetNoun : undefined}
+          say={setSaid}
         />
       )}
+      {stoppedSaid ? <Announced>{said}</Announced> : null}
       {folded ? saying : null}
       {folded ? null : (
         <>
@@ -725,7 +738,7 @@ function messageOf(
   const messages = block.class === "task" ? block.messages : undefined
   const prop = messages === undefined ? undefined : messagePropFor(messages, status)
   const { props } = block
-  if (prop === undefined || typeof props !== "object" || props === null) return undefined
+  if (prop === undefined || !Predicate.isObjectOrArray(props)) return undefined
   const text = new Map(Object.entries(props)).get(prop)
   if (typeof text !== "string" || text.trim() === "") return undefined
   const tree = block.markdown?.[prop]
@@ -906,11 +919,60 @@ interface Waiting {
 
 type Cancel = (block: BlockView["block"]) => void
 
-function Blockers({
-  by,
+const CHECK_SHOWN_AFTER_MILLIS = 300
+
+function useSlow(running: boolean): boolean {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!running) return
+    const timer = setTimeout(() => setSlow(true), CHECK_SHOWN_AFTER_MILLIS)
+    return () => {
+      clearTimeout(timer)
+      setSlow(false)
+    }
+  }, [running])
+  return slow
+}
+
+function TaskWaits({
+  view: { status, checkingSignIns },
   onPage,
   cancel,
 }: {
+  readonly view: ViewOf<"task">
+  readonly onPage: ReadonlySet<string>
+  readonly cancel: Cancel | undefined
+}) {
+  const slow = useSlow(checkingSignIns !== undefined)
+  return (
+    <Blockers
+      by={status._tag === "Blocked" ? status.by : []}
+      checking={slow ? checkingSignIns : undefined}
+      onPage={onPage}
+      cancel={cancel}
+    />
+  )
+}
+
+/** Says the sign-ins checked when it appears: the list getting shorter isn't news. */
+function CheckHeard({ checking }: { readonly checking: ReadonlyArray<BlockId> }) {
+  const [heard] = useState(checking)
+  return (
+    <Announced>
+      {heard.map((block) => (
+        <p key={block}>{`Waiting for ${block}, which is being checked.`}</p>
+      ))}
+    </Announced>
+  )
+}
+
+function Blockers({
+  by,
+  checking = [],
+  onPage,
+  cancel,
+}: {
+  readonly checking?: ReadonlyArray<BlockId> | undefined
   readonly by: ReadonlyArray<Blocker>
   readonly onPage: ReadonlySet<string>
   readonly cancel?: Cancel | undefined
@@ -974,8 +1036,9 @@ function Blockers({
       }
     }
   const asksForTrust = untrusted && asked
-  if (!asksForTrust && values.length === 0 && waiting.length === 0) return null
-  return (
+  const waits = waiting.length > 0 || checking.length > 0
+  if (!asksForTrust && values.length === 0 && !waits) return null
+  const strip = (
     <div className="block-blockers">
       <AlertTriangle aria-hidden="true" />
       <div>
@@ -1006,7 +1069,7 @@ function Blockers({
             <p className="block-blockers-hint">Fill them in to run this block.</p>
           </>
         )}
-        {waiting.length === 0 ? null : (
+        {!waits ? null : (
           <>
             <p>Waiting for:</p>
             <ul>
@@ -1016,11 +1079,23 @@ function Blockers({
                   {cancel === undefined ? null : <CancelWaited block={block} cancel={cancel} />}
                 </li>
               ))}
+              {checking.map((block) => (
+                <li key={`${block} checked`}>
+                  <BlockLink block={block} onPage={onPage} />
+                  {", which is being checked"}
+                </li>
+              ))}
             </ul>
           </>
         )}
       </div>
     </div>
+  )
+  return (
+    <>
+      {checking.length === 0 ? null : <CheckHeard checking={checking} />}
+      {strip}
+    </>
   )
 }
 
@@ -1308,9 +1383,9 @@ function Body({
             <TaskView
               view={task}
               blockers={
-                task?.status._tag === "Blocked" ? (
-                  <Blockers by={task.status.by} onPage={onPage} cancel={cancel} />
-                ) : null
+                task === undefined ? null : (
+                  <TaskWaits view={task} onPage={onPage} cancel={cancel} />
+                )
               }
               row={
                 task?.fields === undefined
@@ -1626,17 +1701,6 @@ function TaskView({
 const orList = (labels: ReadonlyArray<string>) =>
   labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
 
-/** A question can appear while the person types in another block, whose next key it must not take. */
-const focusOnAppear = (button: HTMLButtonElement | null) => {
-  if (button === null) return
-  const active = button.ownerDocument.activeElement
-  const typingElsewhere =
-    active?.matches(
-      "input, textarea, select, iframe, [contenteditable]:not([contenteditable=false])",
-    ) === true && button.closest("section[data-class]")?.contains(active) !== true
-  if (!typingElsewhere) button.focus()
-}
-
 function BlockQuestion({
   question: { subject, subjectLabel, heading, message, choices, origin },
   tell,
@@ -1645,10 +1709,6 @@ function BlockQuestion({
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
 }) {
   const [answering, setAnswering] = useState<"open" | "asking" | "taken">("open")
-  // A person's question takes the focus to Cancel, which a held Enter would press.
-  useEffect(() => {
-    if (origin === "person") ignoreHeldKey()
-  }, [origin])
   const off = answering !== "open"
   const send = (request: ViewRequest) => {
     setAnswering("asking")
@@ -1708,7 +1768,7 @@ function BlockQuestion({
               variant="outline"
               size="sm"
               disabled={off}
-              ref={origin === "person" ? focusOnAppear : undefined}
+              ref={origin === "person" ? focusUnlessTypingElsewhere : undefined}
               onKeyDown={escape}
               onClick={cancel}
             >

@@ -113,6 +113,7 @@ function page(
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   render(
     <FollowingContext value={following}>
@@ -122,7 +123,7 @@ function page(
           blocks: [block],
         }}
         runbook="/work/runbook.mdx"
-        session="s-1"
+        session="00000000-0000-7000-8000-000000000001"
       />
     </FollowingContext>,
   )

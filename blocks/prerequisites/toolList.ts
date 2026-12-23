@@ -1,4 +1,4 @@
-import { Schema, SchemaGetter } from "effect"
+import { Predicate, Schema, SchemaGetter } from "effect"
 import type { OutputDecls } from "@runbooks/blocks-core/contract"
 import { holdsReference } from "@runbooks/core/document/valueTemplate"
 import { said } from "@runbooks/core/domain/boilerplate/said"
@@ -132,13 +132,10 @@ export function checkCommands(list: ToolList): string {
     .join("\n")
 }
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-
 function readToolList(data: unknown): Read {
   const issues: Issue[] = []
   const requirements: Requirement[] = []
-  if (!isRecord(data) || !Object.hasOwn(data, "tools")) {
+  if (!Predicate.isReadonlyObject(data) || !Object.hasOwn(data, "tools")) {
     issues.push({ path: [], issue: "list the tools under a `tools:` key" })
     return { list: { requirements }, issues }
   }
@@ -167,7 +164,7 @@ function readRequirement(
   where: string,
   issues: Issue[],
 ): Requirement | undefined {
-  if (!isRecord(entry) || !Object.hasOwn(entry, "anyOf")) {
+  if (!Predicate.isReadonlyObject(entry) || !Object.hasOwn(entry, "anyOf")) {
     const tool = readTool(entry, path, where, undefined, issues)
     return tool === undefined ? undefined : { _tag: "Tool", tool }
   }
@@ -202,7 +199,7 @@ function readRequirement(
   const tools = anyOf.flatMap((alternative: unknown, index): Tool[] => {
     const at = [...path, "anyOf", index]
     const alternativeWhere = `${where}'s \`anyOf\` item ${index + 1}`
-    if (isRecord(alternative) && Object.hasOwn(alternative, "anyOf")) {
+    if (Predicate.isReadonlyObject(alternative) && Object.hasOwn(alternative, "anyOf")) {
       issues.push({
         path: at,
         issue: `${alternativeWhere} is an \`anyOf\` list. They can't be nested`,
@@ -229,7 +226,7 @@ function readTool(
   issues: Issue[],
 ): Tool | undefined {
   const fields: unknown = typeof entry === "string" ? { name: entry } : entry
-  if (!isRecord(fields)) {
+  if (!Predicate.isReadonlyObject(fields)) {
     issues.push({ path, issue: `${where} must be a name, or a map with a \`name\`` })
     return undefined
   }

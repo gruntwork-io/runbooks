@@ -215,7 +215,10 @@ describe("the app's MCP listener", () => {
     const mcp = await connected(app.endpoint)
     try {
       const waiting = mcp
-        .callTool({ name: "wait_for_block", arguments: { session: "s", block: "b" } })
+        .callTool({
+          name: "wait_for_block",
+          arguments: { session: "00000000-0000-7000-8000-000000000001", block: "b" },
+        })
         .then(
           () => "answered",
           () => "ended",
@@ -242,7 +245,10 @@ describe("the app's MCP listener", () => {
       const cancel = new AbortController()
       const waiting = modern
         .callTool(
-          { name: "wait_for_block", arguments: { session: "s", block: "b" } },
+          {
+            name: "wait_for_block",
+            arguments: { session: "00000000-0000-7000-8000-000000000001", block: "b" },
+          },
           { signal: cancel.signal },
         )
         .catch(() => "cancelled")
@@ -256,7 +262,10 @@ describe("the app's MCP listener", () => {
       app.state.stopped = false
       const legacy = await connected(app.endpoint)
       const left = legacy
-        .callTool({ name: "wait_for_block", arguments: { session: "s", block: "b" } })
+        .callTool({
+          name: "wait_for_block",
+          arguments: { session: "00000000-0000-7000-8000-000000000001", block: "b" },
+        })
         .catch(() => "ended")
       await Bun.sleep(100)
       await legacy.close()

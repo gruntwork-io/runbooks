@@ -55,6 +55,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - Classes are a closed set: a choice by class is a `switch` naming every class, so a fifth class fails the typecheck (`scripts/fifth-class.test.ts`, which holds `providesOf` and `suggestsOf` in `blocks/core/registry.ts` among them).
 - Nothing memoizes by hand, the React Compiler does (`no-restricted-imports` bans `useMemo`, `useCallback` and `memo`; `react-compiler` rules keep components compilable); the window runs its effects with `Effect.runFork` (`no-restricted-properties`).
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
+- Only `packages/core/src/domain/exec/blockEnv.ts` quotes a word for a shell (`shell-quote-outside-owner`).
 - A sign-in block a plugin serves, and the core's fake plugin, trim with `given`, `givenOf` or `trimLikeRust`, never `String.trim` (`no-restricted-properties`): a plugin trims as Rust does.
 - Only `packages/platform-node/src/layers/NodePluginProcess.ts` names a plugin binary (`plugin-binary-outside-owner`), and only `packages/core/src/domain/vcs/forgeCli.ts` starts `gh` and `glab`, each without the token variables that would stand in for its own sign-in (`forge-cli-outside-owner`).
 - A temporary folder is made with `temporaryFolder` (`packages/core/src/services/FileSystem.ts`), which removes it when its scope closes, and the command's files come from `recordingNodeFiles` (`packages/cli/src/atOnce.ts`), so a second Ctrl-C removes it too (`temporary-folder-outside-owner`, which names the few files that make one themselves and misses one made with `mkdir`).
@@ -64,6 +65,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - A runbook's fixtures are LF in every checkout (`scripts/source/fixture-line-endings.test.ts`).
 - No file comes back to electron, src, cli, web or test at the repository's root (`scripts/source/old-tree-gone.test.ts`).
 - No test is left focused with `only` (`no-focused-tests`, Playwright's `forbidOnly`).
+- A test's git reads neither the person's git settings nor the machine's: `.env.test` turns both off, for `bun test` and for `e2e/playwright.config.ts`, and holds nothing else (`scripts/source/git-settings-in-tests.test.ts`, which misses a test that sets either variable itself, and the person's own ignore and attributes files, which git reads all the same).
 - A test step expects `skip` only of a credential block (`scripts/test-files/skips.test.ts`).
 - Each block's docs page holds the props table its schema gives (`scripts/docs/coverage.test.ts`; `just props-tables` writes it).
 - An example in the docs opens with no error but a block or a file it leaves out. A page links to nothing in this repository that isn't there, and shows or links to no runbook that a patch in `baseline/behaviour-changes/` rewrites (`scripts/docs/examples.test.ts`).
@@ -91,7 +93,7 @@ Five channels carry what a block shows or asks beyond its class, run alike by th
 - `viewData`: what a display, form or task block reads for its view, after trust.
 - `lookup`: what a person asks a task for while its form is open, never an agent.
 
-Other blocks name a block by what it `provides`, plus a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.
+Other blocks name a block by what its class gives, what a task `provides` beyond having run, a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.
 
 The credential blocks must stay consistent: a change to one is evaluated for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/` (with its aliases GitHubAuth and GitLabAuth), not just its nearest neighbour. `blocks/index.test.ts` holds each to one rule for a blank or padded text prop, a prefix and a second `{ block }` source. They share `packages/app-renderer/src/authView.tsx`, `packages/core/src/credential/lifecycle.ts` and `packages/core/src/engine/credentialMachine.ts`.
 
@@ -103,7 +105,7 @@ Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixt
 
 Maximize real code paths and mock only at true boundaries. Service fakes and contract suites are in `packages/core/src/test-utils/`.
 
-- Unit tests run under bun: `bun test --isolate` for more than one window test file; `just fetch-boilerplate` once before a boilerplate test.
+- Unit tests run under bun: `bun test --isolate` for more than one window test file; `just fetch-boilerplate` once before a boilerplate test. Run them from the repository's root, where `bun test` loads `.env.test`, which keeps a test's git from reading your git settings.
 - An e2e spec runs against the build, not the source: `just build`, then `bunx playwright test --config e2e/playwright.config.ts <spec>`.
 - A spec tagged `@packaged` also runs against the package (`just package-local`, `just test-e2e-packaged`), `@packaged-only` only there; `e2e/packagedSelection.test.ts` lists them, and a spec needing a fake provider stays untagged.
 - Credential blocks sign in against fakes (`RUNBOOKS_FAKE_CREDENTIALS=1`); never test with a real cloud or git login. `just test-runbooks` and `just gate-fixtures` sign in with the real logins, so outside CI they stop unless `RUNBOOKS_REAL_CREDENTIALS=1` is set, and `just test` skips them there; `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with the fakes.

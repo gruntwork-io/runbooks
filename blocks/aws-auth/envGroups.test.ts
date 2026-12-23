@@ -23,8 +23,7 @@ const echo = defineTask({
   props: Schema.Struct({ variable: Schema.String }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   outputs: () => ({}),
   run: ({ variable }, input) => {

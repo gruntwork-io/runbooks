@@ -1,7 +1,6 @@
 import { Result } from "effect"
-import { isAlias, type Registry } from "@runbooks/blocks-core/registry"
+import { folderOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import {
-  folderOf,
   problemMessage,
   type PropsProblem,
   propRows,
@@ -58,9 +57,7 @@ export function docsProblems(
   const problems: DocsProblem[] = []
   for (const [tag, entry] of Object.entries(registry)) {
     if (isAlias(entry)) {
-      const block = registry[entry.of]
-      if (block === undefined || isAlias(block)) continue
-      const page = `${folderOf(block.name)}/docs.mdx`
+      const page = `${folderOf(entry.of.name)}/docs.mdx`
       const text = readPage(page)
       if (text !== undefined && !new RegExp(`\\b${tag}\\b`, "u").test(text))
         problems.push({ kind: "aliasNotNamed", tag, page })
@@ -91,7 +88,7 @@ export function siteProblems(registry: Registry, site: BlockSite): ReadonlyArray
   const problems: DocsProblem[] = []
   for (const [tag, entry] of Object.entries(registry)) {
     if (isAlias(entry)) {
-      const [slug, to] = [urlOf(tag), urlOf(entry.of)]
+      const [slug, to] = [urlOf(tag), urlOf(entry.of.name)]
       if (!site.redirects.some((redirect) => redirect.from === slug && redirect.to === to))
         problems.push({ kind: "notRedirected", tag, slug, to })
       continue

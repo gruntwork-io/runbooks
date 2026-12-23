@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
 import { Effect, Result, Schema, Stream } from "effect"
 import {
+  ONLY_MARKS_DONE,
   type Alias,
   BlockId,
   defineCredential,
@@ -11,11 +12,14 @@ import {
   defineTask,
   PropError,
   RunbookPath,
+  PermissionBits,
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import * as saidModule from "../domain/boilerplate/said.ts"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
+import { LOG_CHANNELS } from "../domain/exec/logChannels.ts"
+import { RUN_VARIABLES } from "../engine/runFiles.ts"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
 import { spreadLimit } from "../test-utils/spreadLimit.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
@@ -115,9 +119,6 @@ describe("parseRunbook", () => {
       props: Props,
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
       writtenChecks: [
         Schema.makeFilter((p: typeof Props.Type) =>
           p.loose === true && p.url.startsWith("https://")
@@ -767,14 +768,7 @@ describe("parseRunbook", () => {
     })
 
     it("refuses the names Runbooks sets for every run", () => {
-      for (const name of [
-        "RUNBOOK_OUTPUT",
-        "RUNBOOK_ENV",
-        "RUNBOOK_LOG",
-        "RUNBOOK_ERROR_LOG",
-        "GENERATED_FILES",
-        "REPO_FILES",
-      ]) {
+      for (const name of [...RUN_VARIABLES, ...LOG_CHANNELS.map(({ envVar }) => envVar)]) {
         const found = errors(`<Run id="a" env={{ ${name}: "/elsewhere" }} />`)
         expect(found.map((e) => [e.code, e.location.prop])).toEqual([["badProp", "env"]])
         expect(found[0]?.message).toContain("a variable Runbooks sets for every script")
@@ -880,8 +874,6 @@ describe("parseRunbook", () => {
         props: Schema.Struct({ repository: BlockId }),
         children: { kind: "none" },
         references: { repository: "repository" },
-        runbookFiles: () => [],
-        provides: ["run"],
         effects: [],
         outputs: () => ({}),
         run: () => Stream.empty,
@@ -894,8 +886,6 @@ describe("parseRunbook", () => {
         props: Schema.Struct({ repository: Schema.optionalKey(BlockId) }),
         children: { kind: "none" },
         references: { repository: "repository" },
-        runbookFiles: () => [],
-        provides: ["run"],
         effects: [],
         outputs: () => ({}),
         run: () => Stream.empty,
@@ -911,13 +901,10 @@ describe("parseRunbook", () => {
         }),
         children: { kind: "none" },
         references: {},
-        runbookFiles: () => [],
-        provides: ["run"],
         effects: [],
         outputs: () => ({}),
         paths: () => ({ target: { root: "working", path: "repo" } }),
-        repository: "target",
-        listsRepository: (p) => p.hidden !== true,
+        repository: { path: "target", listed: (p) => p.hidden !== true },
         run: () => Stream.empty,
         instruction: () => [],
       })
@@ -928,12 +915,10 @@ describe("parseRunbook", () => {
         props: Schema.Struct({ repository: BlockId }),
         children: { kind: "none" },
         references: { repository: "repository" },
-        runbookFiles: () => [],
-        provides: ["run"],
         effects: [],
         outputs: () => ({}),
         paths: () => ({ target: { root: "working", path: "copy" } }),
-        repository: "target",
+        repository: { path: "target" },
         run: () => Stream.empty,
         instruction: () => [],
       })
@@ -1205,9 +1190,6 @@ describe("parseRunbook", () => {
         props: Counted,
         children: { kind: "none" },
         references: {},
-        runbookFiles: () => [],
-        provides: [],
-        effects: [],
       })
       const lockedErrors = (locked: Readonly<Record<string, unknown>>) =>
         configErrors(
@@ -1215,7 +1197,7 @@ describe("parseRunbook", () => {
             "Some words.\n\n<CountThree />\n",
             {
               Count: count,
-              CountThree: { name: "CountThree", since: "0.1.0", of: "Count", locked },
+              CountThree: { name: "CountThree", since: "0.1.0", of: count, locked },
             },
             { file: "demo/runbook.mdx", appVersion: "0.31.0" },
           ),
@@ -1249,7 +1231,7 @@ describe("parseRunbook", () => {
             '<CountThree count="3" />\n',
             {
               Count: count,
-              CountThree: { name: "CountThree", since: "0.1.0", of: "Count", locked: { count: 3 } },
+              CountThree: { name: "CountThree", since: "0.1.0", of: count, locked: { count: 3 } },
             },
             { file: "demo/runbook.mdx", appVersion: "0.31.0" },
           ),
@@ -1798,18 +1780,20 @@ describe("parseRunbook", () => {
       Sh: defineTask({
         ...TOY_REGISTRY.Run,
         name: "Sh",
-        scripts: (p) =>
-          p.command !== undefined
-            ? [{ _tag: "Prop", prop: "command" }]
-            : p.path !== undefined
-              ? [{ _tag: "File", path: p.path }]
-              : [],
+        scripts: {
+          sources: (p) =>
+            p.command !== undefined
+              ? [{ _tag: "Prop", prop: "command" }]
+              : p.path !== undefined
+                ? [{ _tag: "File", path: p.path }]
+                : ONLY_MARKS_DONE,
+        },
       }),
     }
     const found = (text: string, path = "scripts/use.sh"): FileFact => ({
       _tag: "Found",
       hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-      texts: [{ path, text, bytes: Buffer.from(text), mode: 0o644 }],
+      texts: [{ path, text, bytes: Buffer.from(text), mode: PermissionBits.make(0o644) }],
     })
     const withScripts = (source: string, script?: string) =>
       parseRunbook(
@@ -2418,7 +2402,7 @@ describe("parseRunbook", () => {
             {
               _tag: "Found",
               hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-              texts: [{ path: "files/t.txt", text, bytes, mode: 0o644 }],
+              texts: [{ path: "files/t.txt", text, bytes, mode: PermissionBits.make(0o644) }],
             },
           ],
         ]),
@@ -2732,7 +2716,7 @@ describe("parseRunbook", () => {
                   path: `${folder}/t${index}.txt`,
                   text,
                   bytes: Buffer.from(text),
-                  mode: 0o644,
+                  mode: PermissionBits.make(0o644),
                 })),
               },
             ]),
@@ -3021,9 +3005,6 @@ describe("parseRunbook", () => {
         props: Schema.Struct({}),
         children: { kind: "none" },
         references: {},
-        runbookFiles: () => [],
-        provides: [],
-        effects: [],
       })
       const result = parseRunbook(
         '<Rule id="r" title="Named for agents" description="Shown nowhere" />',
@@ -3099,7 +3080,10 @@ describe("parseRunbook", () => {
         description: "For {{ .inputs.team }}",
         inputsId: [id("config")],
       })
-      expect(propsOf(doc.blocks[0])).toEqual({ account: "{{ .inputs.account }}" })
+      expect(propsOf(doc.blocks[0])).toEqual({
+        account: "{{ .inputs.account }}",
+        title: "Sign in as {{ .inputs.name }}",
+      })
       expect(doc.blocks[0]?.inputs.map(({ path }) => path)).toEqual(["account"])
     })
 
@@ -3903,8 +3887,6 @@ describe("parseRunbook", () => {
           children: { kind: "none" },
           references: {},
           runbookFiles: (p) => [p.path],
-          provides: ["values"],
-          effects: [],
           outputs: () => ({}),
           fields: (p, files) => {
             const text = files.get(p.path)
@@ -3934,7 +3916,14 @@ describe("parseRunbook", () => {
             {
               _tag: "Found",
               hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-              texts: [{ path: "vars.txt", text, bytes: Buffer.from(text), mode: 0o644 }],
+              texts: [
+                {
+                  path: "vars.txt",
+                  text,
+                  bytes: Buffer.from(text),
+                  mode: PermissionBits.make(0o644),
+                },
+              ],
             },
           ],
         ]),
@@ -4085,6 +4074,7 @@ describe("writtenProps", () => {
         "dependsOn",
         "envFrom",
         "env",
+        "exclusive",
         "showWhenBlock",
       ),
       ...["githubAuthId", "gitAuthId", "awsAuthId", "googleAuthId", "azureAuthId"].map((name) => ({
@@ -4103,11 +4093,16 @@ describe("writtenProps", () => {
     ])
   })
 
-  it("leaves out the prop a block's children fill, and lists suggestFrom on a block with fields", () => {
+  it("leaves out the prop a block's children fill, and lists suggestFrom on a form the author writes, not on one whose fields are code", () => {
     expect(writtenProps(SCOPED, TOY_REGISTRY.Form)).toEqual([
       { kind: "id", required: true },
       ...shared("title", "description", "autoCollapse", "inputsId", "suggestFrom"),
     ])
+    for (const coded of [TOY_REGISTRY.Embed, TOY_REGISTRY.Picker])
+      expect(writtenProps(SCOPED, coded)).not.toContainEqual({
+        kind: "shared",
+        name: "suggestFrom",
+      })
   })
 
   it("reads githubAuthId as a block's own git credential prop, on a block that runs no process", () => {
@@ -4127,7 +4122,7 @@ describe("writtenProps", () => {
     gitAuthId: "GitLogin",
   }
 
-  it("names each prop the parser takes: each own or shared one draws no warning, but suggestFrom on a form whose fields suggest nothing, and each deprecated one a deprecatedProp", () => {
+  it("names each prop the parser takes: each own or shared one draws no warning, and each deprecated one a deprecatedProp", () => {
     let checked = 0
     for (const [tag, entry] of Object.entries(SCOPED)) {
       if (isAlias(entry) || isChooser(entry)) continue
@@ -4139,13 +4134,7 @@ describe("writtenProps", () => {
         expect(
           warnings.filter((w) => w.location.prop === prop.name).map((w) => w.code),
           `<${tag}> ${prop.name}`,
-        ).toEqual(
-          prop.kind === "deprecated"
-            ? ["deprecatedProp"]
-            : prop.name === "suggestFrom" && tag === "Picker"
-              ? ["ignoredSetting"]
-              : [],
-        )
+        ).toEqual(prop.kind === "deprecated" ? ["deprecatedProp"] : [])
         checked++
       }
       const result = parse(`<${tag} id="a" notAProp="x" />`)
@@ -4403,7 +4392,14 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
         {
           _tag: "Found",
           hash: toHash(`sha256:${"0".repeat(64)}`),
-          texts: [{ path: "run.sh", text, bytes: new TextEncoder().encode(text), mode: 0o755 }],
+          texts: [
+            {
+              path: "run.sh",
+              text,
+              bytes: new TextEncoder().encode(text),
+              mode: PermissionBits.make(0o755),
+            },
+          ],
         },
       ],
     ])
@@ -4533,7 +4529,6 @@ describe("a name that reads a sensitive value, in a block with an error", () => 
         column: 1,
       },
     ],
-    provides: ["run"],
     effects: ["files"],
     outputs: () => ({}),
     fields: () => Effect.succeed(toyFormSpec([{ name: "Token", type: "string", sensitive: true }])),
@@ -4651,9 +4646,7 @@ describe("a mistake in a field's `x-suggest`, in a block with a wrong prop", () 
     props: Schema.Struct({ list: Schema.optionalKey(Schema.String) }),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["values"],
-    effects: [],
+    ignoredSettings: () => [],
     outputs: () => ({}),
     fields: (p) => {
       const spec = toyFormSpec([{ name: "Spot", type: "string" }])

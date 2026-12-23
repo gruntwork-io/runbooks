@@ -47,14 +47,14 @@ const runbookMain = () =>
     new Set(["Events", "WatchSettings", "WatchWindowCommands"]),
   )
 const OPEN = {
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "brave-badger",
   path: "/work/deploy/runbook.mdx",
   blocks: 0,
   openedBy: "person",
 }
 const SESSION = {
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "brave-badger",
   path: "/work/deploy/runbook.mdx",
   trust: { trusted: true, hash: `sha256:${"3".repeat(64)}` },
@@ -131,7 +131,7 @@ describe("the window's session requests", () => {
     await waitFor(() =>
       expect(
         main.asked.filter(({ tag }) => tag === "ResetSession").map(({ payload }) => payload),
-      ).toEqual([{ session: "s-1" }]),
+      ).toEqual([{ session: "00000000-0000-7000-8000-000000000001" }]),
     )
   })
 
@@ -206,7 +206,7 @@ describe("the Header menu's session items", () => {
     await waitFor(() =>
       expect(
         main.asked.filter(({ tag }) => tag === "ResetSession").map(({ payload }) => payload),
-      ).toEqual([{ session: "s-1" }]),
+      ).toEqual([{ session: "00000000-0000-7000-8000-000000000001" }]),
     )
   })
 })

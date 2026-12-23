@@ -28,7 +28,7 @@ const setUp = () => {
 const launch = (argument: string): Launch => ({ argument, startedIn: "/work", inPlace: true })
 
 const URL_ = "https://example.com/org/repo/tree/main/a"
-const SESSION = SessionId.make("00000000-0000-4000-8000-000000000001")
+const SESSION = SessionId.make("00000000-0000-7000-8000-000000000001")
 
 const failure = (name: string, over: Partial<NotOpenedNotice> = {}): Failure => ({
   notice: {

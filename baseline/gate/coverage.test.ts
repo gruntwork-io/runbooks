@@ -99,8 +99,8 @@ const TAKES_PART: {
 } = {
   display: { always: EVERY_BLOCK, declared: ["trust"] },
   form: {
-    always: [...EVERY_BLOCK, "formFeedsTask", "resetRerun", "reloadEdit"],
-    declared: ["trust"],
+    always: [...EVERY_BLOCK, "formFeedsTask", "resetRerun", "reloadEdit", "trust"],
+    declared: [],
   },
   task: {
     always: [...EVERY_BLOCK, "formFeedsTask", "waits", "resetRerun", "reloadEdit", "trust"],
@@ -208,7 +208,7 @@ describe("the block coverage matrix's cells", () => {
     const wrong = [...matrix].flatMap(([tag, row]) =>
       [...row].flatMap(([interaction, covering]): ReadonlyArray<string> => {
         const entry = byTag[tag]
-        const of = entry !== undefined && isAlias(entry) ? entry.of : undefined
+        const of = entry !== undefined && isAlias(entry) ? entry.of.name : undefined
         const at = `${tag}, ${interaction}`
         switch (covering.kind) {
           case "na":
@@ -297,10 +297,10 @@ describe("the block coverage matrix's cells", () => {
     expect(files).toEqual(["blocks/dir-picker/block.test.ts", "e2e/dir-picker.spec.ts"])
   })
 
-  it("takes a part in trust for a task, a credential block and a block that reads view data, and in none for a plain form or display block", () => {
-    for (const tag of ["Command", "AwsAuth", "DirPicker", "TemplateInline"])
+  it("takes a part in trust for a form, a task, a credential block and a display block that reads view data, and in none for one that reads none", () => {
+    for (const tag of ["Command", "AwsAuth", "DirPicker", "TemplateInline", "Inputs", "Iframe"])
       expect(cell(tag, "trust")?.kind, tag).not.toBe("na")
-    for (const tag of ["Inputs", "Iframe", "Admonition", "ShowWhen", "Chapter"])
+    for (const tag of ["Admonition", "ShowWhen", "Chapter"])
       expect(cell(tag, "trust")?.kind, tag).toBe("na")
   })
 

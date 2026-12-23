@@ -18,6 +18,7 @@ import {
   isReadable,
   linkedFieldsOf,
   makeForm,
+  renderingFieldsOf,
   restoreValues,
   resumeValues,
   savedValuesOf,
@@ -630,6 +631,17 @@ describe("the values a reader gets", () => {
 })
 
 describe("a value a field refuses", () => {
+  it("is a list for a map field, and a map for a list field", () => {
+    const form = formOf(
+      toyFormSpec([field("tags", { type: "map" }), field("zones", { type: "list" })]),
+    )
+    const entered = enter(form, { tags: ["a"], zones: { a: "b" } }, "person", NONE).form
+    expect(fieldErrors(entered, NONE)).toEqual([
+      ["tags", "Expected a map of names to values."],
+      ["zones", "Expected a list."],
+    ])
+  })
+
   it("is entered all the same, kept in the form as entered with its error, until it is changed, and is saved as entered", () => {
     const form = formOf(
       toyFormSpec([
@@ -1226,7 +1238,7 @@ describe("a task's own field that a form its block reads has", () => {
       linkedDefault: false,
       readOnly: "inherited",
     })
-    expect(zone?.resolvedValue).toBeUndefined()
+    expect([zone?.resolvedValue, zone?.parts]).toEqual([undefined, undefined])
   })
 
   it("refuses a person's value and an agent's, saying where it comes from, and keeps the form's", () => {
@@ -2595,5 +2607,53 @@ describe("a long name in a message about a linked value", () => {
     ).toEqual({
       x: `The options come from output "${cut("o")}" of block "${cut("k")}", which the block did not give when it ran.`,
     })
+  })
+})
+
+describe("`x-show-when` conditions that nobody can say yet", () => {
+  it("are each worked out once, however many paths lead to them", () => {
+    const chain = Array.from({ length: 24 }, (_, at) =>
+      field(`F${at}`, {
+        default: "a",
+        showWhen:
+          at < 2
+            ? { [at === 0 ? "Pre" : "F0"]: ["a"] }
+            : { [`F${at - 1}`]: ["a"], [`F${at - 2}`]: ["a"] },
+      }),
+    )
+    const form = formOf(
+      toyFormSpec([
+        field("Off", { default: "off" }),
+        field("Pre", {
+          default: "{{ .outputs.aws.region }}",
+          suggest: { provider: "cloud", list: "region", value: "id", prefill: "current" },
+          showWhen: { Off: ["on"] },
+        }),
+        ...chain,
+      ]),
+    )
+    let asked = 0
+    const sources: FormSources = {
+      ...NONE,
+      inherits: true,
+      field: () => void asked++,
+    }
+    expect(linkedFieldsOf(form, sources).get("F23")).toMatchObject({
+      _tag: "Waiting",
+      outputs: new Map([["aws", "region"]]),
+    })
+    expect(asked).toBeLessThan(20 * chain.length)
+  })
+
+  it("end where they read each other", () => {
+    const late = (name: string, other: string) =>
+      field(name, { default: "{{ upper .outputs.make.region }}", showWhen: { [other]: ["a"] } })
+    const form = formOf(toyFormSpec([late("A", "B"), late("B", "A")]))
+    const sources: FormSources = {
+      ...NONE,
+      output: () => hold(false, "a"),
+      render: () => undefined,
+    }
+    expect(renderingFieldsOf(form, sources)).toEqual(["A", "B"])
   })
 })

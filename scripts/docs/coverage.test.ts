@@ -4,10 +4,10 @@ import path from "node:path"
 import { Result, Schema, Stream } from "effect"
 import * as registry from "@runbooks/blocks"
 import { defineTask } from "@runbooks/blocks-core/contract"
-import { isAlias } from "@runbooks/blocks-core/registry"
+import { folderOf, isAlias } from "@runbooks/blocks-core/registry"
 import { docsMessage, docsProblems } from "./coverage.ts"
 import { parsedTable } from "./mdx-table.ts"
-import { folderOf, propRows, propsTable } from "./props-table.ts"
+import { propRows, propsTable } from "./props-table.ts"
 
 const deploy = defineTask({
   name: "Deploy",
@@ -18,15 +18,13 @@ const deploy = defineTask({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
 })
 
-const ship = { name: "Ship", since: "0.1.0", of: "Deploy", locked: { script: "ship.sh" } }
+const ship = { name: "Ship", since: "0.1.0", of: deploy, locked: { script: "ship.sh" } }
 
 const TABLE = (() => {
   const rows = propRows({ Deploy: deploy }, "Deploy")

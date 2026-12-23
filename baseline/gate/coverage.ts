@@ -3,10 +3,12 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Option, Predicate, Result, Schema } from "effect"
 import * as registry from "@runbooks/blocks"
-import { BlockId, type MachineEffect } from "@runbooks/blocks-core/contract"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
+  effectsOf,
   blocksOf,
+  folderOf,
   isAlias,
   type Registry,
   viewDataOf,
@@ -17,6 +19,7 @@ import { DEFAULT_EXPECT, kindOf, parseTestFile, type TestCase } from "@runbooks/
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { TreeNode } from "@runbooks/core/document/tree"
+import { waitsForTrust } from "@runbooks/core/protocol"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { FIXTURES } from "../baseline.ts"
 import {
@@ -26,7 +29,6 @@ import {
   type NotDriven,
   STEP_3_FIXTURES,
 } from "../step3.ts"
-import { folderOf } from "../../scripts/docs/props-table.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 import { playwrightRuns } from "./e2eSpecs.ts"
 import { caseFaultOf, caseIn, caseNamingFaultOf, codeOf, reachedBy } from "./fakes.ts"
@@ -90,8 +92,6 @@ export const INTERACTION_TEXT: {
   window: { head: "Window", means: "The window drives it in a fixture, or an e2e spec does." },
 }
 
-const effectsOf = (block: AnyBlock): ReadonlyArray<MachineEffect> => block.effects
-
 const referenceCapabilities = (block: AnyBlock): ReadonlyArray<unknown> =>
   Object.values(block.references).map((reference: unknown) =>
     Predicate.hasProperty(reference, "capability") ? reference.capability : reference,
@@ -123,7 +123,9 @@ function takesPart(block: AnyBlock, interaction: Interaction): boolean {
     case "reloadEdit":
       return cls !== "display"
     case "trust":
-      return cls === "task" || cls === "credential" || viewDataOf(block) !== undefined
+      return waitsForTrust(
+        cls === "display" ? { class: cls, viewDataDoes: viewDataOf(block)?.does } : { class: cls },
+      )
   }
 }
 
@@ -386,7 +388,7 @@ export async function repoTestFiles(): Promise<TestFiles> {
 
 const baseTagOf = (reg: Registry, tag: string): string => {
   const entry = reg[tag]
-  return entry !== undefined && isAlias(entry) ? entry.of : tag
+  return entry !== undefined && isAlias(entry) ? entry.of.name : tag
 }
 
 const namesBlock = (code: string, tag: string, folder: string): boolean =>
@@ -488,7 +490,7 @@ export function buildMatrix(
   const matrix = new Map<string, Map<Interaction, Cell>>()
   const aliasOf = (tag: string): string | undefined => {
     const entry = reg[tag]
-    return entry !== undefined && isAlias(entry) ? entry.of : undefined
+    return entry !== undefined && isAlias(entry) ? entry.of.name : undefined
   }
   const tags = Object.keys(reg).sort(
     (a, b) =>

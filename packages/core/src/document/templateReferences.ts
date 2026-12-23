@@ -14,7 +14,6 @@ export interface OutputReference {
   readonly _tag: "Output"
   readonly block: BlockId
   readonly blockAsWritten: string
-  /** An identifier, like every key a block can output, so `.outputs.b.k.x` reads `k`. */
   readonly key: string
   readonly guarded: boolean
   readonly span: Span

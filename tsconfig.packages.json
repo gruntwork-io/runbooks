@@ -16,8 +16,10 @@
       "@runbooks/app-main/cliInstall": ["./packages/app-main/src/system/cliInstall.ts"],
 
       // app-renderer: packages/app-renderer. The window's own tests and its build import it
-      // by relative path; these two are for scripts/author-text/, which opens it beside the registry.
+      // by relative path; these are for the tests in scripts/, which open it beside the registry.
       "@runbooks/app-renderer/app": ["./packages/app-renderer/src/app.tsx"],
+      "@runbooks/app-renderer/blockLink": ["./packages/app-renderer/src/blockLink.tsx"],
+      "@runbooks/app-renderer/logDownload": ["./packages/app-renderer/src/logs/download.ts"],
       "@runbooks/app-renderer/windowCommands": [
         "./packages/app-renderer/src/palette/windowCommands.ts"
       ],
@@ -86,6 +88,7 @@
       "@runbooks/ui/dialog": ["./packages/ui/src/dialog.tsx"],
       "@runbooks/ui/held-key": ["./packages/ui/src/held-key.ts"],
       "@runbooks/ui/dropdown-menu": ["./packages/ui/src/dropdown-menu.tsx"],
+      "@runbooks/ui/list-place": ["./packages/ui/src/list-place.ts"],
       "@runbooks/ui/lookup": ["./packages/ui/src/lookup.ts"],
       "@runbooks/ui/markdown-children": ["./packages/ui/src/markdown-children.tsx"],
       "@runbooks/ui/openers": ["./packages/ui/src/openers.ts"],

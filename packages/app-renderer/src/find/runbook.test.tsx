@@ -55,7 +55,7 @@ type TreeNode = DocumentView["tree"]
 const RUNBOOK = "/work/needle/runbook.mdx"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 const session = Schema.decodeUnknownSync(SessionSummary)({
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "needle",
   path: RUNBOOK,
   blocks: 0,
@@ -157,6 +157,7 @@ async function page(shown: DocumentView = DOCUMENT) {
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)

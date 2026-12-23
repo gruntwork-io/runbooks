@@ -1198,13 +1198,13 @@ describe("its script files, read as the session holds them", () => {
           fileBytes: new Map(),
         },
       )
-      expect<unknown>(command.scriptLanguage?.({ path }, script)).toBe(
+      expect<unknown>(command.scripts?.language?.({ path }, script)).toBe(
         code?.kind === "code" && code.language,
       )
     }
     expect(
       ["#!/usr/bin/env python3\n", "#!/bin/sh\n", ""].map((script) =>
-        command.scriptLanguage?.({ path }, script),
+        command.scripts?.language?.({ path }, script),
       ),
     ).toEqual(["python3", "bash", "bash"])
   })

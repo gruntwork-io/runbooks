@@ -5,10 +5,10 @@ diff --git a/blocks/index.ts b/blocks/index.ts
 +export { toyForm as ToyForm } from "./toy-form/block.ts"
 diff --git a/blocks/toy-form/block.ts b/blocks/toy-form/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..27d37ca5cda36a9c6a182f06101604d554b43540
+index 0000000000000000000000000000000000000000..672c6420e10e2dbb38c7c21bbeb1b9a3154fe124
 --- /dev/null
 +++ b/blocks/toy-form/block.ts
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,44 @@
 +/**
 + * ToyForm: the baseline gate's form block (baseline/gate/toyBlock.ts),
 + * added in this folder and its registry line, then taken out again, to
@@ -35,9 +35,6 @@ index 0000000000000000000000000000000000000000..27d37ca5cda36a9c6a182f06101604d5
 +  props: ToyFormProps,
 +  children: { kind: "none" },
 +  references: {},
-+  runbookFiles: () => [],
-+  provides: ["values"],
-+  effects: [],
 +  outputs: (p) => ({ value: { field: p.field } }),
 +  fields: (p) =>
 +    Effect.succeed({
@@ -76,10 +73,10 @@ index 0000000000000000000000000000000000000000..bf130a0dfd0c96b1666bd8c0791a4045
 +ToyForm own field text titled
 diff --git a/blocks/toy-form/docs.mdx b/blocks/toy-form/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..1531052687df164aa8a146c8d5d4e4d664be920b
+index 0000000000000000000000000000000000000000..513ff59f170d8b44e0a3580a9904b151891e6a65
 --- /dev/null
 +++ b/blocks/toy-form/docs.mdx
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,28 @@
 +---
 +title: <ToyForm>
 +---
@@ -104,7 +101,6 @@ index 0000000000000000000000000000000000000000..1531052687df164aa8a146c8d5d4e4d6
 +| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 +| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
 +| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
-+| `suggestFrom` | `string \| string[]` | No |  | No | ID of a sign-in block, or an array of IDs with one block per provider, that the form's `x-suggest` fields name by provider. Nothing waits for it. |
 +
 +**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 +

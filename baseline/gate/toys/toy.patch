@@ -24,10 +24,10 @@ index 0000000000000000000000000000000000000000..c4c2122897de019e2ecae9f6c0138360
 +}
 diff --git a/blocks/toy/block.ts b/blocks/toy/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..39f0e8ed239cdc4f0a974d7b20e1b5ccb67656ca
+index 0000000000000000000000000000000000000000..7dd6406d8f1dd6776f0c5a28cce0a2fd115e705c
 --- /dev/null
 +++ b/blocks/toy/block.ts
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,34 @@
 +/**
 + * Toy: the baseline gate's block (baseline/gate/toyBlock.ts), added in
 + * this folder and the registry's lines, then taken out again, to show that
@@ -52,8 +52,6 @@ index 0000000000000000000000000000000000000000..39f0e8ed239cdc4f0a974d7b20e1b5cc
 +  props: ToyProps,
 +  children: { kind: "markdown" },
 +  references: {},
-+  runbookFiles: () => [],
-+  provides: ["run"],
 +  effects: [],
 +  outputs: () => ({ said: { sensitive: false } }),
 +  run: (p) =>

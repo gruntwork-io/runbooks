@@ -318,8 +318,6 @@ const assumeRole = defineTask({
   props: Schema.Struct({ exitCode: Schema.optionalKey(Schema.Int) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({
     AWS_ACCESS_KEY_ID: { sensitive: false },
@@ -342,8 +340,6 @@ const accountProbe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ ACCOUNT: { sensitive: false } }),
   run: () => Stream.make({ _tag: "Output", key: "ACCOUNT", value: "111111111111" } as const),
@@ -357,8 +353,6 @@ const regionProbe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ REGION: { sensitive: false } }),
   run: (_, { env }) =>
@@ -377,8 +371,6 @@ const namesProbe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({
     KEY_ID: { sensitive: false },
@@ -422,8 +414,6 @@ const environmentProbe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ SEEN: { sensitive: false } }),
   run: (_, { env }) =>
@@ -2368,11 +2358,19 @@ describe("the AWS fake, marking what it gives a run", () => {
 })
 
 describe("AwsAuth's suggests", () => {
-  it("offers its accounts, each account's roles and regions, the region current from AWS_REGION, and no current account, role or principal, which its plugin doesn't give yet", () => {
+  it("offers its accounts, each account's roles and its regions, and says which outputs hold the current one of each and who signed in", () => {
     expect(awsAuth.suggests?.(props({}))).toEqual({
+      principal: "AWS_PRINCIPAL_ARN",
       lists: {
-        account: { from: "targets" },
-        role: { from: "targets", under: "account" },
+        account: {
+          from: "targets",
+          current: { id: "AWS_ACCOUNT_ID", name: "AWS_ACCOUNT_NAME" },
+        },
+        role: {
+          from: "targets",
+          under: "account",
+          current: { id: "AWS_ROLE_NAME", name: "AWS_ROLE_NAME" },
+        },
         region: { from: "choices", under: "account", current: { id: "AWS_REGION" } },
       },
     })

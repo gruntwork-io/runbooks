@@ -72,13 +72,13 @@ describe("GoogleAuth's request", () => {
       defaultMethod: Option.some("service_account"),
       methodDefaults: { service_account: {}, oauth: {}, gcloud: {} },
       methodLooks: expect.any(Object),
-      levelHints: expect.any(Object),
+      levels: { project: { hint: expect.any(String) } },
     })
   })
 
   it("says under Choose the Project: what the project is for, whether or not the block pins one", () => {
     for (const written of [{}, { project: "my-project-123456" }]) {
-      const hint = request(props(written)).levelHints?.["project"]
+      const hint = request(props(written)).levels?.["project"]?.hint
       expect(hint).toContain("GOOGLE_CLOUD_PROJECT")
       expect(hint).toContain("CLOUDSDK_CORE_PROJECT")
       expect(hint).toContain("GOOGLE_PROJECT")
@@ -771,8 +771,6 @@ const mintKey = defineTask({
   props: Schema.Struct({ exitCode: Schema.optionalKey(Schema.Int) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ GOOGLE_CREDENTIALS: { sensitive: true } }),
   run: (p) =>
@@ -789,8 +787,6 @@ const probe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({
     NAMES: { sensitive: false },

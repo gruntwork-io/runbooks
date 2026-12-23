@@ -10,15 +10,17 @@ import {
   type CredentialBlock,
   CredentialError,
   type DisplayBlock,
+  defineChooser,
   defineCredential,
   defineDisplay,
   defineForm,
   defineLookup,
   defineTask,
   endWithExitCode,
-  labelsOf,
+  ONLY_MARKS_DONE,
   LookupBadRequest,
   LookupFailed,
+  PermissionBits,
   MAX_CHECKED_TARGETS,
   MAX_TARGET_CHARS,
   type NestedMarkdownKey,
@@ -35,7 +37,7 @@ import {
   type References,
   type RepositoryRef,
   type ResumedCheck,
-  type RunbookPath,
+  RunbookPath,
   type ScriptSource,
   ShowCondition,
   type TaskBlock,
@@ -162,51 +164,6 @@ describe("requiredTitle", () => {
   })
 })
 
-describe("labelsOf", () => {
-  const pullRequest: TaskLabels = {
-    run: "Create Pull Request",
-    running: "Creating Pull Request",
-  }
-  const mergeRequest: TaskLabels = {
-    run: "Create Merge Request",
-    running: "Creating Merge Request",
-  }
-  type Props = { readonly provider?: "github" | "gitlab" }
-  const NO_VALUES: TaskValues = new Map()
-  const local: TaskValues = new Map([["source", Redacted.make<FieldValue>("local")]])
-
-  it("gives a block's static words as they are, whatever its props and values", () => {
-    const words = { run: "Probe", running: "Probing", again: "Probe again" }
-    expect(labelsOf<Props>({ labels: words }, {}, NO_VALUES)).toBe(words)
-    expect(labelsOf<Props>({ labels: words }, { provider: "gitlab" }, local)).toBe(words)
-  })
-
-  it("gives what a block's function of its props gives for these props", () => {
-    const block = {
-      labels: (p: Props) => (p.provider === "gitlab" ? mergeRequest : pullRequest),
-    }
-    expect(labelsOf(block, {}, NO_VALUES)).toEqual(pullRequest)
-    expect(labelsOf(block, { provider: "gitlab" }, NO_VALUES)).toEqual(mergeRequest)
-  })
-
-  it("gives what a block's function of its values gives for the values it reads now", () => {
-    const block = {
-      labels: (_p: Props, values: TaskValues) => {
-        const source = values.get("source")
-        return source !== undefined && Redacted.value(source) === "local"
-          ? { run: "Use This Repo", running: "Selecting" }
-          : { run: "Clone", running: "Cloning" }
-      },
-    }
-    expect(labelsOf(block, {}, NO_VALUES)).toEqual({ run: "Clone", running: "Cloning" })
-    expect(labelsOf(block, {}, local)).toEqual({ run: "Use This Repo", running: "Selecting" })
-  })
-
-  it("gives none for a block without words of its own", () => {
-    expect(labelsOf<Props>({}, { provider: "gitlab" }, local)).toBeUndefined()
-  })
-})
-
 describe("TaskLabels", () => {
   const decode = Schema.decodeUnknownResult(TaskLabels)
   const words = { run: "Generate", running: "Generating" }
@@ -236,9 +193,6 @@ describe("block definitions", () => {
       props: NoProps,
       children: { kind: "markdown" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
     })
     const form = defineForm({
       name: "Form",
@@ -247,9 +201,6 @@ describe("block definitions", () => {
       props: NoProps,
       children: none,
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
     })
@@ -260,8 +211,6 @@ describe("block definitions", () => {
       props: UrlProps,
       children: none,
       references: urlReferences,
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({ status: { sensitive: false } }),
       run: () => Stream.make({ _tag: "Output", key: "status", value: "200" } as const),
@@ -274,8 +223,6 @@ describe("block definitions", () => {
       props: NoProps,
       children: none,
       references: {},
-      runbookFiles: () => [],
-      provides: ["env"],
       effects: ["network", "browser"],
       scope: "cloud",
       provider: "fake",
@@ -327,17 +274,161 @@ describe("what the compiler rejects", () => {
     }>().toExtend<Question<"keep">>()
   })
 
-  it("a form block that declares a machine effect", () => {
-    expectTypeOf<{ effects: readonly ["process"] }>().not.toExtend<
-      Pick<FormBlock<object>, "effects">
-    >()
-    expectTypeOf<{ effects: readonly [] }>().toExtend<Pick<FormBlock<object>, "effects">>()
+  it("a form or a display block that declares a machine effect, or a form what it provides", () => {
+    expectTypeOf<"effects">().not.toExtend<keyof FormBlock<object>>()
+    expectTypeOf<"effects">().not.toExtend<keyof DisplayBlock<object>>()
+    expectTypeOf<"provides">().not.toExtend<keyof FormBlock<object>>()
+  })
+
+  it("a task whose scripts can be none, with no word for what its run then does", () => {
+    type Sources = NonNullable<TaskBlock<object, never, never>["scripts"]>["sources"]
+    expectTypeOf<() => []>().not.toExtend<Sources>()
+    expectTypeOf<() => typeof ONLY_MARKS_DONE>().toExtend<Sources>()
+  })
+
+  it("a repository's folder output with no repository to hold it", () => {
+    type Repository = NonNullable<TaskBlock<object, "at", never, "target">["repository"]>
+    expectTypeOf<{ readonly output: "at" }>().not.toExtend<Repository>()
+    expectTypeOf<{ readonly path: "target"; readonly output: "at" }>().toExtend<Repository>()
+    expectTypeOf<"repositoryOutput">().not.toExtend<keyof TaskBlock<object, "at", never>>()
+  })
+
+  it("a prop that is a runbook file's path, in a block that never says it reads the file", () => {
+    const OnePath = Schema.Struct({ path: RunbookPath })
+    const WithPath = Schema.Struct({ path: Schema.optionalKey(RunbookPath) })
+    const WithPaths = Schema.Struct({ paths: Schema.Array(RunbookPath) })
+    const base = { since: "0.1.0", children: none, references: {} } as const
+    const shown = { ...base, name: "Shown", class: "display" } as const
+    const asks = {
+      ...base,
+      name: "Asks",
+      class: "form",
+      outputs: () => ({}),
+      fields: () => Effect.succeed(FormSpec.make({ fields: [], sections: [] })),
+    } as const
+    const runs = {
+      ...base,
+      name: "Runs",
+      class: "task",
+      effects: [],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    } as const
+    const signsIn = {
+      ...base,
+      name: "SignsIn",
+      class: "credential",
+      effects: [],
+      scope: "cloud",
+      provider: "fake",
+      envNames: ["TOKEN"],
+      outputs: () => ({}),
+      request: () => ({
+        detect: [],
+        pins: {},
+        requirements: [],
+        settings: {},
+        methods: Option.none(),
+        defaultMethod: Option.none(),
+        methodDefaults: {},
+      }),
+      instruction: () => [],
+    } as const
+    // @ts-expect-error No runbookFiles names the path.
+    defineDisplay({ ...shown, props: OnePath })
+    // @ts-expect-error No runbookFiles names the path.
+    defineDisplay({ ...shown, props: WithPath })
+    // @ts-expect-error No runbookFiles names the paths.
+    defineDisplay({ ...shown, props: WithPaths })
+    // @ts-expect-error No runbookFiles names the path.
+    defineForm({ ...asks, props: OnePath })
+    // @ts-expect-error No runbookFiles names the path.
+    defineForm({ ...asks, props: WithPath })
+    // @ts-expect-error No runbookFiles names the paths.
+    defineForm({ ...asks, props: WithPaths })
+    // @ts-expect-error Neither runbookFiles nor scripts names the path.
+    defineTask({ ...runs, props: OnePath })
+    // @ts-expect-error Neither runbookFiles nor scripts names the path.
+    defineTask({ ...runs, props: WithPath })
+    // @ts-expect-error Neither runbookFiles nor scripts names the paths.
+    defineTask({ ...runs, props: WithPaths })
+    // @ts-expect-error No runbookFiles names the path.
+    defineCredential({ ...signsIn, props: OnePath })
+    const scripts = () => []
+    // @ts-expect-error Only a task's scripts are read.
+    defineDisplay({ ...shown, props: OnePath, scripts })
+    // @ts-expect-error Only a task's scripts are read.
+    defineForm({ ...asks, props: OnePath, scripts })
+    // @ts-expect-error Only a task's scripts are read.
+    defineCredential({ ...signsIn, props: OnePath, scripts })
+    const pathOf = (p: { readonly path?: RunbookPath }) => (p.path === undefined ? [] : [p.path])
+    const named = defineForm({ ...asks, props: WithPath, runbookFiles: pathOf })
+    expect(defineForm({ ...named, name: "Again" }).name).toBe("Again")
+    defineDisplay({ ...shown, props: WithPath, runbookFiles: pathOf })
+    defineTask({ ...runs, props: WithPath, runbookFiles: pathOf })
+    defineCredential({ ...signsIn, props: WithPath, runbookFiles: pathOf })
+    expect(defineDisplay({ ...shown, props: NoProps }).name).toBe("Shown")
+    defineForm({ ...asks, props: NoProps })
+    defineTask({ ...runs, props: NoProps })
+    defineCredential({ ...signsIn, props: NoProps })
+    const scripted = defineTask({
+      ...runs,
+      props: WithPath,
+      scripts: {
+        sources: (p) => (p.path === undefined ? ONLY_MARKS_DONE : [{ _tag: "File", path: p.path }]),
+      },
+    })
+    expect(scripted.name).toBe("Runs")
+  })
+
+  it("an alias of a block with other props, of an alias, of a chooser or of a name, and one that locks a prop its block lacks", () => {
+    const shellProps = Schema.Struct({ shell: Schema.String })
+    const task = {
+      since: "0.1.0",
+      class: "task",
+      children: none,
+      references: {},
+      effects: [],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    } as const
+    const shell = defineTask({ ...task, name: "Shell", props: shellProps })
+    const page = defineTask({
+      ...task,
+      name: "Page",
+      props: Schema.Struct({ url: Schema.String }),
+    })
+    const pick = defineChooser({
+      name: "Pick",
+      since: "0.1.0",
+      variants: [shell],
+      choose: () => shell,
+    })
+    type ShellAlias = Alias<typeof shellProps>
+    const bare = { name: "Bash", since: "0.1.0", locked: {} }
+    const bash: ShellAlias = { ...bare, of: shell, locked: { shell: "bash" } }
+    // @ts-expect-error The block takes other props.
+    const otherProps: ShellAlias = { ...bare, of: page }
+    // @ts-expect-error An alias is no block.
+    const ofAlias: ShellAlias = { ...bare, of: bash }
+    // @ts-expect-error A chooser is no block.
+    const ofChooser: ShellAlias = { ...bare, of: pick }
+    // @ts-expect-error A block's name is no block.
+    const ofName: ShellAlias = { ...bare, of: "Shell" }
+    // @ts-expect-error The block has no prop of this name.
+    const lacks: ShellAlias = { ...bare, of: shell, locked: { url: "x" } }
+    expect([otherProps, ofAlias, ofChooser, ofName, lacks]).toHaveLength(5)
   })
 
   it("words for a run on a block that is no task, or a task's with one of its two words", () => {
     expectTypeOf<"labels">().toExtend<keyof TaskBlock<object, never, never>>()
     expectTypeOf<"labels">().not.toExtend<keyof FormBlock<object>>()
     expectTypeOf<"labels">().not.toExtend<keyof CredentialBlock<object>>()
+    type Labels = TaskBlock<object, never, never>["labels"]
+    expectTypeOf<() => { run: "Probe"; running: "Probing" }>().toExtend<Labels>()
+    expectTypeOf<{ run: "Probe"; running: "Probing" }>().not.toExtend<Labels>()
     expectTypeOf<{ run: "Probe" }>().not.toExtend<TaskLabels>()
     expectTypeOf<{ run: "Probe"; again: "Probe again" }>().not.toExtend<TaskLabels>()
     expectTypeOf<{ run: "Probe"; running: "Probing" }>().toExtend<TaskLabels>()
@@ -353,14 +444,10 @@ describe("what the compiler rejects", () => {
 
   it("a message that is no prop the task shows, or not text, or for no status", () => {
     type Props = { readonly done: string; readonly code: string; readonly count: number }
-    type Messages = NonNullable<TaskBlock<Props, never, never, never, "done" | "count">["messages"]>
+    type Messages = NonNullable<TaskBlock<Props, never, never>["messages"]>
     expectTypeOf<{ success: "done" }>().toExtend<Messages>()
-    expectTypeOf<{ success: "code" }>().not.toExtend<Messages>()
     expectTypeOf<{ success: "count" }>().not.toExtend<Messages>()
     expectTypeOf<{ finished: "done" }>().not.toExtend<Messages>()
-    expectTypeOf<{ success: "done" }>().not.toExtend<
-      NonNullable<TaskBlock<Props, never, never>["messages"]>
-    >()
     expectTypeOf<"messages">().not.toExtend<keyof FormBlock<Props>>()
     expectTypeOf<"messages">().not.toExtend<keyof CredentialBlock<Props>>()
   })
@@ -420,12 +507,10 @@ describe("what the compiler rejects", () => {
       props: UrlProps,
       children: none,
       references: urlReferences,
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["repository"],
       outputs: () => ({}),
       paths: () => ({ target: { root: "working", path: "repo" } }),
-      repository: "target",
+      repository: { path: "target" },
       run: () => Stream.empty,
       instruction: (p) => [{ kind: "code", language: "bash", code: `git clone ${p.url} repo` }],
     })
@@ -456,20 +541,15 @@ describe("what the compiler rejects", () => {
   })
 
   it("a task that does not provide run, or lists repository, and a display block that provides anything", () => {
-    type TaskProvides = TaskBlock<object, never, never>["provides"]
-    expectTypeOf<readonly ["values"]>().not.toExtend<TaskProvides>()
-    expectTypeOf<readonly ["run", "values", "env"]>().toExtend<TaskProvides>()
-    expectTypeOf<readonly ["run", "repository"]>().not.toExtend<TaskProvides>()
-    expectTypeOf<readonly ["values"]>().not.toExtend<
-      ReturnType<typeof defineDisplay<object>>["provides"]
-    >()
+    type TaskProvides = NonNullable<TaskBlock<object, never, never>["provides"]>
+    expectTypeOf<readonly ["values", "env"]>().toExtend<TaskProvides>()
+    expectTypeOf<readonly ["run"]>().not.toExtend<TaskProvides>()
+    expectTypeOf<readonly ["repository"]>().not.toExtend<TaskProvides>()
+    expectTypeOf<"provides">().not.toExtend<keyof ReturnType<typeof defineDisplay<object>>>()
   })
 
   it("a credential block that does not provide env, or lists git-credential", () => {
-    type Provides = CredentialBlock<object>["provides"]
-    expectTypeOf<readonly ["git-credential"]>().not.toExtend<Provides>()
-    expectTypeOf<readonly ["env"]>().toExtend<Provides>()
-    expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<Provides>()
+    expectTypeOf<"provides">().not.toExtend<keyof CredentialBlock<object>>()
   })
 
   it("a credential block that does not name the variables its provider sets", () => {
@@ -507,8 +587,6 @@ describe("what the compiler rejects", () => {
       class: "task",
       props: UrlProps,
       children: none,
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({}),
       run: () => Stream.empty,
@@ -661,8 +739,6 @@ describe("what the compiler rejects", () => {
       props: UrlProps,
       children: none,
       references: urlReferences,
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["repository"],
       outputs: () => ({}),
       paths: () => ({ target: { root: "working", path: "repo" } }),
@@ -721,8 +797,6 @@ describe("what the compiler rejects", () => {
       props: PullProps,
       children: none,
       references: { repository: "repository", gitAuthId: "git-credential" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({}),
       run: (_p, input) => {
@@ -744,8 +818,6 @@ describe("what the compiler rejects", () => {
       props: UrlProps,
       children: none,
       references: urlReferences,
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({}),
       run: () => Stream.empty,
@@ -763,8 +835,6 @@ describe("what the compiler rejects", () => {
       props: Schema.Struct({ after: Schema.optionalKey(BlockId) }),
       children: none,
       references: { after: "run" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: [],
       outputs: () => ({}),
       run: (_p, input) => {
@@ -789,8 +859,6 @@ describe("what the compiler rejects", () => {
       props: PushProps,
       children: none,
       references: { gitAuthId: "git-credential" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({}),
       run: () => Stream.empty,
@@ -862,15 +930,12 @@ describe("what the compiler rejects", () => {
       props: UrlProps,
       children: none,
       references: urlReferences,
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
       shown: { props: ["url"], markdown: ["url"] },
     })
     expectTypeOf(form).toEqualTypeOf<FormBlock<Props, "url">>()
-    expectTypeOf<"shown">().not.toExtend<keyof DisplayBlock<Props>>()
+    expectTypeOf<{ props: ["url"] }>().not.toExtend<NonNullable<DisplayBlock<Props>["shown"]>>()
     expectTypeOf<"shown">().not.toExtend<keyof CredentialBlock<Props>>()
   })
 
@@ -925,10 +990,6 @@ describe("what the compiler rejects", () => {
     expectTypeOf(Schema.Struct({ at: Schema.Date })).not.toExtend<
       ViewData<object, { readonly at: Date }, never>["schema"]
     >()
-    expectTypeOf<(p: object) => ReadonlyArray<string>>().toExtend<NonNullable<Of["templates"]>>()
-    expectTypeOf<() => Effect.Effect<ReadonlyArray<string>>>().not.toExtend<
-      NonNullable<Of["templates"]>
-    >()
   })
 
   it("a value a read of view data gets in clear, a secret it could hand every client", () => {
@@ -942,22 +1003,32 @@ describe("what the compiler rejects", () => {
 
   it("a display with view data that does not name the props it keeps as written, if only as []", () => {
     type Props = { readonly text: string; readonly file: string }
-    type Base = Omit<DisplayBlock<Props>, "viewData" | "asWritten">
+    type Base = Omit<DisplayBlock<Props>, "viewData" | "templates">
     type Reads = Base & {
       readonly viewData: ViewData<Props, { readonly text: string }, never>
     }
     expectTypeOf<Reads>().not.toExtend<DisplayBlock<Props, { readonly text: string }>>()
-    expectTypeOf<Reads & { readonly asWritten: readonly [] }>().toExtend<
+    expectTypeOf<Reads & { readonly templates: {} }>().toExtend<
       DisplayBlock<Props, { readonly text: string }>
     >()
-    expectTypeOf<Reads & { readonly asWritten: readonly ["text"] }>().toExtend<
+    expectTypeOf<Reads & { readonly templates: { readonly text: "boilerplate" } }>().toExtend<
       DisplayBlock<Props, { readonly text: string }>
     >()
-    expectTypeOf<Reads & { readonly asWritten: readonly ["nope"] }>().not.toExtend<
+    expectTypeOf<Reads & { readonly templates: { readonly nope: "boilerplate" } }>().not.toExtend<
       DisplayBlock<Props, { readonly text: string }>
     >()
     expectTypeOf<Base>().toExtend<DisplayBlock<Props>>()
-    expectTypeOf<Base & { readonly asWritten: readonly ["text"] }>().toExtend<DisplayBlock<Props>>()
+    expectTypeOf<Base & { readonly templates: { readonly text: "boilerplate" } }>().toExtend<
+      DisplayBlock<Props>
+    >()
+  })
+
+  it("a template in a prop that does not hold text, or in a form", () => {
+    type Props = { readonly text: string; readonly count: number }
+    type Declared = NonNullable<TaskBlock<Props, never, never>["templates"]>
+    expectTypeOf<{ readonly text: "runbooks" }>().toExtend<Declared>()
+    expectTypeOf<{ readonly count: "runbooks" }>().not.toExtend<Declared>()
+    expectTypeOf<"templates">().not.toExtend<keyof FormBlock<Props>>()
   })
 
   it("a script in a prop that does not hold text", () => {
@@ -1126,6 +1197,14 @@ describe("closed sets", () => {
     expect(Schema.decodeUnknownSync(BlockClass)("task")).toBe("task")
     expect(() => Schema.decodeUnknownSync(BlockClass)("workspace")).toThrow()
     expectTypeOf<BlockClass>().toEqualTypeOf<"display" | "form" | "task" | "credential">()
+  })
+})
+
+describe("PermissionBits", () => {
+  it("holds a mode's permissions and refuses the bits for its type", () => {
+    expect(Number(PermissionBits.make(0o777))).toBe(0o777)
+    expect(() => PermissionBits.make(0o1000)).toThrow()
+    expect(() => PermissionBits.make(-1)).toThrow()
   })
 })
 

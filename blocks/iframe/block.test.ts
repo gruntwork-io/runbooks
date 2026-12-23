@@ -353,6 +353,25 @@ describe("Iframe", () => {
     expect(await errorsIn('<Iframe src="./assets/p.html" />')).toEqual([])
   })
 
+  it("with outputs, can't be submitted before the runbook is trusted, and gives its values once it is", async () => {
+    const runbook = '<Iframe id="picker" src="./assets/p.html" outputs={["region"]} />'
+    await opened(runbook, ({ client, id, trust, view }) =>
+      Effect.gen(function* () {
+        const picker = { session: id, block: blockId("picker") }
+        const outputs = Effect.map(client.GetOutputs({ session: id }), (all) => all["picker"])
+        const held = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] } as const
+        expect(statusOf(yield* view("picker"))).toEqual(held)
+        expect(yield* client.RunBlock(picker)).toEqual({ _tag: "Refused", reason: held })
+        expect(yield* outputs).toBeUndefined()
+
+        yield* trust
+        yield* client.SetValues({ ...picker, values: { region: "eu-west-1" } })
+        expect(yield* client.RunBlock(picker)).toMatchObject({ _tag: "Submitted" })
+        expect(yield* outputs).toEqual({ region: { _tag: "Shown", value: "eu-west-1" } })
+      }),
+    )
+  })
+
   it("takes the page's values as the person's window sets them, and is done once submitted; a reset withdraws its outputs, and an agent sets none", async () => {
     const runbook = '<Iframe id="picker" src="./assets/p.html" outputs={["region", "zone"]} />'
     await opened(runbook, ({ client, id, trust, view }) =>

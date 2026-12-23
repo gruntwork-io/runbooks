@@ -133,9 +133,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     children: { kind: "none" },
     references: {},
     runbookFiles: (p) => [p.path],
-    scripts: (p) => [{ _tag: "File", path: p.path } as const],
-    scriptLanguage: () => "bash",
-    provides: ["run"],
+    scripts: { sources: (p) => [{ _tag: "File", path: p.path }], language: () => "bash" },
     effects: ["process"],
     outputs: () => ({}),
     run: () => Stream.empty,
@@ -152,12 +150,13 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     children: { kind: "none" },
     references: {},
     runbookFiles: (p) => (p.path === undefined ? [] : [p.path]),
-    scripts: (p) =>
-      p.path === undefined
-        ? [{ _tag: "Prop", prop: "command" } as const]
-        : [{ _tag: "File", path: p.path } as const],
-    scriptLanguage: () => "bash",
-    provides: ["run"],
+    scripts: {
+      sources: (p) =>
+        p.path === undefined
+          ? [{ _tag: "Prop", prop: "command" }]
+          : [{ _tag: "File", path: p.path }],
+      language: () => "bash",
+    },
     effects: ["process"],
     outputs: () => ({ out: { sensitive: false } }),
     run: (_p, input) =>
@@ -174,6 +173,19 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
       }),
     instruction: () => [],
   }),
+  Announces: defineTask({
+    name: "Announces",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ title: Schema.String, done: Schema.String }),
+    children: { kind: "none" },
+    references: {},
+    effects: [],
+    outputs: () => ({}),
+    run: () => Stream.empty,
+    instruction: () => [],
+    messages: { success: "done" },
+  }),
   Written: defineTask({
     name: "Written",
     since: "0.1.0",
@@ -181,8 +193,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     props: Schema.Struct({}),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: ["files"],
     outputs: () => ({}),
     paths: () => ({ output: { root: "generated" as const, path: "." } }),
@@ -1014,6 +1024,31 @@ describe("reloading a session's runbook", () => {
       { scripts: SCRIPTS },
     ))
 
+  it("shows a task's message as markdown with no other line that says so, and keeps its run when only that message and its own title change", () => {
+    const announced = (title: string, done: string) =>
+      runbookOf(
+        formOf("config", ["name"]),
+        `<Announces id="ship" title="${title}" done="${done} {{ .inputs.name }}" inputsId="config" />`,
+      )
+    return withEngine(
+      announced("Ship", "**Shipped**"),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("ship")
+        expect(yield* rb.status("ship")).toEqual(DONE)
+        expect((yield* rb.session).shown).toMatchObject([
+          { index: 1, props: { done: "**Shipped** " }, markdown: { done: expect.anything() } },
+        ])
+
+        yield* rb.save(announced("Ship the VPC", "**Gone**"))
+
+        expect(yield* rb.status("ship")).toEqual(DONE)
+        expect((yield* rb.session).shown).toMatchObject([{ props: { done: "**Gone** " } }])
+      }),
+    )
+  })
+
   it("starts a block over when the names it needs from a sign-in's list change", () => {
     const reaching = (config: ProviderConfig): ScriptedProvider => ({
       ...finds(config),
@@ -1055,7 +1090,7 @@ describe("reloading a session's runbook", () => {
         "```",
         "</Publisher>",
       ].join("\n"),
-      `<CloudLogin id="cloud" account="${account}" note="${text("note")}" />`,
+      `<CloudLogin id="cloud" account="${account}" title="${text("title")}" />`,
     )
 
   it("keeps a block whose own props changed only in those it declares cosmetic: a task's run, a form's Submit, a credential block's login", () => {

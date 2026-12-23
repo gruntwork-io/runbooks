@@ -6,7 +6,7 @@ import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeRepositoriesStore, readRepositories } from "./repositories.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const repository = Schema.decodeUnknownSync(Repository)
 const INFRA = repository({ block: "repo", folder: "/work/3fa85f64/infra" })
 const MODULES = repository({ block: "modules", folder: "/work/3fa85f64/modules" })

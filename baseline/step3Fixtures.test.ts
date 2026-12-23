@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Data, Deferred, Effect, Predicate, Result, Schedule, Schema, type Scope } from "effect"
 import * as registry from "@runbooks/blocks"
-import { isAlias } from "@runbooks/blocks-core/registry"
+import { folderOf, isAlias } from "@runbooks/blocks-core/registry"
 import { TestReport } from "@runbooks/cli/contract"
 import { boundTestFile, parseTestFile, readTestFile, targetsOf } from "@runbooks/cli/testFile"
 import { type CaseClient, type CaseSession, type Loaded, runCase } from "@runbooks/cli/testRun"
@@ -51,6 +51,7 @@ const isolated = (home: string) => ({
   PATH: process.env["PATH"] ?? "",
   HOME: home,
   TMPDIR: home,
+  GIT_CONFIG_NOSYSTEM: "1",
   BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   RUNBOOKS_FAKE_CREDENTIALS: "1",
 })
@@ -80,7 +81,7 @@ describe("step 3's fixtures", () => {
 
   it("take the blocks of the registry: a folder for each, and none for an alias", () => {
     const registered = Object.values(registry).flatMap((entry) =>
-      isAlias(entry) ? [] : [entry.name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase()],
+      isAlias(entry) ? [] : [folderOf(entry.name)],
     )
     const taken = new Set(BLOCK_TESTDATA.flatMap((folder) => folder.split("/").slice(1, 2)))
     expect([...taken].sort((a, b) => a.localeCompare(b))).toEqual(

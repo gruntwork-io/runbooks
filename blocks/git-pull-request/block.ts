@@ -214,8 +214,6 @@ export const gitPullRequest = defineTask({
   props: GitPullRequestProps,
   children: { kind: "none" },
   references,
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process", "network", "repository", "push"],
   icon: "git-pull-request",
   outputs: () => OUTPUTS,
@@ -231,19 +229,18 @@ export const gitPullRequest = defineTask({
     return { run: `Create ${title}`, running: `Creating ${title}` }
   },
   shown: { props: ["provider"] },
-  cosmetic: ["title"],
 })
 
 export const gitHubPullRequest: Alias<typeof GitPullRequestProps> = {
   name: "GitHubPullRequest",
   since: "0.11.0",
-  of: "GitPullRequest",
+  of: gitPullRequest,
   locked: { provider: "github" },
 }
 
 export const gitLabMergeRequest: Alias<typeof GitPullRequestProps> = {
   name: "GitLabMergeRequest",
   since: "0.17.0",
-  of: "GitPullRequest",
+  of: gitPullRequest,
   locked: { provider: "gitlab" },
 }

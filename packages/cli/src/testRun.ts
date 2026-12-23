@@ -565,6 +565,12 @@ const runBlock = (
             }
           case "AlreadyRunning":
             return { actual: "fail", message: "The block is already running.", view }
+          case "Stopped":
+            return {
+              actual: "fail",
+              message: `The run was stopped before it started: a ${reason.action} came while its sign-ins were checked.`,
+              view,
+            }
           case "AlreadyDone":
             return endedAs(view, errors)
           case "Hidden":
@@ -1033,7 +1039,7 @@ const unreadNote = (count: number) =>
 const stoppedNote = (count: number | undefined) =>
   `[Runbooks stopped waiting: ${count === undefined ? "lines" : linesOf(count)} of the log may be missing]`
 
-/** One gap's lines take at most MAX_RUN_LOG_LINES / LIMITS.maxLogLimit reads: two. */
+/** One gap's lines take at most LIMITS.maxRunLogLines / LIMITS.maxLogLimit reads: two. */
 export const streamLogs = (
   client: LogClient,
   session: SessionId,

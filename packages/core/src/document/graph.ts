@@ -1,11 +1,11 @@
 import type { BlockId, Capability } from "@runbooks/blocks-core/contract"
 import { type AnyBlock, blocksOf, providesOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
-import type { Edge, EdgeSource, NodeFields } from "./document.ts"
+import type { Edge, EdgeSource, NodeName, NodePlace } from "./document.ts"
 import { said, saidInCode, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 
-export interface GraphBlock extends Pick<NodeFields, "index" | "tag" | "id" | "idAsWritten"> {
+export interface GraphBlock extends Pick<NodePlace, "index" | "tag">, Partial<NodeName> {
   readonly block: AnyBlock
   readonly props: unknown
 }
@@ -20,6 +20,7 @@ export interface WrittenReference {
   readonly shown?: true
   readonly filledIn?: true
   readonly condition?: true
+  readonly loopsOnly?: true
   readonly scope?: string
   readonly inFile?: {
     readonly path: string
@@ -99,6 +100,7 @@ export function referenceGraph(
     const key = `${reference.from} ${target.index} ${JSON.stringify(reference.source)}`
     const known = seen.get(key)
     if (known !== undefined) {
+      if (reference.loopsOnly) continue
       const { filledIn: _, ...rest } = edges[known]!
       if (!reference.filledIn) edges[known] = rest
       continue
@@ -116,7 +118,7 @@ export function referenceGraph(
   }
   reportUndeclared(unread, report)
   reportCycles(blocks, edges, madeBy, report)
-  return edges
+  return edges.filter((_, position) => madeBy[position]?.loopsOnly !== true)
 }
 
 function what(reference: WrittenReference, from: GraphBlock): string {
@@ -134,7 +136,7 @@ function what(reference: WrittenReference, from: GraphBlock): string {
     : `${where} reads {{ .outputs.${target}.${said(source.key)} }}`
 }
 
-export function blockName(node: Pick<NodeFields, "tag" | "idAsWritten">): string {
+export function blockName(node: { readonly tag: string; readonly idAsWritten?: string }): string {
   return node.idAsWritten === undefined
     ? `<${node.tag}>`
     : `<${node.tag} id="${said(node.idAsWritten)}">`

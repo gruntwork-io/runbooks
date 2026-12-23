@@ -16,8 +16,5 @@ export const chapter = defineDisplay({
   props: ChapterProps,
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   page: { noun: "chapter" },
 })

@@ -14,6 +14,7 @@ import {
 import {
   blocksOf,
   type BlockTags,
+  folderOf,
   type PropsOf,
   providesOf,
   type Registry,
@@ -24,6 +25,12 @@ import {
   type TagsOfClass,
   type ViewDataOf,
   viewDataOf,
+  cosmeticPropsOf,
+  markdownPropsOf,
+  shownPropsOf,
+  type AnyBlock,
+  templatedProps,
+  templateTexts,
 } from "./registry.ts"
 
 class Clock extends Context.Service<Clock, { readonly now: Effect.Effect<number> }>()("Clock") {}
@@ -37,9 +44,6 @@ const note = defineDisplay({
   props: Schema.Struct({ title: Schema.String }),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
 })
 
 const ShellProps = Schema.Struct({ shell: Schema.String, command: Schema.String })
@@ -51,8 +55,6 @@ const shell = defineTask({
   props: ShellProps,
   children: none,
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ at: { sensitive: false } }),
   run: () =>
@@ -68,7 +70,7 @@ const shell = defineTask({
 const bash: Alias<typeof ShellProps> = {
   name: "Bash",
   since: "0.31.0",
-  of: "Shell",
+  of: shell,
   locked: { shell: "bash" },
 }
 
@@ -79,9 +81,6 @@ const pickShown = defineDisplay({
   props: Schema.Struct({ text: Schema.String }),
   children: none,
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
 })
 
 const PickProps = Schema.Struct({ text: Schema.String, keys: Schema.Array(Schema.String) })
@@ -93,9 +92,6 @@ const pickAsked = defineForm({
   props: PickProps,
   children: none,
   references: {},
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: (p) => Object.fromEntries(p.keys.map((key) => [key, { field: key }])),
   fields: () => Effect.succeed({ fields: [], sections: [] }),
 })
@@ -131,9 +127,6 @@ const lister = defineForm({
   props: Schema.Struct({ root: Schema.String }),
   children: none,
   references: {},
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: () => ({}),
   fields: () => Effect.succeed({ fields: [], sections: [] }),
   viewData: {
@@ -154,14 +147,10 @@ const echo = defineDisplay({
   props: Schema.Struct({ text: Schema.String }),
   children: none,
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
-  asWritten: ["text"],
+  templates: { text: "boilerplate" },
   viewData: {
     schema: Schema.Struct({ text: Schema.String }),
     does: "show its text",
-    templates: (p) => [p.text],
     read: (p) => Effect.succeed({ text: p.text }),
   },
 })
@@ -211,9 +200,6 @@ describe("the registry's types", () => {
 describe("viewDataOf", () => {
   it("gives a display, form or task block's view data, and none for a block that reads none", () => {
     expect(viewDataOf(lister)?.does).toBe("list the folders in its root folder")
-    expect(viewDataOf(echo)?.templates?.({ text: "{{ .inputs.name }}" })).toEqual([
-      "{{ .inputs.name }}",
-    ])
     expect(viewDataOf(note)).toBeUndefined()
     expect(viewDataOf(shell)).toBeUndefined()
   })
@@ -256,12 +242,6 @@ describe("resolveTag", () => {
       expect(resolveTag(toy, "Pick", { text: "anything", keys })?.block).toBe(pickAsked)
   })
 
-  it("resolves no alias of a chooser, which registryProblems names", () => {
-    const aliased = { ...toy, Picks: { name: "Picks", since: "0.31.0", of: "Pick", locked: {} } }
-    expect(resolveTag(aliased, "Picks", { keys: ["a"] })).toBeUndefined()
-    expect(blocksOf(aliased, "Picks")).toEqual([])
-  })
-
   it("knows no tag outside the registry, inherited ones included", () => {
     expect(resolveTag(toy, "Missing", {})).toBeUndefined()
     expect(resolveTag(toy, "toString", {})).toBeUndefined()
@@ -274,7 +254,6 @@ describe("blocksOf", () => {
     expect(blocksOf(toy, "Bash")).toEqual([shell])
     expect(blocksOf(toy, "Note")).toEqual([note])
     expect(blocksOf(toy, "Missing")).toEqual([])
-    expect(blocksOf({ Lost: { ...bash, name: "Lost", of: "Missing" } }, "Lost")).toEqual([])
   })
 })
 
@@ -283,7 +262,7 @@ describe("registryProblems", () => {
     expect(registryProblems(toy)).toEqual([])
   })
 
-  it("names a chooser with one variant, a variant named for another tag, two of one class, and an alias of one", () => {
+  it("names a chooser with one variant, a variant named for another tag, and two of one class", () => {
     const broken = {
       Pick: pick,
       Lone: { ...pick, name: "Lone", variants: [{ ...pickShown, name: "Lone" }] },
@@ -296,13 +275,11 @@ describe("registryProblems", () => {
           { ...pickAsked, name: "Other" },
         ],
       },
-      Picks: { name: "Picks", since: "0.31.0", of: "Pick", locked: {} },
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
       "Lone: a chooser has two or more variants",
       "Mixed: two of its variants are display blocks",
       "Mixed: its form variant is named Other",
-      "Picks: aliases Pick, which is a chooser",
     ])
   })
 
@@ -315,8 +292,6 @@ describe("registryProblems", () => {
         props: Schema.Struct({ title: Schema.String }),
         children: none,
         references: {},
-        runbookFiles: () => [],
-        provides: ["env"],
         effects: ["network"],
         scope: name.toLowerCase(),
         provider: name.toLowerCase(),
@@ -334,10 +309,11 @@ describe("registryProblems", () => {
         }),
         instruction: () => [],
       })
+    const south = signIn("South", { name: "southAuthId", older: "northAuthId" })
     const registry = {
       North: signIn("North", { name: "northAuthId" }),
-      South: signIn("South", { name: "southAuthId", older: "northAuthId" }),
-      Southern: { name: "Southern", since: "0.31.0", of: "South", locked: {} },
+      South: south,
+      Southern: { name: "Southern", since: "0.31.0", of: south, locked: {} },
     }
     expect(registryProblems(registry)).toEqual(["South: northAuthId is North's taskProp too"])
   })
@@ -355,20 +331,22 @@ describe("registryProblems", () => {
       ...shell,
       name: "Clone",
       paths: () => ({ target: { root: "working", path: "repo" } }),
-      repository: "target",
+      repository: { path: "target" },
     } satisfies TaskBlock<typeof ShellProps.Type, "at", Clock, "target">
     expect(providesOf(clone)).toEqual(["run", "repository"])
-    expect(providesOf({ ...clone, repository: undefined })).toEqual(["run"])
+    const { repository: _, ...unmade } = clone
+    expect(providesOf(unmade)).toEqual(["run"])
     expect(providesOf(shell)).toEqual(["run"])
     expectTypeOf<readonly ["run", "repository"]>().not.toExtend<typeof shell.provides>()
     expect(registryProblems({ Clone: clone, Shell: shell })).toEqual([])
   })
 
-  it("names a task with an output that holds its repository's folder, and no repository", () => {
-    const lost = { ...shell, name: "Lost", repositoryOutput: "at" }
-    expect(registryProblems({ Lost: lost })).toEqual([
-      "Lost: names an output that holds its repository's folder (repositoryOutput), but makes no repository",
-    ])
+  it("gives each class what it gives, a task what it provides too", () => {
+    const written = { ...shell, name: "Written", provides: ["env"] as const }
+    expect(providesOf(note)).toEqual([])
+    expect(providesOf(lister)).toEqual(["values"])
+    expect(providesOf(shell)).toEqual(["run"])
+    expect(providesOf(written)).toEqual(["run", "env"])
   })
 
   it("takes a task whose run gets the blocks its props name, a required one's as a value", () => {
@@ -379,8 +357,6 @@ describe("registryProblems", () => {
       props: Schema.Struct({ repository: BlockId, gitAuthId: Schema.optionalKey(BlockId) }),
       children: none,
       references: { repository: "repository", gitAuthId: "git-credential" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({ at: { sensitive: false } }),
       run: (_p, input) =>
@@ -482,8 +458,6 @@ describe("registryProblems", () => {
       props: Schema.Struct({}),
       children: none,
       references: {},
-      runbookFiles: () => [],
-      provides: ["env"],
       effects: ["network"],
       scope: "git",
       provider: "git",
@@ -511,7 +485,6 @@ describe("registryProblems", () => {
     }
     expect(providesOf(login)).toEqual(["env", "git-credential"])
     expect(providesOf(unmapped)).toEqual(["env"])
-    expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<typeof unmapped.provides>()
     expect(registryProblems({ Login: login, Unmapped: { ...unmapped, name: "Unmapped" } })).toEqual(
       [],
     )
@@ -525,8 +498,6 @@ describe("registryProblems", () => {
       props: Schema.Struct({ list: Schema.String }),
       children: none,
       references: {},
-      runbookFiles: () => [],
-      provides: ["env"],
       effects: ["network"],
       scope: "git",
       provider: "git",
@@ -589,7 +560,7 @@ describe("registryProblems", () => {
     ])
   })
 
-  it("names a display that keeps a prop as written and draws it as markdown", () => {
+  it("names a display or a task that leaves a prop to Boilerplate and draws it filled", () => {
     const snippet = defineDisplay({
       name: "Snippet",
       since: "0.31.0",
@@ -597,24 +568,63 @@ describe("registryProblems", () => {
       props: Schema.Struct({ title: Schema.String, text: Schema.String }),
       children: none,
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
-      markdown: ["title"],
-      asWritten: ["text"],
+      shown: { markdown: ["title"] },
+      templates: { text: "boilerplate" },
       viewData: {
         schema: Schema.Struct({ file: Schema.String, template: Schema.String }),
         does: "fill in a template from the runbook and show the result",
-        templates: (p) => [p.text],
         read: (p) => Effect.succeed({ file: "snippet.txt", template: p.text }),
       },
     })
+    const templates = { command: "boilerplate" } as const
     const broken = {
       Snippet: snippet,
-      Both: { ...snippet, name: "Both", markdown: ["title", "text"] },
+      Both: { ...snippet, name: "Both", shown: { markdown: ["title", "text"] } },
+      Writes: { ...shell, name: "Writes", templates },
+      Says: { ...shell, name: "Says", templates, messages: { success: "command" } },
+      Shows: { ...shell, name: "Shows", templates, shown: { props: ["command"] } },
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
-      "Both: keeps text as written (asWritten), but draws it filled (markdown): name it in one",
+      "Both: leaves text to Boilerplate (templates), but draws it filled (shown or messages): name it in one",
+      "Says: leaves command to Boilerplate (templates), but draws it filled (shown or messages): name it in one",
+      "Shows: leaves command to Boilerplate (templates), but draws it filled (shown or messages): name it in one",
+    ])
+  })
+
+  it("reads what fills each template from one map, so a change to it moves the prop and its text together", () => {
+    const { templates: _, ...plain } = echo
+    const props = { text: "{{ .inputs.name }}" }
+    const read = (block: AnyBlock) =>
+      (["boilerplate", "runbooks"] as const).map((by) => [
+        templatedProps(block, by),
+        templateTexts(block, props, by),
+      ])
+    const [named, texts, neither] = [["text"], [props.text], [[], []]]
+    expect(read(echo)).toEqual([[named, texts], neither])
+    expect(read({ ...plain, templates: { text: "runbooks" } })).toEqual([neither, [named, texts]])
+    expect(read(note)).toEqual([neither, neither])
+  })
+
+  it("takes a task's messages and its own title as shown and cosmetic, with no other line that says so", () => {
+    const says = defineTask({
+      name: "Says",
+      since: "0.31.0",
+      class: "task",
+      props: Schema.Struct({ title: Schema.String, done: Schema.String, command: Schema.String }),
+      children: none,
+      references: {},
+      effects: ["process"],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+      messages: { success: "done" },
+    })
+    expect(shownPropsOf(says)).toEqual(["done"])
+    expect(markdownPropsOf(says)).toEqual(["done"])
+    expect(cosmeticPropsOf(says)).toEqual(["title", "done"])
+    expect(shownPropsOf({ ...says, shown: { props: ["done", "command"] } })).toEqual([
+      "done",
+      "command",
     ])
   })
 
@@ -626,8 +636,6 @@ describe("registryProblems", () => {
       props: Schema.Struct({ title: Schema.String, from: BlockId, script: Schema.String }),
       children: { kind: "fence", prop: "script" },
       references: { from: "run" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["process"],
       outputs: () => ({}),
       run: () => Stream.empty,
@@ -662,21 +670,43 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("names a task that reads its own form first and has none, and one that reads the PATH anew and starts no process", () => {
+    const broken = {
+      Note: note,
+      Fills: { ...shell, name: "Fills", inheritsFields: true },
+      Fresh: { ...shell, name: "Fresh", effects: [], freshPath: true },
+      Shell: { ...shell, freshPath: true },
+    } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      "Fills: reads its own form first (inheritsFields), but has none (fields)",
+      "Fresh: reads the PATH anew for its run (freshPath), but starts no process (effects)",
+    ])
+  })
+
   it("names an entry filed under another tag, a bad tag or version, and a broken alias", () => {
     const broken = {
       Shell: shell,
       Note: { ...note, name: "Notice" },
       lower: { ...note, name: "lower" },
       Old: { ...note, name: "Old", since: "next" },
-      Zsh: { ...bash, name: "Zsh", of: "Missing" },
-      Sh: { ...bash, name: "Sh", of: "Zsh" },
+      Zsh: { ...bash, name: "Zsh", of: { ...shell, name: "Copy" } },
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
       "Note: its entry is named Notice",
       "lower: a tag is PascalCase",
       "Old: since next is not a version",
-      "Zsh: aliases Missing, which is not in the registry",
-      "Sh: aliases Zsh, which is an alias",
+      "Zsh: aliases Copy, which is not in the registry",
+    ])
+  })
+})
+
+describe("folderOf", () => {
+  it("is the block's name in kebab case, as blocks/ names its folders", () => {
+    expect(["Greeting", "DeployApp", "SignInAgain", "S3Bucket"].map(folderOf)).toEqual([
+      "greeting",
+      "deploy-app",
+      "sign-in-again",
+      "s3-bucket",
     ])
   })
 })

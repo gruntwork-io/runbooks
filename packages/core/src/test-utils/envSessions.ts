@@ -21,6 +21,7 @@ import type {
 import type { CredentialProviders } from "../credential/provider.ts"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { Engine, type LiveEnvironment, RunbookReloads } from "../engine/engine.ts"
+import { RUN_VARIABLES, type RunFile } from "../engine/runFiles.ts"
 import type { FormValues } from "../engine/session.ts"
 import type { SettingsStore } from "../engine/settings.ts"
 import {
@@ -67,21 +68,7 @@ const aheadBy = (clock: TestClock.TestClock, ahead: () => number): TestClock.Tes
 export const revealed = (env: RunEnv): Record<string, string> =>
   Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)]))
 
-const RUN_FILES = ["RUNBOOK_OUTPUT", "RUNBOOK_ENV"] as const
-
-/** The variables the engine sets for a process task's run: its files, and the folders it writes to. */
-const RUN_VARIABLES: ReadonlyArray<string> = [
-  ...RUN_FILES,
-  "GENERATED_FILES",
-  "RUNBOOK_PLAN_DIR",
-  "REPO_FILES",
-]
-
-const write = (
-  input: TaskInput<string>,
-  file: (typeof RUN_FILES)[number],
-  lines: ReadonlyArray<string>,
-) =>
+const write = (input: TaskInput<string>, file: RunFile, lines: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     if (lines.length === 0) return
     const at = input.env[file]
@@ -189,8 +176,7 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
       }),
       children: { kind: "none" },
       references: { repository: "repository" },
-      runbookFiles: () => [],
-      provides: ["run", "env"],
+      provides: ["env"],
       effects: ["process"],
       outputs: (p) => declared(p.declares),
       timeLimit: (p) => p.timeLimitMillis,
@@ -249,7 +235,6 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
       ...TOY_REGISTRY.Run,
       name: "Still",
       effects: ["files"],
-      provides: ["run"],
       run: (p, input) =>
         Stream.fromEffectDrain(Effect.sync(() => inputs.set(p.command ?? "", input))),
     }),
@@ -264,8 +249,7 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
       }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run", "env"],
+      provides: ["env"],
       effects: ["process"],
       outputs: (p) => declared(p.declares),
       run: (p, input) =>
@@ -382,7 +366,7 @@ export const withEnvSession = <A>(
         if (input === undefined) throw new Error(`${label} did not run`)
         return Object.entries(revealed(input.env))
       }
-      const isRunFile = (name: string) => RUN_VARIABLES.includes(name)
+      const isRunFile = (name: string) => RUN_VARIABLES.some((variable) => variable === name)
       const cursors = new Map<string, number>()
       const until = (block: string, tag: CredentialStateTag) => {
         const after = cursors.get(block)

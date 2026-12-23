@@ -9,7 +9,7 @@ import {
   TooltipTrigger,
 } from "@radix-ui/react-tooltip"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
-import { Effect, Equal, Exit, Function } from "effect"
+import { Effect, Equal, Exit, Function, Predicate } from "effect"
 import {
   ChevronDown,
   ChevronRight,
@@ -23,6 +23,7 @@ import { Fragment, type FocusEvent, type ReactNode, useId, useState } from "reac
 import { flushSync } from "react-dom"
 import {
   type BlockView,
+  emptyValueOf,
   type FieldView,
   fieldLabel,
   markedInvisible,
@@ -39,6 +40,8 @@ import { Markdown } from "./markdown.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
 import type { Previewed } from "./previewMarkdown.ts"
 import { ScriptText } from "./scriptText.tsx"
+import type { SuggestAsk, Suggested } from "./suggest.ts"
+import { SuggestInput, type Suggesting } from "./suggestInput.tsx"
 import { ValueNote } from "./valueNote.tsx"
 import { WriteAndPreview } from "./writeAndPreview.tsx"
 
@@ -47,33 +50,12 @@ type Entries = { readonly [key: string]: FieldValue }
 
 const isList = (value: FieldValue | undefined): value is ReadonlyArray<FieldValue> =>
   Array.isArray(value)
-const isEntries = (value: FieldValue | undefined): value is Entries =>
-  typeof value === "object" && !Array.isArray(value)
+const isEntries = (value: FieldValue | undefined): value is Entries => Predicate.isObject(value)
 function textOf(value: FieldValue | undefined): string {
   if (value === undefined) return ""
   if (typeof value === "string") return value
   if (typeof value === "number" || typeof value === "boolean") return String(value)
   return JSON.stringify(value)
-}
-
-function blankOf(type: FieldView["type"]): FieldValue {
-  switch (type) {
-    case "list":
-      return []
-    case "map":
-      return {}
-    case "bool":
-      return false
-    case "string":
-    case "int":
-    case "float":
-    case "enum":
-      return ""
-    default: {
-      const unhandled: never = type
-      throw new Error(`The form has no blank value for the type ${String(unhandled)}.`)
-    }
-  }
 }
 
 const isReadOnly = (field: FieldView): boolean => field.readOnly !== undefined
@@ -121,7 +103,7 @@ function settled(
       isReadOnly(field) ||
       draft.answered === undefined ||
       (sequence !== undefined && sequence >= draft.answered) ||
-      Equal.equals(shownBy(field) ?? blankOf(field.type), draft.value)
+      Equal.equals(shownBy(field) ?? emptyValueOf(field.type), draft.value)
     )
       next.delete(name)
   }
@@ -129,6 +111,11 @@ function settled(
 }
 
 const BLOCK_ACTIONS = ".block-actions"
+
+type Suggest = (ask: SuggestAsk) => Effect.Effect<Suggested>
+
+const suggestOf = (field: FieldView) =>
+  field.type === "string" || field.type === "list" ? field.suggest : undefined
 
 type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
 
@@ -187,7 +174,7 @@ const resettable = (
   field.default !== undefined &&
   !isReadOnly(field) &&
   !field.sensitive &&
-  (!Equal.equals(value ?? blankOf(field.type), field.default) || holdsEnteredPart(field))
+  (!Equal.equals(value ?? emptyValueOf(field.type), field.default) || holdsEnteredPart(field))
 
 type PartValues = Readonly<
   Record<string, ReadonlyArray<{ readonly key: string; readonly value: string | null }>>
@@ -271,6 +258,7 @@ export function FormView({
   enter,
   pick,
   preview,
+  suggest,
   runbook,
   session,
   onPage,
@@ -286,6 +274,7 @@ export function FormView({
   ) => Effect.Effect<SetValuesResult["sequence"]>
   readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
   readonly preview: (text: string) => Effect.Effect<Previewed>
+  readonly suggest?: Suggest | undefined
   readonly runbook: string
   readonly session: string
   readonly onPage: ReadonlySet<string>
@@ -375,6 +364,7 @@ export function FormView({
         onLeave={() => onLeave(field.name)}
         pick={pick}
         preview={preview}
+        suggest={suggest}
         runbook={runbook}
         session={session}
       />
@@ -461,6 +451,7 @@ interface ControlProps<Field extends FieldView = FieldView> {
   readonly onPage: ReadonlySet<string>
   readonly options?: ReadonlyArray<string>
   readonly placeholder?: string
+  readonly suggesting?: Suggesting | undefined
 }
 
 function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
@@ -488,13 +479,15 @@ function FormField({
   onLeave,
   pick,
   preview,
+  suggest,
   runbook,
   session,
-}: Omit<ControlProps, "id" | "labelId" | "options" | "placeholder"> & {
+}: Omit<ControlProps, "id" | "labelId" | "options" | "placeholder" | "suggesting"> & {
   readonly onReset: (() => void) | undefined
   readonly onLeave: () => void
   readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
   readonly preview: (text: string) => Effect.Effect<Previewed>
+  readonly suggest: Suggest | undefined
   readonly runbook: string
   readonly session: string
 }) {
@@ -538,6 +531,17 @@ function FormField({
         onPage={onPage}
       />
     )
+  const suggested = suggestOf(field)
+  const suggesting =
+    suggest === undefined || isReadOnly(field) || suggested === undefined
+      ? undefined
+      : {
+          name: named,
+          field: field.name,
+          signIn: suggested.block,
+          ask: (query: string, refresh: boolean) => suggest({ field: field.name, query, refresh }),
+          onPage,
+        }
   const box = waiting ?? (
     <Control
       id={id}
@@ -547,6 +551,7 @@ function FormField({
       onChange={onChange}
       onPart={onPart}
       onPage={onPage}
+      suggesting={suggesting}
       {...(field.type === "list" && options !== undefined ? { options } : {})}
       {...(field.type === "list" && placeholder !== undefined ? { placeholder } : {})}
     />
@@ -748,7 +753,7 @@ function Control(props: ControlProps) {
           disabled
             ? undefined
             : () => {
-                flushSync(() => onChange(blankOf(field.type)))
+                flushSync(() => onChange(emptyValueOf(field.type)))
                 focusControl(id)
               }
         }
@@ -760,34 +765,46 @@ function Control(props: ControlProps) {
     onChange(text)
   }
   switch (field.type) {
-    case "string":
-      return field.multiline === true ? (
-        <textarea
-          id={id}
-          value={textOf(value)}
-          placeholder={
-            field.placeholder === undefined ? undefined : markedInvisible(field.placeholder)
-          }
-          rows={6}
+    case "string": {
+      if (field.multiline === true)
+        return (
+          <textarea
+            id={id}
+            value={textOf(value)}
+            placeholder={
+              field.placeholder === undefined ? undefined : markedInvisible(field.placeholder)
+            }
+            rows={6}
+            disabled={disabled}
+            aria-invalid={invalid}
+            onChange={(event) => typed(event.target.value)}
+            onBlur={() => setTyping(false)}
+          />
+        )
+      const box = {
+        id,
+        value: textOf(value),
+        placeholder: field.placeholder === undefined ? undefined : markedOneLine(field.placeholder),
+        "aria-invalid": invalid,
+        onBlur: () => setTyping(false),
+      }
+      return props.suggesting === undefined ? (
+        <input
+          {...box}
+          type="text"
           disabled={disabled}
-          aria-invalid={invalid}
           onChange={(event) => typed(event.target.value)}
-          onBlur={() => setTyping(false)}
         />
       ) : (
-        <input
-          type="text"
-          id={id}
-          value={textOf(value)}
-          placeholder={
-            field.placeholder === undefined ? undefined : markedOneLine(field.placeholder)
-          }
-          disabled={disabled}
-          aria-invalid={invalid}
-          onChange={(event) => typed(event.target.value)}
-          onBlur={() => setTyping(false)}
+        <SuggestInput
+          {...box}
+          suggesting={props.suggesting}
+          chosen={[value]}
+          onText={typed}
+          onPick={typed}
         />
       )
+    }
     case "int":
     case "float":
       return (
@@ -1139,7 +1156,7 @@ function EntryList({
   )
 }
 
-function ListControl({ id, field, value, placeholder, onChange }: ControlProps) {
+function ListControl({ id, field, value, placeholder, suggesting, onChange }: ControlProps) {
   const items = isList(value) ? value : []
   const [text, setText] = useState("")
   const add = () => {
@@ -1148,26 +1165,43 @@ function ListControl({ id, field, value, placeholder, onChange }: ControlProps) 
     onChange([...items, item])
     setText("")
   }
+  const box = {
+    id,
+    placeholder:
+      placeholder === undefined ? "Type an entry and press Enter..." : markedOneLine(placeholder),
+    value: text,
+  }
   return (
     <div className="form-entries">
       {isReadOnly(field) ? null : (
         <div className="form-entry-add">
-          <input
-            type="text"
-            id={id}
-            placeholder={
-              placeholder === undefined
-                ? "Type an entry and press Enter..."
-                : markedOneLine(placeholder)
-            }
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return
-              event.preventDefault()
-              add()
-            }}
-          />
+          {suggesting === undefined ? (
+            <input
+              {...box}
+              type="text"
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return
+                event.preventDefault()
+                add()
+              }}
+            />
+          ) : (
+            <SuggestInput
+              {...box}
+              suggesting={suggesting}
+              chosen={items}
+              stays
+              onText={setText}
+              onPick={(item) => {
+                onChange(
+                  items.includes(item) ? items.filter((each) => each !== item) : [...items, item],
+                )
+                setText("")
+              }}
+              onEnter={add}
+            />
+          )}
           <Button type="button" variant="secondary" className={ADD} onClick={add}>
             Add
           </Button>
@@ -1229,6 +1263,9 @@ const schemaOf = (
   schema: ElementTypes | undefined,
 ): ReadonlyArray<readonly [string, ElementType]> => Object.entries(schema ?? {})
 
+const typedIn = (values: Readonly<Record<string, string>>, name: string) =>
+  Object.hasOwn(values, name) ? values[name] : undefined
+
 function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<ViewOf<"map">>) {
   const map = isEntries(value) ? value : {}
   const schema = schemaOf(field.schema)
@@ -1239,7 +1276,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
   const entries = Object.entries(map)
   const save = (key: string, values: Readonly<Record<string, string>>) => {
     const entry = schema.flatMap(([name, type]) => {
-      const set = values[name] ?? (type === "bool" ? "false" : undefined)
+      const set = typedIn(values, name) ?? (type === "bool" ? "false" : undefined)
       return set === undefined ? [] : [[name, set] as const]
     })
     onChange({ ...map, [key.trim()]: Object.fromEntries(entry) })
@@ -1270,7 +1307,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
             onChange={(event) => setAdding({ ...adding, key: event.target.value })}
           />
           {schema.map(([name, type], position) => {
-            const shown = adding.values[name] ?? ""
+            const shown = typedIn(adding.values, name) ?? ""
             const fieldId = `${id}-${position}`
             const set = (text: string) =>
               setAdding({ ...adding, values: { ...adding.values, [name]: text } })

@@ -20,7 +20,7 @@ import {
 const REPOSITORY = path.resolve(import.meta.dir, "../../../../..")
 const WORKER = path.resolve(import.meta.dir, "../../layers/previewParserWorker.ts")
 
-const MOST_TREE_CHARS = 24 * LIMITS.maxPreviewMarkdownChars
+const MOST_TREE_CHARS = LIMITS.maxPreviewTreeChars
 
 /** A worker starts from its source in under 100 ms here, and that start is not counted against the text. */
 const MARGIN_MILLIS = 2_000

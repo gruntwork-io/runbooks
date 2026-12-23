@@ -613,6 +613,18 @@ describe("what changed since a person trusted a runbook until it changed", () =>
     )
   })
 
+  it("says a file named as a member of every object was added or removed, not changed", () => {
+    const none = hashes("a", {}, "c")
+    const some = hashes("a", { constructor: "1", toString: "2" }, "d")
+    const paths = ["constructor", "toString"]
+    expect(trustChangesOf(RUNBOOK, none, some)).toEqual(
+      named(paths.map((path) => [path, "added"] as const)),
+    )
+    expect(trustChangesOf(RUNBOOK, some, none)).toEqual(
+      named(paths.map((path) => [path, "removed"] as const)),
+    )
+  })
+
   it(`names each path as one line, each invisible character, tab and line break marked, cut to ${LIMITS.maxTrustChangePathChars} characters but never inside a mark`, () => {
     const max = LIMITS.maxTrustChangePathChars
     const files = {

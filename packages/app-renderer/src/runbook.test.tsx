@@ -28,7 +28,7 @@ afterEach(cleanup)
 const RUNBOOK = "/work/demo/runbook.mdx"
 
 const session = Schema.decodeUnknownSync(SessionSummary)({
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "brave-badger",
   path: RUNBOOK,
   blocks: 0,
@@ -94,6 +94,7 @@ const followingWith = (live: Live): Following => {
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
 }
 
@@ -367,6 +368,7 @@ describe("the runbook page", () => {
                 said: "Couldn't preview: No engine answers previews.",
               }),
             lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+            suggest: () => Effect.succeed({ _tag: "NotOffered" }),
           }}
         >
           <Runbook session={session} document={document({})} />

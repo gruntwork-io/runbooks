@@ -56,7 +56,7 @@ import { gitClone } from "./block.ts"
 import { NAME_MAX_BYTES } from "@runbooks/core/domain/files/folderInside"
 import { previewOf } from "./cloneFolder.ts"
 import { FIELD } from "./fields.ts"
-import { emptyClone, runGitClone } from "./run.ts"
+import { emptyClone, FORGE_TOKENS, QUERY_TIMEOUT_MS, runGitClone } from "./run.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 
@@ -69,8 +69,6 @@ const reads = defineTask({
   props: Schema.Struct({ repository: BlockId }),
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   paths: () => ({}),
@@ -79,7 +77,20 @@ const reads = defineTask({
   instruction: () => [],
 })
 
-const REGISTRY = { ...TOY_REGISTRY, Run: runWritingEnv, GitClone: gitClone, Reads: reads }
+const hanging = defineTask({
+  ...TOY_REGISTRY.Run,
+  name: "Hangs",
+  run: () => Stream.never,
+})
+
+const REGISTRY = {
+  ...TOY_REGISTRY,
+  Run: runWritingEnv,
+  Bash: { ...TOY_REGISTRY.Bash, of: runWritingEnv },
+  GitClone: gitClone,
+  Reads: reads,
+  Hangs: hanging,
+}
 const blockId = Schema.decodeSync(BlockId)
 
 const TOKEN = "fake-token-for-tests-3c9a"
@@ -697,7 +708,7 @@ describe("GitClone's props", () => {
 
   it("makes its repository in a folder it names, as the registry asks", () => {
     expect(registryProblems(REGISTRY)).toEqual([])
-    expect(gitClone.repository).toBe("clone")
+    expect(gitClone.repository?.path).toBe("clone")
     expect(gitClone.effects).not.toContain("push")
   })
 })
@@ -2791,6 +2802,37 @@ describe("a clone", () => {
     })
   })
 
+  it("with `exclusive`, holds another clone while it runs, and waits for a clone or a command that is running", async () => {
+    const whileRunning = (runs: string, held: string) =>
+      withSession(
+        [
+          `<GitClone id="alone" title="Clone" exclusive prefilledUrl="${REPO_URL}" prefilledLocalPath="alone" />`,
+          `<GitClone id="other" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="other" />`,
+          '<Hangs id="build" />',
+        ].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.start(runs)
+            const status = yield* s.status(held)
+            yield* s.stop(runs)
+            return status
+          }),
+        { ...REMOTE, hangs: true },
+      )
+    expect(await whileRunning("alone", "other")).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("alone"), runsAlone: "running" }],
+    })
+    expect(await whileRunning("other", "alone")).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("other"), runsAlone: "waiting" }],
+    })
+    expect(await whileRunning("build", "alone")).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("build"), runsAlone: "waiting" }],
+    })
+  })
+
   it("stops git when its run is stopped, and removes the clone it was making", async () => {
     const [during, ended, killed, left] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
@@ -3983,7 +4025,7 @@ describe("adopting a checkout", () => {
     ])
   })
 
-  it("stops a status of the checkout that doesn't end in 30 seconds, as one reading a FIFO doesn't, and adopts all the same", async () => {
+  it("stops a status of the checkout that doesn't end in time, as one reading a FIFO doesn't, and adopts all the same", async () => {
     const status = (args: ReadonlyArray<string>) => args[1] === MINE && args.includes("status")
     const [[end, log], killed] = await withSession(
       ADOPT,
@@ -3992,10 +4034,10 @@ describe("adopting a checkout", () => {
           yield* madeMine(s)
           yield* s.set("c", { adoptCheckout: MINE })
           expect((yield* s.ask("c"))._tag).toBe("Started")
-          // Until the status has started, then a second short of its 30 seconds: it still runs.
+          // Until the status has started, then a second short of its limit: it still runs.
           for (let turn = 0; turn < 500 && !s.spawns.some((g) => status(g.args)); turn++)
             yield* Effect.yieldNow
-          yield* TestClock.adjust(29_000)
+          yield* TestClock.adjust(QUERY_TIMEOUT_MS - 1_000)
           expect(s.killed().some(status)).toBe(false)
           yield* TestClock.adjust(1_000)
           const ended = yield* s.wait("c")
@@ -5289,29 +5331,32 @@ describe("an SSH URL on the host of the git credential the block names", () => {
 })
 
 describe("a forge's token among the run's variables", () => {
-  // The names gh and glab read a token from (`gh help environment`, `glab
-  // auth login --help`), each with a fake value, one of them written as a
-  // Windows environment may hold it. They're in the block's `env`, the
-  // last of the run's layers.
-  const FORGE_TOKENS = {
-    GH_TOKEN: "fake-gh-token-1a",
-    GITHUB_TOKEN: TOKEN,
-    GH_ENTERPRISE_TOKEN: "fake-gh-enterprise-token-2b",
-    GITHUB_ENTERPRISE_TOKEN: "fake-github-enterprise-token-3c",
-    GITLAB_TOKEN: "fake-gitlab-token-4d",
-    GITLAB_ACCESS_TOKEN: "fake-gitlab-access-token-5e",
-    OAUTH_TOKEN: "fake-oauth-token-6f",
-    CI_JOB_TOKEN: "fake-ci-job-token-7a",
-    Gh_Token: "fake-mixed-case-token-8b",
-  }
-  const envProp = `env={${JSON.stringify({ ...FORGE_TOKENS, INFRA_STAGE: "kept" })}}`
+  const HELD = Object.fromEntries(
+    [...FORGE_TOKENS, "CI_JOB_TOKEN", "Gh_Token"].map((name) => [
+      name,
+      name === "GITHUB_TOKEN" ? TOKEN : `fake-${name}`,
+    ]),
+  )
+  const heldNames = new Set(Object.keys(HELD).map((name) => name.toUpperCase()))
+  const envProp = `env={${JSON.stringify({ ...HELD, INFRA_STAGE: "kept" })}}`
+
+  it("are each name gh and glab read one from, and GitLab CI's", () => {
+    expect([...FORGE_TOKENS].sort()).toEqual([
+      "CI_JOB_TOKEN",
+      "GH_ENTERPRISE_TOKEN",
+      "GH_TOKEN",
+      "GITHUB_ENTERPRISE_TOKEN",
+      "GITHUB_TOKEN",
+      "GITLAB_ACCESS_TOKEN",
+      "GITLAB_TOKEN",
+      "OAUTH_TOKEN",
+    ])
+  })
 
   const tokensIn = (spawns: ReadonlyArray<GitSpawn>) =>
     spawns.map(({ args, env }) => ({
       git: args.join(" "),
-      tokens: Object.keys(env).filter((name) =>
-        Object.keys(FORGE_TOKENS).some((token) => token.toUpperCase() === name.toUpperCase()),
-      ),
+      tokens: Object.keys(env).filter((name) => heldNames.has(name.toUpperCase())),
       kept: env.INFRA_STAGE,
     }))
 

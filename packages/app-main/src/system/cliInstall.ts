@@ -5,6 +5,7 @@ import * as path from "node:path"
 import { promisify } from "node:util"
 import { isPathName, pathDelimiter } from "@runbooks/core/domain/git/pathEntries"
 import { errorMessage } from "@runbooks/core/errors/message"
+import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
 import unixLauncherTemplate from "./cli-launcher/runbooks.sh" with { type: "text" }
 import windowsLauncherTemplate from "./cli-launcher/runbooks.cmd" with { type: "text" }
 import mountAppImageTemplate from "./cli-launcher/mount-appimage.sh" with { type: "text" }
@@ -58,10 +59,6 @@ export function resolveLaunchTarget(input: LaunchTargetInput): string {
   return input.execPath
 }
 
-export function shellSingleQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`
-}
-
 const VERBOSE_FLAG = "--verbose"
 
 export function renderTemplate(
@@ -88,7 +85,7 @@ const PROGRAM = "runbooks-test"
 function renderShellLauncher(app: string, findProgram: string): string {
   return renderTemplate(unixLauncherTemplate, "##", "\n", {
     marker: LAUNCHER_MARKER,
-    app: shellSingleQuote(app),
+    app: shellQuote(app),
     findProgram,
     verboseFlag: VERBOSE_FLAG,
   })
@@ -100,7 +97,7 @@ export function renderUnixLauncher(target: string): string {
     ? path.posix.join(path.posix.dirname(dir), "Resources")
     : path.posix.join(dir, "resources")
   const program = path.posix.join(resources, "bin", PROGRAM)
-  return renderShellLauncher(target, `    runbooks_program=${shellSingleQuote(program)}`)
+  return renderShellLauncher(target, `    runbooks_program=${shellQuote(program)}`)
 }
 
 /** The program is inside the image, so the launcher has the image mount itself to reach it. */
@@ -166,12 +163,12 @@ export function appleScriptQuote(value: string): string {
 }
 
 export function installCommand(staged: string, launcherPath: string): string {
-  const dir = shellSingleQuote(path.posix.dirname(launcherPath))
-  return `mkdir -p ${dir} && install -m 0755 ${shellSingleQuote(staged)} ${shellSingleQuote(launcherPath)}`
+  const dir = shellQuote(path.posix.dirname(launcherPath))
+  return `mkdir -p ${dir} && install -m 0755 ${shellQuote(staged)} ${shellQuote(launcherPath)}`
 }
 
 export function removeCommand(launcherPath: string): string {
-  return `rm -f ${shellSingleQuote(launcherPath)}`
+  return `rm -f ${shellQuote(launcherPath)}`
 }
 
 export function shellInvocation(

@@ -10,7 +10,7 @@ export const TRANSITIONS: {
   Detecting: ["Found", "Ready", "ChoosingTarget", "SignedOut", "RequirementNotMet", "Unavailable"],
   Found: ["Confirming", "SignedOut"],
   Confirming: ["Ready", "ChoosingTarget", "SignedOut", "Detecting"],
-  SignedOut: ["SigningIn", "ChoosingTarget", "Detecting"],
+  SignedOut: ["SigningIn", "Detecting"],
   SigningIn: [
     "SigningIn",
     "Ready",
@@ -33,7 +33,7 @@ export const TRANSITIONS: {
   Switching: ["SigningIn", "Ready", "ChoosingTarget", "SignedOut", "Unavailable"],
   SigningInTo: ["SigningInTo", "Ready", "ChoosingTarget", "SignedOut"],
   Expired: ["SigningIn", "Detecting", "SignedOut"],
-  Unavailable: ["Detecting", "SignedOut"],
+  Unavailable: ["Detecting"],
 }
 
 const encodeError = Schema.encodeSync(CredentialError)

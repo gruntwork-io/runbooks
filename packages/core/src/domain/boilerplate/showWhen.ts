@@ -1,3 +1,4 @@
+import { Predicate } from "effect"
 import { type Field, optionsOf } from "@runbooks/blocks-core/form"
 import { said } from "./said.ts"
 
@@ -20,7 +21,7 @@ const conditionValue = (value: unknown): string | undefined =>
 
 export function parseShowWhen(raw: unknown): { showWhen?: ShowWhen; problem?: string } {
   if (raw === undefined || raw === null) return {}
-  if (typeof raw !== "object" || Array.isArray(raw)) {
+  if (!Predicate.isObject(raw)) {
     return { problem: "x-show-when must map variable names to values" }
   }
   const conditions: Array<readonly [string, string[]]> = []

@@ -1,6 +1,7 @@
-import { Array as Arr, Function, Result, Schema } from "effect"
+import { Array as Arr, Function, Predicate, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls } from "@runbooks/blocks-core/contract"
 import {
+  emptyValueOf,
   type Field,
   FieldValue,
   type FormSpec,
@@ -39,6 +40,7 @@ import {
   type TemplateRead,
   tooManyParts,
   unread,
+  waitingFor,
   waitMessages,
 } from "./linked.ts"
 import { type FieldView, LIMITS, type Origin, type ValidationView } from "./protocol.ts"
@@ -136,22 +138,6 @@ const startHeld = (field: Field): Held<FieldValue> | undefined => {
   return start === undefined ? undefined : hold(field.sensitive, start)
 }
 
-function emptyOf(field: Field): FieldValue {
-  switch (field.type) {
-    case "list":
-      return []
-    case "map":
-      return {}
-    case "bool":
-      return false
-    case "string":
-    case "int":
-    case "float":
-    case "enum":
-      return ""
-  }
-}
-
 const sameValue = Schema.toEquivalence(Schema.UndefinedOr(FieldValue))
 
 function sectionsIn(spec: FormSpec): ReadonlyArray<Section> {
@@ -246,9 +232,7 @@ function typeError(
     case "list":
       return Array.isArray(value) ? undefined : "Expected a list."
     case "map":
-      return typeof value === "object" && !Array.isArray(value)
-        ? undefined
-        : "Expected a map of names to values."
+      return Predicate.isObject(value) ? undefined : "Expected a map of names to values."
   }
 }
 
@@ -290,6 +274,9 @@ const ruleView = (rule: Validation): ValidationView =>
 interface Checked extends Entry {
   readonly asked: boolean
   readonly inherited: boolean
+  /** What a field that reads this one gets. */
+  readonly link: Linked<Held<FieldValue> | undefined>
+  /** What everything else gets. */
   readonly gives: Linked<Held<FieldValue> | undefined>
   readonly template: Holds | undefined
   readonly read: TemplateRead | undefined
@@ -308,6 +295,13 @@ const followsLink = ({ field, value }: Entry): boolean =>
   isLinked(field.default) &&
   value !== undefined &&
   sameValue(reveal(value), field.default)
+
+const isPrefilled = (field: Field): boolean => suggestOf(field)?.prefill !== undefined
+
+export const hasPrefill = (form: Form): boolean => form.some(({ field }) => isPrefilled(field))
+
+const forPrefill = (read: TemplateRead): TemplateRead =>
+  read.value._tag === "Waiting" ? { ...read, value: { ...read.value, prefill: "only" } } : read
 
 type Holds = "default" | "typed"
 
@@ -356,6 +350,11 @@ function templatesOf(
       return sources.sensitive?.(source) ?? false
     },
   }
+  /** A sign-in may have no current item, which leaves the field empty. */
+  const currentLookup: LinkLookup = {
+    ...lookup,
+    output: (block, key) => sources.output(block, key) ?? hold(false, ""),
+  }
   return (entry, holds, asked) => {
     const { field } = entry
     const key = `${holds}:${asked}:${field.name}`
@@ -374,9 +373,11 @@ function templatesOf(
     }
     linking.push({ name: field.name, holds })
     const read =
-      holds === "default"
-        ? readTemplate(field, field.default!, lookup, { entered })
-        : readTemplate(field, reveal(entry.value!), lookup, { entered, typed: true })
+      holds === "typed"
+        ? readTemplate(field, reveal(entry.value!), lookup, { entered, typed: true })
+        : isPrefilled(field)
+          ? forPrefill(readTemplate(field, field.default!, currentLookup, { entered }))
+          : readTemplate(field, field.default!, lookup, { entered })
     linking.pop()
     done.set(key, read)
     return read
@@ -436,9 +437,9 @@ function checkOnce(
     linkedChoices.set(name, linked)
     return linked
   }
-  const readWhen = (entry: Entry, asked: boolean): Pick<Checked, "gives" | "template" | "read"> => {
+  const readWhen = (entry: Entry, asked: boolean): Pick<Checked, "link" | "template" | "read"> => {
     const inherited = inheritedBy(entry)
-    if (inherited !== undefined) return { gives: inherited, template: undefined, read: undefined }
+    if (inherited !== undefined) return { link: inherited, template: undefined, read: undefined }
     const template = asked
       ? holdsOf(entry)
       : isLinkedDefault(entry.field)
@@ -446,26 +447,49 @@ function checkOnce(
         : undefined
     if (template === undefined)
       return {
-        gives: { _tag: "Ready", value: asked ? entry.value : startHeld(entry.field) },
+        link: { _tag: "Ready", value: asked ? entry.value : startHeld(entry.field) },
         template,
         read: undefined,
       }
     const read = templates(entry, template, asked)
-    return { gives: read.value, template, read }
+    return { link: read.value, template, read }
   }
   const givenWhen = (entry: Entry, shown: boolean | undefined) => {
     const given = readWhen(entry, shown === true)
-    const rendering =
-      inheritedBy(entry) === undefined &&
-      (shown === undefined || (shown && optionsAt(entry)?._tag === "Rendering"))
-    return rendering ? { ...given, gives: { _tag: "Rendering" as const } } : given
+    if (inheritedBy(entry) !== undefined) return given
+    if (shown === undefined) return { ...given, link: undecided(entry.field) }
+    return shown && optionsAt(entry)?._tag === "Rendering"
+      ? { ...given, link: { _tag: "Rendering" as const } }
+      : given
+  }
+  const undecidedLinks = new Map<string, Linked<never>>()
+  /** Why nobody can say yet whether an `x-show-when` shows the field. */
+  const undecided = (field: Field): Linked<never> => {
+    const known = undecidedLinks.get(field.name)
+    if (known !== undefined) return known
+    // What a condition that leads back to this field finds, so that it ends.
+    undecidedLinks.set(field.name, { _tag: "Rendering" })
+    const links = Object.keys(field.showWhen ?? {}).flatMap((name) => {
+      const other = entries.get(name)
+      return other === undefined ? [] : [givenWhen(other, shows(other.field)).link]
+    })
+    const waits = links.filter((link) => link._tag === "Waiting")
+    const why: Linked<never> =
+      links.some((link) => link._tag === "Rendering") || waits.length === 0
+        ? { _tag: "Rendering" }
+        : waitingFor(waits)
+    undecidedLinks.set(field.name, why)
+    return why
   }
   const shows = showsOf(
     form.map((entry) => entry.field),
     (field, shown) => {
-      const { gives } = givenWhen(entries.get(field.name)!, shown)
-      if (gives._tag === "Rendering") return UNDECIDED
-      return gives._tag === "Ready" && gives.value !== undefined ? reveal(gives.value) : undefined
+      const entry = entries.get(field.name)!
+      const { link } = givenWhen(entry, shown)
+      if (link._tag === "Rendering") return UNDECIDED
+      const notHere = !shown || inheritedBy(entry) !== undefined
+      if (link._tag === "Waiting" && link.prefill === "only" && notHere) return UNDECIDED
+      return link._tag === "Ready" && link.value !== undefined ? reveal(link.value) : undefined
     },
   )
   const checkedOf = (entry: Entry): Checked => {
@@ -476,7 +500,7 @@ function checkOnce(
     const asked = show === true
     const inherited = inheritedBy(entry) !== undefined
     const given = givenWhen(entry, show)
-    const { gives } = given
+    const gives = show === false || inherited ? unasked(given.link) : given.link
     const source = optionsOf(field)
     const options = optionsAt(entry)
     const optionsWaitFor =
@@ -511,6 +535,7 @@ function checkOnce(
     const result = {
       ...entry,
       ...given,
+      gives,
       asked,
       inherited,
       options: shown,
@@ -528,8 +553,22 @@ function checkOnce(
 const isLinkedDefault = (field: Field): boolean =>
   field.default !== undefined && isLinked(field.default)
 
-const readBy = (checked: Checked): Linked<Held<FieldValue>> =>
-  checked.gives._tag === "Ready" ? { _tag: "Ready", value: givenOf(checked) } : checked.gives
+/** A field the form doesn't ask for holds nothing by itself. */
+const unasked = <A>(link: Linked<A | undefined>): Linked<A | undefined> => {
+  if (link._tag !== "Waiting" || link.prefill === undefined) return link
+  return link.prefill === "only"
+    ? { _tag: "Ready", value: undefined }
+    : { _tag: "Waiting", outputs: link.outputs }
+}
+
+/** A field that is asked holds by itself, so what reads it doesn't wait for its prefill too. */
+function readBy(checked: Checked): Linked<Held<FieldValue>> {
+  const { asked, inherited, link } = checked
+  if (link._tag === "Ready") return { _tag: "Ready", value: givenOf(checked) }
+  return link._tag === "Waiting" && asked && !inherited
+    ? { _tag: "Waiting", outputs: link.outputs }
+    : link
+}
 
 const isShown = ({ asked, error, field }: Checked): boolean =>
   asked && (!field.hidden || error !== undefined)
@@ -658,8 +697,9 @@ function partRefusal(
     : `The template "${said(field.name)}" holds has no part "${said(missing.key)}": it has ${keys.size === 0 ? "none" : Array.from(keys, (key) => `"${said(key)}"`).join(", ")}.`
 }
 
-const isUnedited = (entry: Entry): boolean =>
-  entry.entered.size === 0 && sameValue(revealed(entry), startOf(entry.field))
+const isAtStart = (entry: Entry): boolean => sameValue(revealed(entry), startOf(entry.field))
+
+const isUnedited = (entry: Entry): boolean => entry.entered.size === 0 && isAtStart(entry)
 
 export function savedValuesOf(form: Form): SavedValues {
   const kept = form.filter(({ field }) => !field.locked && !field.hidden)
@@ -674,10 +714,24 @@ export function savedValuesOf(form: Form): SavedValues {
           ] as const,
         ],
   )
+  const prefilled = kept
+    .filter((entry) => isPrefilled(entry.field) && entry.entered.size > 0 && isAtStart(entry))
+    .map(({ field }) => field.name)
   return {
     values: Object.fromEntries(kept.map((entry) => [entry.field.name, revealed(entry) ?? null])),
     ...(parts.length === 0 ? {} : { parts: Object.fromEntries(parts) }),
+    ...(prefilled.length === 0 ? {} : { prefilled }),
     ...(unedited.length === 0 ? {} : { unedited }),
+  }
+}
+
+/** A value with `{{ }}` in it is a template: each part of it holds its own text, so none is read. */
+const holdingText = (entry: Entry, text: string): Entry => {
+  const own = entry.field.sensitive ? [] : partsIn(shapeOf(text))
+  return {
+    ...entry,
+    value: fill(entry.field, text),
+    entered: new Map(own.map(({ key, written }) => [key, hold(false, written)])),
   }
 }
 
@@ -693,6 +747,10 @@ export const restoreValues = (form: Form, saved: SavedValues): Form =>
       reviewed: false,
     }
     const parts = saved.parts?.[field.name]
+    if (saved.prefilled?.includes(field.name) === true && !isAtStart(restored)) {
+      const [text, ...more] = Object.values(parts ?? {})
+      if (text !== undefined && more.length === 0) return holdingText(restored, text)
+    }
     const holds = parts === undefined || field.sensitive ? undefined : holdsOf(restored)
     if (holds === undefined) return restored
     const template = holds === "default" ? field.default! : reveal(restored.value!)
@@ -713,6 +771,47 @@ export const resumeValues = (form: Form, saved: SavedValues): Form => {
       Object.entries(saved.values).filter(([name]) => !unedited.has(name)),
     ),
   })
+}
+
+const prefillDefaults = (
+  form: Form,
+  leftOut: ReadonlySet<string> = new Set(),
+): ReadonlyArray<readonly [string, FieldValue | undefined]> =>
+  form.flatMap(({ field }) =>
+    isPrefilled(field) && !leftOut.has(field.name) ? [[field.name, field.default] as const] : [],
+  )
+
+const samePairs = Schema.toEquivalence(
+  Schema.Array(Schema.Tuple([Schema.String, Schema.UndefinedOr(FieldValue)])),
+)
+
+export const samePrefills = (a: Form, b: Form): boolean =>
+  samePairs(prefillDefaults(a), prefillDefaults(b))
+
+/** Leaves out each field that holds what a person entered: it holds that whatever its start is. */
+export const sameUneditedPrefills = (now: Form, fresh: Form): boolean => {
+  const edited = new Set(now.flatMap((entry) => (isUnedited(entry) ? [] : [entry.field.name])))
+  return samePairs(prefillDefaults(now, edited), prefillDefaults(fresh, edited))
+}
+
+export const reloadedValues = (fresh: Form, before: Form): Form => {
+  const prefilled = new Set(
+    [...fresh, ...before].flatMap(({ field }) => (isPrefilled(field) ? [field.name] : [])),
+  )
+  const saved = savedValuesOf(before)
+  return resumeValues(fresh, {
+    ...saved,
+    unedited: (saved.unedited ?? []).filter((name) => prefilled.has(name)),
+  })
+}
+
+/** For a form that a reload keeps while the start of a field in it changes. */
+export const keptValues = (fresh: Form, before: Form): Form => {
+  const reviewed = new Map(before.map((entry) => [entry.field.name, entry.reviewed]))
+  return reloadedValues(fresh, before).map((entry) => ({
+    ...entry,
+    reviewed: reviewed.get(entry.field.name) ?? entry.reviewed,
+  }))
 }
 
 function reviewedAfter(origin: Origin): boolean {
@@ -762,6 +861,34 @@ export const renderingFieldsOf = (form: Form, sources: FormSources): ReadonlyArr
   check(form, sources).flatMap(({ field, gives }) =>
     gives._tag === "Rendering" ? [field.name] : [],
   )
+
+/** What a person can act on where a wait is for a prefill: a field to type in, or a block. */
+export function prefillWaits(
+  form: Form,
+  sources: FormSources,
+): { readonly fields: ReadonlyArray<string>; readonly blocks: ReadonlyArray<BlockId> } {
+  const fields: string[] = []
+  const blocks = new Set<BlockId>()
+  for (const { asked, field, gives } of check(form, sources)) {
+    if (gives._tag !== "Waiting" || gives.prefill === undefined) continue
+    if (asked && !isLocked(field)) fields.push(field.name)
+    else for (const block of gives.outputs.keys()) blocks.add(block)
+  }
+  return { fields, blocks: [...blocks] }
+}
+
+export function typedWaits(form: Form, sources: FormSources): ReadonlyArray<BlockId> {
+  if (!form.some((entry) => holdsOf(entry) === "typed")) return []
+  const blocks = new Set<BlockId>()
+  for (const { template, value, gives } of check(form, sources)) {
+    if (template !== "typed" || gives._tag !== "Waiting") continue
+    const namedBesidePrefill =
+      gives.prefill === undefined ? undefined : outputsReadBy(reveal(value!))
+    for (const block of gives.outputs.keys())
+      if (namedBesidePrefill?.has(block) !== false) blocks.add(block)
+  }
+  return [...blocks]
+}
 
 export function fieldsReading(form: Form, names: ReadonlySet<string>): ReadonlySet<string> {
   const reads = form.map(
@@ -840,7 +967,10 @@ export function inputsIn(
     if (found === undefined) return "absent"
     const { asked, error, field, gives } = found
     if (!asked || error !== undefined || gives._tag !== "Ready") return "ready"
-    const value = valueAt(gives.value === undefined ? emptyOf(field) : reveal(gives.value), keys)
+    const value = valueAt(
+      gives.value === undefined ? emptyValueOf(field.type) : reveal(gives.value),
+      keys,
+    )
     return isEmptyInput(field, keys, value) ? "empty" : "ready"
   }
 }
@@ -945,6 +1075,12 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
       return typedView(field, checked.options, common, suggestViewOf(field, sources))
     })
 
+export const isReadOnly = (form: Form, sources: FormSources, name: string): boolean =>
+  check(form, sources).some(
+    ({ field, inherited }) =>
+      field.name === name && accessOf(field, inherited).readOnly !== undefined,
+  )
+
 type SuggestView = NonNullable<Extract<FieldView, { readonly type: "string" }>["suggest"]>
 
 function suggestViewOf(field: Field, sources: FormSources): SuggestView | undefined {
@@ -1012,7 +1148,7 @@ function typedView<Common extends Omit<FieldView, "type">>(
 }
 
 const givenOf = (checked: Checked): Held<FieldValue> =>
-  heldBy(checked) ?? hold(checked.field.sensitive, emptyOf(checked.field))
+  heldBy(checked) ?? hold(checked.field.sensitive, emptyValueOf(checked.field.type))
 
 const heldBy = ({ asked, error, gives }: Checked): Held<FieldValue> | undefined =>
   gives._tag !== "Ready" || (asked && error !== undefined) ? undefined : gives.value

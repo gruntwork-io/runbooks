@@ -1784,7 +1784,7 @@ describe("what main writes to its standard error when a runbook doesn't open", (
   const of = (argument: string): Launch => ({ argument, startedIn: folder })
   const session: Launch = {
     session: {
-      id: SessionId.make("00000000-0000-4000-8000-000000000001"),
+      id: SessionId.make("00000000-0000-7000-8000-000000000001"),
       name: "proud-garden",
       path: "/work/rb/runbook.mdx",
     },
@@ -1862,7 +1862,7 @@ describe("what main writes to its standard error when a runbook doesn't open", (
     [
       "a session opening or closing",
       Effect.fail(
-        new SessionBusy({ session: SessionId.make("00000000-0000-4000-8000-000000000001") }),
+        new SessionBusy({ session: SessionId.make("00000000-0000-7000-8000-000000000001") }),
       ),
       "the session",
       "it is being opened or closed elsewhere. Try again.",
@@ -2052,7 +2052,7 @@ describe("what the window is told of a runbook that didn't open", () => {
     const notice = await told_(
       {
         session: {
-          id: SessionId.make("00000000-0000-4000-8000-000000000001"),
+          id: SessionId.make("00000000-0000-7000-8000-000000000001"),
           name: "proud-garden",
           path: path.join(folder, "rb", "runbook.mdx"),
         },
@@ -2227,7 +2227,7 @@ describe("Try again, once its dialog is closed", () => {
     )
   })
 
-  const saved = SessionId.make("00000000-0000-4000-8000-000000000002")
+  const saved = SessionId.make("00000000-0000-7000-8000-000000000002")
   it.each<[string, () => Launch]>([
     ["a file", () => ({ argument: FIXTURE, startedIn: folder })],
     [
