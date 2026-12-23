@@ -13,6 +13,11 @@
 rem {{marker}}
 :: Keeps ELECTRON_NO_ATTACH_CONSOLE, set below, out of the caller's shell.
 setlocal
+:: `mcp`, `test` and `validate`, as the first word and exactly as written, run
+:: the program that ships in the app, here in the console.
+if "%~1"=="mcp" goto program
+if "%~1"=="test" goto program
+if "%~1"=="validate" goto program
 :: {{verboseFlag}} anywhere in the arguments runs the app in the foreground
 :: instead, attached to the console (see VERBOSE_FLAG in cliInstall.ts).
 :: It is looked for with `shift`, which leaves %* as it was. A
@@ -27,6 +32,15 @@ goto scan
 :: renderWindowsLauncher.
 :verbose
 "{{exe}}" %*
+exit /b %ERRORLEVEL%
+:: {{program}} is that program, escaped as {{exe}} is. Every path stays in quotes
+:: and outside any ( ) block, for folders such as `Program Files (x86)` or `R&D`.
+:program
+if exist "{{program}}" goto run
+>&2 echo runbooks: Runbooks was not found at "{{program}}". If you moved or reinstalled it, open Runbooks and install the 'runbooks' command again.
+exit /b 127
+:run
+"{{program}}" %*
 exit /b %ERRORLEVEL%
 :: `start` keeps the caller's working directory and environment.
 :: ELECTRON_NO_ATTACH_CONSOLE stops Electron from attaching to the caller's

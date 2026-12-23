@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { launchArgument } from "../launch.ts"
 import {
   LAUNCHER_MARKER,
@@ -10,7 +10,9 @@ import {
   shellSingleQuote,
   renderTemplate,
   renderUnixLauncher,
+  renderAppImageLauncher,
   renderWindowsLauncher,
+  currentLauncherContent,
   probeLauncher,
   classifyLauncher,
   appleScriptQuote,
@@ -195,20 +197,28 @@ describe("renderUnixLauncher", () => {
       [
         "#!/bin/sh",
         `# ${LAUNCHER_MARKER}`,
-        `app='/Applications/Runbooks.app/Contents/MacOS/Runbooks'`,
-        `if [ ! -x "$app" ]; then`,
-        `  printf "runbooks: Runbooks was not found at %s. If you moved or reinstalled it, open Runbooks and install the 'runbooks' command again.\\n" "$app" >&2`,
+        `runbooks_app='/Applications/Runbooks.app/Contents/MacOS/Runbooks'`,
+        "missing() {",
+        `  printf "runbooks: Runbooks was not found at %s. If you moved or reinstalled it, open Runbooks and install the 'runbooks' command again.\\n" "$1" >&2`,
         "  exit 127",
-        "fi",
-        `for arg in "$@"; do`,
-        `  if [ "$arg" = --verbose ]; then exec "$app" "$@"; fi`,
+        "}",
+        `if [ ! -x "$runbooks_app" ]; then missing "$runbooks_app"; fi`,
+        `case "\${1-}" in`,
+        "  mcp | test | validate)",
+        "    runbooks_program='/Applications/Runbooks.app/Contents/Resources/bin/runbooks-test'",
+        `    if [ ! -x "$runbooks_program" ]; then missing "$runbooks_program"; fi`,
+        `    exec "$runbooks_program" "$@"`,
+        "    ;;",
+        "esac",
+        `for runbooks_arg in "$@"; do`,
+        `  if [ "$runbooks_arg" = --verbose ]; then exec "$runbooks_app" "$@"; fi`,
         "done",
         "trap '' HUP",
         "if command -v setsid >/dev/null 2>&1; then",
-        `  setsid "$app" "$@" </dev/null >/dev/null 2>&1 &`,
+        `  setsid "$runbooks_app" "$@" </dev/null >/dev/null 2>&1 &`,
         "else",
         `  if [ -n "\${BASH_VERSION-}" ]; then set -m; fi`,
-        `  "$app" "$@" </dev/null >/dev/null 2>&1 &`,
+        `  "$runbooks_app" "$@" </dev/null >/dev/null 2>&1 &`,
         "fi",
         "",
       ].join("\n"),
@@ -218,7 +228,7 @@ describe("renderUnixLauncher", () => {
   it("quotes a path with a single quote in it", () => {
     expect(shellSingleQuote("/Users/o'brien/Runbooks")).toBe("'/Users/o'\\''brien/Runbooks'")
     expect(renderUnixLauncher("/Users/o'brien/Runbooks")).toContain(
-      `app='/Users/o'\\''brien/Runbooks'\n`,
+      `runbooks_app='/Users/o'\\''brien/Runbooks'\n`,
     )
   })
 
@@ -359,6 +369,209 @@ describe("renderUnixLauncher", () => {
     expect(result.stderr).toContain("install the 'runbooks' command again")
     expect(result.status).toBe(127)
   })
+
+  const layouts = [
+    ["macOS", "Runbooks.app/Contents/MacOS", "../Resources/bin"],
+    ["Linux", "opt", "resources/bin"],
+  ] as const
+
+  function install(layout: (typeof layouts)[number], { program = true, app = true } = {}) {
+    const [, appDir, programDir] = layout
+    const dir = nodePath.join(tmp, `My "Apps" it's $HOME \\ dir`, appDir)
+    const target = nodePath.join(dir, "Runbooks")
+    const programFile = nodePath.join(dir, programDir, "runbooks-test")
+    const appLog = nodePath.join(tmp, "app.log")
+    const programLog = nodePath.join(tmp, "program.log")
+    fs.mkdirSync(dir, { recursive: true })
+    fs.mkdirSync(nodePath.dirname(programFile), { recursive: true })
+    if (app) {
+      const script = [
+        "#!/bin/sh",
+        `printf '[%s]\\n' "$@" > "$APP_LOG.tmp"`,
+        `mv "$APP_LOG.tmp" "$APP_LOG"`,
+        "echo app-ran",
+        "exit 3",
+        "",
+      ]
+      fs.writeFileSync(target, script.join("\n"), { mode: 0o755 })
+    }
+    if (program) {
+      const script = [
+        "#!/bin/sh",
+        ': > "$PROGRAM_LOG"',
+        `printf 'pid %s\\n' "$$"`,
+        `for a in "$@"; do printf '[%s]\\n' "$a"; done`,
+        `if [ "\${2-}" = names ]; then`,
+        `  printf '%s\\n' "$app" "$program" "$mount" "$session" "$pipes" "$line"`,
+        "  exit 0",
+        "fi",
+        `if [ "\${2-}" = wait ]; then`,
+        "  trap 'echo got-term; exit 9' TERM",
+        "  echo ready",
+        "  i=0",
+        '  while [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done',
+        "  exit 0",
+        "fi",
+        "cat",
+        "echo err-noise >&2",
+        "exit 7",
+        "",
+      ]
+      fs.writeFileSync(programFile, script.join("\n"), { mode: 0o755 })
+    }
+    const env = { ...process.env, APP_LOG: appLog, PROGRAM_LOG: programLog }
+    return { launcher: writeLauncher(target), target, programFile, appLog, programLog, env }
+  }
+
+  async function appeared(file: string): Promise<boolean> {
+    const deadline = Date.now() + 5_000
+    while (!fs.existsSync(file) && Date.now() < deadline) await Bun.sleep(20)
+    return fs.existsSync(file)
+  }
+
+  const typed = ["a b", "it's", "*", "$HOME", "", `"q"`]
+
+  describe.skipIf(isWindows).each(layouts)("in the %s layout", (...layout) => {
+    it.each(["mcp", "test", "validate"])(
+      "%s as the first word runs the program with the terminal's input, output, errors and exit code",
+      (word) => {
+        const { launcher, appLog, env } = install(layout)
+        const result = spawnSync(launcher, [word, ...typed], {
+          env,
+          input: "one\ntwo\n",
+          encoding: "utf8",
+          timeout: 5_000,
+        })
+        const words = [word, ...typed].map((a) => `[${a}]\n`).join("")
+        expect(result.stdout.replace(/^pid \d+\n/, "")).toBe(`${words}one\ntwo\n`)
+        expect(result.stderr).toBe("err-noise\n")
+        expect(result.status).toBe(7)
+        expect(fs.existsSync(appLog)).toBe(false)
+      },
+    )
+
+    it("sends the program a --verbose that follows one of those words", () => {
+      const { launcher, appLog, env } = install(layout)
+      const result = spawnSync(launcher, ["test", "--verbose", "x"], {
+        env,
+        input: "",
+        encoding: "utf8",
+        timeout: 5_000,
+      })
+      expect(result.stdout).toContain("[test]\n[--verbose]\n[x]\n")
+      expect(result.status).toBe(7)
+      expect(fs.existsSync(appLog)).toBe(false)
+    })
+
+    it.each([
+      [[]],
+      [["./test"]],
+      [["open", "test"]],
+      [["Test"]],
+      [["MCP"]],
+      [["x", "mcp"]],
+      [["mcp.mdx"]],
+    ])("opens the app, never the program, for %j", async (words) => {
+      const { launcher, appLog, programLog, env } = install(layout)
+      const result = spawnSync(launcher, words, { env, encoding: "utf8", timeout: 5_000 })
+      // bash's `set -m` can say "child setpgid" on the error output of a busy macOS.
+      expect([result.status, result.stdout]).toEqual([0, ""])
+      expect(await appeared(appLog)).toBe(true)
+      expect(fs.readFileSync(appLog, "utf8")).toBe(
+        words.length === 0 ? "[]\n" : words.map((a) => `[${a}]\n`).join(""),
+      )
+      expect(fs.existsSync(programLog)).toBe(false)
+    })
+
+    it("runs the app in the foreground when --verbose comes before one of those words", () => {
+      const { launcher, programLog, env } = install(layout)
+      const result = spawnSync(launcher, ["--verbose", "test"], {
+        env,
+        encoding: "utf8",
+        timeout: 5_000,
+      })
+      expect([result.status, result.stdout]).toEqual([3, "app-ran\n"])
+      expect(fs.existsSync(programLog)).toBe(false)
+    })
+
+    it("leaves the program the caller's own variables, whatever their names", () => {
+      const { launcher, env } = install(layout)
+      const names = ["app", "program", "mount", "session", "pipes", "line"]
+      const callers = Object.fromEntries(names.map((name) => [name, `the caller's ${name}`]))
+      const result = spawnSync(launcher, ["test", "names"], {
+        env: { ...env, ...callers },
+        encoding: "utf8",
+        timeout: 5_000,
+      })
+      expect(result.stdout.split("\n").slice(3, -1)).toEqual(Object.values(callers))
+    })
+
+    it("becomes the program, so a SIGTERM to the launcher reaches it", async () => {
+      const { launcher, env } = install(layout)
+      const child = spawn(launcher, ["mcp", "wait"], { env, stdio: ["ignore", "pipe", "ignore"] })
+      let out = ""
+      const closed = new Promise<number | null>((resolve) => {
+        child.on("close", resolve)
+      })
+      try {
+        const ready = new Promise<void>((resolve) => {
+          child.stdout.on("data", (chunk: Buffer) => {
+            out += chunk.toString()
+            if (out.includes("ready")) resolve()
+          })
+        })
+        await Promise.race([ready, Bun.sleep(5_000)])
+        expect(out).toStartWith(`pid ${child.pid}\n`)
+        child.kill("SIGTERM")
+        expect(await Promise.race([closed, Bun.sleep(5_000)])).toBe(9)
+        expect(out).toContain("got-term")
+      } finally {
+        child.kill("SIGKILL")
+      }
+    }, 15_000)
+
+    it("says the program is missing, and never opens the app in its place", async () => {
+      const { launcher, programFile, appLog, env } = install(layout, { program: false })
+      const result = spawnSync(launcher, ["mcp"], { env, encoding: "utf8", timeout: 5_000 })
+      expect(result.stdout).toBe("")
+      expect(result.stderr).toContain(`not found at ${programFile}.`)
+      expect(result.status).toBe(127)
+      await Bun.sleep(200)
+      expect(fs.existsSync(appLog)).toBe(false)
+    })
+
+    it.each(["mcp", "test", "validate"])("says the app is missing for %s too", (word) => {
+      const { launcher, target, programLog, env } = install(layout, { app: false })
+      const result = spawnSync(launcher, [word], { env, encoding: "utf8", timeout: 5_000 })
+      expect(result.stdout).toBe("")
+      expect(result.stderr).toContain(`not found at ${target}.`)
+      expect(result.status).toBe(127)
+      expect(fs.existsSync(programLog)).toBe(false)
+    })
+  })
+})
+
+describe("the launcher for the host it is installed on", () => {
+  const image = "/home/dev/Apps/Runbooks.AppImage"
+  const host: CliHost = {
+    platform: "linux",
+    execPath: "/tmp/.mount_RunbkX1/runbooks",
+    isPackaged: true,
+    env: { APPIMAGE: image, APPDIR: "/tmp/.mount_RunbkX1" },
+  }
+
+  it("mounts the image when the app runs from an AppImage", () => {
+    expect(currentLauncherContent(host, resolveLaunchTarget(host))).toBe(
+      renderAppImageLauncher(image),
+    )
+  })
+
+  it("is the ordinary one when APPIMAGE belongs to another program", () => {
+    const other = { ...host, execPath: "/opt/Runbooks/runbooks" }
+    expect(currentLauncherContent(other, resolveLaunchTarget(other))).toBe(
+      renderUnixLauncher("/opt/Runbooks/runbooks"),
+    )
+  })
 })
 
 describe("the --verbose flag the launcher passes on", () => {
@@ -380,6 +593,9 @@ describe("renderWindowsLauncher", () => {
         "@echo off",
         `rem ${LAUNCHER_MARKER}`,
         "setlocal",
+        'if "%~1"=="mcp" goto program',
+        'if "%~1"=="test" goto program',
+        'if "%~1"=="validate" goto program',
         // `for %%a in (%*)` would expand the ? in a go-getter ?ref= as a wildcard; shift leaves %* alone.
         ":scan",
         'if "%~1"=="" goto detach',
@@ -389,12 +605,64 @@ describe("renderWindowsLauncher", () => {
         ":verbose",
         '"C:\\Program Files\\Runbooks\\Runbooks.exe" %*',
         "exit /b %ERRORLEVEL%",
+        ":program",
+        'if exist "C:\\Program Files\\Runbooks\\resources\\bin\\runbooks-test.exe" goto run',
+        `>&2 echo runbooks: Runbooks was not found at "C:\\Program Files\\Runbooks\\resources\\bin\\runbooks-test.exe". If you moved or reinstalled it, open Runbooks and install the 'runbooks' command again.`,
+        "exit /b 127",
+        ":run",
+        '"C:\\Program Files\\Runbooks\\resources\\bin\\runbooks-test.exe" %*',
+        "exit /b %ERRORLEVEL%",
         ":detach",
         'set "ELECTRON_NO_ATTACH_CONSOLE=1"',
         'start "" "C:\\Program Files\\Runbooks\\Runbooks.exe" %*',
         "",
       ].join("\r\n"),
     )
+  })
+
+  it("keeps a path with parentheses, an ampersand and a percent sign in quotes, outside any block", () => {
+    const exe = '"C:\\Program Files (x86)\\R&D 100%%\\Runbooks.exe"'
+    const program = '"C:\\Program Files (x86)\\R&D 100%%\\resources\\bin\\runbooks-test.exe"'
+    expect(renderWindowsLauncher("C:\\Program Files (x86)\\R&D 100%\\Runbooks.exe")).toBe(
+      [
+        "@echo off",
+        `rem ${LAUNCHER_MARKER}`,
+        "setlocal",
+        'if "%~1"=="mcp" goto program',
+        'if "%~1"=="test" goto program',
+        'if "%~1"=="validate" goto program',
+        ":scan",
+        'if "%~1"=="" goto detach',
+        'if /i "%~1"=="--verbose" goto verbose',
+        "shift",
+        "goto scan",
+        ":verbose",
+        `${exe} %*`,
+        "exit /b %ERRORLEVEL%",
+        ":program",
+        `if exist ${program} goto run`,
+        `>&2 echo runbooks: Runbooks was not found at ${program}. If you moved or reinstalled it, open Runbooks and install the 'runbooks' command again.`,
+        "exit /b 127",
+        ":run",
+        `${program} %*`,
+        "exit /b %ERRORLEVEL%",
+        ":detach",
+        'set "ELECTRON_NO_ATTACH_CONSOLE=1"',
+        `start "" ${exe} %*`,
+        "",
+      ].join("\r\n"),
+    )
+  })
+
+  it("writes the program of a per-user install through %LOCALAPPDATA% too", () => {
+    const text = renderWindowsLauncher(
+      "C:\\Users\\José\\AppData\\Local\\Programs\\100%\\Runbooks.exe",
+      "C:\\Users\\José\\AppData\\Local",
+    )
+    expect(text).toContain(
+      '\r\n"%LOCALAPPDATA%\\Programs\\100%%\\resources\\bin\\runbooks-test.exe" %*\r\n',
+    )
+    expect(text).not.toContain("José")
   })
 
   it("doubles a literal percent sign so cmd.exe does not expand it", () => {

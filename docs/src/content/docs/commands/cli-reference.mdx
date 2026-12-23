@@ -6,6 +6,8 @@ sidebar:
 
 This page lists what a script or a CI job can rely on when it runs `runbooks`: each command's flags and environment variables, the reports `--output json` writes, and the exit codes.
 
+The commands on this page belong to the command line program that ships in the app. The [`runbooks` command](/intro/installation/#installing-the-runbooks-command) that the app or the `.deb` package installs runs it for `mcp`, `test` and `validate`. You can also run the program itself: `runbooks-test` (`runbooks-test.exe` on Windows) in the `bin` folder of a packaged app's resources, such as `Runbooks.app/Contents/Resources/bin/` on macOS, or `bun packages/cli/src/main.ts` from a checkout of the [Runbooks repository](https://github.com/gruntwork-io/runbooks).
+
 ## Rules every command follows
 
 - **Data goes to stdout.** Reports go to stdout. Everything else, such as progress, warnings and why a command failed, goes to stderr.
@@ -13,7 +15,9 @@ This page lists what a script or a CI job can rely on when it runs `runbooks`: e
 - **Flags that set behavior have a variable.** Each command's table names them. The flag wins over its variable, and the variable wins over the default. A variable for an on/off flag takes `true` or `false`, and also `1` or `0`, `yes` or `no`, and `on` or `off`. A value a variable holds that the flag would refuse is refused too, naming the variable and the value, such as `Invalid value for RUNBOOKS_OUTPUT: "xml"`.
 - **Nothing prompts.** No command waits for the keyboard.
 
-`runbooks --help`, or `--help` after a command, prints its flags. `runbooks --version` prints the version. Every command also takes `--log-level LEVEL`, the least level of log line it prints (`all`, `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `none`), and `runbooks --completions SHELL` prints a completion script for `bash`, `zsh`, `fish`, `sh`, `powershell` or `pwsh`.
+`--help` after a command prints its flags, as in `runbooks test --help`. Every command also takes `--log-level LEVEL`, the least level of log line it prints (`all`, `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `none`). Put it after the command.
+
+The program itself also takes `--help`, `--version` and `--completions SHELL` with no command: `runbooks-test --help` lists its commands, `--version` prints the version, and `--completions` prints a completion script for `bash`, `zsh`, `fish`, `sh`, `powershell` or `pwsh`. The installed command opens the app for these three.
 
 ## `runbooks test`
 
@@ -83,9 +87,9 @@ Without `--app`, it opens and trusts each runbook you name, as you, before it se
 
 ## `runbooks open`
 
-The `runbooks` command the app installs starts the app, which opens the runbook: `runbooks open <source>` and `runbooks <source>` do the same. [open](/commands/open/) covers the sources it takes and the flags the app reads.
+The installed `runbooks` command looks at its first word. `mcp`, `test` or `validate`, exactly as written, runs the command line program. With anything else, it starts the app, which opens the runbook: `runbooks open <source>` and `runbooks <source>` do the same. To open a runbook in a folder called `test`, `mcp` or `validate`, run `runbooks ./test` or `runbooks open test`. [open](/commands/open/) covers the sources it takes and the flags the app reads.
 
-This CLI, `runbooks-test` in a packaged app's `bin` folder or run from source, has no `open`, as the test runner of 0.35.0 had none. It answers `open`, a bare `runbooks <source>` and any other command it doesn't have as an unknown command: it prints the commands it has on stderr, prints nothing on stdout, and exits 1. `runbooks` with no command prints them and exits 1 too.
+The program itself has no `open`, as the test runner of 0.35.0 had none. It answers `open`, a bare `runbooks <source>` and any other command it doesn't have as an unknown command: it prints the commands it has on stderr, prints nothing on stdout, and exits 1. `runbooks` with no command prints them and exits 1 too.
 
 ## Exit codes
 
@@ -94,6 +98,7 @@ This CLI, `runbooks-test` in a packaged app's `bin` folder or run from source, h
 | `0` | It did what was asked: every test passed, every runbook is valid, or the MCP client closed stdin. `--help` and `--version` exit 0 too. |
 | `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, or none that did has a test file, `--test` named no test case, a flag was wrong, `runbooks test` or `runbooks validate` couldn't make its temporary folder, the command doesn't exist (such as `open`), a runbook given to `runbooks mcp` didn't open, runbooks were given with `--app`, or `--user-data-dir` without it. With `--output json`, the report's `failure` says which, but a command that doesn't exist writes no report. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
 | `2` | `runbooks mcp` closed the connection on a message over 4 MiB, which it refuses, and served no more. The 4 MiB is what it holds unread at once, a message not yet ended and the chunk read after it, so a message just under 4 MiB can reach it. |
+| `127` | The installed `runbooks` command didn't find the app or the program in it, such as after the app moved, or couldn't mount an AppImage to run the program. It says so on stderr, and writes no report. |
 | `129` | The terminal closed before the command could stop in order, as when `runbooks mcp` was still opening its runbooks. |
 | `130` | A second Ctrl-C ended `runbooks mcp`, or ended `runbooks test` or `runbooks validate` before it wrote its report, so there is no report. This is 128 plus the signal's number, as a shell reports a process that a signal ended. |
 | `143` | A second SIGTERM ended `runbooks mcp`, or ended `runbooks test` or `runbooks validate` before it wrote its report, so there is no report. |
