@@ -2,7 +2,7 @@ import { Effect, Layer, Option, Result, Schema } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
-import { Platform } from "@runbooks/core/plugin/transport"
+import { Platform, type PluginCaller } from "@runbooks/core/plugin/transport"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import { nodePluginProcess } from "./NodePluginProcess.ts"
 import { readPluginsLock } from "./PluginsLock.ts"
@@ -17,8 +17,7 @@ export interface NodeCredentialProvidersConfig {
   readonly plugins: VendoredPlugins
   readonly runDir: string
   readonly runFolders?: Set<string>
-  /** The calling app and its version, sent to each plugin: runbooks/<version>. */
-  readonly caller: string
+  readonly caller: PluginCaller
   readonly host: { readonly platform: string; readonly arch: string }
 }
 

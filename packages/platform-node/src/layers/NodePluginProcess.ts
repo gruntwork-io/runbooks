@@ -57,6 +57,7 @@ import {
   PROTOCOL_VERSION,
   type StreamItem,
   type StreamMethod,
+  type PluginCaller,
 } from "@runbooks/core/plugin/transport"
 import { bugInRunbooks } from "@runbooks/core/errors/bug"
 
@@ -67,8 +68,7 @@ export interface PluginProcessConfig {
   readonly runFolders?: Set<string>
   readonly platform: Platform
   readonly plugins: ReadonlyArray<PluginEntry>
-  /** The calling app and its version, sent in configure: runbooks/<version>. */
-  readonly caller: string
+  readonly caller: PluginCaller
   readonly whenMissing: string
 }
 

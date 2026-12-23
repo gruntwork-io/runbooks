@@ -135,6 +135,8 @@ export type StreamItem<N, R> =
   | { readonly _tag: "Notification"; readonly params: N }
   | { readonly _tag: "Result"; readonly result: R }
 
+export type PluginCaller = `runbooks/${string}`
+
 export type ConfigureFields = Pick<
   ConfigureParams,
   "protocolVersion" | "caller" | "callTimeoutsMillis"
