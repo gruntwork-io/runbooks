@@ -88,7 +88,8 @@
     "runbooks/invisible-class-outside-owner": "error",
     "runbooks/celebrate-outside-owner": "error",
     "runbooks/no-throw-in-effect": "error",
-    "runbooks/no-locale-order-in-core": "error"
+    "runbooks/no-locale-order-in-core": "error",
+    "runbooks/held-value-revealed-outside-engine-values": "error"
   },
   "overrides": [
     {

@@ -36,6 +36,7 @@ const RULES = [
   "celebrate-outside-owner",
   "no-throw-in-effect",
   "no-locale-order-in-core",
+  "held-value-revealed-outside-engine-values",
 ]
 
 interface Finding {
@@ -1267,6 +1268,38 @@ describe("no-locale-order-in-core", () => {
       ["blocks/core/a.ts", "packages/core/src/a.ts"].flatMap((file) =>
         [1, 2, 3].map((line) => `no-locale-order-in-core ${file}:${line}`),
       ),
+    )
+  })
+})
+
+describe("held-value-revealed-outside-engine-values", () => {
+  it("reports an import of reveal, by any form, but in the engine's four files, a test and an import of held.ts's other exports", () => {
+    const code = [
+      'import { reveal } from "./held.ts"',
+      'import { reveal as shown } from "./held.ts"',
+      'import * as held from "./held.ts"',
+      'export { reveal } from "./held.ts"',
+      'export * from "./held.ts"',
+      'export const f = () => import("./held.ts")',
+      'import { hold, visible, type Held } from "./held.ts"',
+      'import { reveal as other } from "./other.ts"',
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/engine/viewData.ts": code,
+      "packages/core/src/engine/form.ts": code,
+      "packages/core/src/engine/linked.ts": code,
+      "packages/core/src/engine/session.ts": code,
+      "packages/core/src/engine/credentials.ts": code,
+      "packages/core/src/engine/form.test.ts": code,
+    }).filter((f) => f.rule === "held-value-revealed-outside-engine-values")
+    expect(brief(found)).toEqual(
+      [1, 2, 3, 4, 5, 6].map(
+        (line) =>
+          `held-value-revealed-outside-engine-values packages/core/src/engine/viewData.ts:${line}`,
+      ),
+    )
+    expect(found[0]?.message).toStartWith(
+      "reveal gives a sensitive value as it is. Only the engine",
     )
   })
 })

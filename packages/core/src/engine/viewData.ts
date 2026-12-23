@@ -1,12 +1,8 @@
-import { Effect, Option, Redacted, Result, Schema } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import type { BlockId, ViewData, ViewInput } from "@runbooks/blocks-core/contract"
-import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
-import { maskOutput } from "../domain/exec/outputValues.ts"
-import { type Held, reveal } from "./held.ts"
+import type { FieldValue } from "@runbooks/blocks-core/form"
+import { type Held, shownValue } from "./held.ts"
 import { LIMITS, type ViewDataView } from "./protocol.ts"
-
-export const shownValue = <A extends FieldValue>(held: Held<A>): A | string =>
-  held.sensitive ? maskOutput(Redacted.make(templateText(reveal(held)))) : held.value
 
 export const viewInputOf = (
   values: ReadonlyMap<string, Held<FieldValue>>,

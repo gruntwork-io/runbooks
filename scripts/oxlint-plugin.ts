@@ -1095,6 +1095,49 @@ const noLocaleOrderInCore = {
   },
 }
 
+const HELD = "packages/core/src/engine/held.ts"
+
+const REVEALS: ReadonlySet<string> = new Set(
+  ["credentials", "form", "linked", "session"].map((name) => `packages/core/src/engine/${name}.ts`),
+)
+
+const heldValueRevealedOutsideEngineValues = {
+  meta: {
+    type: "problem",
+    docs: { description: "Only the engine's own values reveal a held value" },
+    messages: {
+      revealed:
+        "reveal gives a sensitive value as it is. Only the engine's {{files}} take it: ask visible or shownValue ({{owner}}) for what a view, an event or a block gets.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { root, file } = fileOf(context)
+    if (production(context) === undefined || REVEALS.has(file)) return {}
+    return imports((node: Node) => {
+      const spec = specOf(node)
+      if (
+        spec === undefined ||
+        !spec.startsWith(".") ||
+        target(root, context.filename, spec) !== HELD
+      )
+        return
+      const all = node.type === "ExportAllDeclaration" || node.type === "ImportExpression"
+      const taken = (node.specifiers ?? []).some(
+        (each) =>
+          each.type === "ImportNamespaceSpecifier" ||
+          nameOf(each.imported ?? each.local) === "reveal",
+      )
+      if (all || taken)
+        context.report({
+          node,
+          messageId: "revealed",
+          data: { files: "credentials.ts, form.ts, linked.ts and session.ts", owner: HELD },
+        })
+    })
+  },
+}
+
 function registryLines(
   program: Node,
   context: Context,
@@ -1132,5 +1175,6 @@ export default {
     "celebrate-outside-owner": celebrateOutsideOwner,
     "no-throw-in-effect": noThrowInEffect,
     "no-locale-order-in-core": noLocaleOrderInCore,
+    "held-value-revealed-outside-engine-values": heldValueRevealedOutsideEngineValues,
   },
 }
