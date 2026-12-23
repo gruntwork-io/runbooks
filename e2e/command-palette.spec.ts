@@ -683,8 +683,7 @@ test.describe("Command palette's highlighted row", () => {
     await pressNamed(page, "End")
     await pressNamed(page, "Home")
     const fourth = palette(page).getByRole("option").nth(3)
-    await pointAt(fourth)
-    await expect(fourth).toHaveAttribute("aria-selected", "true")
+    await pointAt(fourth, () => expect(fourth).toHaveAttribute("aria-selected", "true"))
     await expectNamed(page, "the pointer over the fourth row")
   })
 
