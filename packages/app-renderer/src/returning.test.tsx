@@ -189,7 +189,8 @@ Object.assign(prototype, {
     moveTo(offsetOf(this) - (pane.querySelector(".page-bar") === null ? 0 : BAR + 8))
   },
   checkVisibility(this: Element) {
-    return !covered && this.closest("[hidden], details:not([open]) > :not(summary)") === null
+    if (covered || !this.isConnected) return false
+    return this.closest("[hidden], details:not([open]) > :not(summary)") === null
   },
 })
 afterAll(() => void Object.assign(prototype, own))
@@ -467,6 +468,19 @@ describe("a page that still scrolls as it comes back", () => {
       requestAnimationFrame(resolve)
     })
     expect(scrollTop).toBe(top)
+  })
+
+  it("stays where it is a frame later when the step it came back to has gone from the page", async () => {
+    open({ place: inChapter(step("second")) })
+    const landed = globalThis.document.getElementById("runbook-block-second")!
+    const around = landed.parentElement!
+    landed.remove()
+    landed.getBoundingClientRect = () => new DOMRect()
+    await new Promise((resolve) => {
+      requestAnimationFrame(resolve)
+    })
+    expect(scrollTop).toBe(under(1200))
+    around.append(landed)
   })
 })
 

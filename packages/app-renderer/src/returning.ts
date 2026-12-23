@@ -186,6 +186,7 @@ function returnTo(
   const { element } = found
   const bar = barIn(article)?.height ?? 0
   placeAtOnce(() => {
+    if (!isDrawn(element)) return
     const line = scroller.getBoundingClientRect().top + bar
     scroller.scrollTop += element.getBoundingClientRect().top - line - GAP
   })

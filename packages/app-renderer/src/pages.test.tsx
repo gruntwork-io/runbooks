@@ -592,6 +592,20 @@ describe("a runbook's pages", () => {
     prototype.scrollIntoView = function (this: Element, options?: unknown) {
       scrolled.push([this.getAttribute("data-runbook-page"), options, scrollTop])
     }
+    const ownFrames = [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] as const
+    const waiting = new Map<number, FrameRequestCallback>()
+    let asked = 0
+    globalThis.requestAnimationFrame = (callback) => {
+      asked += 1
+      waiting.set(asked, callback)
+      return asked
+    }
+    globalThis.cancelAnimationFrame = (id) => void waiting.delete(id)
+    const frame = () => {
+      const due = [...waiting.values()]
+      waiting.clear()
+      for (const callback of due) callback(0)
+    }
     const press = async (name: string) => {
       scrollTop = 500
       scrolled.length = 0
@@ -607,21 +621,18 @@ describe("a runbook's pages", () => {
       await press("Previous part: One")
       expect([scrolled, scrollTop, inFocus()]).toEqual([[], 0, start()])
 
-      const frame = () =>
-        new Promise((resolve) => {
-          requestAnimationFrame(resolve)
-        })
       pageTop = 240
       await press("Next part: Part 2")
       scrolled.length = 0
       scrollTop = 90
-      await frame()
+      frame()
       expect(scrolled).toEqual([["1", { block: "start" }, 0]])
       await press("Previous part: One")
       scrollTop = 90
-      await frame()
+      frame()
       expect(scrollTop).toBe(0)
     } finally {
+      ;[globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] = ownFrames
       prototype.getBoundingClientRect = ownRect
       prototype.scrollIntoView = ownScroll
       pane.remove()
