@@ -6,7 +6,7 @@
 
 ## Layout
 
-The packages are TypeScript projects, not bun workspaces. `scripts/packages.ts` lists their folders and imports, `tsconfig.packages.json` maps their exports, and one imports another as `@runbooks/<package>/<export>`.
+The packages are TypeScript projects, not bun workspaces. `scripts/packages.ts` lists their folders and what each imports, `tsconfig.packages.json` maps their exports, and one imports another as `@runbooks/<package>/<export>`.
 
 | Folder | Package | Holds | May import |
 |---|---|---|---|
@@ -38,7 +38,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - Only `packages/app-main/` imports Electron (`no-restricted-imports`); the window and the kit load no Node built-in or SDK (`scripts/import-graph.test.ts`, over each non-test window file and what it loads; `packages/ui/` also compiles with no Node types, by the typecheck). The window loads no service, parser or engine of the core but `packages/core/src/engine/protocol.ts` and what it needs, and no `blocks/<name>/block.ts` (`scripts/import-graph.test.ts` names the way to each).
 - A command only a person may send is marked with `PersonOnlyMiddleware` where `packages/core/src/engine/protocol.ts` declares it, and no other code refuses it (`packages/core/src/engine/inProcess.test.ts`).
 - What the engine calls before trust (`BEFORE_TRUST` in `blocks/core/contract.ts`) gets no services, so nothing reads or runs before a person trusts the runbook (the typecheck).
-- A package imports only what `scripts/packages.ts` allows (the compiler, `scripts/packages.test.ts`, `no-relative-import-across-packages`); `blocks/core/` imports `effect` only (`blocks-core-imports-only-effect`).
+- A package's own code, its tests aside, imports only the exports `scripts/packages.ts` lists for it (`import-outside-package-reads`, `scripts/packages.test.ts`), and its tests only the packages listed there (the compiler, `no-relative-import-across-packages`); `blocks/core/` imports `effect` only (`blocks-core-imports-only-effect`).
 - A block imports no other block and not the registry; shared code goes in `blocks/core/` or `packages/core/` (`no-import-between-blocks`, `scripts/import-graph.test.ts`). No code names a block outside its folder and its one line in each registry file (`block-name-outside-its-folder`), and the core writes no word of one sign-in block, such as its scope, what it reaches or, but for GitAuth's, its variables: it asks the block (`scripts/source/provider-words.test.ts`).
 - A view reads its block through `blocks/<name>/shape.ts`, which its component carries as `shapes` (the typecheck, `blocks/views.test.ts`).
 - `blocks/<name>/block.ts` and `blocks/<name>/shape.ts` import no React, view or Node built-in (`no-react-in-block-ts`, `no-node-in-block-ts`); the core and the blocks use no computed `import()` or `import.meta` (`no-computed-import`, `no-import-meta-in-core-or-blocks`). Only a test and its support import test code (`no-test-import-outside-tests`).
@@ -100,7 +100,7 @@ The credential blocks must stay consistent: a change to one is evaluated for all
 
 ### Adding a block
 
-Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixtures and tests, and changes outside its folder only its registry lines, the lines of `blocks/oneUserMembers.test.ts` it makes true or false, `e2e/<name>.spec.ts`, its docs entries, a "New Features" entry in `.github/release-notes/unreleased.md`, and for a credential block its provider's line (`blocks/fakes.ts` and `resources/plugins.lock`, or `blocks/inProcess.ts`); `just gate-toy-block-count` and `just gate-toy-block` hold each class's toy block to that.
+Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixtures and tests, and changes outside its folder only its registry lines, the lines of `blocks/oneUserMembers.test.ts` it makes true or false, `e2e/<name>.spec.ts`, its docs entries, in `scripts/packages.ts` an export no block imported yet, a "New Features" entry in `.github/release-notes/unreleased.md`, and for a credential block its provider's line (`blocks/fakes.ts` and `resources/plugins.lock`, or `blocks/inProcess.ts`); `just gate-toy-block-count` and `just gate-toy-block` hold each class's toy block to that.
 
 ## Testing
 

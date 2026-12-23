@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { productionOf } from "./oxlint-plugin.ts"
 import { PACKAGES, packageOf, type PackageName } from "./packages.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
@@ -49,8 +50,25 @@ describe("the packages", () => {
       packageOf(`${path.join(dir, ref.path)}/tsconfig.json`),
     )
     expect(
-      referenced.filter((ref) => ref === undefined || !PACKAGES[name].mayImport.includes(ref)),
+      referenced.filter((ref) => ref === undefined || PACKAGES[name].reads[ref] === undefined),
     ).toEqual([])
+  })
+
+  it("list, sorted and once, only exports that code of theirs imports", async () => {
+    const imported = new Set<string>()
+    for await (const file of new Bun.Glob("{blocks,packages}/**/*.{ts,tsx}").scan({ cwd: ROOT })) {
+      const name = productionOf(file)
+      if (name === undefined) continue
+      const text = await Bun.file(path.join(ROOT, file)).text()
+      for (const [, spec] of text.matchAll(/\b(?:from|import)\s*\(?\s*"@runbooks\/([^"]+)"/g))
+        imported.add(`${name} reads ${spec}`)
+    }
+    for (const name of names)
+      for (const [to, subs = []] of Object.entries(PACKAGES[name].reads)) {
+        expect(subs).toEqual([...new Set(subs)].sort())
+        const lines = subs.map((sub) => `${name} reads ${sub === "." ? to : `${to}/${sub}`}`)
+        expect(lines.filter((line) => !imported.has(line))).toEqual([])
+      }
   })
 
   it("export only their own files", async () => {

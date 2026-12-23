@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import path from "node:path"
 import { CHECKED_TEST_SUPPORT } from "./checked-test-support.ts"
-import { PACKAGES, packageOf, type PackageName } from "./packages.ts"
+import { isPackage, PACKAGES, packageOf, type PackageName } from "./packages.ts"
 
 const REPO = path.resolve(import.meta.dirname, "..")
 
@@ -535,12 +535,10 @@ const isTestSupport = (file: string): boolean =>
 const MORE_TEST_SUPPORT = /\/testdata\/|^packages\/app-renderer\/src\/(?:fakeMain|testDom)\.ts$/
 
 /** The file's package, and undefined for a test and for test support that no rule checks. */
-const production = (context: Context): PackageName | undefined => {
-  const { file } = fileOf(context)
-  return isTest(file) || isTestSupport(file) || MORE_TEST_SUPPORT.test(file)
-    ? undefined
-    : packageOf(file)
-}
+export const productionOf = (file: string): PackageName | undefined =>
+  isTest(file) || isTestSupport(file) || MORE_TEST_SUPPORT.test(file) ? undefined : packageOf(file)
+
+const production = (context: Context): PackageName | undefined => productionOf(fileOf(context).file)
 
 const TEST_MODULE = /(^|\/)[^/]+\.(test|spec)(\.[cm]?[jt]sx?)?$/
 
@@ -1345,6 +1343,38 @@ const shellQuoteOutsideOwner = {
   },
 }
 
+const PACKAGE_EXPORT = /^@runbooks\/([a-z-]+)(?:\/(.+))?$/
+
+const importOutsidePackageReads = {
+  meta: {
+    type: "problem",
+    docs: { description: "A package imports only the exports scripts/packages.ts says it reads" },
+    messages: {
+      unread:
+        '{{from}} lists no {{spec}} among what it reads. Import an export it reads already, or add "{{sub}}" under {{to}} in the reads of {{from}} in scripts/packages.ts, where a reviewer sees what the package now depends on.',
+      forbidden:
+        "{{from}} may import nothing from {{to}} by name: scripts/packages.ts lists what it reads of each package it may import.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const from = production(context)
+    if (from === undefined) return {}
+    const { reads } = PACKAGES[from]
+    const check = (node: Node) => {
+      const spec = specOf(node)
+      const [, to = "", sub = "."] = PACKAGE_EXPORT.exec(spec ?? "") ?? []
+      if (spec === undefined || !isPackage(to) || reads[to]?.includes(sub) === true) return
+      context.report({
+        node: node.source,
+        messageId: reads[to] === undefined ? "forbidden" : "unread",
+        data: { from, to, spec, sub },
+      })
+    }
+    return { ...imports(check), TSImportType: check }
+  },
+}
+
 export default {
   meta: { name: "runbooks" },
   rules: {
@@ -1372,5 +1402,6 @@ export default {
     "template-action-outside-owner": templateActionOutsideOwner,
     "temporary-folder-outside-owner": temporaryFolderOutsideOwner,
     "shell-quote-outside-owner": shellQuoteOutsideOwner,
+    "import-outside-package-reads": importOutsidePackageReads,
   },
 }

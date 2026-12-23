@@ -74,6 +74,7 @@ Check:
 ```bash
 bun check                      # the typecheck; `references` left out of a task fails here
 bun run lint                   # no-throw-in-blocks, no-node-in-block-ts, no-react-in-block-ts, ...
+                               # import-outside-package-reads names an export no block imports yet: add it to blocks in scripts/packages.ts
 ```
 
 ## 3. Write the view, if it has one
@@ -100,6 +101,7 @@ Outside code, a block also changes:
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `messages`, or `cosmetic` props. Its own `title` and `description` need no line in `cosmetic`, and neither does a prop its `messages` names.
 - `docs/cspell.json`: new words its docs page uses.
 - `blocks/oneUserMembers.test.ts`, which lists the members of the contract one block alone sets: a line for a member the block is the first to set, with the next block to use it or why there is none, and no line any more for one it is the second to set.
+- `scripts/packages.ts`: under `blocks`, each export of another package that no block's own code imported before. The lint rule `import-outside-package-reads` names the line to add.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
 
 Check:
@@ -234,7 +236,7 @@ just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes|oneUserMembers\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes|oneUserMembers\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|scripts/packages\.ts$|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 

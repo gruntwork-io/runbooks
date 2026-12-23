@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import plugin, { THROWING_CALLS, THROWING_NEWS } from "./oxlint-plugin.ts"
-import { PACKAGES } from "./packages.ts"
+import { PACKAGES, type PackageName } from "./packages.ts"
 
 const REPO = path.resolve(import.meta.dirname, "..")
 const OXLINT = path.join(REPO, "node_modules", ".bin", "oxlint")
@@ -41,6 +41,7 @@ const RULES = [
   "template-action-outside-owner",
   "temporary-folder-outside-owner",
   "shell-quote-outside-owner",
+  "import-outside-package-reads",
 ]
 
 interface Finding {
@@ -186,7 +187,7 @@ describe("no-import-between-blocks", () => {
         'export const load = () => import("../check/View.tsx")',
       ].join("\n"),
       "blocks/index.ts": 'export { command as Command } from "./command/block.ts"\n',
-    })
+    }).filter((f) => f.rule === "no-import-between-blocks")
     expect(brief(found)).toEqual([
       "no-import-between-blocks blocks/command/View.tsx:1",
       "no-import-between-blocks blocks/command/View.tsx:2",
@@ -502,7 +503,7 @@ describe("celebrate-outside-owner", () => {
       "packages/app-renderer/src/frame.tsx": 'export { celebrate } from "@runbooks/ui/celebrate"\n',
       "packages/app-renderer/src/later.ts":
         'export const a = () => import("@runbooks/ui/celebrate")\n',
-    })
+    }).filter((f) => f.rule === "celebrate-outside-owner")
     expect(brief(found)).toEqual([
       "celebrate-outside-owner blocks/finish/View.tsx:1",
       "celebrate-outside-owner packages/app-renderer/src/frame.tsx:1",
@@ -1501,6 +1502,71 @@ describe("shell-quote-outside-owner", () => {
     expect(brief(found)).toEqual(
       [1, 2].map((line) => `shell-quote-outside-owner packages/app-main/src/a.ts:${line}`),
     )
+  })
+})
+
+describe("import-outside-package-reads", () => {
+  const found = (files: Record<string, string>) =>
+    lint(files).filter((f) => f.rule === "import-outside-package-reads")
+
+  it("reports an export its package doesn't list, and a package it lists nothing of, and nothing it lists, in each package", () => {
+    const names = Object.keys(PACKAGES) as PackageName[]
+    const files = names.map((name) => {
+      const { dir, reads } = PACKAGES[name]
+      const listed = Object.entries(reads).flatMap(([to, subs]) =>
+        subs.map((sub) => (sub === "." ? `@runbooks/${to}` : `@runbooks/${to}/${sub}`)),
+      )
+      const others = names.map((to) => `@runbooks/${to}/zz`)
+      const text = [...others, ...listed].map((spec) => `export type * from "${spec}"`).join("\n")
+      return { file: `${dir}/zz.ts`, name, reads, text }
+    })
+    const all = found(Object.fromEntries(files.map(({ file, text }) => [file, text])))
+    expect(brief(all).sort()).toEqual(
+      files
+        .flatMap(({ file }) =>
+          names.map((_, at) => `import-outside-package-reads ${file}:${at + 1}`),
+        )
+        .sort(),
+    )
+    for (const { file, name, reads } of files)
+      expect(all.filter((f) => f.file === file).map((f) => f.message.split(". ")[0])).toEqual(
+        names.map((to) =>
+          reads[to] === undefined
+            ? `${name} may import nothing from ${to} by name: scripts/packages.ts lists what it reads of each package it may import.`
+            : `${name} lists no @runbooks/${to}/zz among what it reads`,
+        ),
+      )
+  })
+
+  it("reports every form of an import, a package's name alone too, says the line to add, and leaves tests, their support and other modules alone", () => {
+    const code = [
+      'import { a } from "@runbooks/core/zz"',
+      'import type { B } from "@runbooks/core"',
+      'export { c } from "@runbooks/core/zz"',
+      'export const d = () => import("@runbooks/core/zz")',
+      'export type E = typeof import("@runbooks/core/zz")',
+      'import { f } from "@runbooks/corex/zz"',
+      'import { g } from "effect"',
+      'import { h } from "./zz.ts"',
+    ].join("\n")
+    const all = found({
+      "packages/cli/src/a.ts": code,
+      "packages/cli/src/a.test.ts": code,
+      "packages/cli/src/test-utils/a.ts": code,
+      "packages/platform-node/src/test-utils/pluginStub.ts": code,
+      "packages/app-renderer/src/testDom.ts": code,
+      "blocks/command/testdata/a.ts": code,
+      "scripts/a.ts": code,
+    })
+    expect(brief(all)).toEqual(
+      ["packages/cli/src/a.ts", "packages/platform-node/src/test-utils/pluginStub.ts"].flatMap(
+        (file) => [1, 2, 3, 4, 5].map((line) => `import-outside-package-reads ${file}:${line}`),
+      ),
+    )
+    expect(all.slice(0, 2).map((f) => f.message)).toEqual([
+      'cli lists no @runbooks/core/zz among what it reads. Import an export it reads already, or add "zz" under core in the reads of cli in scripts/packages.ts, where a reviewer sees what the package now depends on.',
+      'cli lists no @runbooks/core among what it reads. Import an export it reads already, or add "." under core in the reads of cli in scripts/packages.ts, where a reviewer sees what the package now depends on.',
+    ])
   })
 })
 
