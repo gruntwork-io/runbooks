@@ -1,4 +1,5 @@
 /** The google plugin's describe, copied: its methods, fields, level and named sources. */
+import { Order } from "effect"
 import {
   type DetectFailure,
   type FakeMachine,
@@ -164,8 +165,7 @@ const quotedName = (name: string): string => {
   return `"${head}${chars.length > MAX_WARNED_NAME ? "…" : ""}"`
 }
 
-const byName = (a: { readonly name: string }, b: { readonly name: string }): number =>
-  a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+const byName = Order.mapInput(Order.String, (entry: { readonly name: string }) => entry.name)
 
 const configurationChoices = (
   machine: GcloudMachine,

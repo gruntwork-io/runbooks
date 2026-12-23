@@ -1069,6 +1069,32 @@ const noThrowInEffect = {
   },
 }
 
+const LISTED_FOR_A_PERSON = "packages/core/src/domain/plan/summary.ts"
+
+const noLocaleOrderInCore = {
+  meta: {
+    type: "problem",
+    docs: { description: "The core orders text by code unit, the same on every machine" },
+    messages: {
+      locale:
+        "{{name}} orders text by the machine's language, so two machines can order one list two ways. Sort with Order.String (effect), which orders by code unit.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const pkg = production(context)
+    if ((pkg !== "core" && pkg !== "blocks-core") || fileOf(context).file === LISTED_FOR_A_PERSON)
+      return {}
+    return {
+      MemberExpression: (node: Node) => {
+        const name = keyName(node.property, node.computed)
+        if (name === "localeCompare" || (name === "Collator" && node.object?.name === "Intl"))
+          context.report({ node: node.property, messageId: "locale", data: { name } })
+      },
+    }
+  },
+}
+
 function registryLines(
   program: Node,
   context: Context,
@@ -1105,5 +1131,6 @@ export default {
     "invisible-class-outside-owner": invisibleClassOutsideOwner,
     "celebrate-outside-owner": celebrateOutsideOwner,
     "no-throw-in-effect": noThrowInEffect,
+    "no-locale-order-in-core": noLocaleOrderInCore,
   },
 }

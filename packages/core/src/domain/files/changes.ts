@@ -1,4 +1,4 @@
-import { Effect, Stream } from "effect"
+import { Effect, Order, Stream } from "effect"
 import { cutText } from "../../cut-text.ts"
 import { lineDiff } from "./lineDiff.ts"
 import {
@@ -48,8 +48,7 @@ const listedOf = (entries: ReadonlyArray<StatusEntry>): ReadonlyArray<Listed> =>
       : [created]
   })
 
-/** Code unit order, not the locale's. */
-const byPath = (a: Listed, b: Listed): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+const byPath = Order.mapInput(Order.String, (file: Listed) => file.path)
 
 /** In a blobless clone git fails a whole diff when it can't fetch one file's committed version. */
 const committedOf = (folder: string, paths: ReadonlyArray<string>) =>

@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect"
+import { Effect, Option, Order } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { LONE_SURROGATE } from "@runbooks/core/document/invisible"
 import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
@@ -140,10 +140,10 @@ const listable = (name: string): boolean =>
   !/\p{Cc}/u.test(name) &&
   !LONE_SURROGATE.test(name)
 
-const byName = (a: string, b: string): number => {
-  const [x, y] = [a.toLowerCase(), b.toLowerCase()]
-  return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0
-}
+const byName = Order.combine(
+  Order.mapInput(Order.String, (name: string) => name.toLowerCase()),
+  Order.String,
+)
 
 const tidy = ({ names, truncated }: ForgeLabels) => {
   const kept = new Map<string, string>()

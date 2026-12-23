@@ -35,6 +35,7 @@ const RULES = [
   "invisible-class-outside-owner",
   "celebrate-outside-owner",
   "no-throw-in-effect",
+  "no-locale-order-in-core",
 ]
 
 interface Finding {
@@ -1241,6 +1242,31 @@ describe("no-throw-in-effect", () => {
     )
     expect(found[0]?.message).toBe(
       "A throw here ends the Effect with a defect, which a person reads as an unexpected error. Fail the Effect with a typed error, or, for a state the code rules out, throw bugInRunbooksError (packages/core/src/errors/bug.ts).",
+    )
+  })
+})
+
+describe("no-locale-order-in-core", () => {
+  it("reports an order by the machine's language in the core and the contract, and not in the plan's list, a test or another package", () => {
+    const code = [
+      "export const a = (x: string, y: string) => x.localeCompare(y)",
+      'export const b = (x: any, y: string) => x["localeCompare"](y)',
+      "export const c = new Intl.Collator().compare",
+      "export const d = (names: string[]) => names.sort()",
+      "export const e = (x: string, y: string) => Order.String(x, y)",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.ts": code,
+      "blocks/core/a.ts": code,
+      "packages/core/src/domain/plan/summary.ts": code,
+      "packages/core/src/a.test.ts": code,
+      "packages/app-renderer/src/a.ts": code,
+      "blocks/git-clone/lookup.ts": code,
+    }).filter((f) => f.rule === "no-locale-order-in-core")
+    expect(brief(found)).toEqual(
+      ["blocks/core/a.ts", "packages/core/src/a.ts"].flatMap((file) =>
+        [1, 2, 3].map((line) => `no-locale-order-in-core ${file}:${line}`),
+      ),
     )
   })
 })

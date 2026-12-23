@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import path from "node:path"
-import { Effect, Stream } from "effect"
+import { Effect, Order, Stream } from "effect"
 import {
   type GeneratedContent,
   type GeneratedFile,
@@ -76,8 +76,7 @@ const contentOf = (folder: string, { entry }: Found, room: number) =>
     }),
   )
 
-/** Code unit order, not the locale's. */
-const byPath = (a: Found, b: Found): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+const byPath = Order.mapInput(Order.String, (file: Found) => file.path)
 
 export const readGeneratedFiles = (
   folder: string,

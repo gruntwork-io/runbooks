@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Order, Schema } from "effect"
 import { markedOneLine } from "./invisible.ts"
 
 export const Position = Schema.Struct({
@@ -60,7 +60,7 @@ export const byPlace =
   (runbook: string) =>
   (a: { readonly location: Location }, b: { readonly location: Location }): number => {
     const [fa, fb] = [a.location.file, b.location.file]
-    if (fa !== fb) return fa === runbook ? -1 : fb === runbook ? 1 : fa < fb ? -1 : 1
+    if (fa !== fb) return fa === runbook ? -1 : fb === runbook ? 1 : Order.String(fa, fb)
     return (
       a.location.span.start.line - b.location.span.start.line ||
       a.location.span.start.column - b.location.span.start.column
