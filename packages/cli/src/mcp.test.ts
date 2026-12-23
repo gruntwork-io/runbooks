@@ -76,6 +76,11 @@ const PRINCIPAL_FIXTURE = path.resolve(
   "../../../blocks/azure-auth/testdata/service-principal-tenants",
 )
 
+const SOURCE_FILES_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/command/testdata/runbook-source-files",
+)
+
 const SECRET_DEFAULT = "s3cr3t-default-never-shown"
 const SECRET_FIELD = "s3cr3t-typed-never-shown"
 const SECRET_KEY = "fake-aws-secret-0001"
@@ -190,6 +195,48 @@ describe("runbooks mcp, headless", () => {
       await mcp.close()
     }
   }, 30_000)
+
+  it("runs a script with the runbook's folder as it read it at start: an edit on disk since reaches no run until it starts again", async () => {
+    const source = path.join(realpathSync(folder.path), "source")
+    cpSync(SOURCE_FILES_FIXTURE, source, { recursive: true })
+    const lib = path.join(source, "scripts", "lib.sh")
+    const outcomes = async (runs: number, between: () => void = () => {}) => {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [MAIN, "mcp", "source"],
+        env: ENV(),
+        cwd: folder.path,
+        stderr: "pipe",
+      })
+      const mcp = new Client({ name: "test", version: "0.0.0" })
+      await mcp.connect(transport)
+      try {
+        const call = async (name: string, args: Record<string, unknown>) =>
+          ((await mcp.callTool({ name, arguments: args })).structuredContent as { result: any })
+            .result
+        const [listed] = await call("list_sessions", {})
+        const session: string = listed.session
+        const seen: unknown[] = []
+        for (let run = 0; run < runs; run++) {
+          if (run > 0) between()
+          expect((await call("run_block", { session, block: "sibling" }))._tag).toBe("Started")
+          const waited = await call("wait_for_block", {
+            session,
+            block: "sibling",
+            timeoutMillis: 30_000,
+          })
+          expect(waited.block.status).toEqual({ _tag: "Done", outcome: "success" })
+          seen.push(waited.block.outputs.message.value)
+        }
+        return seen
+      } finally {
+        await mcp.close()
+      }
+    }
+    const edit = () => writeFileSync(lib, 'greeting() {\n  echo "edited"\n}\n')
+    expect(await outcomes(2, edit)).toEqual(["hello from lib.sh", "hello from lib.sh"])
+    expect(await outcomes(1)).toEqual(["edited"])
+  }, 60_000)
 
   it("holds no secret in any tool's result: a sensitive field's default and value, and a key typed into AwsAuth", async () => {
     const transport = new StdioClientTransport({

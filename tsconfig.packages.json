@@ -51,6 +51,7 @@
       "@runbooks/core/sessionStore": ["./packages/core/src/engine/sessionStore.ts"],
       "@runbooks/core/test-utils/*": ["./packages/core/src/test-utils/*.ts"],
       "@runbooks/core/types": ["./packages/core/src/types.ts"],
+      "@runbooks/core/watcher": ["./packages/core/src/engine/watcher.ts"],
 
       // cli: packages/cli
       "@runbooks/cli/appVersion": ["./packages/cli/src/appVersion.ts"],

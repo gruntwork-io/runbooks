@@ -1,0 +1,35 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: reads the runbook's files from a fresh copy for each run
+    steps:
+      - block: inline
+        assertions:
+          - type: output_equals
+            block: inline
+            output: message
+            value: hello from lib.sh
+      - block: sibling
+        assertions:
+          - type: output_equals
+            block: sibling
+            output: message
+            value: hello from lib.sh
+      - block: scribble
+      - block: fresh
+        assertions:
+          - type: output_equals
+            block: fresh
+            output: message
+            value: hello from lib.sh
+      - block: where
+  - name: keeps a script file's execute bit
+    steps:
+      - block: sibling
+        assertions:
+          - type: output_equals
+            block: sibling
+            output: executable
+            value: "yes"
