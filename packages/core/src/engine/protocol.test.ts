@@ -123,7 +123,7 @@ import {
   Settings,
   SettingsView,
   shownSession,
-  TakeLaunchNotice,
+  GetLaunchNotice,
   TrustChanges,
   TrustSession,
   TrustState,
@@ -266,7 +266,7 @@ const Handlers = EngineProtocol.toLayer({
   InstallCli: unused,
   PickPath: unused,
   GetCustomCa: unused,
-  TakeLaunchNotice: unused,
+  GetLaunchNotice: unused,
 })
 
 const callerIs = (origin: Origin) =>
@@ -1552,7 +1552,13 @@ describe("engine protocol", () => {
       | "notices"
     >()
     expectTypeOf<Keys<BlockView, "credential">>().toEqualTypeOf<
-      Lifecycle | "approval" | "instruction" | "credential" | "targetNoun" | "credentialActions"
+      | Lifecycle
+      | "approval"
+      | "instruction"
+      | "credential"
+      | "checkingSavedLogin"
+      | "targetNoun"
+      | "credentialActions"
     >()
 
     const json = Schema.toCodecJson(BlockView)
@@ -2848,6 +2854,7 @@ describe("engine protocol", () => {
       "resetSession",
       "preferences",
       "customCa",
+      "launchNotice",
     ])
     const sent = Schema.toCodecJson(WindowCommandSent)
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(sent)({ command: "resetSession" })))
@@ -3147,22 +3154,30 @@ describe("engine protocol", () => {
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("PreviewMarkdown")
   })
 
-  it("carries why the app's own launch did not open, or none, for a person only, through JSON", () => {
-    const answer = Schema.toCodecJson(TakeLaunchNotice.successSchema)
-    const notice = {
-      type: "error",
-      message: "Runbooks could not open /work/missing",
-      detail: "There is no file or folder there.\nA second line.",
-    } as const
-    for (const sent of [notice, null])
+  it("carries the launch notice the window shows, or none, for a person only, through JSON", () => {
+    const answer = Schema.toCodecJson(GetLaunchNotice.successSchema)
+    const notices = [
+      {
+        _tag: "NotOpened",
+        name: "missing",
+        from: "/work/missing",
+        reason: { _tag: "Missing" },
+        dropped: 2,
+        retry: "offered",
+      },
+      { _tag: "OthersNotOpened", count: 1 },
+      { _tag: "OpenedFirst", files: 3, runbook: "/work/one.mdx" },
+      null,
+    ] as const
+    for (const sent of notices)
       expect(
         Schema.decodeUnknownSync(answer)(
           JSON.parse(JSON.stringify(Schema.encodeSync(answer)(sent))),
         ),
       ).toEqual(sent)
-    expect(() => Schema.decodeUnknownSync(LaunchNotice)({ ...notice, type: "warning" })).toThrow()
-    expect(PERSON_ONLY).toContain("TakeLaunchNotice")
-    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("TakeLaunchNotice")
+    expect(() => Schema.decodeUnknownSync(LaunchNotice)({ _tag: "Other" })).toThrow()
+    expect(PERSON_ONLY).toContain("GetLaunchNotice")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("GetLaunchNotice")
   })
 
   it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {
@@ -3354,22 +3369,20 @@ describe("engine protocol", () => {
     )
   })
 
-  it("says a credential block's lifecycle started over, naming the block, through JSON", () => {
-    const json = Schema.toCodecJson(EventEnvelope)
-    const block = Schema.decodeUnknownSync(BlockId)("aws")
-    const over: EventEnvelope = {
-      session,
-      sequence: 3,
-      at,
-      event: { _tag: "CredentialStartedOver", block },
-    }
-    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(over)))
-    expect(wire.event).toEqual({ _tag: "CredentialStartedOver", block: "aws" })
-    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(over)
-    expect(() =>
-      Schema.decodeUnknownSync(json)({ ...wire, event: { _tag: "CredentialStartedOver" } }),
-    ).toThrow(/at \["event"\]\["block"\]/)
-  })
+  it.each(["CredentialStartedOver", "SavedLoginRefused"] as const)(
+    "names the credential block of a %s, through JSON",
+    (_tag) => {
+      const json = Schema.toCodecJson(EventEnvelope)
+      const block = Schema.decodeUnknownSync(BlockId)("aws")
+      const said: EventEnvelope = { session, sequence: 3, at, event: { _tag, block } }
+      const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(said)))
+      expect(wire.event).toEqual({ _tag, block: "aws" })
+      expect(Schema.decodeUnknownSync(json)(wire)).toEqual(said)
+      expect(() => Schema.decodeUnknownSync(json)({ ...wire, event: { _tag } })).toThrow(
+        /at \["event"\]\["block"\]/,
+      )
+    },
+  )
 
   it("serves every baseline MCP tool with a command", () => {
     expect(Object.keys(BASELINE_MCP_TOOLS)).toHaveLength(10)

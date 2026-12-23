@@ -59,6 +59,12 @@ const GOOGLE_NAMES = [
   "GCLOUD_PROJECT",
 ] as const
 
+const ENV_GROUPS = [
+  ["GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GOOGLE_PROJECT"],
+  ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"],
+  ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"],
+] as const satisfies ReadonlyArray<ReadonlyArray<(typeof GOOGLE_NAMES)[number]>>
+
 const IDENTITY_OUTPUTS = [
   "GOOGLE_CLOUD_PROJECT",
   "CLOUDSDK_CORE_PROJECT",
@@ -246,7 +252,7 @@ const GoogleAuthProps = Schema.Struct({
   detectCredentials: Schema.optionalKey(
     detectSources(NAMED_SOURCES).annotate({
       description:
-        'Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration\'s; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default.',
+        'Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration\'s; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere for a login to sign in with, though the block still asks Google whose Application Default Credentials these are, when they are a user\'s login and a gcloud configuration names an account. `"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default.',
       default: DEFAULT_SOURCES,
     }),
   ),
@@ -389,6 +395,7 @@ export const googleAuth = defineCredential({
   provider: "google",
   taskProp: { name: "googleAuthId" },
   envNames: GOOGLE_NAMES,
+  envGroups: ENV_GROUPS,
   outputs: () =>
     Object.fromEntries(
       [...IDENTITY_OUTPUTS, ...OUTPUT_ONLY].map((name) => [name, { sensitive: false }] as const),
@@ -405,6 +412,7 @@ export const googleAuth = defineCredential({
     },
   }),
   request,
+  alwaysFindsSignIns: true,
   instruction,
   cosmetic: ["title"],
 })

@@ -2214,6 +2214,10 @@ describe("the common auth view", () => {
       await click("Change tenant")
       move({ ...CHOOSING, current: TENANTS[0]!.id })
       expect(document.activeElement).toBe(screen.getByRole("group", { name: "Choose the Tenant" }))
+      // The repeats of the Enter that pressed Change press nothing where the focus went.
+      const held = () => fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })
+      expect(held()).toBe(false)
+      fireEvent.keyDown(document.activeElement!, { key: "Tab" })
       const first = screen.getAllByRole("button")[0] ?? null
       first?.focus()
       move({
@@ -2224,6 +2228,7 @@ describe("the common auth view", () => {
       expect(document.activeElement).toBe(first)
       move(READY)
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change tenant" }))
+      expect(held()).toBe(false)
     })
 
     it("takes the focus nowhere when the block signs out instead of going back", () => {

@@ -20,8 +20,9 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-const { FollowingContext } = await import("./following.ts")
+const { FollowingContext, OpeningContext } = await import("./following.ts")
 const { ViewsContext } = await import("./frame.tsx")
+const { makeOpening, SETTLED } = await import("./opening.ts")
 const { Runbook } = await import("./runbook.tsx")
 const { RunbookTitle } = await import("./titleBar.tsx")
 const { makeSessionRequests } = await import("./sessions/requests.ts")
@@ -100,8 +101,9 @@ const Drawn: View<Schema.Json, Schema.Json, Schema.Json> = () => <button type="b
 
 const READ: Partial<Live> = { shown: new Map<number, ShownView>(), trust: TRUSTED }
 
-async function page(live: Partial<Live> = READ) {
+async function page(live: Partial<Live> = READ, fresh = false) {
   const store = makeLiveStore()
+  const opening = fresh ? makeOpening({ live: store, place: undefined }) : SETTLED
   store.set({ blocks: viewsOf(), document: DOCUMENT, ...live })
   const following: Following = {
     live: store,
@@ -145,17 +147,19 @@ async function page(live: Partial<Live> = READ) {
   render(
     <WindowCommandsContext value={commands}>
       <FollowingContext value={following}>
-        <RunbookTitle
-          commands={commands}
-          engine={engine}
-          session={session}
-          document={DOCUMENT}
-          requests={makeSessionRequests()}
-        />
-        <ViewsContext value={{ Step: Drawn }}>
-          <Runbook session={session} document={DOCUMENT} />
-        </ViewsContext>
-        <CommandPalette commands={commands} />
+        <OpeningContext value={opening}>
+          <RunbookTitle
+            commands={commands}
+            engine={engine}
+            session={session}
+            document={DOCUMENT}
+            requests={makeSessionRequests()}
+          />
+          <ViewsContext value={{ Step: Drawn }}>
+            <Runbook session={session} document={DOCUMENT} />
+          </ViewsContext>
+          <CommandPalette commands={commands} />
+        </OpeningContext>
       </FollowingContext>
     </WindowCommandsContext>,
   )
@@ -239,6 +243,35 @@ describe("Next step", () => {
     expect(focused()).toBe(next())
     expect(press()).toBe(true)
     expect(focused()).toBe(next())
+  })
+
+  it.each([
+    ["the next step", READ, () => frame("one")],
+    [
+      "the trust notice",
+      { ...READ, trust: { trusted: false, hash: DOCUMENT.hash } },
+      () => notice(),
+    ],
+  ] as const)(
+    "asked for before the states are known, goes to %s once they are",
+    async (_, live, to) => {
+      const { set } = await page({}, true)
+      press()
+      expect(focused()).toBe(document.body)
+      set(live)
+      await waitFor(() => expect(focused()).toBe(to()))
+      act(() => (focused() as HTMLElement).blur())
+      set({ blocks: viewsOf({ one: DONE }) })
+      await act(() => Bun.sleep(5))
+      expect(focused()).toBe(document.body)
+    },
+  )
+
+  it("asked for before the states are known, says that no step can be done if the session ends", async () => {
+    const { set } = await page({}, true)
+    press()
+    set({ ended: "This session is closed." })
+    await waitFor(() => expect(said()).toEqual(["No step can be done now"]))
   })
 
   it.each([

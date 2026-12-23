@@ -16,7 +16,7 @@ import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
-import { progressText } from "../progress.tsx"
+import { savedProgressText } from "../progress.tsx"
 import { hostPlatform } from "../system/pathCopying.ts"
 import { ago } from "./ago.ts"
 import { focusRecentPlace, recentPlaceOf } from "./recentSessions.tsx"
@@ -49,10 +49,10 @@ const BIN_TITLES: Readonly<Record<RowState, string>> = {
   closed: "Delete session",
 }
 
-const savedProgressText = ({ done, total, cantRun, next }: StepProgress): string => {
-  const count = progressText({ done, total })
-  if (cantRun > 0) return `${count} · ${cantRun} can't run`
-  return next === undefined ? count : `${count} · next: ${next}`
+const progressLine = (progress: StepProgress): string => {
+  const { cantRun, next } = progress
+  const count = savedProgressText(progress)
+  return cantRun > 0 || next === undefined ? count : `${count} · next: ${next}`
 }
 
 type Stopping =
@@ -450,7 +450,7 @@ function SessionRow({
   readonly onCancel: () => void
 }) {
   const { name, finishedAt, runbookFound, progress } = session
-  const line = progress === undefined ? name : markedOneLine(savedProgressText(progress))
+  const line = progress === undefined ? name : markedOneLine(progressLine(progress))
   const used = ago(DateTime.toEpochMillis(session.usedAt), now)
   const bin = hostPlatform() === "win32" ? "Recycle Bin" : "Trash"
   const tag = TAGS[state]

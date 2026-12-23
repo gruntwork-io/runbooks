@@ -54,6 +54,10 @@ const blockId = Schema.decodeSync(BlockId)
 const TITLE = { title: "Sign in to Google Cloud" }
 const props = (p: object) => Schema.decodeUnknownSync(googleAuth.props)({ ...TITLE, ...p })
 
+it("always says it looks for sign-ins, as its plugin sends gcloud's saved login to Google when the block opens, whatever detectCredentials says", () => {
+  expect(googleAuth.alwaysFindsSignIns).toBe(true)
+})
+
 describe("GoogleAuth's request", () => {
   it("looks in the environment, then the Application Default Credentials, and opens Service Account Key, with no props but its title", () => {
     expect(request(props({}))).toEqual({

@@ -3018,6 +3018,15 @@ describe("a task's default view", () => {
     }
   })
 
+  it("lets the repeats of a key already down press nothing, though the focus goes to Cancel", () => {
+    const asked = askingAbout("person")
+    const [, , cancel] = answers()
+    expect(document.activeElement).toBe(cancel)
+    expect(fireEvent.keyDown(cancel, { key: "Enter", repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(cancel, { key: "Enter" })).toBe(true)
+    expect(asked).toHaveLength(0)
+  })
+
   it("takes one answer at a time: its buttons are off from a press until the engine answers, on again when it says why it didn't take it, and off once it took it", async () => {
     const user = userEvent.setup()
     const pending: Array<(line: string | undefined) => void> = []
@@ -3082,6 +3091,26 @@ describe("a task's default view", () => {
     cleanup()
     askingAbout("agent")
     expect(answers() as ReadonlyArray<Element | null>).not.toContain(document.activeElement)
+  })
+
+  it("takes the focus of the person's question from no field or embedded page outside its block", async () => {
+    for (const field of ["input", "textarea", "select", "div", "iframe"] as const) {
+      const typed = document.body.appendChild(document.createElement(field))
+      if (field === "div") typed.setAttribute("contenteditable", "true")
+      typed.tabIndex = 0
+      typed.focus()
+      askingAbout("person")
+      expect(document.activeElement).toBe(typed)
+      cleanup()
+      typed.remove()
+    }
+    const asked = askingAbout("agent")
+    const inside = region()
+      .closest("section[data-class]")!
+      .appendChild(document.createElement("input"))
+    inside.focus()
+    await asked.again("/work/s/infra", "person")
+    expect(document.activeElement).toBe(answers()[2])
   })
 
   it("has Escape press Cancel from each of its buttons, and keeps the key from going further", () => {

@@ -405,6 +405,39 @@ const MAY_DIFFER: ReadonlyArray<MayDiffer> = [
   },
 ]
 
+interface LeftOut {
+  readonly plugin: keyof typeof fakes
+  readonly names: ReadonlyArray<string>
+  readonly reason: string
+}
+
+const FAKE_LEAVES_OUT: ReadonlyArray<LeftOut> = [
+  {
+    plugin: "azure",
+    names: [
+      "ARM_CLIENT_CERTIFICATE_PATH",
+      "ARM_OIDC_REQUEST_TOKEN",
+      "ARM_OIDC_REQUEST_URL",
+      "ARM_OIDC_TOKEN",
+      "ARM_OIDC_TOKEN_FILE_PATH",
+      "ARM_USE_CLI",
+      "ARM_USE_OIDC",
+      "AZURE_CLIENT_CERTIFICATE_PATH",
+      "AZURE_CLIENT_SECRET",
+      "AZURE_CONFIG_DIR",
+      "AZURE_EXTENSION_DIR",
+      "AZURE_FEDERATED_TOKEN_FILE",
+    ],
+    reason:
+      "the fake gives a client secret under its ARM_ name alone, and no value under the names for az, a certificate or OIDC",
+  },
+  {
+    plugin: "google",
+    names: ["GCLOUD_PROJECT"],
+    reason: "the fake only reads it, from the environment",
+  },
+]
+
 const described = (configured: unknown) => {
   const { methods, levels, sources, requirements, choiceLists } = JSON.parse(
     JSON.stringify(configured, (key, value: unknown) =>
@@ -449,6 +482,17 @@ for (const pin of PINNED ? pins : []) {
             })
             const notKept = offered.names.filter((name) => !kept.has(name))
             expect({ plugin: pin.name, notKept }).toEqual({ plugin: pin.name, notKept: [] })
+            const pluginNames = new Set(offered.names)
+            const faked = new Set((fake.configured as Offered).names)
+            const onlyTheFake = [...faked].filter((name) => !pluginNames.has(name))
+            const leftOut = [...pluginNames].filter((name) => !faked.has(name)).sort()
+            const listedOut =
+              FAKE_LEAVES_OUT.find((entry) => entry.plugin === pin.name)?.names ?? []
+            expect({ plugin: pin.name, onlyTheFake, leftOut }).toEqual({
+              plugin: pin.name,
+              onlyTheFake: [],
+              leftOut: [...listedOut].sort(),
+            })
 
             const listed = new Set(
               MAY_DIFFER.filter((entry) => entry.plugin === pin.name && !entry.environment).map(

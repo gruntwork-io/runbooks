@@ -9,12 +9,7 @@ import {
   useRef,
   useState,
 } from "react"
-import {
-  type DocumentBlock,
-  type DocumentView,
-  type TrustChanges,
-  waitsForTrust,
-} from "@runbooks/core/protocol"
+import type { DocumentView, TrustChanges } from "@runbooks/core/protocol"
 import { type Ability, abilitiesOf, choicesAllow } from "./abilities.ts"
 import {
   FollowingContext,
@@ -26,9 +21,7 @@ import {
 } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { RunbookFileContext } from "./runbookFile.ts"
-import { changeOver } from "./trust.ts"
-
-type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
+import { trustAskedOf } from "./trust.ts"
 
 export const TRUST_TITLE = "Make sure you trust this runbook"
 
@@ -78,19 +71,14 @@ function ChangedSince({ changes }: { readonly changes: TrustChanges }) {
   )
 }
 
-/** What the trust notice is drawn from, while there is one. */
 export function useTrustAsked(document: DocumentView) {
-  const trust = useTrust()
-  const trusting = useTrusting()
-  const changed = changeOver(trusting, document)
-  const instructionMode = useInstructionMode()
-  const ended = useEnded()
-  if (trust === undefined || trust.trusted || instructionMode || ended !== undefined)
-    return undefined
-  const blocks = changed?.blocks ?? document.blocks
-  const configured = blocks.filter((block): block is Configured => block._tag === "Configured")
-  if (!configured.some(waitsForTrust)) return undefined
-  return { trust, trusting, changed, blocks, configured }
+  return trustAskedOf({
+    trust: useTrust(),
+    trusting: useTrusting(),
+    document,
+    instructionMode: useInstructionMode(),
+    ended: useEnded(),
+  })
 }
 
 // One answer for every step, however many there are.

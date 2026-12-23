@@ -80,6 +80,8 @@ async function windowOn(sessions: string[]) {
   const main = fakeMain(
     (tag, payload) => {
       switch (tag) {
+        case "ListSavedSessions":
+          return { sessions: [], more: false }
         case "ListSessions":
           return shown === undefined ? [] : [summaryOf(shown)]
         case "GetDocument":

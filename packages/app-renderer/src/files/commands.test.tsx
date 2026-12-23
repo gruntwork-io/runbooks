@@ -54,7 +54,10 @@ const runbookMain = () =>
         hash: HASH,
         tree: {
           type: "root",
-          children: [{ type: "heading", depth: 1, children: [{ type: "text", value: "Deploy" }] }],
+          children: [
+            { type: "heading", depth: 1, children: [{ type: "text", value: "Deploy" }] },
+            { type: "heading", depth: 2, children: [{ type: "text", value: "Roll back" }] },
+          ],
         },
         blocks: [],
         warnings: [],
@@ -145,7 +148,10 @@ describe("Show Files", () => {
   it("isn't listed with no runbook open, and there is no Files button", async () => {
     layout(true)
     const { user } = await windowOver(
-      fakeMain((tag) => (tag === "ListSessions" ? [] : undefined), STREAMS),
+      fakeMain((tag) => {
+        if (tag === "ListSessions") return []
+        return tag === "ListSavedSessions" ? { sessions: [], more: false } : undefined
+      }, STREAMS),
       "Open a runbook to get started.",
     )
     expect(globalThis.document.querySelector(".header-files")).toBeNull()
@@ -210,7 +216,7 @@ describe("Show Files", () => {
     expect(groupRows("Navigate").at(-1)).toBe("Hide Files")
   })
 
-  it("when narrow and showing the files, Jump to section brings the runbook back before it scrolls to the heading", async () => {
+  it("when narrow and showing the files, Jump to Section or Step… brings the runbook back before it scrolls to the heading", async () => {
     layout(false)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
     const split = () => container.querySelector<HTMLElement>(".files-split")!
@@ -226,9 +232,9 @@ describe("Show Files", () => {
     try {
       await user.keyboard("{Control>}k{/Control}")
       await user.keyboard("jump{Enter}")
-      await user.keyboard("Deploy{Enter}")
+      await user.keyboard("roll back{Enter}")
       await closed()
-      await waitFor(() => expect(scrolled).toEqual(["Deploy with the runbook shown"]))
+      await waitFor(() => expect(scrolled).toEqual(["Roll back with the runbook shown"]))
     } finally {
       prototype.scrollIntoView = own
     }

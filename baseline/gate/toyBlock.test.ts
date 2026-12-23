@@ -6,6 +6,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -374,7 +375,7 @@ describe("a toy's patch, read", () => {
 })
 
 describe("the toy block gate", () => {
-  it("runs, with the toy in, the eight unit tests known to read every block, its docs page or the frozen tags, each of which exists, and not itself", () => {
+  it("runs, with the toy in, the sixteen unit tests known to read every block, its docs page or the frozen tags, each of which exists, and not itself", () => {
     const runs = (file: string) =>
       UNIT_TESTS.some((named) => file === named || file.startsWith(`${named}/`))
     expect(
@@ -382,6 +383,14 @@ describe("the toy block gate", () => {
         "blocks/index.test.ts",
         "blocks/views.test.ts",
         "blocks/trustGate.test.ts",
+        "blocks/approvedRun.test.ts",
+        "blocks/credentialEnvironment.test.ts",
+        "blocks/credentialOutputs.test.ts",
+        "blocks/envGroups.test.ts",
+        "blocks/fakes.test.ts",
+        "blocks/heldRequests.test.ts",
+        "blocks/returningSignIn.test.ts",
+        "blocks/suggest.test.ts",
         "scripts/docs/coverage.test.ts",
         "scripts/docs/site-pages.test.ts",
         "scripts/import-graph.test.ts",
@@ -391,6 +400,16 @@ describe("the toy block gate", () => {
     ).toEqual([])
     expect(UNIT_TESTS.filter((named) => !existsSync(path.join(ROOT, named)))).toEqual([])
     expect(runs("baseline/gate/toyBlock.test.ts")).toBe(false)
+  })
+
+  it("runs every unit test in blocks/ that imports the registry", () => {
+    const importing = readdirSync(path.join(ROOT, "blocks"))
+      .filter((name) => name.endsWith(".test.ts"))
+      .map((name) => `blocks/${name}`)
+      .filter((file) => readFileSync(path.join(ROOT, file), "utf8").includes('from "./index.ts"'))
+    expect(importing).toContain("blocks/index.test.ts")
+    const listed: ReadonlyArray<string> = UNIT_TESTS
+    expect(importing.filter((file) => !listed.includes(file))).toEqual([])
   })
 
   it("runs the unit tests each in a global of its own, as just test-unit does, since more than one installs a page", () => {

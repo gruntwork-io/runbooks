@@ -16,7 +16,7 @@ export const SCROLL_KEYS: ReadonlySet<string> = new Set([
 
 export const FIELDS = "input, textarea, select, [contenteditable]:not([contenteditable=false])"
 
-const scrollsByKey = (event: KeyboardEvent): boolean => {
+export const scrollsByKey = (event: KeyboardEvent): boolean => {
   if (!SCROLL_KEYS.has(event.key)) return false
   const target = event.target instanceof Element ? event.target : null
   if (target?.closest(FIELDS)) return false

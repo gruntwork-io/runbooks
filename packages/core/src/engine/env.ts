@@ -2,6 +2,7 @@ import { Effect, Redacted, Result } from "effect"
 import {
   BLOCK_ENV,
   type BlockId,
+  type CredentialBlock,
   type CredentialError,
   type RunEnv,
   TaskFailed,
@@ -69,6 +70,8 @@ export interface Contribution {
 
 export interface EnvSource {
   readonly block: BlockId
+  /** A sign-in's, and only a sign-in's: the groups of its names that hold one value. */
+  readonly groups?: ReadonlyArray<ReadonlyArray<string>>
   readonly contribution: Effect.Effect<Contribution, TaskFailed>
 }
 
@@ -94,27 +97,36 @@ export const credentialFailed = (
     credential: { block, kind: error.kind },
   })
 
+export const signInContribution = (
+  envNames: ReadonlyArray<string>,
+  values: CredentialEnv["values"],
+) => {
+  const set = new Map(
+    values.filter(({ to }) => to.includes("env")).map(({ name, value }) => [name, value]),
+  )
+  return { set, unset: new Set(envNames.filter((name) => !set.has(name))) }
+}
+
 export const credentialSource = (
   block: BlockId,
-  envNames: ReadonlyArray<string>,
+  { envNames, envGroups = [] }: Pick<CredentialBlock<object>, "envNames" | "envGroups">,
   handle: CredentialHandle,
   roles: ReadonlyMap<string, string>,
 ): EnvSource => ({
   block,
+  groups: envGroups,
   contribution: handle.env.pipe(
     Effect.mapError((error) => credentialFailed(block, error, "its credentials")),
     Effect.flatMap(({ values }) => {
       const declared = new Set(envNames)
-      const given = values.filter((value) => value.to.includes("env"))
-      const refused = given.filter(({ name }) => !declared.has(name)).map(({ name }) => name)
+      const { set, unset } = signInContribution(envNames, values)
+      const refused = Array.from(set.keys()).filter((name) => !declared.has(name))
       if (refused.length > 0)
         return Effect.fail(
           new TaskFailed({
-            message: `${block} gave ${[...new Set(refused)].sort().join(", ")}, which it does not declare, so the run did not start.`,
+            message: `${block} gave ${refused.sort().join(", ")}, which it does not declare, so the run did not start.`,
           }),
         )
-      const set = new Map(given.map(({ name, value }) => [name, value]))
-      const unset = new Set(envNames.filter((name) => !set.has(name)))
       for (const [name, id] of roles) set.set(name, Redacted.make(id))
       return Effect.succeed({ set, unset })
     }),
@@ -125,6 +137,8 @@ export interface EnvConflict {
   readonly name: string
   readonly earlier: BlockId
   readonly later: BlockId
+  /** `later` is a sign-in that gives no value for `name`, so the run gets none of `earlier`'s. */
+  readonly removed?: true
 }
 
 export interface RunEnvLayers {
@@ -183,40 +197,115 @@ export const withReserved = (env: RunEnv, reserved: Readonly<Record<string, stri
   ),
 })
 
+interface Given {
+  readonly from: BlockId | typeof BLOCK_ENV
+  readonly signIn: boolean
+  /** The name of its group whose value this one took, where its layer did not set it. */
+  readonly follows?: string
+}
+
+export interface EnvLayer<V> {
+  readonly block: BlockId
+  readonly groups?: EnvSource["groups"] | undefined
+  readonly set: ReadonlyMap<string, V>
+  readonly unset: ReadonlySet<string>
+}
+
+export function layerEnv<V>(
+  base: ReadonlyMap<string, V>,
+  sources: ReadonlyArray<EnvLayer<V>>,
+  own: ReadonlyMap<string, V>,
+) {
+  const env = new Map(base)
+  const given = new Map<string, Given>()
+  /** Each group of the sign-ins so far, and the names of it the last of them to hold it gave. */
+  const groups = new Map<
+    string,
+    { readonly names: ReadonlyArray<string>; readonly gave: ReadonlySet<string> }
+  >()
+  const conflicts: EnvConflict[] = []
+  const follow = (
+    set: ReadonlyMap<string, V>,
+    unset: ReadonlySet<string>,
+    by: Pick<Given, "from" | "signIn">,
+  ) => {
+    for (const { names, gave } of groups.values()) {
+      const [leads] = names.flatMap((name) => {
+        const value = set.get(name)
+        return value === undefined || isReservedEnvName(name) ? [] : [{ name, value }]
+      })
+      if (leads === undefined) continue
+      for (const name of names) {
+        // A sign-in may leave one name of a group out on purpose, until a later layer sets it.
+        const leftOut = gave.size > 0 && !gave.has(name) && !given.has(name)
+        if (set.has(name) || unset.has(name) || leftOut) continue
+        env.set(name, leads.value)
+        given.set(name, { ...by, follows: leads.name })
+      }
+    }
+  }
+  for (const source of sources) {
+    const { set, unset } = source
+    const by = { from: source.block, signIn: source.groups !== undefined }
+    for (const name of unset) {
+      const earlier = given.get(name)
+      if (
+        by.signIn &&
+        earlier?.signIn === false &&
+        earlier.follows === undefined &&
+        earlier.from !== BLOCK_ENV
+      )
+        conflicts.push({ name, earlier: earlier.from, later: source.block, removed: true })
+      env.delete(name)
+      given.delete(name)
+    }
+    for (const [name, value] of set) {
+      if (isReservedEnvName(name)) continue
+      const earlier = given.get(name)
+      if (
+        earlier !== undefined &&
+        earlier.follows === undefined &&
+        earlier.from !== BLOCK_ENV &&
+        earlier.from !== source.block
+      )
+        conflicts.push({ name, earlier: earlier.from, later: source.block })
+      env.set(name, value)
+      given.set(name, by)
+    }
+    follow(set, unset, by)
+    for (const names of source.groups ?? [])
+      groups.set(names.join(), { names, gave: new Set(names.filter((name) => set.has(name))) })
+  }
+  const byOwn = { from: BLOCK_ENV, signIn: false }
+  for (const [name, value] of own) {
+    env.set(name, value)
+    given.set(name, byOwn)
+  }
+  follow(own, new Set(), byOwn)
+  return { env, conflicts, given }
+}
+
 export const buildRunEnv = Effect.fnUntraced(function* ({
   base,
   sources,
   own,
   sensitive,
 }: RunEnvLayers) {
-  const env = new Map(base)
-  const setBy = new Map<string, BlockId>()
-  const conflicts: EnvConflict[] = []
-  for (const source of sources) {
-    const { set, unset } = yield* source.contribution
-    for (const name of unset) {
-      env.delete(name)
-      setBy.delete(name)
-    }
-    for (const [name, value] of set) {
-      if (isReservedEnvName(name)) continue
-      const earlier = setBy.get(name)
-      if (earlier !== undefined && earlier !== source.block)
-        conflicts.push({ name, earlier, later: source.block })
-      env.set(name, value)
-      setBy.set(name, source.block)
-    }
-  }
-  for (const [name, value] of Object.entries(own)) env.set(name, value)
+  const layers = yield* Effect.forEach(sources, ({ block, groups, contribution }) =>
+    Effect.map(contribution, ({ set, unset }) => ({ block, groups, set, unset })),
+  )
+  const { env, conflicts, given } = layerEnv(base, layers, new Map(Object.entries(own)))
   const built: RunEnv = Object.fromEntries(env)
   const tooLarge = sizeProblem(
     built,
-    (name) => (Object.hasOwn(own, name) ? OWN : (setBy.get(name) ?? BASE)),
-    (name) => sensitive.has(name),
+    (name) => {
+      const from = given.get(name)?.from
+      return from === undefined ? BASE : from === BLOCK_ENV ? OWN : from
+    },
+    (name) => sensitive.has(given.get(name)?.follows ?? name),
   )
   if (tooLarge !== undefined) return yield* Effect.fail(tooLarge)
-  const givenBy = new Map<string, BlockId | typeof BLOCK_ENV>(setBy)
-  for (const name of Object.keys(own)) givenBy.set(name, BLOCK_ENV)
+  const givenBy = new Map(Array.from(given, ([name, { from }]) => [name, from]))
   return { env: built, conflicts, givenBy }
 })
 

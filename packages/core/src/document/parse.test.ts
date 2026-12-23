@@ -940,21 +940,41 @@ describe("parseRunbook", () => {
           hidden: Schema.optionalKey(Schema.Boolean),
         }),
       })
+      const rootedProps = {
+        root: Schema.optionalKey(Schema.String),
+        repository: Schema.optionalKey(BlockId),
+      }
+      const oneRoot = Schema.makeFilter((p: { root?: string; repository?: BlockId }) =>
+        p.root !== undefined && p.repository !== undefined
+          ? { path: ["repository"], issue: "set `root` or `repository`, not both" }
+          : undefined,
+      )
       const Rooted = defineTask({
         ...Optional,
         name: "Rooted",
-        props: Schema.Struct({
-          root: Schema.optionalKey(Schema.String),
-          repository: Schema.optionalKey(BlockId),
-        }).check(
-          Schema.makeFilter((p) =>
-            p.root !== undefined && p.repository !== undefined
-              ? { path: ["repository"], issue: "set `root` or `repository`, not both" }
-              : undefined,
-          ),
-        ),
+        props: Schema.Struct(rootedProps).check(oneRoot),
       })
-      const FOLDERS = { ...SCOPED, Needs, Optional, Fetch, Copy, Titled, Rooted }
+      const Labeled = defineTask({
+        ...Optional,
+        name: "Labeled",
+        props: Schema.Struct({ label: Schema.String, ...rootedProps }).check(oneRoot),
+      })
+      const Unchecked = defineTask({
+        ...Optional,
+        name: "Unchecked",
+        props: Schema.Struct({ label: Schema.String, ...rootedProps }),
+      })
+      const FOLDERS = {
+        ...SCOPED,
+        Needs,
+        Optional,
+        Fetch,
+        Copy,
+        Titled,
+        Rooted,
+        Labeled,
+        Unchecked,
+      }
       const checked = (source: string) => {
         const result = parseRunbook(source, FOLDERS, {
           file: "demo/runbook.mdx",
@@ -1013,10 +1033,25 @@ describe("parseRunbook", () => {
         expect(rest).toEqual([])
         expect(warning?.suggestion).toBeUndefined()
         expect(warning?.message).toBe(
-          '<Rooted> has no `gitCloneId` prop, so it is ignored. With `repository="infra"` in its place, <Rooted> has this error: set `root` or `repository`, not both',
+          '<Rooted> has no `gitCloneId` prop, so it is ignored. With `repository="infra"` in its place, <Rooted> has this error: set `root` or `repository`, not both.',
         )
         const alone = checked(`${CLONE}\n\n<Rooted id="o" gitCloneId="infra" />`).warnings
         expect(alone.map(({ suggestion }) => suggestion)).toEqual(['repository="infra"'])
+      })
+
+      it.each([
+        ["a required prop is missing", 'root="x"'],
+        ["another prop is of the wrong type", 'label="l" root={5}'],
+      ])("suggests nothing where it can't ask the block's cross checks: %s", (_, props) => {
+        const { warnings } = checked(`${CLONE}\n\n<Labeled id="o" ${props} gitCloneId="infra" />`)
+        expect(warnings.map(({ message, suggestion }) => [message, suggestion])).toEqual([
+          ["<Labeled> has no `gitCloneId` prop, so it is ignored.", undefined],
+        ])
+      })
+
+      it("suggests the prop to a block with no cross checks, whatever else is wrong", () => {
+        const { warnings } = checked(`${CLONE}\n\n<Unchecked id="o" root="x" gitCloneId="infra" />`)
+        expect(warnings.map(({ suggestion }) => suggestion)).toEqual(['repository="infra"'])
       })
 
       const HELPER = '<Fetch id="clone-catalog" hidden={true} />'

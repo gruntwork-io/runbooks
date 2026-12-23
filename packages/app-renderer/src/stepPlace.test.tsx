@@ -29,6 +29,7 @@ const { agentAccessOf } = await import("./agentAccess/control.ts")
 const { pageSources } = await import("./pageSources.ts")
 const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
 const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
+const { landOnRow } = await import("./step.ts")
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -183,10 +184,12 @@ const regions = () =>
 const said = () => regions().map((status) => status.textContent)
 
 function jumpTo(commands: Awaited<ReturnType<typeof page>>["commands"], text: string) {
-  const navigation = commands.published.get().navigation
-  const section = navigation?.sections().find((each) => each.text === text)
-  if (navigation === undefined || section === undefined) throw new Error(`No section ${text}`)
-  act(() => navigation.jump(section))
+  const row = commands.published
+    .get()
+    .allRows?.()
+    .find((each) => each.kind === "section" && each.section.text === text)
+  if (row === undefined) throw new Error(`No section ${text}`)
+  act(() => landOnRow(commands.published.get(), row))
 }
 
 const heard = async (words: string) => {
@@ -215,14 +218,12 @@ describe("the step count, after a jump", () => {
     await heard("At step 1 of 4: Check the[U+202E]tools of prod")
   })
 
-  it("says where Jump to section went: before the step the section leads to, or after the last", async () => {
+  it("says where Jump to Section or Step… went: before the step the section leads to, or after the last", async () => {
     const { commands } = await page()
     jumpTo(commands, "Configure")
     await heard("Before step 2 of 4")
     jumpTo(commands, "End")
     await heard("After step 4 of 4")
-    jumpTo(commands, "Start")
-    await heard("Before step 1 of 4")
   })
 
   it("says where a move to another part went: before its first step", async () => {
@@ -250,7 +251,7 @@ describe("the step count, after a jump", () => {
     expect(
       screen.getByTestId("runbook-progress-count").querySelector(".sr-only")?.textContent,
     ).toBe("0 of 3 steps done")
-    jumpTo(commands, "Start")
+    jumpTo(commands, "Configure")
     await heard("Before step 1 of 3")
     jumpTo(commands, "End")
     await heard("After step 3 of 3")

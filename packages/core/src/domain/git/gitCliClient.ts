@@ -659,22 +659,6 @@ function makeGitClient(deps: Deps): GitClientShape {
 
     start: (args, env) => deps.git.spawn(args, { env }),
 
-    configValue: (key: string) =>
-      Effect.gen(function* () {
-        const { folder, inherited } = yield* emptyFolder(deps)
-        const { exitCode, stdout, stderr } = yield* readGit(
-          inherited,
-          platform,
-          ["config", "--get", key],
-          "git config --get",
-          folder,
-        )
-        if (exitCode === 1) return undefined
-        if (exitCode !== 0)
-          return yield* new GitError({ command: "git config --get", stderr, exitCode })
-        return stdout
-      }).pipe(Effect.scoped, Effect.provideService(GitSpawner, deps.git)),
-
     listRemoteRefs: (url: string, auth?: RemoteAuth) =>
       Effect.gen(function* () {
         const { folder, inherited } = yield* emptyFolder(deps)

@@ -22,9 +22,10 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-const { FollowingContext } = await import("./following.ts")
+const { FollowingContext, OpeningContext } = await import("./following.ts")
+const { makeOpening, SETTLED } = await import("./opening.ts")
 const { Runbook } = await import("./runbook.tsx")
-const { onJumped, onSaid, tellJumped } = await import("./jumps.ts")
+const { onJumped, onSaid, tellJumped, tellWaiting } = await import("./jumps.ts")
 const { find, findInPage } = await import("./find/commands.ts")
 const { landOnTrust } = await import("./step.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
@@ -188,7 +189,8 @@ Object.assign(prototype, {
     moveTo(offsetOf(this) - (pane.querySelector(".page-bar") === null ? 0 : BAR + 8))
   },
   checkVisibility(this: Element) {
-    return !covered && this.closest("[hidden], details:not([open]) > :not(summary)") === null
+    if (covered || !this.isConnected) return false
+    return this.closest("[hidden], details:not([open]) > :not(summary)") === null
   },
 })
 afterAll(() => void Object.assign(prototype, own))
@@ -214,9 +216,16 @@ interface Opening {
   readonly document?: DocumentView
   readonly place?: Place | undefined
   readonly live?: Partial<Live>
+  /** Opened as the window opens a session, not as part of one already on screen. */
+  readonly fresh?: boolean
 }
 
-function open({ document = THREE, place, live: fields = { trust: trusted } }: Opening = {}) {
+function open({
+  document = THREE,
+  place,
+  live: fields = { trust: trusted },
+  fresh = false,
+}: Opening = {}) {
   scrollTop = 0
   pane = globalThis.document.createElement("main")
   pane.style.overflowY = "auto"
@@ -254,9 +263,12 @@ function open({ document = THREE, place, live: fields = { trust: trusted } }: Op
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
     suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
+  const opening = fresh ? makeOpening({ live, place }) : SETTLED
   render(
     <FollowingContext value={following}>
-      <Runbook session={session} document={document} place={place} />
+      <OpeningContext value={opening}>
+        <Runbook session={session} document={document} place={place} />
+      </OpeningContext>
     </FollowingContext>,
     { container: pane },
   )
@@ -442,6 +454,34 @@ describe("a page loaded again comes back to where it was", () => {
     await goTo("Two")
     covered = true
     expect(leave()).toEqual(inChapter(AT_CHAPTER, 1))
+  })
+})
+
+describe("a page that still scrolls as it comes back", () => {
+  it.each<[string, Place, number]>([
+    ["a step", inChapter(step("second")), under(1200)],
+    ["a chapter's start", inChapter(AT_CHAPTER), under(CHAPTER)],
+    ["the top", inChapter(TOP), 0],
+  ])("is at %s a frame later", async (_, place, top) => {
+    open({ place })
+    scroll(scrollTop + 90)
+    await new Promise((resolve) => {
+      requestAnimationFrame(resolve)
+    })
+    expect(scrollTop).toBe(top)
+  })
+
+  it("stays where it is a frame later when the step it came back to has gone from the page", async () => {
+    open({ place: inChapter(step("second")) })
+    const landed = globalThis.document.getElementById("runbook-block-second")!
+    const around = landed.parentElement!
+    landed.remove()
+    landed.getBoundingClientRect = () => new DOMRect()
+    await new Promise((resolve) => {
+      requestAnimationFrame(resolve)
+    })
+    expect(scrollTop).toBe(under(1200))
+    around.append(landed)
   })
 })
 
@@ -1285,5 +1325,118 @@ describe("after you trust", () => {
     expect(said).toEqual([])
     expect(landed).toEqual([])
     expect(pane.querySelector(".trust-after")).toBeNull()
+  })
+})
+
+const done = { status: { _tag: "Done", outcome: "success" } }
+const waitingFor = { status: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] } }
+const statesOf = (more: Record<string, Record<string, unknown>> = {}) =>
+  new Map(STEPS.map((id) => [id, viewOf(id, more[id])]))
+const STARTED = statesOf({ first: done })
+const BEFORE_TRUST = statesOf({ first: done, second: waitingFor })
+
+const opened = async (live: Partial<Live> = {}, more: Opening = {}) => {
+  const change = open({
+    ...more,
+    fresh: true,
+    live: { blocks: STARTED, trust: trusted, ...live },
+  })
+  await Promise.resolve()
+  return change
+}
+
+const repeatOf = (key: string) => {
+  const event = new window.KeyboardEvent("keydown", {
+    key,
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  globalThis.document.body.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
+describe("a started runbook", () => {
+  it("opens at its next step, with the focus on it, and holds back the repeats of a key that is down", async () => {
+    const pressTab = () =>
+      globalThis.document.body.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+      )
+    pressTab()
+    expect(repeatOf("Enter")).toBe(false)
+    await opened()
+    expect(focused()).toBe("runbook-block-second")
+    expect(scrollTop).not.toBe(0)
+    expect(repeatOf("Enter")).toBe(true)
+    pressTab()
+    expect(repeatOf("Enter")).toBe(false)
+  })
+
+  it("holds the step there while the page fills, until the person scrolls", async () => {
+    await opened()
+    const held = topOf(pane.querySelector("#runbook-block-second")!)
+    rewrapped = 80
+    act(() => {
+      for (const tell of resized) tell()
+    })
+    expect(topOf(pane.querySelector("#runbook-block-second")!)).toBe(held)
+    scroll(scrollTop, "wheel")
+    rewrapped = 200
+    act(() => {
+      for (const tell of resized) tell()
+    })
+    expect(topOf(pane.querySelector("#runbook-block-second")!)).toBe(held + 120)
+  })
+
+  it("keeps its place through a reload, and doesn't go to the next step", async () => {
+    await opened()
+    scroll(under(600), "wheel", "scroll")
+    const { place } = reload({ fresh: true, live: { blocks: STARTED, trust: trusted } })
+    await Promise.resolve()
+    expect(place).toEqual(inChapter(step("first")))
+    expect(focused()).toBe("runbook-block-first")
+    expect(scrollTop).toBe(under(600))
+  })
+
+  const trustIt = async (change: (change: Change) => void) => {
+    change({ trust: trusted, blocks: STARTED })
+    await Promise.resolve()
+  }
+
+  it("waits at its top for trust, and then goes to the next step", async () => {
+    const change = await opened({ trust: untrusted, blocks: BEFORE_TRUST })
+    expect(scrollTop).toBe(0)
+    await trustIt(change)
+    expect(focused()).toBe("runbook-block-second")
+  })
+
+  it("goes there once the states that trust changes are in", async () => {
+    const change = await opened({ trust: untrusted, blocks: BEFORE_TRUST })
+    change({ trust: trusted })
+    await Promise.resolve()
+    expect(focused()).toBeUndefined()
+    change({ blocks: STARTED })
+    await Promise.resolve()
+    expect(focused()).toBe("runbook-block-second")
+  })
+
+  it("goes back to the step left for the notice, ahead of the next step", async () => {
+    const change = await opened({ trust: untrusted, blocks: BEFORE_TRUST })
+    act(() => tellWaiting(pane.querySelector("#runbook-block-first")!))
+    await trustIt(change)
+    expect(focused()).toBe("runbook-block-first")
+  })
+
+  it.each([
+    ["went to another chapter", async () => goTo("")],
+    ["followed a link", async () => userEvent.setup().click(screen.getByText("Elsewhere"))],
+    ["scrolled the notice out of view", async () => scroll(1500, "scroll")],
+  ])("stays where it is once trusted when the person %s", async (_, act_) => {
+    const change = await opened({ trust: untrusted, blocks: BEFORE_TRUST })
+    await act_()
+    const stood = scrollTop
+    await trustIt(change)
+    expect(scrollTop).toBe(stood)
+    expect(focused()).not.toBe("runbook-block-second")
   })
 })

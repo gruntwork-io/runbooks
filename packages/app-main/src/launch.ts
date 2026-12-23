@@ -1,16 +1,20 @@
 import path from "node:path"
-import { Cause, Effect, Layer, Queue, Ref } from "effect"
+import { Cause, Deferred, Effect, Layer, Queue } from "effect"
 import type { RpcClientError, RpcServer } from "effect/rpc"
 import { cutText } from "@runbooks/core/cut-text"
+import type { ConfigError } from "@runbooks/core/document/configError"
+import { cleanedError } from "@runbooks/core/document/foundErrors"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import type { FileNotFoundError, FileReadError, RemoteSourceError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
+  eachOnce,
   type EngineServed,
   type Forbidden,
-  type LaunchNotice,
   markedOneLine,
+  type NotOpenedReason,
+  runbookNameOf,
   type RunbookUnreadable,
   type SessionBusy,
   type SessionId,
@@ -18,9 +22,9 @@ import {
   shownSession,
   tallyProblems,
   type UnknownSession,
+  unreadableReason,
   type WatchMode,
 } from "@runbooks/core/protocol"
-import type { FirstLaunch } from "@runbooks/core/domain/system/firstLaunch"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { isRemoteSource, redactSourceCredentials } from "@runbooks/core/remote-source"
 import type { Environment } from "@runbooks/core/services/Environment"
@@ -29,6 +33,7 @@ import type { GitClient } from "@runbooks/core/services/GitClient"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { DROPPED, type Dropped } from "./dropped.ts"
 import { isAppPage, serveEngineToPage, type WindowContents } from "./ipcServer.ts"
+import type { LaunchNotices, NotOpenedNotice } from "./launchNotices.ts"
 import { resolveRemoteRunbook } from "./remoteRunbook.ts"
 import { isRunbookFile, NOT_A_RUNBOOK, RUNBOOK_FILE } from "./runbookFile.ts"
 import { type DesktopFolders, launchFolder } from "./sessions/launchFolder.ts"
@@ -93,8 +98,12 @@ export interface Launch {
   readonly inPlace?: boolean
   readonly dropped?: { readonly files: number }
   readonly remote?: string
+  /** A URL as it was given, which can hold a secret, where `argument` is its download. */
+  readonly source?: string
+  /** Set on a launch that Try again runs once more, and done once the dialog it was in is closed. */
+  readonly retryOf?: Deferred.Deferred<void>
   /** A saved session to resume, as Switch Session does, in place of a runbook to open. */
-  readonly session?: { readonly id: SessionId; readonly name: string }
+  readonly session?: { readonly id: SessionId; readonly name: string; readonly path: string }
 }
 
 export interface LaunchContext {
@@ -146,13 +155,14 @@ export function waitToOpen(
   later: Queue.Enqueue<Launch>,
   launch: Launch,
   log: (line: string) => void,
-): void {
-  if (Queue.offerUnsafe(later, launch)) return
+): boolean {
+  if (Queue.offerUnsafe(later, launch)) return true
   log(
     redactSecrets(
       `Runbooks could not open ${shownLaunch(launch)}: ${MAX_WAITING_LAUNCHES} launches already wait to open. Launch it again once they have.`,
     ),
   )
+  return false
 }
 
 export function makeFileLaunches(
@@ -190,51 +200,84 @@ type LaunchFailure =
   | RpcClientError.RpcClientError
 
 type NotOpened =
-  | { readonly _tag: "Failed"; readonly what: string; readonly reason: string }
+  | {
+      readonly _tag: "Failed"
+      readonly what: string
+      readonly reason: string
+      readonly why: Exclude<NotOpenedReason, { readonly _tag: "Invalid" }>
+      readonly at?: string
+    }
   | {
       readonly _tag: "Refused"
       readonly what: string
-      readonly errors: ReadonlyArray<string>
+      readonly errors: readonly [ConfigError, ...ConfigError[]]
       readonly count: number
+      readonly at?: string
     }
 
+const failed = (
+  what: string,
+  reason: string,
+  why: Extract<NotOpened, { readonly _tag: "Failed" }>["why"],
+  at?: string,
+): NotOpened => ({ _tag: "Failed", what, reason, why, ...(at === undefined ? {} : { at }) })
+
+const engineFailed = (what: string, message: string): NotOpened =>
+  failed(what, `the engine failed: ${message}`, { _tag: "Failed", message })
+
 const failureOf = (failure: LaunchFailure): NotOpened => {
-  const notOpened = (what: string, reason: string): NotOpened => ({
-    _tag: "Failed",
-    what,
-    reason,
-  })
   switch (failure._tag) {
     case "Missing":
-      return notOpened(failure.path, "there is no file or folder there.")
+      return failed(
+        failure.path,
+        "there is no file or folder there.",
+        { _tag: "Missing" },
+        failure.path,
+      )
     case "NoRunbookInFolder":
-      return notOpened(failure.folder, `the folder has no ${RUNBOOK_FILE}.`)
+      return failed(
+        failure.folder,
+        `the folder has no ${RUNBOOK_FILE}.`,
+        { _tag: "NoRunbookInFolder" },
+        failure.folder,
+      )
     case "Unreadable":
-      return notOpened(failure.path, `it can't be read: ${failure.message}`)
+      return failed(
+        failure.path,
+        `it can't be read: ${failure.message}`,
+        { _tag: "Unreadable", message: failure.message },
+        failure.path,
+      )
     case "NotARunbook":
-      return notOpened(failure.path, NOT_A_RUNBOOK)
+      return failed(failure.path, NOT_A_RUNBOOK, { _tag: "NotARunbook" }, failure.path)
     case "UnknownFolder":
-      return notOpened(
+      return failed(
         failure.argument,
         "the folder Runbooks was started in can't be read, so a relative path names nothing. Give the runbook's full path.",
+        { _tag: "UnknownFolder" },
+        failure.argument,
       )
     case "RemoteSourceError":
-      return notOpened(failure.url, failure.message)
+      return failed(failure.url, failure.message, { _tag: "Remote", message: failure.message })
     case "RunbookUnreadable":
-      return notOpened(failure.path, failure.message)
+      return failed(failure.path, failure.message, unreadableReason(failure), failure.path)
     case "UnknownSession":
-      return notOpened("the session", "it is no longer saved.")
+      return failed("the session", "it is no longer saved.", { _tag: "NotSaved" })
     case "SessionBusy":
-      return notOpened("the session", "it is being opened or closed elsewhere. Try again.")
+      return failed("the session", "it is being opened or closed elsewhere. Try again.", {
+        _tag: "Busy",
+      })
     case "SessionsUnreadable":
-      return notOpened("the session", `the saved sessions can't be read: ${failure.message}`)
-    case "Forbidden":
-      return notOpened(
-        "the runbook",
-        `the engine refused ${failure.command} from its caller (${failure.origin}).`,
-      )
+      return failed("the session", `the saved sessions can't be read: ${failure.message}`, {
+        _tag: "SessionsUnreadable",
+        message: failure.message,
+      })
+    case "Forbidden": {
+      const message = `the engine refused ${failure.command} from its caller (${failure.origin}).`
+      return failed("the runbook", message, { _tag: "Failed", message })
+    }
     case "RpcClientError":
-      return notOpened("the runbook", `the engine failed: ${failure.message}`)
+      return engineFailed("the runbook", failure.message)
     default: {
       const unhandled: never = failure
       throw new Error(`Unhandled launch failure: ${String(unhandled)}`)
@@ -244,21 +287,85 @@ const failureOf = (failure: LaunchFailure): NotOpened => {
 
 const defectOf = (shown: string, cause: Cause.Cause<unknown>): NotOpened => {
   const defect = Cause.squash(cause)
-  const reason = defect instanceof Error ? `${defect.name}: ${defect.message}` : String(defect)
-  return { _tag: "Failed", what: shown, reason: `the engine failed: ${reason}` }
+  const message = defect instanceof Error ? `${defect.name}: ${defect.message}` : String(defect)
+  return engineFailed(shown, message)
 }
+
+const errorLine = ({ location: { file, span }, message }: ConfigError): string =>
+  `${file}:${span.start.line}:${span.start.column}: ${message}`
 
 const linesOf = (notOpened: NotOpened): ReadonlyArray<string> =>
   notOpened._tag === "Failed"
     ? [`Runbooks could not open ${notOpened.what}: ${notOpened.reason}`]
     : [
         `Runbooks could not open ${notOpened.what}:`,
-        ...notOpened.errors.map((error) => `  ${error}`),
+        ...notOpened.errors.map((error) => `  ${errorLine(error)}`),
       ]
+
+const lastPart = (url: string): string => {
+  const [address = ""] = url.split(/[?#]/)
+  return address.replace(/\/+$/, "").split("/").at(-1) ?? ""
+}
+
+const NO_RETRY: ReadonlySet<NotOpenedReason["_tag"]> = new Set([
+  "NotARunbook",
+  "UnknownFolder",
+  "AgentHasIt",
+  "NotSaved",
+])
+
+/** What the window is told of a launch that opened nothing, with every secret taken out. */
+const partsOf = (launch: Launch, notOpened: NotOpened): NotOpenedNotice => {
+  const { argument, session } = launch
+  const given =
+    launch.source ?? (argument !== undefined && isRemoteSource(argument) ? argument : undefined)
+  const url = launch.remote ?? (given === undefined ? undefined : redactSourceCredentials(given))
+  const clean = (text: string): string =>
+    redactSecrets(
+      given === undefined ? text : text.replaceAll(given, () => redactSourceCredentials(given)),
+    )
+  const rows = (errors: readonly [ConfigError, ...ConfigError[]]) => {
+    const [first, ...others] = eachOnce(errors)
+    return [
+      cleanedError(first, clean),
+      ...others.map((error) => cleanedError(error, clean)),
+    ] as const
+  }
+  const reason: NotOpenedReason =
+    notOpened._tag === "Refused"
+      ? { _tag: "Invalid", errors: rows(notOpened.errors), count: notOpened.count }
+      : "message" in notOpened.why
+        ? { ...notOpened.why, message: clean(notOpened.why.message) }
+        : notOpened.why
+  const gone = reason._tag === "NotSaved"
+  const file =
+    notOpened._tag === "Refused"
+      ? (notOpened.at ?? session?.path ?? notOpened.errors[0].location.file)
+      : undefined
+  const at = gone ? undefined : (notOpened.at ?? session?.path ?? file ?? argument)
+  const from = url ?? at
+  const shownFrom = from === undefined ? undefined : clean(from)
+  const name =
+    shownFrom === undefined || gone
+      ? undefined
+      : (url === undefined ? runbookNameOf(shownFrom) : lastPart(shownFrom)) || shownFrom
+  const files = launch.dropped?.files ?? 1
+  return {
+    _tag: "NotOpened",
+    ...(name === undefined ? {} : { name }),
+    ...(shownFrom === undefined || gone ? {} : { from: shownFrom }),
+    ...(file === undefined ? {} : { runbook: clean(file) }),
+    ...(url === undefined ? {} : { remote: true }),
+    reason,
+    ...(files > 1 ? { dropped: files } : {}),
+    retry: NO_RETRY.has(reason._tag) ? "none" : "offered",
+  }
+}
 
 type Outcome =
   | { readonly _tag: "Opened"; readonly runbook: string; readonly shownChanged: boolean }
   | { readonly _tag: "NothingToResume" }
+  | { readonly _tag: "Stopped" }
   | NotOpened
 
 export const MAX_NOTICE_ERRORS = 10
@@ -276,44 +383,43 @@ const noticeLine = (line: string): string => {
 
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
 
-const noticeOf = (launch: Launch, outcome: Outcome): LaunchNotice | undefined => {
+const boxOf = (launch: Launch, outcome: NotOpened): LaunchBox => {
   const files = launch.dropped?.files ?? 1
-  switch (outcome._tag) {
-    case "Failed":
-    case "Refused": {
-      const more = outcome._tag === "Refused" ? outcome.count - MAX_NOTICE_ERRORS : 0
-      return {
-        type: "error",
-        message: `Runbooks could not open ${noticeLine(outcome.what)}`,
-        detail: [
-          ...(outcome._tag === "Failed"
-            ? [sentence(outcome.reason)]
-            : outcome.errors.slice(0, MAX_NOTICE_ERRORS)
-          ).map(noticeLine),
-          ...(more > 0 ? [`…and ${more} more.`] : []),
-          ...(files > 1
-            ? [
-                `Runbooks opens one runbook at a time, so it tried only the first of the ${files} files dropped.`,
-              ]
-            : []),
-        ].join("\n"),
-      }
-    }
-    case "Opened":
-      return files > 1
-        ? {
-            type: "info",
-            message: `${files} files dropped; opened the first`,
-            detail: `Runbooks opens one runbook at a time. It opened ${noticeLine(outcome.runbook)}.`,
-          }
-        : undefined
-    case "NothingToResume":
-      return undefined
-    default: {
-      const unhandled: never = outcome
-      throw new Error(`Unhandled launch outcome: ${String(unhandled)}`)
-    }
+  const more = outcome._tag === "Refused" ? outcome.count - MAX_NOTICE_ERRORS : 0
+  return {
+    type: "error",
+    message: `Runbooks could not open ${noticeLine(outcome.what)}`,
+    detail: [
+      ...(outcome._tag === "Failed"
+        ? [sentence(outcome.reason)]
+        : outcome.errors.slice(0, MAX_NOTICE_ERRORS).map(errorLine)
+      ).map(noticeLine),
+      ...(more > 0 ? [`…and ${more} more.`] : []),
+      ...(files > 1
+        ? [
+            `Runbooks opens one runbook at a time, so it tried only the first of the ${files} files dropped.`,
+          ]
+        : []),
+    ].join("\n"),
   }
+}
+
+/** What a system message box says, which is used only when the window's page can't load. */
+const openedBox = (launch: Launch, runbook: string): LaunchBox | undefined => {
+  const files = launch.dropped?.files ?? 1
+  return files > 1
+    ? {
+        type: "info",
+        message: `${files} files dropped; opened the first`,
+        detail: `Runbooks opens one runbook at a time. It opened ${noticeLine(runbook)}.`,
+      }
+    : undefined
+}
+
+export interface LaunchBox {
+  readonly type: "error" | "info"
+  readonly message: string
+  readonly detail: string
 }
 
 export interface LaunchQuestion {
@@ -328,10 +434,10 @@ export interface LaunchQuestion {
 
 /** `show` answers the index of the button pressed, or undefined when it showed no box. */
 export function oneBoxAtATime(
-  show: (box: LaunchNotice | LaunchQuestion) => Promise<number | undefined>,
+  show: (box: LaunchBox | LaunchQuestion) => Promise<number | undefined>,
   notShown: (error: unknown) => void,
 ): {
-  readonly tell: (notice: LaunchNotice) => void
+  readonly tell: (notice: LaunchBox) => void
   readonly ask: (question: LaunchQuestion) => Promise<number | undefined>
 } {
   let up = false
@@ -350,7 +456,7 @@ export function oneBoxAtATime(
       detail: "They came while the last box was up. Runbooks shows one box at a time.",
     })
   }
-  const tell = (notice: LaunchNotice) => {
+  const tell = (notice: LaunchBox) => {
     if (up) {
       if (notice.type === "error") missed += 1
       return
@@ -391,19 +497,7 @@ export interface Launches {
   readonly clones: string
   readonly log: (line: string) => void
   readonly show: () => void
-  readonly tell: (notice: LaunchNotice) => void
-  readonly keepFirst: (notice: LaunchNotice) => void
-}
-
-export function firstLaunchNotice(): {
-  readonly keep: (notice: LaunchNotice) => void
-  readonly service: FirstLaunch["Service"]
-} {
-  const kept = Effect.runSync(Ref.make<LaunchNotice | null>(null))
-  return {
-    keep: (notice) => Effect.runSync(Ref.set(kept, notice)),
-    service: { takeNotice: Ref.getAndSet(kept, null) },
-  }
+  readonly notices: LaunchNotices
 }
 
 export interface OpenFromUrlOptions {
@@ -417,7 +511,7 @@ export const openFromUrl = (
   { later, clones, log }: OpenFromUrlOptions,
 ): Effect.Effect<void, RemoteSourceError, RemoteServices | FileSystem> =>
   Effect.flatMap(resolveRemoteRunbook(source, clones), (runbook) =>
-    Effect.sync(() =>
+    Effect.sync(() => {
       waitToOpen(
         later,
         {
@@ -425,11 +519,15 @@ export const openFromUrl = (
           startedIn: undefined,
           inPlace: true,
           remote: redactSourceCredentials(source),
+          source,
         },
         log,
-      ),
-    ),
+      )
+    }),
   )
+
+export const stopped = ({ retryOf }: Launch): boolean =>
+  retryOf !== undefined && Deferred.isDoneUnsafe(retryOf)
 
 const isDropped = (dropped: unknown): dropped is Dropped =>
   typeof dropped === "object" &&
@@ -482,10 +580,17 @@ export const remoteRunbooksLayer = (
     ),
   )
 
-const runbookOf = (argument: string, startedIn: string | undefined, clones: string) =>
+const runbookOf = (
+  argument: string,
+  startedIn: string | undefined,
+  clones: string,
+): Effect.Effect<string, LaunchProblem | RemoteSourceError, FileSystem | RemoteServices> =>
   isRemoteSource(argument)
     ? resolveRemoteRunbook(argument, clones)
     : findLaunchRunbook(argument, startedIn)
+
+const untilStopped = ({ retryOf }: Launch): Effect.Effect<undefined> =>
+  retryOf === undefined ? Effect.never : Effect.as(Deferred.await(retryOf), undefined)
 
 const openLaunch = (
   launch: Launch,
@@ -499,7 +604,13 @@ const openLaunch = (
   const shown = shownLaunch(launch)
   return Effect.gen(function* () {
     const runbook =
-      argument === undefined ? undefined : yield* runbookOf(argument, launch.startedIn, clones)
+      argument === undefined
+        ? undefined
+        : yield* Effect.raceFirst(
+            Effect.suspend(() => runbookOf(argument, launch.startedIn, clones)),
+            untilStopped(launch),
+          )
+    if (stopped(launch)) return { _tag: "Stopped" } satisfies Outcome
     if (runbook !== undefined && !isRunbookFile(runbook))
       return yield* Effect.fail<LaunchProblem>({ _tag: "NotARunbook", path: runbook })
     const client = yield* makeInProcessClient("person")
@@ -510,6 +621,7 @@ const openLaunch = (
       (argument !== undefined && isRemoteSource(argument)
         ? redactSourceCredentials(argument)
         : undefined)
+    if (stopped(launch)) return { _tag: "Stopped" } satisfies Outcome
     const result =
       launch.session === undefined
         ? yield* client.LaunchRunbook({
@@ -524,11 +636,9 @@ const openLaunch = (
           })
     if (result._tag === "NothingToResume") return result
     if (result._tag === "SessionOpen")
-      return say({
-        _tag: "Failed",
-        what: shown,
-        reason: "an agent has it open, so it can't be opened here.",
-      })
+      return say(
+        failed(shown, "an agent has it open, so it can't be opened here.", { _tag: "AgentHasIt" }),
+      )
     if (result._tag === "Opened") {
       if (replaced !== undefined && replaced.session !== result.session.session)
         yield* client
@@ -544,11 +654,9 @@ const openLaunch = (
     return say({
       _tag: "Refused",
       what: argument === undefined || isRemoteSource(argument) ? shown : (runbook ?? shown),
-      errors: result.errors.map(
-        ({ location: { file, span }, message }) =>
-          `${file}:${span.start.line}:${span.start.column}: ${message}`,
-      ),
+      errors: result.errors,
       count: tallyProblems(result.errors).errors,
+      ...(runbook === undefined ? {} : { at: runbook }),
     })
   }).pipe(
     Effect.scoped,
@@ -566,18 +674,59 @@ export const serveLaunch = (
   launches: Launches,
 ): Effect.Effect<never, never, EngineServed | FileSystem | RemoteServices> =>
   Effect.gen(function* () {
-    const first = launches.takeFirst()
-    if (first !== undefined) {
-      const notice = noticeOf(first, yield* openLaunch(first, launches))
-      if (notice !== undefined) launches.keepFirst(notice)
+    const { notices } = launches
+    const settle = (launch: Launch, outcome: Outcome) => {
+      switch (outcome._tag) {
+        case "Failed":
+        case "Refused":
+          return notices.failed(launch, {
+            notice: partsOf(launch, outcome),
+            box: boxOf(launch, outcome),
+          })
+        case "Opened":
+          return notices.opened(
+            launch,
+            redactSecrets(outcome.runbook),
+            openedBox(launch, outcome.runbook),
+          )
+        case "Stopped":
+          return
+        case "NothingToResume": {
+          if (launch.retryOf === undefined) return
+          const nothing = engineFailed(shownLaunch(launch), "there is no session to resume.")
+          return notices.failed(launch, {
+            notice: partsOf(launch, nothing),
+            box: boxOf(launch, nothing),
+          })
+        }
+        default: {
+          const unhandled: never = outcome
+          throw new Error(`Unhandled launch outcome: ${String(unhandled)}`)
+        }
+      }
     }
+    const window = yield* makeInProcessClient("person")
+    yield* Queue.take(notices.changes).pipe(
+      Effect.andThen(window.SendWindowCommand({ command: "launchNotice" })),
+      Effect.catch((error) =>
+        Effect.sync(() =>
+          launches.log(
+            `Runbooks could not tell the window why a runbook did not open: ${error.message}`,
+          ),
+        ),
+      ),
+      Effect.forever,
+      Effect.forkScoped,
+    )
+    const first = launches.takeFirst()
+    if (first !== undefined) settle(first, yield* openLaunch(first, launches))
     yield* Queue.take(launches.later).pipe(
       Effect.flatMap((launch) =>
         Effect.flatMap(openLaunch(launch, launches), (outcome) =>
           Effect.sync(() => {
+            // The notice is gone before the page that would show it loads again.
+            settle(launch, outcome)
             if (outcome._tag === "Opened" && outcome.shownChanged) launches.show()
-            const notice = noticeOf(launch, outcome)
-            if (notice !== undefined) launches.tell(notice)
           }),
         ),
       ),

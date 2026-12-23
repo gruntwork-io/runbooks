@@ -134,7 +134,6 @@ const URL = "https://example.com/owner/repo.git"
 
 const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone } = {
   cloneSimple: givesUp(git((c) => c.cloneSimple(URL, "/work/clone"))),
-  configValue: givesUp(git((c) => c.configValue("user.name"))),
   environment: { kind: "starts no process", call: git((c) => c.environment({})) },
   environmentIn: givesUp(git((c) => c.environmentIn(REPO, { PATH: TEST_GIT_PATH }))),
   start: givesUp(

@@ -67,6 +67,7 @@ const SESSION = {
 const welcomeMain = () =>
   fakeMain((tag) => {
     if (tag === "ListSessions") return []
+    if (tag === "ListSavedSessions") return { sessions: [], more: false }
     return undefined
   }, STREAMS)
 
@@ -154,21 +155,20 @@ async function downloading(run: () => Promise<void>) {
 const filesIn = async (bytes: Promise<ArrayBuffer>) =>
   Object.keys((await JSZip.loadAsync(await bytes)).files)
 
-describe("the logs' Download logs items", () => {
-  it("are the Header menu's section after the runbook's, disabled with no runbook open, which the palette doesn't list", async () => {
+describe("the logs' Download All Logs items", () => {
+  it("are the Header menu's last section, disabled with no runbook open, which the palette doesn't list", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     await screen.findByRole("heading", { name: "Open a runbook to get started." })
     await user.click(screen.getByRole("button", { name: "Menu" }))
-    expect(menuItems().slice(7, 11)).toEqual([
+    expect(menuItems().slice(-3)).toEqual([
       "separator",
-      "Download logs (Raw) (disabled)",
-      "Download logs (JSON) (disabled)",
-      "separator",
+      "Download All Logs (Text) (disabled)",
+      "Download All Logs (JSON) (disabled)",
     ])
     await user.keyboard("{Escape}")
     await user.keyboard("{Control>}k{/Control}")
-    expect(paletteRows().filter((row) => row.startsWith("Download logs"))).toEqual([])
+    expect(paletteRows().filter((row) => row.startsWith("Download All Logs"))).toEqual([])
   })
 
   it("with a runbook open whose runs wrote nothing, are disabled in the Header menu, and in the palette's Logs group beside its places", async () => {
@@ -176,16 +176,16 @@ describe("the logs' Download logs items", () => {
     await windowOver(runbookMain([]))
     await screen.findByRole("heading", { name: "Deploy" })
     await user.click(screen.getByRole("button", { name: "Menu" }))
-    expect(menuItems().slice(8, 10)).toEqual([
-      "Download logs (Raw) (disabled)",
-      "Download logs (JSON) (disabled)",
+    expect(menuItems().slice(-2)).toEqual([
+      "Download All Logs (Text) (disabled)",
+      "Download All Logs (JSON) (disabled)",
     ])
     await user.keyboard("{Escape}")
     await user.keyboard("{Control>}k{/Control}")
     const rows = paletteRows()
-    expect(rows.filter((row) => row.startsWith("Download logs"))).toEqual([
-      "Download logs (Raw) (disabled)",
-      "Download logs (JSON) (disabled)",
+    expect(rows.filter((row) => row.startsWith("Download All Logs"))).toEqual([
+      "Download All Logs (Text) (disabled)",
+      "Download All Logs (JSON) (disabled)",
     ])
     expect(rows).toContain("Find in Runbook…Ctrl+F")
   })
@@ -196,7 +196,7 @@ describe("the logs' Download logs items", () => {
     await screen.findByRole("heading", { name: "Deploy" })
     const fromMenu = await downloading(async () => {
       await user.click(screen.getByRole("button", { name: "Menu" }))
-      await user.click(screen.getByRole("menuitem", { name: "Download logs (Raw)" }))
+      await user.click(screen.getByRole("menuitem", { name: "Download All Logs (Text)" }))
       await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
       await new Promise((resolve) => {
         setTimeout(resolve, 50)

@@ -139,6 +139,7 @@ interface Session {
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly fields: (block: string) => Effect.Effect<ReadonlyArray<unknown>, unknown>
   readonly errors: (block: string) => Effect.Effect<Record<string, string>, unknown>
+  readonly trusted: Effect.Effect<void, unknown>
 }
 
 const SUGGESTS: Suggests = {
@@ -175,6 +176,7 @@ const withSession = <A>(
   use: (s: Session) => Effect.Effect<A, unknown>,
   files: Record<string, string> = {},
   providers = testCredentialProviders({}, []),
+  opens: "trusted" | "untrusted" = "trusted",
 ): Promise<A> => {
   const { echo, fill, runs, envs } = reader()
   const all = {
@@ -197,7 +199,8 @@ const withSession = <A>(
         const opened = yield* client.OpenSession({ path: RUNBOOK })
         if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
         const { session, trust } = opened.session
-        yield* client.TrustSession({ session, hash: trust.hash })
+        const trusted = Effect.asVoid(client.TrustSession({ session, hash: trust.hash }))
+        if (opens === "trusted") yield* trusted
         const document = yield* client.GetDocument({ session })
         const target = (block: string) => ({ session, block: blockId(block) })
         const view = (block: string) => client.GetBlock(target(block))
@@ -208,6 +211,7 @@ const withSession = <A>(
           warnings: document.warnings,
           runs,
           envs,
+          trusted,
           shown: (block) =>
             Effect.map(view(block), (shown) => {
               const [part] = asTask(shown).instruction ?? []
@@ -590,6 +594,109 @@ describe("Inputs", () => {
     ])
   })
 
+  it("warns of a large number that starts a text field as other text than written, and of nothing written as text", async () => {
+    const hex = "0x1234567890abcdef"
+    const grouped = "1_000_000_000_000_000_000"
+    const read = "1311768467294899695"
+    const warnings = await noted('<Inputs id="config" path="vpc" />', {
+      "vpc/boilerplate.yml": [
+        "variables:",
+        `  - { name: Hex, default: ${hex} }`,
+        `  - { name: Grouped, default: ${grouped} }`,
+        `  - { name: Picked, type: list, x-options: ["${read}"], default: [${hex}] }`,
+        `  - { name: Double, default: "${hex}" }`,
+        `  - { name: Single, default: '${hex}' }`,
+        String.raw`  - { name: Escaped, default: "0x1234567890abcde\x66" }`,
+        "  - name: Literal",
+        "    default: |",
+        `      ${hex}`,
+        "  - name: Folded",
+        "    default: >",
+        `      ${hex}`,
+        "  - name: TwoLines",
+        `    default: ${hex}`,
+        "      and more",
+        "  - { name: Date, default: 2001-12-14 }",
+        `  - { name: Count, type: int, default: ${hex} }`,
+        `  - { name: Plain, type: list, default: [${hex}] }`,
+      ].join("\n"),
+    })
+    const file = "The YAML in vpc/boilerplate.yml"
+    expect(warnings).toEqual([
+      note(file, 2, "Hex", hex, read),
+      note(file, 3, "Grouped", grouped, "1000000000000000000"),
+      note(file, 4, "Picked", hex, read),
+    ])
+  })
+
+  it("keeps the digits of a large whole number in the YAML inside it, and reads 010 there as 10", async () => {
+    const exact = "9007199254740993"
+    const hex = "0x1234567890abcdef"
+    const read = "1311768467294899695"
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      `  - { name: Text, default: ${exact} }`,
+      `  - { name: Hex, default: ${hex} }`,
+      `  - { name: TooLarge, type: int, default: ${exact} }`,
+      "  - { name: Large, type: int, default: 10000000000000000 }",
+      `  - { name: Items, type: list, default: [${exact}, ${hex}] }`,
+      `  - { name: Choice, type: enum, options: [${exact}], default: ${exact} }`,
+      "  - { name: Ten, default: 010 }",
+      `  - { name: Pairs, type: map, default: { ${exact}: ${exact} } }`,
+      `  - { name: Picked, type: list, x-options: ["${exact}"], default: [${exact}] }`,
+      `  - { name: Last, order: ${exact}, default: a }`,
+    ])
+    const [fields, errors] = await withSession(runbook, (s) =>
+      Effect.all([s.fields("config"), s.errors("config")]),
+    )
+    expect(fields).toEqual([
+      ["Text", shown(exact)],
+      ["Hex", shown(read)],
+      ["TooLarge", shown(exact)],
+      ["Large", shown(10000000000000000)],
+      ["Items", shown([Number(exact), Number(hex)])],
+      ["Choice", shown(exact)],
+      ["Ten", shown("10")],
+      ["Pairs", shown({ [exact]: Number(exact) })],
+      ["Picked", shown([exact])],
+      ["Last", shown("a")],
+    ])
+    expect(errors).toEqual({ TooLarge: "This number is too large for Runbooks to keep exactly." })
+    expect(await noted(runbook, {})).toEqual([
+      note("The YAML in <Inputs>", 5, "Hex", hex, read),
+      note("The YAML in <Inputs>", 10, "Ten", "010", "10"),
+    ])
+  })
+
+  it("refuses a large whole number as a `name` or a `description` in the YAML inside it, as it refuses 7", async () => {
+    const refusedAs = async (number: string) =>
+      JSON.stringify(
+        await openErrors(
+          fenced('<Inputs id="config">', [
+            "variables:",
+            `  - { name: ${number} }`,
+            `  - { name: Described, description: ${number} }`,
+          ]),
+        ),
+      ).replaceAll(String(Number(number)), "N")
+    const seven = await refusedAs("7")
+    expect(seven).toContain("name")
+    expect(seven).toContain("description")
+    expect(await refusedAs("9007199254740993")).toBe(seven)
+  })
+
+  it("starts a float field of the YAML inside it with any whole number, however large", async () => {
+    const errors = await withSession(
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - { name: Exact, type: float, default: 10000000000000000 }",
+        "  - { name: Rounded, type: float, default: 9007199254740993 }",
+      ]),
+      (s) => s.errors("config"),
+    )
+    expect(errors).toEqual({})
+  })
+
   it("leaves a number whose text needs an exponent as the number, in its file", () => {
     for (const written of ["0.0000001", "1e21"]) {
       const { spec } = Result.getOrThrow(
@@ -633,6 +740,12 @@ describe("Inputs", () => {
           "    type: map",
           "    x-schema: { 1_0: int }",
           "    default: { a: { 1_0: 010 } }",
+          "  - name: Size",
+          "    type: int",
+          "    default: 10000000000000000",
+          "  - name: AtSize",
+          "    default: yes it is",
+          "    x-show-when: { Size: 10000000000000000 }",
         ].join("\n"),
       },
     )
@@ -645,6 +758,8 @@ describe("Inputs", () => {
       ["Some", shown(["8", "10", "3"])],
       ["Picks", shown("10")],
       ["Entry", shown({ a: { 10: 8 } })],
+      ["Size", shown(10000000000000000)],
+      ["AtSize", shown("yes it is")],
     ])
     const { spec } = Result.getOrThrow(
       readBoilerplateFile(
@@ -990,6 +1105,27 @@ describe("Inputs", () => {
       { Region: "us-east-1", Count: 3 },
       { Region: "ap-south-1", Count: 3 },
     ])
+  })
+
+  it("can't be submitted before the runbook is trusted, and gives a task its values once it is", async () => {
+    const runbook = `${CONFIG}\n\n<Echo id="deploy" inputsId="config" />`
+    const runs = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const held: BlockStatus = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }
+          expect(yield* s.status("config")).toEqual(held)
+          expect(yield* s.submit("config")).toEqual({ _tag: "Refused", reason: held })
+          yield* s.trusted
+          expect(yield* s.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* s.run("deploy")
+          return s.runs
+        }),
+      {},
+      undefined,
+      "untrusted",
+    )
+    expect(runs).toEqual([{ Region: "us-east-1", Count: 3 }])
   })
 
   it("holds a reader on a required field empty to start with until a Submit, then gives it only valid values", async () => {

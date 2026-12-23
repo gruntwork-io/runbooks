@@ -845,4 +845,29 @@ test.describe("Find in page", () => {
       await input.evaluate((i: HTMLInputElement) => [i.selectionStart, i.selectionEnd]),
     ).toEqual([0, 6])
   })
+
+  test("opens while a runbook that is opening isn't drawn yet, with the words looked for before", async ({
+    launch,
+  }, testInfo) => {
+    await launchOn(launch, testInfo, RUNBOOK, "Find in page")
+    await openFind()
+    await page.keyboard.type("needle")
+    await expect(findStatus()).toHaveText("1 of 3")
+
+    await page.evaluate((mac) => {
+      const seen = new MutationObserver(() => {
+        if (document.querySelector(".runbook-column[data-opening]") === null) return
+        seen.disconnect()
+        document.body.dataset["asked"] = ""
+        const keys = { key: "f", code: "KeyF", metaKey: mac, ctrlKey: !mac }
+        setTimeout(() => window.dispatchEvent(new KeyboardEvent("keydown", keys)))
+      })
+      seen.observe(document.body, { childList: true, subtree: true })
+    }, process.platform === "darwin")
+    await clickMenuItem(app, ["File", "Start New Session"])
+
+    await expect(page.locator("body[data-asked]")).toHaveCount(1)
+    await expect(page.getByRole("textbox", { name: "Find in runbook" })).toBeFocused()
+    await expect(findStatus()).toHaveText("1 of 3")
+  })
 })

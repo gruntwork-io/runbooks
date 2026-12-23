@@ -15,10 +15,10 @@ export const agentAccessCommands =
     {
       _tag: "Action",
       id: "agentAccess",
-      group: "Help",
+      group: "Preferences",
       label: "AI Agent Access…",
       icon: Bot,
-      headerMenu: "Connections",
+      headerMenu: "Preferences",
       run: control.open,
     },
   ]

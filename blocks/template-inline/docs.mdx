@@ -83,6 +83,37 @@ resource "aws_instance" "app" {
 </TemplateInline>
 `````
 
+An inline template gets each number as a decimal number, so a whole number of 1,000,000 or more is written with an exponent, such as `1e+06`. Write such a number as `{{ .inputs.MaxBytes | int64 }}`, also in a `range`. To compare a number with a whole number, write `{{ if eq (int .inputs.Replicas) 5 }}`: without `int`, the comparison fails. A [`<Template>`](/authoring/blocks/template/) isn't affected.
+
+`````mdx
+<Inputs id="limits">
+```yaml
+variables:
+  - name: MaxBytes
+    type: int
+    default: 1000000
+  - name: Ports
+    type: list
+    default: [8080, 1000000]
+  - name: Replicas
+    type: int
+    default: 5
+```
+</Inputs>
+
+<TemplateInline inputsId="limits" outputPath="limits.tf">
+```hcl
+max_bytes = {{ .inputs.MaxBytes | int64 }}
+{{- range .inputs.Ports }}
+port      = {{ . | int64 }}
+{{- end }}
+{{- if eq (int .inputs.Replicas) 5 }}
+size      = "medium"
+{{- end }}
+```
+</TemplateInline>
+`````
+
 ## The file it shows
 
 The block renders its template once you trust the runbook, and again each time a value or an output it reads changes. Before you trust it, the block says so and shows nothing: a template is code, though it writes no file and runs no command.

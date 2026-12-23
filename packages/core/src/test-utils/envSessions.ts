@@ -40,6 +40,7 @@ import { SystemTrust, type SystemTrustShape } from "../services/SystemTrust.ts"
 import { testCredentialProviders } from "./TestCredentialProviders.ts"
 import { testSettingsStore } from "./TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
+import type { MemorySessionDatabase } from "./TestSessionDatabase.ts"
 import { testSessionStore } from "./TestSessionStore.ts"
 import { TOY_REGISTRY } from "./toyRegistry.ts"
 import { statusOf } from "./views.ts"
@@ -333,6 +334,7 @@ export const withEnvSession = <A>(
     readonly envPrefixes?: ReadonlyMap<BlockId, EnvPrefix>
     readonly systemTrust?: SystemTrustShape
     readonly blocks?: Registry
+    readonly database?: MemorySessionDatabase
   },
   use: UseEnvSession<A>,
 ): Promise<A> => {
@@ -448,7 +450,9 @@ export const withEnvSession = <A>(
       Effect.provide(setup.settings ?? testSettingsStore()),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
-      Effect.provide(testSessionStore()),
+      Effect.provide(
+        testSessionStore(setup.database === undefined ? {} : { database: setup.database }),
+      ),
       Effect.provide(Layer.merge(setup.fileSystem, setup.spawner)),
       Effect.provideService(Caller, { origin: "person" }),
       (effect) => {

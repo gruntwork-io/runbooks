@@ -1,6 +1,6 @@
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, sizeWindow, test, trust } from "./fixtures.ts"
 import { forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
@@ -46,19 +46,45 @@ const instance = () =>
         return [200, [{ name: "trunk" }]]
       case page1("/repos/acme/secrets/tags"):
         return [200, []]
+      case `${API}/orgs/zeta`:
+        return [200, { login: "zeta" }]
+      case page1("/orgs/zeta/repos"):
+        return [200, MANY.map((name, at) => repo(100 + at, name, false, "main", "zeta"))]
+      case page1("/repos/zeta/site-20/branches"):
+        return [200, [{ name: "main" }]]
+      case page1("/repos/zeta/site-20/tags"):
+        return [200, []]
       default:
         return [404, { message: "Not Found" }]
     }
   })
 
-const repo = (id: number, name: string, hidden: boolean, defaultBranch: string) => ({
+const MANY = ["quartz", ...Array.from({ length: 30 }, (_, at) => `site-${at + 10}`)]
+
+const repo = (
+  id: number,
+  name: string,
+  hidden: boolean,
+  defaultBranch: string,
+  owner = "acme",
+) => ({
   id,
   name,
-  full_name: `acme/${name}`,
+  full_name: `${owner}/${name}`,
   private: hidden,
   default_branch: defaultBranch,
-  owner: { id: 1, login: "acme" },
+  owner: { id: 1, login: owner },
 })
+
+const signIn = async (page: Page, host: string) => {
+  const git = blockOf(page, "git")
+  await git.getByRole("tab", { name: "Personal Access Token" }).click()
+  await git.getByLabel("GitHub host:").selectOption({ label: "Other instance…" })
+  await git.getByRole("textbox", { name: "GitHub host" }).fill(host)
+  await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
+  await git.getByRole("button", { name: "Authenticate" }).click()
+  await expect(git.getByText("Signed in.")).toBeVisible()
+}
 
 test.describe("GitClone's repository browsers in the window", () => {
   test("browse the account signed in to, fill the Git URL and the Ref, and say an SSH URL on its host doesn't use the sign-in", async ({
@@ -80,13 +106,7 @@ test.describe("GitClone's repository browsers in the window", () => {
       await expect(url).toBeVisible()
       await expect(browse).toHaveCount(0)
 
-      const git = blockOf(page, "git")
-      await git.getByRole("tab", { name: "Personal Access Token" }).click()
-      await git.getByLabel("GitHub host:").selectOption({ label: "Other instance…" })
-      await git.getByRole("textbox", { name: "GitHub host" }).fill(forge.host)
-      await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
-      await git.getByRole("button", { name: "Authenticate" }).click()
-      await expect(git.getByText("Signed in.")).toBeVisible()
+      await signIn(page, forge.host)
 
       await expect(browse).toBeVisible()
       await expect(url).toHaveAttribute("placeholder", `https://${forge.host}/org/repo.git`)
@@ -145,6 +165,66 @@ test.describe("GitClone's repository browsers in the window", () => {
       await app.close()
       expect(secretsIn(output(), [TYPED])).toEqual([])
       expect(filesHolding(userDataDir, [TYPED])).toEqual([])
+    } finally {
+      await forge.close()
+    }
+  })
+
+  test("open a list upwards from a field low in the smallest window, with the picked row and the search field in view, and keep it there when a search leaves one row", async ({
+    launch,
+  }) => {
+    const forge = await instance()
+    try {
+      const { app, page } = await launch({
+        args: [testdata("browsers")],
+        env: { NODE_EXTRA_CA_CERTS: forge.ca },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+      await sizeWindow(app, page, 1024, 600)
+      await signIn(page, forge.host)
+      const clone = blockOf(page, "clone")
+      const options = page.getByRole("option")
+      await clone.getByRole("button", { name: "Browse GitHub repositories" }).click()
+      await open(clone.getByRole("combobox", { name: /Select organization/ }))
+      await options.filter({ hasText: /^zeta$/ }).click()
+      await open(clone.getByRole("combobox", { name: /Select repository/ }))
+      await expect(options).toHaveText(MANY)
+      await options.filter({ hasText: /^site-20$/ }).click()
+
+      const field = clone.getByRole("combobox", { name: /site-20/ })
+      await expect(field).toBeEnabled()
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+      await field.evaluate((box) => box.scrollIntoView({ block: "end" }))
+      await field.click()
+      const list = page.getByRole("dialog")
+      const search = list.getByPlaceholder("Search repositories...")
+      const boxOf = async (part: Locator) => {
+        const box = await part.boundingBox()
+        if (box === null) throw new Error("It isn't drawn.")
+        return { top: box.y, bottom: box.y + box.height }
+      }
+      const placed = async () => {
+        await list.evaluate(async (drawn) => {
+          await Promise.allSettled(drawn.getAnimations().map(({ finished }) => finished))
+        })
+        const [own, closed] = [await boxOf(list), await boxOf(field)]
+        expect(own.top, "the list's top is inside the window").toBeGreaterThanOrEqual(0)
+        expect(own.bottom, "the list is above its field").toBeLessThanOrEqual(closed.top)
+        expect(closed.top, "the field is low in the window").toBeGreaterThan(400)
+        expect(closed.top, "the field is in the window").toBeLessThan(600)
+        return own.top
+      }
+      await expect(search).toBeInViewport({ ratio: 0.9 })
+      await expect(page.getByRole("option", { selected: true })).toHaveText("site-20")
+      await expect(options.filter({ hasText: /^site-20$/ })).toBeInViewport({ ratio: 0.99 })
+      const top = await placed()
+
+      await search.fill("quartz")
+      await expect(options).toHaveText(["quartz"])
+      await expect(options).toBeInViewport({ ratio: 0.99 })
+      await expect(search).toBeInViewport({ ratio: 0.9 })
+      expect(await placed(), "the list stays where it opened").toBeCloseTo(top, 0)
     } finally {
       await forge.close()
     }

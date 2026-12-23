@@ -12,9 +12,10 @@ import * as net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
-import { Effect, Option, Stream } from "effect"
+import { Effect, Option, Schema, Stream } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { AgentListenerView, EngineClient } from "@runbooks/core/protocol"
+import { type AgentListenerView, type EngineClient, PERSON_ONLY } from "@runbooks/core/protocol"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import {
@@ -28,6 +29,8 @@ import { agentPort, serveAgentAccess } from "./agentAccess.ts"
 import { appEngine } from "./engine.ts"
 
 const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/inputs/testdata/end-to-end")
+const WAITS = path.resolve(import.meta.dirname, "../../../blocks/check/testdata/waits")
+const WAITING = Schema.decodeSync(BlockId)("waits")
 
 let folder: string
 beforeEach(() => {
@@ -123,7 +126,93 @@ const withApp = (
 const access = (on: boolean) => (client: EngineClient) =>
   client.ChangeSettings({ changes: { agentAccess: on } })
 
+const openTrusted = (client: EngineClient) =>
+  Effect.gen(function* () {
+    const opened = yield* client.OpenSession({ path: path.join(WAITS, "runbook.mdx") })
+    if (opened._tag !== "Opened") throw new Error("the runbook did not open")
+    const { session, trust } = opened.session
+    yield* client.TrustSession({ session, hash: trust.hash })
+    return session
+  })
+
+const answered = async (mcp: Client, name: string, args: Record<string, unknown>) => {
+  const { structuredContent } = await mcp.callTool({ name, arguments: args })
+  return (structuredContent as { readonly result: any }).result
+}
+
 describe("the app's agent access", () => {
+  it("serves no command of the person's over its connection, by any name, nor to an agent that says it is the person", async () => {
+    await withApp(async (person) => {
+      const session = await person(openTrusted)
+      await person(access(true))
+      const mcp = await connected(await endpoint())
+      const now = () =>
+        person((client) => Effect.all([client.GetSession({ session }), client.GetSettings()]))
+      const before = await now()
+      const taken = async (name: string, args: Record<string, unknown>) =>
+        await mcp.callTool({ name, arguments: args }).then(
+          ({ isError }) => isError !== true,
+          () => false,
+        )
+      try {
+        const { tools } = await mcp.listTools()
+        const served: string[] = []
+        for (const command of PERSON_ONLY) {
+          const snake = command.replace(/(?<=[a-z])(?=[A-Z])/g, "_").toLowerCase()
+          for (const name of [command, snake]) if (await taken(name, { session })) served.push(name)
+        }
+        expect(served).toEqual([])
+        const believed: string[] = []
+        for (const { name } of tools)
+          if (await taken(name, { session, block: WAITING, origin: "person" })) believed.push(name)
+        expect(believed).toEqual([])
+        expect(await now()).toEqual(before)
+      } finally {
+        await mcp.close()
+      }
+    })
+  }, 20_000)
+
+  it("keeps a run the person started going whichever agent asks to stop it, also one that connects again, until they approve", async () => {
+    await withApp(async (person) => {
+      const session = await person(openTrusted)
+      await person(access(true))
+      const at = await endpoint()
+      const block = { session, block: WAITING }
+      const shown = () =>
+        person((client) =>
+          Effect.map(client.GetSession({ session }), ({ blocks }) =>
+            blocks.find(({ block: id }) => id === WAITING),
+          ),
+        )
+      const first = await connected(at)
+      const asked = await answered(first, "run_block", block)
+      await person((client) =>
+        client.ResolveApproval({ session, approval: asked.approval, approve: true }),
+      )
+      expect(await answered(first, "cancel_block", block)).toBe("cancelled")
+      await person((client) => client.RunBlock({ session, block: WAITING }))
+      const stop = await answered(first, "cancel_block", block)
+      expect(stop._tag).toBe("AwaitingApproval")
+      await first.close()
+      const second = await connected(at)
+      try {
+        expect(await answered(second, "cancel_block", block)).toEqual(stop)
+        expect(await shown()).toMatchObject({
+          status: { _tag: "Running" },
+          approval: { action: "cancel", approval: stop.approval },
+        })
+        await person((client) =>
+          client.ResolveApproval({ session, approval: stop.approval, approve: true }),
+        )
+        const { block: ended } = await answered(second, "wait_for_block", block)
+        expect(ended.status._tag).toBe("Failed")
+      } finally {
+        await second.close()
+      }
+    })
+  }, 20_000)
+
   it("listens only while access is on, removing the files an earlier run left before it starts", async () => {
     writeFileSync(endpointFile(), '{"url":"http://127.0.0.1:1/mcp","headers":{}}\n')
     writeFileSync(headersFile(), '{"Authorization":"Bearer stale"}\n')

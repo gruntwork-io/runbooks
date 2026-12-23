@@ -14,13 +14,13 @@ import {
   registryProblems,
   suggestsOf,
 } from "@runbooks/blocks-core/registry"
-import type { FakeScript } from "@runbooks/core/credential/fake"
 import type { ConfiguredNode } from "@runbooks/core/document/document"
 import type { TreeNode } from "@runbooks/core/document/tree"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { markdownTree } from "@runbooks/core/document/markdown"
 import { parseRunbook, writtenProps } from "@runbooks/core/document/parse"
+import { type FakeScript, fakeName } from "@runbooks/core/credential/fake"
 import { PluginEntry } from "@runbooks/core/plugin/transport"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
@@ -365,6 +365,7 @@ const publishes = (block: (typeof CREDENTIAL_BLOCKS)[number], name: string): boo
 const NOT_SECRETS: ReadonlySet<string> = new Set([
   "AWS_PROFILE", // A profile's name, which grants nothing alone.
   "AWS_DEFAULT_PROFILE", // A profile's name, which grants nothing alone.
+  "AWS_ROLE_ARN", // A role's name, which grants nothing alone.
   "AZURE_CONFIG_DIR",
   "AZURE_EXTENSION_DIR",
   "ARM_USE_CLI",
@@ -440,6 +441,36 @@ describe("every credential block's envNames", () => {
       }),
     ).toEqual([])
   })
+})
+
+describe("every credential block's envGroups", () => {
+  const secretInFake = (provider: string): ReadonlySet<string> => {
+    const script = (fakeScripts as { readonly [name: string]: FakeScript })[provider]
+    if (script === undefined) return new Set()
+    const parts = Object.entries(script.parts ?? {}).flatMap(([part, { sensitive }]) =>
+      sensitive === true ? [part] : [],
+    )
+    return new Set([
+      ...["token", ...parts].flatMap((part) => fakeName(script, part)),
+      ...(script.tokenVariable === undefined ? [] : [script.tokenVariable]),
+      ...(script.moreTokenVariables ?? []),
+    ])
+  }
+
+  it("has a block with a group to hold to them", () => {
+    expect(CREDENTIAL_BLOCKS.filter((block) => (block.envGroups ?? []).length > 0)).not.toEqual([])
+  })
+
+  for (const block of CREDENTIAL_BLOCKS)
+    it(`${block.name}: each group has two names or more, each in envNames, in no other group and none a secret`, () => {
+      const groups = block.envGroups ?? []
+      const names = groups.flat()
+      const secrets = secretInFake(block.provider)
+      expect(groups.filter((group) => group.length < 2)).toEqual([])
+      expect(names.filter((name) => !block.envNames.includes(name))).toEqual([])
+      expect(names.filter((name, at) => names.indexOf(name) !== at)).toEqual([])
+      expect(names.filter((name) => secrets.has(name))).toEqual([])
+    })
 })
 
 describe("a task's prop whose names envFrom holds now", () => {

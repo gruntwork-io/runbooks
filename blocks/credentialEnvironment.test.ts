@@ -9,11 +9,13 @@ import {
   fakeName,
 } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
+import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import type { Caller } from "@runbooks/core/protocol"
 import { type EnvSession, withEnvSession } from "@runbooks/core/test-utils/envSessions"
 import { eventually } from "@runbooks/core/test-utils/eventually"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { takesTypedSecret, typedSecretMethod } from "@runbooks/core/test-utils/typedSecret"
 import { asCredential } from "@runbooks/core/test-utils/views"
 import * as fakes from "./fakes.ts"
 import * as inProcess from "./inProcess.ts"
@@ -25,6 +27,16 @@ const credentialTags = Object.keys(registry).flatMap((tag) =>
   ),
 )
 const scripts: { readonly [provider: string]: FakeScript } = fakes
+
+const providerLayer = withInProcess(
+  Object.fromEntries(Object.entries(inProcess).map(([name, form]) => [name, form.faceValue])),
+  fakeCredentialProviders(fakes),
+)
+
+const fromVariablesOnly = new Set<string>()
+for (const { tag, block } of credentialTags)
+  if (!Object.hasOwn(scripts, block.provider) && !(await takesTypedSecret(block, providerLayer)))
+    fromVariablesOnly.add(tag)
 
 const RUNBOOK = "/rb/runbook.mdx"
 const PREFIX = "LOGIN_"
@@ -39,7 +51,10 @@ const EVERY_OWN = Object.assign({}, ...credentialTags.map(({ block }) => ownValu
 const without = (env: Readonly<Record<string, string>>, names: ReadonlyArray<string>) =>
   Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name)))
 
-const FORGE_TOKENS = ["GITHUB_TOKEN", "GITLAB_TOKEN"]
+const secretsOf = (block: CredentialBlock<unknown>, prefix: string) =>
+  Object.fromEntries(
+    block.envNames.filter(isSecretName).map((name) => [`${prefix}${name}`, TYPED_SECRET]),
+  )
 
 const loginEnvironment = (script: FakeScript, login: FakeLogin, prefix: string) => ({
   ...Object.fromEntries(
@@ -87,10 +102,7 @@ const withRunbook = <A>(
       processEnvironment,
       fileSystem: makeTestFileSystem({ [RUNBOOK]: runbook }),
       spawner: makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
-      providers: withInProcess(
-        Object.fromEntries(Object.entries(inProcess).map(([name, form]) => [name, form.faceValue])),
-        fakeCredentialProviders(fakes),
-      ),
+      providers: providerLayer,
       blocks: registry,
     },
     use,
@@ -131,28 +143,25 @@ describe("the person's own environment and the sign-in blocks", () => {
 
     const script = Object.hasOwn(scripts, block.provider) ? scripts[block.provider] : undefined
     const firstLogin = script?.logins[0]
-    const signInBlock =
-      script === undefined
-        ? `<${tag} id="login" title="Sign in" detectCredentials={false} />`
-        : `<${tag} id="login" title="Sign in" detectCredentials={[{ env: { prefix: "${PREFIX}" } }]} />`
+    const detects = script !== undefined || fromVariablesOnly.has(tag)
+    const signInBlock = !detects
+      ? `<${tag} id="login" title="Sign in" detectCredentials={false} />`
+      : `<${tag} id="login" title="Sign in" detectCredentials={[{ env: { prefix: "${PREFIX}" } }]} />`
     const prefixed =
-      script === undefined || firstLogin === undefined
-        ? {}
-        : loginEnvironment(script, firstLogin, PREFIX)
+      script !== undefined && firstLogin !== undefined
+        ? loginEnvironment(script, firstLogin, PREFIX)
+        : fromVariablesOnly.has(tag)
+          ? secretsOf(block, PREFIX)
+          : {}
     const signIn = (rb: EnvSession) =>
       Effect.gen(function* () {
-        if (script !== undefined) {
+        if (detects) {
           yield* rb.until("login", "Found")
           yield* rb.act("login", { _tag: "Confirm" })
         } else {
           const signedOut = yield* rb.until("login", "SignedOut")
           const methods = signedOut._tag === "SignedOut" ? signedOut.methods : []
-          const method = methods.find(
-            ({ fields, unavailable }) =>
-              unavailable === undefined &&
-              fields.some(({ secret }) => secret) &&
-              fields.every(({ required, secret }) => secret || !required),
-          )
+          const method = typedSecretMethod({ methods })
           if (method === undefined) return yield* Effect.die(`${tag} takes no typed secret`)
           yield* rb.act("login", {
             _tag: "SignIn",
@@ -216,7 +225,7 @@ describe("the person's own environment and the sign-in blocks", () => {
       const login = script?.logins[0]
       const found =
         script === undefined || login === undefined
-          ? Object.fromEntries(FORGE_TOKENS.map((name) => [name, TYPED_SECRET]))
+          ? secretsOf(block, "")
           : loginEnvironment(script, login, "")
       expect(Object.keys(found).length).toBeGreaterThan(0)
       const env = await runEnvironment(

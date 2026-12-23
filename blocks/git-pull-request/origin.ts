@@ -4,9 +4,13 @@ import {
   CredentialFailure,
   type GitCredentialRef,
 } from "@runbooks/blocks-core/contract"
-import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
+import { isGitHubHost, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { githubRepoProblem } from "@runbooks/core/domain/git/github-name"
-import { gitHostFromRemoteUrl, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
+import {
+  DEFAULT_GITLAB_HOST,
+  gitHostFromRemoteUrl,
+  tryNormalizeGitLabHost,
+} from "@runbooks/core/domain/git/gitlab-host"
 import { type GitRemoteOwnerRepo, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
 import {
@@ -89,6 +93,18 @@ export const gitCredentialOf = (
   })
 }
 
+const tokenFix = (origin: string): string => {
+  const known = isGitHubHost(origin)
+    ? "github"
+    : origin === DEFAULT_GITLAB_HOST
+      ? "gitlab"
+      : undefined
+  const { github, gitlab } = TOKEN_VARIABLES
+  return known === undefined
+    ? `If ${origin} is a GitHub Enterprise server, give this block a token for it, with ${github.host}=${origin}, or if it is a self-managed GitLab, with ${gitlab.host}=${origin}, then run it again.`
+    : `Give this block a token for ${origin}, with ${TOKEN_VARIABLES[known].host}=${origin}, then run it again.`
+}
+
 export const providerByOrigin = (
   tokens: ReadonlyArray<VariablesToken>,
   remoteUrl: string,
@@ -109,7 +125,7 @@ export const providerByOrigin = (
     refusedFor(
       "otherHost",
       two === undefined
-        ? `${tokens.length === 2 ? "Neither" : "No"} token is for ${origin}, the host of this repository's origin: ${tokens.map((token) => `${token.variable} is ${token.isFor}`).join(", and ")}. Give this block a token for ${origin}, with ${TOKEN_VARIABLES.github.host}=${origin} or ${TOKEN_VARIABLES.gitlab.host}=${origin}, then run it again.`
+        ? `${tokens.length === 2 ? "Neither" : "No"} token is for ${origin}, the host of this repository's origin: ${tokens.map((token) => `${token.variable} is ${token.isFor}`).join(", and ")}. ${tokenFix(origin)}`
         : `${one?.variable} and ${two.variable} are both for ${origin}, so this block can't tell where to open the request. Set provider="github" or provider="gitlab".`,
       undefined,
     ),

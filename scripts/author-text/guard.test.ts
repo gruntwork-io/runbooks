@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test"
-import { Effect, Layer, Schema, Stream } from "effect"
+import { DateTime, Effect, Layer, Schema, Stream } from "effect"
 import * as registry from "@runbooks/blocks"
 import { suggestsOf } from "@runbooks/blocks-core/registry"
 import * as fakeScripts from "@runbooks/blocks/fakes"
@@ -8,7 +8,7 @@ import { ConfigError } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invisible"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineClient, SessionView } from "@runbooks/core/protocol"
+import type { EngineClient, LaunchNotice, SessionView } from "@runbooks/core/protocol"
 import { memorySessionDatabase } from "@runbooks/core/test-utils/TestSessionDatabase"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -266,6 +266,8 @@ function drawn(
   instructionMode: boolean,
   provider?: Hostility,
   altered?: (view: SessionView) => SessionView,
+  ranBefore?: SessionView["blocks"][number]["block"],
+  notice?: LaunchNotice,
 ): Promise<{
   raw: ReadonlyArray<string>
   shown: string
@@ -319,14 +321,16 @@ function drawn(
   return Effect.runPromise(
     Effect.gen(function* () {
       const engine: EngineClient = yield* makeInProcessClient("person")
-      const client: EngineClient =
-        altered === undefined
-          ? engine
-          : ({
-              ...engine,
+      const client = {
+        ...engine,
+        ...(altered === undefined
+          ? {}
+          : {
               GetSession: (payload: { readonly session: SessionView["session"] }) =>
                 Effect.map(engine.GetSession(payload), altered),
-            } as unknown as EngineClient)
+            }),
+        ...(notice === undefined ? {} : { GetLaunchNotice: () => Effect.succeed(notice) }),
+      } as unknown as EngineClient
       const session = yield* client.OpenSession({ path: RUNBOOK })
       if (session._tag !== "Opened")
         return { raw: [`not opened: ${session._tag}`], shown: "", suggested: [] }
@@ -334,6 +338,13 @@ function drawn(
         session: session.session.session,
         hash: session.session.trust.hash,
       })
+      if (ranBefore !== undefined) {
+        const run = { session: session.session.session, block: ranBefore }
+        ending.exit = 0
+        yield* client.RunBlock(run)
+        yield* client.WaitForBlock(run)
+        ending.exit = 1
+      }
       const commands = makeWindowCommands(client)
       render(createElement(App, { engine: client, commands, version: "0.0.0" }))
       const user = userEvent.setup()
@@ -374,6 +385,10 @@ function drawn(
         )
       yield* settle
       scan("the page")
+      if (notice !== undefined) {
+        cleanup()
+        return { raw: [...raw], shown: shown.join("\n"), suggested: [] }
+      }
       if (provider === "words") {
         for (const use of buttons(/^Use this login$/u)) {
           yield* Effect.promise(() => user.click(use))
@@ -509,14 +524,31 @@ function drawn(
       }
       act(() => commands.setPalette(true))
       yield* settle
-      const nouns = commands
-        .commands({ ...commands.now(), ...commands.published.get() })
-        .flatMap((command) => (command._tag === "Choices" ? [command.noun] : []))
-      for (const noun of nouns) {
+      const type = function* (value: string) {
         const search = body.querySelector("[cmdk-input]")
-        if (search !== null) fireEvent.change(search, { target: { value: noun } })
+        if (search !== null) fireEvent.change(search, { target: { value } })
         yield* settle
         scan("the command palette")
+      }
+      const { allRows, navigation } = commands.published.get()
+      // What brings the runbook's rows up: a chapter's noun, and a letter most titles hold.
+      for (const typed of [navigation?.pages?.noun ?? "chapter", "e"]) yield* type(typed)
+      yield* type("")
+      const lists = commands
+        .commands({ ...commands.now(), ...commands.published.get() })
+        .flatMap((command) => (command._tag === "Choices" ? [command.label] : []))
+      if (allRows?.().some((row) => row.kind !== "chapter") === true)
+        lists.push("Jump to Section or Step…")
+      for (const label of lists) {
+        const row = [...body.querySelectorAll<HTMLElement>("[cmdk-item]")].find((each) =>
+          each.textContent?.startsWith(label),
+        )
+        if (row === undefined) throw new Error(`The palette doesn't list ${label}`)
+        yield* Effect.promise(() => user.click(row))
+        yield* settle
+        scan("a list of the command palette")
+        yield* Effect.promise(() => user.keyboard("{Backspace}"))
+        yield* settle
       }
       const result = { raw: [...raw], shown: shown.join("\n"), suggested }
       cleanup()
@@ -641,6 +673,85 @@ describe("a session that says why it holds back a reload, isn't watching and isn
         WATCH.unwatched,
         WATCH.notSaved,
       ])
+    },
+    60_000,
+  )
+})
+
+const RESUMED = `# Resumed
+
+<Command id="one" command="true" />
+
+<Command id="two" title="${h("next.title")}" command="true" />
+`
+
+describe("the notice of a resumed session, above the page, with a next step that hides characters", () => {
+  it("names the step with each of them shown", async () => {
+    const { raw, shown } = await drawn(
+      {
+        ...PROSE_DOCUMENT,
+        fixture: "next step",
+        files: { [RUNBOOK]: RESUMED },
+        plain: { [RUNBOOK]: RESUMED },
+        labels: ["next.title"],
+        ownLabels: 1,
+      },
+      false,
+      undefined,
+      (view) => ({ ...view, resumed: { lastUsed: DateTime.nowUnsafe(), problems: [] } }),
+      "one" as SessionView["blocks"][number]["block"],
+    )
+    expect(raw).toEqual([])
+    expect(shown).toContain(`Next: ${markedOneLine(h("next.title"))}.`)
+  }, 60_000)
+})
+
+const LAUNCH_LABELS = ["launch.name", "launch.from", "launch.message", "launch.file"]
+const LAUNCH_ERROR = new ConfigError({
+  code: "badProp",
+  message: h("launch.message"),
+  location: {
+    file: `/rb/${h("launch.file")}`,
+    span: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } },
+  },
+})
+const notOpened = (
+  reason: Extract<LaunchNotice, { readonly _tag: "NotOpened" }>["reason"],
+): LaunchNotice => ({
+  _tag: "NotOpened",
+  name: h("launch.name"),
+  from: `/rb/${h("launch.from")}`,
+  runbook: RUNBOOK,
+  reason,
+  retry: "offered",
+})
+
+describe("the dialog for a runbook that can't be opened, with a path and errors that hide characters", () => {
+  it.each<[string, LaunchNotice, ReadonlyArray<string>]>([
+    ["errors", notOpened({ _tag: "Invalid", errors: [LAUNCH_ERROR], count: 1 }), LAUNCH_LABELS],
+    [
+      "a reason of its own words",
+      notOpened({ _tag: "Unreadable", message: h("launch.message") }),
+      ["launch.name", "launch.from", "launch.message"],
+    ],
+    [
+      "the first of several opened",
+      { _tag: "OpenedFirst", files: 2, runbook: `/rb/${h("launch.from")}` },
+      ["launch.from"],
+    ],
+  ])(
+    "draws none of them as they are: %s",
+    async (_, notice, labels) => {
+      const { raw, shown } = await drawn(
+        { ...PROSE_DOCUMENT, labels: LAUNCH_LABELS, ownLabels: LAUNCH_LABELS.length },
+        false,
+        undefined,
+        undefined,
+        undefined,
+        notice,
+      )
+      expect(raw).toEqual([])
+      for (const label of labels) expect(shown).toContain(markedOneLine(h(label)))
     },
     60_000,
   )

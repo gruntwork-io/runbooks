@@ -8,7 +8,7 @@ import {
 import { ContentsShortcut, HeaderContents, HeaderContentsButton } from "./contents/contentsMenu.tsx"
 import { FilesButton } from "./files/filesButton.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
-import { useDocument } from "./following.ts"
+import { useDocument, useOpening } from "./following.ts"
 import { Logo } from "./logo.tsx"
 import { NextStep } from "./nextStep.tsx"
 import { HeaderMenu } from "./palette/headerMenu.tsx"
@@ -27,8 +27,11 @@ export function TitleBar({
   children,
   right,
   below,
+  counting,
 }: {
   readonly commands: WindowCommands
+  /** The steps' states aren't in, so the count would be wrong. */
+  readonly counting?: boolean | undefined
   readonly children?: ReactNode
   readonly right?: ReactNode
   readonly below?: ReactNode
@@ -38,6 +41,7 @@ export function TitleBar({
     <header
       className="app-header"
       data-mac={onMac() ? "" : undefined}
+      data-counting={counting ? "" : undefined}
       // macOS draws the window's buttons over the page, and they don't zoom with it.
       style={{ "--zoom-percent": zoomPercent } as CSSProperties}
       {...FIND_IGNORE}
@@ -96,6 +100,7 @@ export function RunbookTitle({
 }) {
   const name = useSessionName() ?? session.name
   const progress = useProgress(opened)
+  const { known } = useOpening()
   const document = useDocument() ?? opened
   const runbook = runbookNameOf(document.title, session.path)
   const title = windowTitleOf(name, runbook)
@@ -109,6 +114,7 @@ export function RunbookTitle({
   return (
     <TitleBar
       commands={commands}
+      counting={!known}
       right={
         <>
           <NextStep document={document} progress={progress} />

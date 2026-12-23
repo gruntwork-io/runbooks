@@ -74,7 +74,7 @@ test.describe("Command palette", () => {
     await clickPaletteMenuItem()
     await expect(palette(page)).toBeVisible()
     await expect(palette(page).getByRole("combobox")).toBeFocused()
-    await expect(palette(page).getByRole("option", { name: /Jump to section/ })).toBeVisible()
+    await expect(palette(page).getByRole("option", { name: /Jump to Section/ })).toBeVisible()
 
     await clickPaletteMenuItem()
     await expect(palette(page), "closed by the menu item").toBeHidden()
@@ -140,7 +140,7 @@ test.describe("Command palette", () => {
     await expect(menu).toBeFocused()
   })
 
-  test("Jump to section scrolls the runbook to the chosen heading", async () => {
+  test("Jump to Section or Step… scrolls the runbook to the chosen heading", async () => {
     const runbook = page.getByRole("main")
     const verify = runbookHeading(page, "Verify")
     expect(await runbook.evaluate((el) => el.scrollTop)).toBe(0)
@@ -155,17 +155,14 @@ test.describe("Command palette", () => {
     await expect.poll(() => runbook.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
   })
 
-  test("typing a heading's name jumps to it without the Jump to section step", async () => {
+  test("typing a heading's name jumps to it without the Jump to Section or Step… step", async () => {
     const verify = runbookHeading(page, "Verify")
+    const row = palette(page).getByRole("option", { name: "Verify", exact: true })
     await openPalette(page)
-    await expect(
-      palette(page).getByRole("option", { name: /Jump to section › Verify/ }),
-    ).toBeHidden()
+    await expect(row).toBeHidden()
 
     await page.keyboard.type("verify")
-    await expect(
-      palette(page).getByRole("option", { name: /Jump to section › Verify/ }),
-    ).toBeVisible()
+    await expect(row).toBeVisible()
     await page.keyboard.press("Enter")
 
     await expect(palette(page)).toBeHidden()
@@ -216,7 +213,7 @@ test.describe("Command palette in a runbook with chapters", () => {
     path.join(import.meta.dirname, "..", "blocks", "chapter", "testdata", "chapters"),
   )
 
-  test("Go to chapter… shows the chapter picked, and Jump to section lists the sections on screen", async ({
+  test("Go to Chapter… shows the chapter picked, and Jump to Section or Step… lists every chapter's", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [chapters] })
@@ -227,13 +224,22 @@ test.describe("Command palette in a runbook with chapters", () => {
     await expect(bar).toContainText("Chapter 1 of 3 · Set up")
     const options = palette(page).getByRole("option")
 
+    const all = [
+      "Name the appSet up",
+      "appSet up",
+      "Prepare a workspaceSet up",
+      "Deploy the appDeploy hello-world",
+      "Check the deploymentVerify",
+      "Check that the app is upVerify",
+      "Finish the runbookVerify",
+    ]
     await openPalette(page)
     await run(page, "jump")
-    await expect(options).toHaveText(["Chapters", "Name the app", "Prepare a workspace"])
+    await expect(options).toHaveText(all)
     await page.keyboard.press("Escape")
 
     await openPalette(page)
-    await expect(palette(page).getByRole("option", { name: /Go to chapter…/ })).toHaveText(
+    await expect(palette(page).getByRole("option", { name: /Go to Chapter…/ })).toHaveText(
       /3 chapters/,
     )
     await run(page, "go to chapter")
@@ -248,15 +254,15 @@ test.describe("Command palette in a runbook with chapters", () => {
 
     await openPalette(page)
     await run(page, "jump")
-    await expect(options).toHaveText(["Chapters", "Check the deployment"])
-    await run(page, "check")
+    await expect(options, "from the third chapter").toHaveText(all)
+    await run(page, "check the deployment")
     await expect(palette(page)).toBeHidden()
     await expect(runbookHeading(page, "Check the deployment")).toBeInViewport()
     expect(await refused()).toEqual([])
   })
 })
 
-test.describe("Command palette, back from Go to chapter… with nothing typed", () => {
+test.describe("Command palette, back from Go to Chapter… with nothing typed", () => {
   const chapters = fs.realpathSync(
     path.join(import.meta.dirname, "..", "blocks", "chapter", "testdata", "chapters"),
   )
@@ -268,9 +274,9 @@ test.describe("Command palette, back from Go to chapter… with nothing typed", 
     await openPalette(page)
     const field = palette(page).getByRole("combobox")
     await run(page, "go to chapter")
-    await expect(field).toHaveAttribute("placeholder", "Go to chapter…")
+    await expect(field).toHaveAttribute("placeholder", "Go to Chapter…")
     await page.keyboard.press("Backspace")
-    await expect(field).toHaveAttribute("placeholder", "Type a command or search…")
+    await expect(field).toHaveAttribute("placeholder", "Type a command, chapter, section or step")
 
     await expect.poll(() => highlight(page)).toEqual({ ...FIRST_IN_VIEW, named: true })
     await expect(palette(page).getByRole("option", { selected: true })).toHaveText(/^Open Runbook…/)
@@ -288,7 +294,7 @@ test.describe("Command palette in a runbook with a closed <details>", () => {
     "Outside the details.",
   ].join("\n\n")
 
-  test("Jump to section lists a heading the closed <details> hides, and opens it on the way there", async ({
+  test("Jump to Section or Step… lists a heading the closed <details> hides, and opens it on the way there", async ({
     launch,
   }, testInfo) => {
     const { page } = await launch({ args: [written(testInfo.outputPath("runbook"), FOLDED)] })
@@ -300,7 +306,7 @@ test.describe("Command palette in a runbook with a closed <details>", () => {
 
     await openPalette(page)
     await run(page, "jump")
-    await expect(options).toHaveText(["Folded", "Hidden step", "Shown step"])
+    await expect(options).toHaveText(["Hidden step", "Shown step"])
     await run(page, "hidden step")
     await expect(palette(page)).toBeHidden()
     await expect(runbookHeading(page, "Hidden step")).toBeVisible()
@@ -377,12 +383,30 @@ test.describe("Command palette's headings in notes and parts", () => {
 
     await openPalette(page)
     await run(page, "jump")
-    await expect(options).toHaveText(["Headings", "Before you start", "A heading in a note"])
+    await expect(options).toHaveText([
+      "Before you start",
+      "ChooseSet up",
+      "A heading in a noteSet up",
+      "Two deepClose down",
+      "FinishClose down",
+      "The endClose down",
+    ])
+    await page.keyboard.press("Escape")
+
+    const notShown = palette(page).getByRole("option", { name: "Only on the left, Set up" })
+    await openPalette(page)
+    await page.keyboard.type("only on the left")
+    await expect(options).toHaveText([/^Find "only on the left"/])
     await page.keyboard.press("Escape")
 
     await page.locator("#runbook-block-choose").getByRole("button", { name: "Run" }).click()
     await expect(runbookHeading(page, "Only on the left")).toBeAttached()
     await expect(runbookHeading(page, "Only on the left")).not.toHaveCSS("display", "none")
+
+    await openPalette(page)
+    await page.keyboard.type("only on the left")
+    await expect(notShown).toBeVisible()
+    await page.keyboard.press("Escape")
 
     await test.step("a part that shows, under Files", async () => {
       await page.locator(".header-files").click()
@@ -502,7 +526,7 @@ test.describe("Command palette's highlighted row", () => {
   })
 
   async function downToJump() {
-    const jump = palette(page).getByRole("option", { name: /Jump to section…/ })
+    const jump = palette(page).getByRole("option", { name: /Jump to Section or Step…/ })
     for (let row = (await highlight(page)).place; row < 20; row++) {
       if ((await jump.getAttribute("aria-selected")) === "true") break
       await page.keyboard.press("ArrowDown")
@@ -558,10 +582,10 @@ test.describe("Command palette's highlighted row", () => {
     await page.keyboard.press("Enter")
     await expect.poll(() => highlight(page)).toMatchObject({ inView: true })
     await expect(jump).toHaveAttribute("aria-selected", "true")
-    await expect(field).toHaveAttribute("placeholder", "Type a command or search…")
+    await expect(field).toHaveAttribute("placeholder", "Type a command, chapter, section or step")
 
     await page.keyboard.press("Enter")
-    await expect(field).toHaveAttribute("placeholder", "Jump to section…")
+    await expect(field).toHaveAttribute("placeholder", "Jump to Section or Step…")
   })
 
   test("is not run by the repeats of the Enter that brought it into view, and is by a new press", async () => {
@@ -579,21 +603,21 @@ test.describe("Command palette's highlighted row", () => {
     for (let held = 0; held < 4; held++) await page.keyboard.down("Enter")
     await expect.poll(() => highlight(page)).toMatchObject({ inView: true })
     await expect(jump).toHaveAttribute("aria-selected", "true")
-    await expect(field).toHaveAttribute("placeholder", "Type a command or search…")
+    await expect(field).toHaveAttribute("placeholder", "Type a command, chapter, section or step")
 
     await page.keyboard.up("Enter")
     await page.keyboard.press("Enter")
-    await expect(field).toHaveAttribute("placeholder", "Jump to section…")
+    await expect(field).toHaveAttribute("placeholder", "Jump to Section or Step…")
   })
 
   test("is a list's first one once the list opens with nothing typed, and after each change of its text", async () => {
     await downToJump()
     await page.keyboard.press("Enter")
     const field = palette(page).getByRole("combobox")
-    await expect(field).toHaveAttribute("placeholder", "Jump to section…")
+    await expect(field).toHaveAttribute("placeholder", "Jump to Section or Step…")
     await expect.poll(() => highlight(page)).toMatchObject({ ...FIRST_IN_VIEW, named: true })
     await page.keyboard.press("End")
-    await expect.poll(() => highlight(page)).toMatchObject({ place: 30, inView: true, named: true })
+    await expect.poll(() => highlight(page)).toMatchObject({ place: 29, inView: true, named: true })
     for (const letter of ["p", "a", "r"]) {
       await page.keyboard.press(letter)
       await expect.poll(() => highlight(page)).toMatchObject({ ...FIRST_IN_VIEW, named: true })
@@ -644,7 +668,7 @@ test.describe("Command palette's highlighted row", () => {
     await page.keyboard.press("Enter")
     await expect(palette(page).getByRole("combobox")).toHaveAttribute(
       "placeholder",
-      "Jump to section…",
+      "Jump to Section or Step…",
     )
   })
 
@@ -710,12 +734,15 @@ test.describe("Command palette's highlighted row", () => {
     await openPalette(page)
 
     const field = palette(page).getByRole("combobox")
-    const jump = palette(page).getByRole("option", { name: /^Jump to section…/ })
+    const jump = palette(page).getByRole("option", { name: /^Jump to Section or Step…/ })
     const stillTyping = async (after: string) => {
       await page.keyboard.type("j")
       await expect(field, after).toHaveValue("j")
       await expect(field, after).toBeFocused()
-      await expect(field, after).toHaveAttribute("placeholder", "Type a command or search…")
+      await expect(field, after).toHaveAttribute(
+        "placeholder",
+        "Type a command, chapter, section or step",
+      )
       await page.keyboard.press("Backspace")
       await expect(field, after).toHaveValue("")
       await jump.scrollIntoViewIfNeeded()
@@ -830,10 +857,10 @@ test.describe("Command palette's highlighted row", () => {
 
   test("lets the list's scrollbar be dragged, and a row clicked", async () => {
     await palette(page)
-      .getByRole("option", { name: /Jump to section…/ })
+      .getByRole("option", { name: /Jump to Section or Step…/ })
       .click()
     const field = palette(page).getByRole("combobox")
-    await expect(field).toHaveAttribute("placeholder", "Jump to section…")
+    await expect(field).toHaveAttribute("placeholder", "Jump to Section or Step…")
     const list = palette(page).getByRole("listbox")
     const box = await boxOf(list)
     const scrolled = () => list.evaluate((element) => element.scrollTop)
@@ -869,22 +896,22 @@ test.describe("Command palette's field, over a runbook in chapters", () => {
     await openPalette(page)
   })
 
-  const goToChapter = () => palette(page).getByRole("option", { name: /Go to chapter…/ })
+  const goToChapter = () => palette(page).getByRole("option", { name: /Go to Chapter…/ })
 
   test("names the highlighted row on entering a list, in it, and after Back", async () => {
     const field = palette(page).getByRole("combobox")
     await goToChapter().click()
-    await expect(field).toHaveAttribute("placeholder", "Go to chapter…")
+    await expect(field).toHaveAttribute("placeholder", "Go to Chapter…")
     await expectNamed(page, "in the list")
     await typeAndDeleteNamed(page, "st")
     await pressNamed(page, "Backspace", "Back")
-    await expect(field).toHaveAttribute("placeholder", "Type a command or search…")
+    await expect(field).toHaveAttribute("placeholder", "Type a command, chapter, section or step")
   })
 
   test("names no row while a list is empty, on a click on its words too, and the right one once it fills", async () => {
     const field = palette(page).getByRole("combobox")
     await goToChapter().click()
-    await expect(field).toHaveAttribute("placeholder", "Go to chapter…")
+    await expect(field).toHaveAttribute("placeholder", "Go to Chapter…")
     for (let times = 0; times < 2; times++) {
       await page.keyboard.type("zz")
       await palette(page).getByText("No matching chapters.").click()
@@ -899,7 +926,7 @@ test.describe("Command palette's field, over a runbook in chapters", () => {
   test("takes what is typed after a click opens a list", async () => {
     const field = palette(page).getByRole("combobox")
     await goToChapter().click()
-    await expect(field).toHaveAttribute("placeholder", "Go to chapter…")
+    await expect(field).toHaveAttribute("placeholder", "Go to Chapter…")
     await page.keyboard.type("st")
     await expect(field).toHaveValue("st")
     await expect(palette(page).getByRole("option")).toHaveText([/^1\. Set up/])
@@ -932,5 +959,232 @@ test.describe("Command palette's field with no runbook open", () => {
       expect(await naming(page), left).toEqual({ named: "", row: "" })
     }
     await pressNamed(page, "Backspace", "nothing typed again")
+  })
+})
+
+test.describe("Command palette finds every chapter, section and step", () => {
+  const lines = (about: string) =>
+    Array.from({ length: 30 }, (_, i) => `Line ${i + 1} about ${about}.`).join("\n\n")
+  const chapter = (title: string, ...inside: ReadonlyArray<string>) =>
+    [`<Chapter title="${title}">`, ...inside, lines(title.slice(0, 20)), "</Chapter>"].join("\n\n")
+  const command = (id: string, title: string) =>
+    `<Command id="${id}" title="${title}" command="true" />`
+  const LONG = `A very long chapter ${"about the wrap-up ".repeat(16)}`.trim()
+  const LAUNCH = [
+    "# New service",
+    chapter("Set up", "## Name it", command("name", "Pick a name")),
+    chapter("Build", "## Images", command("build", "Build the image")),
+    chapter(
+      "Test",
+      command("smoke", "Run the smoke test"),
+      lines("the tests"),
+      "## Read the results",
+    ),
+    chapter("Prepare for production", "## Rollback plan", "```sh\nkubectl rollout undo\n```"),
+    chapter("Launch in production", "## Go", command("launch", "Launch it")),
+    chapter(LONG, command("tidy", "Remove the temporary branches and tickets")),
+  ].join("\n\n")
+  let app: ElectronApplication
+  let page: Page
+
+  const bar = () => page.getByRole("navigation", { name: "Chapters", exact: true })
+  const options = () => palette(page).getByRole("option")
+  const row = (name: string) => palette(page).getByRole("option", { name, exact: true })
+
+  async function search(text: string) {
+    await openPalette(page)
+    await page.keyboard.type(text)
+  }
+
+  test.beforeEach(async ({ launch }, testInfo) => {
+    ;({ app, page } = await launch({ args: [written(testInfo.outputPath("runbook"), LAUNCH)] }))
+    await expect(runbookHeading(page, "New service")).toBeVisible({ timeout: 60_000 })
+    await trust(page)
+  })
+
+  test("goes from the first chapter to a heading in another, which keeps the focus", async () => {
+    await search("roll")
+    const found = row("Rollback plan, Prepare for production")
+    await expect(options().first()).toHaveAccessibleName("Rollback plan, Prepare for production")
+    await expect(found).toHaveAttribute("aria-selected", "true")
+    await expect(found).toBeInViewport()
+    await expect(options().last()).toHaveAccessibleName('Find "roll" in runbook')
+    await expect(row("Uninstall 'runbooks' Command from PATH…")).toHaveCount(0)
+
+    await page.keyboard.press("Enter")
+    await expect(palette(page)).toHaveCount(0)
+    await expect(bar()).toContainText("Chapter 4 of 6")
+    const heading = runbookHeading(page, "Rollback plan")
+    await expect(heading).toBeFocused()
+    await expect
+      .poll(async () => {
+        const under = await boxOf(bar())
+        return Math.round((await boxOf(heading)).y - under.y - under.height)
+      })
+      .toBe(8)
+    await page.keyboard.press("Tab")
+    await expect(
+      page.getByRole("button", { name: /copy/i }).and(page.locator(":focus")),
+    ).toBeVisible()
+  })
+
+  test("goes to a step in another chapter, which keeps the focus", async () => {
+    await search("smoke")
+    await page.keyboard.press("Enter")
+    await expect(palette(page)).toHaveCount(0)
+    await expect(bar()).toContainText("Chapter 3 of 6")
+    await expect(page.locator("#runbook-block-smoke")).toBeFocused()
+  })
+
+  test("goes to a heading of the chapter on screen, over what had the focus", async () => {
+    await page.getByRole("button", { name: "Menu" }).focus()
+    await search("name it")
+    await page.keyboard.press("Enter")
+    await expect(palette(page)).toHaveCount(0)
+    await expect(runbookHeading(page, "Name it")).toBeFocused()
+  })
+
+  test("finds a chapter by its number", async () => {
+    await search("chapter 5")
+    await expect(options().first()).toHaveAccessibleName("Launch in production, Chapter 5")
+    await expect(options().first()).toContainText("Chapter 5")
+  })
+
+  test("lists every section and step in order, with their count", async () => {
+    await openPalette(page)
+    const jump = palette(page).getByRole("option", { name: /^Jump to Section or Step…/ })
+    await expect(jump).toHaveText("Jump to Section or Step…10 sections and steps")
+    await jump.click()
+    await expect(palette(page).locator("[cmdk-group-heading]")).toHaveText("Sections and steps")
+    await expect(options()).toHaveText([
+      "Name itSet up",
+      "Pick a nameSet up",
+      "ImagesBuild",
+      "Build the imageBuild",
+      "Run the smoke testTest",
+      "Read the resultsTest",
+      "Rollback planPrepare for production",
+      "GoLaunch in production",
+      "Launch itLaunch in production",
+      `Remove the temporary branches and tickets${LONG}`,
+    ])
+  })
+
+  test("cuts a long chapter title and keeps the step's title whole", async () => {
+    await resizeMainWindow(app, 1024, 600)
+    await search("temporary branches")
+    const found = options().first()
+    await expect(found).toContainText("Remove the temporary branches")
+    const cut = (part: string) =>
+      found.locator(part).evaluate((text) => text.scrollWidth > text.clientWidth)
+    expect(await cut(".palette-place-title")).toBe(false)
+    expect(await cut(".palette-place-where")).toBe(true)
+    await expect(found.locator(".palette-place-where")).toHaveCSS("font-size", "13px")
+    expect(
+      await palette(page)
+        .getByRole("listbox")
+        .evaluate((list) => list.scrollWidth - list.clientWidth),
+    ).toBe(0)
+    await found.hover()
+    await expect(found).toHaveAttribute(
+      "title",
+      `Remove the temporary branches and tickets\n${LONG}`,
+    )
+  })
+})
+
+test.describe("Command palette and Menu, the names and groups", () => {
+  let page: Page
+  let app: ElectronApplication
+
+  test.beforeEach(async ({ launch }, testInfo) => {
+    ;({ app, page } = await launch({ args: [written(testInfo.outputPath("runbook"))] }))
+    await expect(runbookHeading(page, "Command palette")).toBeVisible({ timeout: 60_000 })
+  })
+
+  test("finds each renamed command by its old name, typed whole", async () => {
+    await openPalette(page)
+    for (const [typed, name] of [
+      ["reset session", "Start New Session"],
+      ["reset", "Start New Session"],
+      ["learn more", "Documentation"],
+      ["learn", "Documentation"],
+      ["open documentation", "Documentation"],
+      ["report issue", "Report an Issue"],
+      ["show generated files", "Show Files"],
+      ["generated", "Show Files"],
+      ["download logs (raw)", "Download All Logs (Text)"],
+      ["raw", "Download All Logs (Text)"],
+      ["download logs (json)", "Download All Logs (JSON)"],
+      ["find in page", "Find in Runbook…"],
+      ["runbooks v", "Copy Version"],
+    ] as const) {
+      await palette(page).getByRole("combobox").fill(typed)
+      await expect(
+        palette(page).getByRole("option").filter({ hasText: name, hasNotText: '"' }),
+        typed,
+      ).toBeVisible()
+    }
+  })
+
+  test("goes through the themes by the arrows, with the ring in view, at 1024x600", async () => {
+    await resizeMainWindow(app, 1024, 600)
+    await page.getByRole("button", { name: "Menu" }).focus()
+    await page.keyboard.press("Enter")
+    const theme = (name: string) => page.getByRole("menuitemradio", { name, exact: true })
+    const instruction = page.getByRole("menuitemcheckbox", { name: "Instruction mode" })
+    const row = (name: string) => page.getByRole("menuitem", { name })
+    const reached = async (item: Locator) => {
+      await expect(item).toBeFocused()
+      await expect(item).toBeInViewport({ ratio: 1 })
+    }
+    const ringed = async (name: string) => {
+      await reached(theme(name))
+      await expect(theme(name)).not.toHaveCSS("box-shadow", "none")
+    }
+    const focused = () => page.evaluate(() => document.activeElement?.textContent)
+    await reached(row("Command Palette…"))
+    for (let at = await focused(); at !== "Light"; at = await focused()) {
+      await page.keyboard.press("ArrowDown")
+      await expect.poll(focused).not.toBe(at)
+    }
+
+    await expect(page.getByRole("group", { name: "Theme" })).toBeVisible()
+    await expect(theme("System")).toHaveAttribute("aria-checked", "true")
+    await expect(instruction).toHaveAccessibleDescription(
+      "Show commands to run yourself. Runbooks runs nothing.",
+    )
+
+    await expect(theme("System")).toHaveCSS("font-weight", "700")
+    await expect(theme("Light")).toHaveCSS("font-weight", "400")
+    await expect(theme("Light")).toHaveCSS("border-top-width", "1px")
+    const line = page.getByText("Show commands to run yourself. Runbooks runs nothing.")
+    await expect(line).toHaveCSS("font-size", "12px")
+    const menuScrolls = () =>
+      page.getByRole("menu").evaluate((menu) => menu.scrollHeight > menu.clientHeight)
+    expect(await menuScrolls()).toBe(true)
+
+    await ringed("Light")
+    for (const name of ["Dark", "System"]) {
+      await page.keyboard.press("ArrowDown")
+      await ringed(name)
+    }
+    await page.keyboard.press("ArrowDown")
+    await reached(instruction)
+    await page.keyboard.press("ArrowDown")
+    await reached(row("Custom CA Certificate…"))
+    await page.keyboard.press("ArrowUp")
+    await reached(instruction)
+    for (const name of ["System", "Dark"]) {
+      await page.keyboard.press("ArrowUp")
+      await ringed(name)
+    }
+    for (let press = 0; press < 2; press++) await page.keyboard.press("ArrowRight")
+    await ringed("System")
+    for (let press = 0; press < 3; press++) await page.keyboard.press("ArrowLeft")
+    await ringed("Light")
+    for (let held = 0; held < 3; held++) await page.keyboard.down("ArrowRight")
+    await page.keyboard.up("ArrowRight")
+    await ringed("System")
   })
 })

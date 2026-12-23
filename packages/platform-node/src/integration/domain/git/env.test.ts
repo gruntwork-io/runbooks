@@ -398,6 +398,26 @@ describe("git's variables from the program that started Runbooks (real git)", ()
     expect(ran()).toBe(true)
   })
 
+  it.each(["include.path", "includeIf.gitdir"])(
+    "can't have its guards undone by a file that %s brings into a git's environment",
+    (kind) => {
+      const repo = path.join(tmp, "repo")
+      gitAsParent(tmp, ["init", "-q", repo])
+      const included = path.join(tmp, "included")
+      fs.writeFileSync(included, '[core]\n\tfsmonitor = "echo ran > fsmonitor-ran; false"\n')
+      const key = kind === "include.path" ? kind : `includeIf.gitdir:${fs.realpathSync(repo)}/.path`
+      const ran = () => fs.existsSync(path.join(repo, "fsmonitor-ran"))
+      const status = (env: Readonly<Record<string, string | undefined>>) =>
+        gitAsParent(repo, ["status", "--porcelain"], env)
+
+      status(withGitConfig(gitSpawnEnv(parent, process.platform), [[key, included]]))
+      expect(ran()).toBe(false)
+
+      status(withGitConfig({}, [[key, included]]))
+      expect(ran()).toBe(true)
+    },
+  )
+
   it("can't run the command a `git -c core.fsmonitor` names in GIT_CONFIG_PARAMETERS, in a git the client runs or starts", async () => {
     const repo = path.join(tmp, "repo")
     gitAsParent(tmp, ["init", "-q", repo])

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { ConfigError, ConfigWarning, type Location } from "./configError.ts"
-import { groupIssues, issueSpots, issueWhere, tallyProblems } from "./issueGroups.ts"
+import { eachOnce, groupIssues, issueSpots, issueWhere, tallyProblems } from "./issueGroups.ts"
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 const OTHER = "/work/demo/templates/a.yml"
@@ -117,6 +117,18 @@ describe("the number of a runbook's problems", () => {
       ]),
     ).toEqual({ errors: 6, warnings: 10 })
     expect(tallyProblems([])).toEqual({ errors: 0, warnings: 0 })
+  })
+})
+
+describe("each problem once", () => {
+  it("keeps the first of those that say the same at the same place, in the order given", () => {
+    const other = error(1, { message: "`args` needs a list of strings." })
+    expect(eachOnce([error(2), error(1), error(2), other, error(1)])).toEqual([
+      error(2),
+      error(1),
+      other,
+    ])
+    expect(eachOnce([error(1), error(1, { location: at(1, OTHER) })])).toHaveLength(2)
   })
 })
 
