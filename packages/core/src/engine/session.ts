@@ -2450,7 +2450,7 @@ interface RunAsked {
 interface StopAsked {
   readonly _tag: "stop"
   readonly action: "cancel" | "reset"
-  /** The person's run being checked when this was asked: approved, it stops that run, started or not. */
+  /** The person's run that waited to start when this was asked: approved, it stops that run, started or not. */
   readonly covers: WaitingRun | undefined
   readonly run: Run | undefined
   readonly state: RunState["_tag"] | undefined
@@ -4006,10 +4006,14 @@ const openSession = Effect.fnUntraced(function* (
       wait.approved ||
       approvalOf(wait.block)?.approval.approval === wait.approval)
 
+  const liveWaits = (block: BlockId): ReadonlyArray<WaitingRun> =>
+    Array.from(waitingRuns).filter((wait) => wait.block === block && isLive(wait))
+
+  const personsWait = (block: BlockId): WaitingRun | undefined =>
+    liveWaits(block).find(({ origin }) => origin === "person")
+
   const checkingWaits = (block: BlockId): ReadonlyArray<WaitingRun> =>
-    Array.from(waitingRuns).filter(
-      (wait) => wait.block === block && wait.checking !== undefined && isLive(wait),
-    )
+    liveWaits(block).filter(({ checking }) => checking !== undefined)
 
   const checkingSignIns = (block: BlockId): Arr.NonEmptyReadonlyArray<BlockId> | undefined => {
     const [first, ...rest] = new Set(checkingWaits(block).flatMap(({ checking }) => checking ?? []))
@@ -4078,7 +4082,9 @@ const openSession = Effect.fnUntraced(function* (
 
   const release = (wait: WaitingRun): Effect.Effect<void> =>
     Effect.suspend(() =>
-      waitingRuns.delete(wait) && wait.checking !== undefined && !closing()
+      waitingRuns.delete(wait) &&
+      (wait.renderRefusal !== undefined || wait.checking !== undefined) &&
+      !closing()
         ? update(() => undefined)
         : Effect.void,
     )
@@ -6207,10 +6213,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const stopAsked = (slot: Slot, action: StopAsked["action"]): StopAsked => {
     const { run, form, markedDone } = recordAt(slot.index)
-    const covers =
-      run?.state._tag === "Running"
-        ? undefined
-        : checkingWaits(slot.id).find(({ origin }) => origin === "person")
+    const covers = run?.state._tag === "Running" ? undefined : personsWait(slot.id)
     return {
       _tag: "stop",
       action,
@@ -6233,7 +6236,7 @@ const openSession = Effect.fnUntraced(function* (
     return (
       markedDone ||
       (run !== undefined && run.origin !== "agent") ||
-      checkingWaits(slot.id).some(({ origin }) => origin === "person") ||
+      personsWait(slot.id) !== undefined ||
       keepsPersons(run) ||
       (form?.submit.state === "submitted" && form.submit.by !== "agent")
     )
@@ -7097,6 +7100,18 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
+  const moveStop = (slot: Slot, started: WaitingRun | undefined): void => {
+    const blockRecord = recordAt(slot.index)
+    const { request } = blockRecord
+    if (request?._tag !== "Approval") return
+    const { asked } = request.pending
+    if (asked._tag === "stop" && asked.covers !== undefined && asked.covers === started)
+      blockRecord.request = {
+        ...request,
+        pending: { ...request.pending, asked: stopAsked(slot, asked.action) },
+      }
+  }
+
   const start = (
     slot: Slot,
     runnable: Runnable,
@@ -7166,14 +7181,7 @@ const openSession = Effect.fnUntraced(function* (
             for (const other of waitingRuns)
               if (other !== wait && other.block === slot.id && other.startsItself)
                 other.second = true
-            const { request } = blockRecord
-            if (request?._tag !== "Approval") return
-            const { asked } = request.pending
-            if (asked._tag === "stop" && asked.covers !== undefined && asked.covers === wait)
-              blockRecord.request = {
-                ...request,
-                pending: { ...request.pending, asked: stopAsked(slot, asked.action) },
-              }
+            moveStop(slot, wait)
           })
           yield* Effect.forkIn(
             task(
@@ -7200,7 +7208,12 @@ const openSession = Effect.fnUntraced(function* (
       )
     })
 
-  const submit = (slot: Slot, origin: Origin, nextRunVersion: NextRunVersion | undefined) =>
+  const submit = (
+    slot: Slot,
+    origin: Origin,
+    nextRunVersion: NextRunVersion | undefined,
+    wait: WaitingRun,
+  ) =>
     Effect.gen(function* () {
       if (slot.node._tag === "Misconfigured")
         return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
@@ -7218,6 +7231,7 @@ const openSession = Effect.fnUntraced(function* (
         const by =
           origin === "agent" && held.state === "submitted" && held.by !== "agent" ? held.by : origin
         form.submit = { state: "submitted", last: form.now, by }
+        moveStop(slot, wait)
       }, origin)
       return { _tag: "Submitted" } as const
     })
@@ -8243,7 +8257,7 @@ const openSession = Effect.fnUntraced(function* (
             yield* forbidsChoice(slot)
             if (slot.node.class === "form")
               return answer === undefined
-                ? yield* submit(slot, origin, nextRunVersion)
+                ? yield* submit(slot, origin, nextRunVersion, wait)
                 : ({ _tag: "Refused", reason: { _tag: "NotOffered", offered: [] } } as const)
             if (Option.isNone(slot.runnable))
               return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
@@ -8555,7 +8569,7 @@ const openSession = Effect.fnUntraced(function* (
           if (
             asks &&
             ((run?.state._tag === "Running" && run.origin !== "agent") ||
-              checkingWaits(slot.id).some((wait) => wait.origin === "person"))
+              personsWait(slot.id) !== undefined)
           )
             return yield* askToStop(slot, "cancel")
           const withdrew = (yield* withdraw(slot, asks)) || (yield* withdrawAsking(slot))

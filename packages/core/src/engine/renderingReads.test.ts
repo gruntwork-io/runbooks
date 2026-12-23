@@ -2131,10 +2131,7 @@ describe("a run stopped while it waits for a value that renders", () => {
     )
   })
 
-  for (const [command, again] of [
-    ["cancelBlock", "notRunning"],
-    ["resetBlock", "reset"],
-  ] as const)
+  for (const command of ["cancelBlock", "resetBlock"] as const)
     it(`goes on over an agent's ${command}, which ends what the agent asked to run`, async () => {
       await withEngine(
         BY_OUTPUT.runbook(),
@@ -2148,13 +2145,172 @@ describe("a run stopped while it waits for a value that renders", () => {
           expect(agents.pollUnsafe()).toMatchObject(refused(BY_OUTPUT.refused))
           const answer: unknown = yield* asAgent(rb.engine[command](rb.target("gen")))
           yield* turns
-          expect([answer, running.pollUnsafe()]).toEqual([again, undefined])
+          expect([answer, running.pollUnsafe()]).toMatchObject([
+            { _tag: "AwaitingApproval" },
+            undefined,
+          ])
           yield* open
           expect((yield* Fiber.join(running))._tag).toBe("Started")
         }),
         AGENTS,
       )
     })
+
+  const SCRIPT = page(
+    source(),
+    '<Scripted id="gen" command="echo" env={{ LABEL: "{{ .outputs.src.Label }}" }} />',
+  )
+
+  const askedToStop = (command: "cancelBlock" | "resetBlock") =>
+    Effect.gen(function* () {
+      const { rb, running } = yield* waitingIn(BY_OUTPUT)
+      scriptEnds = yield* Deferred.make<void>()
+      const asked = yield* asAgent(rb.engine[command](rb.target("gen")))
+      if (typeof asked === "string" || asked._tag !== "AwaitingApproval")
+        throw new Error(`Not asked: ${JSON.stringify(asked)}`)
+      const { approval } = asked
+      const resolve = (approve: boolean) =>
+        Effect.andThen(
+          rb.engine.resolveApproval({ session: rb.session, approval, approve }),
+          settle,
+        )
+      return { rb, running, resolve }
+    })
+
+  for (const command of ["cancelBlock", "resetBlock"] as const) {
+    const status = command === "cancelBlock" ? "Failed" : "Idle"
+
+    it(`ends and never starts once the person approves an agent's ${command}`, async () => {
+      await withEngine(
+        SCRIPT,
+        Effect.gen(function* () {
+          const { rb, running, resolve } = yield* askedToStop(command)
+          yield* resolve(true)
+          expect(running.pollUnsafe()).toMatchObject(refused(BY_OUTPUT.refused))
+          yield* open
+          yield* settle
+          expect([yield* rb.resolved, ran.length]).toEqual([[true], 0])
+        }),
+        AGENTS,
+      )
+    })
+
+    it(`is stopped by an agent's ${command} approved once it has started`, async () => {
+      await withEngine(
+        SCRIPT,
+        Effect.gen(function* () {
+          const { rb, running, resolve } = yield* askedToStop(command)
+          yield* open
+          expect((yield* Fiber.join(running))._tag).toBe("Started")
+          yield* settle
+          expect(yield* rb.block()).toMatchObject({ status: { _tag: "Running" } })
+          yield* resolve(true)
+          expect(yield* rb.block()).toMatchObject({ status: { _tag: status } })
+          expect(yield* rb.resolved).toEqual([true])
+        }),
+        AGENTS,
+      )
+    })
+
+    it(`goes on to run once the person denies an agent's ${command}`, async () => {
+      await withEngine(
+        SCRIPT,
+        Effect.gen(function* () {
+          const { rb, running, resolve } = yield* askedToStop(command)
+          yield* resolve(false)
+          expect(running.pollUnsafe()).toBeUndefined()
+          yield* open
+          expect((yield* Fiber.join(running))._tag).toBe("Started")
+          yield* settle
+          expect(yield* rb.block()).toMatchObject({ status: { _tag: "Running" } })
+        }),
+        AGENTS,
+      )
+    })
+
+    it(`withdraws an agent's ${command} when the run it asks about is refused`, async () => {
+      await withEngine(
+        SCRIPT,
+        Effect.gen(function* () {
+          const rb = yield* opened(["src"])
+          yield* shut
+          yield* rb.set("src", { Name: "api" })
+          const nextRunVersion = (yield* rb.shown("gen"))!.nextRun!.version
+          const running = yield* Effect.forkChild(
+            rb.engine.runBlock({ ...rb.target("gen"), nextRunVersion }),
+          )
+          yield* turns
+          yield* asAgent(rb.engine[command](rb.target("gen")))
+          yield* open
+          yield* settle
+          expect(running.pollUnsafe()).toMatchObject({
+            value: { _tag: "Refused", reason: { _tag: "NextRunChanged" } },
+          })
+          expect(yield* rb.resolved).toEqual([false])
+        }),
+        AGENTS,
+      )
+    })
+  }
+
+  const submitAskedToReset = Effect.gen(function* () {
+    const { rb, running } = yield* waitingIn({ ...OWN, forms: [] })
+    const asked = yield* asAgent(rb.engine.resetBlock(rb.target("gen")))
+    if (typeof asked === "string" || asked._tag !== "AwaitingApproval")
+      throw new Error(`Not asked: ${JSON.stringify(asked)}`)
+    const { approval } = asked
+    const resolve = (approve: boolean) =>
+      Effect.andThen(rb.engine.resolveApproval({ session: rb.session, approval, approve }), settle)
+    return { rb, running, resolve }
+  })
+
+  const FORM = yaml('<Form id="gen">', "</Form>", nameAndLabel(false))
+
+  it("is a Submit, never made once the person approves an agent's reset", async () => {
+    await withEngine(
+      FORM,
+      Effect.gen(function* () {
+        const { rb, running, resolve } = yield* submitAskedToReset
+        yield* resolve(true)
+        expect(running.pollUnsafe()).toMatchObject(refused([empty("gen", "Label")]))
+        yield* open
+        yield* settle
+        expect(yield* rb.block()).toMatchObject({ status: { _tag: "Idle" } })
+      }),
+      AGENTS,
+    )
+  })
+
+  it("is a Submit, reset by an agent's reset approved once it is made", async () => {
+    await withEngine(
+      FORM,
+      Effect.gen(function* () {
+        const { rb, running, resolve } = yield* submitAskedToReset
+        yield* open
+        expect((yield* Fiber.join(running))._tag).toBe("Submitted")
+        yield* settle
+        expect(yield* rb.block()).toMatchObject({ status: { _tag: "Done" } })
+        yield* resolve(true)
+        expect(yield* rb.block()).toMatchObject({ status: { _tag: "Idle" } })
+        expect(yield* rb.resolved).toEqual([true])
+      }),
+      AGENTS,
+    )
+  })
+
+  it("is a Submit, made once the person denies an agent's reset", async () => {
+    await withEngine(
+      FORM,
+      Effect.gen(function* () {
+        const { running, resolve } = yield* submitAskedToReset
+        yield* resolve(false)
+        expect(running.pollUnsafe()).toBeUndefined()
+        yield* open
+        expect((yield* Fiber.join(running))._tag).toBe("Submitted")
+      }),
+      AGENTS,
+    )
+  })
 
   it("ends when the person approves an agent's reset, and never starts", async () => {
     await withEngine(
