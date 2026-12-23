@@ -428,6 +428,12 @@ const start = <A, E>(
     ),
   )
 
+// A quit saves its sessions as used a little after the clock, later than a start at once would.
+const lastUseIsPast = async (on: Machine): Promise<void> => {
+  const last = Math.max(...on.database.sessions().map(({ usedAt }) => usedAt))
+  while (Date.now() <= last) await Bun.sleep(1)
+}
+
 const open = Effect.gen(function* () {
   const engine = yield* Engine
   const result = yield* engine.openSession({ path: RUNBOOK })
@@ -2288,6 +2294,7 @@ describe("the saved sessions", () => {
         return rb.view
       }),
     )
+    await lastUseIsPast(on)
     const found = await start(
       on,
       Effect.gen(function* () {
