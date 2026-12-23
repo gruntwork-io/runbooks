@@ -34,7 +34,8 @@ import { makeNotKeptStore } from "../hidden.ts"
 // jsdom's platform is not macOS, so the shortcut is Ctrl+K.
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { App } = await import("../app.tsx")
 const { findTextRanges } = await import("../find/matches.ts")
@@ -289,7 +290,7 @@ describe("the palette's commands with no runbook open", () => {
       "For a file you changed: Always use mine",
       "For a file you changed: Ask me",
       "Install 'runbooks' command in PATH",
-      "Uninstall 'runbooks' command from PATH",
+      "Uninstall 'runbooks' command from PATH…",
       "Open documentation",
       "Report an issue",
     ])
@@ -915,12 +916,12 @@ const chapter = (index: number, title: string) => ({
   ...part(index, title),
   page: { noun: "chapter" },
 })
-const CHAPTERS = {
+const chaptersTitled = (title: string) => ({
   hash: `sha256:${"2".repeat(64)}`,
   tree: {
     type: "root",
     children: [
-      heading(1, "Chapters"),
+      heading(1, title),
       { type: "block", index: 0, children: [heading(2, "Name the app")] },
       { type: "block", index: 1, children: [heading(2, "Deploy the app")] },
       { type: "block", index: 2, children: [heading(2, "Check the deployment")] },
@@ -928,9 +929,9 @@ const CHAPTERS = {
   },
   blocks: [chapter(0, "Set up"), chapter(1, "Deploy"), chapter(2, "Verify")],
   warnings: [],
-}
+})
 
-async function chaptersWindow() {
+async function chaptersWindow(title = "Chapters") {
   const session = {
     session: "s-1",
     name: "chapters",
@@ -940,7 +941,7 @@ async function chaptersWindow() {
   }
   const main = fakeMain((tag) => {
     if (tag === "ListSessions") return [session]
-    if (tag === "GetDocument") return CHAPTERS
+    if (tag === "GetDocument") return chaptersTitled(title)
     if (tag === "GetSettings") return VIEW
     return undefined
   })
@@ -1144,5 +1145,298 @@ describe("the palette's places in a runbook", () => {
     expect(commands.published.get().navigation?.sections()).toHaveLength(4)
     unmount()
     expect(commands.published.get().navigation).toBeUndefined()
+  })
+})
+
+const highlighted = () =>
+  screen.queryAllByRole("option", { selected: true }).map((option) => option.textContent)
+const fieldNames = () => {
+  const row = screen.getByRole("combobox").getAttribute("aria-activedescendant")
+  return row === null ? undefined : globalThis.document.getElementById(row)?.textContent
+}
+const HEADINGS = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"3".repeat(64)}`,
+  tree: {
+    type: "root",
+    children: [heading(1, "Uninstall the app for every shell"), heading(2, "Rollback plan")],
+  },
+  blocks: [],
+  warnings: [],
+})
+
+describe("the rows the palette lists for what is typed", () => {
+  it("leave out a row that only has the letters scattered through it, and end with the find row", async () => {
+    const user = userEvent.setup()
+    await chaptersWindow()
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("roll")
+    expect(options()).toEqual(['Find "roll" in page'])
+    expect(highlighted()).toEqual(['Find "roll" in page'])
+  })
+
+  it("start with a heading that has the typed word", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, HEADINGS)
+    await openBy(commands)
+    await user.keyboard("roll")
+    expect(options()).toEqual(["Jump to section › Rollback plan", 'Find "roll" in page'])
+    expect(highlighted()).toEqual(["Jump to section › Rollback plan"])
+  })
+
+  it.each([
+    ["repotr", "Report an issue"],
+    ["opne", "Open Runbook…Ctrl+O"],
+    ["chpater", "Go to chapter…3 chapters"],
+  ])("start with the command meant when two letters are swapped: %s", async (typed, first) => {
+    const user = userEvent.setup()
+    await chaptersWindow("Release the app")
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard(typed)
+    expect(options()[0]).toBe(first)
+    expect(highlighted()).toEqual([first])
+  })
+
+  it("follow the same rule inside a list, which says so when none match, and Enter then does nothing", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, HEADINGS)
+    await openBy(commands)
+    await user.keyboard("jump{Enter}")
+    expect(options()).toEqual(["Uninstall the app for every shell", "Rollback plan"])
+    expect(highlighted()).toEqual(["Uninstall the app for every shell"])
+    await user.keyboard("roll")
+    expect(options()).toEqual(["Rollback plan"])
+    expect(highlighted()).toEqual(["Rollback plan"])
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("uftl")
+    expect(options()).toEqual([])
+    expect(screen.getByText("No matching sections.")).toBeDefined()
+    await user.keyboard("{Enter}")
+    expect(palette()).not.toBeNull()
+    expect(screen.getByText("No matching sections.")).toBeDefined()
+  })
+
+  it("are none when nothing matches and no runbook is open, and Enter does nothing", async () => {
+    const user = userEvent.setup()
+    const main = welcomeMain()
+    await windowOver(main)
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("roll")
+    expect(options()).toEqual([])
+    expect(screen.getByText("No matching commands.")).toBeDefined()
+    const asked = main.asked.length
+    await user.keyboard("{Enter}")
+    expect(palette()).not.toBeNull()
+    expect(main.asked.slice(asked)).toEqual([])
+  })
+})
+
+const PUNCTUATED = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"4".repeat(64)}`,
+  tree: { type: "root", children: [heading(1, "Intro"), heading(2, "Build, test, deploy")] },
+  blocks: [],
+  warnings: [],
+})
+const INSTALL = "Install 'runbooks' command in PATH"
+const UNINSTALL = "Uninstall 'runbooks' command from PATH…"
+
+describe("a row that has every typed word, however low it scores", () => {
+  it.each([
+    ["uninstall runbooks command", [UNINSTALL]],
+    ["install runbooks command", [INSTALL, UNINSTALL]],
+    ["Runbooks  COMMAND", [INSTALL, UNINSTALL]],
+    ["runbooks command", [INSTALL, UNINSTALL]],
+  ])("is listed: %s", async (typed, rows) => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard(typed)
+    expect(options()).toEqual(rows)
+  })
+
+  it("is listed among the commands and inside an open list, past the punctuation between the words", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, PUNCTUATED)
+    await openBy(commands)
+    await user.keyboard("build test deploy")
+    expect(options()).toEqual([
+      "Jump to section › Build, test, deploy",
+      'Find "build test deploy" in page',
+    ])
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("jump{Enter}build test deploy")
+    expect(options()).toEqual(["Build, test, deploy"])
+  })
+})
+
+describe("an Enter held down from the start on a row in view", () => {
+  it("runs the row, and its repeats run the first row of the list that opens", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, PUNCTUATED)
+    await openBy(commands)
+    await user.keyboard("jump")
+    const field = screen.getByRole("combobox")
+    fireEvent.keyDown(field, { key: "Enter" })
+    expect(options()).toEqual(["Intro", "Build, test, deploy"])
+    fireEvent.keyDown(field, { key: "Enter", repeat: true })
+    await waitFor(() => expect(palette()).toBeNull())
+  })
+})
+
+describe("the palette's highlighted row, when rows change and the text doesn't", () => {
+  it("stays on the same command, or goes to the first row once that command is gone", async () => {
+    const user = userEvent.setup()
+    const main = welcomeMain()
+    const commands = await windowOver(main)
+    const navigation: Navigation = {
+      sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
+      jump: () => {},
+      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      showHidden: () => false,
+    }
+    await openBy(commands)
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}")
+    expect(highlighted()).toEqual(["Theme: Dark"])
+
+    act(() => commands.publish("navigation", navigation))
+    expect(options()).toContain("Go to part…2 parts")
+    expect(highlighted()).toEqual(["Theme: Dark"])
+    await streamSettings(main, { theme: "dark" })
+    expect(highlighted()).toEqual(["Theme: Darkcurrent"])
+
+    await user.keyboard("{ArrowUp}{ArrowUp}")
+    const [place] = highlighted()
+    expect(rowsOf("Navigate")).toContain(place ?? "")
+    act(() => commands.publish("navigation", undefined))
+    expect(options()).not.toContain(place)
+    expect(highlighted()).toEqual(["Open Runbook…Ctrl+O"])
+    expect(fieldNames()).toBe("Open Runbook…Ctrl+O")
+  })
+})
+
+describe("the field of the palette", () => {
+  const named = () => expect(fieldNames()).toBe(highlighted()[0])
+
+  it("names the highlighted row when it opens, after each letter typed or deleted, and in a list and back", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, HEADINGS)
+    await openBy(commands)
+    named()
+    for (const key of ["r", "o", "l", "l", "{Backspace}", "{Backspace}"]) {
+      await user.keyboard(key)
+      named()
+    }
+    await user.clear(screen.getByRole("combobox"))
+    named()
+    await user.keyboard("jump{Enter}")
+    expect(groups()).toEqual(["Sections"])
+    named()
+    await user.keyboard("{Backspace}")
+    named()
+    expect(highlighted()).toHaveLength(1)
+  })
+
+  it("names a row that is drawn highlighted after the rows changed under an open list", async () => {
+    const user = userEvent.setup()
+    const commands = await windowOver(welcomeMain())
+    const navigation: Navigation = {
+      sections: () => [],
+      jump: () => {},
+      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      showHidden: () => false,
+    }
+    const publish = (published: Navigation | undefined) =>
+      act(() => commands.publish("navigation", published))
+    publish(navigation)
+    await openBy(commands)
+    await user.click(screen.getByRole("option", { name: /Go to part…/ }))
+    await user.keyboard("l")
+    for (const each of [undefined, navigation, undefined]) publish(each)
+    await waitFor(named)
+    expect(highlighted()).toHaveLength(1)
+  })
+
+  it("names the highlighted row again once another id is written over it", async () => {
+    await openBy(await windowOver(welcomeMain()))
+    screen.getByRole("combobox").setAttribute("aria-activedescendant", "another-row")
+    await waitFor(named)
+    expect(highlighted()).toHaveLength(1)
+  })
+
+  it("names no row when nothing matches and no runbook is open", async () => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("zzqx")
+    expect(screen.getByText("No matching commands.")).toBeDefined()
+    expect(screen.getByRole("combobox").getAttribute("aria-activedescendant")).toBeNull()
+  })
+
+  it("names no row while the list is empty, and the right one once it fills again", async () => {
+    const user = userEvent.setup()
+    const commands = await windowOver(welcomeMain())
+    const navigation: Navigation = {
+      sections: () => [],
+      jump: () => {},
+      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      showHidden: () => false,
+    }
+    const publish = (published: Navigation | undefined) =>
+      act(() => commands.publish("navigation", published))
+    const namesNone = () => {
+      expect(options()).toEqual([])
+      expect(screen.getByRole("combobox").hasAttribute("aria-activedescendant")).toBe(false)
+    }
+    publish(navigation)
+    await openBy(commands)
+    await user.click(screen.getByRole("option", { name: /Go to part…/ }))
+    await user.keyboard("two")
+    expect(fieldNames()).toBe("2. Two")
+    for (let times = 0; times < 2; times++) {
+      publish(undefined)
+      await waitFor(namesNone)
+      publish(navigation)
+      await waitFor(() => expect(fieldNames()).toBe("2. Two"))
+      await user.keyboard("q")
+      namesNone()
+      await user.keyboard("{Backspace}")
+      expect(fieldNames()).toBe("2. Two")
+    }
+  })
+
+  it("is left alone once the palette has closed", async () => {
+    const commands = await windowOver(welcomeMain())
+    await openBy(commands)
+    const field = screen.getByRole("combobox")
+    act(() => commands.setPalette(false))
+    await waitFor(() => expect(field.isConnected).toBe(false))
+    field.setAttribute("aria-activedescendant", "another-row")
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0)
+    })
+    expect(field.getAttribute("aria-activedescendant")).toBe("another-row")
+  })
+
+  it("keeps the focus on a press anywhere else in the palette, and leaves a press on itself alone", async () => {
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, HEADINGS)
+    await openBy(commands)
+    const prevented = (target: Element | null | undefined) => {
+      if (!target) throw new Error("nothing to press")
+      return !fireEvent.mouseDown(target)
+    }
+    expect(prevented(screen.getAllByRole("option")[0])).toBe(true)
+    expect(prevented(globalThis.document.querySelector("[cmdk-group-heading]"))).toBe(true)
+    expect(prevented(globalThis.document.querySelector(".palette-keys kbd"))).toBe(true)
+    expect(prevented(screen.getByRole("combobox"))).toBe(false)
   })
 })

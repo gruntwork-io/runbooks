@@ -893,6 +893,7 @@ function Blockers({
   readonly onPage: ReadonlySet<string>
   readonly cancel?: Cancel | undefined
 }) {
+  const instructionMode = useInstructionMode()
   let untrusted = false
   const waiting: Waiting[] = []
   const values: Waiting[] = []
@@ -949,11 +950,13 @@ function Blockers({
         throw new Error(`The frame has no words for the blocker ${JSON.stringify(unhandled)}.`)
       }
     }
+  const asksForTrust = untrusted && !instructionMode
+  if (!asksForTrust && values.length === 0 && waiting.length === 0) return null
   return (
     <div className="block-blockers">
       <AlertTriangle aria-hidden="true" />
       <div>
-        {untrusted ? <p>Waiting for you to trust this runbook.</p> : null}
+        {asksForTrust ? <p>Waiting for you to trust this runbook.</p> : null}
         {values.length === 0 ? null : (
           <>
             <p>Waiting for input values:</p>

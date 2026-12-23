@@ -5527,6 +5527,98 @@ describe("instruction mode", () => {
     expect(instructedTask(SaysFolder, data, undefined, folderOf(FOLDER))).toContain(toy(FOLDER))
   })
 
+  describe("what a block waits for", () => {
+    const TRUST_LINE = "Waiting for you to trust this runbook."
+    const untrusted = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }
+    const form = placed({ id: "config", class: "form" })
+    const drawn = (following: Following, ...blocks: DocumentBlock[]) => {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = page(following, ...blocks)
+      return box
+    }
+
+    it("draws no box for a form or a display that waits only for trust", () => {
+      const box = drawn(
+        inInstructionMode(
+          followingViews(
+            view("config", untrusted, { class: "form" }),
+            view("note", untrusted, { class: "display" }),
+          ),
+        ),
+        form,
+        placed({ id: "note", class: "display", step: false, props: {} }),
+      )
+      expect(box.querySelector("#runbook-block-config")?.getAttribute("data-status")).toBe(
+        "Blocked",
+      )
+      expect(box.textContent).not.toContain(TRUST_LINE)
+      expect(box.querySelector(".block-blockers")).toBeNull()
+    })
+
+    it("draws no box for a task's own view that asks for one", () => {
+      const shown = instructedTask(Previews, { viewData: waitingOn([{ _tag: "Untrusted" }]) })
+      expect(shown).toContain('<div class="toy">Waiting</div>')
+    })
+
+    it("keeps each other reason, without the trust line", () => {
+      const by = [
+        { _tag: "Untrusted" },
+        { _tag: "WaitingFor", block: "build", capability: "run" },
+        { _tag: "EmptyInput", block: "other", input: "id" },
+      ]
+      const box = drawn(
+        inInstructionMode(
+          followingViews(view("config", { _tag: "Blocked", by }, { class: "form" })),
+        ),
+        form,
+        placed({ id: "build" }),
+        placed({ id: "other", class: "form" }),
+      )
+      expect(
+        Array.from(
+          box.querySelectorAll("#runbook-block-config .block-blockers :is(p, li)"),
+          (line) => line.textContent,
+        ),
+      ).toEqual([
+        "Waiting for input values:",
+        "ID in other",
+        "Fill them in to run this block.",
+        "Waiting for:",
+        "build to run successfully",
+      ])
+    })
+
+    it("says it waits for trust again as soon as the mode is turned off", () => {
+      const settings = makeSettingsStore(undefined)
+      const turn = (instructionMode: boolean) =>
+        inReact(() =>
+          settings.set(Schema.decodeUnknownSync(Settings)({ ...SETTINGS, instructionMode })),
+        )
+      turn(true)
+      render(
+        <FollowingContext
+          value={{ ...followingViews(view("config", untrusted, { class: "form" })), settings }}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [form],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      const block = screen.getByRole("region", { name: "<Example> block" })
+      expect(block.querySelector(".block-blockers")).toBeNull()
+      turn(false)
+      expect(screen.getByRole("region", { name: "<Example> block" })).toBe(block)
+      expect(block.querySelector(".block-blockers")?.textContent).toBe(TRUST_LINE)
+      turn(true)
+      expect(block.querySelector(".block-blockers")).toBeNull()
+    })
+  })
+
   it("sends no Cancel and no credential action a view asks for", () => {
     const asked: string[] = []
     const Asks: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {

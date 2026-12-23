@@ -163,6 +163,7 @@ export function Sessions({
           said={said}
           onSay={setSaid}
           onSwitch={(target) => switchTo(target, false)}
+          onDeleted={requests.sessionDeleted}
           onClose={close}
         >
           {confirm}
@@ -181,6 +182,7 @@ function SessionsList({
   said,
   onSay,
   onSwitch,
+  onDeleted,
   onClose,
   children,
 }: {
@@ -190,6 +192,7 @@ function SessionsList({
   readonly said: string | undefined
   readonly onSay: (message: string | undefined) => void
   readonly onSwitch: (target: SavedSessionSummary) => void
+  readonly onDeleted: (session: SessionId) => void
   readonly onClose: () => void
   readonly children: ReactNode
 }) {
@@ -223,6 +226,7 @@ function SessionsList({
     Effect.runFork(
       Effect.flatMap(deleting(engine, target), (result) =>
         Effect.sync(() => {
+          if (result === undefined) onDeleted(target.session)
           if (!live.current) return
           setRemoving(undefined)
           setConfirming(undefined)

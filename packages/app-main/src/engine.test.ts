@@ -406,6 +406,7 @@ describe("the app's engine", () => {
         showErrorBox: (title) => void shown.push(title),
         showMessageBox: () => Promise.reject(new Error("No message box in this test.")),
       },
+      window: {} as never,
       log: (line) => void shown.push(line),
     })
     const given = await withClient((client) => Effect.flip(client.InstallCli()), {

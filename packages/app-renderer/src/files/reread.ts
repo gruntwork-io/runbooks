@@ -86,17 +86,22 @@ export function makeRereadStore<A>(
         seen = key
         once()
       })
-      const timer =
-        poll === undefined
-          ? undefined
-          : setInterval(() => {
-              if (poll.when(store.get())) once()
-            }, poll.everyMillis)
+      let timer: ReturnType<typeof setInterval> | undefined
+      const schedule = () => {
+        if (poll === undefined) return
+        if (!poll.when(store.get())) {
+          clearInterval(timer)
+          timer = undefined
+        } else timer ??= setInterval(() => once(), poll.everyMillis)
+      }
+      const unschedule = store.subscribe(schedule)
+      schedule()
       once()
       return () => {
         stopped = true
         readNow = undefined
         unsubscribe()
+        unschedule()
         clearInterval(timer)
         reading?.interrupt()
       }

@@ -8,6 +8,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, render, screen, within } = await import("@testing-library/react")
 const { Welcome } = await import("./welcome.tsx")
+const { makeSessionRequests } = await import("./sessions/requests.ts")
 
 const scopes: Scope.Closeable[] = []
 afterEach(() => {
@@ -21,7 +22,15 @@ const welcome = () => {
   const engine = Effect.runSync(
     Scope.provide(makeEngineClient(fakeMain(() => undefined).bridge), scope),
   )
-  render(<Welcome engine={engine} openFromUrl={() => {}} onOpened={() => {}} version="0.34.0" />)
+  render(
+    <Welcome
+      engine={engine}
+      requests={makeSessionRequests()}
+      openFromUrl={() => {}}
+      onOpened={() => {}}
+      version="0.34.0"
+    />,
+  )
   return screen.getByRole("region", { name: "Open a runbook to get started." })
 }
 

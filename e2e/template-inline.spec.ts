@@ -192,6 +192,9 @@ test.describe("TemplateInline in the window", () => {
       "SERVICE_NAME={{ .inputs.ServiceName }}",
     )
     await expect(shown).not.toContainText("Trust this runbook")
+    await expect(page.locator("#runbook-block-service")).toHaveAttribute("data-status", "Blocked")
+    await expect(page.getByText("Waiting for you to trust this runbook.")).toHaveCount(0)
+    await expect(page.locator(".block-blockers")).toHaveCount(0)
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
   })
 })
