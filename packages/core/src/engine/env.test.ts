@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
 import { BLOCK_ENV, BlockId, CredentialError, defineChooser } from "@runbooks/blocks-core/contract"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { CredentialEnv, CredentialValue } from "../credential/provider.ts"
 import {
@@ -18,15 +19,12 @@ import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpaw
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask } from "../test-utils/views.ts"
 import {
-  type BaseEnvironment,
   baseEnvironment,
   buildRunEnv,
   type CredentialHandle,
   credentialSource,
   type EnvSource,
-  leftOutOfBase,
   ownEnv,
-  providerEnvironment,
   type RunEnvLayers,
   taskSource,
   withLiveEnvironment,
@@ -49,6 +47,7 @@ const withSession = <A>(
   runbook: string,
   processEnvironment: Readonly<Record<string, string>>,
   use: UseEnvSession<A>,
+  blocks?: Registry,
 ): Promise<A> => {
   const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
   spawns = spawner.calls
@@ -59,6 +58,7 @@ const withSession = <A>(
       processEnvironment,
       fileSystem: makeTestFileSystem({ [RUNBOOK]: runbook }),
       spawner: spawner.layer,
+      ...(blocks === undefined ? {} : { blocks }),
     },
     use,
   )
@@ -76,25 +76,25 @@ const AMBIENT = {
 }
 
 describe("the live environment over the base", () => {
-  it("sets what it gives a value, unsets what it gives undefined, and keeps out what the base leaves out", () => {
-    const leftOut = leftOutOfBase(TOY_REGISTRY)
-    const base = baseEnvironment(
-      { PATH: "/usr/bin", SSL_CERT_FILE: "/etc/corp.pem", GIT_SSL_CAINFO: "/etc/corp.pem" },
-      TOY_REGISTRY,
-    )
-    const live = withLiveEnvironment(
-      base,
-      {
-        SSL_CERT_FILE: "/data/custom-ca-bundle.pem",
-        GIT_SSL_CAINFO: undefined,
-        GITHUB_TOKEN: "ghp_live",
-        RUNBOOK_OUTPUT: "/elsewhere",
-      },
-      leftOut,
-    )
+  it("sets what it gives a value, a sign-in block's name too, unsets what it gives undefined, and keeps out a name Runbooks sets for every run", () => {
+    const base = baseEnvironment({
+      PATH: "/usr/bin",
+      SSL_CERT_FILE: "/etc/corp.pem",
+      GIT_SSL_CAINFO: "/etc/corp.pem",
+    })
+    const live = withLiveEnvironment(base, {
+      SSL_CERT_FILE: "/data/custom-ca-bundle.pem",
+      GIT_SSL_CAINFO: undefined,
+      GITHUB_TOKEN: "ghp_live",
+      RUNBOOK_OUTPUT: "/elsewhere",
+    })
     expect(
       Object.fromEntries([...live].map(([name, value]) => [name, Redacted.value(value)])),
-    ).toEqual({ PATH: "/usr/bin", SSL_CERT_FILE: "/data/custom-ca-bundle.pem" })
+    ).toEqual({
+      PATH: "/usr/bin",
+      SSL_CERT_FILE: "/data/custom-ca-bundle.pem",
+      GITHUB_TOKEN: "ghp_live",
+    })
     expect(Redacted.value(base.get("GIT_SSL_CAINFO")!)).toBe("/etc/corp.pem")
   })
 
@@ -328,35 +328,57 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
 })
 
 describe("the base environment", () => {
-  it("strips inherited credentials for every runbook, with a credential block or without one", async () => {
-    const withLogin = '<GitLogin id="git" />\n\n<Run id="a" command="a" />'
-    const without = '<Run id="a" command="a" />'
-    for (const runbook of [withLogin, without]) {
-      const env = await withSession(runbook, AMBIENT, (rb) =>
-        Effect.gen(function* () {
-          expect(yield* rb.run("a")).toEqual(done)
-          return rb.envOf("a")
-        }),
-      )
-      expect(env).toEqual({ PATH: "/usr/bin:/bin", HOME: "/home/someone" })
-    }
+  const OWN_LOGINS = {
+    ...AMBIENT,
+    GITHUB_TOKENS: "kept",
+    CLOUD_TOKEN: "tok-ambient",
+    CLOUD_ACCOUNT: "111111111111",
+    RUNBOOK_ERROR_LOG: "/outer/log",
+    REPO_FILES: "/outer/repo",
+  }
+  const OWN = {
+    PATH: "/usr/bin:/bin",
+    HOME: "/home/someone",
+    GITHUB_TOKEN: "ghp_ambient",
+    GITLAB_TOKEN: "glpat_ambient",
+    GITHUB_TOKENS: "kept",
+    CLOUD_TOKEN: "tok-ambient",
+    CLOUD_ACCOUNT: "111111111111",
+  }
+  const without = (...names: ReadonlyArray<string>) =>
+    Object.fromEntries(Object.entries(OWN).filter(([name]) => !names.includes(name)))
+  const GIT_NAMES = ["GITHUB_TOKEN", "GITLAB_TOKEN"]
+  const CLOUD_NAMES = ["CLOUD_TOKEN", "CLOUD_ACCOUNT"]
+  const RUN = '<Run id="a" command="a" />'
+
+  const envOfRun = (rb: EnvSession) =>
+    Effect.gen(function* () {
+      expect(yield* rb.run("a")).toEqual(done)
+      return rb.envOf("a")
+    })
+  const given = (page: string, blocks?: Registry) =>
+    withSession(`${page}\n\n${RUN}`, OWN_LOGINS, envOfRun, blocks)
+
+  it("keeps the person's own environment, less only the names Runbooks sets, in a runbook with no sign-in block", async () => {
+    expect(await given("")).toEqual(OWN)
   })
 
-  it("strips the names of a credential block an alias locks, and keeps every other name", () => {
-    const registry = {
-      Still: TOY_REGISTRY.Run,
-      GitHubLogin: TOY_REGISTRY.GitHubLogin,
-      GitLogin: TOY_REGISTRY.GitLogin,
-    }
-    const base = baseEnvironment({ ...AMBIENT, GITHUB_TOKENS: "kept" }, registry)
-    expect(Array.from(base.keys()).sort()).toEqual(["GITHUB_TOKENS", "HOME", "PATH"])
-    expect(baseEnvironment(AMBIENT, { Still: TOY_REGISTRY.Run }).has("GITHUB_TOKEN")).toBe(true)
+  it("leaves out the names of each sign-in block in the runbook and keeps every other", async () => {
+    expect(await given('<GitLogin id="git" />')).toEqual(without(...GIT_NAMES))
+    expect(await given('<CloudLogin id="cloud" />')).toEqual(without(...CLOUD_NAMES))
+    expect(await given('<GitLogin id="git" />\n\n<CloudLogin id="cloud" />')).toEqual(
+      without(...GIT_NAMES, ...CLOUD_NAMES),
+    )
   })
 
-  it("strips the names of a chooser's credential variant", () => {
+  it("leaves out the names of a sign-in block written as an alias", async () => {
+    expect(await given('<GitHubLogin id="git" />')).toEqual(without(...GIT_NAMES))
+  })
+
+  it("leaves out the names of a chooser whose props pick a sign-in block, and none when they pick another kind", async () => {
     const shown = { ...TOY_REGISTRY.Note, name: "Login" }
     const login = { ...TOY_REGISTRY.CloudLogin, name: "Login" }
-    const registry = {
+    const chooser = {
       Login: defineChooser({
         name: "Login",
         since: "0.3.0",
@@ -364,36 +386,50 @@ describe("the base environment", () => {
         choose: (written) => ("account" in written ? login : shown),
       }),
     }
-    const base = baseEnvironment({ ...AMBIENT, CLOUD_TOKEN: "tok", CLOUD_ACCOUNT: "1" }, registry)
-    expect(Array.from(base.keys()).sort()).toEqual(["GITHUB_TOKEN", "GITLAB_TOKEN", "HOME", "PATH"])
-  })
-})
-
-describe("a provider's environment", () => {
-  const base = baseEnvironment({ ...AMBIENT, CLOUD_TOKEN: "tok-ambient" }, TOY_REGISTRY)
-  const shown = (env: BaseEnvironment) =>
-    Object.fromEntries(Array.from(env, ([name, value]) => [name, Redacted.value(value)]))
-
-  it("is the base environment and the block's own names, taken back from the process's", () => {
-    const env = providerEnvironment(base, { ...AMBIENT, CLOUD_TOKEN: "tok-ambient" }, [
-      "CLOUD_TOKEN",
-      "CLOUD_ACCOUNT",
-    ])
-    expect(shown(env)).toEqual({
-      PATH: "/usr/bin:/bin",
-      HOME: "/home/someone",
-      CLOUD_TOKEN: "tok-ambient",
-    })
+    expect(await given('<Login id="l" account="1" />', chooser)).toEqual(without(...CLOUD_NAMES))
+    expect(await given("<Login />", chooser)).toEqual(OWN)
   })
 
-  it("holds no other credential block's names, and no reserved name, even one the block declares", () => {
-    const env = providerEnvironment(base, AMBIENT, ["GITLAB_TOKEN", "RUNBOOK_OUTPUT"])
-    expect(shown(env)).toEqual({
-      PATH: "/usr/bin:/bin",
-      HOME: "/home/someone",
-      GITLAB_TOKEN: "glpat_ambient",
-    })
-    expect(providerEnvironment(base, AMBIENT, []).has("GITHUB_TOKEN")).toBe(false)
+  it("leaves out the names of a sign-in block that is hidden, misconfigured or written with no id", async () => {
+    const hidden = [
+      '<Run id="gate" command="gate" />',
+      '<When of="gate" key="k" is={["shown"]} whenUnknown="hide">',
+      '<CloudLogin id="cloud" />',
+      "</When>",
+    ].join("\n\n")
+    for (const page of [hidden, '<CloudLogin id="cloud" account={5} />', "<CloudLogin />"])
+      expect(await given(page), page).toEqual(without(...CLOUD_NAMES))
+  })
+
+  it("keeps a name a sign-in block declares when the block's own env sets it, or a block named in envFrom wrote it", async () => {
+    const env = await withSession(
+      [
+        '<GitLogin id="git" />',
+        '<Run id="src" command="src" args={["GITLAB_TOKEN=from-src"]} />',
+        '<Run id="a" command="a" envFrom={["src"]} env={{ GITHUB_TOKEN: "from-env" }} />',
+      ].join("\n\n"),
+      OWN_LOGINS,
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("src")
+          return yield* envOfRun(rb)
+        }),
+    )
+    expect(env).toEqual({ ...OWN, GITHUB_TOKEN: "from-env", GITLAB_TOKEN: "from-src" })
+  })
+
+  it("follows a reload that adds a sign-in block, and one that removes it, from the next run on", async () => {
+    const page = `<GitLogin id="git" />\n\n${RUN}`
+    const seen = await withSession(RUN, OWN_LOGINS, (rb) =>
+      Effect.gen(function* () {
+        const before = yield* envOfRun(rb)
+        yield* rb.reload(page)
+        const added = yield* envOfRun(rb)
+        yield* rb.reload(RUN)
+        return { before, added, removed: yield* envOfRun(rb) }
+      }),
+    )
+    expect(seen).toEqual({ before: OWN, added: without(...GIT_NAMES), removed: OWN })
   })
 })
 
@@ -624,6 +660,8 @@ describe("a run's environment", () => {
             {
               PATH: "/usr/bin:/bin",
               HOME: "/home/someone",
+              GITHUB_TOKEN: "ghp_ambient",
+              GITLAB_TOKEN: "glpat_ambient",
               OWN: "own",
               RUNBOOK_OUTPUT: expect.stringMatching(/\/output$/),
               RUNBOOK_ENV: expect.stringMatching(/\/env$/),
@@ -1048,7 +1086,7 @@ describe("a run's generated files", () => {
 describe("a credential source", () => {
   it("refuses names no auth block passes, before creating or spawning anything", async () => {
     const result = await build({
-      base: baseEnvironment({ PATH: "/usr/bin" }, TOY_REGISTRY),
+      base: baseEnvironment({ PATH: "/usr/bin" }),
       sources: [
         gitLogin([
           value("GITHUB_TOKEN", "ghp_block"),
@@ -1085,7 +1123,7 @@ describe("a credential source", () => {
 
   it("passes every auth block's vars over the session's", async () => {
     const result = await build({
-      base: baseEnvironment(AMBIENT, TOY_REGISTRY),
+      base: baseEnvironment(AMBIENT),
       sources: [gitLogin([value("GITHUB_TOKEN", "ghp_block"), value("GITLAB_TOKEN", "")])],
       own: {},
     })
@@ -1166,10 +1204,11 @@ describe("a credential source", () => {
 describe("the layers", () => {
   it("sets the block's env over the session's and the auth block's, under the runbook's own vars", async () => {
     const result = await build({
-      base: baseEnvironment(
-        { PATH: "/usr/bin", BUCKET: "session-bucket", RUNBOOK_OUTPUT: "/elsewhere" },
-        TOY_REGISTRY,
-      ),
+      base: baseEnvironment({
+        PATH: "/usr/bin",
+        BUCKET: "session-bucket",
+        RUNBOOK_OUTPUT: "/elsewhere",
+      }),
       sources: [
         gitLogin([value("GITHUB_TOKEN", "ghp_auth")]),
         taskSource(blockId("task"), new Map([["BUCKET", Redacted.make("task-bucket")]])),
@@ -1185,7 +1224,7 @@ describe("the layers", () => {
   it("sets the names Runbooks sets for every run over every layer, and no layer sets one", async () => {
     const { env } = await Effect.runPromise(
       buildRunEnv({
-        base: baseEnvironment({ RUNBOOK_ENV: "/app/env", GENERATED_FILES: "/app" }, TOY_REGISTRY),
+        base: baseEnvironment({ RUNBOOK_ENV: "/app/env", GENERATED_FILES: "/app" }),
         sources: [
           taskSource(
             blockId("a"),

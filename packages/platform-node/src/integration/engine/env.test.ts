@@ -82,7 +82,7 @@ describe("a run's environment, in a real shell", () => {
       expect(nodeFs.existsSync(ran(name))).toBe(false)
   })
 
-  it("gives a shell the run's environment and nothing else", async () => {
+  it("gives a shell the run's environment, the person's own tokens in it, and none of the names Runbooks sets but its own", async () => {
     const names = ["PATH", "KEPT", "GITHUB_TOKEN", "GITLAB_TOKEN", "HOME", "USER"]
     const app = {
       PATH: "/usr/bin:/bin",
@@ -97,7 +97,9 @@ describe("a run's environment, in a real shell", () => {
       expect(printed.slice(0, -2)).toEqual([
         base64("/usr/bin:/bin"),
         base64("kept"),
-        ...Array.from({ length: 4 }, () => base64("<unset>")),
+        base64("ghp_ambient"),
+        base64("glpat_ambient"),
+        ...Array.from({ length: 2 }, () => base64("<unset>")),
       ])
       for (const own of printed.slice(-2))
         expect(own).toStartWith(nodePath.join(os.tmpdir(), "runbooks-run-"))

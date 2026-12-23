@@ -366,6 +366,42 @@ const namesProbe = defineTask({
   instruction: () => [],
 })
 
+const AWS_VARIABLES = [
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "AWS_SECURITY_TOKEN",
+  "AWS_REGION",
+  "AWS_CREDENTIAL_EXPIRATION",
+]
+
+const environmentProbe = defineTask({
+  name: "EnvironmentProbe",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ SEEN: { sensitive: false } }),
+  run: (_, { env }) =>
+    Stream.make({
+      _tag: "Output",
+      key: "SEEN",
+      value: JSON.stringify(
+        Object.fromEntries(
+          [...AWS_VARIABLES, "KEPT"].flatMap((name) => {
+            const value = env[name]
+            return value === undefined ? [] : [[name, Redacted.value(value)]]
+          }),
+        ),
+      ),
+    } as const),
+  instruction: () => [],
+})
+
 const WAITING_FOR_ASSUME_ROLE: BlockStatus = {
   _tag: "Blocked",
   by: [{ _tag: "WaitingFor", block: blockId("assume_role"), capability: "run" }],
@@ -400,6 +436,7 @@ const trusted = <A>(
               AccountProbe: accountProbe,
               RegionProbe: regionProbe,
               NamesProbe: namesProbe,
+              EnvironmentProbe: environmentProbe,
             },
             appVersion: "0.31.0",
             workingFolders: "/work",
@@ -420,6 +457,27 @@ const trusted = <A>(
 }
 
 describe("AwsAuth against the fake", () => {
+  const OWN_AWS = Object.fromEntries(AWS_VARIABLES.map((name) => [name, `own-${name}`]))
+  const PERSON = { ...OWN_AWS, KEPT: "kept" }
+  const seenBy = (s: Opened) =>
+    Effect.gen(function* () {
+      yield* s.client.RunBlock({ session: s.session, block: blockId("probe") })
+      const { block } = yield* s.client.WaitForBlock({
+        session: s.session,
+        block: blockId("probe"),
+        timeoutMillis: 5_000,
+      })
+      const seen = asTask(block).outputs.SEEN
+      return seen?._tag === "Shown" ? (JSON.parse(seen.value) as Record<string, string>) : undefined
+    })
+
+  it("gives a script none of the person's AWS variables in a runbook with an AwsAuth it doesn't name, and all of them in a runbook with no sign-in block", async () => {
+    const probe = '<EnvironmentProbe id="probe" />'
+    const signIn = '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />'
+    expect(await trusted(`${signIn}\n\n${probe}`, seenBy, PERSON)).toEqual({ KEPT: "kept" })
+    expect(await trusted(probe, seenBy, PERSON)).toEqual(PERSON)
+  })
+
   it("signs in with a typed secret key, and no event, view or output holds the key", async () => {
     const { ready, sent } = await trusted(
       '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />',

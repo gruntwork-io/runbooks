@@ -102,10 +102,12 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "No fixture has a Command that exits 2. The Checks that do already expect warn. The engine's exit-code table (packages/core/src/engine/exitCodes.test.ts) tests it for every task.",
   },
   ambientCredentials: {
-    before: "Ambient credential variables are loaded into every script",
-    after: "Stripped unless a credential block is named, and a warning says so at load",
+    before:
+      "Every script keeps the person's environment, except in a runbook with an <AwsAuth> block: there no script gets the person's AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN, and each script after the block signs in gets the block's keys, whether it names the block or not",
+    after:
+      "Every script keeps the person's environment, less the variables of the sign-in blocks in its runbook, which it gets only from the one it names in envFrom. A warning at load names a sign-in block that no block names, when a script after it names no sign-in block",
     unpinned:
-      "The fixtures' tests already blank the credential variables they care about, and the runs that read credentials without naming a block use gh or az, which read their own config files, and are skipped in tests. The per-run environment builder (packages/core/src/engine/env.test.ts) tests the stripping.",
+      "The fixtures' tests already blank the credential variables they care about, and the runs that read credentials without naming a block use gh or az, which read their own config files, and are skipped in tests. The per-run environment builder (packages/core/src/engine/env.test.ts) tests a runbook with a sign-in block and one without.",
   },
   generateButton: {
     before: "TemplateInline with generateFile writes on mount",

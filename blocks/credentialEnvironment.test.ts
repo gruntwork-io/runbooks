@@ -1,0 +1,192 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Redacted } from "effect"
+import type { CredentialBlock } from "@runbooks/blocks-core/contract"
+import { blocksOf } from "@runbooks/blocks-core/registry"
+import {
+  type FakeLogin,
+  type FakeScript,
+  fakeCredentialProviders,
+  fakeName,
+} from "@runbooks/core/credential/fake"
+import { withInProcess } from "@runbooks/core/credential/inProcess"
+import type { Caller } from "@runbooks/core/protocol"
+import { type EnvSession, withEnvSession } from "@runbooks/core/test-utils/envSessions"
+import { eventually } from "@runbooks/core/test-utils/eventually"
+import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { asCredential } from "@runbooks/core/test-utils/views"
+import * as fakes from "./fakes.ts"
+import * as inProcess from "./inProcess.ts"
+import * as registry from "./index.ts"
+
+const credentialTags = Object.keys(registry).flatMap((tag) =>
+  blocksOf(registry, tag).flatMap((block) =>
+    block.class === "credential" ? [{ tag, block }] : [],
+  ),
+)
+const scripts: { readonly [provider: string]: FakeScript } = fakes
+
+const RUNBOOK = "/rb/runbook.mdx"
+const PREFIX = "LOGIN_"
+const TYPED_SECRET = "fake-typed-secret-0002"
+const BASE = { PATH: "/usr/bin:/bin", HOME: "/home/someone" }
+
+const ownValues = (block: CredentialBlock<unknown>) =>
+  Object.fromEntries(block.envNames.map((name) => [name, `own-${name}`]))
+
+const EVERY_OWN = Object.assign({}, ...credentialTags.map(({ block }) => ownValues(block)))
+
+const without = (env: Readonly<Record<string, string>>, names: ReadonlyArray<string>) =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name)))
+
+const FORGE_TOKENS = ["GITHUB_TOKEN", "GITLAB_TOKEN"]
+
+const loginEnvironment = (script: FakeScript, login: FakeLogin, prefix: string) => ({
+  ...Object.fromEntries(
+    [
+      ...fakeName(script, "token"),
+      ...(script.tokenVariable === undefined ? [] : [script.tokenVariable]),
+    ].map((name) => [`${prefix}${name}`, login.token]),
+  ),
+  ...Object.fromEntries(
+    Object.entries(login.values ?? {}).flatMap(([part, value]) =>
+      fakeName(script, part).map((name) => [`${prefix}${name}`, value]),
+    ),
+  ),
+})
+
+const ready = (rb: EnvSession) =>
+  Effect.gen(function* () {
+    const chosen = new Set<string>()
+    for (let tries = 0; tries < 500; tries++) {
+      const { credential } = asCredential(yield* rb.view("login"))
+      if (credential?._tag === "Ready") return
+      const first = credential?._tag === "ChoosingTarget" ? credential.options[0] : undefined
+      if (
+        credential?._tag === "ChoosingTarget" &&
+        first !== undefined &&
+        !chosen.has(credential.level.name)
+      ) {
+        chosen.add(credential.level.name)
+        yield* rb.act("login", { _tag: "ChooseTarget", level: credential.level.name, id: first.id })
+      }
+      yield* Effect.sleep("10 millis")
+    }
+    return yield* Effect.die("the block was never Ready")
+  })
+
+const runEnvironment = (
+  runbook: string,
+  processEnvironment: Readonly<Record<string, string>>,
+  signIn: (rb: EnvSession) => Effect.Effect<void, unknown, Caller>,
+) =>
+  withEnvSession(
+    {
+      file: RUNBOOK,
+      workingFolders: "/work",
+      processEnvironment,
+      fileSystem: makeTestFileSystem({ [RUNBOOK]: runbook }),
+      spawner: makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+      providers: withInProcess(
+        Object.fromEntries(Object.entries(inProcess).map(([name, form]) => [name, form.faceValue])),
+        fakeCredentialProviders(fakes),
+      ),
+      blocks: registry,
+    },
+    (rb) =>
+      Effect.gen(function* () {
+        yield* signIn(rb)
+        expect(yield* rb.run("run")).toEqual({ _tag: "Done", outcome: "success" })
+        return rb.envOf("run")
+      }),
+  )
+
+describe("the person's own environment and the sign-in blocks", () => {
+  it("has a credential block to hold to it", () => {
+    expect(credentialTags.length).toBeGreaterThan(0)
+  })
+
+  for (const { tag, block } of credentialTags) {
+    const UNNAMED = `<${tag} id="login" title="Sign in" detectCredentials={false} />\n\n<Run id="run" command="run" />`
+
+    it(`${tag}: a run that doesn't name it, on a page with it, gets none of its names and keeps every other`, async () => {
+      const person = { ...BASE, ...EVERY_OWN }
+      const env = await runEnvironment(UNNAMED, person, () => Effect.void)
+      expect(env).toEqual(without(person, block.envNames))
+    })
+
+    it(`${tag}: a run in a runbook with no sign-in block keeps the person's own value of each name it declares`, async () => {
+      const person = { ...BASE, ...ownValues(block) }
+      const env = await runEnvironment('<Run id="run" command="run" />', person, () => Effect.void)
+      expect(env).toEqual(person)
+    })
+
+    const script = Object.hasOwn(scripts, block.provider) ? scripts[block.provider] : undefined
+    it(`${tag}: a run that takes its environment from it gets each name it declares from it alone, never the person's own`, async () => {
+      const login = script?.logins[0]
+      const env = await runEnvironment(
+        [
+          script === undefined
+            ? `<${tag} id="login" title="Sign in" detectCredentials={false} />`
+            : `<${tag} id="login" title="Sign in" detectCredentials={[{ env: { prefix: "${PREFIX}" } }]} />`,
+          '<Run id="run" command="run" envFrom={["login"]} />',
+        ].join("\n\n"),
+        {
+          ...BASE,
+          ...ownValues(block),
+          ...(script === undefined || login === undefined
+            ? {}
+            : loginEnvironment(script, login, PREFIX)),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            if (script !== undefined) {
+              yield* rb.until("login", "Found")
+              yield* rb.act("login", { _tag: "Confirm" })
+            } else {
+              const signedOut = yield* rb.until("login", "SignedOut")
+              const methods = signedOut._tag === "SignedOut" ? signedOut.methods : []
+              const method = methods.find(
+                ({ fields, unavailable }) =>
+                  unavailable === undefined &&
+                  fields.some(({ secret }) => secret) &&
+                  fields.every(({ required, secret }) => secret || !required),
+              )
+              if (method === undefined) return yield* Effect.die(`${tag} takes no typed secret`)
+              yield* rb.act("login", {
+                _tag: "SignIn",
+                method: method.name,
+                fields: Object.fromEntries(
+                  method.fields.flatMap(({ name, secret }) =>
+                    secret ? [[name, Redacted.make(TYPED_SECRET)] as const] : [],
+                  ),
+                ),
+              })
+            }
+            yield* ready(rb)
+          }),
+      )
+      expect(block.envNames.filter((name) => env[name] !== undefined)).not.toEqual([])
+      expect(block.envNames.filter((name) => env[name] === `own-${name}`)).toEqual([])
+    })
+
+    it(`${tag}: finds a login in the person's own variables, which a run on the same page that doesn't name it gets none of`, async () => {
+      const login = script?.logins[0]
+      const found =
+        script === undefined || login === undefined
+          ? Object.fromEntries(FORGE_TOKENS.map((name) => [name, TYPED_SECRET]))
+          : loginEnvironment(script, login, "")
+      expect(Object.keys(found).length).toBeGreaterThan(0)
+      const env = await runEnvironment(
+        `<${tag} id="login" title="Sign in" detectCredentials={["env"]} />\n\n<Run id="run" command="run" />`,
+        { ...BASE, ...found },
+        (rb) =>
+          eventually(
+            Effect.map(rb.view("login"), (view) => asCredential(view).credential?._tag),
+            (state) => state === "Found" || state === "Ready",
+          ),
+      )
+      expect(env).toEqual(without({ ...BASE, ...found }, block.envNames))
+    })
+  }
+})

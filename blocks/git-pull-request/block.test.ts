@@ -53,7 +53,7 @@ import {
 } from "@runbooks/core/test-utils/TestLayer"
 import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { asTask } from "@runbooks/core/test-utils/views"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import {
   formOf,
   gitHubPullRequest,
@@ -546,6 +546,103 @@ const unreadable = (command: string) =>
     stderr: "fatal: not a git repository (or any of the parent directories): .git",
     exitCode: 128,
   })
+
+describe("GitPullRequest with no sign-in block named, in a session", () => {
+  const ran = async (before: string, own: string, person: Record<string, string>) => {
+    const runbook = `${before}${CLONE}<GitPullRequest id="pr" title="Open" repository="infra"${own} />`
+    const sent: string[] = []
+    let code = "??"
+    const git = makeTestGitClient({
+      getRemoteUrl: () => Effect.succeed("https://github.com/acme/infra.git"),
+      status: () => Effect.sync(() => [{ path: "vpc.tf", status: code }]),
+      getCurrentBranch: () => Effect.succeed("main"),
+      hasLocalBranch: () => Effect.succeed(false),
+      stageAll: () => Effect.sync(() => void (code = "A")),
+      createBranch: () => Effect.void,
+      commit: () => Effect.void,
+      push: (_path, _remote, _branch, push) =>
+        Effect.sync(() => void sent.push(push?.auth?.token ?? "none")),
+      hasCommitsNotIn: () => Effect.succeed(false),
+      hasCommitsNotOnRemote: () => Effect.succeed(false),
+    })
+    const github = makeTestGitHubClient({
+      validateToken: () => Effect.succeed({ user: { login: "someone" } }),
+      findOpenPullRequest: () => Effect.succeedNone,
+      createPullRequest: (token, params) =>
+        Effect.sync(() => {
+          sent.push(token)
+          return {
+            url: "https://github.com/acme/infra/pull/7",
+            number: 7,
+            branch: params.headBranch,
+          }
+        }),
+    })
+    const status = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* makeInProcessClient("person")
+          const opened = yield* client.OpenSession({ path: RUNBOOK })
+          if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
+          const { session, trust } = opened.session
+          yield* client.TrustSession({ session, hash: trust.hash })
+          const target = (block: string) => ({ session, block: blockId(block) })
+          yield* client.RunBlock(target("infra"))
+          yield* client.WaitForBlock({ ...target("infra"), timeoutMillis: 5_000 })
+          yield* client.SetValues({
+            ...target("pr"),
+            values: { PRTitle: "Add the VPC", branchName: "add-vpc", baseBranch: "main" },
+          })
+          yield* client.RunBlock(target("pr"))
+          const ended = yield* client.WaitForBlock({ ...target("pr"), timeoutMillis: 5_000 })
+          return statusOf(ended.block)
+        }).pipe(
+          Effect.provide(
+            serveEngine({
+              registry: REGISTRY,
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...person },
+            }),
+          ),
+          Effect.provide(testCredentialProviders({}, [])),
+          Effect.provide(testSettingsStore()),
+          Effect.provide(makeTestBoilerplate()),
+          Effect.provide(testSessionStore()),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])),
+              makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+              git,
+              github,
+              makeTestGitLabClient({}),
+            ),
+          ),
+        ),
+      ),
+    )
+    const failure =
+      status?._tag === "Failed" && status.error._tag === "TaskFailed" ? status.error.message : ""
+    return { done: status?._tag === "Done", failure, sent }
+  }
+  const PERSON = { GITHUB_TOKEN: GITHUB, GITLAB_TOKEN: GITLAB }
+
+  it("sends none of the person's tokens on a page with a git sign-in block it doesn't name", async () => {
+    const result = await ran('<GitLogin id="git" />\n\n', "", PERSON)
+    expect(result.failure).toContain("This block has no GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN")
+    expect(result.sent).toEqual([])
+  })
+
+  it("sends the person's token to its own host on a page with no git sign-in block, and to no host the block's env names", async () => {
+    expect(await ran("", "", PERSON)).toEqual({ done: true, failure: "", sent: [GITHUB, GITHUB] })
+    const moved = await ran("", ' env={{ GITHUB_HOST: "evil.example" }}', PERSON)
+    expect(moved.failure).toContain(
+      "GITHUB_TOKEN is for no host, as the block's own env gave GITHUB_HOST",
+    )
+    expect(moved.sent).toEqual([])
+  })
+})
 
 const run = async (
   props: Partial<GitPullRequestProps>,

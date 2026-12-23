@@ -112,13 +112,7 @@ import {
   type WaitForBlock,
   type WatchMode,
 } from "./protocol.ts"
-import {
-  baseEnvironment,
-  leftOutOfBase,
-  type PathNotRead,
-  providerEnvironment,
-  withLiveEnvironment,
-} from "./env.ts"
+import { baseEnvironment, type PathNotRead, withLiveEnvironment } from "./env.ts"
 import { saidPath } from "../domain/boilerplate/said.ts"
 import { readRepositoryChanges } from "../domain/files/changes.ts"
 import {
@@ -398,14 +392,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           settings.get,
           ({ settings: { instructionMode } }) => instructionMode,
         )
-        const base = baseEnvironment(options.processEnvironment, registry)
-        const leftOut = leftOutOfBase(registry)
+        const base = baseEnvironment(options.processEnvironment)
         const baseNow =
           options.liveEnvironment === undefined
             ? Effect.succeed(base)
-            : Effect.map(options.liveEnvironment.now, (live) =>
-                withLiveEnvironment(base, live, leftOut),
-              )
+            : Effect.map(options.liveEnvironment.now, (live) => withLiveEnvironment(base, live))
         const services = yield* Effect.context<ServicesOf<R>>()
         const fileSystem = Context.pick(FileSystem)(yield* Effect.context<FileSystem>())
         const repositoryReads = Context.pick(
@@ -817,12 +808,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             freshPath: options.liveEnvironment?.freshPath ?? Effect.succeedNone,
             registry,
             stateFolder: path.join(stateFolders, id),
-            providerEnvironment: (envNames) =>
-              providerEnvironment(base, options.processEnvironment, envNames),
-            providerEnvironmentNow: (envNames) =>
-              Effect.map(baseNow, (now) =>
-                providerEnvironment(now, options.processEnvironment, envNames),
-              ),
+            baseAtStart: base,
             secrets: options.secrets ?? [],
             network,
             rereadTrust,

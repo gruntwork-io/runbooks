@@ -481,7 +481,7 @@ A runbook in which no block runs a script, with no `<Command>` or `<Check>` and 
 
 Each run starts fresh. A script runs with these variables, a later layer winning:
 
-1. The environment Runbooks started with, less the variables any auth block sets, such as `AWS_ACCESS_KEY_ID`, and less the names Runbooks keeps for itself.
+1. The environment Runbooks started with, less the variables of each auth block in the runbook, such as `AWS_ACCESS_KEY_ID` for an AwsAuth block, and less the names Runbooks keeps for itself.
 2. The variables of each [`envFrom`](#variables-from-other-blocks) source, in order.
 3. The [`env`](#setting-variables-with-env) prop.
 4. The variables Runbooks sets for the run: `$RUNBOOK_OUTPUT`, `$RUNBOOK_ENV`, [`$GENERATED_FILES`](#writing-to-generated-files), [`$RUNBOOK_PLAN_DIR`](#showing-a-plan), the [log files](#log-files), [`$RUNBOOK_SOURCE_FILES`](#reading-the-runbooks-files), and [`$REPO_FILES`](#writing-to-repository-files) for a block that names a repository.
@@ -509,7 +509,7 @@ A script gives variables to later blocks by writing `NAME=value` lines to the `$
 - **Only the blocks that name it get them.** A block that names `login` only in `dependsOn` doesn't get `API_TOKEN`. A block passes on only what its own script wrote, not what it got from its own `envFrom` sources.
 - **The format is that of `$RUNBOOK_OUTPUT`.** See [Block outputs](#block-outputs). A value from outside the script, such as a form field, that holds a line break and is written as `NAME=$VALUE` adds a line of its own, which can set another variable: write it as `NAME<<DELIMITER`, as [Block outputs](#block-outputs) shows. Runbooks treats every value in `$RUNBOOK_ENV` as sensitive. A line that sets a name Runbooks keeps for itself, or a value that holds a NUL character, fails the run. So does a variable larger than a process can be given: 128 KiB (131,072 bytes) for `NAME=value` in UTF-8, one byte of it for the NUL that ends it.
 - **Runbooks reads it when the script exits 0 or 2.** A block that names a failed block in `envFrom` waits, as for `dependsOn`.
-- **An auth block gives its credentials.** `envFrom="aws"` gives the script the variables of the AwsAuth block `aws`, read when the run starts. See [AwsAuth](/authoring/blocks/awsauth/), [GoogleAuth](/authoring/blocks/googleauth/), [AzureAuth](/authoring/blocks/azureauth/) and [GitAuth](/authoring/blocks/gitauth/).
+- **An auth block gives its credentials.** `envFrom="aws"` gives the script the variables of the AwsAuth block `aws`, read when the run starts. A script that doesn't name the auth block gets none of that block's variables, your own values of them included. In a runbook with no auth block, a script runs with your own environment, `AWS_ACCESS_KEY_ID` and `GITHUB_TOKEN` included, as in your terminal. See [AwsAuth](/authoring/blocks/awsauth/), [GoogleAuth](/authoring/blocks/googleauth/), [AzureAuth](/authoring/blocks/azureauth/) and [GitAuth](/authoring/blocks/gitauth/).
 
 When two `envFrom` sources set the same variable, the later one's value wins, and Runbooks shows a warning that names both. An `envFrom` that names a block twice is a configuration error: the order would say both that it wins and that it doesn't.
 

@@ -226,4 +226,39 @@ describe("tokensFor", () => {
       tokensFor(tokens, (provider) => (provider === "github" ? "github.com" : "git.acme.dev")),
     ).toHaveLength(2)
   })
+
+  it("gives a token by the host its provider's variables name, never by how a host is named", () => {
+    const own = variablesTokens(
+      { GITHUB_TOKEN: Redacted.make("g"), GITLAB_TOKEN: Redacted.make("l") },
+      new Map(),
+    )
+    for (const host of [
+      "github.com.acme.dev",
+      "github.acme.dev",
+      "api.github.com",
+      "gitlab.com.acme.dev",
+      "gitlab.acme.dev",
+    ])
+      expect(
+        tokensFor(own, () => host),
+        host,
+      ).toEqual([])
+    const crossed = variablesTokens(
+      {
+        GITHUB_TOKEN: Redacted.make("g"),
+        GITHUB_HOST: Redacted.make("gitlab.acme.dev"),
+        GITLAB_TOKEN: Redacted.make("l"),
+        GITLAB_HOST: Redacted.make("github.acme.dev"),
+      },
+      new Map(),
+    )
+    expect(tokensFor(crossed, () => "gitlab.acme.dev").map((t) => t.variable)).toEqual([
+      "GITHUB_TOKEN",
+    ])
+    expect(tokensFor(crossed, () => "github.acme.dev").map((t) => t.variable)).toEqual([
+      "GITLAB_TOKEN",
+    ])
+    expect(tokensFor(crossed, () => "github.com")).toEqual([])
+    expect(tokensFor(crossed, () => "gitlab.com")).toEqual([])
+  })
 })

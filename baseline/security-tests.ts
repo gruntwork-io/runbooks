@@ -186,8 +186,8 @@ export const PORTED_AS: Readonly<Record<string, Port>> = {
   },
   "strips inherited AWS credentials for a runbook with <AwsAuth>, and only for it": {
     file: "blocks/aws-auth/block.test.ts",
-    name: "declares every AWS name for a run, and publishes the region and expiry, no key",
-    why: "The engine strips every credential block's declared names from each run's inherited environment, for every runbook now (so \"and only for it\" no longer holds): packages/core/src/engine/env.test.ts, \"strips inherited credentials for every runbook, with a credential block or without one\", shows it with a toy registry's GITHUB_TOKEN and GITLAB_TOKEN. Which AWS names are stripped is AwsAuth's envNames, and this test pins them: with AWS_SESSION_TOKEN dropped from blocks/aws-auth/block.ts it fails, and env.test.ts passes.",
+    name: "gives a script none of the person's AWS variables in a runbook with an AwsAuth it doesn't name, and all of them in a runbook with no sign-in block",
+    why: "The test runs one script in a runbook with an AwsAuth and in one without, so it holds both halves of the old guarantee: the AWS variables are taken out, and only for a runbook with the block. The names are AwsAuth's envNames, which hold more than the three keys of 0.35.",
   },
   "detects Windows-style backslash traversal": {
     file: "packages/core/src/relative-path.test.ts",

@@ -5293,6 +5293,104 @@ describe("a forge's token among the run's variables", () => {
   })
 })
 
+describe("a person's own forge token, with no sign-in block named", () => {
+  const cloned = async (url: string, env: Record<string, string>) => {
+    const { status, spawns } = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${url}" />`,
+      (s) => Effect.map(s.run("c"), (ended) => ({ status: ended, spawns: s.spawns })),
+      { remotes: { [url]: { files: ["README.md"] } } },
+      { env },
+    )
+    expect(status).toEqual({ _tag: "Done", outcome: "success" })
+    const headers = spawns.flatMap(({ env: given }) =>
+      configOf(given).flatMap(([key, value]) =>
+        key.endsWith(".extraHeader")
+          ? [{ key, sent: atob(value.replace(/^Authorization: Basic /, "")) }]
+          : [],
+      ),
+    )
+    expect(headers.every(({ key }) => key === `http.${new URL(url).origin}/.extraHeader`)).toBe(
+      true,
+    )
+    return headers.at(-1)?.sent
+  }
+  const GITHUB_SENT = `x-access-token:${TOKEN}`
+  const GITLAB_SENT = `oauth2:${TOKEN}`
+
+  it("sends GITHUB_TOKEN, or GH_TOKEN, to github.com, and to no GitHub Enterprise host, no GitLab host and no host named like GitHub's", async () => {
+    for (const name of ["GITHUB_TOKEN", "GH_TOKEN"]) {
+      const env = { [name]: TOKEN }
+      expect(await cloned(REPO_URL, env)).toBe(GITHUB_SENT)
+      for (const url of [
+        "https://ghe.acme.dev/acme/infra.git",
+        "https://acme.ghe.com/acme/infra.git",
+        "https://gitlab.com/acme/infra.git",
+        "https://github.acme.example/acme/infra.git",
+        "https://github.com.acme.example/acme/infra.git",
+      ])
+        expect(await cloned(url, env), `${name} to ${url}`).toBeUndefined()
+    }
+  })
+
+  it("sends GitHub's token only to the host GITHUB_HOST or GH_HOST names, never to github.com or another host", async () => {
+    const named = [
+      { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" },
+      { GH_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" },
+      { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "code.acme.example" },
+      { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" },
+    ]
+    for (const env of named) {
+      const host = env.GITHUB_HOST ?? env.GH_HOST
+      expect(await cloned(`https://${host}/acme/infra.git`, env)).toBe(GITHUB_SENT)
+      for (const url of [
+        REPO_URL,
+        "https://ghe.other.dev/acme/infra.git",
+        "https://gitlab.com/acme/infra.git",
+      ])
+        expect(await cloned(url, env), `${JSON.stringify(env)} to ${url}`).toBeUndefined()
+    }
+  })
+
+  it("sends GITLAB_TOKEN to gitlab.com, or only to the host GITLAB_HOST, GITLAB_URI or GL_HOST names, and never to a GitHub host or a host named like GitLab's", async () => {
+    const env = { GITLAB_TOKEN: TOKEN }
+    expect(await cloned("https://gitlab.com/acme/infra.git", env)).toBe(GITLAB_SENT)
+    for (const url of [
+      REPO_URL,
+      "https://gitlab.acme.example/acme/infra.git",
+      "https://gitlab.com.acme.example/acme/infra.git",
+    ])
+      expect(await cloned(url, env), url).toBeUndefined()
+    for (const variable of ["GITLAB_HOST", "GITLAB_URI", "GL_HOST"]) {
+      const named = { GITLAB_TOKEN: TOKEN, [variable]: "https://code.acme.example" }
+      expect(await cloned("https://code.acme.example/acme/infra.git", named), variable).toBe(
+        GITLAB_SENT,
+      )
+      for (const url of ["https://gitlab.com/acme/infra.git", REPO_URL])
+        expect(await cloned(url, named), `${variable} to ${url}`).toBeUndefined()
+    }
+  })
+
+  it("sends none of the person's tokens on a page with a git sign-in block the clone doesn't name", async () => {
+    for (const url of [REPO_URL, "https://gitlab.com/acme/infra.git"]) {
+      const { status, spawns } = await withSession(
+        `<GitLogin id="git" />\n\n<GitClone id="c" title="Clone" prefilledUrl="${url}" />`,
+        (s) => Effect.map(s.run("c"), (ended) => ({ status: ended, spawns: s.spawns })),
+        { remotes: { [url]: { files: ["README.md"] } } },
+        { env: { GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: TOKEN } },
+      )
+      expect(status).toEqual({ _tag: "Done", outcome: "success" })
+      expect(spawns.length).toBeGreaterThan(0)
+      expect(
+        spawns.flatMap(({ env }) =>
+          configOf(env).filter(([key, value]) => key.endsWith(".extraHeader") && value !== ""),
+        ),
+        url,
+      ).toEqual([])
+      expect(JSON.stringify(spawns).includes(TOKEN), url).toBe(false)
+    }
+  })
+})
+
 describe("a person's own forge token, under a host the block's own env names", () => {
   const sent = async (url: string, person: Record<string, string>, own: Record<string, string>) => {
     const { status, spawns } = await withSession(

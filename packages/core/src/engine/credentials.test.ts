@@ -404,7 +404,7 @@ describe("detecting a credential", () => {
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect"])
   })
 
-  it("opens the block's provider with the base environment and the block's own names, and no other block's", async () => {
+  it("opens the block's provider with the person's own environment, every sign-in name in it too, and no name Runbooks sets for a run", async () => {
     const processEnvironment = {
       PATH: "/usr/bin:/bin",
       HOME: "/home/someone",
@@ -422,7 +422,34 @@ describe("detecting a credential", () => {
     const { environment } = config as ProviderConfig
     expect(
       Object.fromEntries(Array.from(environment, ([name, value]) => [name, Redacted.value(value)])),
-    ).toEqual({ PATH: "/usr/bin:/bin", HOME: "/home/someone", CLOUD_TOKEN: "tok-AMBIENT" })
+    ).toEqual({
+      PATH: "/usr/bin:/bin",
+      HOME: "/home/someone",
+      CLOUD_TOKEN: "tok-AMBIENT",
+      GITHUB_TOKEN: "ghp_AMBIENT",
+    })
+  })
+
+  it("gives a run that names one sign-in block that block's variables, and none of the runbook's other sign-in blocks' from the person", async () => {
+    const env = await withCloud(
+      runbookOf(pinned, '<GitLogin id="git" />', DEPLOY),
+      { cloud: ready },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.run("deploy")
+          return rb.envOf("deploy")
+        }),
+      {
+        processEnvironment: {
+          PATH: "/usr/bin:/bin",
+          CLOUD_TOKEN: "tok-AMBIENT",
+          GITHUB_TOKEN: "ghp_AMBIENT",
+          GITLAB_TOKEN: "glpat_AMBIENT",
+        },
+      },
+    )
+    expect(env).toEqual({ PATH: "/usr/bin:/bin", CLOUD_TOKEN: "tok-SECRET", CLOUD_ACCOUNT: "111" })
   })
 
   it("opens a provider again on CheckAgain with the PATH the entry point has then, so a tool installed since the app started is found", async () => {
