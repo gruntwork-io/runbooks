@@ -75,9 +75,10 @@ describe("AzureAuth's request", () => {
       defaultMethod: Option.some("cli"),
       methodDefaults: { cli: {}, device_code: {}, service_principal: {} },
       methodLooks: expect.any(Object),
-      levelFields: { tenant: "tenantId" },
-      offersChange: true,
-      changeFixedFor: { tenant: ["servicePrincipal"] },
+      levels: {
+        tenant: { field: "tenantId", offersChange: true, fixedFor: ["servicePrincipal"] },
+        subscription: { offersChange: true },
+      },
     })
   })
 
@@ -3437,12 +3438,11 @@ describe("AzureAuth's Change tenant, against the fake", () => {
   })
 
   it("offers no change of tenant where the subscription is pinned and the tenant is not, since the pair may not exist", async () => {
-    expect(request(props({ subscriptionId: MANAGEMENT })).changeFixedFor).toEqual({
-      tenant: IdentityKind.literals,
-    })
-    expect(
-      request(props({ subscriptionId: MANAGEMENT, tenantId: CONTOSO })).changeFixedFor,
-    ).toEqual({ tenant: ["servicePrincipal"] })
+    const fixedFor = (written: object) => request(props(written)).levels?.["tenant"]?.fixedFor
+    expect(fixedFor({ subscriptionId: MANAGEMENT })).toEqual(IdentityKind.literals)
+    expect(fixedFor({ subscriptionId: MANAGEMENT, tenantId: CONTOSO })).toEqual([
+      "servicePrincipal",
+    ])
     const seen = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${MANAGEMENT}" />`,
       (s) =>

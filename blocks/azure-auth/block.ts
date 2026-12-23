@@ -276,14 +276,17 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
     methodLooks: LOOKS,
-    levelFields: { tenant: "tenantId" },
-    offersChange: true,
-    // A service principal's login is in the one tenant it signed in to.
-    changeFixedFor: {
-      tenant:
-        subscription !== undefined && tenant === undefined
-          ? IdentityKind.literals
-          : ["servicePrincipal"],
+    levels: {
+      tenant: {
+        field: "tenantId",
+        offersChange: true,
+        // A service principal's login is in the one tenant it signed in to.
+        fixedFor:
+          subscription !== undefined && tenant === undefined
+            ? IdentityKind.literals
+            : ["servicePrincipal"],
+      },
+      subscription: { offersChange: true },
     },
   }
 }

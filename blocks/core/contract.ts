@@ -733,12 +733,21 @@ export interface CredentialRequest {
   readonly defaultMethod: Option.Option<string>
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
   readonly methodLooks?: { readonly [method: string]: MethodLook }
-  readonly levelFields?: { readonly [level: string]: string }
-  readonly offersChange?: boolean
-  readonly changeFixedFor?: { readonly [level: string]: ReadonlyArray<string> }
-  readonly levelLooks?: { readonly [level: string]: LevelLook }
-  readonly levelHints?: { readonly [level: string]: string }
+  /** Keyed as `pins` is. */
+  readonly levels?: { readonly [level: string]: LevelRequest }
   readonly nothingFoundHint?: string
+}
+
+export interface LevelRequest {
+  /** The sign-in form's field for a target of this level. */
+  readonly field?: string
+  /** Its place in the sign-in form, which then asks for it. */
+  readonly look?: LevelLook
+  /** Said under the list of its targets. */
+  readonly hint?: string
+  readonly offersChange?: boolean
+  /** The kinds of identity that can't change it. */
+  readonly fixedFor?: ReadonlyArray<string>
 }
 
 export interface LevelLook {

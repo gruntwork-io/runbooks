@@ -174,15 +174,13 @@ const INSTANCE_URL_FIELD: NonNullable<LevelLook["typed"]> = {
 const asksHost = (p: Written): boolean =>
   pinnedProvider(p) !== undefined && writtenHost(p) === undefined
 
-const levelLooksOf = (p: GitAuthProps): { readonly [level: string]: LevelLook } | undefined => {
+const hostLookOf = (p: GitAuthProps): LevelLook | undefined => {
   const provider = pinnedProvider(p)
   if (writtenHost(p) !== undefined) return undefined
-  if (provider === undefined) return { [LEVELS.host]: { label: "Host" } }
+  if (provider === undefined) return { label: "Host" }
   return {
-    [LEVELS.host]: {
-      label: `${PROVIDER_LABELS[provider]} host`,
-      ...(provider === "gitlab" ? { typed: INSTANCE_URL_FIELD } : {}),
-    },
+    label: `${PROVIDER_LABELS[provider]} host`,
+    ...(provider === "gitlab" ? { typed: INSTANCE_URL_FIELD } : {}),
   }
 }
 
@@ -598,7 +596,7 @@ const scopesOf = (p: GitAuthProps): ReadonlyArray<string> =>
 
 export const request = (p: GitAuthProps): CredentialRequest => {
   const host = pinnedHost(p)
-  const levelLooks = levelLooksOf(p)
+  const look = hostLookOf(p)
   return {
     detect: detectFrom(p.detectCredentials ?? DEFAULT_SOURCES),
     pins: givenOf({ provider: pinnedProvider(p), host }, asJavaScript),
@@ -616,7 +614,7 @@ export const request = (p: GitAuthProps): CredentialRequest => {
     defaultMethod: Option.some(startingMethod(p)),
     methodDefaults: {},
     methodLooks: looksOf(p),
-    ...(levelLooks === undefined ? {} : { levelLooks }),
+    ...(look === undefined ? {} : { levels: { [LEVELS.host]: { look } } }),
     ...(p.detectCredentials === false ? {} : { nothingFoundHint: nothingFoundHintOf(p) }),
   }
 }

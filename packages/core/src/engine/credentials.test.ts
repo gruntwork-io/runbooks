@@ -2951,7 +2951,7 @@ describe("confirming a found login", () => {
 
     it("fills the field the block names for the level with the target's id, in each method that has it, in place of the block's default", async () => {
       await withCloud(
-        '<CloudLogin id="cloud" levelFields={{ account: "startUrl" }} defaults={{ sso: { startUrl: "https://start.example/" } }} />',
+        '<CloudLogin id="cloud" levels={{ account: { field: "startUrl" } }} defaults={{ sso: { startUrl: "https://start.example/" } }} />',
         { cloud: wantingAccount("Staging") },
         (rb) =>
           Effect.gen(function* () {
@@ -2975,7 +2975,7 @@ describe("confirming a found login", () => {
 
     it("fills nothing for a level the block pins: the field keeps the pin as the block wrote it", async () => {
       await withCloud(
-        '<CloudLogin id="cloud" account="staging.example" levelFields={{ account: "startUrl" }} defaults={{ sso: { startUrl: "staging.example" } }} />',
+        '<CloudLogin id="cloud" account="staging.example" levels={{ account: { field: "startUrl" } }} defaults={{ sso: { startUrl: "staging.example" } }} />',
         { cloud: wantingAccount("Staging") },
         (rb) =>
           Effect.gen(function* () {
@@ -2994,8 +2994,8 @@ describe("confirming a found login", () => {
     it("fills nothing for a level the block names no field for, or a secret field", async () => {
       for (const attributes of [
         "",
-        ' levelFields={{ role: "startUrl" }}',
-        ' levelFields={{ account: "secretKey" }}',
+        ' levels={{ role: { field: "startUrl" } }}',
+        ' levels={{ account: { field: "secretKey" } }}',
       ]) {
         await withCloud(
           `<CloudLogin id="cloud"${attributes} />`,
@@ -3017,7 +3017,7 @@ describe("confirming a found login", () => {
         ["n".repeat(400_000), `${"n".repeat(199)}…`],
       ] as const)
         await withCloud(
-          '<CloudLogin id="cloud" levelFields={{ account: "startUrl" }} />',
+          '<CloudLogin id="cloud" levels={{ account: { field: "startUrl" } }} />',
           { cloud: wantingAccount(given) },
           (rb) =>
             Effect.gen(function* () {
@@ -5222,7 +5222,7 @@ describe("signing in", () => {
   })
 })
 
-describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
+describe("a level the sign-in form asks (its request's level's `look`)", () => {
   const FORM_HOST = {
     name: "host",
     label: "Host",
@@ -8399,7 +8399,7 @@ describe("changing a ready block's target", () => {
 
   it("refuses a level the request fixes for the login's kind, to ChangeTarget and to ChooseTarget alike, and takes it for another kind", async () => {
     const fixedFor = (kind: string) =>
-      `<CloudLogin id="cloud" account="111" changeFixedFor={{ role: ["${kind}"] }} />`
+      `<CloudLogin id="cloud" account="111" levels={{ role: { fixedFor: ["${kind}"] } }} />`
     await withCloud(fixedFor("role"), { cloud: changing() }, (rb) =>
       Effect.gen(function* () {
         yield* rb.until("cloud", "Ready")
@@ -8640,13 +8640,17 @@ describe("changing a ready block's target", () => {
           state._tag === "Ready" ? state.change : undefined,
         ),
       )
-    expect(await levelOf('<CloudLogin id="cloud" account="111" offersChange={true} />')).toEqual({
+    expect(
+      await levelOf(
+        '<CloudLogin id="cloud" account="111" levels={{ account: { offersChange: true }, role: { offersChange: true } }} />',
+      ),
+    ).toEqual({
       level: "role",
       label: "Role",
     })
     expect(
       await withCloud(
-        '<CloudLogin id="cloud" offersChange={true} />',
+        '<CloudLogin id="cloud" levels={{ account: { offersChange: true }, role: { offersChange: true } }} />',
         { cloud: changing() },
         (rb) =>
           Effect.gen(function* () {
@@ -8658,7 +8662,9 @@ describe("changing a ready block's target", () => {
       ),
     ).toEqual({ level: "account", label: "Account" })
     expect(
-      await levelOf('<CloudLogin id="cloud" account="111" role="Admin" offersChange={true} />'),
+      await levelOf(
+        '<CloudLogin id="cloud" account="111" role="Admin" levels={{ account: { offersChange: true }, role: { offersChange: true } }} />',
+      ),
     ).toBeUndefined()
   })
 
@@ -8674,7 +8680,7 @@ describe("changing a ready block's target", () => {
 
   it("names the level again on the Ready that Cancel goes back to, and on the one a change makes", async () => {
     await withCloud(
-      '<CloudLogin id="cloud" account="111" offersChange={true} />',
+      '<CloudLogin id="cloud" account="111" levels={{ account: { offersChange: true }, role: { offersChange: true } }} />',
       { cloud: changing() },
       (rb) =>
         Effect.gen(function* () {

@@ -25,6 +25,7 @@ import {
   type CredentialRequest,
   type DetectSource,
   type LevelLook,
+  type LevelRequest,
   type MethodLook,
   type OutputDecls,
   reachIdIssue,
@@ -340,12 +341,14 @@ const startingOn = (choice: LevelChoice, identity: Identity): LevelChoice => {
   }
 }
 
+const levelIn = (request: CredentialRequest, name: string): LevelRequest | undefined =>
+  request.levels !== undefined && Object.hasOwn(request.levels, name)
+    ? request.levels[name]
+    : undefined
+
 const formLevels = (levels: ReadonlyArray<Level>, request: CredentialRequest, fixed: Chosen = {}) =>
   levels.flatMap((level, index) => {
-    const look =
-      request.levelLooks !== undefined && Object.hasOwn(request.levelLooks, level.name)
-        ? request.levelLooks[level.name]
-        : undefined
+    const look = levelIn(request, level.name)?.look
     return look !== undefined &&
       level.chosen === "beforeSignIn" &&
       !Object.hasOwn(request.pins, level.name) &&
@@ -466,12 +469,9 @@ const withTargetFilled = (
   const request = maskRequest(held)
   const interaction = error?.kind === "interactionRequired" ? error.interaction : undefined
   const field =
-    interaction === undefined ||
-    request.levelFields === undefined ||
-    !Object.hasOwn(request.levelFields, interaction.level) ||
-    Object.hasOwn(request.pins, interaction.level)
+    interaction === undefined || Object.hasOwn(request.pins, interaction.level)
       ? undefined
-      : request.levelFields[interaction.level]
+      : levelIn(request, interaction.level)?.field
   if (interaction === undefined || field === undefined) return methods
   return methods.map((method) =>
     method.fields.some((each) => each.name === field && !each.secret)
@@ -1543,23 +1543,18 @@ export function makeCredentials(
     if (state !== undefined) emit({ _tag: "CredentialChanged", block: credential.slot.id, state })
   }
 
-  const changeFixed = (held: HeldRequest, level: string, identity: Identity): boolean => {
-    const fixed = revealRequest(held).changeFixedFor
-    return (
-      fixed !== undefined &&
-      Object.hasOwn(fixed, level) &&
-      fixed[level]?.includes(identity.kind) === true
-    )
-  }
+  const changeFixed = (held: HeldRequest, level: string, identity: Identity): boolean =>
+    levelIn(revealRequest(held), level)?.fixedFor?.includes(identity.kind) === true
 
   const changeOffered = (credential: Credential, identity: Identity): Pick<Ready, "change"> => {
     const { request, opened } = credential
-    if (request?.offersChange !== true || Option.isNone(opened)) return {}
+    if (request === undefined || Option.isNone(opened)) return {}
     const level = opened.value.info.levels.find(
       (candidate) =>
         candidate.chosen === "afterSignIn" && !Object.hasOwn(request.pins, candidate.name),
     )
     if (level === undefined || changeFixed(request, level.name, identity)) return {}
+    if (levelIn(maskRequest(request), level.name)?.offersChange !== true) return {}
     return { change: { level: level.name, label: level.label } }
   }
 
@@ -1613,12 +1608,10 @@ export function makeCredentials(
       }
     } else if (next._tag === "ChoosingTarget") {
       const { toward, ...choosing } = next
-      const hints =
-        credential.request === undefined ? undefined : maskRequest(credential.request).levelHints
       const hint =
-        hints !== undefined && Object.hasOwn(hints, choosing.level.name)
-          ? hints[choosing.level.name]
-          : undefined
+        credential.request === undefined
+          ? undefined
+          : levelIn(maskRequest(credential.request), choosing.level.name)?.hint
       credential.choosing = Option.some(toward)
       state = hint === undefined ? choosing : { ...choosing, hint }
     } else if (next._tag === "Found") {

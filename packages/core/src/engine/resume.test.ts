@@ -4677,7 +4677,11 @@ describe("resuming a credential", () => {
   })
 
   it("saves a key only the provider still holds when the login comes to name it, so a session opened again masks it", async () => {
-    const on = machine(FROM_TENANT_KEY(" offersChange={true}"))
+    const on = machine(
+      FROM_TENANT_KEY(
+        " levels={{ account: { offersChange: true }, role: { offersChange: true } }}",
+      ),
+    )
     const providers = {
       cloud: signingInWith({
         signIn: () => Stream.make({ _tag: "SignedIn", identity: WHO } as const),
@@ -8432,7 +8436,8 @@ describe("a saved sign-in, in a session the app cannot encrypt", () => {
         }),
       ...script,
     })
-  const PIN_ACCOUNT = '<CloudLogin id="cloud" account="111" offersChange={true} />'
+  const PIN_ACCOUNT =
+    '<CloudLogin id="cloud" account="111" levels={{ role: { offersChange: true } }} />'
   const UNPINNED = '<CloudLogin id="cloud" />'
   const HOSTS = '<GitLogin id="git" form />'
   const TOKEN = {

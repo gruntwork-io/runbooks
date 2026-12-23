@@ -454,14 +454,12 @@ const GitLoginProps = Schema.Struct({
   host: Schema.optionalKey(Schema.String),
 })
 
-const GIT_LEVEL_LOOKS: { readonly [level: string]: LevelLook } = {
-  host: {
-    label: "Git host",
-    typed: {
-      label: "Instance URL",
-      placeholder: "https://git.example.com",
-      help: "Leave blank for the host chosen above.",
-    },
+const GIT_HOST_LOOK: LevelLook = {
+  label: "Git host",
+  typed: {
+    label: "Instance URL",
+    placeholder: "https://git.example.com",
+    help: "Leave blank for the host chosen above.",
   },
 }
 
@@ -488,7 +486,7 @@ const gitLogin = defineCredential({
     methodDefaults: {},
     ...(p.form === true
       ? {
-          levelLooks: p.plainLook === true ? { host: { label: "Git host" } } : GIT_LEVEL_LOOKS,
+          levels: { host: { look: p.plainLook === true ? { label: "Git host" } : GIT_HOST_LOOK } },
           nothingFoundHint: "Sign in below, or set GIT_TOKEN.",
         }
       : {}),
@@ -587,12 +585,19 @@ const cloudLogin = defineCredential({
     defaults: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     ),
-    levelFields: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    levels: Schema.optionalKey(
+      Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          field: Schema.optionalKey(Schema.String),
+          offersChange: Schema.optionalKey(Schema.Boolean),
+          fixedFor: Schema.optionalKey(Schema.Array(Schema.String)),
+        }),
+      ),
+    ),
     note: Schema.optionalKey(Schema.String),
     title: Schema.optionalKey(Schema.String),
     looks: Schema.optionalKey(Schema.Boolean),
-    offersChange: Schema.optionalKey(Schema.Boolean),
-    changeFixedFor: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
     pickerSize: Schema.optionalKey(Schema.Number),
     lookText: Schema.optionalKey(Schema.String),
   }),
@@ -632,7 +637,7 @@ const cloudLogin = defineCredential({
         : Option.none(),
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
-    ...(p.levelFields === undefined ? {} : { levelFields: p.levelFields }),
+    ...(p.levels === undefined ? {} : { levels: p.levels }),
     ...(p.lookText !== undefined
       ? { methodLooks: lookSaying(p.lookText) }
       : p.pickerSize === undefined
@@ -640,8 +645,6 @@ const cloudLogin = defineCredential({
           ? { methodLooks: CLOUD_LOOKS }
           : {}
         : { methodLooks: lookWithPickerOf(p.pickerSize) }),
-    ...(p.offersChange === true ? { offersChange: true } : {}),
-    ...(p.changeFixedFor === undefined ? {} : { changeFixedFor: p.changeFixedFor }),
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
