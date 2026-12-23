@@ -106,7 +106,7 @@ import {
   type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
-import { references as mentionsIn, SHOWN_POLICY, templateOf } from "./valueTemplate.ts"
+import { holdsAction, references as mentionsIn, SHOWN_POLICY, templateOf } from "./valueTemplate.ts"
 
 export interface ParseOptions {
   readonly file: string
@@ -1243,7 +1243,7 @@ class Parse {
     const message =
       from !== undefined
         ? `${subject}, ${inRepository(from, `set \`${prop ?? "path"}\` to its path there`)}`
-        : fact?._tag === "Missing" && named.path.includes("{{")
+        : fact?._tag === "Missing" && holdsAction(named.path)
           ? `${subject}, which holds a \`{{ }}\`. Runbooks reads the files a block names when the runbook opens, before any value is known: name the file as it is.`
           : `${subject}${fileProblem(named.path, fact, named.noun)}`
     this.error("badFile", message, named.span, {
@@ -2657,8 +2657,7 @@ function* fileReferences(
   text: string,
 ): Generator<TemplateReference> {
   const name = relative === named ? "" : relative.slice(named.length + 1)
-  if (name.includes("{{"))
-    for (const reference of referencesIn(name)) yield { ...reference, span: LINE_ONE }
+  for (const reference of referencesIn(name)) yield { ...reference, span: LINE_ONE }
   yield* referencesIn(text)
 }
 

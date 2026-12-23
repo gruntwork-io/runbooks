@@ -6,10 +6,10 @@ import {
   type BoilerplateVariable,
   readConfigFile,
 } from "@runbooks/core/domain/boilerplate/config"
+import { holdsAction } from "@runbooks/core/document/valueTemplate"
 import { LOCAL_PART } from "@runbooks/core/domain/boilerplate/dependencies"
 import {
-  ACTION,
-  codeOf,
+  filledName,
   inheritsValues,
   LOOKUP,
   MAX_DEPTH,
@@ -40,12 +40,6 @@ interface Scope {
   readonly outputFolder: string
   readonly given: Values
   readonly declared: ReadonlyArray<Variable>
-}
-
-/** A trim marker drops the white space beside its action: `.. {{- .Name }}` can render as `..`. */
-function fill(text: string, fills: (code: string) => string | undefined): string | undefined {
-  const filled = text.replace(ACTION, (written, code: string) => fills(codeOf(code)) ?? written)
-  return filled.includes("{{") ? undefined : filled
 }
 
 function textAt(values: Values, code: string): string | undefined {
@@ -168,7 +162,7 @@ export const checkWrites = (
                 ),
               )
             : Effect.sync(() => {
-                if (entry.relativePath.includes("{{")) names.push(entry.relativePath)
+                if (holdsAction(entry.relativePath)) names.push(entry.relativePath)
               }),
         ),
       )
@@ -185,7 +179,7 @@ export const checkWrites = (
       for (const written of yield* namesIn(scope.templateFolder)) {
         if (skipped.some((folder) => written.startsWith(`${folder}/`))) continue
         const of = `The name "${written}" in ${scope.templateFolder}`
-        const name = fill(written, (code) => textAt(values, code))
+        const name = filledName(written, (code) => textAt(values, code))
         if (name === undefined)
           return yield* refused(
             `${of} is one Runbooks cannot check before rendering. A file's or folder's name may use only a value by name whose text Runbooks knows before rendering, such as {{ .Name }}, {{ .inputs.Name }} or {{ .__each__ }}, with no trim marker: not one with no default, one a dependency's var_files may set, or one its type converts from text.`,
@@ -244,7 +238,7 @@ export const checkWrites = (
                 : code === ".__each__" && each !== undefined
                   ? each
                   : textAt(values, code)
-          const into = fill(folder, fills)
+          const into = filledName(folder, fills)
           if (into === undefined)
             return yield* refused(
               `${of} writes to "${folder}", which Runbooks cannot check before rendering. A dependency's output-folder may use only {{ outputFolder }}, {{ templateFolder }}, a value by name and {{ .__each__ }}.`,
@@ -255,7 +249,7 @@ export const checkWrites = (
               `${of} writes to "${folder}", outside the output folder ${root}. A dependency's output-folder must stay inside it.`,
             )
 
-          const from = fill(url, fills)
+          const from = filledName(url, fills)
           if (from === undefined)
             return yield* refused(
               `${of} renders "${redactedUrl(url)}", which Runbooks cannot check before rendering. Keep the dependency in the runbook's folder, and name it by its path, as "../shared" or "{{ templateFolder }}/../shared".`,
