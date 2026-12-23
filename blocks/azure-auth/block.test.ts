@@ -619,6 +619,14 @@ describe("AzureAuth's tenants", () => {
     expect(azureAuth.reach?.roles(props({}))).toEqual([])
   })
 
+  it("shows a character a reader doesn't see in a role's name as its code point, where it refuses the role", () => {
+    const [error, ...others] = errorsIn(
+      `<AzureAuth id="long" title="t" tenants={[{ role: "a\u202E${"b".repeat(80)}" }]} />`,
+    )
+    expect(others).toEqual([])
+    expect(error?.message).toContain('the role "a[U+202E]bbb')
+  })
+
   it("refuses a role that would set a variable the block sets itself, or one another role sets, or one with no name, each at its prop and line", () => {
     const errors = errorsIn(
       '<AzureAuth id="reserved" title="t" tenants={[{ role: "id" }, { role: "Name" }]} />',

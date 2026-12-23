@@ -95,6 +95,7 @@ import {
 import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
 import { redactedUrl } from "../domain/boilerplate/redactedUrl.ts"
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
+import { markedOneLine } from "./invisible.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
@@ -2311,7 +2312,8 @@ class Parse {
       children.kind === "yaml" || children.kind === "fence" ? children.prop : undefined
     const byProp = new Map<string, string[]>()
     const yaml = this.yamlRead.get(index)
-    for (const { message, path = [] } of formatIssue(issue).issues) {
+    for (const { message: words, path = [] } of formatIssue(issue).issues) {
+      const message = markedOneLine(words)
       const keys = path.map((segment) => (typeof segment === "object" ? segment.key : segment))
       const [head, ...rest] = keys.map(String)
       const prop = head ?? ""
