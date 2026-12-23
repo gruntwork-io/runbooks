@@ -714,8 +714,10 @@ function partRefusal(
     : `The template "${said(field.name)}" holds has no part "${said(missing.key)}": it has ${keys.size === 0 ? "none" : Array.from(keys, (key) => `"${said(key)}"`).join(", ")}.`
 }
 
+/** A part entered in a prefilled link leaves the link the form's, to change with the sign-in. */
 const isUnedited = (entry: Entry): boolean =>
-  entry.entered.size === 0 && sameValue(revealed(entry), startOf(entry.field))
+  (entry.entered.size === 0 || isPrefilled(entry.field)) &&
+  sameValue(revealed(entry), startOf(entry.field))
 
 export function savedValuesOf(form: Form): SavedValues {
   const kept = form.filter(({ field }) => !field.locked && !field.hidden)
@@ -763,11 +765,38 @@ export const restoreValues = (form: Form, saved: SavedValues): Form =>
 
 export const resumeValues = (form: Form, saved: SavedValues): Form => {
   const unedited = new Set(saved.unedited)
+  const starts = new Map(form.map(({ field }) => [field.name, startOf(field) ?? null]))
   return restoreValues(form, {
     ...saved,
     values: Object.fromEntries(
-      Object.entries(saved.values).filter(([name]) => !unedited.has(name)),
+      Object.entries(saved.values).flatMap(([name, value]) => {
+        if (!unedited.has(name)) return [[name, value]]
+        // Parts go back only onto a value: this one is the start the form has now.
+        const start = saved.parts?.[name] === undefined ? undefined : starts.get(name)
+        return start === undefined ? [] : [[name, start]]
+      }),
     ),
+  })
+}
+
+const prefillDefaults = (form: Form): ReadonlyArray<readonly [string, FieldValue | undefined]> =>
+  form.flatMap(({ field }) => (isPrefilled(field) ? [[field.name, field.default] as const] : []))
+
+const samePairs = Schema.toEquivalence(
+  Schema.Array(Schema.Tuple([Schema.String, Schema.UndefinedOr(FieldValue)])),
+)
+
+export const samePrefills = (a: Form, b: Form): boolean =>
+  samePairs(prefillDefaults(a), prefillDefaults(b))
+
+export const reloadedValues = (fresh: Form, before: Form): Form => {
+  const prefilled = new Set(
+    [...fresh, ...before].flatMap(({ field }) => (isPrefilled(field) ? [field.name] : [])),
+  )
+  const saved = savedValuesOf(before)
+  return resumeValues(fresh, {
+    ...saved,
+    unedited: (saved.unedited ?? []).filter((name) => prefilled.has(name)),
   })
 }
 
