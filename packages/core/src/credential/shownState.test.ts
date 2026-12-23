@@ -12,7 +12,7 @@ import {
   type ReachRow,
 } from "./lifecycle.ts"
 import type { Identity, Level, Target } from "./provider.ts"
-import { shownState } from "./shownState.ts"
+import { newPlaces, shownState } from "./shownState.ts"
 
 const SECRET = "acct-SECRET-12345678"
 
@@ -502,5 +502,153 @@ describe("shownState", () => {
     expect(firstLeak(text, ["registered-KNOWN-secret-1", "abcdefghijkl"])).toBeUndefined()
     expect(result.identity.principal).toBe(`who ${MASK}`)
     expect(result.identity.warnings?.[0]?.message).toContain(MASK)
+  })
+})
+
+describe("shownState of ids that mask alike", () => {
+  const LOUD = SECRET.toUpperCase()
+  const choosing = (ids: ReadonlyArray<string>, current?: string): CredentialState => ({
+    _tag: "ChoosingTarget",
+    level,
+    options: ids.map((id) => target(id, id)),
+    chosen: {},
+    ...(current === undefined ? {} : { current }),
+  })
+  const view = (state: CredentialState, places = newPlaces()) => {
+    const result = as(shownState(state, [SECRET], places), "ChoosingTarget")
+    return { ids: result.options.map(({ id }) => id), current: result.current, result }
+  }
+
+  it("numbers them, gives a name that is the id the same text, and shows current as its option", () => {
+    const { ids, current, result } = view(choosing([SECRET, "plain", LOUD], LOUD))
+    expect(ids).toEqual([`${MASK} (1)`, "plain", `${MASK} (2)`])
+    expect(result.options.map(({ name }) => name)).toEqual(ids)
+    expect(current).toBe(`${MASK} (2)`)
+  })
+
+  it("leaves one alone, and one listed twice, unnumbered", () => {
+    expect(view(choosing([SECRET, "plain"], SECRET)).ids).toEqual([MASK, "plain"])
+    expect(view(choosing([SECRET, SECRET])).ids).toEqual([MASK, MASK])
+    expect(view(choosing([SECRET, LOUD, SECRET])).ids).toEqual([
+      `${MASK} (1)`,
+      `${MASK} (2)`,
+      `${MASK} (1)`,
+    ])
+  })
+
+  it("numbers a current that is not listed apart from the option that masks like it", () => {
+    const { ids, current } = view(choosing([LOUD], SECRET))
+    expect(ids).toEqual([MASK])
+    expect(current).toBe(`${MASK} (1)`)
+    expect(view(choosing(["plain"], SECRET)).current).toBe(MASK)
+  })
+
+  it("keeps each number with its value in a later view, whatever the order", () => {
+    const places = newPlaces()
+    expect(view(choosing([SECRET, LOUD]), places).ids).toEqual([`${MASK} (1)`, `${MASK} (2)`])
+    expect(view(choosing([LOUD, SECRET]), places).ids).toEqual([`${MASK} (2)`, `${MASK} (1)`])
+  })
+
+  it("keeps a plain <redacted> for the first value shown as it, and numbers any later one", () => {
+    const places = newPlaces()
+    expect(view(choosing([SECRET]), places).ids).toEqual([MASK])
+    expect(view(choosing([LOUD]), places).ids).toEqual([`${MASK} (1)`])
+    expect(view(choosing([SECRET, SECRET]), places).ids).toEqual([MASK, MASK])
+    expect(view(choosing([LOUD]), places).ids).toEqual([`${MASK} (1)`])
+  })
+
+  it("gives each list its own first value: another level's lone one is plain too", () => {
+    const places = newPlaces()
+    expect(view(choosing([SECRET]), places).ids).toEqual([MASK])
+    const tenants = { ...choosing([LOUD]), level: { ...level, name: "tenant" } } as CredentialState
+    expect(view(tenants, places).ids).toEqual([MASK])
+  })
+
+  it("keeps it for a current that is not listed too", () => {
+    const places = newPlaces()
+    expect(view(choosing(["plain"], SECRET), places).current).toBe(MASK)
+    expect(view(choosing([LOUD]), places).ids).toEqual([`${MASK} (1)`])
+  })
+
+  it("numbers a target to sign in to that would read as another value's plain <redacted>", () => {
+    const places = newPlaces()
+    view(choosing([SECRET]), places)
+    const state = { ...choosing([]), needsSignIn: target(LOUD, LOUD) } as CredentialState
+    const result = as(shownState(state, [SECRET], places), "ChoosingTarget")
+    expect(result.needsSignIn).toMatchObject({ id: `${MASK} (1)`, name: `${MASK} (1)` })
+  })
+
+  it("numbers a later value in one typed field's default, and leaves another field's plain", () => {
+    const places = newPlaces()
+    const filled = (name: string, value: string): CredentialState => ({
+      _tag: "SignedOut",
+      methods: [{ ...method(), defaults: { [name]: value } }],
+    })
+    const shownDefaults = (name: string, value: string) =>
+      as(shownState(filled(name, value), [SECRET], places), "SignedOut").methods[0]?.defaults
+    expect(shownDefaults("tenantId", SECRET)).toEqual({ tenantId: MASK })
+    expect(shownDefaults("tenantId", LOUD)).toEqual({ tenantId: `${MASK} (1)` })
+    expect(shownDefaults("clientId", LOUD)).toEqual({ clientId: MASK })
+  })
+
+  const fieldChoices = (
+    choices: ReadonlyArray<readonly [string, string]>,
+    values: ReadonlyArray<string> = [SECRET],
+  ) => {
+    const state: CredentialState = {
+      _tag: "SignedOut",
+      methods: [
+        {
+          ...method(),
+          fields: [
+            {
+              name: "profile",
+              label: "Profile",
+              required: true,
+              secret: false,
+              choices: choices.map(([value, label]) => ({ value, label })),
+            },
+          ],
+        },
+      ],
+    }
+    const result = as(shownState(state, values), "SignedOut")
+    return result.methods[0]?.fields[0]?.choices?.map(({ label }) => label)
+  }
+
+  it("gives a numbered choice's label the number too, where the label is the value", () => {
+    expect(
+      fieldChoices([
+        [SECRET, SECRET],
+        [LOUD, LOUD],
+      ]),
+    ).toEqual([`${MASK} (1)`, `${MASK} (2)`])
+  })
+
+  it("changes only the value in a label that holds more: once, twice, or in another case", () => {
+    expect(
+      fieldChoices([
+        [SECRET, `${SECRET} (default)`],
+        [LOUD, `${SECRET} and ${LOUD}`],
+      ]),
+    ).toEqual([`${MASK} (1) (default)`, `${MASK} (2) and ${MASK} (2)`])
+  })
+
+  it("adds the number to a label that doesn't hold the value, so that two rows differ", () => {
+    expect(
+      fieldChoices([
+        [SECRET, "Work account"],
+        [LOUD, "Work account"],
+        ["plain", "Work account"],
+      ]),
+    ).toEqual(["Work account (1)", "Work account (2)", "Work account"])
+  })
+
+  it("puts the number in as written when the value holds a $ pattern", () => {
+    const values = [`$' $& ${SECRET}`, `$' $& ${LOUD}`]
+    expect(fieldChoices(values.map((value) => [value, `${value}!`] as const))).toEqual([
+      `$' $& ${MASK} (1)!`,
+      `$' $& ${MASK} (2)!`,
+    ])
   })
 })
