@@ -82,6 +82,13 @@ describe("a list or a map used as a key in a boilerplate.yml", () => {
     expect(problem?.[2]).not.toContain("n".repeat(61))
   })
 
+  it("is let be under a null key of the file's own map, which Boilerplate drops unread, and nowhere else", () => {
+    for (const dropped of ["~: {{ .N }}", "null: { a: { [b]: c } }"])
+      expect(problemsOf(dropped)).toEqual([])
+    for (const read of [": {{ .N }}", "x: { ~: {{ .N }} }", '"~": {{ .N }}'])
+      expect(problemsOf(read)).toHaveLength(1)
+  })
+
   it("of any other kind is named at the key", () => {
     expect(problemsOf("x:", "  ? [a]", "  : b", "y: {{a: b}: c}")).toEqual([
       [2, 5, NOT_TEXT],

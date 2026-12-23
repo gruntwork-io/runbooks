@@ -56,6 +56,8 @@ export function collectionKeys(doc: Document, text: string): ReadonlyArray<YamlD
     if (map.items.some(({ key }) => isCollection(key)) && isOneAction(written))
       return report(start, unquotedAction(written, place))
     for (const { key, value } of map.items) {
+      // Boilerplate drops an entry of the file's own map whose key is `~` or `null` unread.
+      if (map === doc.contents && isScalar(key) && key.value === null && key.source) continue
       if (isCollection(key)) {
         const before = seen
         walk(key, { ...place, within: true })
