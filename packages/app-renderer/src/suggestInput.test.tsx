@@ -293,6 +293,20 @@ describe("a field with suggestions", () => {
     expect(sent).toEqual([])
   })
 
+  it.each([{ isComposing: true }, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }])(
+    "leaves Escape to the box with %j",
+    async (held) => {
+      const { user } = form([fieldOf("Region", "string")])
+      await user.click(box())
+      await rows()
+      await user.keyboard("{ArrowDown}")
+      fireEvent.keyDown(box(), { key: "Escape", ...held })
+      await later(20)
+      expect(list()).not.toBeNull()
+      expect(active()).toStartWith("us-east-1")
+    },
+  )
+
   it("closes when a click lands elsewhere, and doesn't open again as the window takes the focus back", async () => {
     const { user } = form([fieldOf("Region", "string")])
     await user.click(box())

@@ -416,6 +416,22 @@ describe("the session's name", () => {
     expect(document.activeElement).toBe(sessionButton())
   })
 
+  it("leaves the name field as it is on an Escape that drops an unfinished composition", async () => {
+    const user = userEvent.setup()
+    const main = renaming()
+    await barOf(main, { name: "brave-badger" })
+    await rename(user)
+    await user.keyboard("other")
+    act(() => {
+      fireEvent.keyDown(field(), { key: "Escape", isComposing: true })
+    })
+    expect(field()).toHaveProperty("value", "other")
+    expect(document.activeElement).toBe(field())
+    await user.keyboard("{Escape}")
+    await closed()
+    expect(renames(main)).toEqual([])
+  })
+
   it("keeps the name on Escape, on a click elsewhere, and on Enter with the name unchanged, asking nothing", async () => {
     const user = userEvent.setup()
     const main = renaming()

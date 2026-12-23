@@ -335,6 +335,9 @@ export function SuggestInput({
           style={{ maxHeight: place?.height }}
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey) event.preventDefault()
+          }}
           onInteractOutside={(event) => {
             if (event.target === field.current) event.preventDefault()
           }}

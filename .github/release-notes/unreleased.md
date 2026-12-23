@@ -259,3 +259,4 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - A step that needs two tenants whose IDs are both read from the same block says once that it waits for that block, where it said so twice.
 - The commands [instruction mode](https://runbooks.gruntwork.io/intro/instruction-mode/) prints for a block's `env` set every name a cloud sign-in in its `envFrom` gives a value under, as a run does. With `AWS_REGION` in `env` they export `AWS_DEFAULT_REGION` too, where they exported `AWS_REGION` alone and left your own `AWS_DEFAULT_REGION` in place.
 - A `<Template>` renders a `float` field given a whole number, such as `default: 2.0` or a typed `5`. The render failed, saying the value isn't valid for type `float`.
+- An Escape that drops an unfinished composition, as you type with an input method, no longer closes the list or the box you are typing in, such as a clone's list of repositories or the session's name.
