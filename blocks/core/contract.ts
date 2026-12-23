@@ -919,7 +919,7 @@ export interface RoleNeeds<P> {
 
 /** A list a credential block's sign-in offers, which a form's field may suggest from. */
 export interface SuggestList {
-  /** "targets": a level the sign-in chooses at. "choices": a list its provider declares in choiceLists, read under its current target. */
+  /** "targets": a level the sign-in chooses at. "choices": a list its provider offers, read under its current target. */
   readonly from: "targets" | "choices"
   /** The list it is read under: the level above it, or another list. Absent at the top. */
   readonly under?: string

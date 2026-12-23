@@ -1148,6 +1148,46 @@ describe("a field's `x-suggest`", () => {
     }
   })
 
+  it("quotes none of the `x-suggest` of a field whose `sensitive` is badly written", () => {
+    for (const sensitive of ["true", "yes", "false", 1, 0, {}, []]) {
+      const { spec, problems, warnings } = form(
+        variable("Secret", {
+          sensitive,
+          "x-suggest": {
+            from: "from-hunter2",
+            parent: "parent-hunter2",
+            value: "value-hunter2",
+            prefill: "prefill-hunter2",
+            "key-hunter2": 1,
+          },
+        }),
+      )
+      expect({ problems, warnings }).toEqual({
+        problems: [
+          {
+            path: ["variables", 0, "sensitive"],
+            message: '`sensitive` on the field "Secret" must be true or false',
+          },
+          {
+            path: at(0),
+            message:
+              '`x-suggest` can\'t go on the sensitive field "Secret", whose value is never offered back: remove `x-suggest`, or `sensitive`',
+          },
+        ],
+        warnings: [],
+      })
+      expect(spec.fields[0]).toMatchObject({ sensitive: false })
+      expect(spec.fields[0]).not.toHaveProperty("suggest")
+    }
+  })
+
+  it("reads the `x-suggest` of a field whose `sensitive` is false or absent", () => {
+    for (const sensitive of [false, null, undefined])
+      expect(
+        problemsOf(variable("Plain", { sensitive, "x-suggest": { from: "bad" } })),
+      ).toMatchObject([{ path: at(0, "from"), message: expect.stringContaining('not "bad"') }])
+  })
+
   it("refuses a `value` but id or name, a `prefill` but current, a `parent` that isn't text, `prefill` beside a `default` or on a list, and `value` or `parent` on principal, each at its key", () => {
     expect(
       problemsOf(

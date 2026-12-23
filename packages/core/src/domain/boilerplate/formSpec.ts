@@ -196,7 +196,7 @@ function fieldOf(
     {
       shown,
       type,
-      sensitive,
+      sensitive: !isAbsent(raw["sensitive"]) && raw["sensitive"] !== false,
       defaulted: value.default !== undefined,
       fixes: [
         ...(options === undefined ? [] : ["x-options"]),
