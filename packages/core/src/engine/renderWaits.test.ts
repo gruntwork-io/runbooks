@@ -323,3 +323,154 @@ describe("the pending names of a task that reads two forms with a field of one n
     expect(seen.pending).toEqual([])
   })
 })
+
+describe("an agent's run of a task whose own form re-renders a field while the person's approval is pressed", () => {
+  const SECRET_OWN = [
+    '<Form id="other">',
+    "```yaml",
+    "- name: Pw",
+    "  type: string",
+    "  sensitive: true",
+    "```",
+    "</Form>",
+    '<Own id="own">',
+    "```yaml",
+    "- name: Name",
+    "  type: string",
+    "  sensitive: true",
+    "  default: web",
+    "- name: Label",
+    "  type: string",
+    '  default: "{{ .Name | upper }}"',
+    "```",
+    "</Own>",
+  ].join("\n")
+
+  const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+    Effect.provideService(command, Caller, { origin: "agent" })
+
+  const rendered = (renders: { readonly count: number }, past: number) =>
+    Effect.gen(function* () {
+      for (let yields = 0; renders.count <= past; yields++) {
+        if (yields > 1_000) throw new Error(`No render past ${past}`)
+        yield* Effect.yieldNow
+      }
+    })
+
+  const approvedWhileRendering = <A, E>(
+    then: (
+      engine: Engine["Service"],
+      session: SessionId,
+      gate: Deferred.Deferred<void>,
+      approving: Fiber.Fiber<void, unknown>,
+    ) => Effect.Effect<A, E, Engine | Caller>,
+  ) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>()
+        const renders = { count: 0 }
+        const renderer = Layer.succeed(BoilerplateRenderer, {
+          renderFile: () => Effect.die("a value renders within its bounds"),
+          renderFileStrict: () => Effect.die("a value renders within its bounds"),
+          renderPreview: (template, variables) =>
+            Effect.gen(function* () {
+              renders.count += 1
+              if (renders.count > 1) yield* Deferred.await(gate)
+              const text = String(variables["Name"]).toUpperCase()
+              return {
+                text: template === "{{ .Name | upper }}" ? text : template,
+                length: text.length,
+              }
+            }),
+          renderTemplate: () => Effect.die("a value renders no folder"),
+        })
+        return yield* Effect.gen(function* () {
+          ownRuns.length = 0
+          const engine = yield* Engine
+          const result = yield* engine.openSession({ path: RUNBOOK })
+          if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join())
+          const { session, trust } = result.session
+          yield* engine.trustSession({ session, hash: trust.hash })
+          const target = { session, block: blockId("own") }
+          yield* rendered(renders, 0)
+          yield* asAgent(engine.confirmValues(target))
+          const asked = yield* asAgent(engine.runBlock(target))
+          if (asked._tag !== "AwaitingApproval") throw new Error(`Not asked: ${asked._tag}`)
+          yield* engine.setValues({ session, block: blockId("other"), values: { Pw: "pw-SECRET" } })
+          yield* rendered(renders, 1)
+          const view = yield* engine.getBlock(target)
+          expect([view.class === "task" && view.approval?.approval]).toEqual([asked.approval])
+          const approving = yield* Effect.forkChild(
+            engine.resolveApproval({ session, approval: asked.approval, approve: true }),
+          )
+          for (let yields = 0; yields < 200; yields++) yield* Effect.yieldNow
+          expect([approving.pollUnsafe(), ownRuns]).toEqual([undefined, []])
+          return yield* then(engine, session, gate, approving)
+        }).pipe(
+          Effect.provide(
+            Engine.layer({
+              registry: { ...TOY_REGISTRY, Own: own },
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: {},
+            }),
+          ),
+          Effect.provide(testCredentialProviders({}, [])),
+          Effect.provide(testSettingsStore({ agentAccess: true })),
+          Effect.provide(testSessionStore({})),
+          Effect.provide(makeTestGitClient()),
+          Effect.provide(renderer),
+          Effect.provide(Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: SECRET_OWN }))),
+          Effect.provideService(Caller, { origin: "person" }),
+          Effect.provide(TestClock.layer()),
+        )
+      }),
+    )
+
+  const approvedOf = (engine: Engine["Service"], session: SessionId) =>
+    Effect.map(engine.readEvents({ session, timeoutMillis: 0 }), (page) =>
+      page.events.flatMap(({ event }) =>
+        event._tag === "ApprovalResolved" ? [event.approved] : [],
+      ),
+    )
+
+  it("starts it, approved, once the field has rendered within the wait, and not before", async () => {
+    await approvedWhileRendering((engine, session, gate, approving) =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust(LIMITS.maxRenderWaitMillis - 1)
+        for (let yields = 0; yields < 200; yields++) yield* Effect.yieldNow
+        expect(ownRuns).toEqual([])
+        yield* Deferred.succeed(gate, undefined)
+        yield* Fiber.join(approving)
+        yield* engine.waitForBlock({ session, block: blockId("own"), timeoutMillis: 1_000 })
+        expect([yield* approvedOf(engine, session), ownRuns]).toEqual([[true], ["own"]])
+      }),
+    )
+  })
+
+  it("withdraws it once the field still renders after the wait, running nothing, and refuses the agent's next run for the field", async () => {
+    await approvedWhileRendering((engine, session, _gate, approving) =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust(LIMITS.maxRenderWaitMillis)
+        yield* Fiber.join(approving)
+        const next = yield* Effect.forkChild(
+          asAgent(engine.runBlock({ session, block: blockId("own") })),
+        )
+        for (let yields = 0; yields < 200; yields++) yield* Effect.yieldNow
+        yield* TestClock.adjust(LIMITS.maxRenderWaitMillis)
+        expect([yield* Fiber.join(next), yield* approvedOf(engine, session), ownRuns]).toEqual([
+          {
+            _tag: "Refused",
+            reason: {
+              _tag: "Blocked",
+              by: [{ _tag: "EmptyInput", block: blockId("own"), input: "Label" }],
+            },
+          },
+          [false],
+          [],
+        ])
+      }),
+    )
+  })
+})

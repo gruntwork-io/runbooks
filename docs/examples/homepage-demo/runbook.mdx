@@ -1,0 +1,48 @@
+# Deploy a New Service
+
+This runbook guides you through deploying a new microservice to your infrastructure.
+
+## Pre-flight checks
+
+Before we begin, let's verify your local environment is ready.
+
+<Prerequisites id="check-prereqs" title="Tools this runbook needs">
+```yaml
+tools:
+  - name: git
+    version: ">= 2.0"
+    install: "[Install Git](https://git-scm.com/downloads)"
+```
+</Prerequisites>
+
+## Configure your service
+
+<Inputs id="service-config">
+```yaml
+variables:
+  - name: ServiceName
+    type: string
+    default: "my-service"
+  - name: Environment
+    type: enum
+    options: [dev, staging, production]
+    default: dev
+  - name: EnableMonitoring
+    type: bool
+    default: true
+```
+</Inputs>
+
+## Deploy
+
+<Command
+    id="deploy"
+    env={{ SERVICE: "{{ .inputs.ServiceName }}", ENVIRONMENT: "{{ .inputs.Environment }}" }}
+    command='echo "Deploying $SERVICE to $ENVIRONMENT..."'
+    inputsId="service-config"
+    title="Deploy the service"
+    description="Deploys your service to the target environment."
+    successMessage="Service deployed successfully!"
+    failMessage="Deployment failed. Check the logs for details."
+/>
+

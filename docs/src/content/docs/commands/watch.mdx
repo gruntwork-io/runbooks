@@ -76,13 +76,13 @@ Every other prop starts the block over, even one it also shows, such as the tool
 - Runbooks watches the folder that holds your runbook file, and the folder of each file a block names, so it still sees editors that save by replacing a file. It watches a folder a block names, such as a template's, whole.
 - It doesn't watch other subfolders, such as cloned repositories or generated output.
 - It waits 300 ms after the last change, so an editor that saves a file several times gives one reload.
-- Once its watch is ready, it reads the runbook and the files its blocks name again, and takes any that changed while the watch was starting as a save, so a save made just as the runbook opens isn't lost.
+- Once its watch is ready, and again a second later, it reads the files its blocks name and, with `--watch`, the runbook, and takes any that changed as a save. So a save made while the watch starts isn't lost, nor one made just after, which macOS may not report.
 - The files that blocks name are watched with or without `--watch`. A change to one never reloads the runbook: its block shows the "Script changed" notice.
 - If the system refuses a watch, Runbooks stops watching and says so. On Linux, the message says how to raise the limit on file watches.
 
 ### Reloading
 
 - A save of `runbook.mdx` reloads the session's runbook in the engine, and the window shows the new one.
-- A reload keeps the [session](/commands/sessions/) and its trust. **View > Reload** reads the runbook again too, but asks you to trust it again when it changed. Each block keeps what it had, or starts over, as [What a reload keeps](#what-a-reload-keeps) says.
+- A reload keeps the [session](/commands/sessions/) and its trust. **View > Reload** reads the runbook again too, but asks you to trust it again when it changed. A **View > Reload** that waits for a running block, found errors or couldn't read the runbook stays in force until a reload applies, or until the runbook and the files its blocks name are again what the session holds. Until then, a save of `runbook.mdx` counts as that **View > Reload**: the reload asks you to trust the runbook again if it or a file its blocks name changed, unless you trusted that content with **Trust this runbook until it changes**. Each block keeps what it had, or starts over, as [What a reload keeps](#what-a-reload-keeps) says.
 - While a block runs, the reload waits until none does, and the window says which blocks it waits for.
 - A saved runbook that has errors, or can't be read, doesn't replace the one on screen: the window keeps showing the runbook as it was, and says why.

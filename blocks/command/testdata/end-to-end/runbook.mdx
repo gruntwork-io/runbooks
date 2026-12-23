@@ -1,6 +1,6 @@
 # Command, end to end
 
-`runbooks test` runs this runbook as phase 2's exit test (`packages/cli/src/main.test.ts`). Each block checks something Command promises, so a Command that breaks one fails the test.
+`packages/cli/src/main.test.ts` runs this runbook through `runbooks test`. Each block checks something Command promises, so a Command that breaks one fails the test.
 
 `setup` logs with the helpers, gives an output and a variable, and writes a file to `generated/` through a path relative to the folder it starts in, the run's folder.
 

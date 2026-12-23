@@ -16,6 +16,7 @@ export interface MemorySessionDatabase {
   readonly rememberedTrust: () => ReadonlyArray<RememberedTrustRow>
   readonly putRememberedTrust: (row: RememberedTrustRow) => void
   readonly put: (row: EventRow) => boolean
+  readonly drop: (row: EventRow) => boolean
   readonly failing: Set<keyof SessionDatabaseShape>
   readonly holding: Map<keyof SessionDatabaseShape, Hold>
   readonly refuseSession: (
@@ -230,6 +231,7 @@ export function memorySessionDatabase(): MemorySessionDatabase {
     rememberedTrust: () => Array.from(remembered.values()),
     putRememberedTrust: remember,
     put,
+    drop: (row) => events.delete(eventKey(row.session, row.block, row.kind)),
     failing,
     holding,
     refuseSession: (matches, cause = "disk error") => {

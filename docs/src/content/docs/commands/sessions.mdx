@@ -83,7 +83,7 @@ Credentials that work now can still expire later in the session. When the provid
 
 A resumed \<GitClone\> checks that its repository is still there, and on the branch the session last checked out in it, as [In a resumed session](/authoring/blocks/gitclone/#in-a-resumed-session) says. One that was moved to another branch keeps the block done, with its outputs, and the block says which branch it is on and how to go back.
 
-A resumed \<Template\> or \<TemplateInline\> writes nothing on its own. Its button reads **Update**, and the block lists what Update would change in its folder, a change you made to a generated file since among it, which Update writes over only when you have seen it.
+A resumed \<Template\> or \<TemplateInline\> writes nothing on its own. What it would change in its folder, a change you made to a generated file since among it, waits in the Files panel's **Pending** tab, and the block says how many changes wait. With **Auto-accept** on, your next change writes them; **Accept all** there writes them too. A file you changed is written over, kept or held as **For a file you changed** in the **Menu** says. An agent's change, and any change after a failed run or a reset, still waits for **Accept**.
 
 A script that was still running when Runbooks quit comes back cancelled if Runbooks stopped it as it closed, or failed, saying "Runbooks stopped before the run ended.", if Runbooks ended without closing.
 
@@ -171,7 +171,7 @@ A resumed session's **Generated** panel lists the files its blocks wrote, and hi
 
 ## Where sessions are stored
 
-Sessions live in the `v1/sessions` folder of the app's data directory. Earlier versions kept theirs in `v0/sessions`, in the same directory. This version doesn't read them, and removes them the first time it starts, with the repositories their blocks cloned: push or copy out any work you want from a session's folder before you update. See [Saved sessions and settings](/authoring/migrating/#saved-sessions-and-settings).
+Sessions live in the `v1/sessions` folder of the app's data directory:
 
 | OS | Path |
 |----|------|
@@ -192,6 +192,8 @@ Sessions live in the `v1/sessions` folder of the app's data directory. Earlier v
       - google-bbdefa2950f4/ The files a sign-in block wrote, such as its credentials
 </FileTree>
 
+Earlier versions kept theirs in `v0/sessions`, at the same paths with `v0` in place of `v1`. This version doesn't read, list or resume them. It keeps their files: `v0/sessions/dirs/<id>` still holds each session's files, with the repositories its blocks cloned, and `v0/sessions/db/sessions.db` the list of sessions. It deletes only `v0/sessions/credentials`, the Azure CLI sign-ins v0.35.0 kept as plain files. To delete the rest, delete the `v0` folder. See [Saved sessions and settings](/authoring/migrating/#saved-sessions-and-settings).
+
 Runbooks keeps no log of a run on disk: the [log files](/authoring/blocks/command/#log-files) a run writes to are deleted when it ends. What a script prints is kept only in the session's history, encrypted: the newest 500 lines of each block's last run, up to 65,536 characters of text. **Copy logs** on a block copies the log it shows. A file a script writes itself, in the session's directory or elsewhere, stays as the script left it.
 
 The database records each session's name, its runbook, when it started and was last used, a hash of the runbook content you trusted, when you finished its runbook, the directory it was last launched from, and its history: what each block last saved of its values, its run and its sign-in, the generated files you reviewed, and the task-list items you ticked. A session's directory is `sessions/dirs/<id>`, named after its id, a UUID that never changes, not after its name. To get the directory of the open session, click the folder button next to its name in the title bar. For any other session, look its id up by its name, from the `v1` folder:
@@ -202,7 +204,7 @@ sqlite3 sessions/db/sessions.db "SELECT id FROM sessions WHERE name = 'elegant-e
 
 ## What is encrypted
 
-The history can hold secrets: a password typed into a form, a value typed in place of a script's output, a script's outputs, sensitive ones too, what it wrote to `$RUNBOOK_ENV`, the end of its log with anything it printed, the text of the generated files you reviewed, and the keys and token an auth block signed in with. Runbooks encrypts the content of every history entry with the operating system's credential store before writing it to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
+The history can hold secrets: a password typed into a form, a value typed in place of a script's output, a script's outputs, sensitive ones too, what it wrote to `$RUNBOOK_ENV`, the end of its log with anything it printed, the text of the generated files you reviewed, and the keys and token an auth block signed in with, along with the sensitive outputs of the block they were found in. Runbooks encrypts the content of every history entry with the operating system's credential store before writing it to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
 
 Where it can't encrypt, as on Linux without a secret service, or after you refuse the Keychain's prompt on macOS, Runbooks saves no history entry, and writes a warning to its log. A session resumed there has its blocks as new, and keeps its directory and files.
 
@@ -216,8 +218,8 @@ Runbooks keeps a session for 90 days after you last used it, and keeps the 100 s
 
 To delete a session, open **Switch Session…**, click the trash icon next to it, and click the red trash icon to confirm. Its history is deleted, and so, for good, are the files its sign-in blocks wrote. Its directory, with the files its blocks generated, the repositories they cloned and any file its scripts wrote there, goes to the Trash (the Recycle Bin on Windows), named after the session's id. Restore it from there if you deleted the session by mistake; the files come back, but the session doesn't. If the directory can't be moved to the Trash, Runbooks says why and keeps the session. An open session can't be deleted: switch to another one first.
 
-To remove every session, quit Runbooks and delete the `sessions` folder.
+To remove every session, quit Runbooks and delete the `v1/sessions` folder, and the `v0` folder if an earlier version left one.
 
 <Aside type="caution">
-Uninstalling Runbooks on Windows deletes its data directory, sessions included. Push or copy out any work in a session's cloned repositories first.
+Uninstalling Runbooks on Windows deletes its data directory, sessions and an earlier version's `v0` folder included. Push or copy out any work in a session's cloned repositories first.
 </Aside>

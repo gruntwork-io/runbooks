@@ -19,7 +19,7 @@ The packages are TypeScript projects, not bun workspaces. `scripts/packages.ts` 
 | `packages/ui/` | ui | The UI kit and theme | none |
 | `packages/cli/` | cli | `runbooks test`, `validate`, `mcp` | blocks-core, core, platform-node, blocks |
 
-Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `scripts/` (checks, tools, lint rules in `scripts/oxlint-plugin.ts`), `plugin/` (plugin schemas), `resources/plugins.lock`, `testdata/` (sample runbooks, baseline fixtures) and `docs/` (the docs site, serving each `blocks/<name>/docs.mdx`).
+Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `scripts/` (checks, tools, lint rules in `scripts/oxlint-plugin.ts`), `plugin/` (plugin schemas), `resources/plugins.lock`, `testdata/` (sample runbooks, baseline fixtures) and `docs/` (the docs site, serving each `blocks/<name>/docs.mdx`; the runbooks only its pages show are in `docs/examples/`).
 
 ## Tooling
 
@@ -59,6 +59,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - No test is left focused with `only` (`no-focused-tests`, Playwright's `forbidOnly`).
 - A test step expects `skip` only of a credential block (`scripts/test-files/skips.test.ts`).
 - Each block's docs page holds the props table its schema gives (`scripts/docs/coverage.test.ts`; `just props-tables` writes it).
+- An example in the docs opens with no error but a block or a file it leaves out. A page links to nothing in this repository that isn't there, and shows or links to no runbook that a patch in `baseline/behaviour-changes/` rewrites (`scripts/docs/examples.test.ts`).
 - Comment lines stay under 1% of production code and 0.5% of test code (`just comment-budget` measures them; in Claude Code a hook in `.claude/settings.json` runs `scripts/comment-budget.ts --diff --hook`; CI runs `scripts/source/comment-budget.test.ts`).
 - This file names only paths that exist, recipes the justfile has, and in kebab case only lint rules, lint plugins and packages (`scripts/agents-md.test.ts`).
 
@@ -85,7 +86,7 @@ Five channels carry what a block shows or asks beyond its class, run alike by th
 
 Other blocks name a block by what it `provides`, plus a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.
 
-The credential blocks must stay consistent: a change to one is evaluated for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/` (with its aliases GitHubAuth and GitLabAuth), not just its nearest neighbour. They share `packages/app-renderer/src/authView.tsx` and `packages/core/src/credential/lifecycle.ts`.
+The credential blocks must stay consistent: a change to one is evaluated for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/` (with its aliases GitHubAuth and GitLabAuth), not just its nearest neighbour. They share `packages/app-renderer/src/authView.tsx`, `packages/core/src/credential/lifecycle.ts` and `packages/core/src/engine/credentialMachine.ts`.
 
 ### Adding a block
 

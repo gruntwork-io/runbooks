@@ -29,6 +29,8 @@ const settings = (caBundleFile: string | null) => ({
     instructionMode: false,
     runbookWidth: null,
     askAboutGeneratedFiles: true,
+    autoAccept: true,
+    editedFiles: "template",
     caBundleFile,
     proxy: null,
     agentAccess: false,

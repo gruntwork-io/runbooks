@@ -4,7 +4,7 @@ import { installDom } from "./test-dom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { cleanup, render, screen } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { createRef } = await import("react")
 const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } =
@@ -61,6 +61,11 @@ function Menu({
 const trigger = () => screen.getByRole("button", { name: "Download" })
 const expanded = () => trigger().getAttribute("aria-expanded")
 const fading = () => document.querySelector('[data-radix-menu-content][data-state="closed"]')
+const fadeEnds = (menu: Element) => {
+  const end = new Event("animationend")
+  Object.defineProperty(end, "animationName", { value: "exit" })
+  act(() => void menu.dispatchEvent(end))
+}
 
 describe("the kit's menu", () => {
   it("opens again at once from its trigger while it fades out from a choice", async () => {
@@ -72,6 +77,31 @@ describe("the kit's menu", () => {
     expect(chosen).toEqual(["raw"])
     expect(fading()).not.toBeNull()
     await user.click(trigger())
+    expect(expanded()).toBe("true")
+    await user.click(screen.getByRole("menuitem", { name: "Structured" }))
+    expect(chosen).toEqual(["raw", "json"])
+  })
+
+  it("stays open from its trigger pressed once its fade has ended, before the focus it gives back reaches the trigger", async () => {
+    const chosen: string[] = []
+    render(<Menu chosen={chosen} />)
+    const user = userEvent.setup()
+    await user.click(trigger())
+    await user.click(screen.getByRole("menuitem", { name: "Raw" }))
+    const faded = fading()
+    expect(faded).not.toBeNull()
+    if (faded !== null) fadeEnds(faded)
+    expect(fading()).toBeNull()
+    expect(document.activeElement).not.toBe(trigger())
+    fireEvent.pointerDown(trigger(), { button: 0, ctrlKey: false, pointerType: "mouse" })
+    expect(expanded()).toBe("true")
+    await act(
+      () =>
+        new Promise((settled) => {
+          setTimeout(settled, 20)
+        }),
+    )
+    expect(document.activeElement).toBe(trigger())
     expect(expanded()).toBe("true")
     await user.click(screen.getByRole("menuitem", { name: "Structured" }))
     expect(chosen).toEqual(["raw", "json"])

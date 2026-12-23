@@ -1,0 +1,206 @@
+import { describe, expect, it } from "bun:test"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import path from "node:path"
+import { Effect, Layer } from "effect"
+import { blocksOf, isAlias } from "@runbooks/blocks-core/registry"
+import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import { withInProcess } from "@runbooks/core/credential/inProcess"
+import { serveEngine } from "@runbooks/core/handlers"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
+import {
+  type BlockSummary,
+  type DocumentBlock,
+  type SessionView,
+  waitsForTrust,
+} from "@runbooks/core/protocol"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import {
+  makeTestBoilerplate,
+  makeTestGitClient,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
+import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import * as fakes from "./fakes.ts"
+import * as inProcess from "./inProcess.ts"
+import * as registry from "./index.ts"
+
+const ROOT = "/rb"
+const RUNBOOK = `${ROOT}/runbook.mdx`
+
+const REPO = path.join(import.meta.dir, "..")
+
+const runbookFoldersUnder = (folder: string): ReadonlyArray<string> =>
+  readdirSync(path.join(REPO, folder), { withFileTypes: true }).flatMap((entry) => {
+    if (!entry.isDirectory()) return []
+    const inside = path.join(folder, entry.name)
+    return [
+      ...(existsSync(path.join(REPO, inside, "runbook.mdx")) ? [inside] : []),
+      ...runbookFoldersUnder(inside),
+    ]
+  })
+
+const FIXTURES = [
+  ...readdirSync(import.meta.dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() && existsSync(path.join(import.meta.dir, entry.name, "testdata"))
+      ? runbookFoldersUnder(path.join("blocks", entry.name, "testdata"))
+      : [],
+  ),
+  ...runbookFoldersUnder("testdata"),
+].sort()
+
+const filesOf = (fixture: string) => {
+  const files: Record<string, string> = {}
+  const folders = [ROOT, "/state", "/work"]
+  const walk = (relative: string) => {
+    for (const entry of readdirSync(path.join(REPO, fixture, relative), {
+      withFileTypes: true,
+    })) {
+      const inside = path.join(relative, entry.name)
+      if (entry.isDirectory()) {
+        folders.push(path.posix.join(ROOT, inside))
+        walk(inside)
+      } else
+        files[path.posix.join(ROOT, inside)] = readFileSync(
+          path.join(REPO, fixture, inside),
+          "utf8",
+        )
+    }
+  }
+  walk("")
+  return { files, folders }
+}
+
+type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
+
+interface Opened {
+  readonly blocks: ReadonlyArray<Configured>
+  readonly before: SessionView
+  readonly after: SessionView
+}
+
+const openedUntrustedThenTrusted = (fixture: string): Promise<Opened | undefined> => {
+  const { files, folders } = filesOf(fixture)
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* makeInProcessClient("person")
+        const open = yield* client.OpenSession({ path: RUNBOOK })
+        if (open._tag !== "Opened") return undefined
+        const { session } = open.session
+        const document = yield* client.GetDocument({ session })
+        const before = yield* client.GetSession({ session })
+        yield* client.TrustSession({ session, hash: open.session.trust.hash })
+        const after = yield* client.GetSession({ session })
+        return {
+          blocks: document.blocks.flatMap((block) => (block._tag === "Configured" ? [block] : [])),
+          before,
+          after,
+        }
+      }),
+    ).pipe(
+      Effect.provide(
+        serveEngine({
+          registry,
+          appVersion: "0.31.0",
+          workingFolders: "/work",
+          stateFolders: "/state",
+          processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+        }),
+      ),
+      Effect.provide(
+        withInProcess(
+          Object.fromEntries(
+            Object.entries(inProcess).map(([name, form]) => [name, form.faceValue]),
+          ),
+          fakeCredentialProviders(fakes),
+        ),
+      ),
+      Effect.provide(testSettingsStore()),
+      Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
+      Effect.provide(Layer.merge(makeTestGitHubClient(), makeTestGitLabClient())),
+      Effect.provide(testSessionStore()),
+      Effect.provide(makeTestSpawner()),
+      Effect.provide(Layer.succeed(FileSystem, testFileSystem(files, folders))),
+    ),
+  )
+}
+
+const summaryOf = (view: SessionView, block: Configured): BlockSummary | undefined =>
+  block.id === undefined ? undefined : view.blocks.find((summary) => summary.block === block.id)
+
+const viewDataOf = (view: SessionView, block: Configured) =>
+  view.shown.find((shown) => shown.index === block.index)?.viewData
+
+const heldForTrust = (view: SessionView, block: Configured): boolean => {
+  const summary = summaryOf(view, block)
+  return (
+    summary !== undefined &&
+    summary.class !== "display" &&
+    summary.status._tag === "Blocked" &&
+    summary.status.by.some((blocker) => blocker._tag === "Untrusted")
+  )
+}
+
+const engineWaitsForTrust = ({ before, after }: Opened, block: Configured): boolean =>
+  block.class === "display"
+    ? viewDataOf(before, block) === undefined && viewDataOf(after, block) !== undefined
+    : heldForTrust(before, block) && !heldForTrust(after, block)
+
+const disagreements = (fixture: string, opened: Opened): ReadonlyArray<string> =>
+  opened.blocks.flatMap((block) => {
+    const named = `${fixture} <${block.tag}> #${block.index} (${block.class})`
+    const says = waitsForTrust(block)
+    const waits = engineWaitsForTrust(opened, block)
+    const readBefore = viewDataOf(opened.before, block) !== undefined
+    const readAfter = viewDataOf(opened.after, block) !== undefined
+    const does = "viewDataDoes" in block ? block.viewDataDoes : undefined
+    return [
+      ...(says === waits
+        ? []
+        : [`${named}: waitsForTrust says ${says}, the engine ${waits ? "waits" : "doesn't wait"}`]),
+      ...(readBefore ? [`${named}: the engine read its view data before trust`] : []),
+      ...(readAfter === (does !== undefined)
+        ? []
+        : [`${named}: viewDataDoes is ${does}, and after trust it read ${readAfter}`]),
+    ]
+  })
+
+const opening = new Map<string, Promise<Opened | undefined>>()
+const openedOf = (fixture: string) => {
+  const known = opening.get(fixture)
+  if (known !== undefined) return known
+  const opened = openedUntrustedThenTrusted(fixture)
+  opening.set(fixture, opened)
+  return opened
+}
+
+describe("the blocks the trust prompt lists as waiting for trust (waitsForTrust)", () => {
+  for (const fixture of FIXTURES)
+    it(`are those the engine holds until trust, in ${fixture}`, async () => {
+      const opened = await openedOf(fixture)
+      expect(opened).toBeDefined()
+      if (opened !== undefined) expect(disagreements(fixture, opened)).toEqual([])
+    })
+
+  it("are held to every block in the registry, each opened in a fixture, and to each class's answers", async () => {
+    const blocks = (await Promise.all(FIXTURES.map(openedOf))).flatMap(
+      (opened) => opened?.blocks ?? [],
+    )
+    const registered = new Set(
+      Object.entries(registry).flatMap(([tag, entry]) =>
+        isAlias(entry) ? [] : blocksOf(registry, tag).map(({ name }) => name),
+      ),
+    )
+    expect([...registered].filter((name) => !blocks.some(({ block }) => block === name))).toEqual(
+      [],
+    )
+    expect(new Set(blocks.map((block) => `${block.class} ${waitsForTrust(block)}`))).toEqual(
+      new Set(["display true", "display false", "form true", "task true", "credential true"]),
+    )
+  }, 120_000)
+})

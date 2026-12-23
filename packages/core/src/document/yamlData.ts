@@ -10,6 +10,7 @@ import {
   type Node,
   parseDocument,
   visit,
+  type YAMLError,
 } from "yaml"
 
 const REASONS: { readonly [Code in ErrorCode]: string } = {
@@ -42,6 +43,10 @@ const REASONS: { readonly [Code in ErrorCode]: string } = {
     "something here doesn't belong, such as a stray comma or text after a block scalar's `|` or `>`",
 }
 
+/** Out of stack while it reads one value, yaml says the value's tag failed, with the overflow's own message. */
+export const reasonOf = ({ code, message }: Pick<YAMLError, "code" | "message">): string =>
+  REASONS[message.startsWith("Maximum call stack size exceeded") ? "RESOURCE_EXHAUSTION" : code]
+
 export interface YamlProblem {
   readonly line: number
   readonly column: number
@@ -60,7 +65,7 @@ export function parseYaml(text: string): {
     lines,
     problems: doc.errors.map((error) => {
       const { line, col } = lines.linePos(error.pos[0])
-      return { line, column: col, reason: REASONS[error.code] }
+      return { line, column: col, reason: reasonOf(error) }
     }),
   }
 }

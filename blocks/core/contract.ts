@@ -386,6 +386,7 @@ export interface QuestionInput<N extends string> {
 
 export interface RenderedOutput {
   readonly folder: string
+  readonly files: ReadonlyArray<string>
   readonly removed: ReadonlyArray<string>
 }
 

@@ -4173,6 +4173,119 @@ describe("resuming a credential", () => {
     })
   })
 
+  const FROM_KEYS =
+    '<Run id="keys" command="deploy" outputs={["url", "secretToken"]} />\n\n<GitLogin id="git" form />'
+  const fromKeys = {
+    ...REGISTRY,
+    GitLogin: defineCredential({
+      ...TOY_REGISTRY.GitLogin,
+      request: (props) => ({
+        ...TOY_REGISTRY.GitLogin.request(props),
+        detect: [{ kind: "outputs" as const, from: blockId("keys") }],
+      }),
+    }),
+  }
+  const NAMING_ITS_KEY = { ...GIT_WHO, principal: "user:tok-SECRET" }
+  const gitNamingItsKey = (): ScriptedProvider => ({
+    ...gitForm(),
+    detect: () => Effect.succeed(Option.some({ identity: NAMING_ITS_KEY, source: "keys" })),
+    signIn: () => Stream.make({ _tag: "SignedIn", identity: { ...GIT_WHO, principal: "octocat" } }),
+  })
+  const withKeys = { providers: { git: gitNamingItsKey }, registry: fromKeys }
+
+  const readyFromKeys = Effect.gen(function* () {
+    const rb = yield* open
+    yield* rb.trust
+    yield* rb.run("keys")
+    yield* rb.until("git", "Found")
+    yield* rb.act("git", { _tag: "Confirm" })
+    yield* rb.until("git", "Ready")
+    yield* rb.reset("keys")
+    return rb
+  })
+
+  it("drops the saved login, and the source's value with it, on SignOut", async () => {
+    const on = machine(FROM_KEYS)
+    const saved = () => on.database.events().filter(({ kind }) => kind === "credential")
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* readyFromKeys
+        expect(saved()).toHaveLength(1)
+        yield* rb.act("git", { _tag: "SignOut" })
+        yield* rb.until("git", "SignedOut")
+        yield* rb.close
+      }),
+      withKeys,
+    )
+    expect(saved()).toEqual([])
+  })
+
+  it("saves the login a switch signs in without the earlier login's source value", async () => {
+    const on = machine(FROM_KEYS)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* readyFromKeys
+        yield* rb.act("git", { _tag: "Switch", level: "host" })
+        yield* rb.until("git", "Switching")
+        yield* rb.act("git", {
+          _tag: "SignIn",
+          method: "token",
+          fields: { token: Redacted.make("glpat-SECRET") },
+          targets: { host: "gitlab.com" },
+        })
+        yield* rb.until("git", "Ready")
+        yield* rb.close
+      }),
+      withKeys,
+    )
+    const resumed = await start(
+      on,
+      Effect.flatMap(open, (rb) => rb.until("git", "Ready")),
+      withKeys,
+    )
+    expect(resumed).toMatchObject({ identity: { principal: "user:tok-SECRET" } })
+  })
+
+  it.each([
+    ["keeps the block", "", 1],
+    ["changes it, so that its login is taken again", ' host="github.com"', 2],
+  ])(
+    "stays masked through a reload that %s, its source block reset",
+    async (_name, prop, detections) => {
+      const on = machine(FROM_KEYS)
+      const events = await start(
+        on,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* readyFromKeys
+          on.files[RUNBOOK] = `${FROM_KEYS.replace("form />", `form${prop} />`)}\n\nMore text.`
+          expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({
+            _tag: "Reloaded",
+          })
+          yield* engine.waitForBlock({
+            session: rb.view.session,
+            block: blockId("git"),
+            timeoutMillis: 5_000,
+          })
+          expect((yield* rb.credential("git")).credential).toMatchObject({
+            _tag: "Ready",
+            identity: { principal: "user:<redacted>" },
+          })
+          return yield* rb.close
+        }),
+        withKeys,
+      )
+      expect(
+        events.filter(
+          ({ event }) => event._tag === "CredentialChanged" && event.state._tag === "Detecting",
+        ),
+      ).toHaveLength(detections)
+      expect(JSON.stringify(events)).not.toContain("tok-SECRET")
+    },
+  )
+
   it("leaves the saved login as it was through a switch whose sign-in names no host, is not taken, or fails: nothing is dropped, and the session resumes Ready", async () => {
     const on = machine('<GitLogin id="git" form />')
     const gitSwitching = (): ScriptedProvider => ({
@@ -4258,6 +4371,35 @@ describe("resuming a credential", () => {
       _tag: "Ready",
       identity: wasReady._tag === "Ready" ? wasReady.identity : {},
     })
+  })
+
+  it("keeps a login made from a sensitive output masked in a session opened again, its source block reset", async () => {
+    const on = machine(
+      '<Run id="keys" command="deploy" outputs={["url", "secretToken"]} />\n\n<CloudLogin id="cloud" keysFrom="keys" account="111" role="Admin" />',
+    )
+    const provider = cloud((source) => source.kind === "values", {
+      ...WHO,
+      principal: "user:tok-SECRET",
+    })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("keys")
+        yield* rb.until("cloud", "Ready")
+        yield* rb.reset("keys")
+      }),
+      { providers: { cloud: provider } },
+    )
+    expect(inClear(on.database, "tok-SECRET")).toBe(false)
+
+    const state = await start(
+      on,
+      Effect.flatMap(open, (rb) => rb.until("cloud", "Ready")),
+      { providers: { cloud: provider } },
+    )
+    expect(state).toMatchObject({ identity: { principal: "user:<redacted>" } })
   })
 
   it("brings a Ready login back Ready once trusted, its provider finding it in the values it gave", async () => {

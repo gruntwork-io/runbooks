@@ -36,6 +36,7 @@ const CHOICES = [
   ["blocks/core/registry.ts", "markdownPropsOf"],
   ["blocks/core/registry.ts", "providesOf"],
   ["blocks/core/registry.ts", "suggestsOf"],
+  ["packages/core/src/engine/protocol.ts", "waitsForTrust"],
 ] as const
 
 const FIFTH_CLASS_CONTRACT: ReadonlyArray<readonly [string, string, string]> = [
@@ -86,7 +87,10 @@ const CHOICE_ERROR = "TS2339"
 
 const MISSING_CASE_ERROR = "TS2366"
 
-const ABSURD_CASE_ERROR = "TS2345"
+const NEVER_DEFAULTS: ReadonlyMap<string, RegExp> = new Map([
+  ["TS2322", /^ +default: \{\n +const \w+: never = block$/],
+  ["TS2345", /^ +default:\n +return Function\.absurd\(block\)$/],
+])
 
 const BROKEN_IN_A_CHOICE: ReadonlyArray<readonly [string, string, string, string]> = [
   [
@@ -106,6 +110,30 @@ const BROKEN_IN_A_CHOICE: ReadonlyArray<readonly [string, string, string, string
     "blocks/core/registry.ts",
     "      return block.shown?.markdown ?? []\n",
     "      return {} as number\n",
+  ],
+  [
+    "a return of the wrong type beside a default that takes never",
+    "packages/core/src/engine/protocol.ts",
+    "      return block.viewDataDoes !== undefined\n",
+    "      return 5\n",
+  ],
+  [
+    "a wrong value for a name typed never, outside its default",
+    "packages/core/src/engine/protocol.ts",
+    "      return block.viewDataDoes !== undefined\n",
+    "      const none: never = 5\n      return none\n",
+  ],
+  [
+    "a wrong value for its default's name typed never",
+    "packages/core/src/engine/protocol.ts",
+    "      const unhandled: never = block\n      throw bugInRunbooksError(",
+    "      const unhandled: never = block.class\n      throw bugInRunbooksError(",
+  ],
+  [
+    "a wrong argument beside a default that calls absurd",
+    "blocks/core/registry.ts",
+    "      return block.suggests?.(props)\n",
+    "      return Function.absurd(block)\n",
   ],
   [
     "a misspelt type in its signature",
@@ -173,7 +201,9 @@ function linesOf(text: string, name: string): { readonly from: number; readonly 
   const declares = new RegExp(`^(?:export )?(?:function\\*? |const )${name}\\b`)
   const from = lines.findIndex((line) => declares.test(line))
   if (from === -1) return { from: 0, to: -1 }
-  const after = lines.findIndex((line, index) => index > from && /^\S/.test(line))
+  const after = lines.findIndex(
+    (line, index) => index > from && /^\S/.test(line) && !/^\)\s*[:{]/.test(line),
+  )
   return { from: from + 1, to: after === -1 ? lines.length : after + 1 }
 }
 
@@ -255,6 +285,14 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
       choices.some(
         ({ file, from, to }) => error.file === file && error.line >= from && error.line <= to,
       )
+    const neverDefault = (error: CheckError) =>
+      inChoice(error) &&
+      NEVER_DEFAULTS.get(error.code)?.test(
+        readFileSync(path.join(dir, error.file), "utf8")
+          .split("\n")
+          .slice(error.line - 2, error.line)
+          .join("\n"),
+      ) === true
     const edited = new Set(edits.map(([file]) => file))
     return {
       before,
@@ -264,10 +302,8 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
         (error) =>
           edited.has(error.file) &&
           error.code !== CHOICE_ERROR &&
-          !(
-            (error.code === MISSING_CASE_ERROR || error.code === ABSURD_CASE_ERROR) &&
-            inChoice(error)
-          ),
+          !(error.code === MISSING_CASE_ERROR && inChoice(error)) &&
+          !neverDefault(error),
       ),
       quiet: CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client))),
       unlisted: [
