@@ -142,3 +142,68 @@ test.describe("the session a restart comes back to", () => {
     await shown(again.page, "launched-here")
   })
 })
+
+test.describe("File > Open Recent", () => {
+  const listsInBoth = async ({ app, page }: Launched, names: string[]) => {
+    await expect(
+      page.getByRole("region", { name: "Recent sessions" }).locator(".welcome-recent-name"),
+    ).toHaveText(names)
+    await expect.poll(() => recentMenu(app)).toEqual(names)
+  }
+
+  const closeRunbook = (app: ElectronApplication) => clickMenuItem(app, ["File", "Close Runbook"])
+
+  test("has the start screen's order once the runbooks are closed", async ({ launch }) => {
+    const local = runbook("local-setup")
+    const service = runbook("new-service-launch")
+    const launched = await started(launch, [local])
+    const { app, page } = launched
+    await shown(page, "local-setup")
+    const localName = await sessionName(page)
+    await openFileEvent(app, service)
+    await shown(page, "new-service-launch")
+    const serviceName = await sessionName(page)
+
+    await closeRunbook(app)
+    await shown(page, "local-setup")
+    await closeRunbook(app)
+
+    await listsInBoth(launched, [
+      `local-setup (${localName})`,
+      `new-service-launch (${serviceName})`,
+    ])
+  })
+
+  test("has the start screen's order after two resets and a close", async ({ launch }) => {
+    const launched = await started(launch, [runbook("local-setup")])
+    const { app, page } = launched
+    await shown(page, "local-setup")
+    const names = [await sessionName(page)]
+    for (let reset = 0; reset < 2; reset++) {
+      await clickMenuItem(app, ["File", "Reset Session"])
+      await expect(page.getByTestId("session-name")).not.toHaveText(names[0]!)
+      names.unshift(await sessionName(page))
+    }
+
+    await closeRunbook(app)
+
+    await listsInBoth(
+      launched,
+      names.map((name) => `local-setup (${name})`),
+    )
+  })
+
+  test("has a session's new name", async ({ launch }) => {
+    const { app, page } = await started(launch, [runbook("local-setup")])
+    await shown(page, "local-setup")
+    const before = await sessionName(page)
+    await expect.poll(() => recentMenu(app)).toEqual([`local-setup (${before})`])
+
+    await page.getByTestId("session-name").click()
+    await page.getByRole("textbox", { name: "Session name" }).fill("prod-deploy")
+    await page.keyboard.press("Enter")
+
+    await expect(page.getByTestId("session-name")).toHaveText("prod-deploy")
+    await expect.poll(() => recentMenu(app)).toEqual(["local-setup (prod-deploy)"])
+  })
+})

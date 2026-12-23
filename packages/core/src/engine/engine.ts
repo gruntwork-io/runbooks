@@ -582,11 +582,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             }),
           )
 
+        const recentsChanged = Option.match(recents, {
+          onNone: () => Effect.void,
+          onSome: ({ changed }) => changed,
+        })
+
         const closing = (session: SessionId, found: Session) =>
           Effect.ensuring(
             found.close,
-            Effect.sync(() => {
+            Effect.suspend(() => {
               if (found.closing() && openOf(session)?.session === found) entries.delete(session)
+              return recentsChanged
             }),
           )
 
@@ -1149,6 +1155,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 if (inUse(name) || (yield* store.namesTaken([name])).length > 0)
                   return { _tag: "NameTaken" } as const
                 yield* found.rename(name)
+                yield* recentsChanged
                 return { _tag: "Renamed", name } as const
               }),
             )
@@ -1291,7 +1298,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   if (kept !== undefined)
                     return { _tag: "NotTrashed", message: `The session was kept: ${kept}` } as const
                   yield* store.forget(row.value.id)
-                  if (Option.isSome(recents)) yield* recents.value.removed
+                  yield* recentsChanged
                   return { _tag: "Deleted" } as const
                 }),
               (taken) => (taken ? release(session, "Deleting") : Effect.void),
