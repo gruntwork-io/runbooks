@@ -968,7 +968,7 @@ test.describe("Saved sessions", () => {
         second.page.getByText(`Resumed session ${finishedName}`, { exact: true }),
       ).toBeVisible()
       await expect(second.page.locator(".session-notice")).toContainText(
-        /Last used .+\. 2 of 4 steps done\. You finished this runbook .+\. Next time you open it, it starts a new session\./,
+        /Last used .+\. 2 of 4 steps done\. You finished this runbook .+\. Next time you open the runbook, it won't come back to this session\./,
       )
       const finish = finishBlock(second.page)
       await expect(finish.locator(".block-status")).toHaveText("Done")
