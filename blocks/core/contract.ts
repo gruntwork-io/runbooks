@@ -343,6 +343,8 @@ export interface RunbookFolder {
   readonly path: string
   /** Its files by their paths from the folder, as Runbooks last read it; none when the folder was read but passed a limit, was the home folder or a file system root, or could not be listed. */
   readonly files: Option.Option<RunbookFiles>
+  /** A file's path from the folder, `/` separated, for a `path` as the author wrote it; undefined when it isn't strictly inside the folder. */
+  readonly placeOf: (path: string) => string | undefined
 }
 
 export interface TaskReads {

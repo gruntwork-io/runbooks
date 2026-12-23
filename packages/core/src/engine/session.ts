@@ -588,8 +588,8 @@ type Written = Owning | { readonly seeded: ReadonlyArray<string> }
 
 const NOTHING_OWNED: Owned = new Map()
 
-const insideOutput = (file: string, output: string): string | undefined => {
-  const relative = nodePath.relative(output, file)
+const placeIn = (folder: string, file: string): string | undefined => {
+  const relative = nodePath.relative(folder, file)
   return relative === "" ||
     relative === ".." ||
     relative.startsWith(`..${nodePath.sep}`) ||
@@ -603,7 +603,7 @@ const ownedIn = (written: Written | undefined, output: string): Owned => {
   if ("seeded" in written)
     return new Map(
       written.seeded.flatMap((file) => {
-        const at = insideOutput(file, output)
+        const at = placeIn(output, file)
         return at === undefined ? [] : [[at, NO_FILE_HASH] as const]
       }),
     )
@@ -852,13 +852,17 @@ const sameWarnings = Schema.toEquivalence(Schema.Array(ConfigWarning))
 const NO_FILES: RunbookTexts = new Map()
 const NO_FILE_BYTES: RunbookFiles = new Map()
 
-const runbookFolderOf = (
+export const runbookFolderOf = (
   read: RunbookFolderRead | undefined,
   path: string,
 ): RunbookFolder | undefined =>
   read === undefined
     ? undefined
-    : { path, files: read._tag === "Read" ? Option.some(read.files) : Option.none() }
+    : {
+        path,
+        files: read._tag === "Read" ? Option.some(read.files) : Option.none(),
+        placeOf: (file) => placeIn(path, nodePath.resolve(path, file)),
+      }
 
 const withEnvPrefix = (request: CredentialRequest, prefix: string | undefined): CredentialRequest =>
   prefix === undefined

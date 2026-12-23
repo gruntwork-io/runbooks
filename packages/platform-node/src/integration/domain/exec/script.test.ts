@@ -278,7 +278,7 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
     }
   }
 
-  /** With `file`, the script is that block's `path`, and the run has a copy of the runbook's folder. */
+  /** With `file`, the script is that block's `path`, which has no place in the run's copy of the runbook's folder. */
   function runLive(
     script: string,
     env: Record<string, string> = {},
@@ -301,6 +301,7 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
                   files: Option.some(
                     new Map([["helper.sh", { bytes: new Uint8Array(), mode: 0o644 }]]),
                   ),
+                  placeOf: () => undefined,
                 },
               },
         ),
