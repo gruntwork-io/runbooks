@@ -16,9 +16,9 @@ export function useShortcut(key: string, run: () => void): void {
     const mac = onMac()
     const lower = key.toLowerCase()
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isShortcut(event, lower, mac)) return
+      if (event.isComposing || !isShortcut(event, lower, mac)) return
       event.preventDefault()
-      run()
+      if (!event.repeat) run()
     }
     globalThis.window.addEventListener("keydown", onKeyDown)
     return () => globalThis.window.removeEventListener("keydown", onKeyDown)

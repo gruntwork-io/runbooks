@@ -1,4 +1,4 @@
-import { ChevronDown, ListChecks, SquareTerminal, Zap } from "lucide-react"
+import { ChevronDown, ListChecks, Menu, SquareTerminal, Zap } from "lucide-react"
 import { useEffect, useRef, useSyncExternalStore } from "react"
 import {
   DropdownMenu,
@@ -56,9 +56,12 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
     zoomPercent === 100 ? undefined : all.find((action) => action.id === "actualSize")
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={commands.setMenu}>
-      <DropdownMenuTrigger className="header-menu" ref={button}>
-        Menu
-        <ChevronDown className="size-4" />
+      <DropdownMenuTrigger className="header-menu" ref={button} aria-label="Menu">
+        <span className="header-menu-word">Menu</span>
+        <ChevronDown aria-hidden className="header-menu-caret size-4" />
+        <span className="header-menu-icon" title="Menu">
+          <Menu aria-hidden />
+        </span>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"

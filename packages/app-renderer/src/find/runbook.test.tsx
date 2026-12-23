@@ -22,7 +22,7 @@ const { act, cleanup, fireEvent, render, screen, waitFor, within } =
 const { FollowingContext } = await import("../following.ts")
 const { ViewsContext } = await import("../frame.tsx")
 const { Runbook } = await import("../runbook.tsx")
-const { RunbookTitle, TitleBar } = await import("../titleBar.tsx")
+const { RunbookTitle } = await import("../titleBar.tsx")
 const { makeSessionRequests } = await import("../sessions/requests.ts")
 const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { pageSources } = await import("../pageSources.ts")
@@ -173,14 +173,13 @@ async function page(shown: DocumentView = DOCUMENT) {
   )
   render(
     <FollowingContext value={following}>
-      <TitleBar commands={commands}>
-        <RunbookTitle
-          engine={engine}
-          session={session}
-          document={shown}
-          requests={makeSessionRequests()}
-        />
-      </TitleBar>
+      <RunbookTitle
+        commands={commands}
+        engine={engine}
+        session={session}
+        document={shown}
+        requests={makeSessionRequests()}
+      />
       <ViewsContext value={{ Part: PartView, Hint: HintView }}>
         <Runbook session={session} document={shown} />
       </ViewsContext>

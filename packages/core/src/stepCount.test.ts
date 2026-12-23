@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { BlockSummary, DocumentView } from "./engine/protocol.ts"
-import { countSteps } from "./stepCount.ts"
+import { countSteps, stepNameOf } from "./stepCount.ts"
 
 type Fields = Readonly<Record<string, unknown>>
 type Node = Fields & { readonly children?: ReadonlyArray<Node> }
@@ -215,6 +215,53 @@ describe("countSteps", () => {
     expect(count(document, statuses, { instructionMode: true }).next).toBe(0)
   })
 
+  const failedWith = (tag: string) => ({
+    _tag: "Failed",
+    error: { _tag: tag, message: "no", exitCode: 1 },
+  })
+  const EXPIRED = {
+    _tag: "Failed",
+    error: { _tag: "CredentialError", kind: "expired", message: "The credential has expired." },
+  }
+  const tallied = (
+    document: DocumentView,
+    views: Readonly<Record<string, Fields>>,
+    instructionMode = false,
+  ) => {
+    const found = countSteps(document, viewsOf(views), shown, instructionMode)
+    return {
+      failed: found.steps.filter((step) => step.failed).map((step) => step.index),
+      running: found.steps.filter((step) => step.running).map((step) => step.index),
+      of: [found.failed, found.running],
+    }
+  }
+
+  it("counts as failed a step whose run or sign-in failed, an expired one too, and not a stopped or running one", () => {
+    const document = documentOf([task("run"), task("sign"), task("stopped"), task("again")])
+    const statuses = {
+      run: failedWith("TaskFailed"),
+      sign: EXPIRED,
+      stopped: failedWith("TaskCancelled"),
+      again: { _tag: "Running" },
+    }
+    expect(tallied(document, statuses)).toEqual({ failed: [0, 1], running: [3], of: [2, 1] })
+  })
+
+  it("counts no step marked as done in instruction mode as failed, and a broken one as neither", () => {
+    const document = documentOf([task("a"), broken("b")])
+    const statuses = { a: EXPIRED, b: EXPIRED }
+    expect(tallied(document, statuses).failed).toEqual([0])
+    expect(countSteps(document, viewsOf({ a: EXPIRED }, ["a"]), shown, true).failed).toBe(0)
+  })
+
+  it("names a step by the title its values give it, then its own, its id as written, its id", () => {
+    const [titled, plain] = documentOf([task("a_b", { title: "Own" }), task(undefined)]).blocks
+    expect(stepNameOf(titled!, { index: 0, title: "Filled" })).toBe("Filled")
+    expect(stepNameOf(titled!, undefined)).toBe("Own")
+    expect(stepNameOf(titled!, { index: 0, title: " " })).toBe("a_b")
+    expect(stepNameOf(plain!, undefined)).toBe("Untitled step")
+  })
+
   it("has nothing to count in a runbook with no steps", () => {
     const document = documentOf([chapter()])
     expect(countSteps(document, new Map(), shown, false)).toEqual({
@@ -222,6 +269,8 @@ describe("countSteps", () => {
       total: 0,
       done: 0,
       cantRun: 0,
+      failed: 0,
+      running: 0,
       next: undefined,
     })
   })

@@ -152,8 +152,10 @@ Each step, a block you act on as the [Progress](/authoring/blocks/#progress)
 table lists, has a **Mark as done** checkbox in its top-right corner. Tick it
 once you've performed that step by hand: the block turns green, the checkbox
 reads **Done**, and the step counts as done. Tick it again to take the mark
-off. The bar along the bottom of the title bar, the count next to the session
-name, and Contents show how many of the steps are done.
+off. The bar along the bottom of the title bar, the count beside the runbook's
+name, and Contents show how many of the steps are done. **Next step** goes to
+the first step that isn't marked as done and can run, whether or not it waits
+for another block.
 
 An `<Inputs>` form counts as done once you mark it, like any other step. It has
 no **Submit** in instruction mode: the steps that read it get its values as you

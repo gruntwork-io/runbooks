@@ -71,6 +71,7 @@ export { PathKind } from "@runbooks/blocks-core/form"
 export {
   type CountedStep,
   countSteps,
+  stepNameOf,
   framedBlocksIn,
   markedIn,
   statusOf,

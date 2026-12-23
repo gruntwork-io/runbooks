@@ -1,0 +1,528 @@
+import fs from "node:fs"
+import path from "node:path"
+import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
+import {
+  clickMenuItem,
+  expect,
+  expectCleanRunbook,
+  type Launched,
+  sizeWindow,
+  test,
+  trust,
+} from "./fixtures.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
+
+const NEXT = process.platform === "darwin" ? "Meta+j" : "Control+j"
+
+const filler = (lines: number) =>
+  Array.from({ length: lines }, (_, line) => `Line ${line + 1}.\n\n`).join("")
+
+const command = (id: string, title: string, script = "true") =>
+  `<Command id="${id}" title="${title}" command="${script}" />\n\n`
+
+const FAILS_ONCE = "[ -f ran ] || { : > ran; exit 1; }"
+
+const CHAPTERS = [
+  "# Launch a new service\n\n",
+  '<Chapter id="one" title="Prepare">\n\n',
+  '<Inputs id="target" title="Target">\n\n```yaml\nvariables:\n  - name: Environment\n    type: string\n```\n\n</Inputs>\n\n',
+  command("build", "Build"),
+  "</Chapter>\n\n",
+  '<Chapter id="two" title="Staging">\n\n',
+  filler(30),
+  command("manifests", "Staging manifests"),
+  filler(30),
+  command("flaky", "Flaky", FAILS_ONCE),
+  command("slow", "Slow", "sleep 60"),
+  "</Chapter>\n",
+].join("")
+
+const variables = Array.from(
+  { length: 14 },
+  (_, field) => `  - name: Field${field + 1}\n    type: string\n`,
+).join("")
+
+const FOLDED_AND_TALL = [
+  "# Folded and tall\n\n",
+  filler(20),
+  "<details>\n<summary>More</summary>\n\n",
+  command("folded", "Folded"),
+  "</details>\n\n",
+  filler(10),
+  `<Inputs id="tall" title="Tall">\n\n\`\`\`yaml\nvariables:\n${variables}\`\`\`\n\n</Inputs>\n\n`,
+  filler(30),
+].join("")
+
+async function opened(
+  launch: (options: { args: ReadonlyArray<string> }) => Promise<Launched>,
+  testInfo: TestInfo,
+  content: string,
+  { trusted = true, broken = false } = {},
+) {
+  const folder = testInfo.outputPath("header")
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(folder, "runbook.mdx"), content)
+  const launched = await launch({ args: [folder] })
+  if (broken) await expect(launched.page.locator("article.runbook")).toBeVisible()
+  else await expectCleanRunbook(launched.page)
+  if (trusted) await trust(launched.page)
+  return launched
+}
+
+const banner = (page: Page) => page.getByRole("banner")
+const next = (page: Page) => banner(page).getByRole("button", { name: /next step/i })
+const count = (page: Page) => banner(page).getByTestId("runbook-progress-count").locator(".sr-only")
+const failed = (page: Page) => banner(page).getByRole("button", { name: /^\d+ failed/ })
+const frame = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
+const run = (page: Page, id: string) =>
+  frame(page, id).getByRole("button", { name: "Run", exact: true })
+
+const flashOf = (locator: Locator) =>
+  locator.evaluate((element) =>
+    JSON.stringify(
+      element.getAnimations().flatMap((each) => (each.effect as KeyframeEffect).getKeyframes()),
+    ),
+  )
+
+const holdsFocus = (locator: Locator) =>
+  locator.evaluate(
+    (element) => element !== document.activeElement && element.contains(document.activeElement),
+  )
+
+// The flash draws an outline of its own, so the ring is read once it has ended.
+const ringOf = async (locator: Locator) => {
+  await expect.poll(() => locator.evaluate((element) => element.getAnimations().length)).toBe(0)
+  return locator.evaluate((element) => {
+    const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(element)
+    return { visible: element.matches(":focus-visible"), outlineStyle, outlineWidth, outlineOffset }
+  })
+}
+
+const RING = { visible: true, outlineStyle: "solid", outlineWidth: "2px", outlineOffset: "-2px" }
+
+const zoomTo = (app: ElectronApplication, factor: number) =>
+  runInMain(
+    app,
+    ({ BrowserWindow }, by) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(by),
+    factor,
+  )
+
+test.describe("Next step", () => {
+  test("goes to the trust notice and trusts nothing, then to the middle of the next step, the same one again", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await opened(launch, testInfo, CHAPTERS, { trusted: false })
+    await sizeWindow(app, page, 1280, 900)
+    const notice = page.getByRole("region", { name: "Trust this runbook" })
+    await page.locator(".app-main").evaluate((main) => (main.scrollTop = main.scrollHeight))
+    await expect(notice).not.toBeInViewport()
+
+    await page.keyboard.press(NEXT)
+    await expect(notice).toBeFocused()
+    await expect(notice).toBeInViewport()
+    expect(await flashOf(notice)).toContain("--color-warning")
+    expect(await ringOf(notice)).toEqual(RING)
+    await expect(next(page)).toHaveAccessibleName("Next step: go to the trust notice")
+    await page.keyboard.press("Tab")
+    await expect.poll(() => holdsFocus(notice)).toBe(true)
+
+    await trust(page)
+    await page.getByRole("button", { name: "Submit" }).click()
+    await run(page, "build").click()
+    await expect(count(page)).toHaveText("2 of 5 steps done")
+    const step = frame(page, "manifests")
+    for (let press = 0; press < 2; press++) {
+      await next(page).click()
+      await expect(step).toBeFocused()
+      expect(await flashOf(step)).toContain("--color-info")
+      await expect
+        .poll(() =>
+          step.evaluate((element) => {
+            const main = document.querySelector(".app-main")!.getBoundingClientRect()
+            const { top, bottom } = element.getBoundingClientRect()
+            return Math.abs((top + bottom) / 2 - (main.top + main.bottom) / 2)
+          }),
+        )
+        .toBeLessThan(40)
+    }
+    await expect(banner(page).getByRole("status").filter({ hasText: "At step" })).toHaveText(
+      "At step 3 of 5: Staging manifests",
+    )
+    expect((await banner(page).boundingBox())!.height).toBe(64)
+    await page.keyboard.press("Tab")
+    await expect.poll(() => holdsFocus(step)).toBe(true)
+  })
+
+  test("is ⌘J from a field too, once for a held key, running nothing, with a ring after the mouse in both themes", async ({
+    launch,
+  }, testInfo) => {
+    const { page } = await opened(launch, testInfo, CHAPTERS)
+    const field = page.getByRole("textbox", { name: /Environment/ })
+    await field.fill("staging")
+    const [modifier] = NEXT.split("+")
+    await page.keyboard.down(modifier!)
+    await page.keyboard.down("j")
+    const target = frame(page, "target")
+    await expect(target).toBeFocused()
+    await field.focus()
+    for (let repeat = 0; repeat < 10; repeat++) await page.keyboard.down("j")
+    await page.keyboard.up("j")
+    await page.keyboard.up(modifier!)
+    await expect(field).toBeFocused()
+    await expect(field).toHaveValue("staging")
+
+    await next(page).focus()
+    await page.keyboard.down("Enter")
+    await expect(target).toBeFocused()
+    for (let repeat = 0; repeat < 10; repeat++) await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+    await expect(count(page)).toHaveText("0 of 5 steps done")
+
+    for (const theme of ["Light", "Dark"]) {
+      await banner(page).getByRole("button", { name: "Menu" }).click()
+      await page.getByRole("menuitemradio", { name: theme }).click()
+      await expect(page.getByRole("menu")).toBeHidden()
+      await page.locator(".runbook-body").click({ position: { x: 5, y: 5 } })
+      await page.keyboard.press(NEXT)
+      await expect(target).toBeFocused()
+      expect(await ringOf(target)).toEqual(RING)
+    }
+    await page.locator(".runbook-body").click({ position: { x: 5, y: 5 } })
+    await next(page).click()
+    await expect(target).toBeFocused()
+    expect((await ringOf(target)).visible).toBe(false)
+  })
+
+  test("does nothing while the palette, a menu or a dialog is open, and the palette's row goes to the step", async ({
+    launch,
+  }, testInfo) => {
+    const { page } = await opened(launch, testInfo, CHAPTERS)
+    const menu = banner(page).getByRole("button", { name: "Menu" })
+    const target = frame(page, "target")
+    const nothing = async () => {
+      await page.keyboard.press(NEXT)
+      await expect(target).not.toBeFocused()
+      await page.keyboard.press("Escape")
+    }
+
+    await menu.click()
+    await expect(page.getByRole("menu")).toBeVisible()
+    await nothing()
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k")
+    const palette = page.getByRole("dialog", { name: "Command Palette" })
+    await expect(palette.getByRole("combobox")).toBeFocused()
+    await nothing()
+    await expect(palette).toHaveCount(0)
+    await menu.click()
+    await page.getByRole("menuitem", { name: "Switch Session…" }).click()
+    await expect(page.getByRole("dialog")).toBeVisible()
+    await nothing()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+
+    await menu.click()
+    await page.getByRole("menuitem", { name: /^Command Palette…/ }).click()
+    await palette.getByRole("combobox").fill("next step")
+    await page.keyboard.press("Enter")
+    await expect(palette).toHaveCount(0)
+    await expect(target).toBeFocused()
+  })
+
+  test("brings the runbook back from under the files", async ({ launch }, testInfo) => {
+    const { app, page } = await opened(launch, testInfo, CHAPTERS)
+    await sizeWindow(app, page, 1024, 600)
+    await page.getByRole("button", { name: "Code", exact: true }).click()
+    await expect(frame(page, "target")).toBeHidden()
+    await page.keyboard.press(NEXT)
+    await expect(frame(page, "target")).toBeFocused()
+    await expect(frame(page, "target")).toBeInViewport()
+  })
+
+  test("opens what folds the step, and puts a step taller than the window at its top", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await opened(launch, testInfo, FOLDED_AND_TALL)
+    await sizeWindow(app, page, 1024, 600)
+    await page.locator(".runbook-body summary").click()
+    await expect(frame(page, "folded")).toBeHidden()
+    await page.keyboard.press(NEXT)
+    await expect(frame(page, "folded")).toBeFocused()
+    await expect(frame(page, "folded")).toBeInViewport()
+
+    await run(page, "folded").click()
+    await expect(count(page)).toHaveText("1 of 2 steps done")
+    await next(page).click()
+    const tall = frame(page, "tall")
+    await expect(tall).toBeFocused()
+    const under = () =>
+      tall.evaluate((element) => {
+        const main = document.querySelector(".app-main")!
+        const scrollPadding = Number.parseFloat(getComputedStyle(main).scrollPaddingTop) || 0
+        return (
+          element.getBoundingClientRect().top - main.getBoundingClientRect().top - scrollPadding
+        )
+      })
+    await expect.poll(async () => Math.abs(await under())).toBeLessThan(2)
+  })
+
+  test("keeps the place to come back to when it went to the trust notice after a reload", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await opened(
+      launch,
+      testInfo,
+      `# Places\n\n${filler(30)}## Far down\n\n${filler(30)}${command("last", "Last")}`,
+      { trusted: false },
+    )
+    const far = page.locator(".runbook-body").getByRole("heading", { name: "Far down" })
+    await far.evaluate((heading) => heading.scrollIntoView({ block: "start" }))
+    await expect(far).toBeInViewport()
+    await clickMenuItem(app, ["View", "Reload"])
+    const notice = page.getByRole("region", { name: "Trust this runbook" })
+    await expect(notice).toBeInViewport()
+    await page.keyboard.press(NEXT)
+    await expect(notice).toBeFocused()
+    await notice.getByRole("button", { name: "I trust this runbook" }).click()
+    await expect(notice).toHaveCount(0)
+    await expect(far).toBeInViewport()
+  })
+})
+
+test.describe("what failed or runs", () => {
+  test("is in the header from any chapter, goes there in red, and clears", async ({
+    launch,
+  }, testInfo) => {
+    const { page } = await opened(launch, testInfo, CHAPTERS)
+    const chapters = page.getByRole("navigation", { name: "Chapters", exact: true })
+    const back = () => chapters.getByRole("button", { name: /^Previous chapter/ }).click()
+    await chapters.getByRole("button", { name: /^Next chapter/ }).click()
+    await run(page, "flaky").click()
+    await expect(failed(page)).toHaveText("1 failed")
+    await back()
+    await failed(page).click()
+    await expect(frame(page, "flaky")).toBeFocused()
+    await expect(frame(page, "flaky")).toBeInViewport()
+    expect(await flashOf(frame(page, "flaky"))).toContain("--color-destructive")
+    await frame(page, "flaky")
+      .getByRole("button", { name: /^(Run|Run again|Retry)$/ })
+      .click()
+    await expect(failed(page)).toHaveCount(0)
+
+    await run(page, "slow").click()
+    await back()
+    const spinner = banner(page).locator(".progress-spinner")
+    await expect(spinner).toBeVisible()
+    await expect(count(page)).toHaveText("1 of 5 steps done, 1 running")
+    await chapters.getByRole("button", { name: /^Next chapter/ }).click()
+    await frame(page, "slow").getByRole("button", { name: "Stop" }).click()
+    await expect(spinner).toHaveCount(0)
+    await expect(failed(page)).toHaveCount(0)
+  })
+
+  test("leaves three stops of Tab before the page, plus the session's buttons, and one for each problem", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await opened(
+      launch,
+      testInfo,
+      `# Stops\n\n${command("flaky", "Flaky", FAILS_ONCE)}<Check id="missing" title="Missing" path="checks/missing.sh" />\n`,
+      { broken: true },
+    )
+    await sizeWindow(app, page, 1280, 900)
+    await run(page, "flaky").click()
+    await expect(failed(page)).toBeVisible()
+    const stops: string[] = []
+    // Tab goes on from where the pointer last pressed.
+    await banner(page).click({ position: { x: 2, y: 2 } })
+    for (;;) {
+      await page.keyboard.press("Tab")
+      const stop = await page.evaluate(() => {
+        const at = document.activeElement
+        return at?.closest("header") ? (at.getAttribute("aria-label") ?? at.textContent) : null
+      })
+      if (stop === null || stops.includes(stop)) break
+      stops.push(stop)
+    }
+    expect(stops).toEqual([
+      "Copy runbook path",
+      "1 failed. Go to that step.",
+      "1 can't run. Go to that step.",
+      "Copy session name",
+      expect.stringMatching(/^Rename session /),
+      "Open session directory",
+      "Go to next step: Flaky",
+      "Menu",
+    ])
+  })
+})
+
+const LONG_TITLE =
+  "Rotate the carrier webhook signing key in every region, and then tell everyone so"
+
+// In CSS px: the window's own buttons, which don't zoom with the page.
+const windowButtons = (page: Page) =>
+  page.evaluate((mac) => {
+    const overlay = (
+      navigator as Navigator & {
+        windowControlsOverlay?: { visible: boolean; getTitlebarAreaRect(): DOMRect }
+      }
+    ).windowControlsOverlay
+    if (overlay?.visible) {
+      const { x, width } = overlay.getTitlebarAreaRect()
+      return { left: x, right: x + width }
+    }
+    const zoom = Number(
+      getComputedStyle(document.querySelector("header")!).getPropertyValue("--zoom-percent"),
+    )
+    return { left: mac ? (80 * 100) / zoom : 0, right: window.innerWidth }
+  }, process.platform === "darwin")
+
+const layoutOf = (page: Page) =>
+  page.evaluate(() => {
+    const header = document.querySelector("header")!
+    const parts = [
+      ...header.querySelectorAll(
+        ".app-logo, .session-copy, .title-bar-runbook-name, .progress-count, .title-bar-problem, .title-bar-session-label, .session-name, .session-name-field, .header-next, .header-menu",
+      ),
+    ]
+      .filter((element) => element.getClientRects().length > 0)
+      .map((element) => {
+        const { left, top, right, bottom, width } = element.getBoundingClientRect()
+        return {
+          what: element.getAttribute("class")!.split(" ")[0]!,
+          left,
+          top,
+          right,
+          bottom,
+          width,
+        }
+      })
+    const overlaps: string[] = []
+    for (const [index, one] of parts.entries())
+      for (const other of parts.slice(index + 1))
+        if (
+          one.left < other.right - 0.5 &&
+          other.left < one.right - 0.5 &&
+          one.top < other.bottom - 0.5 &&
+          other.top < one.bottom - 0.5
+        )
+          overlaps.push(`${one.what} over ${other.what}`)
+    return {
+      parts,
+      overlaps,
+      outside: parts
+        .filter(({ left, right }) => left < 0 || right > window.innerWidth + 0.5)
+        .map(({ what }) => what),
+      height: header.getBoundingClientRect().height,
+    }
+  })
+
+test("fits at every width and zoom, clear of the window's buttons, with Menu always there", async ({
+  launch,
+}, testInfo) => {
+  const { app, page } = await opened(
+    launch,
+    testInfo,
+    `---\ntitle: ${LONG_TITLE}\n---\n\n# Widths\n\n${command("done", "Done")}${command("flaky", "Flaky", FAILS_ONCE)}<Check id="missing" title="Missing" path="checks/missing.sh" />\n`,
+    { broken: true },
+  )
+  await run(page, "done").click()
+  await run(page, "flaky").click()
+  await expect(failed(page)).toBeVisible()
+  const pictures = process.env["HEADER_PICTURES"]
+
+  const picture = async (name: string, height: number) => {
+    const png = await readFromMain(
+      app,
+      async ({ BrowserWindow }, rows) => {
+        const [shown] = BrowserWindow.getAllWindows()
+        const [width] = shown!.getContentSize()
+        const image = await shown!.webContents.capturePage({
+          x: 0,
+          y: 0,
+          width: width!,
+          height: rows,
+        })
+        return image.toPNG().toString("base64")
+      },
+      height,
+    )
+    fs.writeFileSync(path.join(pictures!, `${name}.png`), Buffer.from(png, "base64"))
+  }
+
+  const check = async (width: number, percent = 100) => {
+    await expect
+      .poll(async () => Math.abs((await page.evaluate(() => window.innerWidth)) - width), {
+        message: `a window ${width}px wide`,
+      })
+      .toBeLessThanOrEqual(2)
+    await expect
+      .poll(() =>
+        banner(page).evaluate((header) =>
+          Number(getComputedStyle(header).getPropertyValue("--zoom-percent")),
+        ),
+      )
+      .toBeCloseTo(percent, -0.5)
+    const { parts, overlaps, outside, height } = await layoutOf(page)
+    const buttons = await windowButtons(page)
+    const at = `at ${width}px`
+    expect.soft(overlaps, at).toEqual([])
+    expect.soft(outside, at).toEqual([])
+    expect
+      .soft(
+        [64, 88].some((each) => Math.abs(height - each) <= 1),
+        `${at}: ${height}`,
+      )
+      .toBe(true)
+    expect
+      .soft(
+        parts.map(({ what }) => what),
+        at,
+      )
+      .toContain("header-menu")
+    expect
+      .soft(
+        parts.map(({ what }) => what),
+        at,
+      )
+      .toContain("title-bar-runbook-name")
+    expect
+      .soft(
+        parts.filter(({ left, right }) => left < buttons.left - 0.5 || right > buttons.right + 0.5),
+        at,
+      )
+      .toEqual([])
+    const title = parts.find(({ what }) => what === "title-bar-runbook-name")!
+    expect.soft(title.width, at).toBeGreaterThanOrEqual(47)
+  }
+
+  for (const width of [1440, 1280, 1200, 1100, 1024]) {
+    await sizeWindow(app, page, width, 700)
+    await check(width)
+    if (pictures !== undefined)
+      for (const theme of ["Light", "Dark"]) {
+        await banner(page).getByRole("button", { name: "Menu" }).click()
+        await page.getByRole("menuitemradio", { name: theme }).click()
+        await expect(page.getByRole("menu")).toBeHidden()
+        if (width === 1440 || width === 1024) await picture(`${width}-${theme}`, 90)
+      }
+  }
+  for (const width of [950, 880, 820, 760, 711, 640, 592, 512, 480, 427, 380, 341, 313, 256, 205]) {
+    await zoomTo(app, 1024 / width)
+    await check(width, Math.round(102400 / width))
+    if (pictures !== undefined && width === 205)
+      for (const theme of ["Light", "Dark"]) {
+        await banner(page).getByRole("button", { name: "Menu" }).click()
+        await page.getByRole("menuitemradio", { name: theme }).click()
+        await expect(page.getByRole("menu")).toBeHidden()
+        // The window is 1024px of the screen's however far it is zoomed in.
+        await picture(`narrowest-${theme}`, 600)
+      }
+  }
+  for (const zoom of [0.8, 0.5]) {
+    await zoomTo(app, zoom)
+    await check(1024 / zoom, zoom * 100)
+  }
+  await banner(page).getByRole("button", { name: "Menu" }).click()
+  await expect(page.getByRole("menu")).toBeVisible()
+})

@@ -532,11 +532,9 @@ test.describe("Chapter in the window", () => {
       await goToChapter(page, "Build")
       await frameOf(page, "compile").getByRole("button", { name: "Run", exact: true }).click()
       await expect(frameOf(page, "compile")).toHaveAttribute("data-status", "Done")
-      // The title bar has no room for the step count at 1024px.
-      await resizeMainWindow(app, 1280, 600)
       await page
         .getByRole("banner")
-        .getByRole("button", { name: /steps done/ })
+        .getByRole("button", { name: /next step/i })
         .click()
       const form = frameOf(page, "who")
       await expect(bar).toContainText("Operate")

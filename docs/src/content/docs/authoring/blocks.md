@@ -69,9 +69,13 @@ A block's `description` is inline markdown, as is each text prop that says so in
 
 ## Progress
 
-The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count next to the session name, such as "2 of 5 steps done", says how many steps are done. Until every step is done, clicking the count scrolls to the next step that isn't. Each click goes on to the one after the last it went to, and from the last back to the first. A step in a hidden [chapter](/authoring/blocks/chapter) shows its chapter first. A window narrower than 1250 pixels, or zoomed in until its page is, shows only the bar. After a jump, by the count, **Jump to section**, a chapter's bar, Contents or links, or a link to a block, a screen reader hears where the user is among the steps, such as "At step 3 of 5: Publish the new key", "Before step 3 of 5" or "After step 5 of 5", at any width.
+The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count beside the runbook's name, such as "2 of 5 steps done", says how many steps are done. A narrower title bar writes it "2/5". While a step is running, the count has a spinner. After a jump, by **Next step**, **Jump to section**, a chapter's bar, Contents or links, or a link to a block, a screen reader hears where the user is among the steps, with the step's title, such as "At step 3 of 5: Publish the new key", "Before step 3 of 5" or "After step 5 of 5".
 
-A step with a configuration error, such as a duplicate ID or a script that isn't there, can't run. It still counts as a step, is never done, and after the count the title bar says how many there are, such as "4 can't run", at any width. Clicking that goes to the first of them.
+Until every step is done, the title bar has a **Next step** button, also **Cmd+J** on macOS or **Ctrl+J** on Windows and Linux. It goes to the first step, in the runbook's order, that isn't done, isn't waiting for another block and can run, and shows that step's [chapter](/authoring/blocks/chapter) first if it is hidden. A step someone skips on purpose stays the next one. While the runbook asks for trust, the button goes to that notice, and trusts nothing. When no step can be done, it is grey and says so.
+
+After the count the title bar says how many steps failed, such as "1 failed": their last run or sign-in failed. One that someone stopped, or that is running again, hasn't failed. Clicking it goes to the first of them.
+
+A step with a configuration error, such as a duplicate ID or a script that isn't there, can't run. It still counts as a step, is never done, and after the count the title bar says how many there are, such as "4 can't run". Clicking that goes to the first of them.
 
 Each block the user acts on is a step. It is done once the block shows it's done, and stops being done if the block goes back:
 

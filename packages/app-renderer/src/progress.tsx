@@ -5,22 +5,23 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@radix-ui/react-tooltip"
-import { CircleCheck } from "lucide-react"
+import { CircleCheck, LoaderCircle } from "lucide-react"
 import { type ReactElement, useContext, useEffect, useState } from "react"
 import {
   countSteps,
   type DocumentView,
   markedOneLine,
   type StepCount,
+  stepNameOf,
 } from "@runbooks/core/protocol"
 import { type Said, StatusRegion } from "./announced.tsx"
-import { elementOf, goToStep } from "./blockLink.tsx"
+import { elementOf } from "./blockLink.tsx"
 import { useBlockViews, useDocument, useInstructionMode, useShownViews } from "./following.ts"
+import { usePassesFocusOn } from "./headerFocus.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
-import { flash } from "./issues.tsx"
-import { onJumped } from "./jumps.ts"
+import { onJumped, onSaid } from "./jumps.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
-import { nextStepAfter } from "./step.ts"
+import { landOnStep } from "./step.ts"
 
 export function useProgress(opened: DocumentView): StepCount {
   const document = useDocument() ?? opened
@@ -35,7 +36,15 @@ const progressText = ({ done, total }: StepCount) =>
 
 const cantRunText = ({ cantRun }: StepCount) => `${cantRun} can't run`
 
-function Tipped({ tip, children }: { readonly tip: string; readonly children: ReactElement }) {
+const failedText = ({ failed }: StepCount) => `${failed} failed`
+
+export function Tipped({
+  tip,
+  children,
+}: {
+  readonly tip: string
+  readonly children: ReactElement
+}) {
   return (
     <TooltipProvider delayDuration={400}>
       <Tooltip>
@@ -50,62 +59,86 @@ function Tipped({ tip, children }: { readonly tip: string; readonly children: Re
   )
 }
 
-function useShowHidden() {
-  const commands = useContext(WindowCommandsContext)
-  return () => commands?.published.get().navigation?.showHidden ?? (() => false)
-}
-
 export function ProgressCount({ progress }: { readonly progress: StepCount }) {
-  const showHidden = useShowHidden()
-  const [last, setLast] = useState<number | undefined>(undefined)
-  if (progress.done === progress.total)
-    return (
-      <span className="progress-count" data-testid="runbook-progress-count" data-finished="">
+  const { done, total, running } = progress
+  const finished = done === total
+  return (
+    <span
+      className="progress-count"
+      data-testid="runbook-progress-count"
+      data-finished={finished ? "" : undefined}
+    >
+      {running > 0 ? (
+        <LoaderCircle aria-hidden className="progress-spinner" />
+      ) : finished ? (
         <CircleCheck aria-hidden />
+      ) : null}
+      <span aria-hidden className="progress-count-long">
         {progressText(progress)}
       </span>
-    )
+      <span aria-hidden className="progress-count-short">{`${done}/${total}`}</span>
+      <span className="sr-only">
+        {running > 0 ? `${progressText(progress)}, ${running} running` : progressText(progress)}
+      </span>
+    </span>
+  )
+}
+
+function ProblemButton({
+  kind,
+  words,
+  count,
+  first,
+}: {
+  readonly kind: "failed" | "cant-run"
+  readonly words: string
+  readonly count: number
+  readonly first: number
+}) {
+  const commands = useContext(WindowCommandsContext)
+  const button = usePassesFocusOn(`.header-${kind}`)
+  const tip = count === 1 ? "Go to that step" : "Go to the first one"
   return (
-    <Tipped tip="Go to the next step not done">
+    <Tipped tip={tip}>
       <button
+        ref={button}
         type="button"
-        className="progress-count"
-        data-testid="runbook-progress-count"
-        onClick={(event) => {
-          const next = nextStepAfter(progress.steps, last)
-          if (next === undefined) return
-          setLast(next.index)
-          goToStep(showHidden(), event.currentTarget.ownerDocument, next.index, false)
+        className={`title-bar-problem header-${kind}`}
+        aria-label={`${words}. ${tip}.`}
+        onClick={() => {
+          if (commands === undefined) return
+          ignoreHeldKey()
+          landOnStep(commands.published.get(), first, "destructive")
         }}
       >
-        {progressText(progress)}
+        {words}
       </button>
     </Tipped>
   )
 }
 
-export function CantRun({ progress }: { readonly progress: StepCount }) {
-  const showHidden = useShowHidden()
-  if (progress.cantRun === 0) return null
-  const tip = progress.cantRun === 1 ? "Go to that step" : "Go to the first one"
+export function Problems({ progress }: { readonly progress: StepCount }) {
+  const failed = progress.steps.find((step) => step.failed)
+  const cantRun = progress.steps.find(({ state }) => state === "cantRun")
   return (
-    <Tipped tip={tip}>
-      <button
-        type="button"
-        className="progress-cant-run"
-        aria-label={`${cantRunText(progress)}. ${tip}.`}
-        onClick={(event) => {
-          const first = progress.steps.find(({ state }) => state === "cantRun")
-          if (first === undefined) return
-          ignoreHeldKey()
-          const { ownerDocument } = event.currentTarget
-          const frame = goToStep(showHidden(), ownerDocument, first.index, true)
-          if (frame !== null) flash(frame, true)
-        }}
-      >
-        {cantRunText(progress)}
-      </button>
-    </Tipped>
+    <>
+      {failed === undefined ? null : (
+        <ProblemButton
+          kind="failed"
+          words={failedText(progress)}
+          count={progress.failed}
+          first={failed.index}
+        />
+      )}
+      {cantRun === undefined ? null : (
+        <ProblemButton
+          kind="cant-run"
+          words={cantRunText(progress)}
+          count={progress.cantRun}
+          first={cantRun.index}
+        />
+      )}
+    </>
   )
 }
 
@@ -126,16 +159,15 @@ export function stepPlaceOf(landed: Element, counted: ReadonlyArray<Named>): str
   return `After step ${total} of ${total}`
 }
 
-/** Drawn beside the count, which hides below 1250px: a hidden live region announces nothing. */
+/** Drawn apart from what a narrow header hides: a hidden live region announces nothing. */
 export function StepPlace({ progress }: { readonly progress: StepCount }) {
   const [said, setSaid] = useState<Said>()
   const shown = useShownViews()
   const counted = JSON.stringify(
-    progress.steps.map(({ index, block }): Named => {
-      const title = shown?.get(index)?.title ?? block.title
-      const named = title?.trim() ? title : (block.idAsWritten ?? block.id ?? "Untitled step")
-      return { index, title: markedOneLine(named) }
-    }),
+    progress.steps.map(({ index, block }): Named => ({
+      index,
+      title: markedOneLine(stepNameOf(block, shown?.get(index))),
+    })),
   )
   useEffect(
     () =>
@@ -145,6 +177,7 @@ export function StepPlace({ progress }: { readonly progress: StepCount }) {
       }),
     [counted],
   )
+  useEffect(() => onSaid((words) => setSaid({ words })), [])
   return <StatusRegion said={said} />
 }
 
@@ -156,11 +189,11 @@ export function ProgressBar({ progress }: { readonly progress: StepCount }) {
       aria-valuemin={0}
       aria-valuemax={progress.total}
       aria-valuenow={progress.done}
-      aria-valuetext={
-        progress.cantRun === 0
-          ? progressText(progress)
-          : `${progressText(progress)}, ${cantRunText(progress)}`
-      }
+      aria-valuetext={[
+        progressText(progress),
+        ...(progress.failed === 0 ? [] : [failedText(progress)]),
+        ...(progress.cantRun === 0 ? [] : [cantRunText(progress)]),
+      ].join(", ")}
       data-testid="runbook-progress-bar"
       className="progress-bar"
     >

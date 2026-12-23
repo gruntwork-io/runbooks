@@ -120,14 +120,13 @@ const barOf = async (
     <WindowCommandsContext value={commands}>
       <PathCopyingContext value={pathCopying("linux")}>
         <FollowingContext value={following}>
-          <TitleBar commands={commands}>
-            <RunbookTitle
-              engine={engine}
-              session={{ ...summary, path }}
-              document={document}
-              requests={requests}
-            />
-          </TitleBar>
+          <RunbookTitle
+            commands={commands}
+            engine={engine}
+            session={{ ...summary, path }}
+            document={document}
+            requests={requests}
+          />
         </FollowingContext>
       </PathCopyingContext>
     </WindowCommandsContext>,
@@ -216,7 +215,7 @@ describe("the title bar", () => {
       "U+200B ×3",
     ])
     expect(name.getAttribute("title")?.split("\n")[0]).toBe("a[U+0009 ×2]b[U+200B ×3]c")
-    expect(document.title).toBe("brave-badger - a[U+0009 ×2]b[U+200B ×3]c - Gruntwork Runbooks")
+    expect(document.title).toBe("a[U+0009 ×2]b[U+200B ×3]c (brave-badger) - Gruntwork Runbooks")
   })
 
   it("names the runbook by its front matter's title, with its folder and path in the tooltip, as the session's runbook changes", async () => {
@@ -256,11 +255,10 @@ describe("the title bar", () => {
     )
   })
 
-  it("shows no runbook name, copy button or divider for a runbook at the root with no title", async () => {
+  it("shows no runbook name or copy button for a runbook at the root with no title", async () => {
     await barOf(renaming(), { name: "brave-badger" }, { path: "/runbook.mdx" })
     expect(screen.queryByTestId("runbook-name")).toBeNull()
     expect(screen.queryByRole("button", { name: "Copy runbook path" })).toBeNull()
-    expect(screen.getByRole("banner").querySelector(".title-bar-divider")).toBeNull()
     expect(screen.getByTestId("session-name").textContent).toBe("brave-badger")
     cleanup()
     await barOf(renaming(), {}, { path: "C:\\runbook.mdx" })
@@ -307,10 +305,10 @@ describe("the session's name", () => {
     const { store, shown } = await barOf(renaming())
     expect(nameButton().textContent).toBe("brave-badger")
     expect(nameButton().getAttribute("aria-label")).toBe("Rename session brave-badger")
-    expect(document.title).toBe("brave-badger - deploy - Gruntwork Runbooks")
+    expect(document.title).toBe("deploy (brave-badger) - Gruntwork Runbooks")
     act(() => store.set({ blocks: new Map(), name: "prod-deploy" }))
     expect(nameButton().textContent).toBe("prod-deploy")
-    expect(document.title).toBe("prod-deploy - deploy - Gruntwork Runbooks")
+    expect(document.title).toBe("deploy (prod-deploy) - Gruntwork Runbooks")
     act(() =>
       store.set({
         blocks: new Map(),
@@ -318,7 +316,7 @@ describe("the session's name", () => {
         document: { ...documentOf(), title: "Deploy the VPC" },
       }),
     )
-    expect(document.title).toBe("prod-deploy - Deploy the VPC - Gruntwork Runbooks")
+    expect(document.title).toBe("Deploy the VPC (prod-deploy) - Gruntwork Runbooks")
     shown.unmount()
     expect(document.title).toBe("Gruntwork Runbooks")
   })
@@ -329,7 +327,7 @@ describe("the session's name", () => {
       { name: "brave-badger" },
       { document: { ...documentOf(), title: "Up\u202Edown\nnext" } },
     )
-    expect(document.title).toBe("brave-badger - Up[U+202E]down[U+000A]next - Gruntwork Runbooks")
+    expect(document.title).toBe("Up[U+202E]down[U+000A]next (brave-badger) - Gruntwork Runbooks")
     cleanup()
     await barOf(renaming(), { name: "brave-badger" }, { path: "/runbook.mdx" })
     expect(document.title).toBe("brave-badger - Gruntwork Runbooks")
@@ -655,7 +653,8 @@ describe("the step count and the progress bar", () => {
       ]),
     )
 
-  const count = () => screen.queryByTestId("runbook-progress-count")?.textContent
+  const count = () =>
+    screen.queryByTestId("runbook-progress-count")?.querySelector(".sr-only")?.textContent
   const bar = () => {
     const shown = screen.queryByRole("progressbar", { name: "Runbook progress" })
     return shown === null
@@ -679,13 +678,13 @@ describe("the step count and the progress bar", () => {
     })
   })
 
-  const cantRun = () => screen.queryByRole("button", { name: /can't run/ })
+  const cantRun = () => screen.queryByRole("button", { name: /^\d+ can't run/ })
 
   it.each([
     [1, "1 can't run", "1 can't run. Go to that step.", "Go to that step"],
     [2, "2 can't run", "2 can't run. Go to the first one.", "Go to the first one"],
   ])(
-    "says after the count how many steps can't run (%i), in a button of its own, with a dot between them",
+    "says after the count how many steps can't run (%i), in a button of its own",
     async (broken, words, name, tip) => {
       const step = RUNBOOK.blocks[6]!
       const document = documentOf(
@@ -694,8 +693,7 @@ describe("the step count and the progress bar", () => {
       await barOf(renaming(), { blocks: viewsOf() }, { document })
       const button = cantRun()!
       expect([button.textContent, button.getAttribute("aria-label")]).toEqual([words, name])
-      expect(button.closest(".title-bar-steps")).toBeNull()
-      expect(button.previousElementSibling?.textContent).toContain("·")
+      expect(button.previousElementSibling).toBe(screen.getByTestId("runbook-progress-count"))
       await userEvent.setup().hover(button)
       expect((await screen.findByRole("tooltip")).textContent).toBe(tip)
       await userEvent.setup().keyboard("{Escape}")
@@ -793,209 +791,63 @@ describe("the step count and the progress bar", () => {
     const finished = screen.getByTestId("runbook-progress-count")
     expect(finished.hasAttribute("data-finished")).toBe(true)
     expect(finished.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
-    expect(finished.parentElement?.className).toBe("title-bar-steps")
-    expect(finished.parentElement?.previousElementSibling?.getAttribute("aria-label")).toBe(
-      "Open session directory",
-    )
+    expect(finished.previousElementSibling).toBe(screen.getByTestId("runbook-name"))
   })
 
-  describe("as a button to the next step not done", () => {
-    const scrolled: string[] = []
-    const drawFrames = (blocks: ReadonlyArray<string>) => {
-      for (const block of blocks) {
-        const frame = document.createElement("div")
-        frame.id = `runbook-block-${block}`
-        frame.dataset["blockIndex"] = String(
-          RUNBOOK.blocks.find((each) => each.id === block)?.index,
-        )
-        frame.scrollIntoView = (options) => {
-          scrolled.push(`${block} ${typeof options === "object" ? options.block : options}`)
-        }
-        document.body.append(frame)
-      }
-    }
-    afterEach(() => {
-      scrolled.length = 0
-      for (const frame of document.querySelectorAll("[id^='runbook-block-']")) frame.remove()
-    })
-    const STEPS = ["check", "finish", "inputs", "deploy", "login", "broken", "later"]
-    const button = () => screen.getByRole("button", { name: /steps? done$/ })
+  const failedButton = () => screen.queryByRole("button", { name: /^\d+ failed/ })
+  const FAILED = { _tag: "Failed", error: { _tag: "TaskFailed", message: "Exit 1.", exitCode: 1 } }
+  const STOPPED = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
 
-    it("goes to the next step not done at each click, after the one it went to last, and from the last back to the first", async () => {
-      const user = userEvent.setup()
-      drawFrames(STEPS)
+  it.each([
+    [{ check: FAILED }, "1 failed", "1 failed. Go to that step.", "Go to that step"],
+    [
+      { check: FAILED, login: EXPIRED, finish: STOPPED },
+      "2 failed",
+      "2 failed. Go to the first one.",
+      "Go to the first one",
+    ],
+  ])(
+    "says after the count, before what can't run, which steps failed, while any has (%#)",
+    async (statuses, words, name, tip) => {
       const { store } = await barOf(
         renaming(),
-        { blocks: viewsOf({ check: DONE, deploy: DONE }) },
+        { blocks: viewsOf(statuses) },
         { document: RUNBOOK },
       )
-      expect(button().textContent).toBe("2 of 7 steps done")
-      for (let click = 0; click < 6; click++) await user.click(button())
-      expect(scrolled.splice(0)).toEqual([
-        "finish center",
-        "inputs center",
-        "login center",
-        "broken center",
-        "later center",
-        "finish center",
-      ])
-      expect(document.activeElement).toBe(button())
-      act(() =>
-        store.set({ ...store.get(), blocks: viewsOf({ check: DONE, deploy: DONE, inputs: DONE }) }),
-      )
-      await user.keyboard("{Enter}")
-      expect(scrolled.splice(0)).toEqual(["login center"])
-      act(() =>
-        store.set({
-          ...store.get(),
-          shown: new Map<number, ShownView>([[8, { index: 8, hidden: true }]]),
-        }),
-      )
-      await user.click(button())
-      expect(scrolled.splice(0)).toEqual(["broken center"])
-    })
-
-    it("passes over a step the person marked done in instruction mode, whatever its status, and not out of that mode", async () => {
-      const user = userEvent.setup()
-      drawFrames(STEPS)
-      const views = new Map(
-        [...viewsOf({ check: DONE, finish: WARNED })].map(([id, shown]) => [
-          id,
-          ["finish", "inputs"].includes(id) ? { ...shown, markedDone: true as const } : shown,
-        ]),
-      )
-      const { store } = await barOf(renaming(), { blocks: views }, { document: RUNBOOK })
-      await user.click(button())
-      expect(scrolled.splice(0)).toEqual(["finish center"])
-
-      act(() => store.set({ ...store.get(), instructionMode: true }))
-      expect(button().textContent).toBe("3 of 7 steps done")
-      for (let click = 0; click < 5; click++) await user.click(button())
-      expect(scrolled.splice(0)).toEqual([
-        "deploy center",
-        "login center",
-        "broken center",
-        "later center",
-        "deploy center",
-      ])
-    })
-
-    it("goes to each of two steps with one id, and to each with none", async () => {
-      const user = userEvent.setup()
-      const step = RUNBOOK.blocks[6]!
-      const { id: _, ...unnamed } = step
-      const twins = documentOf(
-        [step, step, unnamed, unnamed].map((each, index) => ({ ...each, index })),
-      )
-      for (const index of [0, 1, 2, 3]) {
-        const frame = document.createElement("div")
-        frame.id = `runbook-block-${index}`
-        frame.dataset["blockIndex"] = String(index)
-        frame.scrollIntoView = () => scrolled.push(String(index))
-        document.body.append(frame)
-      }
-      await barOf(renaming(), { blocks: viewsOf() }, { document: twins })
-      for (let click = 0; click < 5; click++) await user.click(button())
-      expect(scrolled.splice(0)).toEqual(["0", "1", "2", "3", "0"])
-    })
-
-    const cantRunFrames = () => {
-      drawFrames(STEPS)
-      for (const frame of document.querySelectorAll<HTMLElement>("[data-block-index]"))
-        frame.append(document.createElement("button"))
-    }
-
-    it("goes from the steps that can't run to the first, flashes it, and puts the focus on it, where a key held down does nothing", async () => {
-      cantRunFrames()
-      const flashed: string[] = []
-      const prototype = window.HTMLElement.prototype
-      prototype.animate = function (this: HTMLElement) {
-        flashed.push(this.id)
-        return {} as Animation
-      }
-      await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
-      const frame = document.getElementById("runbook-block-broken")!
-      let pressed = 0
-      frame.addEventListener("keydown", () => pressed++)
-      cantRun()!.focus()
-      const user = userEvent.setup()
-      await user.keyboard("{Enter>}")
-      expect([document.activeElement, flashed, scrolled]).toEqual([
-        frame,
-        ["runbook-block-broken"],
-        ["broken center"],
-      ])
-      const repeat = () =>
-        fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })
-      expect([repeat(), pressed]).toEqual([false, 0])
-      await user.keyboard("{/Enter}")
-      expect([repeat(), pressed]).toEqual([false, 0])
-      fireEvent.keyDown(document.activeElement!, { key: "Tab" })
-      expect([repeat(), pressed]).toEqual([true, 2])
-      Reflect.deleteProperty(prototype, "animate")
-    })
-
-    it("shows the page the window hides that holds the step, as a link to it does, and scrolls to nothing itself", async () => {
-      const user = userEvent.setup()
-      drawFrames(STEPS)
-      const { commands } = await barOf(
-        renaming(),
-        { blocks: viewsOf({ check: DONE }) },
-        { document: RUNBOOK },
-      )
-      const shownPages: unknown[] = []
-      act(() =>
-        commands.publish("navigation", {
-          sections: () => [],
-          jump: () => undefined,
-          pages: undefined,
-          showHidden: (...asked) => {
-            shownPages.push(asked)
-            return true
-          },
-        }),
-      )
-      await user.click(button())
-      expect(shownPages).toEqual([[1, "center", false]])
-      expect(scrolled).toEqual([])
-    })
-
-    it("says where it goes, on hover", async () => {
-      const user = userEvent.setup()
-      await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
-      await user.hover(button())
-      expect((await screen.findByRole("tooltip")).textContent).toBe("Go to the next step not done")
-      // Closed before the test ends, so no tooltip work is left for after the page is gone.
-      await user.keyboard("{Escape}")
+      const button = failedButton()!
+      expect([button.textContent, button.getAttribute("aria-label")]).toEqual([words, name])
+      expect(button.nextElementSibling).toBe(cantRun())
+      expect(bar()?.text).toBe(`0 of 7 steps done, ${words}, 1 can't run`)
+      await userEvent.setup().hover(button)
+      expect((await screen.findByRole("tooltip")).textContent).toBe(tip)
+      await userEvent.setup().keyboard("{Escape}")
       await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
-    })
+      act(() => store.set({ ...store.get(), blocks: viewsOf() }))
+      expect(failedButton()).toBeNull()
+    },
+  )
 
-    it("is no button once every step is done", async () => {
-      const { store } = await barOf(
-        renaming(),
-        {
-          blocks: viewsOf({ check: DONE, finish: DONE, inputs: DONE, deploy: DONE, login: DONE }),
-          shown: new Map<number, ShownView>([[6, { index: 6, hidden: true }]]),
-        },
-        { document: RUNBOOK },
-      )
-      expect(button().textContent).toBe("5 of 6 steps done")
-      act(() =>
-        store.set({
-          ...store.get(),
-          blocks: viewsOf({
-            check: DONE,
-            finish: DONE,
-            inputs: DONE,
-            deploy: DONE,
-            login: DONE,
-            later: DONE,
-          }),
-        }),
-      )
-      expect(count()).toBe("6 of 6 steps done")
-      expect(screen.queryByRole("button", { name: /steps? done$/ })).toBeNull()
-    })
+  it("shows a spinner and says how many steps run, in any chapter", async () => {
+    const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
+    const spinner = () =>
+      screen.getByTestId("runbook-progress-count").querySelector(".progress-spinner")
+    expect(spinner()).toBeNull()
+    act(() => store.set({ ...store.get(), blocks: viewsOf({ check: { _tag: "Running" } }) }))
+    expect(spinner()?.getAttribute("aria-hidden")).toBe("true")
+    expect(count()).toBe("0 of 7 steps done, 1 running")
+    expect(failedButton()).toBeNull()
+  })
+
+  it("shows the count's two forms to the eye only, and its whole text to a screen reader", async () => {
+    await barOf(renaming(), { blocks: viewsOf({ check: DONE }) }, { document: RUNBOOK })
+    const forms = [...screen.getByTestId("runbook-progress-count").querySelectorAll("span")].map(
+      (form) => [form.textContent, form.getAttribute("aria-hidden")],
+    )
+    expect(forms).toEqual([
+      ["1 of 7 steps done", "true"],
+      ["1/7", "true"],
+      ["1 of 7 steps done", null],
+    ])
   })
 
   it("counts the runbook as the session holds it once the window read it, and shows neither for one with no steps", async () => {

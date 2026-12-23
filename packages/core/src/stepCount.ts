@@ -1,5 +1,11 @@
 import { type BlockStatus, finishesSessionWith } from "@runbooks/blocks-core/status"
-import type { BlockSummary, BlockView, DocumentBlock, DocumentView } from "./engine/protocol.ts"
+import type {
+  BlockSummary,
+  BlockView,
+  DocumentBlock,
+  DocumentView,
+  ShownView,
+} from "./engine/protocol.ts"
 import { bugInRunbooksError } from "./errors/bug.ts"
 
 type Shown = BlockSummary | BlockView
@@ -18,6 +24,11 @@ export function statusOf(shown: Shown | undefined): BlockStatus | undefined {
       throw bugInRunbooksError(`no status of ${JSON.stringify(unhandled)}`)
     }
   }
+}
+
+export function stepNameOf(block: DocumentBlock, shown: ShownView | undefined): string {
+  const title = shown?.title ?? block.title
+  return title?.trim() ? title : (block.idAsWritten ?? block.id ?? "Untitled step")
 }
 
 export const markedIn = (view: Shown | undefined, instructionMode: boolean): boolean =>
@@ -52,6 +63,8 @@ export interface CountedStep {
   readonly index: number
   readonly block: DocumentBlock
   readonly state: StepState
+  readonly failed: boolean
+  readonly running: boolean
 }
 
 export interface StepCount {
@@ -59,6 +72,8 @@ export interface StepCount {
   readonly total: number
   readonly done: number
   readonly cantRun: number
+  readonly failed: number
+  readonly running: number
   readonly next: CountedStep | undefined
 }
 
@@ -80,10 +95,12 @@ export function countSteps(
   const ownForms = new Map(
     document.blocks.flatMap((block) => ("nestedIn" in block ? [[block.nestedIn, block]] : [])),
   )
+  const viewOf = (block: DocumentBlock) =>
+    block.id === undefined ? undefined : views.get(block.id)
   const stateOf = (block: DocumentBlock): StepState => {
     const form = ownForms.get(block.index)
     if (block._tag === "Misconfigured" || form?._tag === "Misconfigured") return "cantRun"
-    const view = block.id === undefined ? undefined : views.get(block.id)
+    const view = viewOf(block)
     if (stepDone(block, view, instructionMode)) return "done"
     const status = statusOf(view)
     const waits =
@@ -92,14 +109,28 @@ export function countSteps(
       !status.by.every((blocker) => "block" in blocker && blocker.block === form?.id)
     return waits ? "waiting" : "open"
   }
+  const counted = (block: DocumentBlock): CountedStep => {
+    const state = stateOf(block)
+    const status = state === "cantRun" ? undefined : statusOf(viewOf(block))
+    return {
+      index: block.index,
+      block,
+      state,
+      failed:
+        state !== "done" && status?._tag === "Failed" && status.error._tag !== "TaskCancelled",
+      running: status?._tag === "Running",
+    }
+  }
   const steps = stepsAmong(framedBlocksIn(document.tree, document.blocks))
     .filter(({ index }) => instructionMode || !hidden(index))
-    .map((block): CountedStep => ({ index: block.index, block, state: stateOf(block) }))
+    .map(counted)
   return {
     steps,
     total: steps.length,
     done: steps.filter(({ state }) => state === "done").length,
     cantRun: steps.filter(({ state }) => state === "cantRun").length,
+    failed: steps.filter(({ failed }) => failed).length,
+    running: steps.filter(({ running }) => running).length,
     next: steps.find(({ state }) => state === "open"),
   }
 }

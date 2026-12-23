@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page, TestInfo } from "@playwright/test"
-import { expect, type Launched, runbookHeading, test } from "./fixtures.ts"
+import { expect, type Launched, runbookHeading, test, trust } from "./fixtures.ts"
 import { resizeMainWindow } from "./main-process.ts"
 
 const filler = Array.from({ length: 30 }, (_, line) => `Line ${line + 1}.\n\n`).join("")
@@ -39,15 +39,6 @@ Add the new key to the log.
 </Finish>
 `
 
-const STEPS = [
-  "Target",
-  "Create a new signing key",
-  "Publish the new key",
-  "Send a test webhook",
-  "Schedule the old key to expire",
-  "finish",
-]
-
 async function opened(
   launch: (options: { args: ReadonlyArray<string> }) => Promise<Launched>,
   testInfo: TestInfo,
@@ -78,7 +69,9 @@ test.describe("the steps that can't run", () => {
   }, testInfo) => {
     const page = await opened(launch, testInfo, 1280, 900)
     const banner = page.getByRole("banner")
-    await expect(banner.getByTestId("runbook-progress-count")).toHaveText("0 of 6 steps done")
+    await expect(banner.getByTestId("runbook-progress-count").locator(".sr-only")).toHaveText(
+      "0 of 6 steps done",
+    )
     await expect(cantRun(page)).toHaveText("4 can't run")
     await expect(banner.getByRole("progressbar", { name: "Runbook progress" })).toHaveAttribute(
       "aria-valuenow",
@@ -105,14 +98,16 @@ test.describe("the steps that can't run", () => {
     ).toBe(true)
   })
 
-  test("are among the steps the count goes to, each in its turn, two of them with one id", async ({
+  test("are passed over by Next step, which goes to the first that can run, and the same one again", async ({
     launch,
   }, testInfo) => {
     const page = await opened(launch, testInfo, 1280, 900)
-    const count = page.getByRole("banner").getByTestId("runbook-progress-count")
-    for (const [at, title] of [...STEPS, "Target"].entries()) {
-      await count.click()
-      await expect(heard(page)).toHaveText(`At step ${(at % 6) + 1} of 6: ${title}`)
+    const next = page.getByRole("banner").getByRole("button", { name: /next step/i })
+    await trust(page)
+    for (let press = 0; press < 2; press++) {
+      await next.click()
+      await expect(frame(page, "Target")).toBeFocused()
+      await expect(heard(page)).toHaveText("At step 1 of 6: Target")
     }
   })
 
@@ -120,7 +115,9 @@ test.describe("the steps that can't run", () => {
     launch,
   }, testInfo) => {
     const page = await opened(launch, testInfo, 1024, 600)
-    await expect(page.getByRole("banner").getByTestId("runbook-progress-count")).toBeHidden()
+    await expect(page.getByRole("banner").getByTestId("runbook-progress-count")).toBeInViewport({
+      ratio: 1,
+    })
     await expect(cantRun(page)).toBeInViewport({ ratio: 1 })
     await cantRun(page).click()
     await expect(frame(page, "Publish the new key")).toBeInViewport()

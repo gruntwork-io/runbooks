@@ -279,9 +279,13 @@ function Followed({
   return (
     <FollowingContext value={following}>
       <RunLogContext value={runLogs}>
-        <TitleBar commands={commands}>
-          <RunbookTitle engine={engine} session={session} document={document} requests={requests} />
-        </TitleBar>
+        <RunbookTitle
+          commands={commands}
+          engine={engine}
+          session={session}
+          document={document}
+          requests={requests}
+        />
         <FilesSplit engine={engine} session={session.session}>
           <RunbookColumn findWords={findWords}>
             {sessions}

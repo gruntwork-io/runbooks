@@ -39,21 +39,6 @@ export function goToBlock(
   if (frame !== null) tellJumped(frame)
 }
 
-export function goToStep(
-  show: Pages["show"],
-  document: Document,
-  index: number,
-  focus: boolean,
-): HTMLElement | null {
-  const frame = elementOf(document, index)
-  if (!show(index, "center", focus)) {
-    frame?.scrollIntoView({ behavior: "smooth", block: "center" })
-    if (focus && frame !== null) lendFocus(frame)
-  }
-  if (frame !== null) tellJumped(frame)
-  return frame
-}
-
 export function BlockLink({
   block,
   onPage,

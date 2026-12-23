@@ -189,7 +189,7 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(first.page)
       name = await sessionName(first.page)
-      await expect(first.page).toHaveTitle(`${name} - runbook - Gruntwork Runbooks`)
+      await expect(first.page).toHaveTitle(`runbook (${name}) - Gruntwork Runbooks`)
       await expect(first.page.getByText(/^Resumed session/)).toHaveCount(0)
       sessionDir = await showSession(first.page, "unset")
       expect(path.dirname(sessionDir)).toBe(sessionDirs)
@@ -288,7 +288,7 @@ test.describe("Saved sessions", () => {
       await field.fill("prod-deploy")
       await first.page.keyboard.press("Enter")
       await expect(first.page.getByTestId("session-name")).toHaveText("prod-deploy")
-      await expect(first.page).toHaveTitle("prod-deploy - runbook - Gruntwork Runbooks")
+      await expect(first.page).toHaveTitle("runbook (prod-deploy) - Gruntwork Runbooks")
 
       await first.page.getByText("Menu", { exact: true }).click()
       await first.page.getByRole("menuitem", { name: "Rename Session" }).click()
