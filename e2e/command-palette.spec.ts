@@ -489,31 +489,42 @@ test.describe("Command palette's highlighted row", () => {
 
   test("stays on the row the keys chose, which Enter runs, when a window above closes over a still pointer", async () => {
     test.skip(process.platform !== "linux", "a second window would take the person's focus")
-    const rows = palette(page).getByRole("option")
-    await rows.nth(1).hover()
-    await rows.first().hover()
-    await expect(rows.first()).toHaveAttribute("aria-selected", "true")
     const jump = await downToJump()
     await page.evaluate(() => {
-      const moves: number[] = []
-      Object.assign(window, { moves })
-      document.addEventListener("pointermove", (event) => moves.push(event.movementX), true)
+      const selected: Array<string | null> = []
+      Object.assign(window, { selected })
+      document.addEventListener(
+        "pointermove",
+        ({ target, movementX, movementY }) => {
+          const row = target instanceof Element ? target.closest('[role="option"]') : null
+          if (row !== null && movementX === 0 && movementY === 0)
+            selected.push(row.getAttribute("aria-selected"))
+        },
+        true,
+      )
     })
 
-    await runInMain(
-      app,
-      async ({ BrowserWindow }) => {
-        const [main] = BrowserWindow.getAllWindows()
-        const above = new BrowserWindow(main?.getBounds())
-        await above.loadURL("data:text/html,above")
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 600)
-        })
-        above.destroy()
-      },
-      undefined,
-    )
-    await expect.poll(() => page.evaluate(() => Reflect.get(window, "moves"))).toContain(0)
+    // The screen's own pointer, over the list: page.hover() doesn't move it. Another worker's window can cover this one, so try again.
+    await expect(async () => {
+      await runInMain(
+        app,
+        async ({ BrowserWindow }) => {
+          const [main] = BrowserWindow.getAllWindows()
+          const above = new BrowserWindow(main?.getBounds())
+          await above.loadURL("data:text/html,above")
+          main?.moveTop()
+          above.moveTop()
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 600)
+          })
+          above.destroy()
+        },
+        undefined,
+      )
+      await expect
+        .poll(() => page.evaluate(() => Reflect.get(window, "selected")), { timeout: 1000 })
+        .toContain("false")
+    }).toPass({ timeout: 30_000 })
 
     await expectNamed(page, "the window above closed")
     await expect(jump).toHaveAttribute("aria-selected", "true")
