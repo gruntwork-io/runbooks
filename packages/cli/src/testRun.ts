@@ -60,7 +60,7 @@ import {
   markedKeepingColour,
   markedOneLine,
 } from "@runbooks/core/document/invisible"
-import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { FileSystem, temporaryFolder } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type {
   AssertionReport,
@@ -1331,10 +1331,7 @@ const openInProcess =
   <R extends Registry>(options: RunOptions<R>, loaded: Loaded) =>
   (env: Readonly<Record<string, string>>, envPrefixes: ReadonlyMap<BlockId, string>) =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem
-      const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-test-"), (dir) =>
-        Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
-      )
+      const folder = yield* temporaryFolder("runbooks-test-")
       const environment = { ...options.env, ...env }
       const engine = yield* Layer.build(engineFor(options, folder, environment, envPrefixes))
       // Own scope: effect starts no fiber in a closing scope, so the log would miss SessionClosed.

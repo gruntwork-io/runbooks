@@ -4,7 +4,7 @@ import { TaskFailed } from "@runbooks/blocks-core/contract"
 import { envNameProblem, IDENTIFIER } from "../document/envName.ts"
 import { saidPath } from "../domain/boilerplate/said.ts"
 import { gitFolderPartReal } from "../domain/git/git-folder.ts"
-import { FileSystem, type WalkEntry } from "../services/FileSystem.ts"
+import { FileSystem, temporaryFolder, type WalkEntry } from "../services/FileSystem.ts"
 import { utf8Bytes, variableBytes } from "./env.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import { type FileChange, LIMITS } from "./protocol.ts"
@@ -182,9 +182,7 @@ export interface RunWrote {
 export const makeRunFiles: Effect.Effect<RunFiles, TaskFailed, FileSystem | Scope.Scope> =
   Effect.gen(function* () {
     const fs = yield* FileSystem
-    const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-run-"), (made) =>
-      Effect.ignore(fs.rm(made, { recursive: true, force: true })),
-    )
+    const folder = yield* temporaryFolder("runbooks-run-")
     const files: RunFiles = {
       RUNBOOK_OUTPUT: path.join(folder, "output"),
       RUNBOOK_ENV: path.join(folder, "env"),

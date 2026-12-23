@@ -12,7 +12,6 @@ import {
 import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
 import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeCliEnvironmentLive } from "@runbooks/platform-node/layers/NodeCliEnvironment"
-import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { nodeWasmRuntime } from "@runbooks/platform-node/layers/NodeWasmRuntime"
 import {
   ProcessEnvironmentLive,
@@ -20,7 +19,7 @@ import {
 } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
-import { type AtOnce, recordingFolders, removeAtOnce } from "./atOnce.ts"
+import { type AtOnce, recordingNodeFiles, removeAtOnce } from "./atOnce.ts"
 import { runCli } from "./cli.ts"
 import {
   cliCredentialProviders,
@@ -51,7 +50,7 @@ if (fakeCredentialsOn(RUNBOOKS, env))
 
 const atOnce: AtOnce = { command: undefined, folders: new Set() }
 
-const FILES = recordingFolders(atOnce.folders).pipe(Layer.provide(NodeFileSystemLive))
+const FILES = recordingNodeFiles(atOnce.folders)
 
 const PROVIDERS = cliCredentialProviders({
   runbooks: RUNBOOKS,

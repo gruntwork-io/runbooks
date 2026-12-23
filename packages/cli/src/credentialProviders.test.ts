@@ -51,6 +51,7 @@ const providersOf = (runbooks: Runbooks) => {
     environment: ON,
     plugins: { binDir: path.join(root, "bin"), lockFile: LOCK, whenMissing: WHEN_MISSING },
     runDir: path.join(root, "run"),
+    runFolders: new Set(),
     caller: "runbooks/test",
     host: { platform: process.platform, arch: process.arch },
   })
