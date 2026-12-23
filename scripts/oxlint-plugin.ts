@@ -1220,7 +1220,7 @@ const templateActionOutsideOwner = {
         const callee = node.callee
         if (callee?.type !== "MemberExpression") return
         if (!READS_TEXT.has(keyName(callee.property, callee.computed) ?? "")) return
-        if (BRACES.test(plainText(node.arguments?.[0]) ?? "")) report(node)
+        if (regexTexts(node.arguments?.[0]).some((text) => BRACES.test(text))) report(node)
       },
     }
   },

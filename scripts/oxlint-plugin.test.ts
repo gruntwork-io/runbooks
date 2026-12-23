@@ -1348,6 +1348,8 @@ describe("template-action-outside-owner", () => {
       "export const f = (name: string) => `{{ .${name} }}`",
       'export const g = (text: string) => text.includes("{") || /[{}]/.test(text)',
       'export const h = (text: string) => text.replace("x", "{{")',
+      "export const i = (text: string, name: string) => text.includes(`{{ .${name} }}`)",
+      "export const j = (text: string, name: string) => text.includes(`.${name}`)",
     ].join("\n")
     const found = lint({
       "packages/core/src/a.ts": code,
@@ -1358,7 +1360,7 @@ describe("template-action-outside-owner", () => {
     }).filter((f) => f.rule === "template-action-outside-owner")
     expect(brief(found)).toEqual(
       ["blocks/template/block.ts", "packages/core/src/a.ts"].flatMap((file) =>
-        [1, 2, 3, 4, 5].map((line) => `template-action-outside-owner ${file}:${line}`),
+        [1, 2, 3, 4, 5, 9].map((line) => `template-action-outside-owner ${file}:${line}`),
       ),
     )
     expect(found[0]?.message).toBe(
