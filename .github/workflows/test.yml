@@ -249,22 +249,8 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Ensure Electron binary is installed
-        run: |
-          # Workaround: https://github.com/electron/electron/issues/51619
-          rm -rf node_modules/electron/dist node_modules/electron/path.txt
-          version="$(jq -r .version node_modules/electron/package.json)"
-          for wait in 1 2 4 0; do
-            node node_modules/electron/install.js || true
-            if ls "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" >/dev/null 2>&1; then break; fi
-            if [ "$wait" = 0 ]; then echo "The Electron download failed 4 times, or node is missing." >&2; exit 1; fi
-            sleep "$wait"
-          done
-          zip="$(ls -1 "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" | head -n1)"
-          rm -rf node_modules/electron/dist
-          mkdir -p node_modules/electron/dist
-          unzip -q "$zip" -d node_modules/electron/dist
-          printf 'electron' > node_modules/electron/path.txt
-          test -f node_modules/electron/dist/chrome-sandbox
+        timeout-minutes: 10
+        run: just _electron-binary
 
       - name: Fix Electron chrome-sandbox permissions
         run: |
@@ -521,22 +507,7 @@ jobs:
 
       - name: Ensure Electron binary is installed
         timeout-minutes: 10
-        run: |
-          # Workaround: https://github.com/electron/electron/issues/51619
-          rm -rf node_modules/electron/dist node_modules/electron/path.txt
-          version="$(jq -r .version node_modules/electron/package.json)"
-          for wait in 1 2 4 0; do
-            node node_modules/electron/install.js || true
-            if ls "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" >/dev/null 2>&1; then break; fi
-            if [ "$wait" = 0 ]; then echo "The Electron download failed 4 times, or node is missing." >&2; exit 1; fi
-            sleep "$wait"
-          done
-          zip="$(ls -1 "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" | head -n1)"
-          rm -rf node_modules/electron/dist
-          mkdir -p node_modules/electron/dist
-          unzip -q "$zip" -d node_modules/electron/dist
-          printf 'electron' > node_modules/electron/path.txt
-          test -f node_modules/electron/dist/chrome-sandbox
+        run: just _electron-binary
 
       - name: Fix Electron chrome-sandbox permissions
         run: |
