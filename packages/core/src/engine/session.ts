@@ -3396,6 +3396,7 @@ const openSession = Effect.fnUntraced(function* (
           status: onceTrusted ? statusOf(slot) : blockRecord?.status,
           markedDone: blockRecord?.markedDone,
           checkingSavedLogin: checkingSavedLogin(slot),
+          fields: blockRecord?.fieldsLogged,
         }
         return [slot.id, view] as const
       }),

@@ -68,7 +68,7 @@ import { planOf } from "../test-utils/envSessions.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
-import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { toyFormSpec, TOY_REGISTRY, ToyField } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
 import { SettingsStore } from "./settings.ts"
@@ -5326,6 +5326,124 @@ describe("resuming a credential", () => {
         { providers: held(Deferred.makeUnsafe()) },
       )
       expect(cancelled).toEqual([true, undefined])
+    })
+
+    describe("where the next step's field starts with the sign-in's current item", () => {
+      const registry = {
+        ...REGISTRY,
+        CloudLogin: {
+          ...REGISTRY.CloudLogin,
+          suggests: () => ({
+            lists: { account: { from: "targets" as const, current: { id: "account" } } },
+          }),
+        },
+        Gen: defineTask({
+          name: "Gen",
+          since: "0.1.0",
+          class: "task",
+          props: Schema.Struct({ variables: Schema.Array(ToyField) }),
+          children: { kind: "yaml", prop: "variables" },
+          references: {},
+          runbookFiles: () => [],
+          ignoredSettings: () => [],
+          provides: ["run"],
+          effects: [],
+          outputs: () => ({}),
+          run: () => Stream.empty,
+          instruction: () => [],
+          fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
+        }),
+      }
+      const account = {
+        name: "account",
+        value: Redacted.make("111"),
+        sensitive: false,
+        to: ["output" as const],
+        file: false,
+      }
+      const naming = (provider: () => ScriptedProvider) => ({
+        cloud: (): ScriptedProvider => ({
+          ...provider(),
+          env: Effect.succeed({ ...CLOUD_ENV, values: [...CLOUD_ENV.values, account] }),
+        }),
+      })
+      const suggest = { provider: "cloud", list: "account", value: "id", prefill: "current" }
+      const yaml = `\`\`\`yaml\n${JSON.stringify([{ name: "Account", type: "string", suggest }])}\n\`\`\``
+      const LATER = '<Run id="later" command="deploy" />'
+      const PAGES = {
+        "a task's own field": `<Gen id="next" suggestFrom={["cloud"]}>\n${yaml}\n</Gen>`,
+        "a form the next step reads": `<Form id="form" suggestFrom={["cloud"]}>\n${yaml}\n</Form>\n\n<Run id="next" command="deploy" inputsId="form" />`,
+      }
+
+      const reopened = async (
+        page: string,
+        saved: () => ScriptedProvider,
+        { submitted = true }: { submitted?: boolean } = {},
+      ) => {
+        const on = machine(`${PINNED}\n\n${page}\n\n${LATER}`)
+        await start(
+          on,
+          Effect.gen(function* () {
+            const rb = yield* open
+            yield* rb.trust
+            yield* rb.until("cloud", "Ready")
+            for (const id of ["form", "second"])
+              if (submitted && page.includes(`<Form id="${id}"`)) yield* rb.run(id)
+            yield* settle
+          }),
+          { registry, providers: naming(inEnvironment) },
+        )
+        const gate = Deferred.makeUnsafe<void>()
+        return start(
+          on,
+          Effect.gen(function* () {
+            const rb = yield* open
+            const { session } = rb.view
+            expect(yield* marked(rb)).toBe(true)
+            const seen = Effect.gen(function* () {
+              const { next } = yield* countedIn(session)
+              return [next, (yield* listedNow)?.next]
+            })
+            const during = yield* seen
+            yield* Deferred.succeed(gate, undefined)
+            yield* eventually(marked(rb), (checking) => !checking)
+            yield* settle
+            return { during, after: yield* seen }
+          }),
+          { registry, providers: naming(held(gate, { saved }).cloud) },
+        )
+      }
+      const both = (id: string) => [blockId(id), id]
+
+      for (const [what, page] of Object.entries(PAGES))
+        it(`goes next to it while the saved login is checked and after, and to the sign-in once the login is gone: ${what}`, async () => {
+          const kept = await reopened(page, inSavedValues)
+          expect(kept).toEqual({ during: both("next"), after: both("next") })
+          const lost = await reopened(page, findsNothing)
+          expect(lost).toEqual({ during: both("next"), after: both("cloud") })
+        })
+
+      it("goes next, past forms that read it and were submitted, to the same step during the check and after", async () => {
+        const reads = (id: string, field: object) =>
+          `<Form id="${id}" inputsId="form">\n\`\`\`yaml\n${JSON.stringify([field])}\n\`\`\`\n</Form>\n\n<Run id="next" command="deploy" inputsId="${id}" />`
+        const chained = reads("second", {
+          name: "Bucket",
+          type: "string",
+          default: "logs-{{ .Account }}",
+        })
+        const form = `<Form id="form" suggestFrom={["cloud"]}>\n${yaml}\n</Form>`
+        expect(await reopened(`${form}\n\n${chained}`, inSavedValues)).toEqual({
+          during: both("next"),
+          after: both("next"),
+        })
+      })
+
+      it("goes next to a form that was never submitted, during the check and after", async () => {
+        const seen = await reopened(PAGES["a form the next step reads"], inSavedValues, {
+          submitted: false,
+        })
+        expect(seen).toEqual({ during: both("form"), after: both("form") })
+      })
     })
 
     it("counts it through a reload that waits for the check, and through the check of a sign-in the reload changed", async () => {
