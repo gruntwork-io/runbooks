@@ -57,6 +57,7 @@ export const TAIL_CHUNK_BYTES = 64 * 1024
 export interface FileTail {
   readonly read: () => void
   readonly finish: () => boolean
+  readonly close: () => void
 }
 
 /** Synchronous reads, so a pipe's data handler records log lines written before its data first. */
@@ -96,11 +97,8 @@ export function openFileTail(
     if (!finished) readOn()
   }
 
-  const finish = () => {
-    if (finished) return true
-    if (!readOn()) return false
+  const close = () => {
     finished = true
-    lines.end()
     if (fd !== null) {
       try {
         closeSync(fd)
@@ -109,10 +107,17 @@ export function openFileTail(
       }
       fd = null
     }
+  }
+
+  const finish = () => {
+    if (finished) return true
+    if (!readOn()) return false
+    lines.end()
+    close()
     return true
   }
 
-  return { read, finish }
+  return { read, finish, close }
 }
 
 const start: StartProcess = (command: string, args: string[], options?: SpawnOptions) =>
@@ -257,7 +262,11 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       })
       const drain = () => {
         if (closedWith === undefined || streamClosed) return
-        for (const tail of tails) if (!tail.finish()) return
+        for (const tail of tails) {
+          // A stopped script's log may hold far more than the loop can read in one go.
+          if (discarding) tail.close()
+          else if (!tail.finish()) return
+        }
         streamClosed = true
         logFile?.end()
         resolveExit(closedWith)
@@ -294,6 +303,9 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           }
           readable.closeUnsafe()
           yield* readable.await
+          // The latch opens inside a data handler, which this resumes in: without a turn of the
+          // event loop, output that never pauses starves timers, signals and backpressure.
+          yield* Effect.yieldNow
         }
       })
       const output: Stream.Stream<OutputLine> = Stream.fromEffectRepeat(pullLine).pipe(
