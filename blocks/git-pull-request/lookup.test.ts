@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Effect, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
 import { BlockId, defineTask, LookupFailed } from "@runbooks/blocks-core/contract"
 import { GitError, GitHubApiError, GitLabApiError, RetryAfterMillis } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -31,7 +31,7 @@ import {
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asCredential, asTask } from "@runbooks/core/test-utils/views"
 import { gitHubPullRequest, gitPullRequest } from "./block.ts"
-import { MAX_LABEL_CHARS, MAX_LABELS } from "./asks.ts"
+import { LabelsReply, MAX_LABEL_CHARS, MAX_LABELS } from "./asks.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -576,6 +576,27 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
         })
       }),
     )
+  })
+
+  it("takes in a reply no names out of order, twice in another case or unreadable, and takes what it lists of the same names", async () => {
+    const decodes = (reply: unknown) =>
+      Result.isSuccess(Schema.decodeUnknownResult(LabelsReply)(reply))
+    for (const names of [
+      ["b", "a"],
+      ["Bug", "bug"],
+      ["   "],
+      ["bell\u0007"],
+      ["x".repeat(MAX_LABEL_CHARS + 1)],
+    ]) {
+      const shown = JSON.stringify(names)
+      expect(decodes({ _tag: "Labels", names, truncated: false }), shown).toBe(false)
+      await withLookups(labelled(names), ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          expect(decodes(yield* ask("pr-gh", LABELS)), shown).toBe(true)
+        }),
+      )
+    }
   })
 
   it("fits 1,000 names of the most it takes, in the characters JSON escapes most, in the reply the engine sends", async () => {

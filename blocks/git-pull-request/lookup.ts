@@ -1,6 +1,5 @@
 import { Effect, Option, Order } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
-import { LONE_SURROGATE } from "@runbooks/core/document/invisible"
 import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
@@ -12,12 +11,12 @@ import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import { SystemTrust } from "@runbooks/core/services/SystemTrust"
 import {
   type ChangesReply,
-  MAX_LABEL_CHARS,
   MAX_LABELS,
   type NoLabelsWhy,
   PullRequestAsk,
   PullRequestReply,
   type StateReply,
+  listable,
 } from "./asks.ts"
 import type { GitPullRequestProps } from "./block.ts"
 import { branchProblem } from "./branch.ts"
@@ -133,12 +132,6 @@ const listed = (
         client.listLabels(found.token, found.owner, found.repo, found.host),
       ).pipe(Effect.catch(failed))
 }
-
-const listable = (name: string): boolean =>
-  name.trim() !== "" &&
-  name.length <= MAX_LABEL_CHARS &&
-  !/\p{Cc}/u.test(name) &&
-  !LONE_SURROGATE.test(name)
 
 const byName = Order.combine(
   Order.mapInput(Order.String, (name: string) => name.toLowerCase()),

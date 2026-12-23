@@ -39,11 +39,11 @@ export const GIT_FILE_BOUNDS: OutputBounds = { chars: GIT_FILE_CHARS, lines: GIT
 
 export type RemoteAuth = Pick<CloneOptions, "token" | "username">
 
-declare const builtByGitClient: unique symbol
-
-export type GitEnvironment = Readonly<Record<string, string | undefined>> & {
-  readonly [builtByGitClient]: true
+/** A spread drops a private member, so an environment put together by hand isn't a GitEnvironment. */
+declare class Guarded {
+  private readonly guarded: true
 }
+export type GitEnvironment = Readonly<Record<string, string | undefined>> & Guarded
 
 export interface GitEnvironmentOptions {
   readonly sshCommandFrom?: string

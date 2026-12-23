@@ -1046,7 +1046,7 @@ describe("the saved state's schemas", () => {
       values: "fd67b3080ea25d3f",
       entered: "5d894f8721d4677c",
       markedDone: "1ff7f89240b7ae65",
-      run: "cfc8bf02994a13ea",
+      run: "423062d84bde2782",
       owned: "5f578dc48c3ebbc2",
       credential: "135eab362c0ea5ee",
       review: "b7afed120cf31e3f",
@@ -1227,6 +1227,11 @@ describe("the rows version 2 saved", () => {
         "a task that failed with no exit code",
         '{"_tag":"TaskFailed","message":""}',
         new TaskFailed({ message: "" }, UNCHECKED),
+      ),
+      failed(
+        "a task whose failure is what its run found",
+        '{"_tag":"TaskFailed","message":"m","verdict":true}',
+        new TaskFailed({ message: "m", verdict: true }, UNCHECKED),
       ),
       ...EXIT_CODES.map((exitCode) =>
         failed(

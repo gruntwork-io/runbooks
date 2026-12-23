@@ -231,8 +231,8 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     instruction: () => [],
     labels: (p) =>
       p.provider === "gitlab"
-        ? { run: "Create Merge Request", running: "Creating Merge Request..." }
-        : { run: "Create Pull Request", running: "Creating Pull Request..." },
+        ? { run: "Create Merge Request", running: "Creating Merge Request" }
+        : { run: "Create Pull Request", running: "Creating Pull Request" },
   }),
   OpensOnGitLab: {
     name: "OpensOnGitLab",
@@ -1393,8 +1393,8 @@ describe("a task's words for its run", () => {
     await withClients({ runbook }, ({ person }) =>
       Effect.gen(function* () {
         const { session } = yield* opened(person)
-        const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
-        const mergeRequest = { run: "Create Merge Request", running: "Creating Merge Request..." }
+        const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request" }
+        const mergeRequest = { run: "Create Merge Request", running: "Creating Merge Request" }
         expect(yield* labelsIn(person, session, ["on-github", "on-gitlab", "locked"])).toEqual([
           pullRequest,
           mergeRequest,

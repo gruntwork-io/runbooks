@@ -164,11 +164,11 @@ describe("requiredTitle", () => {
 describe("labelsOf", () => {
   const pullRequest: TaskLabels = {
     run: "Create Pull Request",
-    running: "Creating Pull Request...",
+    running: "Creating Pull Request",
   }
   const mergeRequest: TaskLabels = {
     run: "Create Merge Request",
-    running: "Creating Merge Request...",
+    running: "Creating Merge Request",
   }
   type Props = { readonly provider?: "github" | "gitlab" }
   const NO_VALUES: TaskValues = new Map()

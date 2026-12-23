@@ -10,48 +10,7 @@ import type { CheckFindings, ToolFinding } from "./results.ts"
 import { type ListText, type Requirement, type Tool, textKey, versionCommand } from "./toolList.ts"
 
 type Props = ViewPropsOf<typeof prerequisites>
-type Message = "successMessage" | "warnMessage" | "failMessage" | "runningMessage"
-
-type Line = Message | "stopped"
-
-type Markdown = { readonly [K in Message | NestedMarkdownKey<Props>]?: ReactNode }
-
-export const MESSAGES: { readonly [L in Line]: string } = {
-  successMessage: "The tools this runbook needs are installed.",
-  warnMessage: "The required tools are installed. Some optional ones are missing or out of date.",
-  failMessage: "Install or update the tools marked below, then check again.",
-  runningMessage: "Checking the tools...",
-  stopped: "You stopped the check, so there are no results.",
-}
-
-export function messageFor(
-  status: BlockStatus | undefined,
-  findings?: CheckFindings,
-): Line | undefined {
-  switch (status?._tag) {
-    case "Running":
-      return "runningMessage"
-    case "Done":
-      return status.outcome === "success" ? "successMessage" : "warnMessage"
-    case "Failed":
-      if (status.error._tag === "TaskCancelled") return "stopped"
-      return findings === undefined ? undefined : "failMessage"
-    case undefined:
-    case "Idle":
-    case "Blocked":
-    case "NeedsInput":
-    case "Misconfigured":
-      return undefined
-  }
-}
-
-const TONE: { readonly [L in Line]: string } = {
-  successMessage: "text-success",
-  warnMessage: "text-warning",
-  failMessage: "text-destructive",
-  runningMessage: "text-info",
-  stopped: "text-destructive",
-}
+type Markdown = { readonly [K in NestedMarkdownKey<Props>]?: ReactNode }
 
 type Mark = "unchecked" | "found" | "notNeeded" | "warn" | "fail"
 
@@ -271,13 +230,6 @@ export function PrerequisitesView({
   readonly findings?: CheckFindings
   readonly instructionMode: boolean
 }) {
-  const message = messageFor(status, findings)
-  const said =
-    message === undefined
-      ? null
-      : message === "stopped"
-        ? MESSAGES.stopped
-        : (markdown[message] ?? props[message] ?? MESSAGES[message])
   const drawing: Drawing = {
     markdown,
     found: new Map(instructionMode ? [] : Object.entries(findings?.tools ?? {})),
@@ -285,12 +237,11 @@ export function PrerequisitesView({
   }
   return (
     <div className="mb-3 grid gap-3">
-      <p
-        className={cn("m-0 min-h-lh text-sm font-semibold", message && TONE[message])}
-        aria-live="polite"
-      >
-        {said}
-      </p>
+      {status?._tag === "Failed" && status.error._tag === "TaskCancelled" ? (
+        <p className="m-0 text-sm font-semibold text-destructive">
+          You stopped the check, so there are no results.
+        </p>
+      ) : null}
       <ul className="m-0 list-none space-y-2 pl-0" aria-label="Tools">
         {props.yaml.requirements.map((requirement, at) =>
           requirement._tag === "Tool" ? (

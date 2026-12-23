@@ -42,30 +42,34 @@ export function sameHttpOrigin(a: string, b: string): boolean {
   }
 }
 
+type Variables = Readonly<Record<string, string | undefined>>
+
+export const withVariables = <E extends Variables>(
+  env: E,
+  variables: Readonly<Record<string, string>>,
+): E & Variables => ({ ...env, ...variables })
+
 /** git reads GIT_CONFIG_<n> (2.31+) up to GIT_CONFIG_COUNT; a single-valued key takes the last. */
-export function withGitConfig(
-  env: Record<string, string | undefined>,
+export function withGitConfig<E extends Variables>(
+  env: E,
   entries: ReadonlyArray<readonly [key: string, value: string]>,
-): Record<string, string | undefined> {
+): E & Variables {
   const existing = Number.parseInt(env.GIT_CONFIG_COUNT ?? "", 10)
   const offset = Number.isInteger(existing) && existing > 0 ? existing : 0
-  const next: Record<string, string | undefined> = {
-    ...env,
-    GIT_CONFIG_COUNT: String(offset + entries.length),
-  }
+  const added: Record<string, string> = { GIT_CONFIG_COUNT: String(offset + entries.length) }
   entries.forEach(([key, value], i) => {
-    next[`GIT_CONFIG_KEY_${offset + i}`] = key
-    next[`GIT_CONFIG_VALUE_${offset + i}`] = value
+    added[`GIT_CONFIG_KEY_${offset + i}`] = key
+    added[`GIT_CONFIG_VALUE_${offset + i}`] = value
   })
-  return next
+  return withVariables(env, added)
 }
 
-export function withGitHttpAuth(
-  env: Record<string, string | undefined>,
+export function withGitHttpAuth<E extends Variables>(
+  env: E,
   url: string,
   token: string | undefined,
   username = "x-access-token",
-): Record<string, string | undefined> {
+): E & Variables {
   if (!token) return env
   let origin: string
   try {

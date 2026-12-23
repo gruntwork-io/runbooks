@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { type GitFailure, gitFailureOf } from "./failure.ts"
+import { ended, type GitFailure, gitFailureOf, lastLineOf } from "./failure.ts"
 
 const ACCESS_RIGHTS = [
   "fatal: Could not read from remote repository.",
@@ -371,5 +371,26 @@ describe("gitFailureOf's authentication refusals", () => {
           "remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/acme/infra/'",
       }),
     ).toEqual({ kind: "authenticationRefused" })
+  })
+})
+
+describe("lastLineOf", () => {
+  it("is git's last line that isn't blank, and empty when it said nothing", () => {
+    for (const [stderr, last] of [
+      ["", ""],
+      ["\n  \n", ""],
+      ["fatal: one", "fatal: one"],
+      ["warning: first\nfatal: last", "fatal: last"],
+      ["fatal: last\n\n   \n", "fatal: last"],
+    ] as const)
+      expect(lastLineOf({ stderr }), JSON.stringify(stderr)).toBe(last)
+  })
+})
+
+describe("ended", () => {
+  it("ends a sentence with what git said, adding no full stop to words that end one", () => {
+    expect(ended("")).toBe(".")
+    expect(ended("fatal: no")).toBe(": fatal: no.")
+    for (const end of [".", "!", "?", "…"]) expect(ended(`no${end}`)).toBe(`: no${end}`)
   })
 })

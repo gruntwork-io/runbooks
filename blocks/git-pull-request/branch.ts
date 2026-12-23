@@ -1,3 +1,6 @@
+import { namedWord } from "@runbooks/core/domain/exec/blockEnv"
+import { MAX_BRANCH_CHARS } from "./fields.ts"
+
 const FORBIDDEN: ReadonlySet<string> = new Set(["~", "^", ":", "?", "*", "[", "\\"])
 
 const holdsForbidden = (name: string): boolean => {
@@ -20,8 +23,9 @@ export const branchProblem = (name: string): string | undefined => {
     return "it starts or ends with /, or holds //"
   if (name.endsWith(".")) return "it ends with ."
   for (const part of name.split("/")) {
-    if (part.startsWith(".")) return `its part ${part} starts with .`
-    if (part.endsWith(".lock")) return `its part ${part} ends with .lock`
+    const named = namedWord(part, MAX_BRANCH_CHARS)
+    if (part.startsWith(".")) return `its part ${named} starts with .`
+    if (part.endsWith(".lock")) return `its part ${named} ends with .lock`
   }
   return undefined
 }
