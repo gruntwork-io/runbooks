@@ -424,7 +424,7 @@ describe("what the window loads", () => {
   })
 
   it.each(entries)(
-    "%s loads no service, parser or engine, no other program and no block's own run code",
+    "%s loads no service, parser or engine, no other program and no block's block.ts or run.ts",
     (entry) => {
       expect(notTheWindows(importGraph(REPO, entry))).toEqual([])
     },

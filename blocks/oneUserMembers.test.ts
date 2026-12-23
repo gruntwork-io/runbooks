@@ -58,9 +58,14 @@ const byOneBlock = [...usersOf.keys()].filter((member) => {
   return hasOneUser(member) && (part === undefined || !hasOneUser(whole))
 })
 
-const saysWho = (why: string): boolean =>
-  /^(?:one block's: |an? |another )\S/u.test(why) ||
-  Object.hasOwn(registry, why.slice(0, why.indexOf(", ")))
+const TAGS = new Map(Object.entries(registry))
+
+const saysWho = (member: string, why: string): boolean => {
+  if (/^(?:one block's: |an? |another )\S/u.test(why)) return true
+  const [, tag = ""] = /^(\w+), \S+ \S/u.exec(why) ?? []
+  const entry = TAGS.get(tag)
+  return entry !== undefined && !isAlias(entry) && usersOf.get(member)?.has(tag) !== true
+}
 
 it("names each member of the block contract only one block sets, with its next user or why it has none", () => {
   expect({
@@ -68,6 +73,28 @@ it("names each member of the block contract only one block sets, with its next u
       .filter((member) => !Object.hasOwn(ONE_USER, member))
       .map((member) => `${member}, only ${[...(usersOf.get(member) ?? [])].join()}`),
     notOneBlocks: Object.keys(ONE_USER).filter((member) => !byOneBlock.includes(member)),
-    withNoReason: Object.keys(ONE_USER).filter((member) => !saysWho(ONE_USER[member] ?? "")),
+    withNoReason: Object.keys(ONE_USER).filter(
+      (member) => !saysWho(member, ONE_USER[member] ?? ""),
+    ),
   }).toEqual({ unnamed: [], notOneBlocks: [], withNoReason: [] })
+})
+
+it("takes a tag as the next user only with some words after it, and neither an alias nor the block that sets the member now", () => {
+  const [now = ""] = usersOf.get("page") ?? []
+  const tagWhere = (test: (tag: string, alias: boolean) => boolean) =>
+    [...TAGS].find(([tag, entry]) => test(tag, isAlias(entry)))?.[0] ?? ""
+  const next = tagWhere((tag, alias) => !alias && tag !== now)
+  const alias = tagWhere((_, is) => is)
+  const why = "for a page of its own"
+  expect(
+    [
+      `${next}, ${why}`,
+      next,
+      `${next}, `,
+      `${next}, later`,
+      `${alias}, ${why}`,
+      `${now}, ${why}`,
+      `NoSuchBlock, ${why}`,
+    ].filter((reason) => saysWho("page", reason)),
+  ).toEqual([`${next}, ${why}`])
 })
