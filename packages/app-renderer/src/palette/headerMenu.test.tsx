@@ -11,9 +11,11 @@ const { App } = await import("../app.tsx")
 const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { pageSources } = await import("../pageSources.ts")
 const { makeWindowCommands } = await import("./windowCommands.ts")
+const { useAfterClose } = await import("./headerMenu.tsx")
 const { CustomCaDialog, makeDialogOpener } = await import("../system/customCaDialog.tsx")
 const { AgentAccess } = await import("../agentAccess/agentAccess.tsx")
-const { act, cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, renderHook, screen, waitFor } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
 const scopes: Scope.Closeable[] = []
@@ -397,5 +399,29 @@ describe("the zoom", () => {
     expect(has("Actual SizeCtrl+0")).toBe(true)
     zoomedTo(1)
     expect(has("Actual Size (now 120%)Ctrl+0")).toBe(true)
+  })
+})
+
+describe("a row that runs once its menu has closed", () => {
+  it("runs once, and not after the menu opened again first", () => {
+    const button = { current: null }
+    const { result, rerender } = renderHook(({ open }) => useAfterClose(button, open), {
+      initialProps: { open: true },
+    })
+    const ran: string[] = []
+    const closed = () => act(() => result.current.onCloseAutoFocus(new Event("close")))
+    act(() => result.current.later(() => ran.push("first")))
+    rerender({ open: false })
+    closed()
+    closed()
+    expect(ran).toEqual(["first"])
+
+    rerender({ open: true })
+    act(() => result.current.later(() => ran.push("second")))
+    rerender({ open: false })
+    rerender({ open: true })
+    rerender({ open: false })
+    closed()
+    expect(ran).toEqual(["first"])
   })
 })

@@ -168,7 +168,7 @@ export function SessionMenu({
     getBoundingClientRect: () =>
       (hangsFrom(button.current) ?? globalThis.document.body).getBoundingClientRect(),
   })
-  const after = useAfterClose(button)
+  const after = useAfterClose(button, open)
   const about = useId()
 
   useEffect(
