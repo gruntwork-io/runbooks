@@ -4107,6 +4107,7 @@ describe("a sign-in no block names", () => {
 
   it.each([
     ["envFrom", script("a", 'envFrom="aws"')],
+    ["a form's suggestFrom", `<Form id="f" suggestFrom="aws" />\n\n${script("a")}`],
     ["an envFrom list", script("a", 'envFrom={["aws"]}')],
     ["awsAuthId", script("a", 'awsAuthId="aws"')],
     ["googleAuthId", script("a", 'googleAuthId="aws"')],
