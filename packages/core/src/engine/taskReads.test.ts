@@ -7,6 +7,7 @@ import { type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts
 import { FileSystem } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../test-utils/TestSpawner.ts"
+import { runbookFolderOf } from "./session.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const SCRIPT = "/rb/scripts/a.sh"
@@ -209,4 +210,28 @@ describe("a run", () => {
     )
     expect(outputs).toEqual(new Map())
   })
+})
+
+describe("a file's place in the runbook's folder", () => {
+  const placeOf = runbookFolderOf({ _tag: "Unreadable" }, "/d/outer/rb")!.placeOf
+
+  it.each([
+    ["scripts/run.sh", "scripts/run.sh"],
+    ["./scripts/../scripts/run.sh", "scripts/run.sh"],
+    ["../rb/scripts/run.sh", "scripts/run.sh"],
+    ["../../outer/rb/scripts/run.sh", "scripts/run.sh"],
+    [`${"../".repeat(30)}d/outer/rb/scripts/run.sh`, "scripts/run.sh"],
+    ["/d/outer/rb/scripts/run.sh", "scripts/run.sh"],
+    ["..hidden/run.sh", "..hidden/run.sh"],
+    ["a\\b.sh", "a\\b.sh"],
+  ])("resolves %s to %s", (path, place) => {
+    expect(placeOf(path)).toBe(place)
+  })
+
+  it.each([".", "", "../rb", "..", "../run.sh", "../rb2/run.sh", "/d/outer/run.sh", "/run.sh"])(
+    "is none for %p, which isn't strictly inside it",
+    (path) => {
+      expect(placeOf(path)).toBeUndefined()
+    },
+  )
 })

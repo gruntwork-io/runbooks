@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
@@ -12,6 +12,18 @@ export interface AtOnce {
   readonly folders: Set<string>
 }
 
+/** Gives each folder of the tree its owner's permissions, following no link, until `by`. */
+function openToOwner(folder: string, by: number): void {
+  const waiting = [folder]
+  for (let at = waiting.pop(); at !== undefined && Date.now() < by; at = waiting.pop())
+    try {
+      const stat = lstatSync(at)
+      if (!stat.isDirectory()) continue
+      chmodSync(at, (stat.mode & 0o7777) | 0o700)
+      for (const name of readdirSync(at)) waiting.push(path.join(at, name))
+    } catch {}
+}
+
 // Bun's rmSync can return with no error and the folder still there, when something else deletes in it too, such as a stop under way.
 export function removeAtOnce(folders: Iterable<string>, withinMillis: number): void {
   const by = Date.now() + withinMillis
@@ -22,6 +34,8 @@ export function removeAtOnce(folders: Iterable<string>, withinMillis: number): v
         rmSync(folder, { recursive: true, force: true })
       } catch {}
     left = left.filter((folder) => existsSync(folder))
+    // A script can make its copy of the runbook's folder read-only.
+    for (const folder of left) openToOwner(folder, by)
   } while (left.length > 0 && Date.now() < by)
 }
 

@@ -94,6 +94,7 @@ export const ConfigWarningCode = Schema.Literals([
   "unnamedGitCredential",
   "unusedSignIn",
   "unnamedRepository",
+  "notCopied",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
 
@@ -117,6 +118,7 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   unnamedGitCredential: "blocks that name no git credential",
   unusedSignIn: "sign-in blocks no block names",
   unnamedRepository: "scripts that read `$REPO_FILES` and name no repository",
+  notCopied: "files left out of scripts' copy of the runbook's folder",
 }
 
 export const MAX_BUILT_PER_SOURCE = MAX_WARNINGS + 1

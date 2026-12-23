@@ -63,7 +63,9 @@ import {
   type NotText,
   RUNBOOK_FILE_LIMITS,
   type RunbookFileLimit,
+  type RunbookFolderRead,
 } from "./files.ts"
+import { folderWarnings } from "./folderWarnings.ts"
 import {
   blockName,
   type GraphBlock,
@@ -119,7 +121,11 @@ export function parseRunbook(
 export interface StartedParse {
   readonly files: ReadonlyArray<RunbookPath>
   readonly more: (files: ReadonlyMap<RunbookPath, FileFact>) => ReadonlyArray<RunbookPath>
-  readonly finish: (files: ReadonlyMap<RunbookPath, FileFact>) => ParseResult
+  readonly readsFolder: boolean
+  readonly finish: (
+    files: ReadonlyMap<RunbookPath, FileFact>,
+    folder?: RunbookFolderRead,
+  ) => ParseResult
 }
 
 export function startParse(
@@ -132,8 +138,9 @@ export function startParse(
   const files = withPatternScope(patterns, () => parse.start())
   return {
     files,
+    readsFolder: parse.readsFolder(),
     more: (facts) => withPatternScope(patterns, () => parse.more(facts).unread),
-    finish: (facts) => withPatternScope(patterns, () => parse.finish(facts)),
+    finish: (facts, folder) => withPatternScope(patterns, () => parse.finish(facts, folder)),
   }
 }
 
@@ -308,6 +315,8 @@ class Parse {
   private readonly named: NamedFile[] = []
   private readonly further = new Map<number, Further>()
   private readonly scriptFiles = new Map<number, ReadonlySet<string>>()
+  private readonly scriptBlocks = new Set<number>()
+  private scriptReadsCopy = false
   private readonly rolesAt = new Map<number, Span>()
   private readonly envAt = new Map<number, Span>()
   private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
@@ -423,7 +432,11 @@ class Parse {
     return { named, unread: [...unread] }
   }
 
-  finish(files: ReadonlyMap<RunbookPath, FileFact>): ParseResult {
+  readsFolder(): boolean {
+    return this.scriptBlocks.size > 0
+  }
+
+  finish(files: ReadonlyMap<RunbookPath, FileFact>, folder?: RunbookFolderRead): ParseResult {
     if (this.stopped !== undefined) return this.stopped
     while (this.more(files).named > 0);
     const hashes = new Map<RunbookPath, ContentHash>()
@@ -482,6 +495,9 @@ class Parse {
     this.roleSources(blocks, edges)
     this.unknownFields(blocks, texts)
     this.sensitiveNames(blocks, texts)
+    if (folder !== undefined)
+      for (const message of folderWarnings(folder, this.scriptReadsCopy))
+        this.warn("notCopied", message, LINE_ONE, undefined, undefined)
     const order = byPlace(this.options.file)
     const { errors, more } = this.found.list()
     return {
@@ -514,8 +530,10 @@ class Parse {
       },
       texts,
       fileBytes,
+      scriptBlocks: this.scriptBlocks,
       source: this.source,
       files,
+      runbookFolder: folder,
       patterns: this.patterns,
     }
   }
@@ -1461,6 +1479,8 @@ class Parse {
       block.class === "task" && readable !== undefined
         ? (block.scripts?.(readable.props) ?? [])
         : []
+    if (scripts.length > 0) this.scriptBlocks.add(index)
+    if (scripts.some((s) => s._tag === "File")) this.scriptReadsCopy = true
     const scriptProps = new Set(scripts.flatMap((s) => (s._tag === "Prop" ? [s.prop] : [])))
     this.scriptFiles.set(
       index,
@@ -1488,6 +1508,8 @@ class Parse {
       const at = written.get(prop)?.span ?? (prop === childrenProp ? fence?.span : undefined)
       if (scriptProps.has(prop)) {
         if (typeof value === "string" && readsRepoFiles(value)) this.repoFilesIn.set(index, "")
+        if (typeof value === "string" && value.includes("RUNBOOK_SOURCE_FILES"))
+          this.scriptReadsCopy = true
         this.warnEach(
           "referenceInScript",
           firstReads(typeof value === "string" ? distinctReferences(scriptReferences(value)) : []),

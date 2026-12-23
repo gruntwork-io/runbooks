@@ -1,5 +1,6 @@
 import { Console, Deferred, Effect, type Scope, Schema } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
+import { homeFoldersOf } from "@runbooks/core/document/files"
 import { groupIssues, tallyProblems } from "@runbooks/core/document/issueGroups"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
@@ -30,9 +31,9 @@ type Checked = ValidateReport["runbooks"][number]
 const check = <R extends Registry>(
   file: string,
   problemsOf: ProblemsOf,
-  { registry, appVersion }: ValidateOptions<R>,
+  { registry, appVersion, env }: ValidateOptions<R>,
 ): Effect.Effect<Checked, CliFailure, FileSystem> =>
-  loadRunbook(file, registry, { appVersion }).pipe(
+  loadRunbook(file, registry, { appVersion, homeFolders: homeFoldersOf((name) => env[name]) }).pipe(
     Effect.catchTags({
       FileNotFoundError: () => Effect.fail<CliFailure>({ _tag: "PathNotFound", path: file }),
       FileReadError: ({ cause }) =>

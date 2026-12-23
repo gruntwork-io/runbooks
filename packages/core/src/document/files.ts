@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import path from "node:path"
 import { Effect, Option, Result, Schema } from "effect"
-import type { RunbookPath } from "@runbooks/blocks-core/contract"
+import type { RunbookFile, RunbookFiles, RunbookPath } from "@runbooks/blocks-core/contract"
 import { gitFolderPart } from "../domain/git/git-folder.ts"
 import type { FileNotFoundError, FileReadError } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
@@ -106,7 +106,9 @@ const readBytes = (
       fact: { _tag: "OverLimit", limit: "fileBytes", path: shown },
     }
     if (stat.size > RUNBOOK_FILE_LIMITS.fileBytes) return over
-    const read = yield* fs.readFileBuffer(at).pipe(Effect.result)
+    const read = yield* fs
+      .readFileBuffer(at, { upTo: RUNBOOK_FILE_LIMITS.fileBytes + 1 })
+      .pipe(Effect.result)
     if (read._tag === "Failure")
       return { _tag: "NotRead", fact: { _tag: "Unreadable", path: shown } }
     // It may have grown since `stat`.
@@ -114,7 +116,34 @@ const readBytes = (
     return { _tag: "Read", bytes: read.success }
   })
 
+const linkOrSpecial = (at: string): Effect.Effect<"link" | "special", never, FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const link = yield* fs.isSymbolicLink(at).pipe(Effect.option)
+    return Option.contains(link, true) ? "link" : "special"
+  })
+
+/** Why a read of `at` failed: it has become a link or something that isn't a file, or it can't be read. */
+const failedAs = (
+  at: string,
+): Effect.Effect<"link" | "special" | "unreadable", never, FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const link = yield* fs.isSymbolicLink(at).pipe(Effect.option)
+    if (Option.contains(link, true)) return "link"
+    const stat = yield* fs.stat(at).pipe(Effect.option)
+    return Option.isSome(stat) && !stat.value.isFile ? "special" : "unreadable"
+  })
+
 type Refusal = Extract<FileFact, { readonly _tag: "NotAFile" | "Unreadable" | "OverLimit" }>
+
+export type FolderLimit = Exclude<LoadedFileLimit, "fileBytes">
+
+interface FolderOverLimit {
+  readonly _tag: "OverLimit"
+  readonly limit: "entries" | "depth"
+  readonly path: string
+}
 
 interface FolderFile {
   readonly path: string
@@ -122,57 +151,241 @@ interface FolderFile {
   readonly bytes: Uint8Array
 }
 
-const readFolder = (real: string, named: RunbookPath): Effect.Effect<FileFact, never, FileSystem> =>
+interface FolderWalk<Stop> {
+  readonly skip: ReadonlySet<string>
+  readonly shown: (relative: string) => string
+  readonly unlisted: (relative: string) => Effect.Effect<Stop | undefined>
+  readonly other: (relative: string) => Effect.Effect<Stop | undefined, never, FileSystem>
+  readonly file: (relative: string) => Effect.Effect<Stop | undefined, never, FileSystem>
+}
+
+const walkFolder = <Stop>(
+  real: string,
+  visit: FolderWalk<Stop>,
+): Effect.Effect<Stop | FolderOverLimit | undefined, never, FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
-    const files: FolderFile[] = []
     let entries = 0
-    let bytes = 0
-    const shown = (relative: string) => (relative === "" ? named : path.posix.join(named, relative))
 
     const walk = (
       relative: string,
       depth: number,
-    ): Effect.Effect<Refusal | undefined, never, FileSystem> =>
+    ): Effect.Effect<Stop | FolderOverLimit | undefined, never, FileSystem> =>
       Effect.gen(function* () {
         const listed = yield* fs.readdirWithTypes(path.join(real, relative)).pipe(Effect.option)
-        if (Option.isNone(listed)) return { _tag: "Unreadable", path: shown(relative) }
+        if (Option.isNone(listed)) return yield* visit.unlisted(relative)
         for (const entry of [...listed.value].sort(byName)) {
-          if (VCS_DIRS.has(entry.name)) continue
+          if (visit.skip.has(entry.name)) continue
           const child = relative === "" ? entry.name : `${relative}/${entry.name}`
           entries += 1
           if (entries > RUNBOOK_FILE_LIMITS.entries) {
-            return { _tag: "OverLimit", limit: "entries", path: named }
+            return { _tag: "OverLimit", limit: "entries", path: visit.shown("") }
           }
           if (entry.isDirectory) {
             if (depth + 1 > RUNBOOK_FILE_LIMITS.depth) {
-              return { _tag: "OverLimit", limit: "depth", path: shown(child) }
+              return { _tag: "OverLimit", limit: "depth", path: visit.shown(child) }
             }
             const problem = yield* walk(child, depth + 1)
             if (problem !== undefined) return problem
             continue
           }
-          if (!entry.isFile) return { _tag: "NotAFile", path: shown(child) }
-          const at = path.join(real, child)
-          const stat = yield* fs.stat(at).pipe(Effect.option)
-          if (Option.isNone(stat)) return { _tag: "Unreadable", path: shown(child) }
-          const overFolder: Refusal = { _tag: "OverLimit", limit: "folderBytes", path: named }
-          if (bytes + stat.value.size > RUNBOOK_FILE_LIMITS.folderBytes) return overFolder
-          const read = yield* readBytes(at, shown(child), stat.value)
-          if (read._tag !== "Read") return read.fact
-          bytes += read.bytes.length
-          if (bytes > RUNBOOK_FILE_LIMITS.folderBytes) return overFolder
-          files.push({ path: child, mode: permissionsOf(stat.value), bytes: read.bytes })
+          const problem = yield* entry.isFile ? visit.file(child) : visit.other(child)
+          if (problem !== undefined) return problem
         }
         return undefined
       })
 
-    const problem = yield* walk("", 0)
+    return yield* walk("", 0)
+  })
+
+const readFolder = (real: string, named: RunbookPath): Effect.Effect<FileFact, never, FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const files: FolderFile[] = []
+    let bytes = 0
+    const shown = (relative: string) => (relative === "" ? named : path.posix.join(named, relative))
+
+    const problem = yield* walkFolder<Refusal>(real, {
+      skip: VCS_DIRS,
+      shown,
+      unlisted: (relative) => Effect.succeed({ _tag: "Unreadable", path: shown(relative) }),
+      other: (relative) => Effect.succeed({ _tag: "NotAFile", path: shown(relative) }),
+      file: (relative) =>
+        Effect.gen(function* () {
+          const at = path.join(real, relative)
+          const stat = yield* fs.stat(at).pipe(Effect.option)
+          if (Option.isNone(stat)) return { _tag: "Unreadable", path: shown(relative) }
+          if (!stat.value.isFile) return { _tag: "NotAFile", path: shown(relative) }
+          const overFolder: Refusal = { _tag: "OverLimit", limit: "folderBytes", path: named }
+          if (bytes + stat.value.size > RUNBOOK_FILE_LIMITS.folderBytes) return overFolder
+          const read = yield* readBytes(at, shown(relative), stat.value)
+          if (read._tag !== "Read") {
+            if (read.fact._tag !== "Unreadable") return read.fact
+            const why = yield* failedAs(at)
+            return why === "unreadable" ? read.fact : { _tag: "NotAFile", path: shown(relative) }
+          }
+          bytes += read.bytes.length
+          if (bytes > RUNBOOK_FILE_LIMITS.folderBytes) return overFolder
+          files.push({ path: relative, mode: permissionsOf(stat.value), bytes: read.bytes })
+          return undefined
+        }),
+    })
     if (problem !== undefined) return problem
     return {
       _tag: "Found",
       hash: folderHash(files),
       texts: files.map((file) => fileText(shown(file.path), file.bytes, file.mode)),
+    }
+  })
+
+export const COPY_SKIPPED_NAMES = [
+  "node_modules",
+  ".terraform",
+  ".terragrunt-cache",
+  ".venv",
+  "__pycache__",
+  ".direnv",
+  ".DS_Store",
+] as const
+
+/** The names of the folders and files a script's copy leaves out, at any depth. */
+export const NOT_COPIED: ReadonlySet<string> = new Set([...VCS_DIRS, ...COPY_SKIPPED_NAMES])
+
+export interface LeftOut {
+  readonly path: string
+  readonly why: "link" | "special" | "unreadable" | "fileBytes"
+}
+
+export type RunbookFolderRead =
+  | {
+      readonly _tag: "Read"
+      readonly files: RunbookFiles
+      readonly leftOut: ReadonlyArray<LeftOut>
+    }
+  | { readonly _tag: "OverLimit"; readonly limit: FolderLimit; readonly path: string }
+  | { readonly _tag: "NotWalked"; readonly why: "home" | "root" }
+  | { readonly _tag: "Unreadable" }
+
+export function sameCopy(
+  a: RunbookFolderRead | undefined,
+  b: RunbookFolderRead | undefined,
+): boolean {
+  if (a === b) return true
+  if (a?._tag !== "Read" || b?._tag !== "Read") return a?._tag !== "Read" && b?._tag !== "Read"
+  if (a.files.size !== b.files.size) return false
+  for (const [name, file] of a.files) {
+    const other = b.files.get(name)
+    if (
+      other === undefined ||
+      other.mode !== file.mode ||
+      other.bytes.length !== file.bytes.length ||
+      !Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength).equals(
+        other.bytes,
+      )
+    )
+      return false
+  }
+  return true
+}
+
+export const homeFoldersOf = (
+  variable: (name: string) => string | undefined,
+): ReadonlyArray<string> => [
+  ...new Set(
+    [variable("HOME"), variable("USERPROFILE")].filter(
+      (folder): folder is string => folder !== undefined && folder !== "",
+    ),
+  ),
+]
+
+interface Listed {
+  readonly path: string
+  readonly stat: FileStat
+}
+
+/** Reads the runbook's own folder for the scripts' copy. The folder-wide limits refuse it before any file is read; an entry that can't be copied is left out with its reason. */
+export const readRunbookFolder = (
+  folder: string,
+  options: { readonly homeFolders?: ReadonlyArray<string> | undefined },
+): Effect.Effect<RunbookFolderRead, never, FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const real = yield* fs.realpath(folder).pipe(Effect.option)
+    if (Option.isNone(real)) return { _tag: "Unreadable" }
+    if (path.dirname(real.value) === real.value) return { _tag: "NotWalked", why: "root" }
+    const homes = yield* Effect.forEach(options.homeFolders ?? [], (home) =>
+      fs.realpath(home).pipe(Effect.option),
+    )
+    if (homes.some((home) => Option.contains(home, real.value)))
+      return { _tag: "NotWalked", why: "home" }
+
+    const listed: Listed[] = []
+    const leftOut: LeftOut[] = []
+    let listedBytes = 0
+    const problem = yield* walkFolder<Extract<RunbookFolderRead, { readonly _tag: "Unreadable" }>>(
+      real.value,
+      {
+        skip: NOT_COPIED,
+        shown: (relative) => relative,
+        unlisted: (relative) => {
+          if (relative === "") return Effect.succeed({ _tag: "Unreadable" })
+          leftOut.push({ path: relative, why: "unreadable" })
+          return Effect.succeed(undefined)
+        },
+        other: (relative) =>
+          Effect.gen(function* () {
+            leftOut.push({
+              path: relative,
+              why: yield* linkOrSpecial(path.join(real.value, relative)),
+            })
+            return undefined
+          }),
+        file: (relative) =>
+          Effect.gen(function* () {
+            const stat = yield* fs.stat(path.join(real.value, relative)).pipe(Effect.option)
+            if (Option.isNone(stat)) leftOut.push({ path: relative, why: "unreadable" })
+            else if (!stat.value.isFile)
+              leftOut.push({
+                path: relative,
+                why: yield* linkOrSpecial(path.join(real.value, relative)),
+              })
+            else if (stat.value.size > RUNBOOK_FILE_LIMITS.fileBytes)
+              leftOut.push({ path: relative, why: "fileBytes" })
+            else {
+              listed.push({ path: relative, stat: stat.value })
+              listedBytes += stat.value.size
+            }
+            return undefined
+          }),
+      },
+    )
+    if (problem !== undefined) return problem
+    if (listedBytes > RUNBOOK_FILE_LIMITS.folderBytes)
+      return { _tag: "OverLimit", limit: "folderBytes", path: "" }
+
+    const files = new Map<string, RunbookFile>()
+    let readBytesTotal = 0
+    for (const { path: relative, stat } of listed) {
+      const read = yield* readBytes(path.join(real.value, relative), relative, stat)
+      if (read._tag === "NotRead") {
+        leftOut.push({
+          path: relative,
+          why:
+            read.fact._tag === "OverLimit"
+              ? "fileBytes"
+              : yield* failedAs(path.join(real.value, relative)),
+        })
+        continue
+      }
+      readBytesTotal += read.bytes.length
+      if (readBytesTotal > RUNBOOK_FILE_LIMITS.folderBytes)
+        return { _tag: "OverLimit", limit: "folderBytes", path: "" }
+      files.set(relative, { bytes: read.bytes, mode: permissionsOf(stat) })
+    }
+    return {
+      _tag: "Read",
+      files,
+      leftOut: leftOut.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
     }
   })
 
