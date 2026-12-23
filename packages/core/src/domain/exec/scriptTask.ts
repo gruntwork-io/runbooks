@@ -22,7 +22,7 @@ import { FileSystem, temporaryFolder } from "../../services/FileSystem.ts"
 import { type CutLine, linesCut, ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import { shellQuote, unsafeShellWord } from "./blockEnv.ts"
 import { LOG_CHANNELS, logChannelFiles, tagLogLine } from "./logChannels.ts"
-import { LOGGING_FUNCTIONS, resolveScriptRunner } from "./script.ts"
+import { LOGGING_FUNCTIONS, resolveScriptRunner, scriptExtension } from "./script.ts"
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000
 
@@ -173,7 +173,9 @@ export const runScript = (
       const place = p.path === undefined ? undefined : runbook?.placeOf(p.path)
       const inCopy = copy === undefined || place === undefined ? undefined : { copy, path: place }
       const scriptFile =
-        inCopy === undefined ? `${folder}/script` : `${sourceFolder}/${inCopy.path}`
+        inCopy === undefined
+          ? `${folder}/script${scriptExtension(runner.interpreter)}`
+          : `${sourceFolder}/${inCopy.path}`
       const logs = logChannelFiles(folder, LOG_CHANNELS)
       const helpers = `${folder}/helpers.sh`
       // Sourced on the script's first line, so its line numbers stay its own.
