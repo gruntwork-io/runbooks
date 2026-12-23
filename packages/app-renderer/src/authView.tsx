@@ -1334,6 +1334,16 @@ function SearchPopover({
 }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
+  const [active, setActive] = useState<string>()
+  // cmdk names the active row to the search field before React has drawn it.
+  const followActive = (root: HTMLDivElement | null) => {
+    if (root === null) return
+    const read = () => setActive(root.querySelector('[role="option"][aria-selected="true"]')?.id)
+    read()
+    const observer = new MutationObserver(read)
+    observer.observe(root, { subtree: true, childList: true, attributeFilter: ["aria-selected"] })
+    return () => observer.disconnect()
+  }
   const close = () => {
     setOpen(false)
     setSearch("")
@@ -1371,14 +1381,24 @@ function SearchPopover({
           aria-label={label}
         >
           <CommandRoot
+            ref={followActive}
             label={`Search ${label}`}
             defaultValue={selected}
             {...(filter === undefined ? {} : { filter })}
           >
-            <CommandInput placeholder={placeholder} value={search} onValueChange={setSearch} />
+            <CommandInput
+              asChild
+              placeholder={placeholder}
+              value={search}
+              onValueChange={setSearch}
+            >
+              <input aria-activedescendant={active} />
+            </CommandInput>
+            <div role="status">
+              <CommandEmpty>{noMatch}</CommandEmpty>
+            </div>
             {/* Workaround: cmdk 1.1.1 sorts rows before new matches mount, so key the list (https://github.com/dip/cmdk/pull/425). */}
             <CommandList key={search} label={label} onPointerMoveCapture={ignoreStillPointer()}>
-              <CommandEmpty>{noMatch}</CommandEmpty>
               {renderRows(close)}
             </CommandList>
           </CommandRoot>

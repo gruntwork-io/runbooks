@@ -1199,6 +1199,10 @@ describe("the common auth view", () => {
       screen
         .queryAllByRole("option", { selected: true })
         .map((option) => option.getAttribute("aria-label"))
+    const named = () => {
+      const id = searching().getAttribute("aria-activedescendant") ?? ""
+      return document.getElementById(id)?.getAttribute("aria-label")
+    }
     const sentFields = async (sent: ReadonlyArray<ViewRequest>) => {
       await click("Authenticate")
       const [request] = sent
@@ -1267,6 +1271,47 @@ describe("the common auth view", () => {
         expect(first.getAttribute("aria-selected")).toBe("true")
         await user.keyboard("{Enter}")
         expect(field.textContent).toBe(text)
+      },
+    )
+
+    it.each(["picker", "choices"] as const)(
+      "%s says that nothing matches in a status line that is there from the start",
+      async (kind) => {
+        const user = userEvent.setup()
+        await user.click(opened(kind).field)
+        const status = within(screen.getByRole("dialog")).getByRole("status")
+        expect(status.textContent).toBe("")
+        await user.type(searching(), "zzzz")
+        expect(within(screen.getByRole("dialog")).getByRole("status")).toBe(status)
+        expect(status.textContent).toBe(kind === "picker" ? "No region found." : "Nothing matches.")
+        await user.clear(searching())
+        expect(status.textContent).toBe("")
+      },
+    )
+
+    it.each([
+      ["picker", "eu-west-1", "us"],
+      ["choices", "stage", "d"],
+    ] as const)(
+      "%s names the highlighted row to the search field, on opening and as it changes",
+      async (kind, value, typed) => {
+        const user = userEvent.setup()
+        await user.click(opened(kind, value).field)
+        const same = () => {
+          expect(highlighted()).toHaveLength(1)
+          expect(named()).toBe(highlighted()[0])
+        }
+        same()
+        await user.type(searching(), typed)
+        same()
+        await user.clear(searching())
+        same()
+        const before = named()
+        await user.keyboard("{ArrowDown}")
+        expect(named()).not.toBe(before)
+        same()
+        await user.type(searching(), "zzzz")
+        expect(searching().getAttribute("aria-activedescendant")).toBeFalsy()
       },
     )
   })

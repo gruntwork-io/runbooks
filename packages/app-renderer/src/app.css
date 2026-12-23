@@ -1502,6 +1502,9 @@
   .form-choices-popover.auth-picker-popover [cmdk-item] {
     @apply font-sans text-sm;
   }
+  .auth-picker-popover [cmdk-empty] {
+    @apply relative top-1;
+  }
   .auth-picker-popover .auth-picker-value {
     @apply w-[120px] shrink-0;
   }
