@@ -18,4 +18,4 @@ const report = await Effect.runPromise(
     return { timedOut: Option.isNone(ended), printed: lines > 0, timerFires }
   }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
 )
-process.stdout.write(`${JSON.stringify(report)}\n`, () => process.exit(0))
+console.log(JSON.stringify(report))
