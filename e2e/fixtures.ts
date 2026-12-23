@@ -559,6 +559,18 @@ export async function dragBy(page: Page, handle: Locator, dx: number): Promise<v
   await page.mouse.up()
 }
 
+/**
+ * Points at a row in several moves, as a hand does. Lists and menus skip a move that reports no
+ * movement, as a window's first one does, and the first after another worker's window opened on top.
+ */
+export async function pointAt(row: Locator): Promise<void> {
+  await row.hover()
+  const box = await row.boundingBox()
+  if (!box) throw new Error("The row isn't on screen")
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+  await row.page().mouse.move(x + 8, y, { steps: 4 })
+}
+
 export function patchedTestdata(
   folder: string,
   runbook: string,
