@@ -180,13 +180,58 @@ describe("the dialog for a runbook that can't be opened", () => {
     )
     const shown = await dialog()
     expect(shown.textContent).toContain(
-      "runbook.mdx has 120 errors. Fix them and save the file, then try again.",
+      "This runbook has 120 errors. Fix them and save, then try again.",
     )
     const rows = within(within(shown).getByRole("list", { name: "Errors" })).getAllByRole(
       "listitem",
     )
-    expect(rows.map((row) => row.textContent)).toEqual(["Line 11one", "part.mdx, line 3two"])
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "runbook.mdx, line 11one",
+      "part.mdx, line 3two",
+    ])
     expect(shown.textContent).toContain("And 20 more.")
+  })
+
+  it("says the runbook has an error, and lists it under the boilerplate.yml it is in", async () => {
+    await launched(invalid([error(2, "too long", "/work/new-service/vars/boilerplate.yml")]))
+    const shown = await dialog()
+    expect(shown.textContent).toContain(
+      "This runbook has 1 error. Fix it and save the file, then try again.",
+    )
+    const errors = within(shown).getByRole("list", { name: "Errors" })
+    expect(errors.textContent).toBe("vars/boilerplate.yml, line 2too long")
+  })
+
+  it("tells two files of one name apart, names the runbook's own row, and copies the whole paths", async () => {
+    await launched(
+      invalid([
+        error(5, "one"),
+        error(2, "two", "/work/new-service/templates/vpc/boilerplate.yml"),
+        error(2, "two", "/work/new-service/templates/db/boilerplate.yml"),
+      ]),
+    )
+    const shown = await dialog()
+    expect(shown.textContent).toContain("This runbook has 3 errors.")
+    const rows = within(within(shown).getByRole("list", { name: "Errors" })).getAllByRole(
+      "listitem",
+    )
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "runbook.mdx, line 5one",
+      "templates/vpc/boilerplate.yml, line 2two",
+      "templates/db/boilerplate.yml, line 2two",
+    ])
+    const copied = installClipboard()
+    await userEvent.setup({ writeToClipboard: false }).click(button(shown, "Copy errors"))
+    await waitFor(() =>
+      expect(copied).toEqual([
+        [
+          "/work/new-service/runbook.mdx",
+          "/work/new-service/runbook.mdx:5:1: one",
+          "/work/new-service/templates/vpc/boilerplate.yml:2:1: two",
+          "/work/new-service/templates/db/boilerplate.yml:2:1: two",
+        ].join("\n"),
+      ]),
+    )
   })
 
   it("asks for the URL to be fixed where it is, not for a file to be saved", async () => {

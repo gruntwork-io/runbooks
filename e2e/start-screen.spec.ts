@@ -327,7 +327,7 @@ test.describe("the start screen", () => {
     const row = recentRows(page).nth(1)
     await row.click()
     const dialog = page.getByRole("dialog", { name: "Can't open titled-1" })
-    await expect(dialog).toContainText("runbook.mdx has 1 error.")
+    await expect(dialog).toContainText("This runbook has 1 error.")
     await expect(dialog).toContainText(file)
     await expect(page.getByRole("alert")).toHaveCount(0)
     await dialog.getByRole("button", { name: "Close" }).click()

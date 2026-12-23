@@ -261,6 +261,28 @@ describe("runbooks validate", () => {
       expect(error.message).toContain(`"${"n".repeat(60)}…"`)
   })
 
+  it("counts once a long field name in a file that several blocks name", async () => {
+    runbook(
+      "shared",
+      ["a", "b", "c"].map((id) => `<FileForm id="${id}" path="vars.yml" />`).join("\n\n"),
+    )
+    writeFileSync(
+      path.join(folder.path, "shared", "vars.yml"),
+      `variables:\n  - name: ${"n".repeat(101)}\n`,
+    )
+    const run = (output: ReadonlyArray<string>) =>
+      runCliForTest(["validate", "shared", ...output], {
+        registry: FILE_FORMS,
+        cwd: folder.path,
+        env: {},
+      })
+    const text = await run([])
+    expect(text.stdout).toContain("1 checked: 0 valid, 1 invalid. 1 error, 0 warnings.")
+    expect(text.stdout).not.toContain("×")
+    const [checked] = decodeReport((await run(["--output", "json"])).stdout).runbooks
+    expect(checked?.errors.map((e) => e.code)).toEqual(["nameTooLong"])
+  })
+
   it("refuses a runbook file over 256 KiB at its first line, naming its size and the cap, and checks the next", async () => {
     const cap = 256 * 1024
     runbook("big", `${GOOD}\n${"a".repeat(cap)}\n`)

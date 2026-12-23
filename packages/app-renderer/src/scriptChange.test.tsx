@@ -371,7 +371,6 @@ describe("the notice's Reload script button", () => {
   it.each([
     ["its one error", [FIRST], "an error", [listedAt(2, "first")]],
     ["both errors", [FIRST, SECOND], "errors", [listedAt(2, "first"), listedAt(4, "second")]],
-    ["an error two blocks report once", [FIRST, FIRST], "an error", [listedAt(2, "first")]],
   ] as const)(
     "says why the new version wasn't taken, listing %s with its file and line, beside a button to try again",
     (_, errors, count, items) => {

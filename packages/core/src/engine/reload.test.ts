@@ -1859,6 +1859,40 @@ describe("reloading a session's runbook", () => {
     )
   })
 
+  it("refuses Reload script on the second block that names a file, with the one error of the first", () =>
+    withEngine(
+      runbookOf('<FileForm id="a" path="vars.yml" />', '<FileForm id="b" path="vars.yml" />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const { hash } = yield* rb.document
+        const onSecond = Effect.gen(function* () {
+          yield* rb.seen("vars.yml")
+          const shown = (yield* rb.block("b")).filesOnDisk
+          if (shown === undefined) throw new Error("b shows no files on disk")
+          return yield* rb.reloadFiles("b", shown.hash)
+        })
+        const oneOfTheFirst = {
+          _tag: "Invalid",
+          errors: [{ code: "nameTooLong", location: { block: { id: "a" } } }],
+        }
+
+        yield* rb.write("/rb/vars.yml", vars(LONG))
+        const refused = yield* onSecond
+        expect(refused).toMatchObject(oneOfTheFirst)
+        expect(refused._tag === "Invalid" ? refused.errors : []).toHaveLength(1)
+        expect((yield* rb.document).hash).toBe(hash)
+
+        expect(yield* reread(rb.view.session)).toMatchObject(oneOfTheFirst)
+        expect((yield* rb.session).reloadHeld).toMatchObject(oneOfTheFirst)
+
+        yield* rb.write("/rb/vars.yml", vars("zone"))
+        expect(yield* onSecond).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.session).reloadHeld).toBeUndefined()
+        expect((yield* rb.document).hash).not.toBe(hash)
+      }),
+      { files: { "/rb/vars.yml": vars("region") } },
+    ))
+
   it("lets a View > Reload's refusal for a file go once Reload script took the file mended", () =>
     withEngine(
       runbookOf('<FileForm id="vars" path="vars.yml" />'),

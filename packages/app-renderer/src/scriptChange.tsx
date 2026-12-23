@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { useContext } from "react"
-import { type BlockView, eachOnce, type FilesOnDisk } from "@runbooks/core/protocol"
+import type { BlockView, FilesOnDisk } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { BlockLink } from "./blockLink.tsx"
 import { ErrorList } from "./errorList.tsx"
@@ -106,7 +106,7 @@ function Answer({
         <div className="script-change-said">
           <p>
             {`The script wasn't reloaded, so this block still uses the old version. The new one has ${
-              eachOnce(answer.errors).length === 1 ? "an error" : "errors"
+              answer.errors.length === 1 ? "an error" : "errors"
             }:`}
           </p>
           <ErrorList errors={answer.errors} runbook={runbook} />

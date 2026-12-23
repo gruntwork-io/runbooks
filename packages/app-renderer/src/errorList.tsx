@@ -1,4 +1,4 @@
-import { didYouMean, eachOnce, place, type ReloadHeld } from "@runbooks/core/protocol"
+import { didYouMean, place, type ReloadHeld } from "@runbooks/core/protocol"
 import { ScriptText } from "./scriptText.tsx"
 
 export function ErrorList({
@@ -10,7 +10,7 @@ export function ErrorList({
 }) {
   return (
     <ul>
-      {eachOnce(errors).map((error, index) => (
+      {errors.map((error, index) => (
         <li key={index}>
           {`${place(error.location, runbook)}: `}
           <ScriptText text={error.message} />
