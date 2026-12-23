@@ -82,6 +82,23 @@ const failure = (listing: Listing<unknown>): ReactNode =>
 const DEFAULT_BADGE =
   "text-[10px] font-medium bg-info-muted text-info px-1.5 py-0.5 rounded-full leading-none shrink-0"
 
+/** The search field, the list at its tallest and the popover's borders. */
+const FULL_HEIGHT = 338
+/** PopoverContent's `sideOffset`, and a margin to the window's edge. */
+const TAKEN = 4 + 8
+
+const placeAt = ({ top, bottom }: DOMRect) => {
+  const below = window.innerHeight - bottom - TAKEN
+  const above = top - TAKEN
+  const side = below >= FULL_HEIGHT || below >= above ? ("bottom" as const) : ("top" as const)
+  // A list above the field has a fixed height, so its search field stays put as the rows change.
+  const style =
+    side === "bottom"
+      ? { maxHeight: Math.min(below, FULL_HEIGHT) }
+      : { height: Math.min(above, FULL_HEIGHT) }
+  return { side, style }
+}
+
 function Picker({
   label,
   trigger,
@@ -109,6 +126,13 @@ function Picker({
 }) {
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  // Chosen as the list opens: it would change sides as its rows do if Radix chose.
+  const [place, setPlace] = useState<ReturnType<typeof placeAt>>()
+  const change = (next: boolean) => {
+    if (next && button.current !== null) setPlace(placeAt(button.current.getBoundingClientRect()))
+    onOpen(next)
+  }
   useEffect(() => {
     if (list.current !== null) list.current.scrollTop = 0
   }, [search])
@@ -121,12 +145,13 @@ function Picker({
       <Popover
         open={open}
         onOpenChange={(next) => {
-          onOpen(next)
+          change(next)
           if (!next) onSearch("")
         }}
       >
         <PopoverTrigger asChild>
           <Button
+            ref={button}
             variant="outline"
             role="combobox"
             aria-expanded={open}
@@ -136,7 +161,7 @@ function Picker({
             onKeyDown={(event) => {
               if (event.key !== "ArrowDown" || disabled) return
               event.preventDefault()
-              onOpen(true)
+              change(true)
             }}
           >
             <span id={`${id}-value`} className="contents">
@@ -146,10 +171,11 @@ function Picker({
           </Button>
         </PopoverTrigger>
         <PopoverContent
-          className="w-[350px] p-0"
+          className="flex w-[350px] flex-col p-0"
           align="start"
-          side="bottom"
+          side={place?.side}
           avoidCollisions={false}
+          style={place?.style}
         >
           <CommandRoot shouldFilter={!onServer} defaultValue={ticked ?? NO_ROW}>
             <CommandInput placeholder={searchPlaceholder} value={search} onValueChange={onSearch} />
