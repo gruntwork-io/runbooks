@@ -13,6 +13,7 @@ import { FollowingContext, followingOf, OpeningContext } from "./following.ts"
 import { makeOpening } from "./opening.ts"
 import { makeRunLogStore, RunLogContext } from "./logs/runLog.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
+import { RunbookFileNotice } from "./fileNotice.tsx"
 import { FilesSplit } from "./files/filesPanel.tsx"
 import type { SessionLogs } from "./logs/commands.ts"
 import { CommandPalette } from "./palette/palette.tsx"
@@ -302,25 +303,29 @@ function Followed({
             document={document}
             requests={requests}
           />
-          <FilesSplit engine={engine} session={session.session}>
-            <OpenedNotice
-              name={session.name}
-              session={session.session}
-              document={document}
-              requests={requests}
-            >
-              {(above, inPage) => (
-                <RunbookColumn findWords={findWords} notice={above}>
-                  {sessions}
-                  {inPage}
-                  {notice}
-                  <RunbookFileContext value={showFile}>
-                    <Runbook session={session} document={document} place={place} />
-                  </RunbookFileContext>
-                </RunbookColumn>
-              )}
-            </OpenedNotice>
-          </FilesSplit>
+          <RunbookFileNotice document={document} session={session}>
+            {(fileNotice) => (
+              <FilesSplit engine={engine} session={session.session}>
+                <OpenedNotice
+                  name={session.name}
+                  session={session.session}
+                  document={document}
+                  requests={requests}
+                >
+                  {(above, inPage) => (
+                    <RunbookColumn findWords={findWords} notice={fileNotice ?? above}>
+                      {sessions}
+                      {inPage}
+                      {notice}
+                      <RunbookFileContext value={showFile}>
+                        <Runbook session={session} document={document} place={place} />
+                      </RunbookFileContext>
+                    </RunbookColumn>
+                  )}
+                </OpenedNotice>
+              </FilesSplit>
+            )}
+          </RunbookFileNotice>
         </RunLogContext>
       </OpeningContext>
     </FollowingContext>

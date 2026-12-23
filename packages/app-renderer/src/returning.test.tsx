@@ -24,6 +24,7 @@ const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext, OpeningContext } = await import("./following.ts")
 const { makeOpening, SETTLED } = await import("./opening.ts")
+const { RunbookFileNotice } = await import("./fileNotice.tsx")
 const { Runbook } = await import("./runbook.tsx")
 const { onJumped, onSaid, tellJumped, tellWaiting } = await import("./jumps.ts")
 const { find, findInPage } = await import("./find/commands.ts")
@@ -147,7 +148,7 @@ const moveTo = (top: number) => {
 
 const offsetOf = (element: Element): number =>
   element.hasAttribute("data-runbook-page") ? CHAPTER : (offsets.get(element.id) ?? 0)
-// A held reload's notice pushes what is under it down.
+// In a low window, a held reload's notice is in the page and pushes what is under it down.
 const pushed = () => (pane.querySelector(".reload-held") === null ? 0 : 200)
 const topOf = (element: Element) => SCROLLER + offsetOf(element) + pushed() + rewrapped - scrollTop
 
@@ -218,6 +219,8 @@ interface Opening {
   readonly live?: Partial<Live>
   /** Opened as the window opens a session, not as part of one already on screen. */
   readonly fresh?: boolean
+  /** In a low window, the notice about the runbook's file is in the page. */
+  readonly low?: boolean
 }
 
 function open({
@@ -225,6 +228,7 @@ function open({
   place,
   live: fields = { trust: trusted },
   fresh = false,
+  low = false,
 }: Opening = {}) {
   scrollTop = 0
   pane = globalThis.document.createElement("main")
@@ -267,7 +271,14 @@ function open({
   render(
     <FollowingContext value={following}>
       <OpeningContext value={opening}>
-        <Runbook session={session} document={document} place={place} />
+        <RunbookFileNotice document={document} session={session}>
+          {(notice) => (
+            <>
+              {low ? <div className="runbook-column-notice">{notice}</div> : null}
+              <Runbook session={session} document={document} place={place} />
+            </>
+          )}
+        </RunbookFileNotice>
       </OpeningContext>
     </FollowingContext>,
     { container: pane },
@@ -614,13 +625,16 @@ describe("the runbook redrawn just before the page goes away", () => {
     expect(leave()).toEqual(inChapter(step("fourth"), 2))
   })
 
-  it("keeps the place from before a held notice, and from before what follows it", () => {
-    const change = open()
-    scroll(1300)
-    change({ reloadHeld: unreadable })
-    change({ reloadHeld: undefined, document: documentOf(...intro, at(0, first!)) })
-    expect(leave()?.at).toEqual(step("second"))
-  })
+  it.each([true, false])(
+    "keeps the place from before a held notice, and from before what follows it, in a low window: %p",
+    (low) => {
+      const change = open({ low })
+      scroll(1300)
+      change({ reloadHeld: unreadable })
+      change({ reloadHeld: undefined, document: documentOf(...intro, at(0, first!)) })
+      expect(leave()?.at).toEqual(step("second"))
+    },
+  )
 
   it("measures the new runbook once the reload would have come", () => {
     const real = performance.now.bind(performance)
@@ -676,16 +690,43 @@ describe("a notice about the reload comes first", () => {
 
   it.each([
     ["the trust notice", { trust: untrusted }, { trust: trusted }],
-    ["a held reload", { trust: trusted, reloadHeld: HELD }, { reloadHeld: undefined }],
+    [
+      "a held reload's in a low window",
+      { trust: trusted, reloadHeld: HELD },
+      { reloadHeld: undefined },
+    ],
   ] as const)("holds the page at its top under %s, and goes there as it goes", (_, held, gone) => {
-    const change = open({ place, live: held })
+    const change = open({ place, live: held, low: true })
     atTop()
     change(gone)
     returned()
   })
 
-  it("holds still when a trust notice follows a held one", () => {
+  it("goes to its place at once under a held reload's notice, which stands above the page, and stays there as trust is asked for", () => {
+    const heard: string[] = []
+    const unhear = onSaid((words) => heard.push(words))
     const change = open({ place, live: { trust: trusted, reloadHeld: HELD } })
+    returned()
+    change({
+      reloadHeld: undefined,
+      document: documentOf(...THREE.tree.children!),
+      trust: untrusted,
+    })
+    returned()
+    expect(pane.querySelector(".trust")).not.toBeNull()
+    expect(heard).toEqual(["Make sure you trust this runbook"])
+    unhear()
+  })
+
+  it("goes to its place in a low window once the held reload's notice is hidden", async () => {
+    open({ place, live: { trust: trusted, reloadHeld: HELD }, low: true })
+    atTop()
+    await userEvent.setup().click(screen.getByRole("button", { name: "Dismiss" }))
+    returned()
+  })
+
+  it("holds still in a low window when a trust notice follows a held one", () => {
+    const change = open({ place, live: { trust: trusted, reloadHeld: HELD }, low: true })
     change({ reloadHeld: undefined, trust: untrusted })
     atTop()
     change({ trust: trusted })
@@ -865,7 +906,11 @@ const field = (html = "<input>") => {
   return added
 }
 const heldAt = () =>
-  open({ place: inChapter(step("second")), live: { trust: trusted, reloadHeld: HELD } })
+  open({
+    place: inChapter(step("second")),
+    live: { trust: trusted, reloadHeld: HELD },
+    low: true,
+  })
 const back = () => expect([scrollTop, focused()]).toEqual([under(1200), "runbook-block-second"])
 
 describe("the runbook covered while a notice is on it", () => {
