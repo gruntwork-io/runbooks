@@ -1728,6 +1728,27 @@ describe("parseRunbook", () => {
       ])
     })
 
+    it("reads no reference in a script of the wrong type, and still reads one in another prop", () => {
+      const result = withScripts(
+        [
+          `<Sh id="a" command={["echo {{ .outputs.gone.k }} {{ .inputs.zz }}"]} />`,
+          `<Sh id="b" command={["echo {{ .outputs.gone.k }}"]} shell="{{ .outputs.shell.k }}" />`,
+          `<Sh id="c" command={5} shell={["{{ .outputs.other.k }}"]} />`,
+        ].join("\n\n"),
+      )
+      expect(
+        configErrors(result).map((e) => [e.code, e.location.block?.id, e.location.prop]),
+      ).toEqual([
+        ["badProp", "a", "command"],
+        ["badProp", "b", "command"],
+        ["missingReference", "b", "shell"],
+        ["badProp", "c", "command"],
+        ["badProp", "c", "shell"],
+        ["missingReference", "c", "shell"],
+      ])
+      expect(warningsOf(result)).toEqual([])
+    })
+
     it("reads no `{{ }}` in a script file as a reference, though the same file read by another block is", () => {
       const result = withScripts(
         [

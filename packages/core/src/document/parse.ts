@@ -1471,7 +1471,11 @@ class Parse {
     if (block.class === "task" && block.writtenNames !== undefined)
       this.writtenAt.set(index, written)
     const ownRead =
-      block.class === "task" && block.scripts !== undefined && readable === undefined ? {} : input
+      block.class === "task" && block.scripts !== undefined
+        ? readable === undefined
+          ? {}
+          : withoutWrongScripts(block.scripts, readable, input)
+        : input
     const unfilled: ReadonlyArray<string> = block.class === "display" ? (block.asWritten ?? []) : []
     const filled: ReadonlyArray<string> =
       block.class === "task" ? (block.filledByRunbooks ?? []) : []
@@ -2118,6 +2122,20 @@ function withoutWrongProps(
   const kept = Object.fromEntries(Object.entries(input).filter(([prop]) => !wrong.has(prop)))
   const read = Schema.decodeUnknownResult(withoutCrossChecks(block.props))(kept)
   return Result.isSuccess(read) ? { props: read.success, without: wrong } : undefined
+}
+
+function withoutWrongScripts(
+  scripts: (props: unknown) => ReadonlyArray<{ readonly _tag: string; readonly prop?: string }>,
+  { props, without }: ReadableProps,
+  input: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const known = props as Readonly<Record<string, unknown>>
+  // A left-out prop is a script if the block names it one once it holds a string.
+  const isScript = (prop: string): boolean =>
+    scripts({ ...known, [prop]: "" }).some((s) => s._tag === "Prop" && s.prop === prop)
+  return Object.fromEntries(
+    Object.entries(input).filter(([prop]) => !without.has(prop) || !isScript(prop)),
+  )
 }
 
 const withoutCrossChecks = (props: AnyBlock["props"]): AnyBlock["props"] => {
