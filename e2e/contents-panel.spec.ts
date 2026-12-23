@@ -618,6 +618,35 @@ for (const { where, width, height, files } of [
     await expect(rowFocused(page)).toHaveText("Rollback plan")
   })
 
+test("Find Next closes the contents over the page and shows its match; a dialog that closes after the contents went leaves the focus in the header", async ({
+  launch,
+}, testInfo) => {
+  const { app, page } = await opened(launch, written(testInfo, "found", FORM), { width: 1152 })
+  await page.keyboard.press(`${MOD}+f`)
+  const field = page.getByRole("textbox", { name: "Find in runbook" })
+  await field.fill("rolling back")
+  await expect(page.locator(".find-count")).toHaveText(/^1 of 40/u)
+  await expect(heading(page, "Rollback plan")).toBeInViewport()
+  await page.keyboard.press(`${MOD}+b`)
+  await expect(over(page).locator("[data-key]:focus")).toHaveCount(1)
+  await clickMenuItem(app, ["Edit", "Find Next"])
+  await expect(panel(page)).toHaveCount(0)
+  await expect(field).toBeFocused()
+  await expect(page.locator(".find-count")).toHaveText(/^2 of 40/u)
+  await field.press("Escape")
+
+  await sizeWindow(app, page, 1300, 900)
+  await expect(panel(page)).toBeVisible()
+  await panel(page).getByRole("button", { name: "Rollback plan" }).focus()
+  await page.keyboard.press(`${MOD}+k`)
+  await expect(page.getByRole("dialog").getByRole("combobox")).toBeFocused()
+  await sizeWindow(app, page, 1152, 900)
+  await expect(panel(page)).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(count(page)).toBeFocused()
+})
+
 /** What of the page, the notice and Find's row is drawn as far left as the icon, at any height. */
 const besideIcon = (page: Page) =>
   page.evaluate(() => {

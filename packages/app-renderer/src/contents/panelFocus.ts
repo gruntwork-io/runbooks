@@ -141,10 +141,15 @@ export function usePanelFocus(
   const escape = useEffectEvent(() => close("key"))
   // Not a passive effect: these would hear the focus move as the panel closes.
   useLayoutEffect(() => {
-    if (stands !== "over") return
     const panel = find(PANEL)
     if (panel !== null)
-      setOpeners(panel, () => (from.current === undefined ? [] : openersOf(from.current.element)))
+      setOpeners(panel, () => [
+        ...(from.current === undefined ? [] : openersOf(from.current.element)),
+        ...[buttonAt("header"), find(".header-menu")]
+          .filter((each) => each !== null)
+          .filter(isDrawn),
+      ])
+    if (stands !== "over") return
     // The buttons that go into the panel take the focus as they are pressed.
     let button: Element | null = null
     const pressed = ({ target }: MouseEvent) => {

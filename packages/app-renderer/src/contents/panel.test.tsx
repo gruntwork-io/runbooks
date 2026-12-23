@@ -16,6 +16,7 @@ const { AgentAccess } = await import("../agentAccess/agentAccess.tsx")
 const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { onMac } = await import("../palette/shortcut.ts")
+const { find: findCommand } = await import("../find/commands.ts")
 
 // Radix keeps a closing menu on the page until its animation ends, which jsdom never runs.
 const computed = getComputedStyle
@@ -785,6 +786,64 @@ describe("over the page", () => {
     expect(active()).toBe(screen.getByRole("textbox", { name: "Find in runbook" }))
     await user.keyboard("{Escape}")
     expect(active()).toBe(next())
+  })
+})
+
+describe("the focus once Find or a dialog has been over the panel", () => {
+  const withKey = (key: string) => (onMac() ? `{Meta>}${key}{/Meta}` : `{Control>}${key}{/Control}`)
+
+  it("goes to Find's field as Find goes on to a match, and the panel closes, but not without a match", async () => {
+    width = 1200
+    const { user } = await opened()
+    const field = () => screen.getByRole("textbox", { name: "Find in runbook" })
+    for (const [words, closes] of [
+      ["nowhere", false],
+      ["o", true],
+    ] as const) {
+      await user.keyboard(withKey("f"))
+      await user.clear(field())
+      await user.type(field(), words)
+      await commandB()
+      expect(isOver()).toBe(true)
+      expect(rows()).toContain(active())
+      act(() => findCommand("next"))
+      expect(panel() === null).toBe(closes)
+      if (closes) expect(active()).toBe(field())
+      else await commandB()
+    }
+  })
+
+  it.each([
+    { button: "count of steps", document: CHAPTERS, name: "0 of 1 step done. Show contents" },
+    { button: "Contents, in a runbook without steps", document: SHORT, name: "Contents" },
+  ])(
+    "goes to the header's $button as a dialog closes and the panel has gone",
+    async ({ document, name }) => {
+      width = 1280
+      const { user } = await opened({ document })
+      if (panel() === null) await commandB()
+      rows()[0]!.focus()
+      await user.keyboard(withKey("k"))
+      expect(screen.getByRole("dialog").contains(active())).toBe(true)
+      await resize(1200)
+      expect(panel()).toBeNull()
+      await user.keyboard("{Escape}")
+      await later()
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(active().dataset["contents"]).toBe("header")
+      expect(active().getAttribute("aria-label")).toBe(name)
+    },
+  )
+
+  it("goes back to the row as a dialog closes and the panel is still there", async () => {
+    width = 1280
+    const { user } = await opened()
+    const last = rows().at(-1)!
+    last.focus()
+    await user.keyboard(withKey("k"))
+    await user.keyboard("{Escape}")
+    await later()
+    expect(active()).toBe(last)
   })
 })
 

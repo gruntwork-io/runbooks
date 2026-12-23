@@ -24,6 +24,9 @@ export const PanelStandsContext = createContext<PanelStands | undefined>(undefin
 export const buttonAt = (place: ContentsPlace): HTMLElement | null =>
   globalThis.document.querySelector<HTMLElement>(`[data-contents="${place}"]`)
 
+export const liesOverThePage = (): boolean =>
+  globalThis.document.querySelector(".contents-panel[data-over]") !== null
+
 export function toggleContents(panel: PanelState | undefined): void {
   if (panel?.stands === "away") panel.open("key")
   else panel?.close("key")
