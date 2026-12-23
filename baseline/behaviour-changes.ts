@@ -562,9 +562,9 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   nameLimit: {
     before: "A block's id, an output's name and a form field's name can be of any length",
     after:
-      "One of more than 100 characters is a configuration error when the runbook opens, at the id, at outputs or at the field's line",
+      "One of more than 100 characters is a configuration error at the id, at outputs or at the field's line, and the runbook doesn't open",
     unpinned:
-      "No baseline fixture or old e2e spec has one: the longest names in this repository's runbooks are an id of 49 characters, an output's of 27 and a field's of 30. blocks/index.test.ts tests each tag's id, packages/core/src/document/parse.test.ts outputs, and blocks/inputs/block.test.ts fields.",
+      "No baseline fixture or old e2e spec has one: the longest names in this repository's runbooks are an id of 49 characters, an output's of 27 and a field's of 30. blocks/index.test.ts tests each tag's id, packages/core/src/document/parse.test.ts outputs, and blocks/inputs/block.test.ts and blocks/template/block.test.ts fields.",
   },
   iframeValuesAfterTrust: {
     before:

@@ -202,11 +202,14 @@ describe("every tag's id", () => {
         parseRunbook(`<${tag} id="${id}" />`, registry, { file: "r.mdx", appVersion: "0.31.0" }),
       )
         .filter(({ location }) => location.prop === "id")
-        .map(({ message }) => message)
+        .map(({ code, message }) => [code, message])
     for (const tag of Object.keys(registry)) {
       expect(idErrors(tag, "n".repeat(100)), tag).toEqual([])
       expect(idErrors(tag, "n".repeat(101)), tag).toEqual([
-        `the id "${"n".repeat(60)}…" of <${tag}> is 101 characters long, and can have at most 100.`,
+        [
+          "nameTooLong",
+          `the id "${"n".repeat(60)}…" of <${tag}> is 101 characters long, and can have at most 100.`,
+        ],
       ])
     }
   })

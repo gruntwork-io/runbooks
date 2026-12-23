@@ -84,6 +84,26 @@ function flagOf(raw: unknown, at: Path, what: string, report: Report): boolean {
   return false
 }
 
+const variablesOf = (data: unknown): ReadonlyArray<unknown> => {
+  const listed = Predicate.isReadonlyObject(data) ? data["variables"] : undefined
+  return Array.isArray(listed) ? listed : []
+}
+
+export function longFieldNames(data: unknown): ReadonlyArray<ConfigProblem> {
+  return variablesOf(data).flatMap((raw, index) => {
+    const name = Predicate.isReadonlyObject(raw) ? nameOf(raw["name"]) : undefined
+    const tooLong = name === undefined ? undefined : nameTooLong(name)
+    return name === undefined || tooLong === undefined
+      ? []
+      : [
+          {
+            path: ["variables", index, "name"],
+            message: `the name of the field "${said(name)}" ${tooLong}`,
+          },
+        ]
+  })
+}
+
 export function readBoilerplateForm(
   data: unknown,
   ignoredAs: IgnoredAs = IGNORED_SETTING,
@@ -101,8 +121,7 @@ export function readBoilerplateForm(
   const ignored = reportTo(found[ignoredAs])
   const shape = readShape(data)
   if (Result.isFailure(shape)) for (const { path, message } of shape.failure) report(path, message)
-  const listed = Predicate.isReadonlyObject(data) ? data["variables"] : undefined
-  const variables: ReadonlyArray<unknown> = Array.isArray(listed) ? listed : []
+  const variables = variablesOf(data)
   const read: Array<{ readonly field: Field; readonly order: number }> = []
   const indexOf = new Map<string, number>()
   variables.forEach((raw, index) => {
@@ -115,9 +134,6 @@ export function readBoilerplateForm(
       )
       return
     }
-    const tooLong = nameTooLong(name)
-    if (tooLong !== undefined)
-      report(["variables", index, "name"], `the name of the field "${said(name)}" ${tooLong}`)
     if (indexOf.has(name))
       report(
         ["variables", index, "name"],
@@ -832,6 +848,16 @@ export function readBoilerplateFile(
   return Arr.isReadonlyArrayNonEmpty(unread)
     ? Result.fail(unread)
     : Result.succeed({ spec: read.spec, warnings: placed(read.warnings, ignored) })
+}
+
+export function longFieldNamesInFile(file: string, text: string): ReadonlyArray<FileProblem> {
+  const parsed = parseConfigText(text)
+  if (Result.isFailure(parsed)) return []
+  const { data, at } = parsed.success
+  return longFieldNames(data).map(({ path, message }) => ({
+    ...at(path),
+    message: invalidIn(file, `${message}.`),
+  }))
 }
 
 export function readConfigProblems(

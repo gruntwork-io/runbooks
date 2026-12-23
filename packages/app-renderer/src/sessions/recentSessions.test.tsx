@@ -230,19 +230,23 @@ describe("the welcome screen's recent sessions", () => {
     const user = userEvent.setup()
     await user.click(await firstRow())
     const dialog = await cannotOpen()
-    expect(dialog.textContent).toContain("runbook.mdx has 2 errors. Fix them and save the file")
+    expect(dialog.textContent).toContain(
+      "This runbook has 2 errors. Fix them and save, then try again.",
+    )
     const errors = () =>
       within(within(dialog).getByRole("list", { name: "Errors" }))
         .getAllByRole("listitem")
         .map((row) => row.textContent)
-    expect(errors()).toEqual(["Line 3No `a`.", "Line 7No `b`."])
+    expect(errors()).toEqual(["runbook.mdx, line 3No `a`.", "runbook.mdx, line 7No `b`."])
     expect(within(dialog).getByText(PATH)).toBeDefined()
     expect(screen.queryByRole("alert")).toBeNull()
 
     const again = within(dialog).getByRole("button", { name: "Try again" })
     await user.click(again)
-    await waitFor(() => expect(errors()).toEqual(["Line 7No `b`."]))
-    expect(dialog.textContent).toContain("runbook.mdx has 1 error. Fix it and save the file")
+    await waitFor(() => expect(errors()).toEqual(["runbook.mdx, line 7No `b`."]))
+    expect(dialog.textContent).toContain(
+      "This runbook has 1 error. Fix it and save the file, then try again.",
+    )
     expect(opened).toBe(0)
 
     await user.click(again)
@@ -312,7 +316,7 @@ describe("the welcome screen's recent sessions", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
     expect(screen.queryByRole("alert")).toBeNull()
     await user.click(row)
-    expect((await cannotOpen()).textContent).toContain("Line 12No `d`.")
+    expect((await cannotOpen()).textContent).toContain("runbook.mdx, line 12No `d`.")
   })
 
   it("says an agent has the session open when it does", async () => {

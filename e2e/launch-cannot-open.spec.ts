@@ -52,10 +52,10 @@ test.describe("a runbook that can't be opened", () => {
 
     const shown = dialog(page, "Can't open launch-me")
     await expect(shown).toContainText(
-      "runbook.mdx has 1 error. Fix it and save the file, then try again.",
+      "This runbook has 1 error. Fix it and save the file, then try again.",
     )
     await expect(shown.getByRole("list", { name: "Errors" }).getByRole("listitem")).toContainText(
-      /^Line \d+/,
+      /^runbook\.mdx, line \d+/,
     )
     await expect(tryAgain(page)).toBeFocused()
     fs.writeFileSync(file, MENDED)
@@ -168,7 +168,7 @@ test.describe("a runbook that can't be opened", () => {
     const { app, page } = await launch({ args: [file], env: INSECURE_SESSION_KEY })
     await sizeWindow(app, page, 1024, 600)
     const shown = dialog(page, "Can't open many")
-    await expect(shown).toContainText("runbook.mdx has 120 errors.")
+    await expect(shown).toContainText("This runbook has 120 errors.")
     await expect(shown).toContainText("And 20 more.")
     const errors = shown.getByRole("list", { name: "Errors" })
     await expect(errors.getByRole("listitem")).toHaveCount(100)
@@ -243,14 +243,14 @@ test.describe("a runbook that can't be opened", () => {
 
     const { app, page } = await launch()
     const shown = dialog(page, "Can't open last")
-    await expect(shown).toContainText("runbook.mdx has 1 error.")
+    await expect(shown).toContainText("This runbook has 1 error.")
     await page.keyboard.press("Escape")
     await expect(shown).toHaveCount(0)
     const row = page.getByRole("region", { name: "Recent sessions" }).getByRole("button")
     const name = await row.locator(".welcome-recent-session").textContent()
     await clickMenuItem(app, ["File", "Open Recent", `last (${name})`])
 
-    await expect(shown).toContainText("runbook.mdx has 1 error.")
+    await expect(shown).toContainText("This runbook has 1 error.")
     fs.writeFileSync(file, MENDED)
     await tryAgain(page).click()
     await expect(runbookHeading(page, "Mended")).toBeVisible()

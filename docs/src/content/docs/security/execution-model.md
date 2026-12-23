@@ -120,7 +120,7 @@ In every mode, Runbooks watches the files that blocks name. When one changes on 
 
 1. Until you click **Reload script**, the block runs the text Runbooks holds.
 2. The click sends the engine the block's ID and the hash of the change you were shown, never a path or a file's content.
-3. The engine takes the files only if they still have that hash. If they changed again in between, nothing is taken, and the notice shows the newer diff.
+3. The engine takes the files only if they still have that hash. If they changed again in between, nothing is taken, and the notice shows the newer diff. If the new file would refuse the runbook, as a `boilerplate.yml` with a field name of more than 100 characters does, nothing is taken either, and the notice says why.
 4. Nothing reloads while a block runs. Click again once it has stopped.
 5. The block starts over with the new text, and the session stays trusted. Only a person can reload a block's files: an agent can't.
 6. The click also reads the whole of the runbook's folder again, for the copy scripts get. So a script that reads another block's file through `$RUNBOOK_SOURCE_FILES` gets that file as it is on disk now, even while its own block still shows "Script changed". A change to a file no block names shows no notice, and reaches a script at a reload like this one, when you choose **Reload** from the **Menu**, or, in watch mode, at the next save that reads the folder.

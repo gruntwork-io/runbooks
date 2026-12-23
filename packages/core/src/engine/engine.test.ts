@@ -2016,6 +2016,34 @@ describe("Engine", () => {
     )
   })
 
+  it("refuses an agent's open of a runbook with a long name, with its errors, and starts no session", async () => {
+    const database = memorySessionDatabase()
+    await withEngine(
+      `<Run id="${"n".repeat(101)}" command="ok" />`,
+      {},
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const opened = yield* engine
+          .openSession({ path: RUNBOOK })
+          .pipe(Effect.provideService(Caller, { origin: "agent" }))
+        expect(opened).toMatchObject({
+          _tag: "Invalid",
+          errors: [
+            {
+              code: "nameTooLong",
+              message: `the id "${"n".repeat(60)}…" of <Run> is 101 characters long, and can have at most 100.`,
+            },
+          ],
+        })
+        expect(yield* engine.listSessions).toEqual([])
+      }),
+      "person",
+      database,
+      { agentAccess: true },
+    )
+    expect(database.sessions()).toEqual([])
+  })
+
   it("does not open a runbook file over 256 KiB, naming its size and the cap at its first line", async () => {
     const cap = 256 * 1024
     await withEngine(

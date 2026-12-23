@@ -889,6 +889,37 @@ describe("resuming a session", () => {
     expect(resumed.after).toEqual({ _tag: "Done", outcome: "success" })
   })
 
+  it("does not open a saved session whose runbook now has a long name, says why, and keeps it", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    const first = await start(on, fillAndDeploy)
+    on.files[RUNBOOK] = `${FORM_AND_DEPLOY}\n\n<Run id="${"n".repeat(101)}" />`
+
+    const after = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        return {
+          opened: yield* engine.openSession({ path: RUNBOOK }),
+          resumed: yield* engine.resumeSession({ session: first }),
+          saved: (yield* engine.listSavedSessions({})).sessions.map(({ session }) => session),
+        }
+      }),
+    )
+    const refused = {
+      _tag: "Invalid",
+      errors: [
+        {
+          code: "nameTooLong",
+          message: `the id "${"n".repeat(60)}…" of <Run> is 101 characters long, and can have at most 100.`,
+        },
+      ],
+    } as const
+    expect(after.opened).toMatchObject(refused)
+    expect(after.resumed).toMatchObject(refused)
+    expect(after.saved).toEqual([first])
+    expect(on.database.sessions()).toHaveLength(1)
+  })
+
   it("brings back a chooser's block that changed variant as its new one, and the one that kept its variant with its values", async () => {
     const asked = '<Ask id="where" question="Region?" answers={["region"]} />'
     const on = machine(`${asked}\n\n<Ask id="zone" question="Zone?" answers={["zone"]} />`)
