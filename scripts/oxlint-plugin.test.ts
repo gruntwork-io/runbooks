@@ -38,6 +38,7 @@ const RULES = [
   "no-locale-order-in-core",
   "held-value-revealed-outside-engine-values",
   "forge-cli-outside-owner",
+  "template-action-outside-owner",
 ]
 
 interface Finding {
@@ -1332,6 +1333,36 @@ describe("forge-cli-outside-owner", () => {
     )
     expect(found[0]?.message).toStartWith(
       "This call starts `gh`. Only packages/core/src/domain/vcs/",
+    )
+  })
+})
+
+describe("template-action-outside-owner", () => {
+  it("reports a search of a text for a template's braces, in a pattern or a string method, and not a text that holds them, the owner, the app's own templates or a test", () => {
+    const code = [
+      "export const a = (text: string) => /\\{\\{(.*?)\\}\\}/.exec(text)",
+      'export const b = (text: string) => new RegExp("\\\\{\\\\{").test(text)',
+      'export const c = (text: string) => text.includes("{{")',
+      "export const d = (text: string) => text.split(`}}`)",
+      'export const e = (text: string) => text["replaceAll"]("{{", "x")',
+      "export const f = (name: string) => `{{ .${name} }}`",
+      'export const g = (text: string) => text.includes("{") || /[{}]/.test(text)',
+      'export const h = (text: string) => text.replace("x", "{{")',
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.ts": code,
+      "blocks/template/block.ts": code,
+      "packages/core/src/document/valueTemplate.ts": code,
+      "packages/app-main/src/system/cliInstall.ts": code,
+      "packages/core/src/a.test.ts": code,
+    }).filter((f) => f.rule === "template-action-outside-owner")
+    expect(brief(found)).toEqual(
+      ["blocks/template/block.ts", "packages/core/src/a.ts"].flatMap((file) =>
+        [1, 2, 3, 4, 5].map((line) => `template-action-outside-owner ${file}:${line}`),
+      ),
+    )
+    expect(found[0]?.message).toBe(
+      "This looks for a template's braces in a text by hand. Only packages/core/src/document/valueTemplate.ts does: ask holdsAction, holdsBraces, actionSpans, escapedActions or outputNamed.",
     )
   })
 })

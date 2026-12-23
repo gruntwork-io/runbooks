@@ -1173,6 +1173,59 @@ const heldValueRevealedOutsideEngineValues = {
   },
 }
 
+const ACTION_OWNER = "packages/core/src/document/valueTemplate.ts"
+
+const READS_TEXT: ReadonlySet<string> = new Set([
+  "includes",
+  "indexOf",
+  "lastIndexOf",
+  "startsWith",
+  "endsWith",
+  "split",
+  "search",
+  "match",
+  "matchAll",
+  "replace",
+  "replaceAll",
+])
+
+const BRACES = /\{\{|\}\}/
+
+const templateActionOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "Only valueTemplate.ts finds the {{ }} actions in a text" },
+    messages: {
+      read: "This looks for a template's braces in a text by hand. Only {{owner}} does: ask holdsAction, holdsBraces, actionSpans, escapedActions or outputNamed.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const pkg = production(context)
+    if (pkg === undefined || pkg === "app-main" || fileOf(context).file === ACTION_OWNER) return {}
+    const report = (node: Node) =>
+      context.report({ node, messageId: "read", data: { owner: ACTION_OWNER } })
+    const holds = (pattern: string) => BRACES.test(pattern.replaceAll("\\", ""))
+    const constructed = (node: Node) => {
+      if (isRegExp(node.callee) && regexTexts(node.arguments?.[0]).some(holds)) report(node)
+    }
+    return {
+      Literal: (node: Node) => {
+        const { regex } = node as { readonly regex?: { readonly pattern: string } }
+        if (regex !== undefined && holds(regex.pattern)) report(node)
+      },
+      NewExpression: constructed,
+      CallExpression: (node: Node) => {
+        constructed(node)
+        const callee = node.callee
+        if (callee?.type !== "MemberExpression") return
+        if (!READS_TEXT.has(keyName(callee.property, callee.computed) ?? "")) return
+        if (BRACES.test(plainText(node.arguments?.[0]) ?? "")) report(node)
+      },
+    }
+  },
+}
+
 function registryLines(
   program: Node,
   context: Context,
@@ -1212,5 +1265,6 @@ export default {
     "no-locale-order-in-core": noLocaleOrderInCore,
     "held-value-revealed-outside-engine-values": heldValueRevealedOutsideEngineValues,
     "forge-cli-outside-owner": forgeCliOutsideOwner,
+    "template-action-outside-owner": templateActionOutsideOwner,
   },
 }
