@@ -49,6 +49,12 @@ describe("a red button with white on it", () => {
   )
 })
 
+it("starts a form's highlighted choice, and no other, with a 2 px bar of the ring's colour", () => {
+  expect(utilitiesOf('.form-choices-popover [cmdk-item][data-selected="true"]::before')).toEqual(
+    expect.arrayContaining(["absolute", "inset-y-1", "left-0", "w-0.5", "bg-ring"]),
+  )
+})
+
 it("draws the focus ring on a block's ID that is open, as the keyboard opens it", () => {
   expect(utilitiesOf('.block-id[data-open="true"]')).toEqual(
     expect.arrayContaining(["focus-visible:ring-2", "focus-visible:ring-ring"]),

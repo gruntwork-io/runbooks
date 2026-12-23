@@ -11,12 +11,10 @@ const FAINT = [
   /(?<![\w-])(?:ring|outline)-\[[^\]]*--(?:color-)?(?:sidebar-)?ring\b[^\]]*\]\//,
 ]
 
-const fadesTheFocused = (line: string): boolean =>
-  /(?<![\w-])aria-disabled:opacity-\d/.test(line) &&
-  !line.includes("aria-disabled:focus-visible:opacity-100")
+const FADES_THE_FOCUSED = /(?<![\w-])aria-disabled:opacity-/
 
 const drawsFaint = (line: string): boolean =>
-  FAINT.some((pattern) => pattern.test(line)) || fadesTheFocused(line)
+  FADES_THE_FOCUSED.test(line) || FAINT.some((pattern) => pattern.test(line))
 
 describe("the focus ring", () => {
   it.each([
@@ -28,6 +26,8 @@ describe("the focus ring", () => {
     "box-shadow: 0 0 0 2px oklch(from var(--color-ring) l c h / 0.5);",
     "ring-[var(--ring)]/50",
     'className="aria-disabled:opacity-50"',
+    "aria-disabled:opacity-50 aria-disabled:focus-visible:opacity-100",
+    "aria-disabled:opacity-[0.5]",
   ])("is seen faint in %p", (line) => {
     expect(drawsFaint(line)).toBe(true)
   })
@@ -36,7 +36,7 @@ describe("the focus ring", () => {
     "focus-visible:ring-2 focus-visible:ring-ring",
     "ring-offset-background focus:ring-ring hover:border-ring",
     "ring-1 ring-border",
-    "aria-disabled:opacity-50 aria-disabled:focus-visible:opacity-100",
+    "aria-disabled:bg-primary/50 aria-disabled:border-transparent",
   ])("is seen whole in %p", (line) => {
     expect(drawsFaint(line)).toBe(false)
   })
@@ -54,7 +54,7 @@ describe("the focus ring", () => {
       )
     expect(
       faint,
-      "A faded focus ring is under 3:1 against the page: draw it with `ring-ring`, at full strength.",
+      "A faded focus ring is under 3:1 against the page: draw it with `ring-ring`, at full strength, and fade an `aria-disabled` control's own colours, not its opacity.",
     ).toEqual([])
   })
 })

@@ -1526,6 +1526,9 @@
   .form-choices-popover [cmdk-item][data-selected="true"] {
     @apply bg-accent text-accent-foreground;
   }
+  .form-choices-popover [cmdk-item][data-selected="true"]::before {
+    @apply absolute inset-y-1 left-0 w-0.5 bg-ring content-[''];
+  }
   .form-choices-popover [cmdk-empty] {
     @apply py-6 text-center text-sm;
   }
