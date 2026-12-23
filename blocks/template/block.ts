@@ -189,16 +189,27 @@ const renderTemplate = (
       const fs = yield* FileSystem
       const renderer = yield* BoilerplateRenderer
       const copy = yield* runFolder(fs, "runbooks-template-")
+      const inCopy = (file: string): Effect.Effect<string, TaskFailed> => {
+        const place = reads.runbookFolder?.placeOf(file)
+        return place === undefined
+          ? Effect.fail(
+              failed(
+                `Runbooks could not copy the template's ${file}: it isn't in the runbook's folder.`,
+              ),
+            )
+          : Effect.succeed(joinedPath(copy, place))
+      }
       for (const [file, read] of templateFiles(p, reads.files, reads.fileBytes)) {
-        const at = joinedPath(copy, file)
+        const at = yield* inCopy(file)
         yield* Effect.andThen(
           fs.mkdir(parentOf(at), { recursive: true }),
           fs.writeFile(at, Buffer.from(read.bytes), { mode: read.mode }),
         ).pipe(Effect.mapError(() => failed(`Runbooks could not copy the template's ${file}.`)))
       }
+      const config = yield* inCopy(joinedPath(p.path, "boilerplate.yml"))
       yield* renderer
         .renderTemplate(
-          joinedPath(copy, p.path),
+          parentOf(config),
           into,
           templateVariables(reads.values, reads.outputs),
           copy,

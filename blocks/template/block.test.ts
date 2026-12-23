@@ -2,7 +2,13 @@ import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
-import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineTask,
+  RunbookPath,
+  type RunbookFolder,
+  TaskFailed,
+} from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
@@ -29,6 +35,7 @@ import {
   DYNAMIC_TEMPLATE,
   dynamicTemplateFolders,
 } from "@runbooks/core/test-utils/dynamicTemplateFolders"
+import { recordFileSystem, type ServiceCall } from "@runbooks/core/test-utils/ServiceCalls"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import {
   memorySessionDatabase,
@@ -1274,6 +1281,101 @@ describe("Template's Generate", () => {
       "templates/src/python/handler.py": UNIT["templates/src/python/handler.py"],
       "templates/shared/boilerplate.yml": UNIT["templates/shared/boilerplate.yml"],
     })
+  })
+
+  const ONE_PATH = new Set(["writeFile", "appendFile", "mkdir", "rm"])
+  const TWO_PATHS = new Set(["rename", "copyFile"])
+
+  const writtenOutside = (calls: ReadonlyArray<ServiceCall>, ...targets: ReadonlyArray<string>) =>
+    calls
+      .flatMap(({ method, args }) =>
+        args.slice(0, TWO_PATHS.has(method) ? 2 : ONE_PATH.has(method) ? 1 : 0),
+      )
+      .map((at) => path.posix.normalize(String(at)))
+      .filter((at) => !["runbooks-template-", ...targets].some((own) => at.startsWith(own)))
+
+  const renderedFrom = async (at: string, files: Record<string, string>) => {
+    const runbook = `<Template id="t" path="${at}" />`
+    const calls: ServiceCall[] = []
+    const render = await withSession(
+      runbook,
+      (s) =>
+        Effect.map(s.run("t"), (ended) => {
+          expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+          return s.renders[0]!
+        }),
+      { files, fs: recordFileSystem(fileSystemOf(runbook, files), calls) },
+    )
+    expect(calls.some(({ method }) => method === "mkdtemp")).toBe(true)
+    expect(writtenOutside(calls, "/work/", "/state/")).toEqual([])
+    return {
+      template: path.posix.relative(render.readRoot!, render.templateDir),
+      read: render.read,
+    }
+  }
+
+  it.each([
+    `${"../".repeat(30)}rb/templates/unit`,
+    "../rb/templates/unit",
+    "/rb/templates/unit",
+    "./templates/../templates/unit/",
+  ])(
+    "gives the renderer the files of `path` %s, and its dependencies', as it does for the plain path, and writes nothing outside the render's folders",
+    async (at) => {
+      const plain = await renderedFrom("templates/unit", UNIT)
+      expect(plain.template).toBe("templates/unit")
+      expect(await renderedFrom(at, UNIT)).toEqual(plain)
+    },
+  )
+
+  it.each([".", "../rb", "/rb"])("renders the runbook's own folder for `path` %s", async (at) => {
+    const files = { "boilerplate.yml": "variables: []\n", "a.txt": "a\n" }
+    const { template: from, read } = await renderedFrom(at, files)
+    expect(from).toBe("")
+    expect(Object.keys(read).sort()).toEqual(["a.txt", "boilerplate.yml", "runbook.mdx"])
+  })
+
+  it.each<[string, RunbookFolder | undefined]>([
+    [
+      "has no place in the runbook's folder",
+      { path: "/rb", files: Option.none(), placeOf: () => undefined },
+    ],
+    ["has none to be told, with no folder given", undefined],
+  ])("copies and renders nothing when a file %s", async (_what, runbookFolder) => {
+    const calls: ServiceCall[] = []
+    const fs = recordFileSystem(testFileSystem({ "/away/t/a.txt": "kept" }), calls)
+    const { shape, calls: renders } = renderer(fs)
+    const read = { bytes: new TextEncoder().encode("x"), mode: 0o644 }
+    const failure = await Effect.runPromise(
+      Effect.scoped(
+        Effect.flip(
+          template.renderOutput!(
+            { path: Schema.decodeSync(RunbookPath)("../away/t") },
+            {
+              values: new Map(),
+              outputs: new Map(),
+              sensitive: { values: new Set(), outputs: new Map() },
+              files: new Map(),
+              fileBytes: new Map([
+                ["../away/t/a.txt", read],
+                ["../away/t/boilerplate.yml", read],
+              ]),
+              ...(runbookFolder === undefined ? {} : { runbookFolder }),
+            },
+            "/out",
+          ),
+        ),
+      ).pipe(
+        Effect.provide(Layer.succeed(BoilerplateRenderer, shape)),
+        Effect.provide(Layer.succeed(FileSystem, fs)),
+      ),
+    )
+    expect(failure).toBeInstanceOf(TaskFailed)
+    expect(failure.message).toContain("../away/t/a.txt")
+    expect(failure.message).toContain("isn't in the runbook's folder")
+    expect(renders).toEqual([])
+    expect(writtenOutside(calls)).toEqual([])
+    expect(await Effect.runPromise(fs.readFile("/away/t/a.txt"))).toBe("kept")
   })
 
   it('writes into the repository `repository` names, with `target="worktree"`', async () => {

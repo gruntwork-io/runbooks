@@ -341,7 +341,7 @@ export interface SensitiveReads {
 export interface RunbookFolder {
   /** Its path, as the runbook was opened: a script run by hand reads the folder here. */
   readonly path: string
-  /** Its files by their paths from the folder, as Runbooks last read it; none when the folder was read but passed a limit, was the home folder or a file system root, or could not be listed. */
+  /** Its files by their paths from the folder, as Runbooks last read it; none when no block in the runbook runs a script, so the folder was not read, or when it was read but passed a limit, was the home folder or a file system root, or could not be listed. */
   readonly files: Option.Option<RunbookFiles>
   /** A file's path from the folder, `/` separated, for a `path` as the author wrote it; undefined when it isn't strictly inside the folder. */
   readonly placeOf: (path: string) => string | undefined
@@ -354,7 +354,7 @@ export interface TaskReads {
   readonly sensitive: SensitiveReads
   readonly files: RunbookTexts
   readonly fileBytes: RunbookFiles
-  /** Absent when the folder was not read, because no block in the runbook runs a script: none has a `scripts` source for its props. That is not the same as `files` being none, which means it was read and gave no copy. */
+  /** The engine always gives it. Its `files` are none when the folder was not read or gave no copy. */
   readonly runbookFolder?: RunbookFolder
 }
 
