@@ -1,0 +1,569 @@
+import { describe, expect, it } from "bun:test"
+import { DateTime, Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
+import { BlockId, defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
+import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
+import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
+import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asTask } from "../test-utils/views.ts"
+import { Engine } from "./engine.ts"
+import { Caller, type SettingsChange } from "./protocol.ts"
+import { SettingsStore } from "./settings.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const blockId = Schema.decodeSync(BlockId)
+
+type Place = "folder" | "settings" | "question" | "render"
+
+const gates = new Map<Place, Deferred.Deferred<void>>()
+let held = false
+
+/** Waits at the gate set for `place`, which holds one caller only. */
+const through = (place: Place) =>
+  Effect.suspend(() => {
+    const gate = gates.get(place)
+    if (gate === undefined) return Effect.void
+    gates.delete(place)
+    held = true
+    return Deferred.await(gate)
+  })
+
+const renderedInto: string[] = []
+
+const writer = defineTask({
+  name: "Writer",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["files", "process"],
+  outputs: () => ({}),
+  paths: () => ({ output: { root: "generated" as const, path: "." } }),
+  renderOutput: (_p, reads, into) =>
+    Effect.gen(function* () {
+      renderedInto.push(into)
+      yield* through("render")
+      const fs = yield* FileSystem
+      for (const [name, value] of reads.values) {
+        const text = JSON.stringify(Redacted.value(value)).slice(1, -1)
+        yield* Effect.orDie(fs.writeFile(`${into}/${name}.txt`, `${text}\n`))
+      }
+      for (const [block, outputs] of reads.outputs)
+        for (const [key, value] of outputs)
+          yield* Effect.orDie(
+            fs.writeFile(`${into}/${block}.${key}.txt`, `${String(Redacted.value(value))}\n`),
+          )
+    }),
+  run: (_p, input) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        const { rendered } = input
+        if (rendered === undefined) return yield* Effect.die("A Writer's run is given its render.")
+        const events: TaskEvent<never>[] = []
+        for (const at of rendered.files) {
+          const to = `${input.paths.output}/${at}`
+          yield* Effect.orDie(fs.copyFile(`${rendered.folder}/${at}`, to))
+          events.push({ _tag: "File", path: to, change: "modified" })
+        }
+        return Stream.fromIterable(events)
+      }),
+    ),
+  instruction: () => [],
+})
+
+const asking = defineTask({
+  ...writer,
+  name: "Asking",
+  question: {
+    choices: [{ key: "go", label: "Go", does: "goes on" }],
+    ask: () => Effect.as(through("question"), Option.none()),
+  },
+})
+
+const REGISTRY = { ...TOY_REGISTRY, Writer: writer, Asking: asking }
+
+const runbook = (tag: "Writer" | "Asking") =>
+  [
+    '<GitLogin id="git" form />',
+    [
+      '<Form id="cfg">',
+      "```yaml",
+      "- name: main",
+      "  type: string",
+      "  default: m1",
+      "- name: extra",
+      "  type: string",
+      "  default: e1",
+      "```",
+      "</Form>",
+    ].join("\n"),
+    `<${tag} id="gen" inputsId={["cfg"]} env={{ USER_: "{{ .outputs.git.user }}" }} />`,
+  ].join("\n\n")
+
+const RENEWS_AT = 60_000
+/** Short enough that a question being checked hasn't been given up on when the sign-in moves. */
+const BEFORE_IT = 1_000
+const WARNING = 5 * 60_000
+const account = { user: "one", expiresAt: WARNING + RENEWS_AT }
+
+const providers = {
+  git: () => ({
+    info: {
+      methods: [{ name: "token", label: "Token", fields: [] }],
+      levels: [{ name: "host", label: "Host", chosen: "beforeSignIn" as const }],
+      sources: [],
+      requirements: [],
+      names: ["GITHUB_TOKEN", "user"],
+    },
+    targets: () => Effect.succeed([{ id: "github.com", name: "GitHub" }]),
+    signIn: () =>
+      Stream.make({
+        _tag: "SignedIn" as const,
+        identity: {
+          principal: "me",
+          kind: "user" as const,
+          method: "token",
+          targets: { host: { id: "github.com", name: "GitHub" } },
+        },
+      }),
+    env: Effect.sync(() => ({
+      values: [
+        {
+          name: "user",
+          value: Redacted.make(account.user),
+          sensitive: false,
+          to: ["output" as const],
+          file: false,
+        },
+        {
+          name: "GITHUB_TOKEN",
+          value: Redacted.make("tok-SECRETSECRET"),
+          sensitive: true,
+          to: ["env" as const],
+          file: false,
+        },
+      ],
+      expiresAt: Option.some(DateTime.makeUnsafe(account.expiresAt)),
+    })),
+  }),
+}
+
+const heldFolder = (fs: FileSystemShape): FileSystemShape =>
+  new Proxy(fs, {
+    get(target, key, receiver) {
+      const member = Reflect.get(target, key, receiver)
+      if (typeof member !== "function") return member
+      return (...args: ReadonlyArray<unknown>) => {
+        const effect = Reflect.apply(member, target, args)
+        return Effect.isEffect(effect) && String(args[0]).includes("/generated")
+          ? Effect.andThen(through("folder"), effect as Effect.Effect<unknown>)
+          : effect
+      }
+    },
+  })
+
+const heldSettings = (settings: SettingsChange) =>
+  Layer.effect(
+    SettingsStore,
+    Effect.map(SettingsStore, (store) =>
+      SettingsStore.of({ ...store, get: Effect.andThen(through("settings"), store.get) }),
+    ),
+  ).pipe(Layer.provide(testSettingsStore(settings)))
+
+const turns = Effect.gen(function* () {
+  for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
+})
+
+const settle = Effect.gen(function* () {
+  for (let step = 0; step < 40; step++) {
+    yield* turns
+    yield* TestClock.adjust(10)
+  }
+  yield* turns
+})
+
+const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+  Effect.provideService(command, Caller, { origin: "agent" })
+
+const withEngine = <A, E>(
+  program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+  tag: "Writer" | "Asking" = "Writer",
+): Promise<A> => {
+  gates.clear()
+  held = false
+  renderedInto.length = 0
+  account.user = "one"
+  account.expiresAt = WARNING + RENEWS_AT
+  return Effect.runPromise(
+    program.pipe(
+      Effect.provide(
+        Engine.layer({
+          registry: REGISTRY,
+          appVersion: "0.31.0",
+          workingFolders: "/work",
+          stateFolders: "/state",
+          processEnvironment: {},
+        }),
+      ),
+      Effect.provide(testCredentialProviders(providers, [])),
+      Effect.provide(heldSettings({ autoAccept: false, agentAccess: true })),
+      Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
+      Effect.provide(testSessionStore({})),
+      Effect.provide(
+        Layer.succeed(FileSystem, heldFolder(testFileSystem({ [RUNBOOK]: runbook(tag) }, ["/rb"]))),
+      ),
+      Effect.provideService(Caller, { origin: "person" }),
+      Effect.provide(TestClock.layer()),
+    ),
+  )
+}
+
+/** A block that ran, and whose next files would change `main.txt` and `extra.txt`. */
+const changed = Effect.gen(function* () {
+  const engine = yield* Engine
+  const fs = yield* FileSystem
+  const settings = yield* SettingsStore
+  const result = yield* engine.openSession({ path: RUNBOOK })
+  if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join("\n"))
+  const { session, trust } = result.session
+  yield* engine.trustSession({ session, hash: trust.hash })
+  const target = (block: string) => ({ session, block: blockId(block) })
+  yield* settle
+  yield* engine.actOnCredential({
+    ...target("git"),
+    action: { _tag: "SignIn", method: "token", fields: {}, targets: { host: "github.com" } },
+  })
+  yield* settle
+  yield* engine.runBlock(target("cfg"))
+  yield* settle
+  yield* engine.runBlock(target("gen"))
+  yield* settle
+  yield* engine.setValues({ ...target("cfg"), values: { main: "m2", extra: "e2" } })
+  yield* settle
+  const next = yield* engine.getNextFiles(target("gen"))
+  return {
+    engine,
+    session,
+    target,
+    version: next.version,
+    setSettings: (change: SettingsChange) => settings.change(change),
+    change: (change: SettingsChange) => Effect.andThen(settings.change(change), settle),
+    onDisk: Effect.forEach(["main.txt", "extra.txt", "git.user.txt"], (file) =>
+      Effect.map(fs.readFile(`/work/${session}/generated/${file}`), (text) => text.trim()),
+    ),
+    events: Effect.map(engine.readEvents({ session, timeoutMillis: 0 }), (page) =>
+      page.events.map(({ event }) => event),
+    ),
+    status: Effect.map(engine.getBlock(target("gen")), (view) => asTask(view).status),
+    renders: Effect.filter(renderedInto, (folder) => fs.exists(folder)),
+    nextFiles: Effect.result(engine.getNextFiles(target("gen"))),
+    accept: (files: readonly [string, ...string[]]) =>
+      engine.acceptNextFiles({ ...target("gen"), nextFilesVersion: next.version, files }),
+    acceptAll: engine.runBlock({ ...target("gen"), nextFilesVersion: next.version }),
+    close: engine.closeSession({ session }),
+  }
+})
+
+type Changed = Effect.Success<typeof changed>
+
+const runs = (rb: Changed) =>
+  Effect.map(
+    rb.events,
+    (events) =>
+      events.filter(
+        (event) =>
+          event._tag === "BlockStatusChanged" &&
+          event.block === blockId("gen") &&
+          event.status._tag === "Running",
+      ).length,
+  )
+
+const BEFORE = ["m1", "e1", "one"]
+const REFUSED = { _tag: "Refused", reason: { _tag: "NextFilesChanged" } } as const
+
+type Needs = Engine | Caller | SettingsStore
+type Pressed = Effect.Effect<unknown, unknown, Needs>
+
+interface Who {
+  readonly name: string
+  readonly meetsQuestion: boolean
+  /** Its accept, ready to be pressed: what it answers once it ends. */
+  readonly press: (rb: Changed) => Effect.Effect<Pressed, unknown, Needs>
+  readonly refused: (rb: Changed, answer: unknown) => Effect.Effect<void, unknown>
+  readonly accepted: string[]
+}
+
+const ALL = ["m2", "e2", "one"]
+
+const refusedAnswer = (_: Changed, answer: unknown) =>
+  Effect.sync(() => expect(answer).toEqual(REFUSED))
+
+/** The agent has read the values the person entered, as its run needs. */
+const agentReady = (rb: Changed, confirmAgentRuns: boolean) =>
+  Effect.gen(function* () {
+    yield* rb.change({ confirmAgentRuns })
+    yield* asAgent(rb.engine.confirmValues(rb.target("cfg")))
+    yield* settle
+  })
+
+const AGENT_RUN = (rb: Changed) => rb.engine.runBlock(rb.target("gen"))
+
+const PERSON_ONE: Who = {
+  name: "a person's Accept of one file",
+  meetsQuestion: true,
+  press: (rb) => Effect.succeed(rb.accept(["extra.txt"])),
+  refused: refusedAnswer,
+  accepted: ["m1", "e2", "one"],
+}
+
+const PERSON_ALL: Who = {
+  name: "a person's Accept all",
+  meetsQuestion: true,
+  press: (rb) => Effect.succeed(rb.acceptAll),
+  refused: refusedAnswer,
+  accepted: ALL,
+}
+
+const AUTO: Who = {
+  name: "auto-accept",
+  // A block with a question is never auto-accepted.
+  meetsQuestion: false,
+  press: (rb) => Effect.succeed(rb.setSettings({ autoAccept: true })),
+  refused: (rb) =>
+    Effect.gen(function* () {
+      expect(yield* runs(rb)).toBe(1)
+    }),
+  accepted: ALL,
+}
+
+const AGENT: Who = {
+  name: "an agent's run",
+  meetsQuestion: true,
+  press: (rb) =>
+    Effect.gen(function* () {
+      yield* agentReady(rb, false)
+      return asAgent(AGENT_RUN(rb))
+    }),
+  refused: refusedAnswer,
+  accepted: ALL,
+}
+
+const APPROVED: Who = {
+  name: "an agent's run a person approves",
+  meetsQuestion: true,
+  press: (rb) =>
+    Effect.gen(function* () {
+      yield* agentReady(rb, true)
+      const asked = yield* asAgent(rb.engine.runBlock(rb.target("gen")))
+      if (asked._tag !== "AwaitingApproval") throw new Error(`Expected an approval: ${asked._tag}`)
+      return rb.engine.resolveApproval({
+        session: rb.session,
+        approval: asked.approval,
+        approve: true,
+      })
+    }),
+  refused: (rb) =>
+    Effect.gen(function* () {
+      const events = yield* rb.events
+      expect(
+        events.flatMap((event) => (event._tag === "ApprovalResolved" ? [event.approved] : [])),
+      ).toEqual([false])
+    }),
+  accepted: ALL,
+}
+
+const WHO = [PERSON_ONE, PERSON_ALL, AUTO, AGENT, APPROVED]
+
+interface Ending {
+  readonly name: string
+  readonly end: () => void
+  /** What the next files are while the accept is still held. */
+  readonly during: "rendered anew" | "still rendering" | "gone"
+}
+
+const RENEWS: Ending = {
+  name: "a sign-in renews with another value",
+  end: () => {
+    account.user = "two"
+    account.expiresAt = WARNING * 100
+  },
+  during: "rendered anew",
+}
+
+const RENEWS_SLOWLY: Ending = {
+  ...RENEWS,
+  name: "a sign-in renews and the new render isn't there yet",
+  during: "still rendering",
+}
+
+const EXPIRES: Ending = {
+  name: "a sign-in expires",
+  end: () => {
+    account.expiresAt = 0
+  },
+  during: "gone",
+}
+
+/** Presses, holds the accept at `place`, does `meanwhile`, and lets it end. */
+const pressedThrough = (
+  rb: Changed,
+  who: Who,
+  place: Place,
+  meanwhile: Effect.Effect<unknown, unknown, Needs>,
+) =>
+  Effect.gen(function* () {
+    const press = yield* who.press(rb)
+    yield* TestClock.setTime(RENEWS_AT - BEFORE_IT)
+    const gate = yield* Deferred.make<void>()
+    // The settings are read all along, so only the read after the folder's is held.
+    const first = place === "settings" ? "folder" : place
+    const firstGate = place === "settings" ? yield* Deferred.make<void>() : gate
+    held = false
+    gates.set(first, firstGate)
+    const pressed = yield* Effect.forkChild(press)
+    yield* settle
+    if (place === "settings") {
+      expect(held).toBe(true)
+      held = false
+      gates.set("settings", gate)
+      yield* Deferred.succeed(firstGate, undefined)
+      yield* settle
+    }
+    expect(held).toBe(true)
+    yield* meanwhile
+    yield* Deferred.succeed(gate, undefined)
+    yield* settle
+    const answer = yield* Fiber.join(pressed)
+    yield* settle
+    return answer
+  })
+
+for (const place of ["folder", "settings", "question"] as const) {
+  describe(`while the ${place} ${place === "settings" ? "are" : "is"} read`, () => {
+    for (const who of WHO) {
+      if (place === "question" && !who.meetsQuestion) continue
+      const tag = place === "question" ? "Asking" : "Writer"
+
+      for (const ending of [RENEWS, RENEWS_SLOWLY, EXPIRES]) {
+        it(`${who.name} writes nothing once ${ending.name}`, async () => {
+          await withEngine(
+            Effect.gen(function* () {
+              const rb = yield* changed
+              const slow = yield* Deferred.make<void>()
+              const answer = yield* pressedThrough(
+                rb,
+                who,
+                place,
+                Effect.gen(function* () {
+                  // The new render's own auto-accept is a later one, of files as they are then.
+                  if (who === AUTO) yield* rb.setSettings({ autoAccept: false })
+                  if (ending.during === "still rendering") gates.set("render", slow)
+                  ending.end()
+                  yield* TestClock.adjust(BEFORE_IT)
+                  yield* settle
+                  const now = yield* rb.nextFiles
+                  expect(now._tag === "Success" && now.success.version !== rb.version).toBe(
+                    ending.during === "rendered anew",
+                  )
+                }),
+              )
+              yield* Deferred.succeed(slow, undefined)
+              yield* settle
+              yield* who.refused(rb, answer)
+              expect(yield* rb.onDisk).toEqual(BEFORE)
+              expect(yield* rb.renders).toEqual(
+                ending.during === "gone" ? [] : renderedInto.slice(-1),
+              )
+              yield* rb.close
+              expect(yield* rb.renders).toEqual([])
+            }),
+            tag,
+          )
+        })
+      }
+
+      it(`${who.name} writes what it should when nothing changes`, async () => {
+        await withEngine(
+          Effect.gen(function* () {
+            const rb = yield* changed
+            yield* pressedThrough(rb, who, place, Effect.void)
+            expect(yield* rb.onDisk).toEqual(who.accepted)
+            expect(yield* runs(rb)).toBe(2)
+            expect(yield* rb.status).toEqual({ _tag: "Done", outcome: "success" })
+          }),
+          tag,
+        )
+      })
+    }
+  })
+}
+
+describe("an agent's run that would wait for approval", () => {
+  for (const ending of [RENEWS, EXPIRES]) {
+    it(`asks for none of files already let go once ${ending.name}`, async () => {
+      await withEngine(
+        Effect.gen(function* () {
+          const rb = yield* changed
+          yield* agentReady(rb, true)
+          const waits: Who = { ...AGENT, press: () => Effect.succeed(asAgent(AGENT_RUN(rb))) }
+          const answer = yield* pressedThrough(
+            rb,
+            waits,
+            "folder",
+            Effect.gen(function* () {
+              ending.end()
+              yield* TestClock.adjust(BEFORE_IT)
+              yield* settle
+            }),
+          )
+          expect(answer).toEqual(REFUSED)
+          expect(yield* rb.onDisk).toEqual(BEFORE)
+        }),
+      )
+    })
+  }
+})
+
+describe("an accept of next files that comes after the render was let go", () => {
+  const after: ReadonlyArray<
+    readonly [string, (rb: Changed) => Effect.Effect<unknown, unknown, FileSystem | Caller>]
+  > = [
+    [
+      "a reload",
+      (rb) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          yield* fs.writeFile(RUNBOOK, `${runbook("Writer")}\n\nMore.\n`)
+          yield* rb.engine.reloadRunbook(rb.session, "read")
+        }),
+    ],
+    ["a reset", (rb) => rb.engine.resetBlock(rb.target("gen"))],
+  ]
+
+  for (const [name, happens] of after) {
+    it(`answers NextFilesChanged and writes nothing: ${name}`, async () => {
+      await withEngine(
+        Effect.gen(function* () {
+          const rb = yield* changed
+          yield* happens(rb)
+          yield* settle
+          expect(yield* rb.accept(["extra.txt"])).toEqual(REFUSED)
+          expect(yield* rb.acceptAll).toEqual(REFUSED)
+          yield* settle
+          expect(yield* rb.onDisk).toEqual(BEFORE)
+          yield* rb.close
+          expect(yield* rb.renders).toEqual([])
+        }),
+      )
+    })
+  }
+})

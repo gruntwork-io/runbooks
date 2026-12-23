@@ -4271,7 +4271,8 @@ const openSession = Effect.fnUntraced(function* (
       const again = yield* Effect.result(
         trust.runner.readNextFiles(kept.folder, kept.output, kept.owned, kept.cut === true),
       )
-      if (Result.isSuccess(again) && again.success.disk === kept.read.disk) return kept
+      if (Result.isSuccess(again) && again.success.disk === kept.read.disk)
+        return records.get(slot.index)?.nextFiles?.kept === kept ? kept : undefined
       return yield* update((): KeptRender | undefined => {
         const held = records.get(slot.index)?.nextFiles
         if (held === undefined || held.kept !== kept) return undefined
@@ -4297,6 +4298,7 @@ const openSession = Effect.fnUntraced(function* (
     { readonly _tag: "Changed" } | { readonly _tag: "Same"; readonly kept: KeptRender } | undefined
   > =>
     Effect.gen(function* () {
+      // No version to hold the run to, so it renders anew.
       if (version === undefined && (origin !== "agent" || !updatesRender(slot))) return undefined
       const kept = yield* keptAgain(slot)
       return kept === undefined || (version !== undefined && kept.version !== version)
@@ -4313,11 +4315,11 @@ const openSession = Effect.fnUntraced(function* (
 
   const overwritesEdit = (kept: KeptRender): boolean => kept.read.edited.length > 0
 
-  const takeKept = (index: number): KeptRender | undefined => {
+  const takeKept = (index: number, render: KeptRender): boolean => {
     const held = records.get(index)?.nextFiles
-    const kept = held?.kept
-    if (held !== undefined) held.kept = undefined
-    return kept
+    if (held?.kept !== render) return false
+    held.kept = undefined
+    return true
   }
 
   const nextRunChanged = (slot: Slot, version: NextRunVersion | undefined): Refusal | undefined =>
@@ -5151,11 +5153,10 @@ const openSession = Effect.fnUntraced(function* (
     if (Option.isNone(slot.runnable)) return Effect.void
     const runnable = slot.runnable.value
     return Effect.suspend(() => {
-      const kept = takeKept(slot.index)
-      if (kept === undefined) return Effect.void
+      if (!takeKept(slot.index, accepts.kept)) return Effect.void
       return start(slot, runnable, undefined, undefined, accepts, "person").pipe(
         Effect.onExit((exit) =>
-          Exit.isSuccess(exit) ? Effect.void : Scope.close(kept.scope, Exit.void),
+          Exit.isSuccess(exit) ? Effect.void : Scope.close(accepts.kept.scope, Exit.void),
         ),
         Effect.asVoid,
       )
@@ -7371,19 +7372,22 @@ const openSession = Effect.fnUntraced(function* (
             // The checks above wait, and a run that ends meanwhile can start a render.
             const late = stillRendering(slot)
             if (late !== undefined) return { _tag: "Refused", reason: late } as const
-            const kept = files === undefined ? undefined : takeKept(slot.index)
+            if (files !== undefined && !takeKept(slot.index, files.kept))
+              return { _tag: "Refused", reason: { _tag: "NextFilesChanged" } } as const
             return yield* start(
               slot,
               runnable,
               answer?.choice,
               files === undefined ? failedCheck(slot) : undefined,
-              kept === undefined ? undefined : acceptsOf(slot.index, kept, policy, accepting),
+              files === undefined
+                ? undefined
+                : acceptsOf(slot.index, files.kept, policy, accepting),
               origin,
             ).pipe(
               Effect.onExit((exit) =>
-                kept === undefined || Exit.isSuccess(exit)
+                files === undefined || Exit.isSuccess(exit)
                   ? Effect.void
-                  : Scope.close(kept.scope, Exit.void),
+                  : Scope.close(files.kept.scope, Exit.void),
               ),
             )
           }),
@@ -7703,7 +7707,9 @@ const openSession = Effect.fnUntraced(function* (
                     files?._tag === "Changed" ||
                     questionStale ||
                     (approve && asked._tag === "run" && stillRendering(slot) !== undefined) ||
-                    (approve && asked._tag === "run" && asked.copy !== copyFor(slot))
+                    (approve && asked._tag === "run" && asked.copy !== copyFor(slot)) ||
+                    // Last: it takes the render, which only a run that starts may do.
+                    (files?._tag === "Same" && !takeKept(slot.index, files.kept))
                   if (stale) {
                     emit(withdrawn(held))
                     return "withdrawn" as const
@@ -7715,7 +7721,7 @@ const openSession = Effect.fnUntraced(function* (
                 if (settled === "withdrawn" || !approve) return
                 switch (asked._tag) {
                   case "run": {
-                    const kept = files === undefined ? undefined : takeKept(slot.index)
+                    const kept = files?._tag === "Same" ? files.kept : undefined
                     yield* start(
                       slot,
                       asked.runnable,
