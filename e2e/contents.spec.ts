@@ -249,10 +249,7 @@ test.describe("Contents", () => {
     await closed(page)
 
     // The Files panel covers the runbook at this width.
-    await page
-      .getByRole("group", { name: "Show the runbook or its files" })
-      .getByRole("button", { name: "Code" })
-      .click()
+    await page.locator(".header-files").click()
     await expect(page.locator(".runbook")).toBeHidden()
     await shortcut(page)
     await row(page, "Change record").click()

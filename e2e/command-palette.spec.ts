@@ -385,7 +385,7 @@ test.describe("Command palette's headings in notes and parts", () => {
     await expect(runbookHeading(page, "Only on the left")).not.toHaveCSS("display", "none")
 
     await test.step("a part that shows, under Files", async () => {
-      await page.locator(".files-narrow-toggle").getByRole("button", { name: "Code" }).click()
+      await page.locator(".header-files").click()
       await expect(paneOf(page)).toBeHidden()
       await jumpTo(page, "only on the left")
       await expectLanded(page, "Only on the left")
