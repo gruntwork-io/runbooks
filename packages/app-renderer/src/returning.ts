@@ -13,7 +13,7 @@ import type { PageMoves } from "./pages.tsx"
 import type { Sections } from "./palette/sections.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { type At, keepPlace, type Place } from "./place.ts"
-import { scrollParent } from "./scrolling.ts"
+import { lastReached, scrollParent } from "./scrolling.ts"
 import { landOnStep, openAround } from "./step.ts"
 import { TRUST_TITLE } from "./trustPrompt.tsx"
 
@@ -105,12 +105,11 @@ function measured({ article, scroller, section, landmarks }: Shown): At {
       if (start >= bar - 1) return PAGE_START
     }
   }
-  let last: { readonly top: number; readonly at: At } | undefined
-  for (const { element, at } of landmarks) {
-    if (!isDrawn(element) || (section !== null && !follows(section, element))) continue
-    const reached = element.getBoundingClientRect().top
-    if (reached <= line && (last === undefined || reached >= last.top)) last = { top: reached, at }
-  }
+  const last = lastReached(
+    landmarks,
+    line,
+    (element) => section === null || follows(section, element),
+  )
   return last?.at ?? (section === null ? TOP : PAGE_START)
 }
 

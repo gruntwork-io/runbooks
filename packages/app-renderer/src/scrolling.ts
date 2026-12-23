@@ -1,3 +1,5 @@
+import { isDrawn } from "./find/matches.ts"
+
 export function scrollParent(element: HTMLElement): HTMLElement | null {
   const view = element.ownerDocument.defaultView
   for (let at = element.parentElement; at !== null; at = at.parentElement) {
@@ -11,6 +13,21 @@ export const scrollPaddingTopOf = (element: Element): number =>
   Number.parseFloat(
     element.ownerDocument.defaultView?.getComputedStyle(element).scrollPaddingTop ?? "",
   ) || 0
+
+/** Of the marks that are drawn, the lowest whose top is at or above the line. */
+export function lastReached<T extends { readonly element: Element }>(
+  marks: Iterable<T>,
+  line: number,
+  within: (element: Element) => boolean = () => true,
+): T | undefined {
+  let last: { readonly top: number; readonly mark: T } | undefined
+  for (const mark of marks) {
+    if (!isDrawn(mark.element) || !within(mark.element)) continue
+    const top = mark.element.getBoundingClientRect().top
+    if (top <= line && (last === undefined || top >= last.top)) last = { top, mark }
+  }
+  return last?.mark
+}
 
 /** Centring what is taller than the room there is would put its top out of view. */
 export function bringIntoView(element: HTMLElement, position: ScrollLogicalPosition): void {

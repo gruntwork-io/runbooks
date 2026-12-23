@@ -20,7 +20,7 @@ import { useTrustAsked } from "./trustPrompt.tsx"
 const NONE = "No step can be done now"
 
 // A dialog, a menu or the palette, for as long as it isn't on its way out.
-const OVER_THE_PAGE =
+export const OVER_THE_PAGE =
   ':is([role="dialog"], [role="alertdialog"], [role="menu"]):not([data-state="closed"])'
 
 type Next =
@@ -29,7 +29,8 @@ type Next =
   | { readonly _tag: "None" }
   | { readonly _tag: "Step"; readonly step: CountedStep }
 
-function useNext(document: DocumentView, progress: StepCount): Next | undefined {
+/** Where Next step would go, while a step is left. */
+export function useNext(document: DocumentView, progress: StepCount): Next | undefined {
   const asked = useTrustAsked(document)
   const known = useShownViews() !== undefined
   const trust = useTrust()

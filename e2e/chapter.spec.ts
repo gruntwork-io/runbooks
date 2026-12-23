@@ -196,7 +196,7 @@ const zoom = (app: ElectronApplication, factor: number) =>
 
 const contents = async (page: Page) => {
   await barOf(page).getByRole("button", { name: "Contents" }).click()
-  return page.getByRole("menu", { name: "Contents" }).getByRole("menuitem")
+  return page.getByRole("menu", { name: "Contents" }).locator('[data-kind="chapter"]')
 }
 
 test.describe("Chapter in the window", () => {
@@ -240,7 +240,7 @@ test.describe("Chapter in the window", () => {
       /Verify\s*0\/2/,
     ])
     await expect(
-      page.getByRole("menuitem", { name: /Set up/ }).getByRole("img", { name: "Done" }),
+      page.getByRole("menuitem", { name: /Set up/ }).locator(".contents-tick"),
     ).toBeVisible()
     await page.keyboard.press("Escape")
 

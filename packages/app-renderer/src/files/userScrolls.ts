@@ -20,7 +20,10 @@ const scrollsByKey = (event: KeyboardEvent): boolean => {
   if (!SCROLL_KEYS.has(event.key)) return false
   const target = event.target instanceof Element ? event.target : null
   if (target?.closest(FIELDS)) return false
-  return event.key !== " " || !target?.closest("button, a[href], [role=button], [role=treeitem]")
+  return (
+    event.key !== " " ||
+    !target?.closest("button, a[href], [role=button], [role=treeitem], [role=menuitem]")
+  )
 }
 
 export function useUserScrolls(

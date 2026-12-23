@@ -3,6 +3,7 @@ import { ignoreHeldKey } from "./heldKey.ts"
 
 // In the order the header has them.
 const PASSING = [
+  ".header-contents",
   ".header-failed",
   ".header-cant-run",
   ".title-bar-session",

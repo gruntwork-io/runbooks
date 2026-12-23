@@ -35,6 +35,7 @@ function published() {
     trust: undefined,
     nextStep: undefined,
     sessionFolder: undefined,
+    contents: undefined,
   }
 }
 

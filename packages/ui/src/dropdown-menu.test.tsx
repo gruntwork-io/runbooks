@@ -140,6 +140,24 @@ describe("the kit's menu", () => {
     expect(outside).toContain(screen.getByRole("button", { name: "Elsewhere" }))
   })
 
+  it("knows its trigger when the caller names the menu itself", async () => {
+    render(
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger>Download</DropdownMenuTrigger>
+        <DropdownMenuContent aria-label="Formats" aria-labelledby={undefined}>
+          <DropdownMenuItem>Raw</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    )
+    const user = userEvent.setup()
+    await user.click(trigger())
+    expect(screen.queryByRole("menu", { name: "Formats" })).not.toBeNull()
+    await user.click(trigger())
+    expect(expanded()).toBe("false")
+    await user.click(trigger())
+    expect(expanded()).toBe("true")
+  })
+
   it("gives its caller's ref the menu's content", async () => {
     const contentRef = createRef<HTMLDivElement>()
     render(<Menu chosen={[]} contentRef={contentRef} />)

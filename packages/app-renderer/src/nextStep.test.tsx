@@ -198,6 +198,7 @@ describe("Next step", () => {
       (button) => button.getAttribute("aria-label") ?? button.textContent,
     )
     expect(names).toEqual([
+      "0 of 3 steps done. Show contents",
       "1 failed. Go to that step.",
       "Session steps",
       "Go to next step: First",
@@ -272,6 +273,25 @@ describe("Next step", () => {
     expect(focused()).toBe(document.body)
     expect(commands.run("nextStep")).toBe(false)
   })
+
+  it.each([
+    ["the session has ended", { ended: "This session is closed." }, ["done", "notDone", "notDone"]],
+    [
+      "every step is done",
+      { blocks: viewsOf({ one: DONE, two: DONE, three: DONE }) },
+      ["done", "done", "done"],
+    ],
+  ])(
+    "leaves Contents each step's state and no next step when %s, its button still there",
+    async (_, live, signs) => {
+      const { commands } = await page({ ...READ, blocks: viewsOf({ one: DONE }), ...live })
+      const rows = commands.published.get().contents!.rows.filter((row) => row.kind === "step")
+      expect(rows.map((row) => [row.sign, row.next])).toEqual<unknown>(
+        signs.map((sign) => [sign, false]),
+      )
+      expect(screen.getByRole("button", { name: /Show contents$/ })).not.toBeNull()
+    },
+  )
 
   it("moves the focus on a press once, however long it is held", async () => {
     await page()

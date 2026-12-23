@@ -322,7 +322,7 @@ test.describe("what failed or runs", () => {
     await expect(failed(page)).toHaveCount(0)
   })
 
-  test("leaves four stops of Tab before the page, and one for each problem", async ({
+  test("leaves five stops of Tab before the page, and one for each problem", async ({
     launch,
   }, testInfo) => {
     const { app, page } = await opened(
@@ -347,6 +347,7 @@ test.describe("what failed or runs", () => {
       stops.push(stop)
     }
     expect(stops).toEqual([
+      "0 of 2 steps done. Show contents",
       "1 failed. Go to that step.",
       "1 can't run. Go to that step.",
       expect.stringMatching(/^Session /),

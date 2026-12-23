@@ -4,6 +4,7 @@ import type { View } from "@runbooks/blocks/viewMap"
 import {
   BlockView,
   DocumentView,
+  type EngineClient,
   ViewDataView,
   SessionSummary,
   type ShownView,
@@ -28,6 +29,7 @@ const { FollowingContext } = await import("./following.ts")
 const { ViewsContext } = await import("./frame.tsx")
 const { Runbook } = await import("./runbook.tsx")
 const { BlockLink } = await import("./blockLink.tsx")
+const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
 afterEach(cleanup)
 
 type TreeNode = DocumentView["tree"]
@@ -180,11 +182,13 @@ function page(
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   render(
-    <FollowingContext value={following}>
-      <ViewsContext value={{ Part: PartView, ...views }}>
-        <Runbook session={session} document={document} />
-      </ViewsContext>
-    </FollowingContext>,
+    <WindowCommandsContext value={makeWindowCommands({} as EngineClient, [])}>
+      <FollowingContext value={following}>
+        <ViewsContext value={{ Part: PartView, ...views }}>
+          <Runbook session={session} document={document} />
+        </ViewsContext>
+      </FollowingContext>
+    </WindowCommandsContext>,
     into === undefined ? undefined : { container: into },
   )
   return live
@@ -208,6 +212,13 @@ const settled = () =>
 
 const bar = () => screen.getByRole("navigation", { name: "Parts" })
 const position = () => bar().querySelector(".page-position")?.textContent
+
+const chapterRows = () =>
+  within(screen.getByRole("menu", { name: "Contents" }))
+    .getAllByRole("menuitem")
+    .filter((item) => item.dataset["kind"] !== "step")
+
+const ticked = (item: Element | undefined) => item?.querySelector(".contents-tick") != null
 
 async function scrolls(during: () => Promise<void> | void) {
   const asked: Array<readonly [string, unknown]> = []
@@ -323,7 +334,7 @@ describe("a runbook's pages", () => {
     const contents = screen.getByRole("button", { name: "Contents" })
     const choose = async (number: number) => {
       await user.click(contents)
-      await user.click(within(screen.getByRole("menu")).getAllByRole("menuitem")[number]!)
+      await user.click(chapterRows()[number]!)
       await settled()
       expect(screen.queryByRole("menu")).toBeNull()
     }
@@ -331,7 +342,7 @@ describe("a runbook's pages", () => {
     expect(inFocus()).toBe(pages()[2] ?? null)
     await user.click(contents)
     // The pointer leaving an item focuses the menu, which is on its way out.
-    fireEvent.click(within(screen.getByRole("menu")).getAllByRole("menuitem")[1]!)
+    fireEvent.click(chapterRows()[1]!)
     ;(inFocus() as HTMLElement).blur()
     await settled()
     expect(inFocus()).toBe(pages()[1] ?? null)
@@ -381,9 +392,8 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 2 of 3 · Part 2")
 
     await user.click(screen.getByRole("button", { name: "Contents" }))
-    const contents = screen.getByRole("menu", { name: "Contents" })
-    const items = within(contents).getAllByRole("menuitem")
-    expect(items.map((item) => item.getAttribute("aria-current"))).toEqual([null, "page", null])
+    const items = chapterRows()
+    expect(items.map((item) => item.getAttribute("aria-current"))).toEqual([null, "location", null])
     await user.click(items[0]!)
     expect(position()).toBe("Part 1 of 3 · One")
     expect(hidden()).toEqual([false, true, true])
@@ -403,21 +413,21 @@ describe("a runbook's pages", () => {
       ]),
     )
     await user.click(screen.getByRole("button", { name: "Contents" }))
-    const items = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem")
+    const items = chapterRows()
     expect(items.map((item) => item.textContent)).toEqual(["One1/1", "2Part 20/1", "3Three1/2"])
-    expect(items.map((item) => within(item).queryByRole("img", { name: "Done" }) !== null)).toEqual(
-      [true, false, false],
-    )
-    expect(items.map((item) => item.hasAttribute("data-done"))).toEqual([true, false, false])
+    expect(items.map(ticked)).toEqual([true, false, false])
+    expect(items.map((item) => item.querySelector("[data-done]") !== null)).toEqual([
+      true,
+      false,
+      false,
+    ])
     cleanup()
 
     page(documentOf([at(0), at(4, at(5))]), new Map([["third", viewOf("third", done)]]))
     await user.click(screen.getByRole("button", { name: "Contents" }))
-    const listed = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem")
+    const listed = chapterRows()
     expect(listed.map((item) => item.textContent)).toEqual(["1One", "Three1/1"])
-    expect(
-      listed.map((item) => within(item).queryByRole("img", { name: "Done" }) !== null),
-    ).toEqual([false, true])
+    expect(listed.map(ticked)).toEqual([false, true])
   })
 
   it("gives a page with a step that can't run no mark, and tells a screen reader how many can't", async () => {
@@ -440,12 +450,10 @@ describe("a runbook's pages", () => {
     )
     page(document, new Map([["third", viewOf("third", done)]]))
     await user.click(screen.getByRole("button", { name: "Contents" }))
-    const third = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole(
-      "menuitem",
-    )[2]!
-    expect(third.textContent).toBe("3Three1/2, 1 can't run")
-    expect(third.querySelector(".sr-only")?.textContent).toBe(", 1 can't run")
-    expect(within(third).queryByRole("img", { name: "Done" })).toBeNull()
+    const third = chapterRows()[2]!
+    expect(third.textContent).toBe("3Three1/2")
+    expect(third.getAttribute("aria-label")).toBe("Part 3: Three, 1 of 2 steps done, 1 can't run")
+    expect(ticked(third)).toBe(false)
   })
 
   it("counts a step the engine hides in neither done nor total until it shows, and in instruction mode, where nothing hides", async () => {
@@ -458,10 +466,7 @@ describe("a runbook's pages", () => {
     const fourthHidden = new Map<number, ShownView>([[6, { index: 6, hidden: true }]])
     const third = async () => {
       await user.click(screen.getByRole("button", { name: "Contents" }))
-      const item = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole(
-        "menuitem",
-      )[2]
-      return item?.textContent
+      return chapterRows()[2]?.textContent
     }
     page(THREE, views, fourthHidden)
     expect(await third()).toBe("Three1/1")
@@ -491,9 +496,7 @@ describe("a runbook's pages", () => {
       const live = page(THREE, views)
       act(() => live.set({ ...live.get(), instructionMode }))
       await user.click(screen.getByRole("button", { name: "Contents" }))
-      const listed = within(screen.getByRole("menu", { name: "Contents" }))
-        .getAllByRole("menuitem")
-        .map((item) => item.textContent)
+      const listed = chapterRows().map((item) => item.textContent)
       cleanup()
       return listed
     }
@@ -512,13 +515,8 @@ describe("a runbook's pages", () => {
     const contents = async (outcome: string) => {
       page(finishing, new Map([["first", viewOf("first", { status: { _tag: "Done", outcome } })]]))
       await user.click(screen.getByRole("button", { name: "Contents" }))
-      const first = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole(
-        "menuitem",
-      )[0]
-      const shown = {
-        text: first?.textContent,
-        mark: first !== undefined && within(first).queryByRole("img", { name: "Done" }) !== null,
-      }
+      const first = chapterRows()[0]
+      const shown = { text: first?.textContent, mark: ticked(first) }
       cleanup()
       return shown
     }
@@ -532,9 +530,7 @@ describe("a runbook's pages", () => {
     const styles = () => globalThis.document.querySelectorAll("style").length
     const before = styles()
     await user.click(screen.getByRole("button", { name: "Contents" }))
-    expect(
-      within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem"),
-    ).toHaveLength(3)
+    expect(chapterRows()).toHaveLength(3)
     expect(styles()).toBe(before)
   })
 

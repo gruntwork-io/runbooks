@@ -2,16 +2,26 @@ import { useContext, useLayoutEffect, useRef } from "react"
 import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { PagesContext } from "./blockLink.tsx"
-import { useDocument, useEnded, useInstructionMode, useShownViews } from "./following.ts"
+import { useHere } from "./contents/here.ts"
+import { contentsRowsOf } from "./contents/rows.ts"
+import {
+  useBlockViews,
+  useDocument,
+  useEnded,
+  useInstructionMode,
+  useShownViews,
+} from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { IssuesBar } from "./issues.tsx"
 import { lendFocus } from "./lendFocus.ts"
 import { Markdown, unknownParts } from "./markdown.tsx"
+import { useNext } from "./nextStep.tsx"
 import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
 import { sectionsOf, shownSections } from "./palette/sections.ts"
 import { usePublished, WindowCommandsContext } from "./palette/windowCommands.ts"
 import type { Place } from "./place.ts"
+import { useProgress } from "./progress.tsx"
 import { useReturning } from "./returning.ts"
 import { runbookNameOf } from "./titleBar.tsx"
 import { TrustAsked, TrustPrompt } from "./trustPrompt.tsx"
@@ -81,8 +91,23 @@ export function Runbook({
     unfolded: pages.unfolded,
     place,
   })
-  const listed = shownSections(sections.list, useShownViews(), instructionMode)
+  const shownViews = useShownViews()
+  const listed = shownSections(sections.list, shownViews, instructionMode)
   usePublished("navigation", navigationOf(listed, pages.moves, pages.pages))
+  const progress = useProgress(opened)
+  const next = useNext(document, progress)
+  const rows = contentsRowsOf({
+    document,
+    sections,
+    listed,
+    steps: progress.steps,
+    views: useBlockViews(),
+    shownViews,
+    chapter: pages.moves?.current ?? 0,
+    next: next?._tag === "Step" ? next.step.index : undefined,
+  })
+  const here = useHere(article, rows)
+  usePublished("contents", rows === undefined ? undefined : { rows, here })
   return (
     <PagesContext value={pages.pages}>
       <article className="runbook markdown-body" ref={article}>
