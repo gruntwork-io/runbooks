@@ -1,7 +1,8 @@
 import { defaultFilter } from "cmdk"
-import { CheckIcon, type LucideIcon } from "lucide-react"
+import { BookMarked, CheckIcon, Hash, type LucideIcon } from "lucide-react"
 import {
   type KeyboardEvent,
+  type PointerEvent,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -17,11 +18,17 @@ import {
   CommandList,
   CommandShortcut,
 } from "@runbooks/ui/command"
+import { markedOneLine } from "@runbooks/core/protocol"
+import { SIGNS } from "../contents/contentsRows.tsx"
+import type { Sign } from "../contents/rows.ts"
 import { FIND_BAR_WAITS } from "../find/findBar.tsx"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { ignoreHeldKey, sendKey } from "../heldKey.ts"
+import { ScriptText } from "../scriptText.tsx"
+import { landOnRow } from "../step.ts"
 import { type Choices, COMMAND_GROUPS, type PaletteCommand, type Search } from "./commands.ts"
 import { makeStore } from "../store.ts"
+import { type Place, placesOf } from "./runbookRows.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
 export function CommandPalette({ commands }: { readonly commands: WindowCommands }) {
@@ -81,6 +88,9 @@ function revealBeforeRunning(event: KeyboardEvent<HTMLElement>, pressRevealed: R
 
 const HIGHLIGHTED = '[cmdk-item][aria-selected="true"]'
 
+// The rows of the runbook that the main list shows for what is typed.
+const MAX_PLACES = 50
+
 // Letters scattered through a row score lower, as can whole words typed without its punctuation.
 const MIN_SCORE = 0.05
 
@@ -92,7 +102,9 @@ interface Row {
   readonly name?: string
   readonly trailing?: ReactNode
   readonly disabled?: boolean
-  readonly depth?: number
+  readonly mark?: Sign
+  readonly className?: string
+  readonly onPointerEnter?: (event: PointerEvent<HTMLElement>) => void
   readonly select: () => void
 }
 
@@ -114,7 +126,12 @@ function rank<T>(
       const { value, keywords = [] } = key(entry)
       const texts = [value, ...keywords].map((text) => text.toLowerCase())
       const hasWords = words.every((word) => texts.some((text) => text.includes(word)))
-      return { entry, score: defaultFilter(value, search, [...keywords]), hasWords }
+      // With its keywords, a name typed whole scores a little less than the name alone.
+      const score = Math.max(
+        defaultFilter(value, search),
+        defaultFilter(value, search, [...keywords]),
+      )
+      return { entry, score, hasWords }
     })
     .filter(({ score, hasWords }) => score >= MIN_SCORE || (hasWords && score > 0))
     .sort((a, b) => b.score - a.score)
@@ -128,7 +145,46 @@ const Current = () => (
   </>
 )
 
-const prefixOf = (list: Choices): string => list.label.replace(/…$/, "")
+const searched = ({ title, keywords }: Place) => ({ value: title, keywords })
+
+/** Both texts whole, while either is cut. */
+const tipFor =
+  (place: Place) =>
+  ({ currentTarget }: PointerEvent<HTMLElement>) => {
+    const texts = currentTarget.querySelectorAll(".palette-place-title, .palette-place-where")
+    const cut = [...texts].some((text) => text.scrollWidth > text.clientWidth)
+    const whole = [place.label, ...(place.where === undefined ? [] : [markedOneLine(place.where)])]
+    currentTarget.title = cut ? whole.join("\n") : ""
+  }
+
+function placeRow(key: string, place: Place, select: () => void): Row {
+  const { row, again, where } = place
+  const sign = row.kind === "step" ? SIGNS[row.sign] : undefined
+  return {
+    key,
+    icon: sign?.icon ?? (row.kind === "chapter" ? BookMarked : Hash),
+    ...(row.kind === "step" ? { mark: row.sign } : {}),
+    className: "palette-place",
+    name: [place.label, sign?.words, where === undefined ? undefined : markedOneLine(where)]
+      .filter((each) => each !== undefined)
+      .join(", "),
+    content: (
+      <>
+        <span className="palette-place-title">
+          <ScriptText text={place.text} oneLine />
+        </span>
+        {again === 1 ? null : <span className="palette-place-again">({again})</span>}
+        {where === undefined ? null : (
+          <span className="palette-place-where">
+            <ScriptText text={where} oneLine />
+          </span>
+        )}
+      </>
+    ),
+    onPointerEnter: tipFor(place),
+    select,
+  }
+}
 
 function PaletteBody({
   commands,
@@ -142,7 +198,15 @@ function PaletteBody({
   const zoomPercent = useSyncExternalStore(commands.zoomPercent.subscribe, commands.zoomPercent.get)
   const [listing, setListing] = useState<string | undefined>(undefined)
   const [query, setQuery] = useState("")
-  const all = commands.commands({ ...commands.now(), settings, zoomPercent, ...published })
+  const allRows = published.allRows?.()
+  const places = allRows === undefined ? [] : placesOf(allRows)
+  const all = commands.commands({
+    ...commands.now(),
+    settings,
+    zoomPercent,
+    ...published,
+    places,
+  })
   const search = query.trim()
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -192,34 +256,21 @@ function PaletteBody({
   const lists = all.filter((command): command is Choices => command._tag === "Choices")
   const list = lists.find((each) => each.id === listing)
 
-  const choiceRows = (of: Choices, typed: boolean) => {
-    const ranked = rank(of.choices, search, (choice) => ({
-      value: typed ? `${choice.label} (${of.noun})` : choice.label,
-    }))
-    const rows = ranked.entries.map((choice): Row =>
-      typed
-        ? {
-            key: `${of.id}:${choice.key}`,
-            icon: of.icon,
-            content: (
-              <>
-                <span className="text-muted-foreground">{prefixOf(of)} › </span>
-                <span>{choice.label}</span>
-              </>
-            ),
-            select: () => closeThen(choice.run),
-          }
-        : {
-            key: `${of.id}:${choice.key}`,
-            icon: of.icon,
-            content: <span>{choice.label}</span>,
-            trailing: choice.current === true ? <Current /> : undefined,
-            depth: choice.depth,
-            select: () => closeThen(choice.run),
-          },
-    )
-    return { rows, best: ranked.best }
-  }
+  const choiceRows = (of: Choices): ReadonlyArray<Row> =>
+    rank(of.choices, search, (choice) =>
+      choice.place === undefined ? { value: choice.label } : searched(choice.place),
+    ).entries.map((choice) => {
+      const key = `${of.id}:${choice.key}`
+      const select = () => closeThen(choice.run)
+      if (choice.place !== undefined) return placeRow(key, choice.place, select)
+      return {
+        key,
+        icon: of.icon,
+        content: <span>{choice.label}</span>,
+        trailing: choice.current === true ? <Current /> : undefined,
+        select,
+      }
+    })
 
   const rowOf = (command: Exclude<PaletteCommand, Search>): Row =>
     command._tag === "Action"
@@ -263,7 +314,19 @@ function PaletteBody({
     return { heading: group, rows: ranked.entries.map(rowOf), best: ranked.best }
   })
   if (search !== "") {
-    for (const each of lists) groups.push({ heading: each.heading, ...choiceRows(each, true) })
+    const ranked = rank(places, search, searched)
+    groups.push({
+      heading: "In this runbook",
+      best: ranked.best,
+      rows: ranked.entries
+        .slice(0, MAX_PLACES)
+        .map((place) =>
+          placeRow(`place:${place.row.key}`, place, () =>
+            closeThen(() => landOnRow(commands.published.get(), place.row)),
+          ),
+        ),
+    })
+    // Sorting keeps the order of equals, so the commands, added first, come before the runbook.
     groups.sort((a, b) => b.best - a.best)
   }
   const shownGroups = groups.filter(({ rows }) => rows.length > 0)
@@ -293,12 +356,17 @@ function PaletteBody({
     }
   }
 
-  const listRows = list === undefined ? [] : choiceRows(list, false).rows
+  const listRows = list === undefined ? [] : choiceRows(list)
   return (
     <>
       <CommandInput
         ref={inputRef}
-        placeholder={list?.label ?? "Type a command or search…"}
+        placeholder={
+          list?.label ??
+          (published.navigation === undefined
+            ? "Type a command"
+            : "Type a command, chapter, section or step")
+        }
         value={query}
         onValueChange={setQuery}
         onKeyDown={onKeyDown}
@@ -314,7 +382,9 @@ function PaletteBody({
                 {group.rows.map(drawRow)}
               </CommandGroup>
             ))}
-            {searchRows.length > 0 ? <CommandGroup>{searchRows.map(drawRow)}</CommandGroup> : null}
+            {searchRows.length > 0 ? (
+              <CommandGroup heading="Search">{searchRows.map(drawRow)}</CommandGroup>
+            ) : null}
           </>
         ) : (
           <>
@@ -340,11 +410,12 @@ function drawRow(row: Row) {
       key={row.key}
       value={row.key}
       aria-label={row.name}
+      className={row.className}
       disabled={row.disabled ?? false}
       onSelect={row.select}
-      style={row.depth === undefined ? undefined : { paddingLeft: `${0.5 + row.depth}rem` }}
+      onPointerEnter={row.onPointerEnter}
     >
-      <Icon />
+      {row.mark === undefined ? <Icon /> : <Icon className="contents-mark" data-mark={row.mark} />}
       {row.content}
       {row.trailing}
     </CommandItem>

@@ -14,20 +14,21 @@ import {
 import { type DocumentView, framedBlocksIn, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
-import { approvalOf, pageOf } from "./byClass.ts"
+import { pageOf } from "./byClass.ts"
 import { ContentsMenu } from "./contents/contentsMenu.tsx"
 import { capitalized, pageNameOf } from "./contents/rows.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { onShowChapter, onShowIntroduction } from "./find/opening.ts"
-import { useBlockViews, useShownViews } from "./following.ts"
+import { useBlockViews, useOpening, useShownViews } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { arrangeIntroduction, foldedAround } from "./introduction.tsx"
 import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
 import { introductionOf } from "./markdown.tsx"
+import { requestsOf } from "./opening.ts"
 import type { Place } from "./place.ts"
 import { ScriptText } from "./scriptText.tsx"
-import { bringIntoView, scrollParent } from "./scrolling.ts"
+import { bringIntoView, placeAtOnce, scrollParent } from "./scrolling.ts"
 
 interface Page {
   readonly index: number
@@ -123,9 +124,11 @@ function showIn(
 function openPage(start: HTMLElement, section: HTMLElement, page: number): HTMLElement {
   const bar = start.previousElementSibling!
   const scroller = scrollParent(section)
-  if (scroller !== null) scroller.scrollTop = 0
   const between = () => section.getBoundingClientRect().top - bar.getBoundingClientRect().bottom
-  if (page > 0 && between() >= NEAR_TOP) section.scrollIntoView({ block: "start" })
+  placeAtOnce(() => {
+    if (scroller !== null) scroller.scrollTop = 0
+    if (page > 0 && between() >= NEAR_TOP) section.scrollIntoView({ block: "start" })
+  })
   return page > 0 ? section : start
 }
 
@@ -147,25 +150,16 @@ export function usePages(
   const paged = pages.length > 1
   const current = Math.min(at.page, pages.length - 1)
 
-  const requests = [...views.values()].flatMap((view) => {
-    const approval = approvalOf(view)
-    const question = view.class === "task" ? view.question : undefined
-    return [
-      ...(approval === undefined
-        ? []
-        : [{ block: view.block, key: `approval ${approval.approval}` }]),
-      ...(question?.origin === "agent"
-        ? [{ block: view.block, key: `question ${view.block} ${question.subject}` }]
-        : []),
-    ]
-  })
+  const { at: opening } = useOpening()
+  const requests = requestsOf(views)
   const pending = new Set(requests.map((request) => request.key))
   const fresh = requests.filter((request) => !asked.has(request.key))
   if (fresh.length > 0 || [...asked].some((key) => !pending.has(key))) setAsked(pending)
   if (fresh.length > 0) {
     const last = fresh.at(-1)
     const page = last === undefined ? -1 : pages.findIndex((each) => each.ids.has(last.block))
-    if (paged && last !== undefined && page !== -1 && page !== current)
+    const left = opening._tag === "Stays" && last !== undefined && opening.left?.has(last.key)
+    if (paged && last !== undefined && page !== -1 && page !== current && !left)
       setAt({
         page,
         move: { _tag: "Target", target: frameId(last.block), position: "center", focus: false },

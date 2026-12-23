@@ -29,6 +29,7 @@ import { fieldLabel, LIMITS, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn, makeNotKeptStore, type NotKeptStore } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
+import { type OpeningState, type OpeningStore, SETTLED } from "./opening.ts"
 import {
   makeNextFilesStore,
   NO_NEXT_FILES,
@@ -141,6 +142,13 @@ export const FollowingContext = createContext<Following>({
   lookup: () =>
     Effect.succeed({ _tag: "Failed", said: "No engine answers this window's lookups." }),
 })
+
+export const OpeningContext = createContext<OpeningStore>(SETTLED)
+
+export function useOpening(): OpeningState {
+  const opening = useContext(OpeningContext)
+  return useSyncExternalStore(opening.subscribe, opening.get, opening.get)
+}
 
 export function useBlockView(block: string | undefined): BlockView | undefined {
   const { live } = useContext(FollowingContext)

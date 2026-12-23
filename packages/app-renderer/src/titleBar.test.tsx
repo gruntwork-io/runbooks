@@ -125,8 +125,6 @@ const barOf = async (
   )
   const requests = commands.sessions
   commands.publish("navigation", {
-    sections: () => [],
-    jump: () => undefined,
     pages: undefined,
     showHidden: () => false,
   })

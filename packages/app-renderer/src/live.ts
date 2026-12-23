@@ -79,6 +79,7 @@ function mark(
     case "FilesOnDiskChanged":
     case "CredentialChanged":
     case "CredentialStartedOver":
+    case "SavedLoginRefused":
     case "QuestionChanged":
     case "NoticesChanged":
     case "MarkedDoneChanged":

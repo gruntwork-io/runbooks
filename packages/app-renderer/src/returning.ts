@@ -1,19 +1,26 @@
 import { type RefObject, useContext, useEffect, useLayoutEffect, useRef } from "react"
 import { type DocumentView, framedBlocksIn, stepsAmong } from "@runbooks/core/protocol"
-import { frameId } from "./blockLink.tsx"
-import { FIELDS, SCROLL_KEYS } from "./files/userScrolls.ts"
+import { elementOf, frameId } from "./blockLink.tsx"
+import { FIELDS } from "./files/userScrolls.ts"
 import { onFindCommand } from "./find/commands.ts"
 import { isDrawn } from "./find/matches.ts"
-import { FollowingContext, useReloadHeld, useTrust } from "./following.ts"
-import { MODIFIERS } from "./heldKey.ts"
+import {
+  FollowingContext,
+  OpeningContext,
+  useOpening,
+  useReloadHeld,
+  useTrust,
+} from "./following.ts"
+import { ignoreHeldKey } from "./heldKey.ts"
 import { onJumped, onWaiting, tellJumped, tellSaid } from "./jumps.ts"
 import { type KeptHeight, keepHeight } from "./keptHeight.ts"
 import { lendFocus } from "./lendFocus.ts"
+import { movesOn, type Opening } from "./opening.ts"
 import type { PageMoves } from "./pages.tsx"
 import type { Sections } from "./palette/sections.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { type At, keepPlace, type Place } from "./place.ts"
-import { lastReached, scrollParent } from "./scrolling.ts"
+import { bringIntoView, lastReached, placeAtOnce, scrollParent } from "./scrolling.ts"
 import { landOnStep, openAround } from "./step.ts"
 import { TRUST_TITLE } from "./trustPrompt.tsx"
 
@@ -125,13 +132,6 @@ function matches(one: At, other: Landmark["at"], paged: boolean): boolean {
   )
 }
 
-// Not what asked for the page to load again: a shortcut's keys, or a key held from a menu.
-function movesOn({ key, repeat, metaKey, ctrlKey }: KeyboardEvent): boolean {
-  if (MODIFIERS.has(key)) return false
-  if (repeat) return SCROLL_KEYS.has(key)
-  return !((metaKey || ctrlKey) && key.toLowerCase() === "r")
-}
-
 const typing = (): boolean => globalThis.document.activeElement?.closest(FIELDS) != null
 
 const focusIsFree = (): boolean => {
@@ -153,10 +153,10 @@ interface Hold {
 
 function toChapter({ article, scroller, section }: Shown, before?: string): Landing | undefined {
   if (section === null) {
-    scroller.scrollTop = 0
+    placeAtOnce(() => (scroller.scrollTop = 0))
     return
   }
-  section.scrollIntoView({ block: "start" })
+  placeAtOnce(() => section.scrollIntoView({ block: "start" }))
   if (focusIsFree()) section.focus({ preventScroll: true })
   tellJumped(section, before)
   const bar = barIn(article)?.height ?? 0
@@ -174,7 +174,7 @@ function returnTo(
   const { page, at } = place
   if (page > current) return toChapter(shown, before)
   if (at._tag === "Top") {
-    scroller.scrollTop = 0
+    placeAtOnce(() => (scroller.scrollTop = 0))
     return
   }
   const found = landmarks.find((landmark) => matches(at, landmark.at, section !== null))
@@ -185,8 +185,11 @@ function returnTo(
   }
   const { element } = found
   const bar = barIn(article)?.height ?? 0
-  const line = scroller.getBoundingClientRect().top + bar
-  scroller.scrollTop += element.getBoundingClientRect().top - line - GAP
+  placeAtOnce(() => {
+    if (!isDrawn(element)) return
+    const line = scroller.getBoundingClientRect().top + bar
+    scroller.scrollTop += element.getBoundingClientRect().top - line - GAP
+  })
   if (focusIsFree()) lendFocus(element)
   tellJumped(element, before)
   return { element, height: bar + GAP, place }
@@ -221,6 +224,12 @@ export function useReturning({
   const noticeThere = useRef<boolean>(undefined)
   const toTrust = useRef(false)
   const noticeFocused = useRef(false)
+  const arrived = useRef(false)
+  // Trusting went nowhere yet, so a screen reader is still to hear of it.
+  const unsaid = useRef(false)
+  const chapterWaited = useRef<number>(undefined)
+  const opening = useContext(OpeningContext)
+  useOpening()
   const commands = useContext(WindowCommandsContext)
   const { live } = useContext(FollowingContext)
   const trust = useTrust()
@@ -298,25 +307,81 @@ export function useReturning({
     return true
   }
 
+  /** Where the runbook was opened on its next step, and holds it there as the page fills. */
+  const openAt = (box: HTMLElement, { step, trusted }: Extract<Opening, { _tag: "Next" }>) => {
+    const published = commands?.published.get()
+    // The notice above the page names the step, so a screen reader isn't told it twice.
+    const named = box
+      .closest(".runbook-column")
+      ?.querySelector(".runbook-column-notice [data-opened-notice]")
+    const reached = { files: published?.files, navigation: published?.navigation }
+    queueMicrotask(() => {
+      ignoreHeldKey()
+      if (trusted) return landOnStep(reached, step, "info", false, TRUSTED)
+      landOnStep(reached, step, "info", false, undefined, { atOnce: true, quiet: named != null })
+      const element = elementOf(box.ownerDocument, step)
+      const scroller = scrollParent(box)
+      if (element === null || scroller === null || !isDrawn(element)) return
+      const height = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      const chapter = element.closest("[data-runbook-page]")?.getAttribute("data-runbook-page")
+      letGo()
+      hold.current = {
+        kept: keepHeight(scroller, element, height),
+        chapter: Number(chapter ?? 0),
+        place: undefined,
+      }
+    })
+  }
+
+  const showAsked = (box: HTMLElement, block: string) =>
+    queueMicrotask(() => {
+      const element = box.ownerDocument.getElementById(frameId(block))
+      if (element !== null) bringIntoView(element, "center", true)
+    })
+
+  const arrive = (box: HTMLElement) => {
+    const { at } = opening.get()
+    if (at._tag === "Next" || (at._tag === "Stays" && at.asked !== undefined)) {
+      if (!arrived.current) {
+        arrived.current = true
+        if (at._tag === "Next") openAt(box, at)
+        else if (at.asked !== undefined) showAsked(box, at.asked)
+      }
+      if (at._tag === "Next") unsaid.current = false
+    }
+    if (unsaid.current && at._tag === "Stays") {
+      unsaid.current = false
+      tellSaid(TRUSTED)
+    }
+  }
+
+  const trustGiven = (box: HTMLElement) => {
+    if (goToStepLeft()) return opening.trusted(false)
+    const went = comeBack(TRUSTED)
+    unsaid.current = !went
+    opening.trusted(!went && noticeSeen.current && !typing())
+    if (noticeFocused.current && focusIsFree())
+      box.querySelector<HTMLElement>(":scope > .trust-after")?.focus({ preventScroll: true })
+  }
+
   useLayoutEffect(() => {
     const box = article.current
     if (box === null || trust === undefined) {
       comeBack()
       return
     }
+    if (chapterWaited.current !== undefined && chapterWaited.current !== current) opening.forget()
+    chapterWaited.current = current
     const notice = box.querySelector(":scope > .trust") !== null
     if (notice && noticeThere.current === false) tellSaid(TRUST_TITLE)
     noticeThere.current = notice
     if (notice) toTrust.current = true
-    if (notice || !toTrust.current || !trust.trusted) {
-      comeBack()
-      return
+    if (notice || !toTrust.current || !trust.trusted) comeBack()
+    else {
+      toTrust.current = false
+      trustGiven(box)
     }
-    toTrust.current = false
-    if (goToStepLeft()) return
-    if (!comeBack(TRUSTED)) tellSaid(TRUSTED)
-    if (noticeFocused.current && focusIsFree())
-      box.querySelector<HTMLElement>(":scope > .trust-after")?.focus({ preventScroll: true })
+    arrive(box)
   })
 
   // A store's listener runs before React takes the notice, and the focus in it, from the page.
@@ -342,6 +407,7 @@ export function useReturning({
       kept.current = undefined
       remembered.current = undefined
       stepLeft.current = undefined
+      opening.forget()
     }
     const leftForNotice = (from: Element) => {
       const frame = from.closest("[data-block-index]")

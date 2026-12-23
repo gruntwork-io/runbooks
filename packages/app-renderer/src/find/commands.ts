@@ -1,3 +1,4 @@
+import { overOthersUp } from "@runbooks/ui/openers"
 import { latinLetter } from "../latinLetter.ts"
 import { onceFocusLeaves } from "../lendFocus.ts"
 
@@ -38,6 +39,7 @@ export function keepFindOnPage(): void {
 
 /** Not from a render or an effect: the bar draws itself with flushSync, which can't run there. */
 export function find(action: FindAction): void {
+  if (overOthersUp()) return
   const focused = document.activeElement ?? document.body
   const target = focused === keptOnPage?.element ? window : focused
   target.dispatchEvent(new FindCommandEvent({ action }))

@@ -19,7 +19,14 @@ export const filesCommands: CommandSource = ({ files }) =>
           group: "Navigate",
           label: files.shown ? "Hide Files" : "Show Files",
           icon: PanelRight,
-          keywords: ["artifacts", "panel", "code", "output", "generated"],
+          keywords: [
+            "artifacts",
+            "panel",
+            "code",
+            "output",
+            "generated",
+            files.shown ? "hide generated files" : "show generated files",
+          ],
           run: files.press,
         },
       ]

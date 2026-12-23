@@ -3008,6 +3008,15 @@ describe("a task's default view", () => {
     }
   })
 
+  it("lets the repeats of a key already down press nothing, though the focus goes to Cancel", () => {
+    const asked = askingAbout("person")
+    const [, , cancel] = answers()
+    expect(document.activeElement).toBe(cancel)
+    expect(fireEvent.keyDown(cancel, { key: "Enter", repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(cancel, { key: "Enter" })).toBe(true)
+    expect(asked).toHaveLength(0)
+  })
+
   it("takes one answer at a time: its buttons are off from a press until the engine answers, on again when it says why it didn't take it, and off once it took it", async () => {
     const user = userEvent.setup()
     const pending: Array<(line: string | undefined) => void> = []

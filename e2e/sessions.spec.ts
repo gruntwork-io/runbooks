@@ -17,9 +17,11 @@ import {
   sizeWindow,
   openFileEvent,
   chooseInSessionMenu,
+  zoomTo200,
   copiedBy,
   standInForClipboard,
 } from "./fixtures.ts"
+import { sizeForNextStart } from "./window-state.ts"
 
 const RUNBOOK = `# Session runbook
 
@@ -214,7 +216,8 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(second.page)
       expect(await sessionName(second.page)).toBe(name)
-      await expect(second.page.getByText(`Resumed session ${name}`, { exact: true })).toBeVisible()
+      const resumedAs = second.page.locator(".session-notice-title")
+      await expect(resumedAs).toHaveText("Resumed at your next step")
       await second.page.getByRole("button", { name: "Dismiss" }).click()
       expect(await showSession(second.page, "from-first-run")).toBe(sessionDir)
     } finally {
@@ -251,7 +254,7 @@ test.describe("Saved sessions", () => {
 
     const elsewhere = await launchApp(terminalDir("elsewhere"))
     try {
-      await expect(elsewhere.page.getByText("Open a runbook to get started.")).toBeVisible({
+      await expect(elsewhere.page.getByRole("region", { name: "Recent sessions" })).toBeVisible({
         timeout: 60_000,
       })
     } finally {
@@ -687,11 +690,10 @@ test.describe("Saved sessions", () => {
       const newest = await sessionName(page)
       await clickMenuItem(app, ["File", "Close Runbook"])
 
-      const start = page.getByRole("region", { name: "Open a runbook to get started." })
+      const start = page.locator(".welcome")
       const recent = page.getByRole("region", { name: "Recent sessions" })
       const rows = recent.getByRole("button")
-      const listed = (...names: string[]) =>
-        names.map((name) => new RegExp(`^runbook \\(${name}\\)`))
+      const listed = (...names: string[]) => names.map((name) => new RegExp(`^runbook.*${name}$`))
       await expect(rows).toHaveText(listed(newest, middle, oldest))
       await expect.poll(openRecent).toHaveLength(3)
 
@@ -909,7 +911,7 @@ test.describe("Saved sessions", () => {
       expect((await row.boundingBox())!.width).toBeLessThanOrEqual(512)
       await expect(row).toHaveAttribute(
         "title",
-        new RegExp(`^deploy-the-payments-service-to-production \\(${long}\\)\n`),
+        new RegExp(`^deploy-the-payments-service-to-production\n${long}\n`),
       )
     } finally {
       await app.close()
@@ -970,6 +972,7 @@ test.describe("Saved sessions", () => {
       await expect(second.page.locator(".session-notice")).toContainText(
         /Last used .+\. 2 of 4 steps done\. You finished this runbook .+\. Next time you open the runbook, it won't come back to this session\./,
       )
+      expect(await scrolled(second.page)).toBe(0)
       const finish = finishBlock(second.page)
       await expect(finish.locator(".block-status")).toHaveText("Done")
       await expect(finish.getByText("Next: tell your team.")).toBeVisible()
@@ -983,9 +986,7 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(third.page)
       expect(await sessionName(third.page)).toBe(newName)
-      await expect(
-        third.page.getByText(`Resumed session ${newName}`, { exact: true }),
-      ).toBeVisible()
+      await expect(third.page.getByText("Resumed at your next step", { exact: true })).toBeVisible()
     } finally {
       await third.app.close()
     }
@@ -1008,6 +1009,9 @@ test.describe("Saved sessions", () => {
     return dir
   }
 
+  const scrolled = (page: Page) =>
+    page.locator(".app-main").evaluate((pane) => Math.round(pane.scrollTop))
+
   const noticeOf = (page: Page) => page.locator(".session-notice")
   const countOf = (page: Page) => page.getByTestId("runbook-progress-count").locator(".sr-only")
 
@@ -1029,8 +1033,9 @@ test.describe("Saved sessions", () => {
       await expectRunbook(page, "Steps runbook")
       await expect(noticeOf(page)).toContainText(/Last used .+\. 1 of 3 steps done\./)
       await expect(noticeOf(page)).not.toContainText("as you left them")
+      await expect(noticeOf(page)).toContainText("Next: Tag the release.")
       await run(page, "tag")
-      await expect(noticeOf(page)).toContainText("2 of 3 steps done.")
+      await expect(noticeOf(page)).toHaveCount(0)
       await expect(countOf(page)).toHaveText("2 of 3 steps done")
 
       const reloaded = page.waitForEvent("domcontentloaded")
@@ -1095,6 +1100,8 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(second.page, "Steps runbook")
       await expect(noticeOf(second.page)).toContainText("0 of 4 steps done.")
+      await expect(noticeOf(second.page)).toContainText("Resumed session ")
+      expect(await scrolled(second.page)).toBe(0)
       await run(second.page, "build")
       await run(second.page, "tag")
     } finally {
@@ -1105,11 +1112,24 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(third.page, "Steps runbook")
       await expect(noticeOf(third.page)).toContainText("2 of 4 steps done.")
+      await expect(noticeOf(third.page)).toContainText("Next: Announce it.")
+      await expect(blockOf(third.page, "announce")).toBeFocused()
       await expect(
         third.page.getByRole("button", { name: "1 can't run. Go to that step." }),
       ).toBeVisible()
+      await run(third.page, "announce")
     } finally {
       await third.app.close()
+    }
+
+    const fourth = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(fourth.page, "Steps runbook")
+      await expect(noticeOf(fourth.page)).toContainText("3 of 4 steps done.")
+      await expect(noticeOf(fourth.page)).toContainText("Resumed session ")
+      expect(await scrolled(fourth.page)).toBe(0)
+    } finally {
+      await fourth.app.close()
     }
   })
 
@@ -1328,7 +1348,7 @@ test.describe("Saved sessions", () => {
       await expect(page.getByTestId("session-name")).toHaveText(long)
       await clickMenuItem(app, ["File", "Close Runbook"])
       const recent = page.getByRole("region", { name: "Recent sessions" }).getByRole("button")
-      await expect(recent).toHaveAttribute("title", new RegExp(`^${listedWords} \\(${long}\\)\n`))
+      await expect(recent).toHaveAttribute("title", new RegExp(`^${listedWords}\n${long}\n`))
       await sizeWindow(app, page, 1024, 600)
       expect(await sidewaysIn(page)).toEqual([])
 
@@ -1522,6 +1542,623 @@ test.describe("Saved sessions", () => {
       await expect(blockOf(page, "greet").locator(".block-status")).toHaveText("Done")
     } finally {
       await app.close()
+    }
+  })
+
+  const lines = (about: string) =>
+    Array.from({ length: 30 }, (_, at) => `Line ${at + 1} about ${about}.`).join("\n\n")
+
+  const command = (id: string, title: string) =>
+    `<Command id="${id}" title="${title}" command="echo ${id}" />`
+
+  const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
+    [`<Chapter title="${title}">`, ...parts, "</Chapter>"].join("\n\n")
+
+  const RELEASE_RUNBOOK = [
+    "# Release it",
+    chapter("Prepare", command("create", "Create the repository"), lines("preparing")),
+    chapter(
+      "Build",
+      lines("building"),
+      '<Command id="build" title="Build the release" path="build.sh" />',
+      command("tag", "Tag the release"),
+      lines("tags"),
+    ),
+    chapter(
+      "Ship",
+      command("announce", "Announce it"),
+      lines("shipping"),
+      command("staging", "Staging manifests"),
+      command("tell", "Tell the team"),
+      lines("telling"),
+    ),
+  ].join("\n\n")
+
+  function releaseRunbook(): string {
+    const dir = path.join(tmpDir, "release")
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir, "runbook.mdx"), RELEASE_RUNBOOK)
+    fs.writeFileSync(path.join(dir, "build.sh"), "#!/bin/bash\necho built\n")
+    return dir
+  }
+
+  const RELEASE = "Release it"
+  const nextChapter = (page: Page, title: string) =>
+    page
+      .getByRole("navigation", { name: "Chapters", exact: true })
+      .getByRole("button", { name: `Next chapter: ${title}` })
+      .click()
+  const position = (page: Page) => page.locator(".page-position")
+  const saidAtStep = (page: Page) => page.getByRole("status").filter({ hasText: /^At step / })
+  const titleOf = (page: Page) => noticeOf(page).locator(".session-notice-title")
+  const above = (page: Page) => page.locator(".runbook-column > .runbook-column-notice")
+  const trustPrompt = (page: Page) => page.getByRole("region", { name: "Trust this runbook" })
+
+  /** A first session with the four steps before "Staging manifests" done, then quit. */
+  async function fourStepsDone(
+    launch: (options: LaunchOptions) => Promise<Launched>,
+    before?: (launched: Launched) => Promise<void>,
+  ): Promise<{ readonly folder: string; readonly name: string }> {
+    const folder = releaseRunbook()
+    const first = await launcher(launch)(terminalDir("project"), [folder])
+    try {
+      const { page } = first
+      await expectRunbook(page, RELEASE)
+      await run(page, "create")
+      await nextChapter(page, "Build")
+      await run(page, "build")
+      await run(page, "tag")
+      await nextChapter(page, "Ship")
+      await run(page, "announce")
+      await before?.(first)
+      return { folder, name: await sessionName(page) }
+    } finally {
+      await first.app.close()
+    }
+  }
+
+  /** Where the step stands in the room under the chapter bar. */
+  const roomAround = (page: Page, id: string) =>
+    blockOf(page, id).evaluate((step) => {
+      const pane = step.closest(".app-main")!.getBoundingClientRect()
+      const bar = document.querySelector(".page-bar")!.getBoundingClientRect()
+      const box = step.getBoundingClientRect()
+      return { over: box.top - bar.bottom, under: pane.bottom - box.bottom, top: box.top }
+    })
+
+  async function atStaging(page: Page) {
+    await expect(position(page)).toContainText("Chapter 3 of 3", { timeout: 60_000 })
+    await expect(blockOf(page, "staging")).toBeFocused()
+    await expect
+      .poll(async () => {
+        const { over, under } = await roomAround(page, "staging")
+        return Math.abs(over - under) < 80
+      })
+      .toBe(true)
+  }
+
+  test("a started runbook opens at its next step without showing its top first, and keeps that only until a reload or a run", async ({
+    launch,
+  }) => {
+    await fourStepsDone(launch)
+    const launched = await launch({
+      defaultUserData: {
+        env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_SESSION_KEY },
+      },
+      args: [`--user-data-dir=${userDataDir}`],
+      cwd: terminalDir("project"),
+      atLaunch: async (app) => {
+        await app.context().addInitScript(() => {
+          const seen = new Set<string>()
+          Object.assign(window, { seenAtStart: seen })
+          const record = () => {
+            for (const selector of [
+              ".page-position",
+              "[data-testid=runbook-progress-count] .sr-only",
+            ]) {
+              const found = document.querySelector(selector)
+              if (found?.checkVisibility({ visibilityProperty: true }))
+                seen.add(found.textContent ?? "")
+            }
+            requestAnimationFrame(record)
+          }
+          requestAnimationFrame(record)
+        })
+      },
+    })
+    const { app, page } = launched
+    try {
+      await atStaging(page)
+      expect(await blockOf(page, "staging").evaluate((step) => step.getAnimations().length)).toBe(1)
+      await expect(above(page).locator(".session-notice-title")).toHaveText(
+        "Resumed at your next step",
+      )
+      await expect(noticeOf(page)).toContainText(
+        /Last used .+\. 4 of 6 steps done\. Next: Staging manifests\./,
+      )
+      await expect(countOf(page)).toHaveText("4 of 6 steps done")
+      const seen = await page.evaluate(() => [
+        ...(Reflect.get(window, "seenAtStart") as Set<string>),
+      ])
+      expect(seen.filter((text) => /Chapter 1 of|^0 of/.test(text))).toEqual([])
+      expect(seen).toContain("4 of 6 steps done")
+      await expect(
+        page.getByRole("status").filter({ hasText: /^Resumed at your next step\. / }),
+      ).toHaveCount(1)
+      await expect(saidAtStep(page)).toHaveCount(0)
+
+      await page.keyboard.press("Tab")
+      await expect(blockOf(page, "staging").locator(":focus")).toHaveCount(1)
+
+      await page.mouse.move(400, 400)
+      await page.mouse.wheel(0, 500)
+      await expect.poll(async () => (await roomAround(page, "staging")).over).toBeLessThan(0)
+      const place = await scrolled(page)
+      const reloaded = page.waitForEvent("domcontentloaded")
+      await clickMenuItem(app, ["View", "Reload"])
+      await reloaded
+      await expect(countOf(page)).toHaveText("4 of 6 steps done")
+      await expect(position(page)).toContainText("Chapter 3 of 3")
+      await expect(noticeOf(page)).toHaveCount(0)
+      await expect.poll(async () => Math.abs((await scrolled(page)) - place)).toBeLessThan(60)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("a step that was running when the app quit is the next step on the next launch, and doesn't run by itself", async ({
+    launch,
+  }) => {
+    const launchApp = launcher(launch)
+    const first = await launchApp(terminalDir("project"), [runbookDir])
+    try {
+      await expectRunbook(first.page)
+      await run(first.page, "save")
+      await run(first.page, "show")
+      const wait = blockOf(first.page, "wait")
+      await wait.getByRole("button", { name: "Run", exact: true }).click()
+      await expect(wait).toHaveAttribute("data-status", "Running")
+    } finally {
+      await first.app.close()
+    }
+
+    const second = await launchApp(terminalDir("project"))
+    try {
+      const wait = blockOf(second.page, "wait")
+      await expect(titleOf(second.page)).toHaveText("Resumed at your next step", {
+        timeout: 60_000,
+      })
+      await expect(noticeOf(second.page)).toContainText("2 of 3 steps done.")
+      await expect(wait).toBeFocused()
+      await expect(wait.locator(".block-status")).toHaveText("Cancelled")
+      await expect(wait.getByRole("button", { name: "Run", exact: true })).toBeEnabled()
+    } finally {
+      await second.app.close()
+    }
+  })
+
+  test("the notice goes with a run, and the step doesn't move under the pointer", async ({
+    launch,
+  }) => {
+    await fourStepsDone(launch)
+    const { app, page } = await launcher(launch)(terminalDir("project"))
+    try {
+      await atStaging(page)
+      await expect(noticeOf(page)).toBeVisible()
+      const staging = blockOf(page, "staging")
+      const button = staging.getByRole("button", { name: "Run", exact: true })
+      const { top } = await roomAround(page, "staging")
+      await button.click()
+      await expect(noticeOf(page)).toHaveCount(0)
+      await expect(staging.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
+      expect(Math.abs((await roomAround(page, "staging")).top - top)).toBeLessThanOrEqual(1)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("× on the notice moves nothing, and leaves the keyboard in view with the key's repeats held back", async ({
+    launch,
+  }) => {
+    await fourStepsDone(launch)
+    const { app, page } = await launcher(launch)(terminalDir("project"))
+    try {
+      await atStaging(page)
+      const { top } = await roomAround(page, "staging")
+      await noticeOf(page).getByRole("button", { name: "Dismiss" }).focus()
+      await page.keyboard.down("Enter")
+      await expect(noticeOf(page)).toHaveCount(0)
+      const focused = page.locator(".runbook-body :focus")
+      await expect(focused).toBeInViewport()
+      await page.keyboard.down("Enter")
+      await page.keyboard.up("Enter")
+      expect(Math.abs((await roomAround(page, "staging")).top - top)).toBeLessThanOrEqual(1)
+      await page.keyboard.press("Tab")
+      await expect(focused).toBeInViewport()
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("every way back to a started session lands on its next step, and a key held through it presses nothing", async ({
+    launch,
+  }) => {
+    const { name } = await fourStepsDone(launch)
+    const other = folderOf("other", titledRunbook(LOCAL, [["clone", "Clone it"]]))
+    const { app, page } = await launcher(launch)(terminalDir("project"), [other])
+    try {
+      await expectRunbook(page, "Steps")
+      let dialog = await openSessions(page)
+      await sessionButton(dialog, name).click()
+      await atStaging(page)
+      await expect(titleOf(page)).toHaveText("Resumed at your next step")
+
+      await openFileEvent(app, path.join(other, "runbook.mdx"))
+      await expect(runbookHeading(page, "Steps")).toBeVisible()
+      await clickMenuItem(app, ["File", "Close Runbook"])
+      await atStaging(page)
+      await expect(noticeOf(page)).toHaveCount(0)
+      await expect(saidAtStep(page)).toHaveCount(1)
+
+      await clickMenuItem(app, ["File", "Close Runbook"])
+      const row = page
+        .getByRole("region", { name: "Recent sessions" })
+        .getByRole("button", { name: new RegExp(name) })
+      await row.focus()
+      await page.keyboard.down("Enter")
+      await expect(blockOf(page, "staging")).toBeFocused({ timeout: 60_000 })
+      await page.evaluate(() => {
+        window.addEventListener("keydown", (event) => {
+          if (event.repeat) document.body.dataset["repeated"] = ""
+        })
+      })
+      await page.keyboard.down("Enter")
+      await page.keyboard.up("Enter")
+      await expect(page.locator("body[data-repeated]")).toHaveCount(0)
+      await expect(titleOf(page)).toHaveText("Resumed at your next step")
+      await expect(countOf(page)).toHaveText("4 of 6 steps done")
+
+      dialog = await openSessions(page)
+      await expect(sessionButton(dialog, name)).toBeDisabled()
+    } finally {
+      await app.close()
+    }
+  })
+
+  /** Holds back what says where the steps of a session stand, from the next one opened on. */
+  const holdStates = (app: Launched["app"]) =>
+    runInMain(
+      app,
+      ({ BrowserWindow }, tag) => {
+        const contents = BrowserWindow.getAllWindows()[0]!.webContents
+        const asked = new Set<string>()
+        const held: Array<() => void> = []
+        const heard = (_event: unknown, message: string) => {
+          const read = JSON.parse(message) as { _tag: string; id: string; tag: string }
+          if (read._tag === "Request" && read.tag === tag) asked.add(String(read.id))
+        }
+        contents.ipc.on("engine:from-page", heard)
+        const send = contents.send
+        contents.send = (channel: string, message: string) => {
+          const { requestId } = JSON.parse(message) as { requestId?: string }
+          if (channel === "engine:to-page" && asked.has(String(requestId)))
+            held.push(() => contents.send(channel, message))
+          else send.call(contents, channel, message)
+        }
+        const release = () => {
+          contents.ipc.off("engine:from-page", heard)
+          contents.send = send
+          for (const go of held) go()
+        }
+        Object.assign(globalThis, { releaseStates: release })
+      },
+      "GetBlock",
+    )
+  const releaseStates = (app: Launched["app"]) =>
+    runInMain(app, () => (Reflect.get(globalThis, "releaseStates") as () => void)(), undefined)
+
+  test("what a person asks for while a started session opens is done, and the next step doesn't take the focus from it", async ({
+    launch,
+  }) => {
+    const { name } = await fourStepsDone(launch)
+    const other = folderOf("other", titledRunbook(LOCAL, [["clone", "Clone it"]]))
+    const { app, page } = await launcher(launch)(terminalDir("project"), [other])
+    const opening = async () => {
+      await openFileEvent(app, path.join(other, "runbook.mdx"))
+      await expectRunbook(page, "Steps")
+      const dialog = await openSessions(page)
+      await holdStates(app)
+      await sessionButton(dialog, name).click()
+      await expect(page.getByTestId("session-name")).toHaveText(name)
+    }
+    const statesKnown = async () => {
+      await releaseStates(app)
+      await expect(countOf(page)).toHaveText("4 of 6 steps done")
+      await page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => done())
+            })
+          }),
+      )
+    }
+    try {
+      await test.step("Find, from the menu", async () => {
+        await opening()
+        await clickMenuItem(app, ["Edit", "Find in Runbook…"])
+        const field = page.getByRole("textbox", { name: "Find in runbook" })
+        await expect(field).toBeFocused()
+        await statesKnown()
+        await expect(field).toBeFocused()
+        await page.keyboard.type("preparing")
+        await expect(page.getByRole("search")).toContainText("1 of 30")
+        await page.keyboard.press("Escape")
+      })
+
+      await test.step("Next step", async () => {
+        await opening()
+        await page.keyboard.press("ControlOrMeta+j")
+        await expect(blockOf(page, "staging")).not.toBeFocused()
+        await statesKnown()
+        await atStaging(page)
+      })
+
+      await test.step("a step in Contents", async () => {
+        await opening()
+        await page.keyboard.press("ControlOrMeta+b")
+        await page.getByRole("menuitem", { name: /Tell the team/ }).click()
+        await expect(blockOf(page, "tell")).toBeFocused()
+        await statesKnown()
+        await expect(blockOf(page, "tell")).toBeFocused()
+      })
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("waits at its top for trust after a script changed, then goes to the step that starts over", async ({
+    launch,
+  }) => {
+    const { folder } = await fourStepsDone(launch)
+    fs.writeFileSync(path.join(folder, "build.sh"), "#!/bin/bash\necho rebuilt\n")
+    const { app, page } = await launcher(launch)(terminalDir("project"))
+    try {
+      await expect(trustPrompt(page)).toBeVisible({ timeout: 60_000 })
+      await expect(titleOf(page)).toHaveText(/^Resumed session /)
+      await expect(above(page)).toHaveCount(1)
+      await expect(above(page).locator(".session-notice")).toHaveCount(0)
+      const changed = "The runbook changed, so this step starts over: Build the release."
+      await expect(noticeOf(page).getByRole("listitem")).toHaveText([changed])
+      expect(await scrolled(page)).toBe(0)
+
+      await trust(page)
+      await expect(position(page)).toContainText("Chapter 2 of 3")
+      await expect(blockOf(page, "build")).toBeFocused()
+      await expect(above(page).locator(".session-notice-title")).toHaveText(
+        "Resumed at your next step",
+      )
+      await expect(noticeOf(page)).toContainText("Next: Build the release.")
+      await expect(noticeOf(page).getByRole("listitem")).toHaveText([changed])
+      await run(page, "build")
+      await expect(above(page).locator(".session-notice")).toBeVisible()
+    } finally {
+      await app.close()
+    }
+  })
+
+  const offItsPlace = (page: Page, id: string) =>
+    blockOf(page, id).evaluate(
+      (step) =>
+        new Promise<number>((done) => {
+          let top = step.getBoundingClientRect().top
+          let still = 0
+          const look = () => {
+            const now = step.getBoundingClientRect().top
+            still = now === top ? still + 1 : 0
+            top = now
+            if (still < 30) return void requestAnimationFrame(look)
+            step.scrollIntoView({ block: "center", behavior: "instant" })
+            done(Math.abs(step.getBoundingClientRect().top - top))
+          }
+          requestAnimationFrame(look)
+        }),
+    )
+
+  for (const after of [200, 400])
+    test(`lands on the step in its usual place when the notice goes ${after} ms after trust`, async ({
+      launch,
+    }) => {
+      const { folder } = await fourStepsDone(launch)
+      fs.writeFileSync(path.join(folder, "build.sh"), "#!/bin/bash\necho rebuilt\n")
+      const { app, page } = await launcher(launch)(terminalDir("project"))
+      try {
+        await expect(trustPrompt(page)).toBeVisible({ timeout: 60_000 })
+        // A click made by the page is no press on the page, so the notice goes as after a run.
+        await page.evaluate((ms) => {
+          const column = document.querySelector(".runbook-column")!
+          const seen = new MutationObserver(() => {
+            const dismiss = column.querySelector<HTMLElement>(".session-notice-dismiss")
+            if (column.querySelector(".runbook > .trust") !== null || dismiss === null) return
+            seen.disconnect()
+            setTimeout(() => dismiss.click(), ms)
+          })
+          seen.observe(column, { childList: true, subtree: true })
+        }, after)
+        await trust(page)
+        await expect(noticeOf(page)).toHaveCount(0)
+        expect(await offItsPlace(page, "build")).toBeLessThanOrEqual(2)
+      } finally {
+        await app.close()
+      }
+    })
+
+  test("lands on the step in its usual place when the notice grows during Next step", async ({
+    launch,
+  }) => {
+    await fourStepsDone(launch)
+    const { app, page } = await launcher(launch)(terminalDir("project"))
+    try {
+      await atStaging(page)
+      await page.locator(".app-main").evaluate((pane) => (pane.scrollTop = 0))
+      const next = page.getByRole("banner").getByRole("button", { name: /next step/i })
+      await next.evaluate((button) => {
+        const grow = () => {
+          const notice = document.querySelector<HTMLElement>(".session-notice")!
+          notice.style.paddingBlock = "3rem"
+          document.body.dataset["grown"] = ""
+        }
+        button.addEventListener("click", () => setTimeout(grow, 150), { once: true })
+      })
+      await next.click()
+      await expect(page.locator("body[data-grown]")).toHaveCount(1)
+      expect(await offItsPlace(page, "staging")).toBeLessThanOrEqual(2)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("lands on the step in its usual place when Files opens during Next step", async ({
+    launch,
+  }) => {
+    await fourStepsDone(launch)
+    const { app, page } = await launcher(launch)(terminalDir("project"))
+    try {
+      await atStaging(page)
+      await noticeOf(page).getByRole("button", { name: "Dismiss" }).click()
+      await expect(noticeOf(page)).toHaveCount(0)
+      await page.locator(".app-main").evaluate((pane) => (pane.scrollTop = 0))
+      const next = page.getByRole("banner").getByRole("button", { name: /next step/i })
+      await next.evaluate((button) => {
+        const open = () => document.querySelector<HTMLElement>(".header-files")!.click()
+        button.addEventListener("click", () => setTimeout(open, 150), { once: true })
+      })
+      await next.click()
+      await expect(page.locator(".header-files")).toHaveAttribute("data-shown", "")
+      expect(await offItsPlace(page, "staging")).toBeLessThanOrEqual(2)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("goes nowhere once trusted if another chapter was opened while it waited", async ({
+    launch,
+  }) => {
+    const { folder } = await fourStepsDone(launch)
+    fs.writeFileSync(path.join(folder, "build.sh"), "#!/bin/bash\necho rebuilt\n")
+    const { app, page } = await launcher(launch)(terminalDir("project"))
+    try {
+      await expect(trustPrompt(page)).toBeVisible({ timeout: 60_000 })
+      await nextChapter(page, "Build")
+      await page.locator(".app-main").evaluate((pane) => (pane.scrollTop = 0))
+      await trust(page)
+      await expect(countOf(page)).toHaveText("3 of 6 steps done")
+      await expect(position(page)).toContainText("Chapter 2 of 3")
+      await expect(titleOf(page)).toHaveText(/^Resumed session /)
+      await expect(blockOf(page, "build")).not.toBeFocused()
+      expect(await scrolled(page)).toBe(0)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("in instruction mode goes to the next step at once", async ({ launch }) => {
+    const { folder } = await fourStepsDone(launch, async ({ page }) => {
+      await page.getByRole("button", { name: "Menu" }).click()
+      await page.getByRole("menuitemcheckbox", { name: /Instruction mode/i }).click()
+      await expect(page.locator(".instruction-mode")).toBeVisible()
+    })
+    fs.writeFileSync(path.join(folder, "build.sh"), "#!/bin/bash\necho rebuilt\n")
+    const { app, page } = await launcher(launch)(terminalDir("project"))
+    try {
+      await expect(blockOf(page, "build")).toBeFocused({ timeout: 60_000 })
+      await expect(trustPrompt(page)).toHaveCount(0)
+      await expect(titleOf(page)).toHaveText("Resumed at your next step")
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("lands under the chapter bar in the smallest window, and with its notice in the page at 200%", async ({
+    launch,
+  }) => {
+    const { name } = await fourStepsDone(launch, ({ app, page }) =>
+      sizeForNextStart(app, page, userDataDir, 1024, 600),
+    )
+    const first = await launcher(launch)(terminalDir("project"))
+    try {
+      const { page } = first
+      await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(600)
+      await expect(blockOf(page, "staging")).toBeFocused({ timeout: 60_000 })
+      await expect(above(page).locator(".session-notice")).toBeVisible()
+      await expect
+        .poll(async () => {
+          const { over, under } = await roomAround(page, "staging")
+          return over >= 0 && (under >= 0 ? true : over < 20)
+        })
+        .toBe(true)
+    } finally {
+      await first.app.close()
+    }
+
+    const other = folderOf("other", titledRunbook(LOCAL, [["clone", "Clone it"]]))
+    const { app, page } = await launcher(launch)(terminalDir("project"), [other])
+    try {
+      await expectRunbook(page, "Steps")
+      await zoomTo200(app, page)
+      const dialog = await openSessions(page)
+      await sessionButton(dialog, name).click()
+      await expect(blockOf(page, "staging")).toBeFocused({ timeout: 60_000 })
+      await expect(blockOf(page, "staging")).toBeInViewport()
+      await expect(page.locator(".app-main > .runbook-column-notice .session-notice")).toHaveCount(
+        1,
+      )
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("goes to what an agent asks about in a session that was behind, without taking the focus there", async ({
+    launch,
+    userDataDir: ownData,
+  }) => {
+    const folder = releaseRunbook()
+    const other = folderOf("other", titledRunbook(LOCAL, [["clone", "Clone it"]]))
+    const launched = await launch({
+      args: [folder],
+      env: { RUNBOOKS_TEST_AGENT_PORT: "0" },
+      settings: { agentAccess: true },
+    })
+    const { app, page } = launched
+    await expectRunbook(page, RELEASE)
+    await run(page, "create")
+    await openFileEvent(app, path.join(other, "runbook.mdx"))
+    await expectRunbook(page, "Steps")
+
+    const file = path.join(ownData, "agent-mcp.json")
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true)
+    const endpoint = JSON.parse(fs.readFileSync(file, "utf8"))
+    const mcp = new Client({ name: "e2e", version: "0" })
+    await mcp.connect(
+      new StreamableHTTPClientTransport(new URL(endpoint.url), {
+        requestInit: { headers: endpoint.headers },
+      }),
+    )
+    try {
+      const call = async (tool: string, args: Record<string, unknown> = {}) =>
+        ((await mcp.callTool({ name: tool, arguments: args })).structuredContent as { result: any })
+          .result
+      const behind = (await call("list_sessions")).find(
+        (each: { path: string }) => each.path === path.join(folder, "runbook.mdx"),
+      )
+      const asked = await call("run_block", { session: behind.session, block: "staging" })
+      expect(asked._tag).toBe("AwaitingApproval")
+      await clickMenuItem(app, ["File", "Close Runbook"])
+      await expect(position(page)).toContainText("Chapter 3 of 3", { timeout: 60_000 })
+      await expect(blockOf(page, "staging")).toBeInViewport()
+      await expect(blockOf(page, "staging")).not.toBeFocused()
+    } finally {
+      await mcp.close()
     }
   })
 })

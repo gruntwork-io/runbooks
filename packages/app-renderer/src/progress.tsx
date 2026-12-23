@@ -13,6 +13,7 @@ import {
   markedOneLine,
   type StepCount,
   stepNameOf,
+  type StepProgress,
 } from "@runbooks/core/protocol"
 import { type Said, StatusRegion } from "./announced.tsx"
 import { elementOf } from "./blockLink.tsx"
@@ -34,6 +35,11 @@ export function useProgress(opened: DocumentView): StepCount {
 
 export const progressText = ({ done, total }: Pick<StepCount, "done" | "total">) =>
   `${done} of ${total} ${total === 1 ? "step" : "steps"} done`
+
+export const savedProgressText = ({ done, total, cantRun }: StepProgress) => {
+  const count = progressText({ done, total })
+  return cantRun > 0 ? `${count} · ${cantRun} can't run` : count
+}
 
 const cantRunText = ({ cantRun }: StepCount) => `${cantRun} can't run`
 
@@ -190,7 +196,8 @@ export function StepPlace({ progress }: { readonly progress: StepCount }) {
   )
   useEffect(
     () =>
-      onJumped((landed, before) => {
+      onJumped((landed, before, quiet) => {
+        if (quiet) return
         const steps: ReadonlyArray<Named> = JSON.parse(counted)
         const at = steps.length > 0 ? stepPlaceOf(landed, steps) : undefined
         const words = [before, at].filter((part) => part !== undefined).join(". ")

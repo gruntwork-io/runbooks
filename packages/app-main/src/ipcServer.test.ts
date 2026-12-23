@@ -1,18 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { EventEmitter } from "node:events"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Deferred, Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect"
 import { type Rpc, RpcClient, type RpcMessage, RpcSerialization, type RpcServer } from "effect/rpc"
+import { ConfigError } from "@runbooks/core/document/configError"
 import { MAX_RUNBOOK_BYTES } from "@runbooks/core/document/load"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
   EngineProtocol,
-  type LaunchNotice,
+  Forbidden,
   RunbookUnreadable,
+  SessionBusy,
   SessionId,
+  SessionsUnreadable,
+  UnknownSession,
   type WatchMode,
 } from "@runbooks/core/protocol"
 import type { GitClient } from "@runbooks/core/services/GitClient"
@@ -35,9 +40,9 @@ import {
   serveEngineToPage,
 } from "./ipcServer.ts"
 import {
-  firstLaunchNotice,
   followDropped,
   type Launch,
+  type LaunchBox,
   type Launches,
   makeFileLaunches,
   makeLaterLaunches,
@@ -47,6 +52,7 @@ import {
   serveLaunch,
   waitToOpen,
 } from "./launch.ts"
+import { type LaunchNotices, makeLaunchNotices, type NotOpenedNotice } from "./launchNotices.ts"
 
 const PAGE = new URL("runbooks-app://window/index.html")
 
@@ -94,8 +100,8 @@ class FakeContents extends EventEmitter {
 let folder: string
 let contents: FakeContents
 let logged: string[]
-let told: LaunchNotice[]
-let kept: LaunchNotice[]
+let told: LaunchBox[]
+let kept: NotOpenedNotice[]
 beforeEach(() => {
   folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-ipc-server-")))
   contents = new FakeContents()
@@ -585,7 +591,7 @@ const launchEngine = (
       noCredentials,
     ),
   }: {
-    readonly firstLaunch?: ReturnType<typeof firstLaunchNotice>["service"]
+    readonly firstLaunch?: LaunchNotices["service"]
     readonly cloning?: Layer.Layer<GitClient | VcsCredentials>
   } = {},
 ) => {
@@ -632,19 +638,37 @@ const recordingLaunches = (asked: unknown[]) =>
 
 const launchesOf = (
   first: Launch | undefined,
-  later: Queue.Dequeue<Launch>,
+  later: Queue.Queue<Launch>,
   shown: string[] = [],
   watch: WatchMode = "notice",
-): Launches => ({
-  takeFirst: () => first,
-  later,
-  watch,
-  clones: path.join(folder, "user data", "v1", "clones"),
-  log: (line) => logged.push(line),
-  show: () => shown.push("shown"),
-  tell: (notice) => told.push(notice),
-  keepFirst: (notice) => kept.push(notice),
-})
+): Launches => {
+  const notices = makeLaunchNotices({
+    later,
+    log: (line) => logged.push(line),
+    box: (box) => told.push(box),
+  })
+  return {
+    takeFirst: () => first,
+    later,
+    watch,
+    clones: path.join(folder, "user data", "v1", "clones"),
+    log: (line) => logged.push(line),
+    show: () => shown.push("shown"),
+    notices: {
+      ...notices,
+      failed: (launch, failure) => {
+        kept.push(failure.notice)
+        notices.failed(launch, failure)
+      },
+    },
+  }
+}
+
+/** As main's launches are once the window's page didn't load: each failure is a box. */
+const withNoPage = (launches: Launches): Launches => {
+  launches.notices.noPage()
+  return launches
+}
 
 describe("a runbook the launch names", () => {
   const listFirst = (
@@ -812,24 +836,26 @@ describe("a runbook the launch names", () => {
     ])
   })
 
-  it("is not open when nothing is at its path, and main says so, and keeps it for the window as a later launch's box says it", async () => {
+  it("is not open when nothing is at its path, and main says so, and tells the window its parts", async () => {
     const sessions = await listFirst("missing")
     expect(sessions).toEqual([])
+    const missing = path.join(folder, "missing")
     expect(logged).toEqual([
-      `Runbooks could not open ${path.join(folder, "missing")}: there is no file or folder there.`,
+      `Runbooks could not open ${missing}: there is no file or folder there.`,
     ])
     expect(kept).toEqual([
       {
-        type: "error",
-        message: `Runbooks could not open ${path.join(folder, "missing")}`,
-        detail: "There is no file or folder there.",
+        _tag: "NotOpened",
+        name: "missing",
+        from: missing,
+        reason: { _tag: "Missing" },
+        retry: "offered",
       },
     ])
     expect(told).toEqual([])
   })
 
-  it("gives the page why it did not open once, through the engine main serves it", async () => {
-    const first = firstLaunchNotice()
+  it("gives the page why it did not open until it is closed, through the engine main serves it", async () => {
     const taken = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -841,35 +867,37 @@ describe("a runbook the launch names", () => {
           contents.navigate()
           const client = yield* pageClient()
           const later = yield* makeLaterLaunches()
-          yield* serveLaunch(protocol, {
-            ...launchesOf({ argument: "missing", startedIn: folder }, later),
-            keepFirst: first.keep,
-          }).pipe(
-            Effect.provide(launchEngine(undefined, { firstLaunch: first.service })),
+          const launches = launchesOf({ argument: "missing", startedIn: folder }, later)
+          yield* serveLaunch(protocol, launches).pipe(
+            Effect.provide(launchEngine(undefined, { firstLaunch: launches.notices.service })),
             Effect.forkScoped,
           )
-          return [yield* client.TakeLaunchNotice(), yield* client.TakeLaunchNotice()]
+          const first = yield* client.GetLaunchNotice()
+          const again = yield* client.GetLaunchNotice()
+          launches.notices.close()
+          return [first, again, yield* client.GetLaunchNotice()]
         }),
       ),
     )
-    expect(taken).toEqual([
-      {
-        type: "error",
-        message: `Runbooks could not open ${path.join(folder, "missing")}`,
-        detail: "There is no file or folder there.",
-      },
-      null,
-    ])
+    expect(taken).toEqual([kept[0]!, kept[0]!, null])
   })
 
-  it("keeps the engine's errors for the window, as a later launch's box says them", async () => {
+  it("tells the window the engine's errors, and the file their places are told against", async () => {
     const runbook = path.join(folder, "refused.mdx")
     writeFileSync(runbook, "# Refused\n\n[click](javascript:alert(1))\n")
     await listFirst(runbook)
-    expect(kept.map(({ type, message }) => ({ type, message }))).toEqual([
-      { type: "error", message: `Runbooks could not open ${runbook}` },
-    ])
-    expect(kept[0]?.detail).toStartWith(`${runbook}:3:1: `)
+    expect(kept).toHaveLength(1)
+    expect(kept[0]).toMatchObject({
+      name: "refused.mdx",
+      from: runbook,
+      runbook,
+      retry: "offered",
+      reason: {
+        _tag: "Invalid",
+        count: 1,
+        errors: [{ location: { file: runbook, span: { start: { line: 3, column: 1 } } } }],
+      },
+    })
   })
 
   it("is not open when its path can't be read, and main says why", async () => {
@@ -903,11 +931,13 @@ describe("a runbook a later launch names", () => {
           const client = yield* pageClient()
           const waiting = yield* makeLaterLaunches()
           const shown: string[] = []
-          const launches = launchesOf(
-            first === undefined ? undefined : { argument: first, startedIn: folder },
-            waiting,
-            shown,
-            watch,
+          const launches = withNoPage(
+            launchesOf(
+              first === undefined ? undefined : { argument: first, startedIn: folder },
+              waiting,
+              shown,
+              watch,
+            ),
           )
           for (const launch of later) waitToOpen(waiting, launch, launches.log)
           yield* serveLaunch(protocol, launches).pipe(
@@ -1017,7 +1047,9 @@ describe("a runbook a later launch names", () => {
           contents.navigate()
           const waiting = yield* makeLaterLaunches()
           const shown: string[] = []
-          const launches = launchesOf({ argument: FIXTURE, startedIn: folder }, waiting, shown)
+          const launches = withNoPage(
+            launchesOf({ argument: FIXTURE, startedIn: folder }, waiting, shown),
+          )
           return yield* Effect.gen(function* () {
             yield* Effect.forkScoped(serveLaunch(protocol, launches))
             const person = yield* makeInProcessClient("person")
@@ -1039,7 +1071,7 @@ describe("a runbook a later launch names", () => {
 
   it("resumes the saved session a launch names, in place of the runbook shown, which closes", async () => {
     const { sessions, shown } = await resumeSaved((saved) => ({
-      session: { id: saved, name: "brave-badger" },
+      session: { id: saved, name: "brave-badger", path: path.join(folder, "other.mdx") },
       startedIn: undefined,
       inPlace: true,
     }))
@@ -1048,11 +1080,12 @@ describe("a runbook a later launch names", () => {
     expect(logged).toEqual([])
   })
 
-  it("tells the window a session it names is no longer saved, and keeps the runbook shown", async () => {
+  it("says in a box that a session it names is no longer saved, and keeps the runbook shown", async () => {
     const { sessions, shown } = await resumeSaved(() => ({
       session: {
         id: Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"),
         name: "gone-goose",
+        path: "/work/gone/runbook.mdx",
       },
       startedIn: undefined,
       inPlace: true,
@@ -1106,7 +1139,7 @@ describe("a runbook a later launch names", () => {
     ])
   })
 
-  it("tells the window why one did not open: nothing there, a folder with no runbook, or the runbook's errors", async () => {
+  it("says in a box why one did not open: nothing there, a folder with no runbook, or the runbook's errors", async () => {
     const missing = path.join(folder, "missing")
     const empty = path.join(folder, "empty")
     mkdirSync(empty)
@@ -1137,7 +1170,7 @@ describe("a runbook a later launch names", () => {
     expect(told[3]?.detail).toContain("over the 262144 bytes (256 KiB) a runbook file may hold")
   })
 
-  it("tells the window the first 10 of a runbook's errors, and how many more the log has", async () => {
+  it("says in a box the first 10 of a runbook's errors, and how many more the log has", async () => {
     const refused = path.join(folder, "refused.mdx")
     const links = 12
     writeFileSync(
@@ -1170,7 +1203,7 @@ describe("a runbook a later launch names", () => {
     expect(told[0]?.detail.split("\n").at(-1)).toBe("…and 120 more.")
   })
 
-  it("tells the window each line cut to its first 300 characters, and how many it cut, while the log has it whole", async () => {
+  it("says in a box each line cut to its first 300 characters, and how many it cut, while the log has it whole", async () => {
     // A block's name is quoted at 60 characters, so the path, with its 204-byte file name, makes the line long.
     const refused = path.join(folder, `${"r".repeat(200)}.mdx`)
     writeFileSync(refused, "# Refused\n\n<Nope />\n")
@@ -1201,7 +1234,7 @@ describe("a runbook a later launch names", () => {
       "Flatten the runbook",
     ],
   ])(
-    "tells the window, of a runbook of too many %s, what to do, uncut below a path of 200",
+    "says in a box, of a runbook of too many %s, what to do, uncut below a path of 200",
     async (_what, source, remedy) => {
       const file = path.join(folder, `${"r".repeat(200 - folder.length - "/.mdx".length)}.mdx`)
       expect(file).toHaveLength(200)
@@ -1223,7 +1256,7 @@ describe("a runbook a later launch names", () => {
     },
   )
 
-  it("tells the window a path and its errors with each invisible character, tab and line break marked", async () => {
+  it("says in a box a path and its errors with each invisible character, tab and line break marked", async () => {
     const refused = path.join(folder, "re\u202Efused\tbook.mdx")
     writeFileSync(refused, "# Refused\n\n[click](javascript:alert(1))\n")
     await serveLater(
@@ -1237,7 +1270,7 @@ describe("a runbook a later launch names", () => {
     expect(`${told[0]?.message}${told[0]?.detail}`).not.toMatch(/[\u202E\t]/u)
   })
 
-  it("tells the window each line redacted before it is marked and cut, and counts exactly what it cut", async () => {
+  it("says in a box each line redacted before it is marked and cut, and counts exactly what it cut", async () => {
     const token = "ghp_" + "a".repeat(36)
     // Only the Authorization header rule takes this one out.
     const header = "opaque-header-value-0123"
@@ -1275,7 +1308,7 @@ describe("a runbook a later launch names", () => {
     expect(JSON.stringify([told, logged])).not.toMatch(new RegExp(`${token}|${header}`))
   })
 
-  it("refuses a dropped file that isn't a runbook by its name, and tells the window", async () => {
+  it("refuses a dropped file that isn't a runbook by its name, and says so in a box", async () => {
     const notes = path.join(folder, "notes.txt")
     writeFileSync(notes, "# Notes\n")
     const { sessions, shown } = await serveLater(
@@ -1321,12 +1354,13 @@ describe("a runbook a later launch names", () => {
     expect(told).toEqual([refusal(notes)])
   })
 
-  it("refuses a file that isn't a runbook when the app starts with it, keeping the words for the window", async () => {
+  it("says in a box, too, why the file the app starts with isn't a runbook", async () => {
     const notes = path.join(folder, "todo.txt")
     writeFileSync(notes, "# Todo\n")
-    const { sessions } = await serveLater(notes, [], () => kept.length === 1)
+    const { sessions } = await serveLater(notes, [], () => told.length === 1)
     expect(sessions).toEqual([])
-    expect(kept).toEqual([refusal(notes)])
+    expect(told).toEqual([refusal(notes)])
+    expect(kept[0]).toMatchObject({ reason: { _tag: "NotARunbook" }, retry: "none" })
   })
 
   it("refuses the first of several dropped files that isn't a runbook, and says only that one was tried", async () => {
@@ -1396,7 +1430,7 @@ describe("a runbook a later launch names", () => {
     ])
   })
 
-  it("opens a dropped .md file, a .MDX one, and a folder's runbook.mdx, and tells the window nothing", async () => {
+  it("opens a dropped .md file, a .MDX one, and a folder's runbook.mdx, and shows no box", async () => {
     const md = path.join(folder, "notes.md")
     const upper = path.join(folder, "UPPER.MDX")
     writeFileSync(md, "# Notes\n")
@@ -1414,7 +1448,7 @@ describe("a runbook a later launch names", () => {
     expect(told).toEqual([])
   })
 
-  it("opens the first of several files dropped together and tells the window, or says it tried only the first", async () => {
+  it("opens the first of several files dropped together and says so, or says it tried only the first", async () => {
     const one = path.join(folder, "one.mdx")
     writeFileSync(one, "# One\n")
     const missing = path.join(folder, "missing.mdx")
@@ -1747,6 +1781,524 @@ describe("isAppPage", () => {
     expect(isAppPage(event(shown.mainFrame, shown), shown, PAGE)).toBe(false)
     expect(isAppPage(event(shown.mainFrame, shown), shown, new URL("http://localhost:5173"))).toBe(
       true,
+    )
+  })
+})
+
+describe("what main writes to its standard error when a runbook doesn't open", () => {
+  // Built at runtime so no credential-shaped literal sits in the source.
+  const token = "ghp_" + "b".repeat(36)
+
+  const written = (launch: Launch, overrides?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* makeIpcServerProtocol({
+            contents,
+            page: PAGE,
+            log: (line) => logged.push(line),
+          })
+          contents.navigate()
+          const client = yield* pageClient()
+          const listed = yield* Effect.forkScoped(client.ListSessions())
+          yield* settle
+          const later = yield* makeLaterLaunches()
+          yield* serveLaunch(protocol, launchesOf(launch, later)).pipe(
+            Effect.provide(launchEngine(overrides)),
+            Effect.forkScoped,
+          )
+          yield* Fiber.join(listed)
+          return logged
+        }),
+      ),
+    )
+  const of = (argument: string): Launch => ({ argument, startedIn: folder })
+  const session: Launch = {
+    session: {
+      id: SessionId.make("00000000-0000-4000-8000-000000000001"),
+      name: "proud-garden",
+      path: "/work/rb/runbook.mdx",
+    },
+    startedIn: undefined,
+  }
+  const answering = (answer: Effect.Effect<unknown, unknown>) =>
+    Layer.mergeAll(
+      EngineProtocol.toLayerHandler("LaunchRunbook", () => answer as never),
+      EngineProtocol.toLayerHandler("ResumeSession", () => answer as never),
+    ) as Layer.Layer<Rpc.Handler<"LaunchRunbook">>
+  const could = (what: string, reason: string) => `Runbooks could not open ${what}: ${reason}`
+
+  it("says of a path: nothing there, no runbook, not a runbook, or an unknown folder", async () => {
+    mkdirSync(path.join(folder, "empty"))
+    writeFileSync(path.join(folder, "to\u202Edo.txt"), "# Todo\n")
+    const missing = `${token}-gone`
+    expect(await written(of(missing))).toEqual([
+      could(path.join(folder, "[REDACTED]-gone"), "there is no file or folder there."),
+    ])
+    logged = []
+    expect(await written(of("empty"))).toEqual([
+      could(path.join(folder, "empty"), "the folder has no runbook.mdx."),
+    ])
+    logged = []
+    expect(await written(of("to\u202Edo.txt"))).toEqual([
+      could(
+        path.join(folder, "to\u202Edo.txt"),
+        "This isn't a runbook. A runbook is a .mdx or .md file, or a folder that has a runbook.mdx.",
+      ),
+    ])
+    logged = []
+    expect(await written({ argument: "rb", startedIn: undefined })).toEqual([
+      could(
+        "rb",
+        "the folder Runbooks was started in can't be read, so a relative path names nothing. Give the runbook's full path.",
+      ),
+    ])
+  })
+
+  it("says why a path can't be read", async () => {
+    symlinkSync("loop", path.join(folder, "loop"))
+    const at = path.join(folder, "loop", "runbook.mdx")
+    const why = await stat(at).then(
+      () => "",
+      (error: Error) => error.message,
+    )
+    expect(await written(of("loop/runbook.mdx"))).toEqual([could(at, `it can't be read: ${why}`)])
+  })
+
+  it.each([
+    [
+      "an engine that can't read it",
+      new RunbookUnreadable({ path: "/work/rb.mdx", message: `no ${token}` }),
+      "/work/rb.mdx",
+      "no [REDACTED]",
+    ],
+    [
+      "an engine that refuses",
+      new Forbidden({ command: "LaunchRunbook", origin: "agent", reason: "personOnly" }),
+      "the runbook",
+      "the engine refused LaunchRunbook from its caller (agent).",
+    ],
+  ])("says of %s", async (_, failure, what, reason) => {
+    const lines = await written(of(FIXTURE), answering(Effect.fail(failure)))
+    expect(lines).toEqual([could(what, reason)])
+  })
+
+  it.each([
+    [
+      "a session no longer saved",
+      Effect.fail(new UnknownSession({ session: "gone" })),
+      "the session",
+      "it is no longer saved.",
+    ],
+    [
+      "a session opening or closing",
+      Effect.fail(
+        new SessionBusy({ session: SessionId.make("00000000-0000-4000-8000-000000000001") }),
+      ),
+      "the session",
+      "it is being opened or closed elsewhere. Try again.",
+    ],
+    [
+      "saved sessions that can't be read",
+      Effect.fail(new SessionsUnreadable({ message: "disk" })),
+      "the session",
+      "the saved sessions can't be read: disk",
+    ],
+    [
+      "a session an agent has",
+      Effect.succeed({ _tag: "SessionOpen" }),
+      "the session proud-garden",
+      "an agent has it open, so it can't be opened here.",
+    ],
+  ])("says of %s", async (_, answer, what, reason) => {
+    expect(await written(session, answering(answer))).toEqual([could(what, reason)])
+  })
+
+  it("says of a URL why in one line, without its credentials", async () => {
+    const password = ["hunter", "2"].join("")
+    expect(await written(of(`https://me:${password}@bitbucket.org/o/r/src/main/rb`))).toEqual([
+      could(
+        "https://bitbucket.org/o/r/src/main/rb",
+        "unsupported URL format: use a GitHub or GitLab link to a runbook directory or runbook.mdx, or a source like github.com/org/repo//path/to/runbook?ref=main",
+      ),
+    ])
+  })
+
+  it("says of a fault of its own what it was", async () => {
+    const dies = answering(Effect.die(new RangeError(`too deep ${token}`)))
+    expect(await written(of(FIXTURE), dies)).toEqual([
+      could(FIXTURE, "the engine failed: RangeError: too deep [REDACTED]"),
+    ])
+  })
+
+  it("lists every error of a refused runbook whole, each on a line of its own", async () => {
+    const at = (line: number, message: string) =>
+      new ConfigError({
+        code: "badProp",
+        message,
+        location: {
+          file: "/work/rb.mdx",
+          span: { start: { line, column: 2 }, end: { line, column: 3 } },
+        },
+      })
+    const long = `${"x".repeat(1000)} ${token}`
+    const errors = [
+      at(1, long),
+      at(1, long),
+      at(2, "hidden \u202E"),
+      ...Array.from({ length: 12 }, (_, n) => at(n + 3, `error ${n}`)),
+    ]
+    const lines = await written(
+      { argument: FIXTURE, startedIn: folder },
+      answering(Effect.succeed({ _tag: "Invalid", errors, warnings: [] })),
+    )
+    const runbook = path.join(FIXTURE, "runbook.mdx")
+    expect(lines).toEqual([
+      `Runbooks could not open ${runbook}:`,
+      `  /work/rb.mdx:1:2: ${"x".repeat(1000)} [REDACTED]`,
+      `  /work/rb.mdx:1:2: ${"x".repeat(1000)} [REDACTED]`,
+      "  /work/rb.mdx:2:2: hidden \u202E",
+      ...Array.from({ length: 12 }, (_, n) => `  /work/rb.mdx:${n + 3}:2: error ${n}`),
+    ])
+  })
+})
+
+describe("what the window is told of a runbook that didn't open", () => {
+  // Built at runtime so no credential-shaped literal sits in the source.
+  const token = "ghp_" + "c".repeat(36)
+
+  const told_ = (launch: Launch, overrides?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* makeIpcServerProtocol({
+            contents,
+            page: PAGE,
+            log: (line) => logged.push(line),
+          })
+          contents.navigate()
+          const later = yield* makeLaterLaunches()
+          yield* serveLaunch(protocol, launchesOf(launch, later)).pipe(
+            Effect.provide(launchEngine(overrides)),
+            Effect.forkScoped,
+          )
+          yield* until(() => kept.length === 1)
+          return kept[0]!
+        }),
+      ),
+    )
+  const answering = (answer: Effect.Effect<unknown, unknown>) =>
+    Layer.mergeAll(
+      EngineProtocol.toLayerHandler("LaunchRunbook", () => answer as never),
+      EngineProtocol.toLayerHandler("ResumeSession", () => answer as never),
+    ) as Layer.Layer<Rpc.Handler<"LaunchRunbook">>
+  const failing = (failure: RunbookUnreadable | SessionsUnreadable) =>
+    answering(Effect.fail(failure))
+  const of = (argument: string): Launch => ({ argument, startedIn: folder })
+
+  it("takes a secret out of the name, the path, the file and an error's text", async () => {
+    const file = path.join(folder, `${token}.mdx`)
+    writeFileSync(file, `# R\n\n<Run id="a" command="x" ${token}="1" />\n`)
+    const notice = await told_(of(file))
+    const clean = path.join(folder, "[REDACTED].mdx")
+    expect(notice).toMatchObject({ name: "[REDACTED].mdx", from: clean, runbook: clean })
+    expect(notice.reason._tag).toBe("Invalid")
+    expect(JSON.stringify(notice)).not.toContain(token)
+  })
+
+  it("takes the credentials out of a URL that holds the marks a replacement reads", async () => {
+    const url = (userinfo: string) => `https://${userinfo}example.com/a$&b$'c$1`
+    const source = url(`someone:${["hunter", "2"].join("")}@`)
+    const notice = await told_(
+      { argument: FIXTURE, source, startedIn: folder },
+      failing(new RunbookUnreadable({ path: FIXTURE, message: `can't read ${source}` })),
+    )
+    expect(notice.reason).toEqual({ _tag: "Failed", message: `can't read ${url("")}` })
+    expect(JSON.stringify(notice)).not.toContain("hunter")
+  })
+
+  it("takes a secret out of the end of a line of 1,000 characters, which nothing cuts", async () => {
+    const runbook = path.join(FIXTURE, "runbook.mdx")
+    const long = `${"word ".repeat(200)}${token}`
+    const notice = await told_(
+      of(FIXTURE),
+      answering(
+        Effect.succeed({
+          _tag: "Invalid",
+          warnings: [],
+          errors: [
+            new ConfigError({
+              code: "badProp",
+              message: long,
+              location: {
+                file: runbook,
+                span: { start: { line: 2, column: 1 }, end: { line: 2, column: 2 } },
+              },
+              expected: token,
+              suggestion: token,
+            }),
+          ],
+        }),
+      ),
+    )
+    expect(notice.reason).toMatchObject({
+      _tag: "Invalid",
+      errors: [{ message: `${"word ".repeat(200)}[REDACTED]` }],
+    })
+    expect(JSON.stringify(notice)).not.toContain(token)
+  })
+
+  it("lists each error once, with all of them however many there are", async () => {
+    const file = path.join(folder, "many.mdx")
+    writeFileSync(
+      file,
+      `# R\n\n${Array.from({ length: 15 }, (_, i) => `[l${i}](javascript:alert(${i}))`).join("\n\n")}\n`,
+    )
+    const { reason } = await told_(of(file))
+    expect(reason).toMatchObject({ _tag: "Invalid", count: 15 })
+    expect(reason._tag === "Invalid" && reason.errors).toHaveLength(15)
+  })
+
+  it.each([
+    [
+      "a download that failed",
+      new RunbookUnreadable({ path: "/x", message: `refused ${token}` }),
+      { _tag: "Failed", message: "refused [REDACTED]" },
+    ],
+    [
+      "a file the system can't read",
+      new RunbookUnreadable({ path: "/x", message: "whole", said: `denied ${token}` }),
+      { _tag: "Unreadable", message: "denied [REDACTED]" },
+    ],
+    [
+      "a file gone before the engine read it",
+      new RunbookUnreadable({ path: "/x", message: "whole", missing: true }),
+      { _tag: "Missing" },
+    ],
+  ])("gives the parts of %s", async (_, failure, reason) => {
+    expect((await told_(of(FIXTURE), failing(failure))).reason).toEqual(reason as never)
+  })
+
+  it("gives the parts of saved sessions that can't be read, for a session to resume", async () => {
+    const notice = await told_(
+      {
+        session: {
+          id: SessionId.make("00000000-0000-4000-8000-000000000001"),
+          name: "proud-garden",
+          path: path.join(folder, "rb", "runbook.mdx"),
+        },
+        startedIn: undefined,
+      },
+      failing(new SessionsUnreadable({ message: `disk ${token}` })),
+    )
+    expect(notice).toMatchObject({
+      name: "rb",
+      from: path.join(folder, "rb", "runbook.mdx"),
+      reason: { _tag: "SessionsUnreadable", message: "disk [REDACTED]" },
+    })
+  })
+
+  it("names the runbook when the engine itself fails", async () => {
+    const notice = await told_(of(FIXTURE), answering(Effect.die(new RangeError("too deep"))))
+    expect(notice).toMatchObject({
+      name: path.basename(FIXTURE),
+      from: FIXTURE,
+      reason: { _tag: "Failed", message: "RangeError: too deep" },
+      retry: "offered",
+    })
+  })
+
+  it("says Try again failed when there is no session left to resume", async () => {
+    const notice = await told_({ startedIn: folder, retryOf: Deferred.makeUnsafe() })
+    expect(notice.reason).toEqual({ _tag: "Failed", message: "there is no session to resume." })
+    expect(notice.retry).toBe("offered")
+  })
+
+  it("names a URL by its last part, without its credentials, and keeps the URL as given out of it", async () => {
+    const password = ["hunter", "3"].join("")
+    const source = `https://someone:${password}@example.com/org/repo/tree/main/walk?token=${token}`
+    const notice = await told_(
+      {
+        argument: path.join(folder, "gone"),
+        startedIn: undefined,
+        remote: "https://example.com/org/repo/tree/main/walk",
+        source,
+      },
+      failing(new RunbookUnreadable({ path: "/x", message: `could not read ${source}` })),
+    )
+    expect(notice).toMatchObject({
+      name: "walk",
+      from: "https://example.com/org/repo/tree/main/walk",
+      remote: true,
+    })
+    expect(JSON.stringify(notice)).not.toMatch(new RegExp(`${password}|${token}`))
+  })
+
+  it("redacts a Remote message, and offers Try again for it", async () => {
+    const notice = await told_(of("https://example.com/not/a/runbook"))
+    expect(notice).toMatchObject({ reason: { _tag: "Remote" }, remote: true, retry: "offered" })
+    kept = []
+    const secret = await told_(of(`https://example.com/${token}`))
+    expect(secret.reason).toMatchObject({ _tag: "Remote" })
+    expect(JSON.stringify(secret)).not.toContain(token)
+  })
+})
+
+describe("Try again, once its dialog is closed", () => {
+  const SOURCE = "git::ssh://git@git.example.com/org/repo.git//rb"
+
+  /** Serves `first`, each launch's open answered by a failure, and each clone made by `clone`. */
+  const serving = <A>(
+    first: Launch,
+    clone: (dest: string) => Effect.Effect<void>,
+    use: (served: {
+      readonly launches: Launches
+      readonly asked: unknown[]
+      readonly open: (launch: Launch) => void
+      readonly notice: () => unknown
+    }) => Effect.Effect<A, unknown, Scope.Scope>,
+  ) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* makeIpcServerProtocol({
+            contents,
+            page: PAGE,
+            log: (line) => logged.push(line),
+          })
+          contents.navigate()
+          const later = yield* makeLaterLaunches()
+          const launches = launchesOf(first, later)
+          const asked: unknown[] = []
+          const recorded = Layer.mergeAll(
+            recordingLaunches(asked),
+            EngineProtocol.toLayerHandler("ResumeSession", (payload) => {
+              asked.push(payload)
+              return Effect.fail(new SessionBusy({ session: payload.session }))
+            }),
+          )
+          const cloning = Layer.merge(
+            makeTestGitClient({ cloneSimple: (_url, dest) => clone(dest) }),
+            Layer.succeed(VcsCredentials, {
+              ...NO_CREDENTIALS,
+              detectProvider: () => Effect.succeed(undefined),
+            }),
+          )
+          yield* serveLaunch(protocol, launches).pipe(
+            Effect.provide(
+              launchEngine(recorded as Layer.Layer<Rpc.Handler<"LaunchRunbook">>, { cloning }),
+            ),
+            Effect.forkScoped,
+          )
+          yield* until(() => kept.length === 1)
+          return yield* use({
+            launches,
+            asked,
+            open: (launch) => void waitToOpen(later, launch, launches.log),
+            notice: () => Effect.runSync(launches.notices.service.notice),
+          })
+        }),
+      ),
+    )
+  const written = (dest: string) =>
+    Effect.sync(() => {
+      mkdirSync(path.join(dest, "rb"), { recursive: true })
+      writeFileSync(path.join(dest, "rb", "runbook.mdx"), "# Remote\n")
+    })
+  const LAST = { argument: FIXTURE, startedIn: undefined }
+  const last = { path: path.join(FIXTURE, "runbook.mdx"), watch: "notice" }
+
+  it("stops the download, and what waited behind it opens at once", async () => {
+    let clones = 0
+    let stops = 0
+    await serving(
+      { argument: SOURCE, startedIn: folder },
+      (dest) =>
+        Effect.suspend(() =>
+          clones++ === 0
+            ? written(dest)
+            : Effect.onInterrupt(Effect.never, () => Effect.sync(() => void stops++)),
+        ),
+      ({ launches, asked, open, notice }) =>
+        Effect.gen(function* () {
+          launches.notices.retry()
+          yield* until(() => clones === 2)
+          open(LAST)
+          launches.notices.close()
+          yield* until(() => asked.length === 2)
+          expect(stops).toBe(1)
+          expect(asked[1]).toEqual(last)
+          yield* until(() => kept.length === 2)
+          expect(notice()).toMatchObject({ from: last.path })
+        }),
+    )
+  })
+
+  it.each([
+    ["succeeds", (dest: string) => written(dest)],
+    ["fails", () => Effect.die(new Error("the clone broke"))],
+  ])("opens nothing and shows nothing when a download it can't stop %s", async (_, end) => {
+    const gate = Deferred.makeUnsafe<void>()
+    let clones = 0
+    await serving(
+      { argument: SOURCE, startedIn: folder },
+      (dest) =>
+        Effect.suspend(() =>
+          clones++ === 0
+            ? written(dest)
+            : Effect.uninterruptible(Effect.andThen(Deferred.await(gate), end(dest))),
+        ),
+      ({ launches, asked, open, notice }) =>
+        Effect.gen(function* () {
+          launches.notices.retry()
+          yield* until(() => clones === 2)
+          launches.notices.close()
+          yield* Deferred.succeed(gate, undefined)
+          yield* settle
+          expect(notice()).toBeNull()
+          expect(kept).toHaveLength(1)
+          open(LAST)
+          yield* until(() => asked.length === 2)
+          expect(asked[1]).toEqual(last)
+        }),
+    )
+  })
+
+  const saved = SessionId.make("00000000-0000-4000-8000-000000000002")
+  it.each<[string, () => Launch]>([
+    ["a file", () => ({ argument: FIXTURE, startedIn: folder })],
+    [
+      "a saved session",
+      () => ({
+        session: { id: saved, name: "proud-garden", path: path.join(folder, "rb.mdx") },
+        startedIn: undefined,
+      }),
+    ],
+  ])("doesn't open %s whose try waited its turn", async (_, first) => {
+    const gate = Deferred.makeUnsafe<void>()
+    let clones = 0
+    const other = path.join(folder, "other.mdx")
+    writeFileSync(other, "# Other\n")
+    await serving(
+      first(),
+      (dest) =>
+        Effect.andThen(
+          Effect.sync(() => void clones++),
+          Effect.andThen(Deferred.await(gate), written(dest)),
+        ),
+      ({ launches, asked, open, notice }) =>
+        Effect.gen(function* () {
+          open({ argument: SOURCE, startedIn: folder })
+          yield* until(() => clones === 1)
+          launches.notices.retry()
+          expect(notice()).toMatchObject({ retry: "running" })
+          open({ argument: other, startedIn: undefined })
+          launches.notices.close()
+          yield* Deferred.succeed(gate, undefined)
+          yield* until(() => asked.length === 3)
+          expect(asked[1]).toMatchObject({ remote: SOURCE })
+          expect(asked[2]).toEqual({ path: other, watch: "notice" })
+        }),
     )
   })
 })

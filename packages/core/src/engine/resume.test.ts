@@ -32,6 +32,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { hashOf } from "../domain/files/generated.ts"
+import { countSteps } from "../stepCount.ts"
 import { tickedItemsIn } from "../document/ticks.ts"
 import type { CredentialAction, CredentialStateTag } from "../credential/lifecycle.ts"
 import type {
@@ -5039,6 +5040,354 @@ describe("resuming a credential", () => {
     expect(state._tag).toBe("Ready")
   })
 
+  describe("while the saved login is checked again (BlockView.checkingSavedLogin)", () => {
+    const RUNS = ["one", "two", "three"]
+      .map(
+        (id) =>
+          `<Run id="${id}" command="deploy"${id === "three" ? "" : ' envFrom={["cloud"]}'} />`,
+      )
+      .join("\n\n")
+    const signedInAndOneRun = async (runbook = `${PINNED}\n\n${RUNS}`) => {
+      const on = machine(runbook)
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("cloud", "Ready")
+          yield* rb.run("one")
+          yield* settle
+        }),
+        { providers: { cloud: inEnvironment } },
+      )
+      return on
+    }
+    const held = (
+      gate: Deferred.Deferred<void>,
+      { saved = inSavedValues }: { readonly saved?: () => ScriptedProvider } = {},
+    ) => ({
+      cloud: (): ScriptedProvider => ({
+        ...saved(),
+        detect: (sources, constraints) =>
+          sources.some(({ kind }) => kind === "values")
+            ? Effect.andThen(Deferred.await(gate), saved().detect!(sources, constraints))
+            : Effect.never,
+      }),
+    })
+    const countedIn = (session: SessionId) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const document = yield* engine.getDocument({ session })
+        const ids = document.blocks.flatMap(({ id }) => (id === undefined ? [] : [id]))
+        const views = yield* Effect.forEach(ids, (block) => engine.getBlock({ session, block }))
+        const steps = countSteps(
+          document,
+          new Map(views.map((view) => [view.block, view])),
+          () => false,
+          false,
+        )
+        return { done: steps.done, next: steps.next?.block.id }
+      })
+    const listedNow = Effect.flatMap(Engine, (engine) =>
+      Effect.map(engine.listSavedSessions({}), ({ sessions }) => sessions[0]?.progress),
+    )
+    const marked = (rb: Effect.Success<typeof open>) =>
+      Effect.map(rb.credential("cloud"), (view) => view.checkingSavedLogin === true)
+
+    it("counts the sign-in as done and goes next to what waits for it, whose status and run still wait", async () => {
+      const on = await signedInAndOneRun()
+      const gate = Deferred.makeUnsafe<void>()
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          const { session } = rb.view
+          expect(yield* marked(rb)).toBe(true)
+          expect(yield* rb.status("cloud")).toEqual({ _tag: "Running" })
+          const waits = [{ _tag: "WaitingFor", block: "cloud", capability: "env" }]
+          expect(yield* rb.status("two")).toMatchObject({ _tag: "Blocked", by: waits })
+          expect((yield* rb.start("two"))._tag).not.toBe("Started")
+          const during = yield* countedIn(session)
+          expect(during).toEqual({ done: 2, next: blockId("two") })
+          expect(yield* listedNow).toMatchObject({ done: 2, next: "two" })
+
+          yield* Deferred.succeed(gate, undefined)
+          yield* rb.until("cloud", "Ready")
+          expect(yield* marked(rb)).toBe(false)
+          expect(yield* countedIn(session)).toEqual(during)
+          expect(yield* listedNow).toMatchObject({ done: 2, next: "two" })
+        }),
+        { providers: held(gate) },
+      )
+    })
+
+    it("counts it from trust on where the session waits for that, and not before", async () => {
+      const on = await signedInAndOneRun()
+      on.files[RUNBOOK] += "\n\nMore words.\n"
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          expect(rb.view.trust.trusted).toBe(false)
+          expect(yield* marked(rb)).toBe(false)
+          yield* rb.trust
+          expect(yield* marked(rb)).toBe(true)
+          expect(yield* countedIn(rb.view.session)).toEqual({ done: 1, next: blockId("one") })
+        }),
+        { providers: held(Deferred.makeUnsafe()) },
+      )
+    })
+
+    it("stops counting it once that login is refused, while it still looks for another", async () => {
+      const on = await signedInAndOneRun()
+      const gate = Deferred.makeUnsafe<void>()
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          expect(yield* marked(rb)).toBe(true)
+          yield* Deferred.succeed(gate, undefined)
+          yield* eventually(marked(rb), (now) => !now)
+          expect((yield* rb.credential("cloud")).credential).toEqual({ _tag: "Detecting" })
+          expect(yield* countedIn(rb.view.session)).toEqual({ done: 1, next: blockId("cloud") })
+          expect(yield* listedNow).toMatchObject({ done: 1, next: "cloud" })
+          const said = (yield* rb.close).flatMap(({ event: { _tag } }) =>
+            _tag === "CredentialChanged" || _tag === "SavedLoginRefused" ? [_tag] : [],
+          )
+          expect(said).toEqual(["CredentialChanged", "SavedLoginRefused"])
+        }),
+        { providers: held(gate, { saved: findsNothing }) },
+      )
+    })
+
+    it("stops counting it once the check fails, and doesn't count it when it looks again", async () => {
+      const on = await signedInAndOneRun()
+      let opens = 0
+      const providers = {
+        get cloud(): () => ScriptedProvider {
+          if (opens++ === 0) throw new Error("no provider")
+          return held(Deferred.makeUnsafe()).cloud
+        },
+      }
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.until("cloud", "Unavailable")
+          expect(yield* marked(rb)).toBe(false)
+          yield* rb.act("cloud", { _tag: "CheckAgain" })
+          expect((yield* rb.credential("cloud")).credential).toEqual({ _tag: "Detecting" })
+          expect(yield* marked(rb)).toBe(false)
+        }),
+        { providers },
+      )
+    })
+
+    it("stops counting it when a value it reads changes and the check is cancelled", async () => {
+      const PINS_REGION = `${FORM}\n\n<CloudLogin id="cloud" account="111" role="Admin" region="{{ .inputs.region }}" inputsId="form" />`
+      const on = machine(PINS_REGION)
+      const submit = (region: string) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          if (!rb.view.trust.trusted) yield* rb.trust
+          const before = yield* marked(rb)
+          yield* rb.set("form", { region })
+          yield* rb.run("form")
+          return { rb, before }
+        })
+      await start(
+        on,
+        Effect.flatMap(submit("eu-west-1"), ({ rb }) => rb.until("cloud", "Ready")),
+        { providers: { cloud: inEnvironment } },
+      )
+      const cancelled = await start(
+        on,
+        Effect.gen(function* () {
+          const { rb, before } = yield* submit("us-east-1")
+          const { checkingSavedLogin } = yield* eventually(
+            rb.credential("cloud"),
+            ({ credential }) => credential?._tag === "Detecting",
+          )
+          return [before, checkingSavedLogin]
+        }),
+        { providers: held(Deferred.makeUnsafe()) },
+      )
+      expect(cancelled).toEqual([true, undefined])
+    })
+
+    it("counts it through a reload that waits for the check, and through the check of a sign-in the reload changed", async () => {
+      const on = await signedInAndOneRun()
+      const gates = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()]
+      let opens = 0
+      const provider = () => {
+        const good = opens === 0
+        return held(gates[opens++]!, good ? {} : { saved: findsNothing }).cloud()
+      }
+      await start(
+        on,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* open
+          const { session } = rb.view
+          on.files[RUNBOOK] = on.files[RUNBOOK]!.replace('role="Admin"', 'role="Admin" region="eu"')
+          const reload = engine.reloadRunbook(session, "read")
+          expect(yield* reload).toEqual({ _tag: "Running", blocks: [blockId("cloud")] })
+          expect(yield* marked(rb)).toBe(true)
+          yield* Deferred.succeed(gates[0]!, undefined)
+          yield* rb.until("cloud", "Ready")
+          expect(yield* reload).toEqual({ _tag: "Reloaded" })
+          yield* engine.trustSession({
+            session,
+            hash: (yield* engine.getSession({ session })).trust.hash,
+          })
+          yield* eventually(marked(rb), (now) => now)
+          yield* Deferred.succeed(gates[1]!, undefined)
+          yield* eventually(marked(rb), (now) => !now)
+          expect((yield* rb.credential("cloud")).credential).toEqual({ _tag: "Detecting" })
+        }),
+        { providers: { cloud: provider } },
+      )
+    })
+
+    it("lists it as done after a quit midway, as the next open checks it again", async () => {
+      const on = await signedInAndOneRun()
+      const providers = held(Deferred.makeUnsafe())
+      const closing = Effect.flatMap(open, (rb) => Effect.andThen(marked(rb), rb.close))
+      for (let quits = 0; quits < 2; quits++) {
+        await start(on, closing, { providers })
+        const listed = await start(
+          on,
+          Effect.flatMap(Engine, (engine) => engine.listSavedSessions({ details: true })),
+        )
+        expect(listed.sessions[0]?.progress).toMatchObject({ done: 2, next: "two" })
+      }
+      expect(await start(on, Effect.flatMap(open, marked), { providers })).toBe(true)
+    })
+
+    describe("with a second sign-in that reads the first one's outputs", () => {
+      const SECOND = `<CloudLogin id="second" account="{{ .outputs.cloud.account }}" role="Admin" />`
+      const RUNBOOK_OF_TWO = `${PINNED}\n\n${SECOND}\n\n<Run id="after" command="deploy" envFrom={["second"]} />`
+      const account = {
+        name: "account",
+        value: Redacted.make("111"),
+        sensitive: false,
+        to: ["output"],
+        file: false,
+      } as const
+      const env = Effect.succeed({ ...CLOUD_ENV, values: [...CLOUD_ENV.values, account] })
+      const givingAccount = ({ cloud: made }: { readonly cloud: () => ScriptedProvider }) => ({
+        cloud: (): ScriptedProvider => ({ ...made(), env }),
+      })
+      const both = async (upTo: "cloud" | "second" = "second") => {
+        const on = machine(RUNBOOK_OF_TWO)
+        let looks = 0
+        const detect: ScriptedProvider["detect"] = (sources, constraints) =>
+          upTo === "cloud" && looks++ > 0
+            ? Effect.never
+            : inEnvironment().detect!(sources, constraints)
+        await start(
+          on,
+          Effect.gen(function* () {
+            const rb = yield* open
+            yield* rb.trust
+            yield* rb.until(upTo, "Ready")
+            yield* settle
+          }),
+          { providers: givingAccount({ cloud: () => ({ ...inEnvironment(), detect }) }) },
+        )
+        return on
+      }
+      const checkedOf = (rb: Effect.Success<typeof open>) =>
+        Effect.map(rb.credential("second"), (view) => view.checkingSavedLogin === true)
+
+      it("counts both as done while the first is checked, and goes next to what waits for the second", async () => {
+        const on = await both()
+        const gate = Deferred.makeUnsafe<void>()
+        await start(
+          on,
+          Effect.gen(function* () {
+            const rb = yield* open
+            const { session } = rb.view
+            expect((yield* rb.credential("cloud")).credential).toEqual({ _tag: "Detecting" })
+            expect(yield* rb.status("second")).toMatchObject({ _tag: "Blocked" })
+            expect(yield* checkedOf(rb)).toBe(true)
+            const during = yield* countedIn(session)
+            expect(during).toEqual({ done: 2, next: blockId("after") })
+            expect(yield* listedNow).toMatchObject({ done: 2, next: "after" })
+            yield* Deferred.succeed(gate, undefined)
+            yield* rb.until("second", "Ready")
+            expect(yield* checkedOf(rb)).toBe(false)
+            expect(yield* countedIn(session)).toEqual(during)
+          }),
+          {
+            providers: givingAccount(held(gate, { saved: cloud(({ kind }) => kind === "values") })),
+          },
+        )
+      })
+
+      it("counts neither once the first one's saved login is refused", async () => {
+        const on = await both()
+        const gate = Deferred.makeUnsafe<void>()
+        await start(
+          on,
+          Effect.gen(function* () {
+            const rb = yield* open
+            expect(yield* checkedOf(rb)).toBe(true)
+            yield* Deferred.succeed(gate, undefined)
+            yield* eventually(marked(rb), (now) => !now)
+            expect(yield* checkedOf(rb)).toBe(false)
+            expect(yield* countedIn(rb.view.session)).toEqual({ done: 0, next: blockId("cloud") })
+          }),
+          { providers: givingAccount(held(gate, { saved: findsNothing })) },
+        )
+      })
+
+      it("goes next to the second when only the first was signed in", async () => {
+        const on = await both("cloud")
+        await start(
+          on,
+          Effect.gen(function* () {
+            const rb = yield* open
+            expect(yield* checkedOf(rb)).toBe(false)
+            expect(yield* countedIn(rb.view.session)).toEqual({ done: 1, next: blockId("second") })
+          }),
+          { providers: givingAccount(held(Deferred.makeUnsafe())) },
+        )
+      })
+    })
+
+    it("counts no sign-in that wasn't done when the session was saved", async () => {
+      const on = machine(PINNED)
+      const looks = { cloud: () => ({ ...inEnvironment(), detect: () => Effect.never }) }
+      const markedOnce = Effect.gen(function* () {
+        const rb = yield* open
+        if (!rb.view.trust.trusted) yield* rb.trust
+        expect((yield* rb.credential("cloud")).credential).toEqual({ _tag: "Detecting" })
+        return yield* marked(rb)
+      })
+      expect(await start(on, markedOnce, { providers: looks })).toBe(false)
+      expect(await start(on, markedOnce, { providers: looks })).toBe(false)
+    })
+
+    it("finishes no session whose every step counts as done", async () => {
+      const on = await signedInAndOneRun(`${PINNED}\n\n<Run id="one" command="deploy" />`)
+      const gate = Deferred.makeUnsafe<void>()
+      const log = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          expect(yield* countedIn(rb.view.session)).toEqual({ done: 2, next: undefined })
+          yield* Deferred.succeed(gate, undefined)
+          yield* eventually(marked(rb), (now) => !now)
+          expect(yield* countedIn(rb.view.session)).toEqual({ done: 1, next: blockId("cloud") })
+          return yield* rb.close
+        }),
+        { providers: held(gate, { saved: findsNothing }) },
+      )
+      expect(log.filter(({ event }) => event._tag === "SessionFinished")).toEqual([])
+    })
+  })
+
   it("detects anew when the provider no longer finds the saved login, and forgets it once signed out", async () => {
     const on = machine(PINNED)
     await start(on, signedIn, { providers: { cloud: inEnvironment } })
@@ -8438,6 +8787,207 @@ describe("what a list of saved sessions shows of each", () => {
     expect(await closedList(on)).toEqual(none)
     await start(on, opened)
     expect(await closedList(on)).toEqual(none)
+  })
+
+  const hiding = (of: string, key: string, is: string, unknown = "show") =>
+    `<When of="${of}" key="${key}" is={["${is}"]} whenUnknown="${unknown}">\n\n<Run id="extra" command="deploy" path="extra.sh" />\n\n<Run id="more" command="deploy" />\n\n</When>`
+  const signingIn = (account: string, token = "tok-SECRET") => ({
+    providers: {
+      cloud: () => ({
+        ...cloud(() => true)(),
+        env: Effect.succeed({
+          ...CLOUD_ENV,
+          values: [
+            { ...CLOUD_ENV.values[0]!, value: Redacted.make(token) },
+            ...CLOUD_ENV.values.slice(1),
+            {
+              name: "account",
+              value: Redacted.make(account),
+              sensitive: false,
+              to: ["output" as const],
+              file: false,
+            },
+          ],
+        }),
+      }),
+    },
+  })
+  const EXTRA = { "/rb/extra.sh": "echo 1" }
+  const submitted = Effect.gen(function* () {
+    const rb = yield* opened
+    yield* rb.set("form", { region: "eu-west-1" })
+    yield* rb.run("form")
+    yield* settle
+    return rb
+  })
+  const untrustedThenAgain = async (
+    on: Machine,
+    file: string,
+    providers?: ReturnType<typeof signingIn>,
+  ) => {
+    on.files[file] = "echo 2"
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        expect(rb.view.trust.trusted).toBe(false)
+        yield* settle
+      }),
+      providers,
+    )
+    const before = await closedList(on)
+    await start(
+      on,
+      Effect.gen(function* () {
+        yield* opened
+        yield* settle
+      }),
+      providers,
+    )
+    return { before, after: await closedList(on) }
+  }
+
+  const threeDone = async (runbook: string, providers?: ReturnType<typeof signingIn>) => {
+    const on = machine(runbook, EXTRA)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* submitted
+        if (providers !== undefined) yield* rb.until("cloud", "Ready")
+        for (const block of providers === undefined ? ["deploy", "other"] : ["deploy"])
+          yield* rb.run(block)
+        yield* settle
+      }),
+      providers,
+    )
+    expect(await closedList(on)).toEqual([{ progress: progressOf(3, 3) }])
+    return on
+  }
+  const DEPLOY_ONE = `${FORM}\n\n<Run id="deploy" command="deploy" />`
+  const BOTH = `${DEPLOY_ONE}\n\n<Run id="other" command="deploy" />`
+
+  it.each(["show", "hide"])(
+    "leaves a form's output deciding which steps count while the session waits for trust, whenUnknown=%s",
+    async (unknown) => {
+      const is = unknown === "show" ? "elsewhere" : "eu-west-1"
+      const runbook = `${BOTH}\n\n${hiding("form", "region", is, unknown)}`
+      if (unknown === "show") {
+        const on = await threeDone(runbook)
+        const kept = [{ progress: progressOf(3, 3) }]
+        expect(await untrustedThenAgain(on, "/rb/extra.sh")).toEqual({ before: kept, after: kept })
+        return
+      }
+      const on = machine(runbook, EXTRA)
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* submitted
+          for (const block of ["deploy", "other", "more"]) yield* rb.run(block)
+          yield* settle
+        }),
+      )
+      const kept = [{ progress: progressOf(4, 5, "extra") }]
+      expect(await closedList(on)).toEqual(kept)
+      expect(await untrustedThenAgain(on, "/rb/extra.sh")).toEqual({ before: kept, after: kept })
+    },
+  )
+
+  it("leaves a sign-in's output deciding which steps count while the session waits for trust", async () => {
+    const providers = signingIn("111-main")
+    const on = await threeDone(
+      `${DEPLOY_ONE}\n\n${PINNED}\n\n${hiding("cloud", "account", "elsewhere")}`,
+      providers,
+    )
+    const kept = [{ progress: progressOf(3, 3) }]
+    expect(await untrustedThenAgain(on, "/rb/extra.sh", providers)).toEqual({
+      before: kept,
+      after: kept,
+    })
+  })
+
+  it.each([
+    ["a form's", "form", "region", "eu-west-1", undefined],
+    ["a sign-in's", "cloud", "account", "111-main", signingIn("111-main")],
+  ])(
+    "keeps the next step's title that reads %s output while the session waits for trust",
+    async (_, of, key, shown, providers) => {
+      const on = machine(
+        `${FORM}\n\n${providers === undefined ? "" : PINNED}\n\n<Run id="use" title="Deploy to {{ .outputs.${of}.${key} }}" command="deploy" path="extra.sh" />`,
+        EXTRA,
+      )
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* submitted
+          if (providers !== undefined) yield* rb.until("cloud", "Ready")
+          yield* settle
+        }),
+        providers,
+      )
+      const kept = await closedList(on)
+      expect(kept[0]?.progress?.next).toContain(shown)
+      expect(await untrustedThenAgain(on, "/rb/extra.sh", providers)).toEqual({
+        before: kept,
+        after: kept,
+      })
+      for (const row of overviews(on))
+        expect(Option.getOrThrow(testPlaintext(row.payload))).not.toContain("SECRET")
+    },
+  )
+
+  it("keeps a sign-in's output that repeats a source block's secret masked in the next step's title", async () => {
+    const providers = signingIn("of-tok-SECRET", "env-SECRET")
+    const on = machine(
+      `<Run id="keys" command="deploy" outputs={["secretToken"]} />\n\n<CloudLogin id="cloud" keysFrom="keys" account="111" role="Admin" />\n\n<Run id="use" title="Deploy to {{ .outputs.cloud.account }}" command="deploy" path="extra.sh" />`,
+      EXTRA,
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.run("keys")
+        yield* rb.until("cloud", "Ready")
+        yield* settle
+      }),
+      providers,
+    )
+    const kept = await closedList(on)
+    expect(kept[0]?.progress?.next).toContain("<redacted>")
+    expect(await untrustedThenAgain(on, "/rb/extra.sh", providers)).toEqual({
+      before: kept,
+      after: kept,
+    })
+    for (const row of overviews(on))
+      expect(Option.getOrThrow(testPlaintext(row.payload))).not.toContain("tok-SECRET")
+  })
+
+  it("masks a saved secret that a sign-in's output repeats, in the title it saves before trust", async () => {
+    const providers = signingIn("of-tok-SECRET")
+    const on = machine(
+      `${PINNED}\n\n<Run id="use" title="Deploy to {{ .outputs.cloud.account }}" command="deploy" path="extra.sh" />`,
+      EXTRA,
+    )
+    await start(
+      on,
+      Effect.flatMap(opened, (rb) => rb.until("cloud", "Ready")),
+      providers,
+    )
+    on.files["/rb/extra.sh"] = "echo 2"
+    await start(on, Effect.andThen(open, settle), providers)
+    const [saved] = await closedList(on)
+    expect(saved?.progress?.next).toStartWith("Deploy to ")
+    expect(saved?.progress?.next).toContain("<redacted>")
+    expect(saved?.progress?.next).not.toContain("tok-SECRET")
+  })
+
+  it("counts the steps a form reset before trust leaves unknown as they are shown once trusted", async () => {
+    const on = await threeDone(`${BOTH}\n\n${hiding("form", "region", "elsewhere")}`)
+    on.files["/rb/extra.sh"] = "echo 2"
+    await untrusted(on, "form")
+    const saved = await closedList(on)
+    expect(saved).toEqual([{ progress: progressOf(2, 5, "form") }])
+    await start(on, opened)
+    expect(await closedList(on)).toEqual(saved)
   })
 
   it("counts a step marked done in instruction mode", async () => {

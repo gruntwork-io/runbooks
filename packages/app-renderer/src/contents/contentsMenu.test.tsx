@@ -48,8 +48,6 @@ function open({ rows = ROWS as ReadonlyArray<ContentsRow>, button = true } = {})
   const commands = makeWindowCommands({} as EngineClient, [])
   const landed: Array<unknown> = []
   commands.publish("navigation", {
-    sections: () => [],
-    jump: () => {},
     pages: undefined,
     showHidden: (target) => {
       landed.push(target)

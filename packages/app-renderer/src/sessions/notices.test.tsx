@@ -1,8 +1,10 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { BlockView, DocumentView, SessionId, SessionView, ShownView } from "@runbooks/core/protocol"
-import { type Following, FollowingContext } from "../following.ts"
+import { type Following, FollowingContext, OpeningContext } from "../following.ts"
 import { type Live, makeLiveStore, type Opened } from "../live.ts"
+import { type Opening, type OpeningState, SETTLED } from "../opening.ts"
+import { makeStore } from "../store.ts"
 import { makeReloadingStore } from "../reload.ts"
 import { NO_NEXT_FILES } from "../nextFiles.ts"
 import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
@@ -72,8 +74,13 @@ const viewsOf = (...views: ReadonlyArray<BlockView>) =>
 
 const noticeOf = async (
   live: Partial<Live> = {},
-  { steps = STEPS, session = SESSION }: { steps?: ReadonlyArray<Step>; session?: string } = {},
+  {
+    steps = STEPS,
+    session = SESSION,
+    at = { _tag: "Stays" },
+  }: { steps?: ReadonlyArray<Step>; session?: string; at?: Opening } = {},
 ) => {
+  const opening = makeStore<OpeningState>({ at, known: true, late: false })
   const store = makeLiveStore()
   store.set({ blocks: new Map(), ...live })
   const following: Following = {
@@ -105,15 +112,32 @@ const noticeOf = async (
   const requests = makeSessionRequests()
   render(
     <FollowingContext value={following}>
-      <OpenedNotice
-        name="brave-badger"
-        session={SessionId.make(session)}
-        document={documentOf(steps)}
-        requests={requests}
-      />
+      <OpeningContext value={{ ...SETTLED, get: opening.get, subscribe: opening.subscribe }}>
+        <OpenedNotice
+          name="brave-badger"
+          session={SessionId.make(session)}
+          document={documentOf(steps)}
+          requests={requests}
+        >
+          {(above, inPage) => (
+            <div className="runbook-column">
+              <div data-testid="above">{above}</div>
+              <main className="app-main">
+                {inPage}
+                <div className="runbook-body">
+                  {steps.map((_, index) => (
+                    <div key={index} data-block-index={index}>{`step ${index}`}</div>
+                  ))}
+                </div>
+              </main>
+            </div>
+          )}
+        </OpenedNotice>
+      </OpeningContext>
     </FollowingContext>,
   )
-  return { store, requests }
+  const goes = (next: Opening) => act(() => opening.set({ ...opening.get(), at: next }))
+  return { store, requests, goes }
 }
 
 const openedFrom = (fields: Record<string, unknown>): Opened => {
@@ -418,5 +442,232 @@ describe("the notice of how the session opened", () => {
     cleanup()
     await noticeOf()
     expect(notice()).toBeNull()
+  })
+
+  const NEXT: Opening = { _tag: "Next", step: 1, trusted: false }
+  const title = () => notice()?.querySelector(".session-notice-title")?.textContent
+  const above = () => screen.getByTestId("above").querySelector(".session-notice")
+  const running = (block: string) => viewOf(block, { status: { _tag: "Running" } })
+
+  it("says above the page where it resumed, naming the step, and has a screen reader hear both", async () => {
+    await noticeOf({ opened: resumed(), blocks: viewsOf(viewOf("greet")) }, { at: NEXT })
+    expect(title()).toBe("Resumed at your next step")
+    expect(paragraph()).toBe("Last used 3 hours ago. 1 of 4 steps done. Next: Deploy it.")
+    expect(above()).not.toBeNull()
+    await waitFor(() =>
+      expect(spoken()).toBe(
+        "Resumed at your next step. Last used 3 hours ago. 1 of 4 steps done. Next: Deploy it.",
+      ),
+    )
+  })
+
+  it("says the work that couldn't be saved before the next step", async () => {
+    await noticeOf({ opened: resumed({ unsaved: true }) }, { at: NEXT })
+    expect(paragraph()).toEndWith("The session's files are still here. Next: Say hello.")
+  })
+
+  it("moves above the page when trusting sends it to the next step, keeping what it said and heard", async () => {
+    const { goes } = await noticeOf(
+      { opened: resumed(), blocks: viewsOf(viewOf("greet")) },
+      { at: { _tag: "Waits" } },
+    )
+    expect(title()).toBe("Resumed session brave-badger")
+    expect(above()).toBeNull()
+    await waitFor(() => expect(spoken()).toStartWith("Resumed session"))
+    goes(NEXT)
+    expect(title()).toBe("Resumed at your next step")
+    expect(above()).not.toBeNull()
+    await Bun.sleep(150)
+    expect(spoken()).toStartWith("Resumed session")
+  })
+
+  it("stays dismissed when trusting comes after the ×", async () => {
+    const user = userEvent.setup()
+    const { goes } = await noticeOf({ opened: resumed() }, { at: { _tag: "Waits" } })
+    await user.click(screen.getByRole("button", { name: "Dismiss" }))
+    goes(NEXT)
+    expect(notice()).toBeNull()
+  })
+
+  it("isn't drawn before the app knows where the runbook opens", async () => {
+    await noticeOf({ opened: resumed() }, { at: { _tag: "Unknown" } })
+    expect(notice()).toBeNull()
+  })
+
+  it.each([
+    ["a step starts", viewsOf(viewOf("greet"), running("deploy"))],
+    ["a step is done", viewsOf(viewOf("greet"), viewOf("deploy"))],
+    ["a step is done no longer", viewsOf()],
+    [
+      "a step has failed",
+      viewsOf(
+        viewOf("greet"),
+        viewOf("deploy", {
+          status: { _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } },
+        }),
+      ),
+    ],
+  ])("goes by itself above the page once %s", async (_, blocks) => {
+    const { store } = await noticeOf(
+      { opened: resumed(), blocks: viewsOf(viewOf("greet")) },
+      { at: NEXT },
+    )
+    act(() => store.set({ ...store.get(), name: "prod-deploy" }))
+    expect(notice()).not.toBeNull()
+    act(() => store.set({ ...store.get(), blocks }))
+    expect(notice()).toBeNull()
+  })
+
+  it("stays while a step that ran when it came still runs", async () => {
+    const { store } = await noticeOf(
+      { opened: resumed(), blocks: viewsOf(running("deploy")) },
+      { at: NEXT },
+    )
+    act(() => store.set({ ...store.get(), blocks: viewsOf(running("deploy")) }))
+    expect(notice()).not.toBeNull()
+  })
+
+  it("stays through a run where it lists steps that start over, naming the next step still", async () => {
+    const problems = [{ _tag: "RunbookChanged", blocks: ["greet"] }]
+    const { store } = await noticeOf({ opened: resumed({ problems }) }, { at: NEXT })
+    act(() => store.set({ ...store.get(), blocks: viewsOf(viewOf("greet")) }))
+    expect(paragraph()).toBe("Last used 3 hours ago. 1 of 4 steps done. Next: Deploy it.")
+    expect(items()).toHaveLength(1)
+
+    act(() => store.set({ ...store.get(), blocks: viewsOf(...STEPS.map(([id]) => viewOf(id))) }))
+    expect(title()).toBe("Resumed at your next step")
+    expect(paragraph()).toBe("Last used 3 hours ago. 4 of 4 steps done.")
+  })
+
+  describe("while saved logins are checked again", () => {
+    const signIn = (block: string, more: Record<string, unknown> = {}) =>
+      viewOf(block, { class: "credential", ...more })
+    const checking = (block: string) =>
+      signIn(block, { status: { _tag: "Running" }, checkingSavedLogin: true })
+    const looking = (block: string) => signIn(block, { status: { _tag: "Running" } })
+    const EXPIRED = { _tag: "CredentialError", kind: "expired", message: "no" }
+    const failed = (block: string) => signIn(block, { status: { _tag: "Failed", error: EXPIRED } })
+    const returned = async (...views: ReadonlyArray<BlockView>) => {
+      const { store } = await noticeOf(
+        { opened: resumed(), blocks: viewsOf(...views) },
+        { at: NEXT },
+      )
+      return (...now: ReadonlyArray<BlockView>) =>
+        act(() => store.set({ ...store.get(), blocks: viewsOf(...now) }))
+    }
+    const LOST = "Last used 3 hours ago. 1 of 4 steps done. Next: Sign in."
+
+    it("changes nothing when the check passes", async () => {
+      const shows = await returned(viewOf("greet"), checking("login"))
+      const before = above()?.innerHTML
+      expect(paragraph()).toBe("Last used 3 hours ago. 2 of 4 steps done. Next: Deploy it.")
+      shows(viewOf("greet"), signIn("login"))
+      expect(above()?.innerHTML).toBe(before!)
+    })
+
+    it("stays when the check fails, naming the sign-in, heard once more, and goes as before then", async () => {
+      const shows = await returned(viewOf("greet"), checking("login"))
+      const dismiss = screen.getByRole("button", { name: "Dismiss" })
+      act(() => dismiss.focus())
+      for (const now of [looking, failed]) {
+        shows(viewOf("greet"), now("login"))
+        expect(title()).toBe("Resumed session brave-badger")
+        expect(paragraph()).toBe(LOST)
+        expect(above()).not.toBeNull()
+        expect(document.activeElement).toBe(dismiss)
+      }
+      await waitFor(() => expect(spoken()).toBe(`Resumed session brave-badger. ${LOST}`))
+      shows(viewOf("greet"), looking("login"))
+      expect(notice()).toBeNull()
+    })
+
+    it("names the first of several that fail, and is heard for the first only", async () => {
+      const shows = await returned(checking("deploy"), checking("login"))
+      shows(checking("deploy"), looking("login"))
+      const first = "Last used 3 hours ago. 1 of 4 steps done. Next: Sign in."
+      await waitFor(() => expect(spoken()).toContain(first))
+      shows(looking("deploy"), looking("login"))
+      expect(paragraph()).toBe("Last used 3 hours ago. 0 of 4 steps done. Next: Deploy it.")
+      await Bun.sleep(150)
+      expect(spoken()).toContain(first)
+    })
+
+    it("doesn't come back once it was closed or has gone", async () => {
+      const shows = await returned(viewOf("greet"), checking("login"))
+      shows(viewOf("greet"), running("deploy"), checking("login"))
+      expect(notice()).toBeNull()
+      shows(viewOf("greet"), looking("login"))
+      expect(notice()).toBeNull()
+      cleanup()
+      window.sessionStorage.clear()
+      const again = await returned(viewOf("greet"), checking("login"))
+      act(() => screen.getByRole("button", { name: "Dismiss" }).click())
+      again(viewOf("greet"), looking("login"))
+      expect(notice()).toBeNull()
+      expect(spoken()).toBe("")
+    })
+
+    it("names the sign-in at the top of the page too", async () => {
+      const { store } = await noticeOf({
+        opened: resumed(),
+        blocks: viewsOf(viewOf("greet"), viewOf("deploy"), checking("login"), viewOf("form")),
+      })
+      act(() =>
+        store.set({
+          ...store.get(),
+          blocks: viewsOf(viewOf("greet"), viewOf("deploy"), looking("login"), viewOf("form")),
+        }),
+      )
+      expect(paragraph()).toBe("Last used 3 hours ago. 3 of 4 steps done. Next: Sign in.")
+    })
+  })
+
+  it("stays through a run at the top of the page", async () => {
+    const { store } = await noticeOf({ opened: resumed() })
+    act(() => store.set({ ...store.get(), blocks: viewsOf(viewOf("greet")) }))
+    expect(notice()).not.toBeNull()
+  })
+
+  it("leaves the notice of a new session in the page", async () => {
+    await noticeOf({ opened: newSession() }, { at: NEXT })
+    expect(above()).toBeNull()
+    expect(title()).toBe("New session brave-badger")
+  })
+
+  const rects = () => {
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.matches(".app-main")) return DOMRect.fromRect({ y: 0, height: 500 })
+      const index = Number(this.getAttribute("data-block-index") ?? 0)
+      return DOMRect.fromRect({ y: index * 100 - 150, height: 90 })
+    }
+  }
+  const owned = Element.prototype.getBoundingClientRect
+  afterEach(() => {
+    Element.prototype.getBoundingClientRect = owned
+  })
+
+  it("gives the focus to the first step in view when the × takes it, and holds back the key's repeats", async () => {
+    const user = userEvent.setup()
+    await noticeOf({ opened: resumed() }, { at: NEXT })
+    rects()
+    screen.getByRole("button", { name: "Dismiss" }).focus()
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("step 2"))
+    const repeat = new KeyboardEvent("keydown", {
+      key: "Enter",
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    window.dispatchEvent(repeat)
+    expect(repeat.defaultPrevented).toBe(true)
+  })
+
+  it("gives the focus to a step when it goes by itself with the focus inside", async () => {
+    const { store } = await noticeOf({ opened: resumed() }, { at: NEXT })
+    rects()
+    screen.getByRole("button", { name: "Start new session" }).focus()
+    act(() => store.set({ ...store.get(), blocks: viewsOf(viewOf("greet")) }))
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("step 2"))
   })
 })

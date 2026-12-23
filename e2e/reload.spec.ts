@@ -613,7 +613,7 @@ test.describe("Reload keeps your place", () => {
     await test.step("File > Close Runbook, then opening it again, shows chapter 1", async () => {
       await atRollbackPlan(page)
       await clickMenuItem(app, ["File", "Close Runbook"])
-      await expect(page.getByText("Open a runbook to get started.")).toBeVisible()
+      await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
       await dialogPicks(app, folder)
       await clickMenuItem(app, ["File", "Open Runbook…"])
       await expect(barOf(page)).toContainText("Chapter 1 of 5")

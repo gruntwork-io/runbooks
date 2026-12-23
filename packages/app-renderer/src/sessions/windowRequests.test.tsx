@@ -164,13 +164,13 @@ describe("the Header menu's session items", () => {
           : `${each.textContent}${each.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
     )
 
-  it("are Switch Session…, Rename Session and Start New Session after the logs' section, the last two disabled with no runbook open", async () => {
+  it("are Switch Session…, Rename Session and Start New Session after the runbook's section, the last two disabled with no runbook open", async () => {
     const user = userEvent.setup()
     const main = welcomeMain()
     render(<Window engine={await engineOf(main)} />)
     await screen.findByRole("heading", { name: "Open a runbook to get started." })
     await user.click(screen.getByRole("button", { name: "Menu" }))
-    expect(menuItems().slice(10, 15)).toEqual([
+    expect(menuItems().slice(7, 12)).toEqual([
       "separator",
       "Switch Session…",
       "Rename Session (disabled)",
@@ -188,7 +188,7 @@ describe("the Header menu's session items", () => {
     render(<Window engine={await engineOf(main)} />)
     await screen.findByRole("heading", { name: "Deploy" })
     await user.click(screen.getByRole("button", { name: "Menu" }))
-    expect(menuItems().slice(11, 14)).toEqual([
+    expect(menuItems().slice(8, 11)).toEqual([
       "Switch Session…",
       "Rename Session",
       "Start New Session",
