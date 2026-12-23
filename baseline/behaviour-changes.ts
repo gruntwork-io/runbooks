@@ -503,7 +503,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "Neither takes a token from those files: Runbooks asks the tool, which must be installed, and reads the files only for the hosts they name",
     unpinned:
-      "No baseline fixture or old e2e spec has either file. packages/platform-node/src/layers/VcsCredentialsLive.test.ts and packages/core/src/domain/gitAuth/live.test.ts test it.",
+      "No baseline fixture or old e2e spec has either file. packages/core/src/domain/git/hostToken.test.ts and packages/core/src/domain/gitAuth/live.test.ts test it.",
   },
   signInPrefix: {
     before:
