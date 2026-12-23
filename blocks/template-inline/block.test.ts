@@ -107,7 +107,6 @@ const renderer = () => {
       )
     })
   const shape: BoilerplateRendererShape = {
-    renderFile: () => Effect.die("TemplateInline renders strictly"),
     renderFileStrict: strict,
     renderPreview: (template, variables, bounds) =>
       template.includes("{{ huge }}")
@@ -651,7 +650,6 @@ describe("TemplateInline's render of its file", () => {
       renderFile({ template, outputPath }, NO_INPUT).pipe(
         Effect.provide(
           Layer.succeed(BoilerplateRenderer, {
-            renderFile: () => Effect.die("no file"),
             renderFileStrict: () => Effect.die("no file"),
             renderTemplate: () => Effect.die("no folder"),
             renderPreview: (t, variables, bounds) =>

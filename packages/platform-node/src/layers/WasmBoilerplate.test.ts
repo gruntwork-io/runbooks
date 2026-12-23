@@ -278,23 +278,15 @@ describe("wasmBoilerplate's single-string renders", () => {
     }
   })
 
-  it("renderFile still renders a template error as an inline marker for previews", async () => {
-    const layer = rendererOver(() => Effect.fail(templateError))
-    const result = await run(layer, (r) => r.renderFile("docker ps --format '{{.Names}}'", {}))
-    expect(result).toEqual(Result.succeed(`[template error: ${templateError.message}]`))
-  })
-
-  it("both fail with RenderError when the WASM runtime cannot load", async () => {
+  it("renderFileStrict fails with RenderError when the WASM runtime cannot load", async () => {
     const layer = rendererOver(() =>
       Effect.fail(
         new WasmError({ message: "Runbooks could not load the boilerplate WASM", kind: "load" }),
       ),
     )
-    for (const method of ["renderFile", "renderFileStrict"] as const) {
-      const result = await run(layer, (r) => r[method]("{{ .inputs.X }}", {}))
-      expect(Result.isFailure(result)).toBe(true)
-      if (Result.isFailure(result)) expect(result.failure).toBeInstanceOf(RenderError)
-    }
+    const result = await run(layer, (r) => r.renderFileStrict("{{ .inputs.X }}", {}))
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) expect(result.failure).toBeInstanceOf(RenderError)
   })
 
   it("renderFileStrict passes the variables through as JSON unchanged", async () => {

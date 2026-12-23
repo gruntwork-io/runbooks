@@ -101,7 +101,6 @@ const withViewData = <A, E>(
       Effect.provide(makeTestGitClient()),
       Effect.provide(
         Layer.succeed(BoilerplateRenderer, {
-          renderFile: () => Effect.die("a read renders strictly"),
           renderFileStrict: () => Effect.die("a read renders within its bounds"),
           renderPreview: noted,
           renderTemplate: () => Effect.die("a read renders no folder"),

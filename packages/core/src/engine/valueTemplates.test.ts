@@ -100,7 +100,6 @@ const withRenderer = <A, E>(
       const calls: Call[] = []
       const gate = yield* Deferred.make<void>()
       const renderer = Layer.succeed(BoilerplateRenderer, {
-        renderFile: () => Effect.die("a value renders within its bounds"),
         renderFileStrict: () => Effect.die("a value renders within its bounds"),
         renderPreview: (template, variables, bounds) =>
           Effect.gen(function* () {

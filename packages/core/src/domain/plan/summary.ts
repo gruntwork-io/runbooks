@@ -618,11 +618,6 @@ function reportEntries(items: () => Iterable<unknown>): Iterable<ReportEntry> | 
   }
 }
 
-export function parseRunReport(value: unknown): ReportEntry[] | null {
-  const entries = Array.isArray(value) ? reportEntries(() => value) : null
-  return entries === null ? null : [...entries]
-}
-
 export interface PlanDirFile {
   readonly relativePath: string
   readonly content:

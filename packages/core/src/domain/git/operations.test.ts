@@ -440,7 +440,6 @@ describe("the commit's fallback author", () => {
   const git = {
     getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
     status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
-    hasCommits: () => Effect.succeed(false),
     createBranch: () => Effect.void,
     stageAll: () => Effect.void,
     commit: () => Effect.void,
@@ -524,7 +523,6 @@ describe("the commit's fallback author, when the token's check fails", () => {
       git: {
         getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
-        hasCommits: () => Effect.succeed(false),
         createBranch: () => Effect.sync(() => void used.push("branch")),
         stageAll: () => Effect.sync(() => void used.push("stage")),
         commit: (_path, _message, options) =>
@@ -604,7 +602,6 @@ describe("push credential username, and the URL its token is for", () => {
   const recordPush = (onPush: (options: PushOptions | undefined) => void) => ({
     getRemoteUrl: () => Effect.succeed("git@gitlab.com:acme/infra.git"),
     status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
-    hasCommits: () => Effect.succeed(false),
     createBranch: () => Effect.void,
     stageAll: () => Effect.void,
     commit: () => Effect.void,

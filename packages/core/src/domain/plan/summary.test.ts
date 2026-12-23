@@ -4,7 +4,6 @@ import { join } from "node:path"
 import {
   hasChanges,
   mergeFileSummaries,
-  parseRunReport,
   summarizeFile,
   summarizePlan,
   summarizePlanDir,
@@ -1137,11 +1136,17 @@ describe("summarizeFile on a list too long to parse whole", () => {
       { Name: "a", Result: "failed", Reason: "why" },
       { Name: "b", Result: "succeeded" },
     ])
-    const part = summarizeFile(listFile(text))
-    expect(part._tag).toBe("Report")
-    expect(part._tag === "Report" ? [...part.entries] : []).toEqual(
-      parseRunReport(JSON.parse(text)) ?? [],
-    )
+    const parsed: PlanDirFile = {
+      relativePath: "report.json",
+      content: { json: JSON.parse(text) },
+    }
+    for (const file of [listFile(text), parsed]) {
+      const part = summarizeFile(file)
+      expect(part._tag === "Report" ? [...part.entries] : part._tag).toEqual([
+        { name: "a", result: "failed", reason: "why" },
+        { name: "b", result: "succeeded" },
+      ])
+    }
   })
 
   it("is neither for a list of anything else", () => {
@@ -1172,10 +1177,12 @@ describe("unitNameOf", () => {
   })
 })
 
-describe("parseRunReport", () => {
-  it("is null for anything that isn't a run report", () => {
-    expect(parseRunReport({})).toBeNull()
-    expect(parseRunReport([])).toBeNull()
-    expect(parseRunReport([{ Name: "a", Result: "maybe" }])).toBeNull()
+describe("summarizeFile on JSON that is no plan and no run report", () => {
+  it.each([
+    ["an object", {}],
+    ["an empty list", []],
+    ["a list with a result Terragrunt doesn't give", [{ Name: "a", Result: "maybe" }]],
+  ])("is neither for %s", (_, json) => {
+    expect(summarizeFile({ relativePath: "report.json", content: { json } })._tag).toBe("Neither")
   })
 })

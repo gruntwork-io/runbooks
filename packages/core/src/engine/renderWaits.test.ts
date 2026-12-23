@@ -84,7 +84,6 @@ const withGatedRenderer = <A, E>(
     Effect.gen(function* () {
       const gate = yield* Deferred.make<void>()
       const renderer = Layer.succeed(BoilerplateRenderer, {
-        renderFile: () => Effect.die("a value renders within its bounds"),
         renderFileStrict: () => Effect.die("a value renders within its bounds"),
         renderPreview: (template, variables) =>
           Effect.gen(function* () {
@@ -370,7 +369,6 @@ describe("an agent's run of a task whose own form re-renders a field while the p
         const gate = yield* Deferred.make<void>()
         const renders = { count: 0 }
         const renderer = Layer.succeed(BoilerplateRenderer, {
-          renderFile: () => Effect.die("a value renders within its bounds"),
           renderFileStrict: () => Effect.die("a value renders within its bounds"),
           renderPreview: (template, variables) =>
             Effect.gen(function* () {

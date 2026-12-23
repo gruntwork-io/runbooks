@@ -132,7 +132,6 @@ export interface GitClientShape {
     branch: string,
   ) => Effect.Effect<void, GitError | SpawnError>
   readonly getCurrentBranch: (repoPath: string) => Effect.Effect<string, GitError | SpawnError>
-  readonly getRepoRoot: (repoPath: string) => Effect.Effect<string, GitError | SpawnError>
   readonly getRemoteUrl: (repoPath: string) => Effect.Effect<string, GitError | SpawnError>
   readonly hasLocalBranch: (
     repoPath: string,
@@ -149,7 +148,6 @@ export interface GitClientShape {
   ) => Effect.Effect<DiffCount[], GitError | SpawnError>
   /** diff, diffCounts and status write nothing, the index included: diff and diffCounts turn off its refresh, status takes no optional lock. */
   readonly status: (repoPath: string) => Effect.Effect<StatusEntry[], GitError | SpawnError>
-  readonly hasCommits: (repoPath: string) => Effect.Effect<boolean, GitError | SpawnError>
   readonly hasCommitsNotIn: (
     repoPath: string,
     ref: string,
