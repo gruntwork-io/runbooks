@@ -214,7 +214,7 @@ describe("AwsAuth's request", () => {
     expect(asked.defaultMethod).toEqual(Option.some("credentials"))
   })
 
-  it("declares every name the AWS plugin sets or keeps out of a run, and publishes the region, the expiry and who signed in, how and where, none of them sensitive and no key", () => {
+  it("declares every name the AWS plugin sets, reads a web identity from or keeps out of a run, and publishes the region, the expiry and who signed in, how and where, none of them sensitive and no key", () => {
     expect([...awsAuth.envNames].sort()).toEqual([
       "AWS_ACCESS_KEY_ID",
       "AWS_ACCOUNT_ID",
@@ -223,9 +223,12 @@ describe("AwsAuth's request", () => {
       "AWS_DEFAULT_REGION",
       "AWS_PROFILE",
       "AWS_REGION",
+      "AWS_ROLE_ARN",
+      "AWS_ROLE_SESSION_NAME",
       "AWS_SECRET_ACCESS_KEY",
       "AWS_SECURITY_TOKEN",
       "AWS_SESSION_TOKEN",
+      "AWS_WEB_IDENTITY_TOKEN_FILE",
     ])
     expect(awsAuth.outputs(props({}))).toEqual({
       AWS_REGION: { sensitive: false },
@@ -406,6 +409,9 @@ const AWS_VARIABLES = [
   "AWS_ACCOUNT_ID",
   "AWS_PROFILE",
   "AWS_DEFAULT_PROFILE",
+  "AWS_ROLE_ARN",
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+  "AWS_ROLE_SESSION_NAME",
 ]
 const PUBLISHED_ONLY = ["AWS_ACCOUNT_NAME", "AWS_PRINCIPAL_ARN", "AWS_ROLE_NAME", "AWS_AUTH_TYPE"]
 
@@ -540,12 +546,39 @@ describe("AwsAuth against the fake", () => {
       person,
     )
 
-  it("gives a script that names an AwsAuth signed in with keys no AWS_PROFILE and no AWS_DEFAULT_PROFILE of the person's", async () => {
+  it("gives a script that names an AwsAuth signed in with keys no profile and no web identity of the person's", async () => {
     const seen = await seenNamingIt(PERSON)
     expect(seen?.AWS_ACCESS_KEY_ID).toBe(KEY_ID)
     expect(seen?.KEPT).toBe("kept")
     expect(Object.keys(seen ?? {})).not.toContain("AWS_PROFILE")
     expect(Object.keys(seen ?? {})).not.toContain("AWS_DEFAULT_PROFILE")
+    expect(Object.keys(seen ?? {})).not.toContain("AWS_ROLE_ARN")
+    expect(Object.keys(seen ?? {})).not.toContain("AWS_WEB_IDENTITY_TOKEN_FILE")
+    expect(Object.keys(seen ?? {})).not.toContain("AWS_ROLE_SESSION_NAME")
+  })
+
+  it("gives the provider the web identity of the environment Runbooks started in, for its detection", async () => {
+    const identity = {
+      AWS_ROLE_ARN: "arn:aws:iam::111111111111:role/machine",
+      AWS_WEB_IDENTITY_TOKEN_FILE: "/var/run/token",
+      AWS_ROLE_SESSION_NAME: "pod",
+    }
+    let given: Record<string, string | undefined> = {}
+    const aws = {
+      ...AWS_FAKE,
+      machine: (environment: Readonly<Record<string, string>>) => {
+        given = Object.fromEntries(Object.keys(identity).map((name) => [name, environment[name]]))
+        return {}
+      },
+    }
+    await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={["env"]} />',
+      (s) => once(s, "aws", "SignedOut"),
+      identity,
+      undefined,
+      { aws },
+    )
+    expect(given).toEqual(identity)
   })
 
   it("gives a script that names it the account's id and the region under both names, and no name it only publishes", async () => {

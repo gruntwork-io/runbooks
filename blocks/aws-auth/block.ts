@@ -35,6 +35,9 @@ const AWS_NAMES = [
   "AWS_ACCOUNT_ID",
   "AWS_PROFILE",
   "AWS_DEFAULT_PROFILE",
+  "AWS_ROLE_ARN",
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+  "AWS_ROLE_SESSION_NAME",
 ] as const
 
 const ENV_GROUPS = [["AWS_REGION", "AWS_DEFAULT_REGION"]] as const satisfies ReadonlyArray<
