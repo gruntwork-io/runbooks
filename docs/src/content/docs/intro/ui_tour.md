@@ -19,7 +19,7 @@ The Runbooks window opens and renders the runbook. It opens where you left it, a
 So far the runbook is rendering markdown text.
 
 :::tip[Opening and closing runbooks]
-Choose **Open Runbook…** (**Cmd/Ctrl+O**) from the **Menu** at the top right of the window to open another runbook, a `runbook.mdx` file or the folder that holds it, in place of the one on screen, or drop the file or folder onto the window. A runbook is a `.mdx` or `.md` file, or a folder that has a `runbook.mdx`, and Runbooks opens nothing else, however you try. **Open Runbook…** offers only `.mdx` and `.md` files, and of several files dropped together only the first opens, with a dialog that says so. When a runbook doesn't open, the one on screen stays, and a dialog says why, such as "This isn't a runbook" or "This folder has no runbook.mdx", with the runbook's errors if it has any, and **Try again** where trying again can help. **Close Runbook** (**Cmd/Ctrl+Shift+W**), also in the **Menu**, closes it, and you see the welcome screen. In the command palette, **Open documentation** opens these docs, and **Report an issue** the issue tracker.
+Choose **Open Runbook…** (**Cmd/Ctrl+O**) from the **Menu** at the top right of the window to open another runbook, a `runbook.mdx` file or the folder that holds it, in place of the one on screen, or drop the file or folder onto the window. A runbook is a `.mdx` or `.md` file, or a folder that has a `runbook.mdx`, and Runbooks opens nothing else, however you try. **Open Runbook…** offers only `.mdx` and `.md` files, and of several files dropped together only the first opens, with a dialog that says so. When a runbook doesn't open, the one on screen stays, and a dialog says why, such as "This isn't a runbook" or "This folder has no runbook.mdx", with the runbook's errors if it has any, and **Try again** where trying again can help. **Close Runbook** (**Cmd/Ctrl+Shift+W**), also in the **Menu**, closes it, and you see the welcome screen. In the command palette, **Documentation** opens these docs, and **Report an Issue** the issue tracker.
 :::
 
 :::tip[Right-click]
@@ -27,7 +27,7 @@ Right-click a link to **Open Link** in your browser or **Copy Link**. Right-clic
 :::
 
 :::tip[Light and dark]
-Runbooks draws in light or dark colors as your OS does. To choose one, pick **Light** or **Dark** under **Theme** in the **Menu** at the top right of the window, or **System** to follow the OS again. The app keeps the choice in its [settings file](/commands/mcp/).
+Runbooks draws in light or dark colors as your OS does. To choose one, pick **Light** or **Dark** under **Preferences** in the **Menu** at the top right of the window, or **System** to follow the OS again. The app keeps the choice in its [settings file](/commands/mcp/).
 :::
 
 :::tip[Template changes]
@@ -41,7 +41,7 @@ Find doesn't search logs, outputs and source code that are closed, form fields, 
 :::
 
 :::tip[Command palette]
-Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu**, and more: open, reload or close a runbook, switch, rename or start a session, show the generated files, download logs, switch the theme, [instruction mode](/intro/instruction-mode/), **Auto-accept** or what the block does with a file you changed, open the docs, and copy the app's version for a bug report. **Jump to section** lists the runbook's headings, those in notes, conditional parts that show and closed `<details>` too, so you can move to any part of a long runbook without scrolling, and typing a heading's name offers it directly. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to chapter** lists its chapters the same way. Whatever you type, the last row is **Find "…" in runbook**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
+Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu**, and more: open, reload or close a runbook, switch, rename or start a session, show the generated files, download logs, switch the theme, [instruction mode](/intro/instruction-mode/), **Auto-accept** or what the block does with a file you changed, open the docs, and copy the app's version for a bug report. Typing finds every chapter, section and step of the runbook, whichever chapter you are on, and a chapter by its number too, such as "chapter 5": choose one to go there. **Jump to Section or Step…** lists all the sections and steps, those in notes, conditional parts that show and closed `<details>` too. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to Chapter…** lists its chapters. Whatever you type, the last row is **Find "…" in runbook**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
 :::
 
 :::tip[Zoom]

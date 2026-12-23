@@ -11,6 +11,7 @@ import { onRunbookShown } from "./find/opening.ts"
 import { useOpening } from "./following.ts"
 import { shiftHold } from "./keptHeight.ts"
 import { mediaStore } from "./mediaQuery.ts"
+import { resumeLanding } from "./scrolling.ts"
 import type { makeStore } from "./store.ts"
 
 const LOW = mediaStore("(height < 450px)", false)
@@ -48,11 +49,14 @@ export function RunbookColumn({
       (inPage?.getBoundingClientRect().height ?? 0)
     const by = now - above.current
     above.current = now
+    if (by === 0) return
     // At the very top nothing is shifted: the page's text moves with what comes and goes.
-    if (by === 0 || scrolledTo.current === 0) return
-    scroller.scrollTop = scrolledTo.current + by
-    scrolledTo.current = scroller.scrollTop
-    shiftHold(scroller, by)
+    if (scrolledTo.current !== 0) {
+      scroller.scrollTop = scrolledTo.current + by
+      scrolledTo.current = scroller.scrollTop
+      shiftHold(scroller, by)
+    }
+    resumeLanding(scroller)
   }
 
   const followResize = useEffectEvent(follow)

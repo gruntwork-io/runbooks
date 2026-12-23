@@ -3234,8 +3234,17 @@ const openSession = Effect.fnUntraced(function* (
       : { index, title: fill(title, fillSourcesOf(node)).value }
   }
 
-  const checkingSavedLogin = (slot: Slot): boolean =>
-    credentialSlotAt.has(slot.index) && credentials.checkingSavedLogin(slot.index)
+  const checkingSavedLogin = (slot: Slot): boolean => {
+    if (!credentialSlotAt.has(slot.index)) return false
+    if (credentials.checkingSavedLogin(slot.index)) return true
+    const status = records.get(slot.index)?.status
+    if (status?._tag !== "Blocked" || !credentials.comesBack(slot.index)) return false
+    return status.by.every((blocker) => {
+      if (blocker._tag !== "WaitingFor") return false
+      const other = slots.find((candidate) => candidate.id === blocker.block)
+      return other !== undefined && checkingSavedLogin(other)
+    })
+  }
 
   /** Reads what the last update logged, so a save draws no view again, unless it is `onceTrusted`. */
   const overviewNow = (onceTrusted = false): SavedOverview => {

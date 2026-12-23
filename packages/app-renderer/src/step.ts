@@ -1,6 +1,8 @@
 import { flushSync } from "react-dom"
 import { elementOf, type Target } from "./blockLink.tsx"
+import type { ContentsRow } from "./contents/rows.ts"
 import { isDrawn } from "./find/matches.ts"
+import { ignoreHeldKey } from "./heldKey.ts"
 import { flash } from "./issues.tsx"
 import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
@@ -119,9 +121,23 @@ export function landOnHeading(
   landOn(published, destination, "info", byShortcut, "start")
 }
 
-export function goToPage({ files, navigation }: Published, page: number): void {
+export function goToPage(
+  { files, navigation }: Pick<Published, "files" | "navigation">,
+  page: number,
+): void {
   files?.revealRunbook()
   flushSync(() => navigation?.pages?.goTo(page))
+}
+
+/** Goes where a row of the contents stands, with the focus. */
+export function landOnRow(
+  published: Pick<Published, "files" | "navigation">,
+  row: ContentsRow,
+): void {
+  ignoreHeldKey()
+  if (row.kind === "step") return landOnStep(published, row.index, "info")
+  if (row.kind === "section") return landOnHeading(published, row.section)
+  goToPage(published, row.page)
 }
 
 export function landOnTop({ files }: Published): void {

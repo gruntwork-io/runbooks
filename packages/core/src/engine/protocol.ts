@@ -699,7 +699,7 @@ const viewKeys = {
   fields: Schema.optionalKey(Schema.Array(FieldView)),
   sections: Schema.optionalKey(Schema.Array(Section).annotate({ identifier: "Sections" })),
   credential: Schema.optionalKey(CredentialState),
-  /** The login saved with the session is checked again. The block isn't signed in yet, and what needs it still waits. */
+  /** The login saved with the session is checked again, or waits for the sign-ins it reads to be. The block isn't signed in yet, and what needs it still waits. */
   checkingSavedLogin: Schema.optionalKey(Schema.Literal(true)),
   credentialActions: Schema.optionalKey(
     Schema.NonEmptyArray(

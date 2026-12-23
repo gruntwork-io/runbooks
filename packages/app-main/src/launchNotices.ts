@@ -1,7 +1,10 @@
-import { Effect, Queue } from "effect"
+import path from "node:path"
+import { Deferred, Effect, Queue } from "effect"
 import type { LaunchNotice } from "@runbooks/core/protocol"
 import type { FirstLaunch } from "@runbooks/core/domain/system/firstLaunch"
-import { type Launch, type LaunchBox, MAX_WAITING_LAUNCHES, waitToOpen } from "./launch.ts"
+import { isRemoteSource } from "@runbooks/core/remote-source"
+import { type Launch, type LaunchBox, MAX_WAITING_LAUNCHES, stopped, waitToOpen } from "./launch.ts"
+import { RUNBOOK_FILE } from "./runbookFile.ts"
 
 export type NotOpenedNotice = Extract<LaunchNotice, { readonly _tag: "NotOpened" }>
 
@@ -25,8 +28,19 @@ export interface LaunchNotices {
 interface Shown {
   readonly launch: Launch
   readonly failure: Failure
-  /** The number of the retry that is running. */
-  readonly retrying?: number
+  /** The `retryOf` of the retry that is running. */
+  readonly retrying?: Launch["retryOf"]
+}
+
+/** The same for each launch of one runbook: a folder's and its runbook's, or one URL's as given. */
+function targetOf({ argument, startedIn, launchedFrom, session, source }: Launch): string {
+  if (session !== undefined) return session.id
+  if (source !== undefined) return source
+  if (argument === undefined) return launchedFrom ?? ""
+  if (isRemoteSource(argument) || (startedIn === undefined && !path.isAbsolute(argument)))
+    return argument
+  const at = path.resolve(startedIn ?? "/", argument)
+  return path.basename(at) === RUNBOOK_FILE ? path.dirname(at) : at
 }
 
 export function makeLaunchNotices({
@@ -40,10 +54,11 @@ export function makeLaunchNotices({
 }): LaunchNotices {
   const changes = Effect.runSync(Queue.sliding<void>(1))
   const changed = () => void Queue.offerUnsafe(changes, undefined)
-  // Only here is a launch kept: its URL can hold a secret.
+  // Only here are a launch and its target kept: its URL can hold a secret.
   let shown: Shown | Exclude<LaunchNotice, NotOpenedNotice> | undefined
-  let others = 0
-  let retries = 0
+  const others = new Set<string>()
+  /** Those that "N more runbooks couldn't be opened" counts. */
+  let counted: ReadonlySet<string> = new Set()
   let pageless = false
 
   const failureShown = () => (shown !== undefined && "failure" in shown ? shown : undefined)
@@ -66,6 +81,7 @@ export function makeLaunchNotices({
     },
     changes,
     failed: (launch, failure) => {
+      if (stopped(launch)) return
       if (pageless) return box(failure.box)
       const current = failureShown()
       const retried = launch.retryOf !== undefined
@@ -73,17 +89,19 @@ export function makeLaunchNotices({
         shown = { launch: current.launch, failure }
         return changed()
       }
-      // Its dialog was closed while it ran, so it opens again.
+      // Another runbook opened while it ran, which took its dialog away.
       if (retried && current === undefined) {
         if (shown !== undefined && "_tag" in shown && shown._tag === "OthersNotOpened")
-          others = shown.count
+          for (const target of counted) if (target !== targetOf(launch)) others.add(target)
         shown = { launch, failure }
         return changed()
       }
-      if (shown !== undefined) {
-        others += 1
-        return
+      if (current !== undefined && targetOf(current.launch) === targetOf(launch)) {
+        if (current.retrying !== undefined) return
+        shown = { launch, failure }
+        return changed()
       }
+      if (shown !== undefined) return void others.add(targetOf(launch))
       shown = { launch, failure }
       changed()
     },
@@ -99,19 +117,22 @@ export function makeLaunchNotices({
           : undefined
       if (shown === undefined && first === undefined) return
       shown = first
-      others = 0
+      others.clear()
       changed()
     },
     close: () => {
       if (shown === undefined) return
-      shown = others > 0 ? { _tag: "OthersNotOpened", count: others } : undefined
-      others = 0
+      const running = failureShown()?.retrying
+      if (running !== undefined) Deferred.doneUnsafe(running, Effect.void)
+      shown = others.size > 0 ? { _tag: "OthersNotOpened", count: others.size } : undefined
+      counted = new Set(others)
+      others.clear()
       changed()
     },
     retry: () => {
       const current = failureShown()
       if (current === undefined || current.failure.notice.retry !== "offered") return
-      const retrying = ++retries
+      const retrying = Deferred.makeUnsafe<void>()
       const { source } = current.launch
       const again: Launch = {
         ...current.launch,

@@ -1,5 +1,5 @@
 import { ArrowRight } from "lucide-react"
-import { useContext } from "react"
+import { useContext, useEffect, useEffectEvent } from "react"
 import {
   type CountedStep,
   type DocumentView,
@@ -7,7 +7,7 @@ import {
   type StepCount,
   stepNameOf,
 } from "@runbooks/core/protocol"
-import { useEnded, useShownViews, useTrust } from "./following.ts"
+import { OpeningContext, useEnded, useOpening, useShownViews, useTrust } from "./following.ts"
 import { usePassesFocusOn } from "./headerFocus.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { tellSaid } from "./jumps.ts"
@@ -37,7 +37,7 @@ export function useNext(document: DocumentView, progress: StepCount): Next | und
   const ended = useEnded()
   if (progress.done === progress.total) return undefined
   if (asked !== undefined) return { _tag: "Trust" }
-  if (!known || trust === undefined) return { _tag: "Unknown" }
+  if (ended === undefined && (!known || trust === undefined)) return { _tag: "Unknown" }
   if (ended !== undefined || progress.next === undefined) return { _tag: "None" }
   return { _tag: "Step", step: progress.next }
 }
@@ -50,6 +50,8 @@ export function NextStep({
   readonly progress: StepCount
 }) {
   const commands = useContext(WindowCommandsContext)
+  const opening = useContext(OpeningContext)
+  const { nextAsked } = useOpening()
   const next = useNext(document, progress)
   const run = (byShortcut: boolean) => {
     if (commands === undefined || next === undefined) return
@@ -63,13 +65,22 @@ export function NextStep({
       case "None":
         return tellSaid(NONE)
       case "Unknown":
-        return
+        return opening.askNext(byShortcut)
       default: {
         const unhandled: never = next
         throw new Error(`Next step has no way to go to ${JSON.stringify(unhandled)}.`)
       }
     }
   }
+  const goOn = useEffectEvent(() => {
+    const asked = opening.takeNext()
+    // Not from the effect itself: landing draws with flushSync.
+    if (asked !== undefined) queueMicrotask(() => run(asked.byShortcut))
+  })
+  const waits = next?._tag === "Unknown"
+  useEffect(() => {
+    if (nextAsked !== undefined && !waits) goOn()
+  }, [nextAsked, waits])
   useShortcut("J", () => {
     if (globalThis.document.querySelector(OVER_THE_PAGE) === null) run(true)
   })

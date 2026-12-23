@@ -106,6 +106,13 @@ const dialog = () => screen.findByRole("dialog", { name: /open/i })
 const button = (within_: HTMLElement, name: string | RegExp) =>
   within(within_).getByRole("button", { name })
 const focused = () => document.activeElement?.textContent
+const longerThanAnnounced = () =>
+  act(
+    () =>
+      new Promise<void>((done) => {
+        setTimeout(done, 150)
+      }),
+  )
 
 describe("the dialog for a runbook that can't be opened", () => {
   it("shows none when the launch's runbook opened, or the launch named none", async () => {
@@ -230,6 +237,56 @@ describe("the dialog for a runbook that can't be opened", () => {
     expect(document.activeElement).toBe(again)
     await change(null)
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
+  it("still has Try again off, and the focus on it, on a page loaded while it tries", async () => {
+    const { sent } = await launched(notOpened({ retry: "running" }))
+    const again = button(await dialog(), "Try again")
+    await waitFor(() => expect(document.activeElement).toBe(again))
+    expect(again.getAttribute("aria-disabled")).toBe("true")
+    fireEvent.click(again)
+    expect(sent()).toEqual([])
+  })
+
+  it("says each try that fails once, even in the same words, and neither the try nor the first text", async () => {
+    const { change } = await launched(notOpened())
+    const shown = await dialog()
+    const region = within(shown).getByRole("status")
+    const heard: string[] = []
+    new MutationObserver(() => {
+      if (region.textContent) heard.push(region.textContent)
+    }).observe(region, { childList: true, characterData: true, subtree: true })
+    await longerThanAnnounced()
+    expect(shown.querySelector('[aria-live="polite"]')).toBeNull()
+    const text =
+      "Nothing is at /work/new-service/runbook.mdx. It may have been moved, renamed or deleted."
+    for (const times of [1, 2]) {
+      await change(notOpened({ retry: "running" }))
+      await longerThanAnnounced()
+      expect(heard).toHaveLength(times - 1)
+      await change(notOpened())
+      await longerThanAnnounced()
+      expect(heard).toEqual(Array.from({ length: times }, () => text))
+    }
+    await change(notOpened({ reason: { _tag: "Busy" } }))
+    await longerThanAnnounced()
+    expect(heard).toEqual([text, text, "It is still opening or closing. Try again in a moment."])
+  })
+
+  it("says Copied, and not the button's own words again", async () => {
+    await launched(invalid([error(11, "one")]))
+    installClipboard()
+    const shown = await dialog()
+    const said = () =>
+      within(shown)
+        .getAllByRole("status")
+        .map((region) => region.textContent)
+    expect(said()).toEqual(["", ""])
+    expect(shown.querySelector("[aria-live]")).toBeNull()
+    await userEvent.setup({ writeToClipboard: false }).click(button(shown, "Copy error"))
+    await waitFor(() => expect(said()).toContain("Copied"))
+    await waitFor(() => expect(button(shown, "Copy error")).toBeDefined(), { timeout: 5000 })
+    expect(said()).toEqual(["", ""])
   })
 
   it("says it failed, with Try again, when the engine refuses the retry", async () => {

@@ -83,7 +83,19 @@ export interface StepCount {
   readonly next: CountedStep | undefined
 }
 
-const checking = (view: Shown | undefined): boolean => view?.checkingSavedLogin === true
+type Views = ReadonlyMap<string, Shown>
+
+/** A saved login that reads other sign-ins is checked only after theirs, and counts only while they do. */
+function checking(view: Shown | undefined, views: Views): boolean {
+  if (view?.checkingSavedLogin !== true) return false
+  const status = statusOf(view)
+  return (
+    status?._tag !== "Blocked" ||
+    status.by.every(
+      (blocker) => blocker._tag === "WaitingFor" && checking(views.get(blocker.block), views),
+    )
+  )
+}
 
 function stepDone(block: DocumentBlock, view: Shown | undefined, instructionMode: boolean) {
   if (markedIn(view, instructionMode)) return true
@@ -96,7 +108,7 @@ function stepDone(block: DocumentBlock, view: Shown | undefined, instructionMode
 
 export function countSteps(
   document: Pick<DocumentView, "tree" | "blocks">,
-  views: ReadonlyMap<string, Shown>,
+  views: Views,
   hidden: (index: number) => boolean,
   instructionMode: boolean,
 ): StepCount {
@@ -109,7 +121,7 @@ export function countSteps(
     const form = ownForms.get(block.index)
     if (block._tag === "Misconfigured" || form?._tag === "Misconfigured") return "cantRun"
     const view = viewOf(block)
-    if (checking(view) || stepDone(block, view, instructionMode)) return "done"
+    if (checking(view, views) || stepDone(block, view, instructionMode)) return "done"
     const status = statusOf(view)
     const waits =
       !instructionMode &&
@@ -117,14 +129,14 @@ export function countSteps(
       !status.by.every(
         (blocker) =>
           ("block" in blocker && blocker.block === form?.id) ||
-          (blocker._tag === "WaitingFor" && checking(views.get(blocker.block))),
+          (blocker._tag === "WaitingFor" && checking(views.get(blocker.block), views)),
       )
     return waits ? "waiting" : "open"
   }
   const counted = (block: DocumentBlock): CountedStep => {
     const state = stateOf(block)
     const status = state === "cantRun" ? undefined : statusOf(viewOf(block))
-    const checks = state === "done" && checking(viewOf(block))
+    const checks = state === "done" && checking(viewOf(block), views)
     return {
       index: block.index,
       block,

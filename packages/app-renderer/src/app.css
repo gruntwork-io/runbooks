@@ -2678,18 +2678,37 @@
 .contents-row > .contents-mark {
   @apply mx-px my-0.5 text-muted-foreground;
 }
-.contents-row > .contents-mark[data-mark="done"] {
+.palette-place > .contents-mark {
+  @apply text-muted-foreground;
+}
+.contents-row > .contents-mark[data-mark="done"],
+.palette-place > .contents-mark[data-mark="done"] {
   @apply text-success-muted-foreground;
 }
-.contents-row > .contents-mark[data-mark="warnings"] {
+.contents-row > .contents-mark[data-mark="warnings"],
+.palette-place > .contents-mark[data-mark="warnings"] {
   @apply text-warning-foreground;
 }
-.contents-row > .contents-mark[data-mark="running"] {
+.contents-row > .contents-mark[data-mark="running"],
+.palette-place > .contents-mark[data-mark="running"] {
   @apply animate-spin text-info motion-reduce:animate-none;
 }
 .contents-row > .contents-mark[data-mark="failed"],
-.contents-row > .contents-mark[data-mark="cantRun"] {
+.contents-row > .contents-mark[data-mark="cantRun"],
+.palette-place > .contents-mark[data-mark="failed"],
+.palette-place > .contents-mark[data-mark="cantRun"] {
   @apply text-destructive;
+}
+.palette-place-title {
+  @apply min-w-0 truncate;
+}
+.palette-place-again {
+  @apply flex-none;
+}
+.palette-place-where {
+  min-width: 4.5rem;
+  flex: 1 1 0%;
+  @apply truncate text-right text-[13px] text-muted-foreground;
 }
 .contents-tally {
   @apply flex-none text-xs font-normal text-muted-foreground tabular-nums;

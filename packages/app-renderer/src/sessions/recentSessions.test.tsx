@@ -292,9 +292,13 @@ describe("the welcome screen's recent sessions", () => {
     await waitFor(() => expect(document.activeElement).toBe(row))
   })
 
-  it("shows the dialog again when it is closed while it tries, and that fails", async () => {
+  it.each([
+    ["errors", invalid(problem(9, "No `c`."))],
+    ["a session that is gone", fails({ _tag: "UnknownSession", session: id(1) })],
+  ])("shows nothing when it is closed while it tries, and that ends in %s", async (_, end) => {
     const second = later()
-    const answers: unknown[] = [invalid(problem(3, "No `a`.")), second.promise]
+    const third = invalid(problem(12, "No `d`."))
+    const answers: unknown[] = [invalid(problem(3, "No `a`.")), second.promise, third]
     await draw(listOf([saved(1, "brave-badger", PATH)], () => answers.shift()))
     const user = userEvent.setup()
     await user.click(await firstRow())
@@ -302,8 +306,13 @@ describe("the welcome screen's recent sessions", () => {
     await user.click(within(dialog).getByRole("button", { name: "Try again" }))
     await user.click(within(dialog).getByRole("button", { name: "Close" }))
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-    second.answer(invalid(problem(9, "No `c`.")))
-    expect((await cannotOpen()).textContent).toContain("Line 9No `c`.")
+    second.answer(end)
+    const row = await firstRow()
+    await waitFor(() => expect(row.getAttribute("aria-disabled")).not.toBe("true"))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByRole("alert")).toBeNull()
+    await user.click(row)
+    expect((await cannotOpen()).textContent).toContain("Line 12No `d`.")
   })
 
   it("says an agent has the session open when it does", async () => {

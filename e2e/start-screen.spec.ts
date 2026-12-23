@@ -283,7 +283,7 @@ test.describe("the start screen", () => {
   test("is centred in the space under a notice, and nothing scrolls", async ({ launch }) => {
     const { app, page } = await launch(NO_SHELL)
     await showPathNotice(app, page)
-    await sizeWindow(app, page, 1440, 960)
+    await sizeWindow(app, page, 1440, 1000)
     await expectCentred(page)
     await expectLogoClear(page)
   })

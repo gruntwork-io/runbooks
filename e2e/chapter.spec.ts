@@ -489,7 +489,7 @@ test.describe("Chapter in the window", () => {
     await goToFromPalette(page, "go to chapter", "operate")
     await opened("Chapter 3 of 4 · Operate")
 
-    await goToFromPalette(page, "jump to section", "rollback")
+    await goToFromPalette(page, "jump to section or step", "rollback")
     const heading = page.getByRole("heading", { name: "Rollback plan" })
     await expect.poll(() => belowBar(page, heading)).toBe(8)
 
@@ -839,7 +839,7 @@ test.describe("Chapter in the window", () => {
     await onTo(page, "Build")
     await introButton(page).click()
     await expect(heading).toBeHidden()
-    await goToFromPalette(page, "Jump to section", "Who to ask")
+    await goToFromPalette(page, "Jump to Section or Step", "Who to ask")
     await expect(introButton(page)).toHaveAttribute("aria-expanded", "true")
     await expect.poll(() => belowBar(page, heading)).toBe(8)
   })

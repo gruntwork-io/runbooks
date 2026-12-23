@@ -6,12 +6,14 @@ import {
   DocumentView,
   type EngineClient,
   SessionSummary,
+  TrustState,
   type WindowCommand,
   WINDOW_COMMANDS,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { dies, fakeMain, type FakeMain } from "../fakeMain.ts"
 import type { GeneratedFilesShown } from "../files/commands.ts"
+import type { ContentsRow, Sign } from "../contents/rows.ts"
 import type { Following } from "../following.ts"
 import { type Live, makeLiveStore } from "../live.ts"
 import { makeReloadingStore } from "../reload.ts"
@@ -45,8 +47,12 @@ const { ViewsContext } = await import("../frame.tsx")
 const { Runbook } = await import("../runbook.tsx")
 const { COMMAND_SOURCES } = await import("./commands.ts")
 const { CommandPalette } = await import("./palette.tsx")
+const { placesOf } = await import("./runbookRows.ts")
 const { makeWindowCommands, WindowCommandsContext } = await import("./windowCommands.ts")
 const { customCaCommands, makeDialogOpener } = await import("../system/customCaDialog.tsx")
+const { agentAccessOf } = await import("../agentAccess/control.ts")
+const { pageSources } = await import("../pageSources.ts")
+const { makeRunLogStore } = await import("../logs/runLog.ts")
 afterEach(cleanup)
 
 const VIEW = { settings: SETTINGS, file: "/home/settings.json", problems: [] }
@@ -120,6 +126,13 @@ function runBy(commands: WindowCommands, id: string) {
   })
   return ran
 }
+const placesNamed = (...texts: ReadonlyArray<string>) =>
+  placesOf(
+    texts.map((text, at) => {
+      const section = { id: `runbook-section-${at}`, level: 2, text }
+      return { kind: "section", key: section.id, section, deep: false, outside: true }
+    }),
+  )
 const options = () =>
   within(screen.getByRole("dialog", { name: "Command Palette" }))
     .queryAllByRole("option")
@@ -261,12 +274,94 @@ describe("the palette's dialog", () => {
   })
 })
 
+describe("a command's old name, typed whole", () => {
+  it("finds the command by its new name", async () => {
+    const user = userEvent.setup()
+    const engine = engineOf(welcomeMain())
+    const commands = await windowOver(
+      welcomeMain(),
+      pageSources({
+        customCa: makeDialogOpener(),
+        agentAccess: agentAccessOf(engine),
+        version: "0.31.0",
+      }),
+    )
+    const sessionId = Schema.decodeUnknownSync(SessionSummary.fields.session)("s-1")
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(),
+      trust: Schema.decodeUnknownSync(TrustState)({
+        trusted: true,
+        remembered: true,
+        hash: `sha256:${"0".repeat(64)}`,
+      }),
+    })
+    const files = (shown: boolean) => ({
+      shown,
+      press: () => {},
+      badge: undefined,
+      revealRunbook: () => {},
+    })
+    act(() => {
+      commands.publish("navigation", {
+        pages: {
+          noun: "chapter",
+          names: ["One", "Two"],
+          current: 0,
+          shown: 0,
+          indices: [0, 1],
+          goTo: () => {},
+        },
+        showHidden: () => false,
+      })
+      commands.publish("allRows", () => [sectionRow(0, "Deploy")])
+      commands.publish("logs", { live, store: makeRunLogStore(engine, sessionId, live) })
+      commands.publish("files", files(false))
+      commands.publish("trust", { live, forget: () => Effect.void })
+    })
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    const finds = async (typed: string, name: string) => {
+      await user.clear(screen.getByRole("combobox"))
+      await user.type(screen.getByRole("combobox"), typed)
+      expect(
+        options().some((option) => option?.startsWith(name)),
+        `${typed}: ${options().join(", ")}`,
+      ).toBe(true)
+    }
+    for (const [typed, name] of [
+      ["go to chapter", "Go to Chapter…"],
+      ["jump to section", "Jump to Section or Step…"],
+      ["download logs (raw)", "Download All Logs (Text)"],
+      ["raw", "Download All Logs (Text)"],
+      ["download logs (json)", "Download All Logs (JSON)"],
+      ["forget trust in this runbook and its saved sessions", "Stop Trusting This Runbook"],
+      ["forget", "Stop Trusting This Runbook"],
+      ["runbooks v0.31.0", "Copy Version (v0.31.0)"],
+      ["open documentation", "Documentation"],
+      ["learn more", "Documentation"],
+      ["learn", "Documentation"],
+      ["report an issue", "Report an Issue"],
+      ["report issue", "Report an Issue"],
+      ["rename session", "Rename Session"],
+      ["reset session", "Start New Session"],
+      ["reset", "Start New Session"],
+      ["show generated files", "Show Files"],
+      ["generated", "Show Files"],
+      ["find in page", "Find in Runbook…"],
+    ] as const)
+      await finds(typed, name)
+    act(() => commands.publish("files", files(true)))
+    await finds("hide generated files", "Hide Files")
+  })
+})
+
 describe("the palette's commands with no runbook open", () => {
   it("are Open Runbook…, Open from URL…, Switch Session…, the theme, instruction mode, auto-accept, the choice for a file the person changed, the runbooks command and help, by group, and none that needs a runbook", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     await user.keyboard("{Control>}k{/Control}")
-    expect(groups()).toEqual(["Runbook", "Appearance", "Command line", "Help"])
+    expect(groups()).toEqual(["Runbook", "Preferences", "Command line", "Help"])
     expect(options()).toEqual([
       "Open Runbook…Ctrl+O",
       "Open from URL…Ctrl+Shift+O",
@@ -284,8 +379,8 @@ describe("the palette's commands with no runbook open", () => {
       "Actual SizeCtrl+0",
       "Install 'runbooks' Command in PATH",
       "Uninstall 'runbooks' Command from PATH…",
-      "Open documentation",
-      "Report an issue",
+      "Documentation",
+      "Report an Issue",
     ])
     expect(
       within(screen.getByRole("dialog", { name: "Command Palette" }))
@@ -299,9 +394,7 @@ describe("the palette's commands with no runbook open", () => {
       "For a file you changed: Always use mine",
       "For a file you changed: Ask me",
     ])
-    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
-      "Type a command or search…",
-    )
+    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe("Type a command")
 
     await user.keyboard("qqqq")
     expect(options()).toEqual([])
@@ -338,7 +431,7 @@ describe("the palette's commands with no runbook open", () => {
     await streamSettings(main)
     await user.keyboard("{Control>}k{/Control}")
     expect(options()).toContain("Turn off Auto-accept")
-    expect(rowsOf("Appearance").filter((row) => row?.startsWith("For a file"))).toEqual([
+    expect(rowsOf("Preferences").filter((row) => row?.startsWith("For a file"))).toEqual([
       "For a file you changed: Always use the template'scurrent",
       "For a file you changed: Always use mine",
       "For a file you changed: Ask me",
@@ -447,8 +540,6 @@ describe("the window's commands", () => {
   it("each have an id of their own, as the menu runs them by it", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     const navigation: Navigation = {
-      sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
-      jump: () => {},
       pages: {
         noun: "part",
         names: ["One", "Two"],
@@ -459,7 +550,10 @@ describe("the window's commands", () => {
       },
       showHidden: () => false,
     }
-    const ids = commands.commands({ ...commands.now(), navigation }).map((command) => command.id)
+    const places = placesNamed("Intro")
+    const ids = commands
+      .commands({ ...commands.now(), navigation, places })
+      .map((command) => command.id)
     expect(ids).toContain("commandPalette")
     expect(ids).toContain("goToPage")
     expect(ids).toContain("jumpToSection")
@@ -469,14 +563,6 @@ describe("the window's commands", () => {
   it("write each character a reader doesn't see in a page's or a section's name as its code point, and tell sections that read alike once marked apart, each choice by a key of its own", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     const navigation: Navigation = {
-      sections: () => [
-        { id: "runbook-section-0", level: 1, text: "In\u202Etro" },
-        { id: "runbook-section-1", level: 2, text: "Intro" },
-        { id: "runbook-section-2", level: 2, text: "Setup\u200B" },
-        { id: "runbook-section-3", level: 2, text: "Setup\u200B" },
-        { id: "runbook-section-4", level: 2, text: "Setup\u200C" },
-      ],
-      jump: () => {},
       pages: {
         noun: "chapter",
         names: ["One\u2066", "Two\u200B\u200B"],
@@ -487,7 +573,8 @@ describe("the window's commands", () => {
       },
       showHidden: () => false,
     }
-    const listed = commands.commands({ ...commands.now(), navigation })
+    const places = placesNamed("In\u202Etro", "Intro", "Setup\u200B", "Setup\u200B", "Setup\u200C")
+    const listed = commands.commands({ ...commands.now(), navigation, places })
     const labels = (id: string) => {
       const found = listed.find((command) => command.id === id)
       if (found?._tag !== "Choices") throw new Error(`${id} isn't listed`)
@@ -516,8 +603,6 @@ describe("the window's commands", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     const calls: string[] = []
     const navigation: Navigation = {
-      sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
-      jump: (section) => calls.push(`jump to ${section.text}`),
       pages: {
         noun: "chapter",
         names: ["One", "Two"],
@@ -526,7 +611,10 @@ describe("the window's commands", () => {
         indices: [0, 1],
         goTo: (page) => calls.push(`go to ${page}`),
       },
-      showHidden: () => false,
+      showHidden: (target) => {
+        calls.push(`show ${typeof target === "string" ? target : ""}`)
+        return false
+      },
     }
     const files: GeneratedFilesShown = {
       shown: true,
@@ -535,7 +623,8 @@ describe("the window's commands", () => {
       revealRunbook: () => calls.push("reveal"),
     }
     const runChoices = (published: Partial<Pick<CommandWindow, "files">>) => {
-      const listed = commands.commands({ ...commands.now(), navigation, ...published })
+      const places = placesNamed("Intro")
+      const listed = commands.commands({ ...commands.now(), navigation, places, ...published })
       const choices = (id: string) => {
         const found = listed.find((command) => command.id === id)
         if (found?._tag !== "Choices") throw new Error(`${id} isn't listed`)
@@ -545,10 +634,10 @@ describe("the window's commands", () => {
       choices("jumpToSection")[0]?.run()
     }
     runChoices({ files })
-    expect(calls).toEqual(["reveal", "go to 1", "reveal", "jump to Intro"])
+    expect(calls).toEqual(["reveal", "go to 1", "reveal", "show runbook-section-0"])
     calls.length = 0
     runChoices({})
-    expect(calls).toEqual(["go to 1", "jump to Intro"])
+    expect(calls).toEqual(["go to 1", "show runbook-section-0"])
   })
 })
 
@@ -559,8 +648,6 @@ describe("the window commands main sends", () => {
       customCaCommands(makeDialogOpener()),
     ])
     commands.publish("navigation", {
-      sections: () => [],
-      jump: () => {},
       pages: undefined,
       showHidden: () => false,
     })
@@ -635,28 +722,28 @@ describe("the Header menu", () => {
         ],
       )
     expect(checked()).toEqual([
-      ["Light", "false", false],
-      ["Dark", "false", false],
-      ["System", "false", false],
       ["Always use the template'sdefault", "false", true],
       ["Always use mine", "false", true],
       ["Ask me", "false", true],
-      ["Instruction mode", "false", true],
+      ["Light", "false", false],
+      ["Dark", "false", false],
+      ["System", "false", false],
       ["Auto-accept", "false", true],
+      ["Instruction mode", "false", true],
     ])
     await user.keyboard("{Escape}")
 
     await streamSettings(main)
     await user.click(screen.getByRole("button", { name: "Menu" }))
     expect(checked()).toEqual([
-      ["Light", "false", false],
-      ["Dark", "false", false],
-      ["System", "true", false],
       ["Always use the template'sdefault", "true", false],
       ["Always use mine", "false", false],
       ["Ask me", "false", false],
-      ["Instruction mode", "false", false],
+      ["Light", "false", false],
+      ["Dark", "false", false],
+      ["System", "true", false],
       ["Auto-accept", "true", false],
+      ["Instruction mode", "false", false],
     ])
     await user.click(screen.getByRole("menuitemradio", { name: "Dark" }))
     await user.click(screen.getByRole("button", { name: "Menu" }))
@@ -696,7 +783,7 @@ describe("a package's commands in the Header menu", () => {
     })
     const fake: CommandSource = () => [
       action("switchSession", "Runbook", "Session"),
-      action("customCa", "Runbook", "Connections"),
+      action("customCa", "Runbook", "Preferences"),
       action("downloadLogsRaw", "Help", "Logs"),
       action("openFromUrl", "Runbook", undefined),
     ]
@@ -710,14 +797,13 @@ describe("a package's commands in the Header menu", () => {
     ).toEqual([
       "Command Palette…Ctrl+K",
       "separator",
-      "downloadLogsRaw…",
       "separator",
       "switchSession…",
       "separator",
+      "separator",
       "customCa…",
       "separator",
-      "separator",
-      "separator",
+      "downloadLogsRaw…",
     ])
     await user.click(screen.getByRole("menuitem", { name: "switchSession…" }))
     await waitFor(() => expect(ran).toEqual(["switchSession with the menu closed"]))
@@ -990,28 +1076,34 @@ const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Fin
 const findStatus = () => screen.getByRole("search").querySelector(".find-status")!.textContent
 
 describe("the palette in the window, over a runbook in chapters", () => {
-  it("starts afresh when opened again while it is closing, Go to chapter… among its commands", async () => {
+  it("starts afresh when opened again while it is closing, Go to Chapter… among its commands", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
     await closingAnimated(async () => {
       await user.keyboard("{Control>}k{/Control}")
       await focused()
       expect(rowsOf("Navigate").slice(0, 2)).toEqual([
-        "Go to chapter…3 chapters",
-        "Jump to section…2 sections",
+        "Go to Chapter…3 chapters",
+        "Jump to Section or Step…3 sections",
       ])
       await user.keyboard("jump{Enter}")
-      expect(options()).toEqual(["Chapters", "Name the app"])
+      expect(options()).toEqual([
+        "Name the appSet up",
+        "Deploy the appDeploy",
+        "Check the deploymentVerify",
+      ])
 
       await user.keyboard("{Escape}")
       expect(dialogContent()?.getAttribute("data-state")).toBe("closed")
       await user.keyboard("{Control>}k{/Control}")
       await focused()
       expect(dialogContent()?.getAttribute("data-state")).toBe("open")
-      expect(screen.getByRole("combobox").getAttribute("placeholder")).not.toBe("Jump to section…")
+      expect(screen.getByRole("combobox").getAttribute("placeholder")).not.toBe(
+        "Jump to Section or Step…",
+      )
       expect(rowsOf("Navigate").slice(0, 2)).toEqual([
-        "Go to chapter…3 chapters",
-        "Jump to section…2 sections",
+        "Go to Chapter…3 chapters",
+        "Jump to Section or Step…3 sections",
       ])
     })
   })
@@ -1047,9 +1139,9 @@ describe("the palette in the window, over a runbook in chapters", () => {
     await chaptersWindow()
     await user.keyboard("{Control>}k{/Control}")
     await focused()
-    expect(options()).toContain("Jump to section…2 sections")
-    expect(findTextRanges(globalThis.document.body, "Jump to section")).toEqual([])
-    expect(findTextRanges(globalThis.document.body, "Find in page")).toEqual([])
+    expect(options()).toContain("Jump to Section or Step…3 sections")
+    expect(findTextRanges(globalThis.document.body, "Jump to Section")).toEqual([])
+    expect(findTextRanges(globalThis.document.body, "Find in Runbook")).toEqual([])
     expect(palette()?.getAttribute("aria-describedby")).not.toBeNull()
     expect(findTextRanges(globalThis.document.body, "Command Palette").length).toBe(0)
     expect(findTextRanges(globalThis.document.body, "Search for a command").length).toBe(0)
@@ -1237,60 +1329,56 @@ describe("what takes the focus from the open palette", () => {
 })
 
 describe("the palette's places in a runbook", () => {
-  it("lists the parts and the sections on screen, and jumps to the one chosen", async () => {
+  it("lists the parts, and every part's sections, and jumps to the one chosen", async () => {
     const user = userEvent.setup()
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands)
     await openBy(commands)
-    expect(groups()).toEqual(["Runbook", "Navigate", "Appearance", "Command line", "Help"])
+    expect(groups()).toEqual(["Runbook", "Navigate", "Preferences", "Command line", "Help"])
     expect(rowsOf("Navigate").slice(0, 2)).toEqual([
-      "Go to part…2 parts",
-      "Jump to section…4 sections",
+      "Go to Part…2 parts",
+      "Jump to Section or Step…4 sections",
     ])
 
     await user.keyboard("jump{Enter}")
-    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe("Jump to section…")
-    expect(groups()).toEqual(["Sections"])
-    expect(options()).toEqual(["Intro", "Deploy", "Deploy (2)", "End"])
+    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
+      "Jump to Section or Step…",
+    )
+    expect(groups()).toEqual(["Sections and steps"])
+    expect(options()).toEqual(["DeployOne", "Deploy(2)One", "VerifyTwo", "End"])
     expect(
-      screen.getAllByRole("option").map((option) => (option as HTMLElement).style.paddingLeft),
-    ).toEqual(["0.5rem", "1.5rem", "2.5rem", "1.5rem"])
+      screen.getAllByRole("option").map((option) => option.getAttribute("aria-label")),
+    ).toEqual(["Deploy, One", "Deploy (2), One", "Verify, Two", "End"])
     expect(keys()).toBe("↑↓Navigate↵Jump⌫BackEscClose")
 
     const ids = await scrolled(async () => {
-      await user.keyboard("deploy (2){Enter}")
+      await user.keyboard("deploy{ArrowDown}{Enter}")
       await waitFor(() => expect(palette()).toBeNull())
     })
     expect(ids).toEqual(["runbook-section-2"])
     expect(globalThis.document.getElementById("runbook-section-2")?.textContent).toBe("Deploy")
   })
 
-  it("shows a section's choice in the commands once something is typed, and goes back from a list on Backspace", async () => {
+  it("lists a section and a chapter among the commands once something is typed, and goes back from a list on Backspace", async () => {
     const user = userEvent.setup()
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands)
     await openBy(commands)
-    expect(options()).not.toContain("Jump to section › End")
+    expect(options()).not.toContain("End")
 
     await user.keyboard("end")
-    expect(options()[0]).toBe("Jump to section › End")
-    expect(groups()[0]).toBe("Sections")
-    await user.clear(screen.getByRole("combobox"))
-    await user.keyboard("section")
-    expect(options().filter((each) => each?.startsWith("Jump to section › "))).toHaveLength(4)
+    expect(options()[0]).toBe("End")
+    expect(groups()).toContain("In this runbook")
     await user.clear(screen.getByRole("combobox"))
     await user.keyboard("part")
-    expect(options().filter((each) => each?.startsWith("Go to part › "))).toEqual([
-      "Go to part › 1. One",
-      "Go to part › 2. Two",
-    ])
+    expect(rowsOf("In this runbook")).toEqual(["OnePart 1", "TwoPart 2"])
 
     await user.clear(screen.getByRole("combobox"))
     await user.keyboard("jump{Enter}x")
-    expect(screen.getByText("No matching sections.")).toBeDefined()
+    expect(screen.getByText("No matching sections or steps.")).toBeDefined()
     await user.keyboard("{Backspace}{Backspace}")
     expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
-      "Type a command or search…",
+      "Type a command, chapter, section or step",
     )
     const ids = await scrolled(async () => {
       await user.keyboard("end{Enter}")
@@ -1299,21 +1387,21 @@ describe("the palette's places in a runbook", () => {
     expect(ids).toEqual(["runbook-section-4"])
   })
 
-  it("goes to the part chosen, marking the one shown, and then lists that part's sections", async () => {
+  it("goes to the part chosen, marking the one shown, and keeps every part's sections listed", async () => {
     const user = userEvent.setup()
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands)
     expect(shownPages()).toEqual([true, false])
     await openBy(commands)
     await user.keyboard("go to part{Enter}")
-    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe("Go to part…")
+    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe("Go to Part…")
     expect(options()).toEqual(["1. Onecurrent", "2. Two"])
     await user.keyboard("two{Enter}")
     await waitFor(() => expect(shownPages()).toEqual([false, true]))
 
     await openBy(commands)
     await user.keyboard("jump{Enter}")
-    expect(options()).toEqual(["Intro", "Verify", "End"])
+    expect(options()).toEqual(["DeployOne", "Deploy(2)One", "VerifyTwo", "End"])
     const ids = await scrolled(async () => {
       await user.keyboard("verify{Enter}")
       await waitFor(() => expect(palette()).toBeNull())
@@ -1327,9 +1415,9 @@ describe("the palette's places in a runbook", () => {
     runbookIn(commands, FOLDED)
     await drawnAsChromium(async () => {
       await openBy(commands)
-      expect(rowsOf("Navigate")[0]).toBe("Jump to section…3 sections")
+      expect(rowsOf("Navigate")[0]).toBe("Jump to Section or Step…2 sections")
       await user.keyboard("jump{Enter}")
-      expect(options()).toEqual(["Folded", "Hidden step", "Shown step"])
+      expect(options()).toEqual(["Hidden step", "Shown step"])
       await user.keyboard("hidden{Enter>}")
       await waitFor(() => expect(palette()).toBeNull())
       const landed = screen.getByRole("heading", { name: "Hidden step" })
@@ -1366,9 +1454,172 @@ describe("the palette's places in a runbook", () => {
   it("leaves the runbook's places when it closes", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     const { unmount } = runbookIn(commands)
-    expect(commands.published.get().navigation?.sections()).toHaveLength(4)
+    expect(commands.published.get().allRows?.()).toHaveLength(6)
     unmount()
     expect(commands.published.get().navigation).toBeUndefined()
+    expect(commands.published.get().allRows).toBeUndefined()
+  })
+})
+
+type AllRows = ReadonlyArray<ContentsRow>
+
+const sectionRow = (at: number, words: string): ContentsRow => {
+  const id = `runbook-section-${at}`
+  return {
+    kind: "section",
+    key: id,
+    section: { id, level: 2, text: words },
+    deep: false,
+    outside: false,
+  }
+}
+const chapterRow = (page: number, name: string): ContentsRow => ({
+  kind: "chapter",
+  key: `chapter-${page}`,
+  page,
+  noun: "chapter",
+  name,
+  done: 0,
+  total: 0,
+  failed: 0,
+  cantRun: 0,
+  current: page === 0,
+})
+const stepRow = (index: number, name: string, sign: Sign = "notDone"): ContentsRow => ({
+  kind: "step",
+  key: `step-${index}`,
+  index,
+  name,
+  sign,
+  why: undefined,
+  next: false,
+  outside: false,
+  heading: undefined,
+})
+const PLACED: Navigation = { pages: undefined, showHidden: () => false }
+
+/** The window with these rows published as an open runbook's. */
+async function windowListing(rows: AllRows) {
+  const commands = await windowOver(welcomeMain())
+  const asked = { times: 0 }
+  const publish = (next: AllRows) =>
+    act(() => {
+      commands.publish("navigation", PLACED)
+      commands.publish("allRows", () => {
+        asked.times += 1
+        return next
+      })
+    })
+  publish(rows)
+  return { commands, publish, asked }
+}
+
+const inRunbook = () => rowsOf("In this runbook")
+const jumpCommand = () => screen.queryByRole("option", { name: /^Jump to Section or Step…/ })
+const optionNamed = (label: string) => screen.getByRole("option", { name: label })
+
+describe("the runbook's rows for what is typed", () => {
+  it("stand after the commands that match as well, over the find row under Search", async () => {
+    const user = userEvent.setup()
+    const { commands } = await windowListing([sectionRow(0, "Switch Session…")])
+    await openBy(commands)
+    await user.keyboard("switch session")
+    expect(groups()).toEqual(["Runbook", "In this runbook", "Search"])
+    expect(rowsOf("Search")).toEqual(['Find "switch session" in runbook'])
+  })
+
+  it("stand after a command of the same name that has search words", async () => {
+    const user = userEvent.setup()
+    const { commands } = await windowListing([sectionRow(0, "Documentation")])
+    await openBy(commands)
+    for (const typed of ["documentation", "doc"]) {
+      await user.clear(screen.getByRole("combobox"))
+      await user.keyboard(typed)
+      expect(groups().slice(0, 2)).toEqual(["Help", "In this runbook"])
+      expect(highlighted()).toEqual(["Documentation"])
+    }
+  })
+
+  it("are at most 50, while the list of them has every one", async () => {
+    const user = userEvent.setup()
+    const rows = Array.from({ length: 60 }, (_, at) => sectionRow(at, `Part ${at + 1}`))
+    const { commands } = await windowListing(rows)
+    await openBy(commands)
+    expect(jumpCommand()?.textContent).toBe("Jump to Section or Step…60 sections")
+    await user.keyboard("part")
+    expect(inRunbook()).toHaveLength(50)
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("jump{Enter}")
+    expect(options()).toHaveLength(60)
+  })
+
+  it.each([
+    [[sectionRow(0, "A")], "1 section"],
+    [[stepRow(0, "A")], "1 step"],
+    [[stepRow(0, "A"), stepRow(1, "B")], "2 steps"],
+    [[chapterRow(0, "C"), stepRow(0, "A"), sectionRow(1, "B")], "2 sections and steps"],
+  ])("are counted at the command, without the chapters: %#", async (rows, count) => {
+    const { commands } = await windowListing(rows)
+    await openBy(commands)
+    expect(jumpCommand()?.textContent).toBe(`Jump to Section or Step…${count}`)
+  })
+
+  it("have no list where there is no section or step", async () => {
+    const { commands } = await windowListing([chapterRow(0, "One"), chapterRow(1, "Two")])
+    await openBy(commands)
+    expect(jumpCommand()).toBeNull()
+  })
+
+  it("find a chapter by its number, and nothing by the chapter's title at the right", async () => {
+    const user = userEvent.setup()
+    const { commands } = await windowListing([
+      chapterRow(0, "Set up"),
+      chapterRow(1, "Production"),
+      stepRow(0, "Run it"),
+    ])
+    await openBy(commands)
+    await user.keyboard("chapter 2")
+    expect(inRunbook()).toEqual(["ProductionChapter 2"])
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("production")
+    expect(inRunbook()).toEqual(["ProductionChapter 2"])
+  })
+
+  it("keep the highlight on a step whose state changes, and give it to the first row once it goes", async () => {
+    const user = userEvent.setup()
+    const first = sectionRow(0, "Deploy")
+    const { commands, publish } = await windowListing([first, stepRow(0, "Deploy every service")])
+    await openBy(commands)
+    await user.keyboard("deploy{ArrowDown}")
+    const before = highlighted()
+    expect(optionNamed("Deploy every service, not done").getAttribute("aria-selected")).toBe("true")
+    publish([first, stepRow(0, "Deploy every service", "done")])
+    expect(optionNamed("Deploy every service, done").getAttribute("aria-selected")).toBe("true")
+    expect(highlighted()).toEqual(before)
+    publish([first])
+    await waitFor(() => expect(highlighted()).toEqual(["Deploy"]))
+    expect(fieldNames()).toBe("Deploy")
+  })
+
+  it("have both texts as a tooltip while one is cut", async () => {
+    const user = userEvent.setup()
+    const { commands } = await windowListing([chapterRow(0, "Set up"), stepRow(0, "Run it")])
+    await openBy(commands)
+    await user.keyboard("run it")
+    const row = optionNamed("Run it, not done, Set up")
+    fireEvent.pointerEnter(row)
+    expect(row.title).toBe("")
+    Object.defineProperty(row.querySelector(".palette-place-where"), "scrollWidth", { value: 90 })
+    fireEvent.pointerEnter(row)
+    expect(row.title).toBe("Run it\nSet up")
+  })
+
+  it("are not asked for while the palette is closed", async () => {
+    const { commands, publish, asked } = await windowListing([sectionRow(0, "A")])
+    publish([sectionRow(0, "B")])
+    expect(asked.times).toBe(0)
+    await openBy(commands)
+    expect(asked.times).toBeGreaterThan(0)
   })
 })
 
@@ -1382,7 +1633,11 @@ const HEADINGS = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"3".repeat(64)}`,
   tree: {
     type: "root",
-    children: [heading(1, "Uninstall the app for every shell"), heading(2, "Rollback plan")],
+    children: [
+      heading(1, "Runbook"),
+      heading(2, "Uninstall the app for every shell"),
+      heading(2, "Rollback plan"),
+    ],
   },
   blocks: [],
   warnings: [],
@@ -1405,14 +1660,14 @@ describe("the rows the palette lists for what is typed", () => {
     runbookIn(commands, HEADINGS)
     await openBy(commands)
     await user.keyboard("roll")
-    expect(options()).toEqual(["Jump to section › Rollback plan", 'Find "roll" in runbook'])
-    expect(highlighted()).toEqual(["Jump to section › Rollback plan"])
+    expect(options()).toEqual(["Rollback plan", 'Find "roll" in runbook'])
+    expect(highlighted()).toEqual(["Rollback plan"])
   })
 
   it.each([
-    ["repotr", "Report an issue"],
+    ["repotr", "Report an Issue"],
     ["opne", "Open Runbook…Ctrl+O"],
-    ["chpater", "Go to chapter…3 chapters"],
+    ["chpater", "Go to Chapter…3 chapters"],
   ])("start with the command meant when two letters are swapped: %s", async (typed, first) => {
     const user = userEvent.setup()
     await chaptersWindow("Release the app")
@@ -1437,10 +1692,10 @@ describe("the rows the palette lists for what is typed", () => {
     await user.clear(screen.getByRole("combobox"))
     await user.keyboard("uftl")
     expect(options()).toEqual([])
-    expect(screen.getByText("No matching sections.")).toBeDefined()
+    expect(screen.getByText("No matching sections or steps.")).toBeDefined()
     await user.keyboard("{Enter}")
     expect(palette()).not.toBeNull()
-    expect(screen.getByText("No matching sections.")).toBeDefined()
+    expect(screen.getByText("No matching sections or steps.")).toBeDefined()
   })
 
   it("are none when nothing matches and no runbook is open, and Enter does nothing", async () => {
@@ -1461,7 +1716,7 @@ describe("the rows the palette lists for what is typed", () => {
 
 const PUNCTUATED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"4".repeat(64)}`,
-  tree: { type: "root", children: [heading(1, "Intro"), heading(2, "Build, test, deploy")] },
+  tree: { type: "root", children: [heading(2, "Intro"), heading(2, "Build, test, deploy")] },
   blocks: [],
   warnings: [],
 })
@@ -1489,10 +1744,7 @@ describe("a row that has every typed word, however low it scores", () => {
     runbookIn(commands, PUNCTUATED)
     await openBy(commands)
     await user.keyboard("build test deploy")
-    expect(options()).toEqual([
-      "Jump to section › Build, test, deploy",
-      'Find "build test deploy" in runbook',
-    ])
+    expect(options()).toEqual(["Build, test, deploy", 'Find "build test deploy" in runbook'])
     await user.clear(screen.getByRole("combobox"))
     await user.keyboard("jump{Enter}build test deploy")
     expect(options()).toEqual(["Build, test, deploy"])
@@ -1520,8 +1772,6 @@ describe("the palette's highlighted row, when rows change and the text doesn't",
     const main = welcomeMain()
     const commands = await windowOver(main)
     const navigation: Navigation = {
-      sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
-      jump: () => {},
       pages: {
         noun: "part",
         names: ["One", "Two"],
@@ -1537,7 +1787,7 @@ describe("the palette's highlighted row, when rows change and the text doesn't",
     expect(highlighted()).toEqual(["Theme: Dark"])
 
     act(() => commands.publish("navigation", navigation))
-    expect(options()).toContain("Go to part…2 parts")
+    expect(options()).toContain("Go to Part…2 parts")
     expect(highlighted()).toEqual(["Theme: Dark"])
     await streamSettings(main, { theme: "dark" })
     expect(highlighted()).toEqual(["Theme: Darkcurrent"])
@@ -1568,7 +1818,7 @@ describe("the field of the palette", () => {
     await user.clear(screen.getByRole("combobox"))
     named()
     await user.keyboard("jump{Enter}")
-    expect(groups()).toEqual(["Sections"])
+    expect(groups()).toEqual(["Sections and steps"])
     named()
     await user.keyboard("{Backspace}")
     named()
@@ -1579,8 +1829,6 @@ describe("the field of the palette", () => {
     const user = userEvent.setup()
     const commands = await windowOver(welcomeMain())
     const navigation: Navigation = {
-      sections: () => [],
-      jump: () => {},
       pages: {
         noun: "part",
         names: ["One", "Two"],
@@ -1595,7 +1843,7 @@ describe("the field of the palette", () => {
       act(() => commands.publish("navigation", published))
     publish(navigation)
     await openBy(commands)
-    await user.click(screen.getByRole("option", { name: /Go to part…/ }))
+    await user.click(screen.getByRole("option", { name: /Go to Part…/ }))
     await user.keyboard("l")
     for (const each of [undefined, navigation, undefined]) publish(each)
     await waitFor(named)
@@ -1623,8 +1871,6 @@ describe("the field of the palette", () => {
     const user = userEvent.setup()
     const commands = await windowOver(welcomeMain())
     const navigation: Navigation = {
-      sections: () => [],
-      jump: () => {},
       pages: {
         noun: "part",
         names: ["One", "Two"],
@@ -1643,7 +1889,7 @@ describe("the field of the palette", () => {
     }
     publish(navigation)
     await openBy(commands)
-    await user.click(screen.getByRole("option", { name: /Go to part…/ }))
+    await user.click(screen.getByRole("option", { name: /Go to Part…/ }))
     await user.keyboard("two")
     expect(fieldNames()).toBe("2. Two")
     for (let times = 0; times < 2; times++) {

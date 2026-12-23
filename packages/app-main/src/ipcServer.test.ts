@@ -2006,6 +2006,17 @@ describe("what the window is told of a runbook that didn't open", () => {
     expect(JSON.stringify(notice)).not.toContain(token)
   })
 
+  it("takes the credentials out of a URL that holds the marks a replacement reads", async () => {
+    const url = (userinfo: string) => `https://${userinfo}example.com/a$&b$'c$1`
+    const source = url(`someone:${["hunter", "2"].join("")}@`)
+    const notice = await told_(
+      { argument: FIXTURE, source, startedIn: folder },
+      failing(new RunbookUnreadable({ path: FIXTURE, message: `can't read ${source}` })),
+    )
+    expect(notice.reason).toEqual({ _tag: "Failed", message: `can't read ${url("")}` })
+    expect(JSON.stringify(notice)).not.toContain("hunter")
+  })
+
   it("takes a secret out of the end of a line of 1,000 characters, which nothing cuts", async () => {
     const runbook = path.join(FIXTURE, "runbook.mdx")
     const long = `${"word ".repeat(200)}${token}`
@@ -2098,7 +2109,7 @@ describe("what the window is told of a runbook that didn't open", () => {
   })
 
   it("says Try again failed when there is no session left to resume", async () => {
-    const notice = await told_({ startedIn: folder, retryOf: 1 })
+    const notice = await told_({ startedIn: folder, retryOf: Deferred.makeUnsafe() })
     expect(notice.reason).toEqual({ _tag: "Failed", message: "there is no session to resume." })
     expect(notice.retry).toBe("offered")
   })
@@ -2130,5 +2141,164 @@ describe("what the window is told of a runbook that didn't open", () => {
     const secret = await told_(of(`https://example.com/${token}`))
     expect(secret.reason).toMatchObject({ _tag: "Remote" })
     expect(JSON.stringify(secret)).not.toContain(token)
+  })
+})
+
+describe("Try again, once its dialog is closed", () => {
+  const SOURCE = "git::ssh://git@git.example.com/org/repo.git//rb"
+
+  /** Serves `first`, each launch's open answered by a failure, and each clone made by `clone`. */
+  const serving = <A>(
+    first: Launch,
+    clone: (dest: string) => Effect.Effect<void>,
+    use: (served: {
+      readonly launches: Launches
+      readonly asked: unknown[]
+      readonly open: (launch: Launch) => void
+      readonly notice: () => unknown
+    }) => Effect.Effect<A, unknown, Scope.Scope>,
+  ) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* makeIpcServerProtocol({
+            contents,
+            page: PAGE,
+            log: (line) => logged.push(line),
+          })
+          contents.navigate()
+          const later = yield* makeLaterLaunches()
+          const launches = launchesOf(first, later)
+          const asked: unknown[] = []
+          const recorded = Layer.mergeAll(
+            recordingLaunches(asked),
+            EngineProtocol.toLayerHandler("ResumeSession", (payload) => {
+              asked.push(payload)
+              return Effect.fail(new SessionBusy({ session: payload.session }))
+            }),
+          )
+          const cloning = Layer.merge(
+            makeTestGitClient({ cloneSimple: (_url, dest) => clone(dest) }),
+            Layer.succeed(VcsCredentials, {
+              ...NO_CREDENTIALS,
+              detectProvider: () => Effect.succeed(undefined),
+            }),
+          )
+          yield* serveLaunch(protocol, launches).pipe(
+            Effect.provide(
+              launchEngine(recorded as Layer.Layer<Rpc.Handler<"LaunchRunbook">>, { cloning }),
+            ),
+            Effect.forkScoped,
+          )
+          yield* until(() => kept.length === 1)
+          return yield* use({
+            launches,
+            asked,
+            open: (launch) => void waitToOpen(later, launch, launches.log),
+            notice: () => Effect.runSync(launches.notices.service.notice),
+          })
+        }),
+      ),
+    )
+  const written = (dest: string) =>
+    Effect.sync(() => {
+      mkdirSync(path.join(dest, "rb"), { recursive: true })
+      writeFileSync(path.join(dest, "rb", "runbook.mdx"), "# Remote\n")
+    })
+  const LAST = { argument: FIXTURE, startedIn: undefined }
+  const last = { path: path.join(FIXTURE, "runbook.mdx"), watch: "notice" }
+
+  it("stops the download, and what waited behind it opens at once", async () => {
+    let clones = 0
+    let stops = 0
+    await serving(
+      { argument: SOURCE, startedIn: folder },
+      (dest) =>
+        Effect.suspend(() =>
+          clones++ === 0
+            ? written(dest)
+            : Effect.onInterrupt(Effect.never, () => Effect.sync(() => void stops++)),
+        ),
+      ({ launches, asked, open, notice }) =>
+        Effect.gen(function* () {
+          launches.notices.retry()
+          yield* until(() => clones === 2)
+          open(LAST)
+          launches.notices.close()
+          yield* until(() => asked.length === 2)
+          expect(stops).toBe(1)
+          expect(asked[1]).toEqual(last)
+          yield* until(() => kept.length === 2)
+          expect(notice()).toMatchObject({ from: last.path })
+        }),
+    )
+  })
+
+  it.each([
+    ["succeeds", (dest: string) => written(dest)],
+    ["fails", () => Effect.die(new Error("the clone broke"))],
+  ])("opens nothing and shows nothing when a download it can't stop %s", async (_, end) => {
+    const gate = Deferred.makeUnsafe<void>()
+    let clones = 0
+    await serving(
+      { argument: SOURCE, startedIn: folder },
+      (dest) =>
+        Effect.suspend(() =>
+          clones++ === 0
+            ? written(dest)
+            : Effect.uninterruptible(Effect.andThen(Deferred.await(gate), end(dest))),
+        ),
+      ({ launches, asked, open, notice }) =>
+        Effect.gen(function* () {
+          launches.notices.retry()
+          yield* until(() => clones === 2)
+          launches.notices.close()
+          yield* Deferred.succeed(gate, undefined)
+          yield* settle
+          expect(notice()).toBeNull()
+          expect(kept).toHaveLength(1)
+          open(LAST)
+          yield* until(() => asked.length === 2)
+          expect(asked[1]).toEqual(last)
+        }),
+    )
+  })
+
+  const saved = SessionId.make("00000000-0000-4000-8000-000000000002")
+  it.each<[string, () => Launch]>([
+    ["a file", () => ({ argument: FIXTURE, startedIn: folder })],
+    [
+      "a saved session",
+      () => ({
+        session: { id: saved, name: "proud-garden", path: path.join(folder, "rb.mdx") },
+        startedIn: undefined,
+      }),
+    ],
+  ])("doesn't open %s whose try waited its turn", async (_, first) => {
+    const gate = Deferred.makeUnsafe<void>()
+    let clones = 0
+    const other = path.join(folder, "other.mdx")
+    writeFileSync(other, "# Other\n")
+    await serving(
+      first(),
+      (dest) =>
+        Effect.andThen(
+          Effect.sync(() => void clones++),
+          Effect.andThen(Deferred.await(gate), written(dest)),
+        ),
+      ({ launches, asked, open, notice }) =>
+        Effect.gen(function* () {
+          open({ argument: SOURCE, startedIn: folder })
+          yield* until(() => clones === 1)
+          launches.notices.retry()
+          expect(notice()).toMatchObject({ retry: "running" })
+          open({ argument: other, startedIn: undefined })
+          launches.notices.close()
+          yield* Deferred.succeed(gate, undefined)
+          yield* until(() => asked.length === 3)
+          expect(asked[1]).toMatchObject({ remote: SOURCE })
+          expect(asked[2]).toEqual({ path: other, watch: "notice" })
+        }),
+    )
   })
 })

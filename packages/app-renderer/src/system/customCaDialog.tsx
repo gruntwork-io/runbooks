@@ -48,11 +48,11 @@ export const customCaCommands =
     {
       _tag: "Action",
       id: "customCa",
-      group: "Certificates",
+      group: "Preferences",
       label: "Custom CA Certificate…",
       icon: ShieldCheck,
       keywords: ["tls", "ssl", "https", "trust", "pem", "root", "authority"],
-      headerMenu: "Connections",
+      headerMenu: "Preferences",
       run: opener.open,
     },
   ]

@@ -26,7 +26,10 @@ export interface OpeningState {
   readonly at: Opening
   /** Whether the steps' states are in, or the session has ended. */
   readonly known: boolean
+  /** Whether the page is drawn before that: it took too long, or a person asked for something on it. */
   readonly late: boolean
+  /** Next step was asked for before anything says where it is. */
+  readonly nextAsked?: { readonly byShortcut: boolean } | undefined
 }
 
 export interface OpeningStore extends Store<OpeningState> {
@@ -35,6 +38,11 @@ export interface OpeningStore extends Store<OpeningState> {
   readonly trusted: (go: boolean) => void
   /** The person went somewhere else while it waited for trust. */
   readonly forget: () => void
+  /** The person asked for something on the page: it is drawn now, and goes nowhere by itself. */
+  readonly ask: () => void
+  readonly askNext: (byShortcut: boolean) => void
+  /** Gives what was asked for once. Going on in any other way takes it back. */
+  readonly takeNext: () => OpeningState["nextAsked"]
 }
 
 /** A key that goes on reading, not a shortcut's keys or a key held from a menu. */
@@ -132,6 +140,17 @@ export function makeOpening({
     if (store.get().at._tag === "Waits") set(STAYS)
   }
 
+  const takeNext = () => {
+    const { nextAsked, ...now } = store.get()
+    if (nextAsked !== undefined) store.set(now)
+    return nextAsked
+  }
+
+  const moves = () => {
+    moved = true
+    takeNext()
+  }
+
   return {
     get: store.get,
     subscribe: store.subscribe,
@@ -141,10 +160,16 @@ export function makeOpening({
       read()
     },
     forget: settle,
+    ask: () => {
+      moves()
+      if (!store.get().known) store.set({ ...store.get(), late: true })
+    },
+    askNext: (byShortcut) => {
+      moves()
+      store.set({ ...store.get(), nextAsked: { byShortcut } })
+    },
+    takeNext,
     start: () => {
-      const moves = () => {
-        moved = true
-      }
       const pressed = (event: KeyboardEvent) => {
         if (movesOn(event)) moves()
       }
@@ -174,6 +199,9 @@ export const SETTLED: OpeningStore = {
   start: () => () => {},
   trusted: () => {},
   forget: () => {},
+  ask: () => {},
+  askNext: () => {},
+  takeNext: () => undefined,
 }
 
 const SETTLED_STATE: OpeningState = { at: STAYS, known: true, late: false }

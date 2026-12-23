@@ -483,14 +483,31 @@ function drawn(
       }
       act(() => commands.setPalette(true))
       yield* settle
-      const nouns = commands
-        .commands({ ...commands.now(), ...commands.published.get() })
-        .flatMap((command) => (command._tag === "Choices" ? [command.noun] : []))
-      for (const noun of nouns) {
+      const type = function* (value: string) {
         const search = body.querySelector("[cmdk-input]")
-        if (search !== null) fireEvent.change(search, { target: { value: noun } })
+        if (search !== null) fireEvent.change(search, { target: { value } })
         yield* settle
         scan("the command palette")
+      }
+      const { allRows, navigation } = commands.published.get()
+      // What brings the runbook's rows up: a chapter's noun, and a letter most titles hold.
+      for (const typed of [navigation?.pages?.noun ?? "chapter", "e"]) yield* type(typed)
+      yield* type("")
+      const lists = commands
+        .commands({ ...commands.now(), ...commands.published.get() })
+        .flatMap((command) => (command._tag === "Choices" ? [command.label] : []))
+      if (allRows?.().some((row) => row.kind !== "chapter") === true)
+        lists.push("Jump to Section or Step…")
+      for (const label of lists) {
+        const row = [...body.querySelectorAll<HTMLElement>("[cmdk-item]")].find((each) =>
+          each.textContent?.startsWith(label),
+        )
+        if (row === undefined) throw new Error(`The palette doesn't list ${label}`)
+        yield* Effect.promise(() => user.click(row))
+        yield* settle
+        scan("a list of the command palette")
+        yield* Effect.promise(() => user.keyboard("{Backspace}"))
+        yield* settle
       }
       const result = { raw: [...raw], shown: shown.join("\n") }
       cleanup()

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Queue } from "effect"
-import { type Launch, type LaunchBox, makeLaterLaunches, MAX_WAITING_LAUNCHES } from "./launch.ts"
+import { Deferred, Effect, Queue } from "effect"
+import { SessionId } from "@runbooks/core/protocol"
+import {
+  type Launch,
+  type LaunchBox,
+  makeLaterLaunches,
+  MAX_WAITING_LAUNCHES,
+  stopped,
+} from "./launch.ts"
 import { type Failure, makeLaunchNotices, type NotOpenedNotice } from "./launchNotices.ts"
 
 const setUp = () => {
@@ -19,6 +26,9 @@ const setUp = () => {
 }
 
 const launch = (argument: string): Launch => ({ argument, startedIn: "/work", inPlace: true })
+
+const URL_ = "https://example.com/org/repo/tree/main/a"
+const SESSION = SessionId.make("00000000-0000-4000-8000-000000000001")
 
 const failure = (name: string, over: Partial<NotOpenedNotice> = {}): Failure => ({
   notice: {
@@ -54,11 +64,12 @@ describe("the launch notice main keeps", () => {
     notices.failed(launch("b"), failure("b"))
     notices.retry()
     notices.retry()
-    expect(queued()).toEqual([{ ...launch("a"), retryOf: 1 }])
+    const again = queued()
+    expect(again).toEqual([{ ...launch("a"), retryOf: expect.anything() }])
     expect(notice()).toMatchObject({ retry: "running" })
     notices.failed(launch("c"), failure("c"))
     expect(notice()).toMatchObject({ name: "a", retry: "running" })
-    notices.failed({ ...launch("a"), retryOf: 1 }, failure("a", { reason: { _tag: "Busy" } }))
+    notices.failed(again[0]!, failure("a", { reason: { _tag: "Busy" } }))
     expect(notice()).toMatchObject({ reason: { _tag: "Busy" }, retry: "offered" })
     notices.close()
     expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 2 })
@@ -73,7 +84,7 @@ describe("the launch notice main keeps", () => {
     }
     notices.failed(remote, failure("r"))
     notices.retry()
-    expect(queued()).toEqual([{ ...remote, argument: remote.source!, retryOf: 1 }])
+    expect(queued()).toEqual([{ ...remote, argument: remote.source!, retryOf: expect.anything() }])
   })
 
   it("does nothing for Try again when none is offered", () => {
@@ -97,18 +108,90 @@ describe("the launch notice main keeps", () => {
     expect(logged).toHaveLength(1)
   })
 
-  it("opens the dialog again when the retry of a closed one fails", () => {
-    const { notices, notice, told } = setUp()
+  it("stops the retry of a dialog that is closed, and shows nothing if it fails after that", () => {
+    const { notices, notice, queued, told, boxes } = setUp()
     notices.failed(launch("a"), failure("a"))
     notices.failed(launch("b"), failure("b"))
     notices.retry()
+    const [again] = queued()
+    expect(stopped(again!)).toBe(false)
     notices.close()
+    expect(stopped(again!)).toBe(true)
     told()
-    notices.failed({ ...launch("a"), retryOf: 1 }, failure("a"))
-    expect(told()).toBe(1)
+    notices.failed(again!, failure("a"))
+    expect(told()).toBe(0)
+    expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 1 })
+    notices.close()
+    expect(notice()).toBeNull()
+    notices.failed(again!, failure("a"))
+    notices.noPage()
+    notices.failed(again!, failure("a"))
+    expect([notice(), boxes]).toEqual([null, []])
+  })
+
+  it("shows the dialog again when another runbook took it away and the retry then fails", () => {
+    const { notices, notice, queued } = setUp()
+    notices.failed(launch("a"), failure("a"))
+    notices.retry()
+    const [again] = queued()
+    notices.opened(launch("b"), "/work/b/runbook.mdx", undefined)
+    expect(notice()).toBeNull()
+    notices.failed(again!, failure("a"))
+    expect(notice()).toEqual(failure("a").notice)
+  })
+
+  it("says how many others didn't open after a retry that failed late, with those it said before", () => {
+    const { notices, notice, queued } = setUp()
+    notices.failed(launch("a"), failure("a"))
+    notices.retry()
+    const [again] = queued()
+    notices.opened(launch("b"), "/work/b/runbook.mdx", undefined)
+    for (const name of ["c", "d", "e", "a"]) notices.failed(launch(name), failure(name))
+    notices.close()
+    expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 3 })
+    notices.failed(launch("f"), failure("f"))
+    notices.failed(again!, failure("a"))
     expect(notice()).toEqual(failure("a").notice)
     notices.close()
-    expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 1 })
+    expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 3 })
+    notices.close()
+    expect(notice()).toBeNull()
+  })
+
+  it.each<[string, Launch, Launch]>([
+    ["by its path", launch("a"), { argument: "/work/a", startedIn: undefined }],
+    ["by its folder's path", launch("a/runbook.mdx"), launch("a")],
+    ["by its URL", { ...launch("/clones/1"), source: URL_ }, launch(URL_)],
+    [
+      "as its saved session",
+      { session: { id: SESSION, name: "one", path: "/work/a" }, startedIn: undefined },
+      { session: { id: SESSION, name: "one", path: "/work/a" }, startedIn: undefined },
+    ],
+  ])("says what is wrong now with the same runbook, opened again %s", (_, first, second) => {
+    const { notices, notice, told, queued } = setUp()
+    const now = failure("a", { reason: { _tag: "Busy" } })
+    notices.failed(first, failure("a"))
+    told()
+    notices.failed(second, now)
+    expect(told()).toBe(1)
+    expect(notice()).toEqual(now.notice)
+
+    notices.retry()
+    const [again] = queued()
+    notices.failed(first, failure("a"))
+    expect(notice()).toEqual({ ...now.notice, retry: "running" })
+    notices.failed(again!, failure("a"))
+    expect(notice()).toEqual(failure("a").notice)
+    notices.close()
+    expect(notice()).toBeNull()
+  })
+
+  it("counts a runbook that failed twice behind the dialog once", () => {
+    const { notices, notice } = setUp()
+    for (const name of ["a", "b", "c", "b", "b/runbook.mdx"])
+      notices.failed(launch(name), failure(name))
+    notices.close()
+    expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 2 })
   })
 
   it("is gone once a runbook opens, and says so, with nothing more counted", () => {
@@ -130,7 +213,7 @@ describe("the launch notice main keeps", () => {
     const dropped: Launch = { ...launch("a"), dropped: { files: 3 } }
     notices.opened(dropped, "/work/a", undefined)
     expect(notice()).toEqual({ _tag: "OpenedFirst", files: 3, runbook: "/work/a" })
-    notices.opened({ ...dropped, retryOf: 1 }, "/work/a", undefined)
+    notices.opened({ ...dropped, retryOf: Deferred.makeUnsafe() }, "/work/a", undefined)
     expect(notice()).toBeNull()
   })
 

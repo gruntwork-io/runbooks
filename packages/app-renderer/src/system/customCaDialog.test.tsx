@@ -280,22 +280,22 @@ describe("the window's Custom CA Certificate… items", () => {
   }
   const dialog = () => screen.queryByRole("dialog", { name: "Custom CA Certificate" })
 
-  it("open the dialog from the palette's Certificates group, found by its keywords", async () => {
+  it("open the dialog from the palette's Preferences group, found by its keywords", async () => {
     const user = userEvent.setup()
     await windowWithDialog()
     await user.keyboard("{Control>}k{/Control}")
     const palette = screen.getByRole("dialog", { name: "Command Palette" })
-    const certificates = [...palette.querySelectorAll("[cmdk-group]")].find(
-      (group) => group.querySelector("[cmdk-group-heading]")?.textContent === "Certificates",
+    const preferences = [...palette.querySelectorAll("[cmdk-group]")].find(
+      (group) => group.querySelector("[cmdk-group-heading]")?.textContent === "Preferences",
     )
     expect(
-      [...(certificates?.querySelectorAll("[role=option]") ?? [])].map((each) => each.textContent),
-    ).toEqual(["Custom CA Certificate…"])
+      [...(preferences?.querySelectorAll("[role=option]") ?? [])].map((each) => each.textContent),
+    ).toContain("Custom CA Certificate…")
     await user.keyboard("tls{Enter}")
     await until(() => dialog() !== null)
   })
 
-  it("open the dialog from the Header menu's last section", async () => {
+  it("open the dialog from the Header menu's Preferences", async () => {
     const user = userEvent.setup()
     await windowWithDialog()
     await user.click(screen.getByRole("button", { name: "Menu" }))

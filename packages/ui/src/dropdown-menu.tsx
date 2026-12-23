@@ -227,6 +227,47 @@ function DropdownMenuRadioItem({
   )
 }
 
+/** Radio items side by side: Up and Down go through them like rows, Left and Right stop at the ends. */
+function DropdownMenuRadioRow({
+  className,
+  onKeyDown,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.RadioGroup>) {
+  return (
+    <DropdownMenuPrimitive.RadioGroup
+      data-slot="dropdown-menu-radio-row"
+      className={cn("flex gap-1 px-1 py-0.5", className)}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+        const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0
+        if (step === 0) return
+        event.preventDefault()
+        const items = [
+          ...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+        ]
+        items[items.findIndex((item) => item === event.target) + step]?.focus()
+      }}
+      {...props}
+    />
+  )
+}
+
+function DropdownMenuRadioButton({
+  className,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
+  return (
+    <DropdownMenuPrimitive.RadioItem
+      data-slot="dropdown-menu-radio-button"
+      className={cn(
+        "border-border focus:bg-accent focus:text-accent-foreground focus:ring-ring data-[state=checked]:bg-accent flex flex-1 scroll-my-1 cursor-default justify-center rounded-md border px-2 py-1 text-sm outline-hidden select-none focus:ring-2 data-[state=checked]:font-bold",
+        className,
+      )}
+      {...props}
+    />
+  )
+}
+
 function DropdownMenuLabel({
   className,
   inset,
@@ -322,6 +363,8 @@ export {
   DropdownMenuCheckboxItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuRadioRow,
+  DropdownMenuRadioButton,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,

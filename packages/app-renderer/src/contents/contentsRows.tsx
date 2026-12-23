@@ -11,23 +11,22 @@ import {
 } from "lucide-react"
 import { type ComponentType, type PointerEvent, type ReactNode, useContext } from "react"
 import { markedOneLine } from "@runbooks/core/protocol"
-import { ignoreHeldKey } from "../heldKey.ts"
-import type { Published } from "../palette/commands.ts"
 import { WindowCommandsContext } from "../palette/windowCommands.ts"
 import { ScriptText } from "../scriptText.tsx"
-import { goToPage, landOnHeading, landOnStep } from "../step.ts"
+import { landOnRow } from "../step.ts"
 import { capitalized, type ChapterRow, type ContentsRow, type Sign, type StepRow } from "./rows.ts"
 
-const SIGNS: Readonly<Record<Sign, { readonly icon: LucideIcon; readonly words: string }>> = {
-  notDone: { icon: Circle, words: "not done" },
-  waiting: { icon: CircleDashed, words: "waiting" },
-  running: { icon: LoaderCircle, words: "running" },
-  done: { icon: CircleCheck, words: "done" },
-  warnings: { icon: TriangleAlert, words: "done, with warnings" },
-  failed: { icon: CircleX, words: "failed" },
-  cancelled: { icon: CircleMinus, words: "cancelled" },
-  cantRun: { icon: CircleAlert, words: "can't run" },
-}
+export const SIGNS: Readonly<Record<Sign, { readonly icon: LucideIcon; readonly words: string }>> =
+  {
+    notDone: { icon: Circle, words: "not done" },
+    waiting: { icon: CircleDashed, words: "waiting" },
+    running: { icon: LoaderCircle, words: "running" },
+    done: { icon: CircleCheck, words: "done" },
+    warnings: { icon: TriangleAlert, words: "done, with warnings" },
+    failed: { icon: CircleX, words: "failed" },
+    cancelled: { icon: CircleMinus, words: "cancelled" },
+    cantRun: { icon: CircleAlert, words: "can't run" },
+  }
 
 /** What the element around a row is given: a menu's item, or a button beside the runbook. */
 export interface RowProps {
@@ -115,13 +114,6 @@ const tooltip =
     ].join("\n")
   }
 
-function choose(published: Published, row: ContentsRow): void {
-  ignoreHeldKey()
-  if (row.kind === "step") return landOnStep(published, row.index, "info")
-  if (row.kind === "section") return landOnHeading(published, row.section)
-  goToPage(published, row.page)
-}
-
 export function ContentsRows({
   rows,
   here,
@@ -152,7 +144,7 @@ export function ContentsRows({
         textValue={nameOf(row)}
         onPointerEnter={tooltip(row)}
         onChoose={() => {
-          if (commands !== undefined) choose(commands.published.get(), row)
+          if (commands !== undefined) landOnRow(commands.published.get(), row)
         }}
       >
         {row.kind === "chapter" ? (
