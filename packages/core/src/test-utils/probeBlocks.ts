@@ -39,8 +39,6 @@ export const stepBlock = (noted: ReturnType<typeof recording>) =>
     props: Schema.Struct(PROBE_PROPS),
     children: { kind: "markdown" },
     references: { repository: "repository" },
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: ["process"],
     outputs: () => ({}),
     run: (p, input) => noted(input.env, p.tag),
@@ -60,8 +58,7 @@ export const madeBlock = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   outputs: () => ({ zone: { sensitive: false }, fixed: { sensitive: false } }),
   run: (_p, input) => {
@@ -94,7 +91,6 @@ export const reachLoginBlock = {
     tenants: Schema.Array(Schema.Struct({ role: Schema.String, id: Schema.String })),
   }),
   references: {},
-  cosmetic: [],
   reach: {
     prop: "tenants",
     level: "account",

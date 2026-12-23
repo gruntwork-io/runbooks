@@ -1,8 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
-import { Effect, Schema, Stream } from "effect"
+import { Array as Arr, Effect, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
-import { defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
+import { ONLY_MARKS_DONE, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
 import { goRegexRule } from "../domain/boilerplate/goRegex.ts"
 import { FileNotFoundError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -331,6 +331,16 @@ describe("loadRunbook", () => {
         prop: "path",
         message: `\`path\` on <Run id="a"> names ${path}, which is outside the runbook's folder. A block can only name files in its runbook's folder.`,
       },
+    ])
+  })
+
+  it("refuses a script file in a folder git reads as a repository's own", async () => {
+    const found = await refused({
+      [RUNBOOK]: '<Run id="a" path=".git/hooks/pre-commit" />',
+      "/rb/.git/hooks/pre-commit": "x",
+    })
+    expect(found.map(({ message }) => message)).toEqual([
+      "`path` on <Run id=\"a\"> names .git/hooks/pre-commit, which is in a folder git reads as a repository's own (.git). A block can't name a file or folder there.",
     ])
   })
 
@@ -735,8 +745,12 @@ const pathsToy = (
     children: { kind: "none" },
     references: {},
     runbookFiles: named,
-    scripts: (p) => runs(p).map((path) => ({ _tag: "File", path }) as const),
-    provides: ["run"],
+    scripts: {
+      sources: (p) => {
+        const files = runs(p).map((path) => ({ _tag: "File", path }) as const)
+        return Arr.isReadonlyArrayNonEmpty(files) ? files : ONLY_MARKS_DONE
+      },
+    },
     effects: ["process"],
     outputs: () => ({}),
     run: () => Stream.empty,

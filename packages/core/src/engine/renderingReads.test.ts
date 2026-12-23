@@ -112,8 +112,6 @@ const got = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files", "process"],
   outputs: () => ({}),
   paths: () => ({ output: { root: "generated" as const, path: "." } }),
@@ -155,8 +153,7 @@ const ownGot = defineTask({
   props: Schema.Struct({ variables: Schema.Array(ToyField) }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run", "values"],
+  provides: ["values"],
   effects: ["files", "process"],
   outputs: () => ({}),
   paths: () => ({ output: { root: "generated" as const, path: "." } }),
@@ -176,11 +173,9 @@ const scripted = defineTask({
   shown: { props: ["title"] },
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
-  scripts: () => [{ _tag: "Prop", prop: "command" }],
+  scripts: { sources: () => [{ _tag: "Prop", prop: "command" }] },
   run: (_p, input) =>
     Stream.suspend(() => {
       ran.push(seenOf(input, input.env))
@@ -212,8 +207,6 @@ const emit = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ v: { sensitive: false } }),
   run: () =>
@@ -236,15 +229,11 @@ const peek = defineDisplay({
   class: "display",
   props: Schema.Struct({ text: Schema.String }),
   children: { kind: "none" },
-  asWritten: ["text"],
+  templates: { text: "boilerplate" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   viewData: {
     schema: Schema.Struct({ seen: Schema.String }),
     does: "show what it reads",
-    templates: (p) => [p.text],
     read: (_p, input: ViewInput) =>
       Effect.sync(() => {
         const seen: Record<string, unknown> = Object.fromEntries([
@@ -291,8 +280,6 @@ const needy = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: (_p, input) => scripted.run({ command: "" }, input),

@@ -17,6 +17,7 @@ import {
 } from "effect"
 import { TestClock } from "effect/testing"
 import {
+  ONLY_MARKS_DONE,
   BlockId,
   CredentialError,
   CredentialErrorKind,
@@ -284,8 +285,6 @@ const switches = defineTask({
   props: Schema.Struct({ repository: BlockId, branch: Schema.String }),
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: (p, input) =>
@@ -312,7 +311,11 @@ const REGISTRY = {
   Branched: branched,
   Switches: switches,
   FailsOnBranch: failsOnBranch,
-  Unlisted: defineTask({ ...TOY_REGISTRY.Clone, name: "Unlisted", listsRepository: () => false }),
+  Unlisted: defineTask({
+    ...TOY_REGISTRY.Clone,
+    name: "Unlisted",
+    repository: { path: "target", listed: () => false },
+  }),
   Echo: echoes,
   Run: run,
   Script: defineTask({
@@ -701,9 +704,11 @@ describe("resuming a session", () => {
       ...REGISTRY,
       Run: defineTask({
         ...run,
-        scripts: (p) =>
-          p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const],
-        scriptLanguage: () => "bash",
+        scripts: {
+          sources: (p) =>
+            p.command === undefined ? ONLY_MARKS_DONE : [{ _tag: "Prop", prop: "command" }],
+          language: () => "bash",
+        },
       }),
     }
     const first = await start(
@@ -4481,8 +4486,6 @@ describe("resuming a credential", () => {
     props: Schema.Struct({ tenants: Schema.Array(ReachRole) }),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["env"],
     effects: ["network"],
     scope: "aws",
     provider: "cloud",
@@ -4674,7 +4677,11 @@ describe("resuming a credential", () => {
   })
 
   it("saves a key only the provider still holds when the login comes to name it, so a session opened again masks it", async () => {
-    const on = machine(FROM_TENANT_KEY(" offersChange={true}"))
+    const on = machine(
+      FROM_TENANT_KEY(
+        " levels={{ account: { offersChange: true }, role: { offersChange: true } }}",
+      ),
+    )
     const providers = {
       cloud: signingInWith({
         signIn: () => Stream.make({ _tag: "SignedIn", identity: WHO } as const),
@@ -5398,7 +5405,6 @@ describe("resuming a credential", () => {
           references: {},
           runbookFiles: () => [],
           ignoredSettings: () => [],
-          provides: ["run"],
           effects: [],
           outputs: () => ({}),
           run: () => Stream.empty,
@@ -8599,7 +8605,8 @@ describe("a saved sign-in, in a session the app cannot encrypt", () => {
         }),
       ...script,
     })
-  const PIN_ACCOUNT = '<CloudLogin id="cloud" account="111" offersChange={true} />'
+  const PIN_ACCOUNT =
+    '<CloudLogin id="cloud" account="111" levels={{ role: { offersChange: true } }} />'
   const UNPINNED = '<CloudLogin id="cloud" />'
   const HOSTS = '<GitLogin id="git" form />'
   const TOKEN = {

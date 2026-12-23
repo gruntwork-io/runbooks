@@ -73,8 +73,6 @@ export const prerequisites = defineTask({
   props: PrerequisitesProps,
   children: { kind: "yaml", prop: "yaml" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   icon: "package-check",
   freshPath: true,
@@ -82,25 +80,23 @@ export const prerequisites = defineTask({
   run: (p, input) => runCheck(p.yaml, input),
   findings: CheckFindings,
   instruction: (p) => instruction(p.yaml),
-  labels: {
+  labels: () => ({
     run: "Check the tools",
     running: "Checking the tools",
     again: "Check again",
     done: "The tools this runbook needs are installed.",
     warning: "The required tools are installed. Some optional ones are missing or out of date.",
     failure: "Install or update the tools marked below, then check again.",
-  },
+  }),
   folds: ["log", "outputs"],
   shown: {
-    props: ["yaml", "successMessage", "warnMessage", "failMessage", "runningMessage"],
-    markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
+    props: ["yaml"],
     nestedMarkdown: { yaml: listTexts },
   },
   messages: {
-    running: "runningMessage",
     success: "successMessage",
     warning: "warnMessage",
     failure: "failMessage",
+    running: "runningMessage",
   },
-  cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

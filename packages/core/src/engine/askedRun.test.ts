@@ -69,8 +69,6 @@ const own = defineTask({
   props: Schema.Struct({ ...PROBE_PROPS, variables: Schema.Array(ToyField) }),
   children: { kind: "yaml", prop: "variables" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
@@ -85,14 +83,12 @@ const repo = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
   outputs: () => ({}),
   paths: (_p, values) => ({
     target: { root: "working" as const, path: textOf(Redacted.value(values.get("Dir")!)) },
   }),
-  repository: "target",
+  repository: { path: "target" },
   run: () => Stream.empty,
   instruction: () => [],
 })
@@ -104,8 +100,6 @@ const asker = defineTask({
   props: Schema.Struct(PROBE_PROPS),
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   question: {

@@ -215,6 +215,13 @@ export const SharedProps = Schema.Struct({
         'Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean. A string can hold `{{ .inputs.<name> }}`, `{{ .outputs.<block>.<key> }}`, and `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}` whose condition is a value, or `eq` or `ne` of two values: no pipe or other function. The block waits for each value a condition reads and each value in the text a condition picks, and for none in the text left out. Variables `envFrom` gives are overridden.',
     }),
   ),
+  exclusive: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running.",
+      default: false,
+    }),
+  ),
   showWhenBlock: Schema.optionalKey(
     ShowWhenBlock.annotate({
       description:
@@ -258,12 +265,14 @@ export interface FilledTemplate {
   readonly mode: EvaluateMode
 }
 
-export interface NodeFields {
+export interface NodeName {
+  readonly id: BlockId
+  readonly idAsWritten: string
+}
+
+export interface NodePlace {
   readonly index: number
   readonly tag: string
-  /** Absent only for a display block written without one. */
-  readonly id?: BlockId
-  readonly idAsWritten?: string
   readonly shared: SharedProps
   readonly inputs: ReadonlyArray<WrittenInput>
   readonly templates: ReadonlyArray<FilledTemplate>
@@ -273,13 +282,19 @@ export interface NodeFields {
   readonly files: ReadonlyArray<RunbookPath>
 }
 
-export type ConfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
-  BoundBlock<C> & {
-    readonly _tag: "Configured"
-    readonly props: unknown
-  }
+type NameOf<C extends BlockClass> = C extends "display" ? Partial<NodeName> : NodeName
 
-export type MisconfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
+export type ConfiguredNode<C extends BlockClass = BlockClass> = C extends BlockClass
+  ? NodePlace &
+      NameOf<C> &
+      BoundBlock<C> & {
+        readonly _tag: "Configured"
+        readonly props: unknown
+      }
+  : never
+
+export type MisconfiguredNode<C extends BlockClass = BlockClass> = NodePlace &
+  Partial<NodeName> &
   BoundBlock<C> & {
     readonly _tag: "Misconfigured"
     readonly errors: Arr.NonEmptyReadonlyArray<ConfigError>

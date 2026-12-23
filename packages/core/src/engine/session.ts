@@ -61,7 +61,6 @@ import type {
 } from "@runbooks/blocks-core/contract"
 import {
   BLOCK_ENV,
-  labelsOf,
   LookupFailed,
   nestedMarkdownKey,
   PropError,
@@ -83,7 +82,11 @@ import {
   lookupOf,
   markdownPropsOf,
   type Registry,
+  scriptSourcesOf,
   shownPropsOf,
+  templatedProps,
+  templateTexts,
+  staysDoneOf,
   viewDataOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
@@ -155,8 +158,8 @@ import {
   namedFileLocation,
   onlyShows,
   pointSpan,
+  isShownShared,
   runbookHash,
-  SHOWN_SHARED_PROPS,
   startParse,
 } from "../document/parse.ts"
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
@@ -1381,10 +1384,10 @@ function viewDataReads(node: Extract<BlockNode, { readonly _tag: "Configured" }>
   readonly inputs: ReadonlyArray<string>
   readonly outputs: ReadonlyArray<{ readonly block: BlockId; readonly key: string }>
 } {
-  const declared = viewDataOf(node.block)
-  const templates = declared?.templates?.(node.props) ?? []
+  if (viewDataOf(node.block) === undefined) return { inputs: [], outputs: [] }
+  const templates = templateTexts(node.block, node.props, "boilerplate")
   const rendered = templates.flatMap(templateReferences)
-  const filled = (declared?.filledTemplates?.(node.props) ?? []).flatMap((text) =>
+  const filled = templateTexts(node.block, node.props, "runbooks").flatMap((text) =>
     references(templateOf(text, SHOWN_POLICY)),
   )
   return {
@@ -1594,25 +1597,25 @@ function heldScriptFiles(
   node: ConfiguredNode<"task">,
   files: RunbookTexts,
 ): ReadonlyArray<HeldScriptFile> {
-  if (node.block.scripts === undefined) return []
-  return node.block.scripts(node.props).flatMap((source): ReadonlyArray<HeldScriptFile> => {
-    if (source._tag !== "File") return []
-    const text = files.get(source.path)
-    return text === undefined ? [] : [{ path: source.path, text }]
-  })
+  return scriptSourcesOf(node.block, node.props).flatMap(
+    (source): ReadonlyArray<HeldScriptFile> => {
+      if (source._tag !== "File") return []
+      const text = files.get(source.path)
+      return text === undefined ? [] : [{ path: source.path, text }]
+    },
+  )
 }
 
 function scriptLanguageOf(node: ConfiguredNode<"task">, text: string): string {
-  return node.block.scriptLanguage?.(node.props, text) ?? "text"
+  return node.block.scripts?.language?.(node.props, text) ?? "text"
 }
 
 function nextRunScriptsOf(
   node: ConfiguredNode<"task">,
   files: RunbookTexts,
 ): ReadonlyArray<NextRunScript> {
-  if (node.block.scripts === undefined) return []
   const props: Readonly<Record<string, unknown>> = propsRecord(node.props)
-  return node.block.scripts(node.props).flatMap((source): ReadonlyArray<NextRunScript> => {
+  return scriptSourcesOf(node.block, node.props).flatMap((source): ReadonlyArray<NextRunScript> => {
     const text = source._tag === "File" ? files.get(source.path) : props[source.prop]
     return typeof text === "string"
       ? [nextRunScript(source, text, scriptLanguageOf(node, text))]
@@ -2005,13 +2008,13 @@ function formOutputsOf(node: BlockNode): FormOutputDecls {
 
 function runnableOf(node: BlockNode): Option.Option<Runnable> {
   if (node._tag === "Misconfigured" || node.class !== "task") return Option.none()
-  const { block, props } = node
+  const { block, props, shared } = node
   return Option.some({
     node,
     outputs: block.outputs(props),
-    exclusive: block.exclusive?.(props) ?? false,
-    staysDone: block.staysDone?.(props) ?? false,
-    listsRepository: block.listsRepository?.(props) ?? true,
+    exclusive: shared.exclusive === true,
+    staysDone: staysDoneOf(block, props),
+    listsRepository: block.repository?.listed?.(props) ?? true,
     runsCommands: block.effects.includes("process"),
   })
 }
@@ -2501,7 +2504,7 @@ function keepKeyOf(node: BlockNode): string | undefined {
   const cosmetic = new Set(cosmeticPropsOf(block))
   const shared = Object.entries(node.shared)
     // `suggestFrom` decides what prefilled fields start with, compared apart, and lists.
-    .filter(([prop]) => !SHOWN_SHARED_PROPS.has(prop) && prop !== "suggestFrom")
+    .filter(([prop]) => !isShownShared(prop) && prop !== "suggestFrom")
     .sort(([a], [b]) => (a < b ? -1 : 1))
   const encoded = Result.flatMap(Schema.encodeUnknownResult(block.props)(node.props), (props) =>
     Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Json))(props),
@@ -4548,7 +4551,7 @@ const openSession = Effect.fnUntraced(function* (
     const { block } = node
     const names = shownPropsOf(block)
     if (block.class === "display") {
-      const asWritten: ReadonlyArray<string> = block.asWritten ?? []
+      const asWritten = templatedProps(block, "boilerplate")
       const showing = Object.fromEntries(
         Object.entries(propsIn(sent.props)).filter(([name]) => !asWritten.includes(name)),
       )
@@ -4563,8 +4566,9 @@ const openSession = Effect.fnUntraced(function* (
     sources: FillSources,
   ): Result.Result<Schema.Json, unknown> => {
     if (block.class === "display")
-      return Result.flatMap(fillProps(block.props, props, sources, block.asWritten), ({ value }) =>
-        sentProps(block, value),
+      return Result.flatMap(
+        fillProps(block.props, props, sources, templatedProps(block, "boilerplate")),
+        ({ value }) => sentProps(block, value),
       )
     const schema = viewPropsSchema(block)
     if (schema === undefined) return Result.fail("no struct to pick its shown props from")
@@ -6040,7 +6044,11 @@ const openSession = Effect.fnUntraced(function* (
                   : sensitiveNameRefusal(slot, asked.block, asked.props, asked.reads)
               if (refused !== undefined) return yield* refused
               const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
-              const paths = yield* runner.resolve(asked.at, asked.named, asked.block.repository)
+              const paths = yield* runner.resolve(
+                asked.at,
+                asked.named,
+                asked.block.repository?.path,
+              )
               const output = yield* outputOf(paths)
               yield* runner.renderOutput(asked.block, asked.props, asked.reads, folder)
               const owned = ownedIn(asked.written, output)
@@ -6681,7 +6689,7 @@ const openSession = Effect.fnUntraced(function* (
         runner.resolve(
           { roots, repository: repositoryFor(slot) },
           block.paths?.(props, values) ?? {},
-          block.repository,
+          block.repository?.path,
         ),
       )
       if (Option.isNone(resolved)) return Option.none<Met>()
@@ -7251,9 +7259,9 @@ const openSession = Effect.fnUntraced(function* (
           })
         const gitCredential = yield* gitCredentialFor(run.slot)
         const named = block.paths?.(props, reads.values) ?? {}
-        const paths = yield* runner.resolve(at, named, block.repository)
+        const paths = yield* runner.resolve(at, named, block.repository?.path)
         if (block.repository !== undefined && run.state._tag === "Running")
-          run.state.repository = Option.fromUndefinedOr(paths[block.repository])
+          run.state.repository = Option.fromUndefinedOr(paths[block.repository.path])
         const files = block.effects.includes("process")
           ? yield* Scope.provide(runner.makeRunFiles, held)
           : undefined
@@ -7838,7 +7846,7 @@ const openSession = Effect.fnUntraced(function* (
       ),
     )
     const { block, props } = slot.runnable.value.node
-    return labelsOf(block, props, values)
+    return block.labels?.(props, values)
   }
 
   const pathsOf = (slot: Slot): ReadonlyArray<RunbookPath> => slot.node.files

@@ -1,6 +1,7 @@
 import { Array as Arr, Function, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls } from "@runbooks/blocks-core/contract"
 import {
+  emptyValueOf,
   type Field,
   FieldValue,
   type FormSpec,
@@ -135,22 +136,6 @@ const startOf = (field: Field): FieldValue | undefined =>
 const startHeld = (field: Field): Held<FieldValue> | undefined => {
   const start = startOf(field)
   return start === undefined ? undefined : hold(field.sensitive, start)
-}
-
-function emptyOf(field: Field): FieldValue {
-  switch (field.type) {
-    case "list":
-      return []
-    case "map":
-      return {}
-    case "bool":
-      return false
-    case "string":
-    case "int":
-    case "float":
-    case "enum":
-      return ""
-  }
 }
 
 const sameValue = Schema.toEquivalence(Schema.UndefinedOr(FieldValue))
@@ -984,7 +969,10 @@ export function inputsIn(
     if (found === undefined) return "absent"
     const { asked, error, field, gives } = found
     if (!asked || error !== undefined || gives._tag !== "Ready") return "ready"
-    const value = valueAt(gives.value === undefined ? emptyOf(field) : reveal(gives.value), keys)
+    const value = valueAt(
+      gives.value === undefined ? emptyValueOf(field.type) : reveal(gives.value),
+      keys,
+    )
     return isEmptyInput(field, keys, value) ? "empty" : "ready"
   }
 }
@@ -1162,7 +1150,7 @@ function typedView<Common extends Omit<FieldView, "type">>(
 }
 
 const givenOf = (checked: Checked): Held<FieldValue> =>
-  heldBy(checked) ?? hold(checked.field.sensitive, emptyOf(checked.field))
+  heldBy(checked) ?? hold(checked.field.sensitive, emptyValueOf(checked.field.type))
 
 const heldBy = ({ asked, error, gives }: Checked): Held<FieldValue> | undefined =>
   gives._tag !== "Ready" || (asked && error !== undefined) ? undefined : gives.value

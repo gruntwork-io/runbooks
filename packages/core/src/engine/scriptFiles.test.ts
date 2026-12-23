@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
-import { BlockId, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
+import { Array as Arr, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { ONLY_MARKS_DONE, BlockId, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
 import type { ContentHash } from "../document/contentHash.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -25,6 +25,15 @@ const ScriptProps = Schema.Struct({
   shell: Schema.optionalKey(Schema.String),
 })
 
+const sourcesOf = (p: typeof ScriptProps.Type) => {
+  const sources = [
+    ...(p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const]),
+    ...(p.path === undefined ? [] : [{ _tag: "File", path: p.path } as const]),
+    ...(p.teardown === undefined ? [] : [{ _tag: "File", path: p.teardown } as const]),
+  ]
+  return Arr.isReadonlyArrayNonEmpty(sources) ? sources : ONLY_MARKS_DONE
+}
+
 const script = defineTask({
   name: "Script",
   since: "0.1.0",
@@ -36,27 +45,22 @@ const script = defineTask({
     ...(p.path === undefined ? [] : [p.path]),
     ...(p.teardown === undefined ? [] : [p.teardown]),
   ],
-  scripts: (p) => [
-    ...(p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const]),
-    ...(p.path === undefined ? [] : [{ _tag: "File", path: p.path } as const]),
-    ...(p.teardown === undefined ? [] : [{ _tag: "File", path: p.teardown } as const]),
-  ],
-  scriptLanguage: (p, text) =>
-    p.shell ?? (text.startsWith("#!/usr/bin/env python3") ? "python3" : "bash"),
-  provides: ["run"],
+  scripts: {
+    sources: sourcesOf,
+    language: (p, text) =>
+      p.shell ?? (text.startsWith("#!/usr/bin/env python3") ? "python3" : "bash"),
+  },
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
 })
 
-const { scriptLanguage: _, ...saysNoLanguage } = script
-const unnamed = defineTask({ ...saysNoLanguage, name: "Unnamed" })
+const unnamed = defineTask({ ...script, name: "Unnamed", scripts: { sources: sourcesOf } })
 
 const scriptsOnly = defineTask({
   ...script,
   name: "ScriptsOnly",
-  runbookFiles: () => [],
   outputs: () => ({ script: { sensitive: false } }),
   run: (p, input) =>
     Stream.make({

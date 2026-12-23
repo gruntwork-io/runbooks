@@ -75,9 +75,10 @@ describe("AzureAuth's request", () => {
       defaultMethod: Option.some("cli"),
       methodDefaults: { cli: {}, device_code: {}, service_principal: {} },
       methodLooks: expect.any(Object),
-      levelFields: { tenant: "tenantId" },
-      offersChange: true,
-      changeFixedFor: { tenant: ["servicePrincipal"] },
+      levels: {
+        tenant: { field: "tenantId", offersChange: true, fixedFor: ["servicePrincipal"] },
+        subscription: { offersChange: true },
+      },
     })
   })
 
@@ -2506,8 +2507,6 @@ const createSp = defineTask({
   props: Schema.Struct({ exitCode: Schema.optionalKey(Schema.Int) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ ARM_CLIENT_SECRET: { sensitive: true } }),
   run: (p) =>
@@ -2524,8 +2523,6 @@ const hold = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.never,
@@ -2539,8 +2536,6 @@ const pick = defineTask({
   props: Schema.Struct({ value: Schema.String }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ BillingTenantId: { sensitive: false } }),
   run: (p) => Stream.make({ _tag: "Output", key: "BillingTenantId", value: p.value } as const),
@@ -2554,8 +2549,6 @@ const needy = defineTask({
   props: Schema.Struct({ note: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ TENANTS: { sensitive: false } }),
   run: (_, { env }) =>
@@ -2578,8 +2571,6 @@ const probe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({
     NAMES: { sensitive: false },
@@ -3447,12 +3438,11 @@ describe("AzureAuth's Change tenant, against the fake", () => {
   })
 
   it("offers no change of tenant where the subscription is pinned and the tenant is not, since the pair may not exist", async () => {
-    expect(request(props({ subscriptionId: MANAGEMENT })).changeFixedFor).toEqual({
-      tenant: IdentityKind.literals,
-    })
-    expect(
-      request(props({ subscriptionId: MANAGEMENT, tenantId: CONTOSO })).changeFixedFor,
-    ).toEqual({ tenant: ["servicePrincipal"] })
+    const fixedFor = (written: object) => request(props(written)).levels?.["tenant"]?.fixedFor
+    expect(fixedFor({ subscriptionId: MANAGEMENT })).toEqual(IdentityKind.literals)
+    expect(fixedFor({ subscriptionId: MANAGEMENT, tenantId: CONTOSO })).toEqual([
+      "servicePrincipal",
+    ])
     const seen = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${MANAGEMENT}" />`,
       (s) =>

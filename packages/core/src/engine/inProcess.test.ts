@@ -137,263 +137,254 @@ const FINDERS: Readonly<
   })(),
 }
 
-const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
-  ...TOY_REGISTRY,
-  Run: defineTask({
-    ...TOY_REGISTRY.Run,
-    outputs: (p) =>
-      Object.fromEntries(
-        (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
-      ),
-    run: (p) => scripts[p.command ?? ""]?.() ?? Stream.empty,
-  }),
-  CloudLogin: defineCredential({
-    ...TOY_REGISTRY.CloudLogin,
-    instruction: (p) => [
-      { kind: "text", markdown: `Sign in to the account ${p.account ?? "you use"}.` },
-      { kind: "link", label: "The cloud's console", url: "https://console.example.com/" },
-    ],
-  }),
-  Finds: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "Finds",
-    findings: Found,
-    run: (p) => FINDERS[p.command ?? ""]?.() ?? Stream.empty,
-  }),
-  FindsUndeclared: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "FindsUndeclared",
-    run: () =>
-      Stream.make({ _tag: "Findings", findings: { count: "1" } } as unknown as TaskEvent<never>),
-  }),
-  FindsNumber: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "FindsNumber",
-    findings: Schema.Struct({ count: Schema.Number }),
-    run: () => Stream.make({ _tag: "Findings", findings: { count: Number.NaN } } as const),
-  }),
-  FindsBigInt: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "FindsBigInt",
-    findings: Schema.Struct({ count: Schema.BigInt }) as unknown as Schema.Codec<
-      { readonly count: bigint },
-      Schema.Json
-    >,
-    run: () => Stream.make({ _tag: "Findings", findings: { count: 1n } } as const),
-  }),
-  Probe: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "Probe",
-    labels: { run: "Probe", running: "Probing", again: "Probe again", size: "default" },
-  }),
-  Deploys: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "Deploys",
-    fields: () =>
-      Effect.succeed(
-        toyFormSpec([
-          { name: "target", type: "string" },
-          { name: "token", type: "string", sensitive: true },
-        ]),
-      ),
-    labels: (_p, values) => ({
-      run: `Deploy (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
-      running: "Deploying",
-    }),
-  }),
-  Ships: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "Ships",
-    fields: () =>
-      Effect.succeed(
-        toyFormSpec([
-          { name: "key", type: "string", default: "{{ .outputs.greet.secret_token }}" },
-          { name: "note", type: "string", default: "{{ .outputs.greet.greeting }}!" },
-        ]),
-      ),
-    labels: (_p, values) => ({
-      run: `Ship (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
-      running: "Shipping",
-    }),
-  }),
-  Prober: { name: "Prober", since: "0.1.0", of: "Probe", locked: { shell: "sh" } },
-  Opens: defineTask({
-    name: "Opens",
-    since: "0.1.0",
-    class: "task",
-    props: Schema.Struct({ provider: Schema.optionalKey(Schema.Literals(["github", "gitlab"])) }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: [],
-    outputs: (): OutputDecls<string> => ({}),
-    run: () => Stream.empty,
-    instruction: () => [],
-    labels: (p) =>
-      p.provider === "gitlab"
-        ? { run: "Create Merge Request", running: "Creating Merge Request" }
-        : { run: "Create Pull Request", running: "Creating Pull Request" },
-  }),
-  OpensOnGitLab: {
-    name: "OpensOnGitLab",
-    since: "0.1.0",
-    of: "Opens",
-    locked: { provider: "gitlab" },
-  },
-  Tells: defineTask({ ...TOY_REGISTRY.Run, name: "Tells", messages: { success: "doneMessage" } }),
-  Teller: { name: "Teller", since: "0.1.0", of: "Tells", locked: { shell: "sh" } },
-  Pictured: defineTask({ ...TOY_REGISTRY.Run, name: "Pictured", icon: "square-terminal" }),
-  PicturedAlias: { name: "PicturedAlias", since: "0.1.0", of: "Pictured", locked: { shell: "sh" } },
-  Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
-  Wrapper: { name: "Wrapper", since: "0.1.0", of: "Wrap", locked: { shell: "sh" } },
-  Folds: defineTask({ ...TOY_REGISTRY.Run, name: "Folds", folds: ["form", "outputs", "form"] }),
-  Folder: { name: "Folder", since: "0.1.0", of: "Folds", locked: { shell: "sh" } },
-  FoldsNone: defineTask({ ...TOY_REGISTRY.Run, name: "FoldsNone", folds: [] }),
-  Seeds: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "Seeds",
-    question: {
-      choices: [
-        { key: "keep", label: "Keep", does: "It keeps the folder." },
-        { key: "seed", label: "Create default branch", personOnly: true, effects: ["push"] },
-      ],
-      ask: () => Effect.succeed(Option.none()),
-    },
-  }),
-  Seeder: { name: "Seeder", since: "0.1.0", of: "Seeds", locked: { shell: "sh" } },
-  Says: defineTask({
-    name: "Says",
-    since: "0.1.0",
-    class: "task",
-    props: Schema.Struct({}),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: [],
-    outputs: (): OutputDecls<string> => ({}),
-    run: () => Stream.empty,
-    instruction: (_p, reads) => [
-      {
-        kind: "text",
-        markdown: Array.from(
-          reads.values,
-          ([name, value]) => `${name}=${JSON.stringify(value)}`,
-        ).join(" "),
-      },
-    ],
-  }),
-  Writes: defineTask({
-    name: "Writes",
-    since: "0.1.0",
-    class: "task",
-    props: Schema.Struct({ markdown: Schema.String }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: [],
-    outputs: (): OutputDecls<string> => ({}),
-    run: () => Stream.empty,
-    instruction: (p) => [{ kind: "text", markdown: p.markdown }],
-  }),
-  Gauge: defineDisplay({
-    name: "Gauge",
-    since: "0.1.0",
-    class: "display",
-    props: Schema.Struct({ count: Schema.NumberFromString }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: [],
-    effects: [],
-  }),
-  OneWay: defineTask({
-    name: "OneWay",
-    since: "0.1.0",
-    class: "task",
-    props: Schema.Struct({
-      value: Schema.String.pipe(
-        Schema.decodeTo(Schema.String, {
-          decode: SchemaGetter.passthrough(),
-          encode: SchemaGetter.forbiddenEncoding,
-        }),
-      ),
-    }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: [],
-    outputs: (): OutputDecls<string> => ({}),
-    run: () => Stream.empty,
-    instruction: () => [],
-  }),
-  Dated: defineDisplay({
-    name: "Dated",
-    since: "0.1.0",
-    class: "display",
-    props: Schema.Struct({
-      at: Schema.Unknown.pipe(
-        Schema.decodeTo(Schema.String, {
-          decode: SchemaGetter.transform(String),
-          encode: SchemaGetter.transform(() => new Date(0)),
-        }),
-      ),
-    }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: [],
-    effects: [],
-  }),
-  ManyBad: defineForm({
-    name: "ManyBad",
-    since: "0.1.0",
-    class: "form",
-    props: Schema.Struct({ count: Schema.Number, file: Schema.optionalKey(Schema.String) }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["values"],
-    effects: [],
-    outputs: () => ({}),
-    fields: ({ count, file = "form.yml" }) =>
-      Effect.fail([
-        new PropError({
-          prop: "path",
-          message: "Problem 1",
-          at: { file, line: 1, column: 1 },
-        }),
-        ...Array.from(
-          { length: count - 1 },
-          (_, index) =>
-            new PropError({
-              prop: "path",
-              message: `Problem ${index + 2}`,
-              at: { file, line: index + 2, column: 1 },
-            }),
+const registryWith = (scripts: Readonly<Record<string, Script>>) => {
+  const blocks = {
+    ...TOY_REGISTRY,
+    Run: defineTask({
+      ...TOY_REGISTRY.Run,
+      outputs: (p) =>
+        Object.fromEntries(
+          (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
         ),
-      ]),
-  }),
-  BadForm: defineForm({
-    name: "BadForm",
-    since: "0.1.0",
-    class: "form",
-    props: Schema.Struct({}),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["values"],
-    effects: [],
-    outputs: () => ({}),
-    fields: () =>
-      Effect.fail([
-        new PropError({ prop: "path", message: "There is no boilerplate.yml at ./gone." }),
-      ]),
-  }),
-})
+      run: (p) => scripts[p.command ?? ""]?.() ?? Stream.empty,
+    }),
+    CloudLogin: defineCredential({
+      ...TOY_REGISTRY.CloudLogin,
+      instruction: (p) => [
+        { kind: "text", markdown: `Sign in to the account ${p.account ?? "you use"}.` },
+        { kind: "link", label: "The cloud's console", url: "https://console.example.com/" },
+      ],
+    }),
+    Finds: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "Finds",
+      findings: Found,
+      run: (p) => FINDERS[p.command ?? ""]?.() ?? Stream.empty,
+    }),
+    FindsUndeclared: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "FindsUndeclared",
+      run: () =>
+        Stream.make({ _tag: "Findings", findings: { count: "1" } } as unknown as TaskEvent<never>),
+    }),
+    FindsNumber: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "FindsNumber",
+      findings: Schema.Struct({ count: Schema.Number }),
+      run: () => Stream.make({ _tag: "Findings", findings: { count: Number.NaN } } as const),
+    }),
+    FindsBigInt: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "FindsBigInt",
+      findings: Schema.Struct({ count: Schema.BigInt }) as unknown as Schema.Codec<
+        { readonly count: bigint },
+        Schema.Json
+      >,
+      run: () => Stream.make({ _tag: "Findings", findings: { count: 1n } } as const),
+    }),
+    Probe: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "Probe",
+      labels: () => ({ run: "Probe", running: "Probing", again: "Probe again", size: "default" }),
+    }),
+    Deploys: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "Deploys",
+      fields: () =>
+        Effect.succeed(
+          toyFormSpec([
+            { name: "target", type: "string" },
+            { name: "token", type: "string", sensitive: true },
+          ]),
+        ),
+      labels: (_p, values) => ({
+        run: `Deploy (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
+        running: "Deploying",
+      }),
+    }),
+    Ships: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "Ships",
+      fields: () =>
+        Effect.succeed(
+          toyFormSpec([
+            { name: "key", type: "string", default: "{{ .outputs.greet.secret_token }}" },
+            { name: "note", type: "string", default: "{{ .outputs.greet.greeting }}!" },
+          ]),
+        ),
+      labels: (_p, values) => ({
+        run: `Ship (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
+        running: "Shipping",
+      }),
+    }),
+    Opens: defineTask({
+      name: "Opens",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ provider: Schema.optionalKey(Schema.Literals(["github", "gitlab"])) }),
+      children: { kind: "none" },
+      references: {},
+      effects: [],
+      outputs: (): OutputDecls<string> => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+      labels: (p) =>
+        p.provider === "gitlab"
+          ? { run: "Create Merge Request", running: "Creating Merge Request" }
+          : { run: "Create Pull Request", running: "Creating Pull Request" },
+    }),
+    Tells: defineTask({ ...TOY_REGISTRY.Run, name: "Tells", messages: { success: "doneMessage" } }),
+    Pictured: defineTask({ ...TOY_REGISTRY.Run, name: "Pictured", icon: "square-terminal" }),
+    Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
+    Folds: defineTask({ ...TOY_REGISTRY.Run, name: "Folds", folds: ["form", "outputs", "form"] }),
+    FoldsNone: defineTask({ ...TOY_REGISTRY.Run, name: "FoldsNone", folds: [] }),
+    Seeds: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "Seeds",
+      question: {
+        choices: [
+          { key: "keep", label: "Keep", does: "It keeps the folder." },
+          { key: "seed", label: "Create default branch", personOnly: true, effects: ["push"] },
+        ],
+        ask: () => Effect.succeed(Option.none()),
+      },
+    }),
+    Says: defineTask({
+      name: "Says",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({}),
+      children: { kind: "none" },
+      references: {},
+      effects: [],
+      outputs: (): OutputDecls<string> => ({}),
+      run: () => Stream.empty,
+      instruction: (_p, reads) => [
+        {
+          kind: "text",
+          markdown: Array.from(
+            reads.values,
+            ([name, value]) => `${name}=${JSON.stringify(value)}`,
+          ).join(" "),
+        },
+      ],
+    }),
+    Writes: defineTask({
+      name: "Writes",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ markdown: Schema.String }),
+      children: { kind: "none" },
+      references: {},
+      effects: [],
+      outputs: (): OutputDecls<string> => ({}),
+      run: () => Stream.empty,
+      instruction: (p) => [{ kind: "text", markdown: p.markdown }],
+    }),
+    Gauge: defineDisplay({
+      name: "Gauge",
+      since: "0.1.0",
+      class: "display",
+      props: Schema.Struct({ count: Schema.NumberFromString }),
+      children: { kind: "none" },
+      references: {},
+    }),
+    OneWay: defineTask({
+      name: "OneWay",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({
+        value: Schema.String.pipe(
+          Schema.decodeTo(Schema.String, {
+            decode: SchemaGetter.passthrough(),
+            encode: SchemaGetter.forbiddenEncoding,
+          }),
+        ),
+      }),
+      children: { kind: "none" },
+      references: {},
+      effects: [],
+      outputs: (): OutputDecls<string> => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    }),
+    Dated: defineDisplay({
+      name: "Dated",
+      since: "0.1.0",
+      class: "display",
+      props: Schema.Struct({
+        at: Schema.Unknown.pipe(
+          Schema.decodeTo(Schema.String, {
+            decode: SchemaGetter.transform(String),
+            encode: SchemaGetter.transform(() => new Date(0)),
+          }),
+        ),
+      }),
+      children: { kind: "none" },
+      references: {},
+    }),
+    ManyBad: defineForm({
+      name: "ManyBad",
+      since: "0.1.0",
+      class: "form",
+      props: Schema.Struct({ count: Schema.Number, file: Schema.optionalKey(Schema.String) }),
+      children: { kind: "none" },
+      references: {},
+      outputs: () => ({}),
+      fields: ({ count, file = "form.yml" }) =>
+        Effect.fail([
+          new PropError({
+            prop: "path",
+            message: "Problem 1",
+            at: { file, line: 1, column: 1 },
+          }),
+          ...Array.from(
+            { length: count - 1 },
+            (_, index) =>
+              new PropError({
+                prop: "path",
+                message: `Problem ${index + 2}`,
+                at: { file, line: index + 2, column: 1 },
+              }),
+          ),
+        ]),
+    }),
+    BadForm: defineForm({
+      name: "BadForm",
+      since: "0.1.0",
+      class: "form",
+      props: Schema.Struct({}),
+      children: { kind: "none" },
+      references: {},
+      outputs: () => ({}),
+      fields: () =>
+        Effect.fail([
+          new PropError({ prop: "path", message: "There is no boilerplate.yml at ./gone." }),
+        ]),
+    }),
+  }
+  return {
+    ...blocks,
+    Bash: { ...TOY_REGISTRY.Bash, of: blocks.Run },
+    Prober: { name: "Prober", since: "0.1.0", of: blocks.Probe, locked: { shell: "sh" } },
+    OpensOnGitLab: {
+      name: "OpensOnGitLab",
+      since: "0.1.0",
+      of: blocks.Opens,
+      locked: { provider: "gitlab" },
+    },
+    Teller: { name: "Teller", since: "0.1.0", of: blocks.Tells, locked: { shell: "sh" } },
+    PicturedAlias: {
+      name: "PicturedAlias",
+      since: "0.1.0",
+      of: blocks.Pictured,
+      locked: { shell: "sh" },
+    },
+    Wrapper: { name: "Wrapper", since: "0.1.0", of: blocks.Wrap, locked: { shell: "sh" } },
+    Folder: { name: "Folder", since: "0.1.0", of: blocks.Folds, locked: { shell: "sh" } },
+    Seeder: { name: "Seeder", since: "0.1.0", of: blocks.Seeds, locked: { shell: "sh" } },
+  }
+}
 
 const CLOUD_INFO: ProviderInfo = {
   methods: [

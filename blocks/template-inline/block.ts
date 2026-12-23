@@ -13,6 +13,7 @@ import {
   TaskFailed,
   type TaskInput,
   type TaskReads,
+  type Templates,
   type ViewInput,
   type WrittenName,
   writtenTrue,
@@ -235,11 +236,14 @@ export const renderFile = (
       )
   })
 
+const templates = {
+  template: "boilerplate",
+  outputPath: "runbooks",
+} as const satisfies Templates<DisplayProps | TaskProps>
+
 const viewData = {
   schema: RenderedFile,
   does: "fill in a template from the runbook and show the result",
-  filledTemplates: (p: DisplayProps | TaskProps) => [p.outputPath ?? DEFAULT_FILE],
-  templates: (p: DisplayProps | TaskProps) => [templateOf(p)],
   read: renderFile,
 }
 
@@ -249,11 +253,8 @@ export const templateInlinePreview = defineDisplay({
   class: "display",
   props: DisplayProps,
   children: { kind: "fence", prop: "template" },
-  asWritten: ["template"],
+  templates,
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   viewData,
 })
 
@@ -388,10 +389,8 @@ export const templateInlineFile = defineTask({
   props: TaskProps,
   children: { kind: "fence", prop: "template" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
-  filledByRunbooks: ["outputPath"],
+  templates,
   outputs: () => ({}),
   paths: (p) => ({
     output:
@@ -403,7 +402,7 @@ export const templateInlineFile = defineTask({
   renderOutput: renderGenerated,
   run: write,
   instruction,
-  labels: { run: "Generate", running: "Generating", again: "Update" },
+  labels: () => ({ run: "Generate", running: "Generating", again: "Update" }),
   viewData,
 })
 

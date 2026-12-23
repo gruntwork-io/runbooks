@@ -38,7 +38,6 @@ const make = defineTask({
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ region: { sensitive: false }, other: { sensitive: false } }),
   run: () =>
@@ -59,7 +58,7 @@ const fill = defineTask({
   references: {},
   runbookFiles: () => [],
   ignoredSettings: () => [],
-  provides: ["run", "values"],
+  provides: ["values"],
   effects: [],
   outputs: () => ({}),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),

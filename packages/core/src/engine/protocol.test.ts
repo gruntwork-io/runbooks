@@ -16,7 +16,7 @@ import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/ind
 import { LookupFailed } from "@runbooks/blocks-core/contract"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { MarkdownRefusal } from "../document/tree.ts"
-import { scriptSources } from "../domain/exec/scriptTask.ts"
+import { scripts as scriptTask } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
 import { jsonAround } from "../test-utils/jsonAround.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
@@ -3435,8 +3435,8 @@ describe("a task's next run, which a window draws before Run", () => {
   const bash = { source: inline, language: "bash", lines: 1, invisible: [] }
 
   it("carries a Command's inline script and a Check's file, each where its text is, with its env filled per reference, through JSON", () => {
-    expect(scriptSources({ command: 'echo "Deploying $TAG"' })).toEqual([inline])
-    expect(scriptSources({ path: scriptPath })).toEqual([file])
+    expect(scriptTask.sources({ command: 'echo "Deploying $TAG"' })).toEqual([inline])
+    expect(scriptTask.sources({ path: scriptPath })).toEqual([file])
     expectTypeOf<ScriptSource<{ readonly command?: string }>>().toExtend<NextRunScript["source"]>()
 
     const command: NextRun = {
@@ -3529,7 +3529,7 @@ describe("a task's next run, which a window draws before Run", () => {
   })
 
   it("is none for a task that runs no script: a next run holds one script or more", () => {
-    expect(scriptSources({})).toEqual([])
+    expect(scriptTask.sources({})).toBe("onlyMarksDone")
     expect(Schema.decodeUnknownSync(ShownView)({ index: 4 })).toEqual({ index: 4 })
     expect(() =>
       Schema.decodeUnknownSync(NextRun)({ version, document: hash, scripts: [], env: [] }),

@@ -4,6 +4,7 @@ import { TestClock } from "effect/testing"
 import {
   BlockId,
   defineTask,
+  ONLY_MARKS_DONE,
   TaskCancelled,
   type TaskError,
   type TaskEvent,
@@ -117,8 +118,11 @@ const registryWith = (scripts: Readonly<Record<string, Script>>, check: Check) =
     Asks: defineTask({
       ...run,
       name: "Asks",
-      scripts: (p) => (p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" }]),
-      scriptLanguage: () => "bash",
+      scripts: {
+        sources: (p) =>
+          p.command === undefined ? ONLY_MARKS_DONE : [{ _tag: "Prop", prop: "command" }],
+        language: () => "bash",
+      },
       question: {
         choices: [
           { key: "go", label: "Go", does: "It goes." },

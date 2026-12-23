@@ -53,8 +53,6 @@ const show = defineTask({
   props: Schema.Struct({ text: Schema.String }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   run: () => Stream.empty,

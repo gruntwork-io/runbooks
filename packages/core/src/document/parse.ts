@@ -35,14 +35,18 @@ import { type Field, SUGGEST_PRINCIPAL, type Suggest, suggestOf } from "@runbook
 import {
   type AnyBlock,
   blocksOf,
+  effectsOf,
   lookupOf,
   type Registry,
   repositoryOutputOf,
   type Resolved,
   resolveTag,
   rolesPropOf,
+  scriptSourcesOf,
+  SHOWN_SHARED_PROPS,
   shownPropsOf,
   suggestsOf,
+  templatedProps,
 } from "@runbooks/blocks-core/registry"
 import {
   type BlockErrorCode,
@@ -63,7 +67,8 @@ import {
   type EnvFromEntry,
   type FilledTemplate,
   type FrontMatter,
-  type NodeFields,
+  type NodeName,
+  type NodePlace,
   type WrittenInput,
   type ParseResult,
   type ReadableProps,
@@ -230,14 +235,15 @@ type SharedKey = keyof typeof SharedProps.fields
 const SHARED_KEYS: ReadonlySet<string> = new Set(Object.keys(SharedProps.fields))
 const isShared = (key: string): key is SharedKey => SHARED_KEYS.has(key)
 
-export const SHOWN_SHARED_PROPS: ReadonlySet<string> = new Set([
-  "title",
-  "description",
-] satisfies ReadonlyArray<SharedKey>)
+const SHOWN_SHARED: ReadonlySet<string> = new Set(
+  SHOWN_SHARED_PROPS satisfies ReadonlyArray<SharedKey>,
+)
+
+export const isShownShared = (prop: string): boolean => SHOWN_SHARED.has(prop)
 
 export const onlyShows = (block: AnyBlock, prop: string): boolean =>
   block.class === "display" ||
-  SHOWN_SHARED_PROPS.has(prop) ||
+  isShownShared(prop) ||
   shownPropsOf(block).includes(prop) ||
   rolesPropOf(block) === prop
 
@@ -260,7 +266,8 @@ function takes(block: AnyBlock, key: SharedKey): boolean {
       return classTakes(block).run
     case "envFrom":
     case "env":
-      return classTakes(block).run && block.effects.some((effect) => effect === "process")
+    case "exclusive":
+      return classTakes(block).run && effectsOf(block).includes("process")
     case "suggestFrom":
       return classTakes(block).fields && block.ignoredSettings !== undefined
   }
@@ -378,7 +385,7 @@ interface FieldsSeen {
   readonly whole: boolean
 }
 
-type Walked = Omit<NodeFields, "files"> & GraphBlock & { readonly readable?: ReadableProps }
+type Walked = Omit<NodePlace, "files"> & GraphBlock & { readonly readable?: ReadableProps }
 
 interface Sensitivity {
   readonly formOf: (walked: Walked) => FormAt
@@ -729,11 +736,9 @@ class Parse {
     )
     const scripts = blocks.filter(
       ({ block, props, index }) =>
-        block.class === "task" &&
-        block.scripts !== undefined &&
         !this.found.hasErrorIn(index) &&
         props !== undefined &&
-        block.scripts(props).length > 0 &&
+        scriptSourcesOf(block, props).length > 0 &&
         (this.envFromIds.get(index) ?? []).every((id) => others.has(id)),
     )
     for (const signIn of blocks) {
@@ -1953,6 +1958,7 @@ class Parse {
     if (readable !== undefined) {
       const known = readable.props as Readonly<Record<string, unknown>>
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
+      const scriptPaths = scriptPathsOf(block, readable.props)
       for (const file of blockFiles(block, readable.props)) {
         const prop = propNamingFile(block, readable.props, written, file)
         const at = prop === undefined ? undefined : written.get(prop)
@@ -1962,7 +1968,7 @@ class Parse {
           where,
           span: at?.span ?? span,
           ...(prop ? { prop } : {}),
-          ...noun,
+          ...(scriptPaths.includes(file) ? { noun: "script file" } : noun),
         })
       }
       const furtherOf = block.runbookFilesFrom
@@ -1982,10 +1988,7 @@ class Parse {
       }
     }
     const showWhen = this.showWhen(index, block, props, decodedShared, written, span)
-    const scripts =
-      block.class === "task" && readable !== undefined
-        ? (block.scripts?.(readable.props) ?? [])
-        : []
+    const scripts = readable === undefined ? [] : scriptSourcesOf(block, readable.props)
     if (scripts.length > 0) this.scriptBlocks.add(index)
     if (scripts.some((s) => s._tag === "File")) this.scriptReadsCopy = true
     const scriptProps = new Set(scripts.flatMap((s) => (s._tag === "Prop" ? [s.prop] : [])))
@@ -2003,11 +2006,10 @@ class Parse {
       block.class === "task" && block.scripts !== undefined
         ? readable === undefined
           ? {}
-          : withoutWrongScripts(block.scripts, readable, input)
+          : withoutWrongScripts(block, readable, input)
         : input
-    const unfilled: ReadonlyArray<string> = block.class === "display" ? (block.asWritten ?? []) : []
-    const filled: ReadonlyArray<string> =
-      block.class === "task" ? (block.filledByRunbooks ?? []) : []
+    const unfilled = templatedProps(block, "boilerplate")
+    const filled = templatedProps(block, "runbooks")
     const inputs = new Map<string, WrittenInput>()
     const templates: FilledTemplate[] = []
     const read = new Set<string>()
@@ -2597,9 +2599,8 @@ class Parse {
     const listed = providers.filter(
       ({ block, readable }) =>
         block.class !== "task" ||
-        block.listsRepository === undefined ||
         readable === undefined ||
-        block.listsRepository(readable.props),
+        block.repository?.listed?.(readable.props) !== false,
     )
     return listed.length > 0 ? listed : providers
   }
@@ -2660,15 +2661,24 @@ function nodeOf(
   [first, ...rest]: ReadonlyArray<ConfigError>,
   filesRead: boolean,
 ): BlockNode {
-  const placed = { ...fields, ...bound(block), files }
-  return first === undefined
-    ? { ...placed, _tag: "Configured", props }
-    : {
-        ...placed,
-        _tag: "Misconfigured",
-        errors: [first, ...rest],
-        ...(readable === undefined || !filesRead ? {} : { readable }),
-      }
+  const placed = { ...fields, files }
+  if (first !== undefined)
+    return {
+      ...placed,
+      ...bound(block),
+      _tag: "Misconfigured",
+      errors: [first, ...rest],
+      ...(readable === undefined || !filesRead ? {} : { readable }),
+    }
+  const configured = { ...placed, _tag: "Configured" as const, props }
+  if (block.class === "display") return { ...configured, class: block.class, block }
+  return { ...configured, ...bound(block), ...nameOf(fields) }
+}
+
+function nameOf({ tag, id, idAsWritten }: Pick<Walked, "tag" | "id" | "idAsWritten">): NodeName {
+  if (id === undefined || idAsWritten === undefined)
+    throw bugInRunbooksError(`<${tag}> has no id and no error that says so`)
+  return { id, idAsWritten }
 }
 
 function withoutWrongProps(
@@ -2687,14 +2697,16 @@ function withoutWrongProps(
 }
 
 function withoutWrongScripts(
-  scripts: (props: unknown) => ReadonlyArray<{ readonly _tag: string; readonly prop?: string }>,
+  block: AnyBlock,
   { props, without }: ReadableProps,
   input: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
   const known = props as Readonly<Record<string, unknown>>
   // A left-out prop is a script if the block names it one once it holds a string.
   const isScript = (prop: string): boolean =>
-    scripts({ ...known, [prop]: "" }).some((s) => s._tag === "Prop" && s.prop === prop)
+    scriptSourcesOf(block, { ...known, [prop]: "" }).some(
+      (s) => s._tag === "Prop" && s.prop === prop,
+    )
   return Object.fromEntries(
     Object.entries(input).filter(([prop]) => !without.has(prop) || !isScript(prop)),
   )
@@ -2772,12 +2784,12 @@ const isBlockElement = (node: MdxNode): boolean =>
   typeof node.name === "string" &&
   isBlockTag(node.name)
 
-function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> {
-  const named = block.runbookFiles(props)
-  const scripts = block.class === "task" ? (block.scripts?.(props) ?? []) : []
-  const files = scripts.flatMap((source) => (source._tag === "File" ? [source.path] : []))
-  return [...new Set([...named, ...files])]
-}
+const scriptPathsOf = (block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> =>
+  scriptSourcesOf(block, props).flatMap((source) => (source._tag === "File" ? [source.path] : []))
+
+const blockFiles = (block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> => [
+  ...new Set([...(block.runbookFiles?.(props) ?? []), ...scriptPathsOf(block, props)]),
+]
 
 /** Of the props written with a file's path, the one the block takes it from: another text there changes the files it names. */
 function propNamingFile(

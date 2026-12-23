@@ -49,7 +49,7 @@ const registry = {
     outputs: () => ({ principal: { sensitive: false }, account: { sensitive: false } }),
     request: (props: Parameters<typeof TOY_REGISTRY.CloudLogin.request>[0]) => ({
       ...TOY_REGISTRY.CloudLogin.request(props),
-      levelLooks: { account: { label: "Account" } },
+      levels: { account: { look: { label: "Account" } } },
     }),
     suggests: () => ({ lists: LISTS }),
   },

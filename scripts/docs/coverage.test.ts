@@ -18,15 +18,13 @@ const deploy = defineTask({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
 })
 
-const ship = { name: "Ship", since: "0.1.0", of: "Deploy", locked: { script: "ship.sh" } }
+const ship = { name: "Ship", since: "0.1.0", of: deploy, locked: { script: "ship.sh" } }
 
 const TABLE = (() => {
   const rows = propRows({ Deploy: deploy }, "Deploy")

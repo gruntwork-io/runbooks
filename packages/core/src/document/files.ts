@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto"
 import path from "node:path"
 import { Effect, Option, Result, Schema } from "effect"
-import type { RunbookFile, RunbookFiles, RunbookPath } from "@runbooks/blocks-core/contract"
+import {
+  PermissionBits,
+  type RunbookFile,
+  type RunbookFiles,
+  type RunbookPath,
+} from "@runbooks/blocks-core/contract"
 import { gitFolderPart } from "../domain/git/git-folder.ts"
 import type { FileNotFoundError, FileReadError } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
@@ -12,7 +17,7 @@ export interface FileText {
   readonly path: string
   readonly text: string
   readonly bytes: Uint8Array
-  readonly mode: number
+  readonly mode: PermissionBits
   readonly notText?: NotText
 }
 
@@ -147,7 +152,7 @@ interface FolderOverLimit {
 
 interface FolderFile {
   readonly path: string
-  readonly mode: number
+  readonly mode: PermissionBits
   readonly bytes: Uint8Array
 }
 
@@ -408,10 +413,13 @@ function folderHash(files: ReadonlyArray<FolderFile>): ContentHash {
   return toHash(`sha256:${hash.digest("hex")}`)
 }
 
-const NO_PERMISSIONS = 0o644
+const NO_PERMISSIONS = PermissionBits.make(0o644)
 
-function permissionsOf(stat: FileStat): number {
-  return Option.getOrElse(stat.mode, () => NO_PERMISSIONS)
+function permissionsOf(stat: FileStat): PermissionBits {
+  return Option.match(stat.mode, {
+    onNone: () => NO_PERMISSIONS,
+    onSome: (mode) => PermissionBits.make(mode & 0o777),
+  })
 }
 
 /** Only the owner's execute bit: git keeps it, and the others follow each clone's umask. */
@@ -419,7 +427,7 @@ function isExecutable(mode: number): boolean {
   return (mode & 0o100) !== 0
 }
 
-function fileText(at: string, bytes: Uint8Array, mode: number): FileText {
+function fileText(at: string, bytes: Uint8Array, mode: PermissionBits): FileText {
   const strict = Result.try(() => strictDecoder.decode(bytes))
   const text = Result.isSuccess(strict) ? strict.success : decoder.decode(bytes)
   const notText: NotText | undefined = bytes.includes(0)

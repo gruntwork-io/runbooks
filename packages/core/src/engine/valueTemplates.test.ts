@@ -72,8 +72,6 @@ const Wipe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
   outputs: () => ({}),
   question: {

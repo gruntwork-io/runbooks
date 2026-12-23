@@ -12,8 +12,10 @@ import {
   Stream,
 } from "effect"
 import {
+  ONLY_MARKS_DONE,
   BlockId,
   type BlockClass,
+  defineDisplay,
   defineForm,
   defineTask,
   type OutputDecls,
@@ -123,8 +125,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     }),
     children: { kind: "yaml", prop: "variables" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: ["process"],
     outputs: (): OutputDecls<string> => ({}),
     fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
@@ -134,7 +134,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
   return {
     ...TOY_REGISTRY,
     Run: scripted,
-    Solo: defineTask({ ...scripted, name: "Solo", exclusive: (p) => p.shell !== "beside" }),
+    Solo: defineTask({ ...scripted, name: "Solo" }),
     Quiet: defineTask({ ...scripted, name: "Quiet", effects: [] }),
     Wrap: defineTask({
       ...scripted,
@@ -142,7 +142,14 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       finishesSession: true,
       timeLimit: (p) => (p.shell === "timed" ? 20 : undefined),
     }),
-    Kept: defineTask({ ...scripted, name: "Kept", staysDone: (p) => p.shell !== "again" }),
+    Kept: defineTask({
+      ...scripted,
+      name: "Kept",
+      scripts: {
+        sources: (p) =>
+          p.shell === "again" ? [{ _tag: "Prop", prop: "command" }] : ONLY_MARKS_DONE,
+      },
+    }),
     Show: defineTask({
       ...scripted,
       name: "Show",
@@ -161,7 +168,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     Valued: defineTask({
       ...ask,
       name: "Valued",
-      provides: ["run", "values"],
+      provides: ["values"],
       outputs: () => ({ tag: { sensitive: false } }),
     }),
     Asks: defineTask({
@@ -181,7 +188,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
           ),
       },
     }),
-    KeptAsk: defineTask({ ...ask, name: "KeptAsk", staysDone: () => true }),
+    KeptAsk: defineTask({ ...ask, name: "KeptAsk", scripts: { sources: () => ONLY_MARKS_DONE } }),
     Steps: defineTask({
       name: "Steps",
       since: "0.1.0",
@@ -189,8 +196,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: StepsProps,
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: [],
       outputs: (): OutputDecls<string> => ({}),
       run: () => Stream.empty,
@@ -204,25 +209,22 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: StepsProps,
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
       shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
     }),
-    Counted: defineForm({
-      ...TOY_REGISTRY.Picker,
+    Counted: defineDisplay({
       name: "Counted",
-      viewData: {
-        schema: Schema.Struct({}),
-        does: "count",
-        templates: () => {
-          viewDataAsks.count++
-          return []
-        },
-        read: () => Effect.succeed({}),
+      since: "0.1.0",
+      class: "display",
+      props: Schema.Struct({}),
+      children: { kind: "none" },
+      references: {},
+      get templates() {
+        viewDataAsks.count++
+        return {}
       },
+      viewData: { schema: Schema.Struct({}), does: "count", read: () => Effect.succeed({}) },
     }),
     NeedsFile: defineForm({
       name: "NeedsFile",
@@ -231,9 +233,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: Schema.Struct({ file: Schema.optionalKey(Schema.String) }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: ({ file }) =>
         Effect.fail(
@@ -252,9 +251,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: Schema.Struct({ caption: Schema.optionalKey(Schema.String) }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: ({ caption }) =>
         Effect.succeed({
@@ -280,9 +276,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: Schema.Struct({}),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () =>
         Effect.fail([
@@ -2055,9 +2048,9 @@ describe("Engine exclusive runs", () => {
   it("holds every task that runs commands while one that runs alone runs, naming it, and lets the others run", async () => {
     const gate = makeGate()
     const runbook = [
-      '<Solo id="migrate" command="migrate" />',
+      '<Solo exclusive id="migrate" command="migrate" />',
       '<Run id="build" command="ok" />',
-      '<Solo id="seed" command="ok" />',
+      '<Solo exclusive id="seed" command="ok" />',
       '<Solo id="beside" shell="beside" command="ok" />',
       '<Quiet id="note" command="ok" />',
     ].join("\n\n")
@@ -2102,7 +2095,7 @@ describe("Engine exclusive runs", () => {
     const gate = makeGate()
     const cancelled = makeGate()
     const runbook = [
-      '<Solo id="migrate" command="migrate" />',
+      '<Solo exclusive id="migrate" command="migrate" />',
       '<Run id="build" command="ok" />',
       '<Run id="lint" command="lint" />',
     ].join("\n\n")
@@ -2164,7 +2157,7 @@ describe("Engine exclusive runs", () => {
     const runbook = [
       '<Run id="build" command="build" />',
       '<Run id="lint" command="lint" />',
-      '<Solo id="migrate" command="ok" />',
+      '<Solo exclusive id="migrate" command="ok" />',
       '<Solo id="beside" shell="beside" command="ok" />',
       '<Quiet id="note" command="note" />',
     ].join("\n\n")
@@ -2207,7 +2200,9 @@ describe("Engine exclusive runs", () => {
   it("holds a done task that runs commands from running again while one that runs alone runs, and offers it no run", async () => {
     const gate = makeGate()
     await withEngine(
-      ['<Run id="build" command="ok" />', '<Solo id="migrate" command="migrate" />'].join("\n\n"),
+      ['<Run id="build" command="ok" />', '<Solo exclusive id="migrate" command="migrate" />'].join(
+        "\n\n",
+      ),
       { migrate: gated(gate), ok },
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
@@ -2233,7 +2228,7 @@ describe("Engine exclusive runs", () => {
   it("holds the tasks that run commands in the step that starts one that runs alone", async () => {
     const gate = makeGate()
     const runbook = [
-      '<Solo id="migrate" command="migrate" />',
+      '<Solo exclusive id="migrate" command="migrate" />',
       '<Run id="build" command="ok" />',
       '<Quiet id="note" command="ok" />',
     ].join("\n\n")
@@ -2276,7 +2271,7 @@ describe("Engine exclusive runs", () => {
     const gate = makeGate()
     const runbook = [
       '<Run id="build" command="build" />',
-      '<Solo id="migrate" command="ok" />',
+      '<Solo exclusive id="migrate" command="ok" />',
       '<Quiet id="note" command="ok" />',
     ].join("\n\n")
     await withEngine(

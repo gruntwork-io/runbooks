@@ -1,14 +1,12 @@
 import { Schema } from "effect"
-import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
+import { defineTask } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   oneScript,
   runScript,
-  SCRIPT_FILE_NOUN,
   scriptInstruction,
-  scriptLanguage,
   scriptProps,
-  scriptSources,
+  scripts,
   scriptTimeLimit,
 } from "@runbooks/core/domain/exec/scriptTask"
 
@@ -43,13 +41,9 @@ export const command = defineTask({
   props: CommandProps,
   children: { kind: "markdown" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  runbookFileNoun: SCRIPT_FILE_NOUN,
-  scripts: (p: CommandProps): ReadonlyArray<ScriptSource<CommandProps>> => scriptSources(p),
-  scriptLanguage: (_p, script) => scriptLanguage(script),
+  scripts,
   timeLimit: scriptTimeLimit,
-  exclusive: (p) => p.exclusive === true,
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   icon: "square-terminal",
   outputsProp: () => "outputs",
@@ -57,11 +51,6 @@ export const command = defineTask({
   run: runScript,
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this command:", file: "Run this script:" }),
-  labels: { run: "Run", running: "Running", reset: "Reset" },
-  shown: {
-    props: ["successMessage", "failMessage", "runningMessage"],
-    markdown: ["successMessage", "failMessage", "runningMessage"],
-  },
+  labels: () => ({ run: "Run", running: "Running", reset: "Reset" }),
   messages: { success: "successMessage", failure: "failMessage", running: "runningMessage" },
-  cosmetic: ["successMessage", "failMessage", "runningMessage"],
 })

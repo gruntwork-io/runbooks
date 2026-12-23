@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { RunbookPath } from "@runbooks/blocks-core/contract"
+import { RunbookPath, PermissionBits } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import type { FileFact, FileText } from "../document/files.ts"
 import { diffHunks, lineDiff, lineDiffHead } from "../domain/files/lineDiff.ts"
@@ -13,7 +13,7 @@ const toHash = Schema.decodeSync(ContentHash)
 const hashOf = (text: string) => toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`)
 
 function textAt(path: string, text: string): FileText {
-  return { path, text, bytes: new TextEncoder().encode(text), mode: 0o644 }
+  return { path, text, bytes: new TextEncoder().encode(text), mode: PermissionBits.make(0o644) }
 }
 
 const file = (path: string, text: string): FileFact => ({

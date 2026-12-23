@@ -23,6 +23,7 @@ import { Fragment, type FocusEvent, type ReactNode, useId, useState } from "reac
 import { flushSync } from "react-dom"
 import {
   type BlockView,
+  emptyValueOf,
   type FieldView,
   fieldLabel,
   markedInvisible,
@@ -56,26 +57,6 @@ function textOf(value: FieldValue | undefined): string {
   if (typeof value === "string") return value
   if (typeof value === "number" || typeof value === "boolean") return String(value)
   return JSON.stringify(value)
-}
-
-function blankOf(type: FieldView["type"]): FieldValue {
-  switch (type) {
-    case "list":
-      return []
-    case "map":
-      return {}
-    case "bool":
-      return false
-    case "string":
-    case "int":
-    case "float":
-    case "enum":
-      return ""
-    default: {
-      const unhandled: never = type
-      throw new Error(`The form has no blank value for the type ${String(unhandled)}.`)
-    }
-  }
 }
 
 const isReadOnly = (field: FieldView): boolean => field.readOnly !== undefined
@@ -123,7 +104,7 @@ function settled(
       isReadOnly(field) ||
       draft.answered === undefined ||
       (sequence !== undefined && sequence >= draft.answered) ||
-      Equal.equals(shownBy(field) ?? blankOf(field.type), draft.value)
+      Equal.equals(shownBy(field) ?? emptyValueOf(field.type), draft.value)
     )
       next.delete(name)
   }
@@ -194,7 +175,7 @@ const resettable = (
   field.default !== undefined &&
   !isReadOnly(field) &&
   !field.sensitive &&
-  (!Equal.equals(value ?? blankOf(field.type), field.default) || holdsEnteredPart(field))
+  (!Equal.equals(value ?? emptyValueOf(field.type), field.default) || holdsEnteredPart(field))
 
 type PartValues = Readonly<
   Record<string, ReadonlyArray<{ readonly key: string; readonly value: string | null }>>
@@ -773,7 +754,7 @@ function Control(props: ControlProps) {
           disabled
             ? undefined
             : () => {
-                flushSync(() => onChange(blankOf(field.type)))
+                flushSync(() => onChange(emptyValueOf(field.type)))
                 focusControl(id)
               }
         }

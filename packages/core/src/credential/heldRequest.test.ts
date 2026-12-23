@@ -151,8 +151,9 @@ describe("holdDifferences", () => {
   })
 
   it("keeps the value the sign-in takes where one that is no string differs, and gives undefined where its type differs", () => {
-    const same = holdDifferences(request({ offersChange: true }), request({ offersChange: false }))
-    expect(same?.offersChange).toBe(true)
+    const offers = (offersChange: boolean) => request({ levels: { role: { offersChange } } })
+    const same = holdDifferences(offers(true), offers(false))
+    expect(same?.levels?.["role"]?.offersChange).toBe(true)
     expect(
       holdDifferences(request({ pins: { account: "a" } }), {
         ...request(),

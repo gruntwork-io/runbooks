@@ -157,10 +157,7 @@ export const iframePage = defineDisplay({
   props: IframePageProps,
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
   outputsProp: (p) => (p.src.kind === "assets" ? "outputs" : undefined),
-  provides: [],
-  effects: [],
   viewValues: (p) => p.src.kind === "assets",
 })
 
@@ -186,14 +183,10 @@ export const iframeForm = defineForm({
   props: IframeFormProps,
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
   outputsProp: () => "outputs",
-  provides: ["values"],
-  effects: [],
   outputs: (p) => Object.fromEntries(p.outputs.map((name) => [name, { field: name }])),
   fields: (p) => Effect.succeed(formOf(p)),
   shown: { props: ["src", "title", "height", "outputs"] },
-  cosmetic: ["title"],
   viewValues: () => true,
 })
 

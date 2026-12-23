@@ -176,8 +176,7 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
       }),
       children: { kind: "none" },
       references: { repository: "repository" },
-      runbookFiles: () => [],
-      provides: ["run", "env"],
+      provides: ["env"],
       effects: ["process"],
       outputs: (p) => declared(p.declares),
       timeLimit: (p) => p.timeLimitMillis,
@@ -236,7 +235,6 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
       ...TOY_REGISTRY.Run,
       name: "Still",
       effects: ["files"],
-      provides: ["run"],
       run: (p, input) =>
         Stream.fromEffectDrain(Effect.sync(() => inputs.set(p.command ?? "", input))),
     }),
@@ -251,8 +249,7 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
       }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run", "env"],
+      provides: ["env"],
       effects: ["process"],
       outputs: (p) => declared(p.declares),
       run: (p, input) =>

@@ -38,8 +38,6 @@ const shell = defineTask({
   props: ShellProps,
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -54,16 +52,13 @@ const toy = {
     props: NoteProps,
     children: { kind: "markdown" },
     references: {},
-    runbookFiles: () => [],
-    provides: [],
-    effects: [],
   }),
   Shell: shell,
   Shows: defineTask({ ...shell, name: "Shows", shown: { props: ["shell"] } }),
   Bash: {
     name: "Bash",
     since: "0.31.0",
-    of: "Shell",
+    of: shell,
     locked: { shell: "bash" },
   } satisfies Alias<typeof ShellProps>,
 } satisfies Registry
@@ -117,9 +112,6 @@ describe("a view map drawing from the props the engine sends", () => {
       props: CountProps,
       children: { kind: "markdown" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
     }),
   } satisfies Registry
   const CountView: View<typeof CountProps.Type> = ({ props, status, children }) =>
@@ -177,9 +169,6 @@ describe("a view map drawing from the props the engine sends", () => {
         props: GreetProps,
         children: { kind: "none" },
         references: {},
-        runbookFiles: () => [],
-        provides: ["values"],
-        effects: [],
         outputs: () => ({}),
         fields: () => Effect.succeed({ fields: [], sections: [] }),
         shown: { props: ["name"] },
@@ -210,8 +199,6 @@ describe("a view map drawing from the props the engine sends", () => {
         props: Schema.Struct({}),
         children: { kind: "none" },
         references: {},
-        runbookFiles: () => [],
-        provides: ["run"],
         effects: [],
         outputs: () => ({}),
         run: () => Stream.empty,
@@ -282,10 +269,7 @@ describe("a view map drawing from the props the engine sends", () => {
         props: Schema.Struct({}),
         children: { kind: "none" },
         references: {},
-        runbookFiles: () => [],
-        provides: [],
-        effects: [],
-        asWritten: [],
+        templates: {},
         viewData: {
           schema: Gauged,
           does: "read its gauge",
@@ -334,7 +318,7 @@ describe("a view map drawing from the props the engine sends", () => {
   it("keeps a view only for a tag that names a block in the registry, not an alias's", () => {
     const aliased = {
       ...counted,
-      Tally: { name: "Tally", since: "0.31.0", of: "Count", locked: {} },
+      Tally: { name: "Tally", since: "0.31.0", of: counted.Count, locked: {} },
     } satisfies Registry
     const loose = { Count: CountView, Tally: CountView, Missing: CountView } as unknown as ViewsFor<
       typeof aliased
@@ -350,9 +334,6 @@ describe("a view map drawing from the props the engine sends", () => {
       props: Schema.Struct({ text: Schema.String }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
     })
     const asked = defineForm({
       name: "Pick",
@@ -361,9 +342,6 @@ describe("a view map drawing from the props the engine sends", () => {
       props: Schema.Struct({ text: Schema.String, keys: Schema.Array(Schema.NumberFromString) }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
       shown: { props: ["text", "keys"] },
@@ -416,6 +394,24 @@ describe("the app's view map", () => {
     expect(drawn.filter((tag) => display.includes(tag)).sort()).toEqual(display.sort())
     const others = blocks.filter(([tag, kind]) => kind !== "display" && drawn.includes(tag))
     expect(drawn.sort()).toEqual([...display, ...others.map(([tag]) => tag)].sort())
+  })
+
+  it("has a view, and findings to draw, for each task whose form folds away once it is done", () => {
+    const folding = Object.keys(registry).filter((tag) =>
+      blocksOf(registry, tag).some(
+        (block) => block.class === "task" && block.folds?.includes("form") === true,
+      ),
+    )
+    expect(folding.length).toBeGreaterThan(0)
+    const unseen = folding.filter((tag) => {
+      const [block] = blocksOf(registry, tag)
+      return (
+        block?.class !== "task" ||
+        block.findings === undefined ||
+        !Object.keys(ownViews).some((name) => blocksOf(registry, name)[0] === block)
+      )
+    })
+    expect(unseen).toEqual([])
   })
 
   it("draws each line of views.ts: each names a block in the registry, not an alias or a tag it lacks", () => {

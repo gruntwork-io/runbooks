@@ -42,7 +42,6 @@ const probe = defineTask({
   runbookFiles: () => [],
   ignoredSettings: () => [],
   inheritsFields: true,
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables ?? [])),

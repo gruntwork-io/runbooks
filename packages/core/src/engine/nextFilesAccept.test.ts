@@ -53,8 +53,6 @@ const writer = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files", "process"],
   outputs: () => ({}),
   writtenNames: () => {

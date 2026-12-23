@@ -68,7 +68,7 @@ export {
 
 export { BlockId, MachineEffect, TargetNoun } from "@runbooks/blocks-core/contract"
 export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
-export { PathKind } from "@runbooks/blocks-core/form"
+export { emptyValueOf, PathKind } from "@runbooks/blocks-core/form"
 
 export {
   type CountedStep,

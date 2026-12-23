@@ -4,7 +4,7 @@ import { isMap, isScalar, isSeq, type LineCounter, type Node } from "yaml"
 import { BlockId, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import { EnvPrefix } from "@runbooks/blocks-core/given"
-import type { AnyBlock } from "@runbooks/blocks-core/registry"
+import { type AnyBlock, effectsOf } from "@runbooks/blocks-core/registry"
 import type { RunbookDocument } from "@runbooks/core/document/document"
 import { nearest } from "@runbooks/core/document/nearest"
 import { errorMessage } from "@runbooks/core/errors/message"
@@ -30,7 +30,7 @@ export function externalBecause(effects: ReadonlyArray<MachineEffect>): string |
 }
 
 export const kindOf = (block: AnyBlock): StepKind =>
-  externalBecause(block.effects) === undefined ? block.class : "external"
+  externalBecause(effectsOf(block)) === undefined ? block.class : "external"
 
 type StepKey =
   | "env_prefix"
@@ -341,7 +341,7 @@ export function targetsOf(document: RunbookDocument): Map<BlockId, Target> {
       node._tag === "Misconfigured" || node.class === "display"
         ? undefined
         : Object.keys(node.block.outputs(node.props))
-    const external = externalBecause(block.effects)
+    const external = externalBecause(effectsOf(block))
     const outputFields =
       node._tag === "Configured" && node.class === "form"
         ? Object.entries(node.block.outputs(node.props)).map(

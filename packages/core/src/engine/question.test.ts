@@ -346,8 +346,6 @@ describe("a block's question check that throws as it is asked, before it makes a
       props: Schema.Struct({ label: Schema.String }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["files"],
       outputs: () => ({}),
       question: {
@@ -698,8 +696,6 @@ describe("an agent's choice only the person gives, and a reload that swaps the b
       props: Schema.Struct({ label: Schema.String }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
       outputs: () => ({}),
       instruction: () => [],
     } as const
@@ -1013,8 +1009,6 @@ describe("a question that offers some of its block's choices, one of which does 
     props: Schema.Struct({ label: Schema.String }),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: ["files"],
     outputs: () => ({}),
     paths: () => ({ target: { root: "working", path: "repo" } }),
@@ -1232,8 +1226,6 @@ describe("a question that offers a key its block has no choice for", () => {
       props: Schema.Struct({ label: Schema.String }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["files"],
       outputs: () => ({}),
       question: {
@@ -1291,8 +1283,6 @@ describe("an agent's run the person approves, its block's question looked at aga
     props: Schema.Struct({ label: Schema.String }),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: ["files"],
     outputs: () => ({}),
     question: {
@@ -1459,8 +1449,6 @@ describe("an agent's run the person approves, its block's question looked at aga
       props: Schema.Struct({ label: Schema.String }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: [],
       outputs: () => ({ shows: { sensitive: false } }),
       run: () =>

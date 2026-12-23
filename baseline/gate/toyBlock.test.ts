@@ -192,8 +192,6 @@ describe("a toy's block, read from the registry with the toys in", () => {
     props: Schema.Struct({ after: BlockId, loud: Schema.optionalKey(Schema.Boolean) }),
     children: { kind: "none" },
     references: { after: "run" },
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: [],
     outputs: (p): OutputDecls<string> => (p.loud === true ? { said: { sensitive: false } } : {}),
     run: () => Stream.empty,
