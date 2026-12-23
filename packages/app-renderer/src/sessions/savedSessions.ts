@@ -1,4 +1,4 @@
-import { type Duration, Effect, Fiber, Option } from "effect"
+import { type Duration, Effect } from "effect"
 import type {
   EngineClient,
   OpenResult,
@@ -135,23 +135,31 @@ export const listing = (
   )
 
 /**
- * The plain list first, which decrypts nothing, then the one with titles: a keychain that keeps
- * the second one waiting leaves the names of the folders.
+ * The plain list first, which decrypts nothing, then the one with titles. A keychain can keep the
+ * second one waiting, so at the deadline `draw` gets the plain list, or nothing if there is none.
  */
 export const listingRecent = (
   engine: EngineClient,
-  draw: (result: SavedSessions | Said, plain: boolean) => void,
-  titlesWait: Duration.Input = "1 second",
+  draw: (result: SavedSessions | Said | undefined, plain: boolean) => void,
+  wait: Duration.Input = "1 second",
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    const plain = yield* listing(engine, false)
-    if ("_tag" in plain) return draw(plain, true)
-    const detailed = yield* Effect.forkChild(listing(engine, true))
-    const soon = yield* Fiber.join(detailed).pipe(Effect.timeoutOption(titlesWait))
-    if (Option.isNone(soon)) draw(plain, true)
-    const full = Option.isSome(soon) ? soon.value : yield* Fiber.join(detailed)
+    let plain: SavedSessions | undefined
+    let due = false
+    const atDeadline = Effect.sync(() => {
+      due = true
+      draw(plain, true)
+    })
+    yield* Effect.forkChild(Effect.andThen(Effect.sleep(wait), atDeadline), {
+      startImmediately: true,
+    })
+    const first = yield* listing(engine, false)
+    if ("_tag" in first) return draw(first, true)
+    plain = first
+    if (due) draw(plain, true)
+    const full = yield* listing(engine, true)
     if (!("_tag" in full)) return draw(full, false)
-    if (Option.isSome(soon)) draw(plain, true)
+    if (!due) draw(plain, true)
   })
 
 export const scriptRunning = (

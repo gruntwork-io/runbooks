@@ -124,7 +124,7 @@ test.describe("the runbooks command", () => {
 
     await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
     const welcomeScreen = page.getByRole("region", { name: "Open a runbook" })
-    const install = welcomeScreen.getByRole("button", { name: /Install command line tool/ })
+    const install = welcomeScreen.getByRole("button", { name: /Install the runbooks command/ })
     await expect(install).toBeEnabled()
     await install.click()
     await expect(welcomeScreen.getByRole("alert")).toContainText("development build")

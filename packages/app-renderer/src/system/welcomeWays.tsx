@@ -4,6 +4,8 @@ import { Download, FolderOpen, Globe, Loader2, Terminal } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import type { AppCommand, CliInstallError, EngineClient, Forbidden } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
+import { ignoreHeldKey } from "../heldKey.ts"
+import { shortcutOf } from "../palette/shortcut.ts"
 
 const NOT_SENT = failureLines(", so nothing was asked of Runbooks")
 const NOT_INSTALLED = failureLines(", so nothing was installed")
@@ -31,12 +33,19 @@ function WayButton({
   readonly onClick: () => void
   readonly waiting?: boolean
   readonly icon: ReactNode
-  readonly said: string | undefined
+  readonly said?: string | undefined
   readonly children: ReactNode
 }) {
   return (
     <div>
-      <button type="button" className="welcome-way" onClick={onClick} disabled={waiting}>
+      <button
+        type="button"
+        className="welcome-way"
+        onClick={() => {
+          if (!waiting) onClick()
+        }}
+        aria-disabled={waiting}
+      >
         {icon}
         <div>{children}</div>
       </button>
@@ -52,16 +61,19 @@ function WayButton({
 function AppCommandWay({
   engine,
   command,
+  waiting,
   icon,
   children,
 }: {
   readonly engine: EngineClient
   readonly command: AppCommand
+  readonly waiting: boolean
   readonly icon: ReactNode
   readonly children: ReactNode
 }) {
   const [said, setSaid] = useState<string | undefined>(undefined)
   const send = () => {
+    ignoreHeldKey()
     setSaid(undefined)
     Effect.runFork(
       engine.SendAppCommand({ command }).pipe(
@@ -74,41 +86,49 @@ function AppCommandWay({
     )
   }
   return (
-    <WayButton onClick={send} icon={icon} said={said}>
+    <WayButton onClick={send} waiting={waiting} icon={icon} said={said}>
       {children}
     </WayButton>
   )
 }
 
-export function OpenRunbookWay({ engine }: { readonly engine: EngineClient }) {
+export function OpenRunbookWay({
+  engine,
+  waiting,
+}: {
+  readonly engine: EngineClient
+  readonly waiting: boolean
+}) {
   return (
-    <AppCommandWay engine={engine} command="openRunbook" icon={<FolderOpen />}>
-      <p className="welcome-way-title">Open Runbook</p>
+    <AppCommandWay engine={engine} command="openRunbook" waiting={waiting} icon={<FolderOpen />}>
+      <p className="welcome-way-title">Open Runbook…</p>
       <p>
-        Browse for a runbook file or directory, or press <kbd>&#8984;O</kbd>
+        Choose a runbook file or its folder, or press <kbd>{shortcutOf("O")}</kbd>
       </p>
     </AppCommandWay>
   )
 }
 
-export function OpenFromUrlWay({ open }: { readonly open: () => void }) {
+export function OpenFromUrlWay({
+  open,
+  waiting,
+}: {
+  readonly open: () => void
+  readonly waiting: boolean
+}) {
   return (
-    <div>
-      <button type="button" className="welcome-way" onClick={open}>
-        <Globe />
-        <div>
-          <p className="welcome-way-title">Open from URL</p>
-          <p>Paste a GitHub or GitLab URL to a runbook</p>
-        </div>
-      </button>
-    </div>
+    <WayButton onClick={open} waiting={waiting} icon={<Globe />}>
+      <p className="welcome-way-title">Open from URL…</p>
+      <p>Paste a GitHub or GitLab URL to a runbook</p>
+    </WayButton>
   )
 }
 
-export function InstallCliWay({ engine }: { readonly engine: EngineClient }) {
+export function useCliInstall(engine: EngineClient) {
   const [installing, setInstalling] = useState(false)
   const [said, setSaid] = useState<string | undefined>(undefined)
   const install = () => {
+    ignoreHeldKey()
     setSaid(undefined)
     setInstalling(true)
     Effect.runFork(
@@ -119,19 +139,62 @@ export function InstallCliWay({ engine }: { readonly engine: EngineClient }) {
       ),
     )
   }
+  return { installing, said, install }
+}
+
+type CliInstall = ReturnType<typeof useCliInstall>
+
+export function InstallCliWay({
+  cli: { installing, said, install },
+}: {
+  readonly cli: CliInstall
+}) {
   return (
     <WayButton onClick={install} waiting={installing} icon={<Terminal />} said={said}>
       <p className="welcome-way-title">
-        Install command line tool{" "}
+        <span>
+          Install the <code>runbooks</code> command
+        </span>
         {installing ? (
           <Loader2 className="welcome-way-mark animate-spin" />
         ) : (
           <Download className="welcome-way-mark" />
         )}
       </p>
-      <p>
-        Install the <code>runbooks</code> command in your PATH to open runbooks from the terminal
-      </p>
+      <p>Open runbooks from your terminal</p>
     </WayButton>
+  )
+}
+
+export function InstallCliLine({
+  cli: { installing, said, install },
+  waiting,
+}: {
+  readonly cli: CliInstall
+  readonly waiting: boolean
+}) {
+  const off = installing || waiting
+  return (
+    <div>
+      <p className="welcome-line">
+        {installing ? <Loader2 aria-hidden className="animate-spin" /> : <Terminal aria-hidden />}
+        <button
+          type="button"
+          className="welcome-link"
+          aria-disabled={off}
+          onClick={() => {
+            if (!off) install()
+          }}
+        >
+          Install the <code>runbooks</code> command
+        </button>{" "}
+        to open runbooks from your terminal.
+      </p>
+      {said !== undefined && (
+        <p role="alert" className="welcome-said">
+          {said}
+        </p>
+      )}
+    </div>
   )
 }

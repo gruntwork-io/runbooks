@@ -29,7 +29,11 @@ afterEach(async () => {
 
 const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
 
-const welcomeMain = () => fakeMain((tag) => (tag === "ListSessions" ? [] : undefined), STREAMS)
+const welcomeMain = () =>
+  fakeMain((tag) => {
+    if (tag === "ListSessions") return []
+    return tag === "ListSavedSessions" ? { sessions: [], more: false } : undefined
+  }, STREAMS)
 
 const HASH = `sha256:${"3".repeat(64)}`
 const OPEN = {

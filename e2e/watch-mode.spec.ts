@@ -60,7 +60,7 @@ async function closeRunbook({ app, page }: Launched): Promise<void> {
 async function openFromStartScreen(page: Page, name: string): Promise<void> {
   await page
     .getByRole("region", { name: "Recent sessions" })
-    .getByRole("button", { name: new RegExp(`\\(${name}\\)`) })
+    .getByRole("button", { name: new RegExp(`${name}$`) })
     .click()
   await expect(page.getByTestId("session-name")).toHaveText(name)
 }

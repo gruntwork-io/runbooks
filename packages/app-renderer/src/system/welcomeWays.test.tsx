@@ -21,11 +21,12 @@ afterEach(async () => {
 
 let openedFromUrl = 0
 
-const welcome = (answer: unknown = null, installed: () => unknown = () => null) => {
+const welcome = async (answer: unknown = null, installed: () => unknown = () => null) => {
   openedFromUrl = 0
-  const main = fakeMain((tag) =>
-    tag === "SendAppCommand" ? answer : tag === "InstallCli" ? installed() : undefined,
-  )
+  const main = fakeMain((tag) => {
+    if (tag === "ListSavedSessions") return { sessions: [], more: false }
+    return tag === "SendAppCommand" ? answer : tag === "InstallCli" ? installed() : undefined
+  })
   const scope = Effect.runSync(Scope.make())
   scopes.push(scope)
   const engine = Effect.runSync(Scope.provide(makeEngineClient(main.bridge), scope))
@@ -38,6 +39,7 @@ const welcome = (answer: unknown = null, installed: () => unknown = () => null) 
       version="0.31.0"
     />,
   )
+  await screen.findByRole("heading", { name: "Open a runbook to get started." })
   return main
 }
 
@@ -55,21 +57,21 @@ const installs = (main: ReturnType<typeof fakeMain>) =>
 const DEVELOPMENT_BUILD =
   "The 'runbooks' command can only be installed from an installed copy of Runbooks, not a development build."
 
-const installButton = () => screen.getByRole("button", { name: /^Install command line tool/ })
+const installButton = () => screen.getByRole("button", { name: /^Install the runbooks command/ })
 
 describe("the welcome screen's buttons", () => {
-  it("Open Runbook asks main to run the menu's action, and Install command line tool asks main to install, saying nothing once it has", async () => {
+  it("Open Runbook asks main to run the menu's action, and Install the runbooks command asks main to install, saying nothing once it has", async () => {
     const user = userEvent.setup()
-    const main = welcome()
+    const main = await welcome()
     await user.click(screen.getByRole("button", { name: /^Open Runbook/ }))
     await user.click(installButton())
     await until(() => sent(main).length === 1 && installs(main) === 1)
-    await until(() => !installButton().hasAttribute("disabled"))
+    await until(() => installButton().getAttribute("aria-disabled") === "false")
     expect(sent(main)).toEqual([{ command: "openRunbook" }])
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
-  it("says under Install command line tool, as an alert, why main couldn't install, and offers it again", async () => {
+  it("says under Install the runbooks command, as an alert, why main couldn't install, and offers it again", async () => {
     const user = userEvent.setup()
     const failed = fails({ _tag: "CliInstallError", message: DEVELOPMENT_BUILD })
     let answer: (value: unknown) => void = () => {}
@@ -79,11 +81,11 @@ describe("the welcome screen's buttons", () => {
         answer = resolve
       }),
     ]
-    const main = welcome(null, () => answers.shift())
+    const main = await welcome(null, () => answers.shift())
     await user.click(installButton())
     await until(() => screen.queryByRole("alert") !== null)
     expect(screen.getByRole("alert").textContent).toBe(DEVELOPMENT_BUILD)
-    expect(installButton()).toHaveProperty("disabled", false)
+    expect(installButton().getAttribute("aria-disabled")).toBe("false")
     expect(sent(main)).toEqual([])
     await user.click(installButton())
     await until(() => installs(main) === 2)
@@ -93,10 +95,10 @@ describe("the welcome screen's buttons", () => {
     expect(screen.getByRole("alert").textContent).toBe(DEVELOPMENT_BUILD)
   })
 
-  it("waits for main's answer: Install command line tool is disabled until it comes", async () => {
+  it("waits for main's answer: Install the runbooks command is disabled until it comes", async () => {
     const user = userEvent.setup()
     let answer: (value: unknown) => void = () => {}
-    const main = welcome(
+    const main = await welcome(
       null,
       () =>
         new Promise((resolve) => {
@@ -105,17 +107,17 @@ describe("the welcome screen's buttons", () => {
     )
     await user.click(installButton())
     await until(() => installs(main) === 1)
-    expect(installButton()).toHaveProperty("disabled", true)
+    expect(installButton().getAttribute("aria-disabled")).toBe("true")
     await user.click(installButton())
     answer(null)
-    await until(() => !installButton().hasAttribute("disabled"))
+    await until(() => installButton().getAttribute("aria-disabled") === "false")
     expect(installs(main)).toBe(1)
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
-  it("says under Install command line tool when the engine did not take it", async () => {
+  it("says under Install the runbooks command when the engine did not take it", async () => {
     const user = userEvent.setup()
-    welcome(null, () =>
+    await welcome(null, () =>
       fails({ _tag: "Forbidden", command: "InstallCli", origin: "agent", reason: "personOnly" }),
     )
     await user.click(installButton())
@@ -127,11 +129,11 @@ describe("the welcome screen's buttons", () => {
 
   it("Open from URL, after Open Runbook, opens the window's dialog for a link, and asks main nothing", async () => {
     const user = userEvent.setup()
-    const main = welcome()
+    const main = await welcome()
     const ways = screen.getAllByRole("button").map((button) => button.textContent)
     expect(ways.slice(0, 2)).toEqual([
-      "Open RunbookBrowse for a runbook file or directory, or press ⌘O",
-      "Open from URLPaste a GitHub or GitLab URL to a runbook",
+      "Open Runbook…Choose a runbook file or its folder, or press Ctrl+O",
+      "Open from URL…Paste a GitHub or GitLab URL to a runbook",
     ])
     await user.click(screen.getByRole("button", { name: /^Open from URL/ }))
     expect(openedFromUrl).toBe(1)
@@ -141,7 +143,7 @@ describe("the welcome screen's buttons", () => {
 
   it("says under Open Runbook when the engine did not take its command, and still offers it", async () => {
     const user = userEvent.setup()
-    welcome(
+    await welcome(
       fails({
         _tag: "Forbidden",
         command: "SendAppCommand",
@@ -155,6 +157,6 @@ describe("the welcome screen's buttons", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "Runbooks can't do that from this window, so nothing was asked of Runbooks. This is a fault in Runbooks: please report it. Details: SendAppCommand",
     )
-    expect(open).toHaveProperty("disabled", false)
+    expect(open.getAttribute("aria-disabled")).toBe("false")
   })
 })

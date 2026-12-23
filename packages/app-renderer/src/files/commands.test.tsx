@@ -145,7 +145,10 @@ describe("Show Files", () => {
   it("isn't listed with no runbook open, and there is no Files button", async () => {
     layout(true)
     const { user } = await windowOver(
-      fakeMain((tag) => (tag === "ListSessions" ? [] : undefined), STREAMS),
+      fakeMain((tag) => {
+        if (tag === "ListSessions") return []
+        return tag === "ListSavedSessions" ? { sessions: [], more: false } : undefined
+      }, STREAMS),
       "Open a runbook to get started.",
     )
     expect(globalThis.document.querySelector(".header-files")).toBeNull()

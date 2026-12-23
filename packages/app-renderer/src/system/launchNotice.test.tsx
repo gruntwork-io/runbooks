@@ -54,6 +54,7 @@ async function launched(first: LaunchNotice | null, sendFails = false) {
   const main = fakeMain(
     (tag) => {
       if (tag === "ListSessions") return []
+      if (tag === "ListSavedSessions") return { sessions: [], more: false }
       if (tag === "GetLaunchNotice") return held
       if (tag === "SendAppCommand")
         return sendFails

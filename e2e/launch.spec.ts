@@ -93,7 +93,7 @@ test.describe("launching the app", () => {
       await expect(welcome.getByRole("button")).toHaveText([
         /^Open Runbook/,
         /^Open from URL/,
-        /^Install command line tool/,
+        /^Install the runbooks command/,
       ])
       expect(await openRunbooks(page)).toEqual([])
     },
