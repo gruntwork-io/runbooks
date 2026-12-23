@@ -70,7 +70,9 @@ test.describe("TemplateInline in the window", () => {
       await expect(generated).toHaveAttribute("data-outcome", "success")
       const written = writtenNamed(userDataDir, "web.yaml")
       expect(written).toEqual([
-        expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/config\/web\.yaml$/),
+        expect.stringMatching(
+          /^v1[\\/]sessions[\\/]dirs[\\/][\w-]+[\\/]generated[\\/]config[\\/]web\.yaml$/,
+        ),
       ])
       expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe(
         "service:\n  name: web\n  port: 8080\n",
@@ -244,7 +246,9 @@ test.describe("TemplateInline's path that reads a sensitive value, in the window
     await byName.getByRole("button", { name: "Generate" }).click()
     await expect(byName).toHaveAttribute("data-status", "Done")
     expect(writtenNamed(userDataDir, "plain-name.txt")).toEqual([
-      expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/named\/plain-name\.txt$/),
+      expect.stringMatching(
+        /^v1[\\/]sessions[\\/]dirs[\\/][\w-]+[\\/]generated[\\/]named[\\/]plain-name\.txt$/,
+      ),
     ])
     expect(await pageHolds(page, RUN)).toBe(false)
     expect(await pageHolds(page, FIELD, "#runbook-block-form")).toBe(false)

@@ -158,11 +158,15 @@ compile-test-cli $target_os="" $target_arch="": _bun-install
 
 runbooks_test := "runbooks-test" + if os() == "windows" { ".exe" } else { "" }
 
-# Run a packaged app's runbooks-test on fixtures that use its bin and wasm folders
+# Run a packaged app's runbooks-test on fixtures that use its bin and wasm folders, and two that run scripts
 check-packaged-cli $bin_dir:
-    "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview
+    "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview blocks/command/testdata/end-to-end
     "$bin_dir/{{runbooks_test}}" test --test "reads the runbook's files from a fresh copy for each run" blocks/command/testdata/runbook-source-files
     env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
+
+[doc("Start the packaged app and check that it trusts a runbook, renders a file and writes one")]
+check-packaged-app: _bun-install
+    mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts --grep "renders each file once trusted"
 
 [positional-arguments]
 [doc("Start the app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]

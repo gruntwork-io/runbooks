@@ -158,6 +158,10 @@ jobs:
       - name: Check the packaged CLI
         run: just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 
+      - name: Check the packaged app
+        run: just check-packaged-app
+        timeout-minutes: 5
+
       - name: Verify macOS artifacts
         run: |
           set -euo pipefail
@@ -282,6 +286,11 @@ jobs:
       - name: Check the packaged CLI
         shell: bash
         run: just check-packaged-cli out/win-unpacked/resources/bin
+
+      - name: Check the packaged app
+        shell: bash
+        run: just check-packaged-app
+        timeout-minutes: 5
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

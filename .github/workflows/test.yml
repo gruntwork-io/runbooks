@@ -390,6 +390,29 @@ jobs:
         shell: bash
         run: just check-packaged-cli resources/bin
 
+      - name: Build the app
+        shell: bash
+        run: just build
+
+      - name: Package the app
+        shell: bash
+        run: mise x node -- npx electron-builder --dir --publish never
+
+      - name: Check the packaged app
+        shell: bash
+        run: just check-packaged-app
+        timeout-minutes: 5
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-packaged-windows-results
+          path: |
+            e2e/test-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
       - name: Check the fixtures out with LF
         if: ${{ !cancelled() }}
         run: bun test scripts/source/fixture-line-endings.test.ts

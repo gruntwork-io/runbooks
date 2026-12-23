@@ -2259,6 +2259,40 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
       "just check-packaged-cli out/mac-arm64/",
     )
   })
+
+  it("starts the packaged app on macOS and Windows after packaging it and checking its CLI, in a step with no secret that can't be skipped or fail unnoticed", () => {
+    const starts = Object.keys(isRecord(jobs) ? jobs : {}).flatMap((job) => {
+      const runs = stepsOf(job).map((each) => {
+        const run = at(each, "run")
+        return typeof run === "string" ? run : ""
+      })
+      const packaged = runs.findIndex((run) => /\bnpx electron-builder\b/u.test(run))
+      const cliChecked = runs.findIndex((run) => /\bjust check-packaged-cli\b/u.test(run))
+      return stepsOf(job).flatMap((each, index) =>
+        /\bjust check-packaged-app\b/u.test(runs[index]!)
+          ? [
+              {
+                job,
+                inOrder: packaged >= 0 && packaged < cliChecked && cliChecked < index,
+                env: at(each, "env"),
+                if: at(each, "if"),
+                continueOnError:
+                  at(each, "continue-on-error") ?? at(at(jobs, job), "continue-on-error"),
+              },
+            ]
+          : [],
+      )
+    })
+    expect(starts).toEqual(
+      ["build-macos", "build-windows"].map((job) => ({
+        job,
+        inOrder: true,
+        env: undefined,
+        if: undefined,
+        continueOnError: undefined,
+      })),
+    )
+  })
 })
 
 describe("Permissions in release.yml", () => {
