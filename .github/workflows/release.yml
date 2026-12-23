@@ -158,6 +158,10 @@ jobs:
       - name: Check the packaged CLI
         run: just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 
+      - name: Check the installed command
+        timeout-minutes: 2
+        run: just check-installed-command out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks
+
       - name: Check the packaged app
         run: just check-packaged-app
         timeout-minutes: 5

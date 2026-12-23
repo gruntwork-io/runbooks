@@ -263,7 +263,6 @@ const reachLogin = {
     ),
   }),
   references: {},
-  cosmetic: [],
   reach: {
     prop: "tenants",
     level: "account",

@@ -12,6 +12,9 @@
     "types": ["bun-types"],
     "erasableSyntaxOnly": true,
     "paths": {
+      // app-main: packages/app-main. For scripts/cli/, which writes the launchers the app installs.
+      "@runbooks/app-main/cliInstall": ["./packages/app-main/src/system/cliInstall.ts"],
+
       // app-renderer: packages/app-renderer. The window's own tests and its build import it
       // by relative path; these are for the tests in scripts/, which open it beside the registry.
       "@runbooks/app-renderer/app": ["./packages/app-renderer/src/app.tsx"],

@@ -66,7 +66,7 @@ A block that writes files, such as [Template](/authoring/blocks/template/#genera
 
 ### Over stdio
 
-`runbooks mcp --app` serves the tools on stdio and forwards each call to the app:
+`runbooks mcp --app` serves the tools on stdio and forwards each call to the app. It needs the [`runbooks` command](/intro/installation/#installing-the-runbooks-command). If you haven't installed it yet, or did so with an earlier version of Runbooks, install it first:
 
 ```bash
 claude mcp add runbooks -- runbooks mcp --app
@@ -176,9 +176,9 @@ claude mcp add runbooks-headless -- runbooks mcp ./path/to/runbook
 - **It trusts the runbooks you name, as you.** `runbooks mcp <runbook>...` opens each runbook you name and trusts it, as you would by confirming its trust banner, so the agent can run its scripts. Name only runbooks you would run yourself. `open_session` at the path you named answers with its open, trusted session, unless the runbook or a file its blocks name changed since. Any other runbook the agent opens isn't trusted, and runs nothing.
 - **It asks no approval.** There is no window to ask in: agent access is on, `confirmAgentRuns` is off, and each `run_block` starts its run at once.
 - **Its tools say so.** The instructions and tool descriptions it serves tell the agent that no window is open: nothing awaits approval, and a block's question is the agent's to answer, with `answer: { choice, subject }`, a choice that isn't `personOnly` and the subject the question shows, or by changing the values that led to it. They never send it to wait for an answer from a window, and `wait_for_block` says not to wait for one.
-- **Its files.** Each session's working folder is under a new temporary folder, which it names on stderr and keeps. The credentials its auth blocks signed in with, and the scripts it ran, go when it ends.
+- **Its files.** Each session's working folder is under a new temporary folder, which it names on stderr. It keeps that folder when something was written in a working folder, and removes it otherwise. The credentials its auth blocks signed in with, and the scripts it ran, go when it ends.
 - **Its copy of the runbook's folder.** A script's `$RUNBOOK_SOURCE_FILES` copies the folder as it was when the runbook opened. An agent can't reload a session, and the watch modes it can use reload nothing, so after you edit a helper file, restart `runbooks mcp`.
 - **Its output.** Only MCP goes to stdout; anything it says to you goes to stderr. A message over 4 MiB closes the connection, and it exits `2`, where a closed stdin exits `0`, so whatever started it can tell the two apart. The 4 MiB is what it holds unread at once, a message not yet ended and the chunk read after it, so a message just under 4 MiB can reach it.
-- **When it ends.** It stops when the agent closes its stdin, at Ctrl-C or SIGTERM, or when its terminal closes, unless `nohup` started it. That stops what still runs, each script with 5 seconds to clean up. A second Ctrl-C or SIGTERM ends it at once: it kills the scripts still running, and removes its temporary files, all but the working folders. A process that outlived its script goes on, and the folder it writes to may stay.
+- **When it ends.** It stops when the agent closes its stdin, at Ctrl-C or SIGTERM, or when its terminal closes, unless `nohup` started it. That stops what still runs, each script with 5 seconds to clean up. A second Ctrl-C or SIGTERM ends it at once: it kills the scripts still running, and removes its temporary files, all but working folders something was written in. A process that outlived its script goes on, and the folder it writes to may stay.
 
 Its tools are the [same](#tools) as the app's.

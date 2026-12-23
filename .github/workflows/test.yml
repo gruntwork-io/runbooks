@@ -301,7 +301,7 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 65
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -325,9 +325,9 @@ jobs:
         timeout-minutes: 10
         run: .github/scripts/ci/apt-tries.sh bunx playwright install-deps chromium
 
-      - name: Install Xvfb
+      - name: Install Xvfb and FUSE
         timeout-minutes: 10
-        run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb libfuse2t64 fuse3
 
       - name: Run the specs tagged @packaged against the package
         run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just test-e2e-packaged
@@ -336,10 +336,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: just check-packaged-cli out/linux-unpacked/resources/bin
 
-      - name: Make the .deb from the packaged app
+      - name: Make the .deb and the AppImage from the packaged app
         if: ${{ !cancelled() }}
         timeout-minutes: 5
-        run: mise x node -- npx electron-builder --linux deb --x64 --prepackaged out/linux-unpacked --publish never -c.deb.compression=zst
+        run: mise x node -- npx electron-builder --linux deb AppImage --x64 --prepackaged out/linux-unpacked --publish never -c.deb.compression=zst
 
       # Ubuntu 22.04 and 24.04 name some of the app's libraries differently.
       - name: Install the .deb in bare Ubuntu containers
@@ -371,6 +371,16 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" .github/scripts/ci/deb-command.sh testdata/sample-runbooks/my-first-runbook
+
+      - name: Check the .deb's installed command
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: just check-installed-command /usr/bin/runbooks
+
+      - name: Check the AppImage's installed command
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: just check-installed-command out/*.AppImage
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -427,6 +437,11 @@ jobs:
         shell: bash
         run: just check-packaged-app
         timeout-minutes: 5
+
+      - name: Check the installed command
+        shell: bash
+        timeout-minutes: 2
+        run: just check-installed-command out/win-unpacked/Runbooks.exe
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

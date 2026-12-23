@@ -27,7 +27,7 @@ import {
 } from "./form.ts"
 import { hold, reveal } from "./held.ts"
 import { linkedValue } from "./linked.ts"
-import { LIMITS } from "./protocol.ts"
+import { FieldView, LIMITS } from "./protocol.ts"
 
 const toyRender: FormSources["render"] = (template, variables) => {
   let renders = true
@@ -317,6 +317,67 @@ describe("a field's view", () => {
       { kind: "regex", pattern: "^[A-Z]{3}$", message: "three capitals" },
       length(3, 3),
     ])
+  })
+})
+
+describe("the fields of a form as a client reads them", () => {
+  const Views = Schema.toCodecJson(Schema.Array(FieldView))
+  const sent = (form: Form, sources: FormSources) => {
+    const views = fieldViews(form, sources)
+    const read = Schema.decodeUnknownSync(Views)(
+      JSON.parse(JSON.stringify(Schema.encodeSync(Views)(views))),
+    )
+    expect(read).toEqual(views)
+    return views.map(({ name, default: start, linkedDefault, parts }) => [
+      name,
+      start !== undefined,
+      linkedDefault,
+      parts?.length,
+    ])
+  }
+  const REGION = "{{ .Region }}"
+  const pairs = LIMITS.maxValues / 2
+  const form = formOf(
+    toyFormSpec([
+      field("Region", { default: "us" }),
+      field("Linked", { default: REGION }),
+      field("Secret", { default: REGION, sensitive: true }),
+      field("SecretList", { type: "list", default: [REGION], sensitive: true }),
+      field("Locked", { default: REGION, locked: true }),
+      field("Most", {
+        type: "map",
+        default: Object.fromEntries(
+          Array.from({ length: pairs }, (_, n) => [`${n}${REGION}`, REGION]),
+        ),
+      }),
+    ]),
+  )
+
+  it("are taken with the most parts a value may hold, a linked default that is sensitive, and one that is locked", () => {
+    expect(sent(form, NONE)).toEqual([
+      ["Region", true, false, undefined],
+      ["Linked", true, true, 1],
+      ["Secret", false, false, undefined],
+      ["SecretList", false, false, undefined],
+      ["Locked", true, true, 1],
+      ["Most", true, true, pairs],
+    ])
+  })
+
+  it("are taken where another form gives each value, with no default and no parts", () => {
+    const given: FormSources = {
+      ...NONE,
+      inherits: true,
+      field: (name) => ({ _tag: "Ready", value: hold(name.startsWith("Secret"), "given") }),
+    }
+    expect(sent(form, given)).toEqual(
+      ["Region", "Linked", "Secret", "SecretList", "Locked", "Most"].map((name) => [
+        name,
+        false,
+        false,
+        undefined,
+      ]),
+    )
   })
 })
 

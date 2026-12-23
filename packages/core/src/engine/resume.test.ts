@@ -2289,6 +2289,31 @@ describe("the saved sessions", () => {
   const opens = engineDo((engine) => engine.listSessions)
   const FINISHING = `${FORM}\n\n<Wrap id="done" />`
 
+  it("lists only the LIMITS.maxSavedSessions used last, and says when there are more", async () => {
+    const on = machine(FORM)
+    const row = (n: number) => ({
+      ...savedRow(`0199a5c2-7e3b-7c4d-9a1f-${String(n).padStart(12, "0")}`, `saved-${n}`),
+      usedAt: Date.now() - n * 1_000,
+    })
+    const read = Effect.map(list, ({ sessions, more }) => ({
+      names: sessions.map(({ name }): string => name),
+      more,
+    }))
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        for (let n = 0; n < LIMITS.maxSavedSessions; n++)
+          yield* Effect.promise(() => putSession(on, row(n)))
+        const full = yield* read
+        yield* Effect.promise(() => putSession(on, row(LIMITS.maxSavedSessions)))
+        return { full, over: yield* read }
+      }),
+    )
+    const names = Array.from({ length: LIMITS.maxSavedSessions }, (_, n) => `saved-${n}`)
+    expect(found.full).toEqual({ names, more: false })
+    expect(found.over).toEqual({ names, more: true })
+  })
+
   it("lists every runbook's, the most recently used first, saying which is open, finished, or has no runbook", async () => {
     const on = machine(FINISHING)
     await putSession(on, {
@@ -5420,7 +5445,6 @@ describe("resuming a credential", () => {
           props: Schema.Struct({ variables: Schema.Array(ToyField) }),
           children: { kind: "yaml", prop: "variables" },
           references: {},
-          runbookFiles: () => [],
           ignoredSettings: () => [],
           effects: [],
           outputs: () => ({}),

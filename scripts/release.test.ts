@@ -1941,6 +1941,30 @@ describe("release.yml's electron-builder runs", () => {
   })
 })
 
+describe("Build macOS in release.yml: the installed command", () => {
+  it("is checked on the packaged app, in a step with no secret that can't be skipped or fail unnoticed", () => {
+    const steps = stepsOf("build-macos")
+    const command =
+      "just check-installed-command out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks"
+    const checks = steps.filter((step) => at(step, "run") === command)
+    const packaging = steps.findIndex((step) => at(step, "name") === "Package for macOS")
+    expect(checks.length).toBe(1)
+    expect(packaging).toBeGreaterThan(-1)
+    expect(steps.indexOf(checks[0])).toBeGreaterThan(packaging)
+    expect({
+      keys: Object.keys(checks[0] ?? {}).sort(),
+      limit: at(checks[0], "timeout-minutes"),
+      jobEnv: at(at(jobs, "build-macos"), "env"),
+      jobContinues: at(at(jobs, "build-macos"), "continue-on-error"),
+    }).toEqual({
+      keys: ["name", "run", "timeout-minutes"],
+      limit: 2,
+      jobEnv: undefined,
+      jobContinues: undefined,
+    })
+  })
+})
+
 describe("release.yml's uploaded artifacts and the checksums of them", () => {
   const uploaded = Object.keys(jobs as object)
     .flatMap((job) => stepsOf(job))
