@@ -7,27 +7,39 @@ import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
 import { sectionsOf } from "./palette/sections.ts"
 import { usePublished } from "./palette/windowCommands.ts"
+import type { Place } from "./place.ts"
+import { useReturning } from "./returning.ts"
 import { TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
 
 export function Runbook({
   session,
   document: opened,
+  place,
 }: {
   readonly session: SessionSummary
   readonly document: DocumentView
+  readonly place?: Place | undefined
 }) {
   const document = useDocument() ?? opened
   const unknown = [...unknownParts(document.tree)]
   const hidden = unknown.reduce((total, [, count]) => total + count, 0)
   const ended = useEnded()
   const instructionMode = useInstructionMode()
-  const pages = usePages(document)
+  const pages = usePages(document, place?.page)
   const sections = sectionsOf(document)
+  const article = useReturning({
+    session: session.session,
+    document,
+    sections,
+    moves: pages.moves,
+    moved: pages.moved,
+    place,
+  })
   usePublished("navigation", navigationOf(sections.list, pages.moves, pages.pages))
   return (
     <PagesContext value={pages.pages}>
-      <article className="runbook markdown-body">
+      <article className="runbook markdown-body" ref={article}>
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? (
           <p className="instruction-mode">

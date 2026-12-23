@@ -108,4 +108,23 @@ test.describe("DirPicker in the window", () => {
     await expect(setup).toHaveAttribute("data-status", "Done")
     await expect(setup).toHaveAttribute("data-outcome", "success")
   })
+
+  test("in instruction mode, a session never trusted says to type the path, and not that it waits for trust", async ({
+    launch,
+  }) => {
+    const { page } = await launch({
+      args: [testdata("root-dir")],
+      settings: { instructionMode: true },
+    })
+    await expectCleanRunbook(page)
+    const target = page.locator("#runbook-block-target")
+    await expect(
+      target.getByText(
+        "Instruction mode lists folders only in a session you trusted before: type the path.",
+      ),
+    ).toBeVisible()
+    await expect(target).toHaveAttribute("data-status", "Blocked")
+    await expect(page.getByText("Waiting for you to trust this runbook.")).toHaveCount(0)
+    await expect(page.locator(".block-blockers")).toHaveCount(0)
+  })
 })

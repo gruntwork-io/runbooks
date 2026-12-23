@@ -41,11 +41,14 @@ const runbooksValidate = (files: Record<string, string>, name: string) => {
   return { code: ran.status, stdout: ran.stdout }
 }
 
-const runbooksTest = (runbook: string | Record<string, string>, name = "runbook") => {
+const runbooksTest = (
+  runbook: string | Record<string, string>,
+  name = "runbook",
+  tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-")),
+) => {
   const at = typeof runbook === "string" ? runbook : nodePath.join(folder, name)
   if (typeof runbook !== "string") writeFiles(at, runbook)
   const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
-  const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
   const ran = spawnSync(
     "/bin/bash",
     [
@@ -352,6 +355,93 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(1)
     for (const part of ["w0rd", "s3cr3t", 'pa"ss', 'pa\\"ss']) expect(out).not.toContain(part)
   })
+})
+
+describe("runbooks test, on a template whose files' names leave the runbook's folder and come back in", () => {
+  const bytesAndTimes = (root: string): ReadonlyArray<string> =>
+    nodeFs
+      .readdirSync(root, { recursive: true, encoding: "utf8" })
+      .sort()
+      .map((name) => {
+        const stat = nodeFs.lstatSync(nodePath.join(root, name))
+        return stat.isFile()
+          ? `${name} ${stat.mtimeMs} ${nodeFs.readFileSync(nodePath.join(root, name), "base64")}`
+          : name
+      })
+
+  const ranIn = (path: (rb: string) => string, url: (rb: string) => string) => {
+    const d = nodeFs.mkdtempSync(nodePath.join(folder, "place-"))
+    const rb = nodePath.join(d, "outer", "rb")
+    const tmp = nodePath.join(d, "tmp")
+    nodeFs.mkdirSync(tmp)
+    const equals = (file: string, value: string) => [
+      "          - type: file_equals",
+      `            path: ${file}`,
+      `            value: ${JSON.stringify(value)}`,
+    ]
+    writeFiles(rb, {
+      "runbook.mdx": `<Template id="t" path="${path(rb)}" />`,
+      "runbook_test.yml": testFile(
+        [
+          "      - block: t",
+          "        expect: success",
+          "        assertions:",
+          ...equals("a.txt", "one\n"),
+          ...equals("dep/d.txt", "d\n"),
+          "",
+        ].join("\n"),
+      ),
+      "templates/t/boilerplate.yaml": [
+        "variables:",
+        "  - name: Name",
+        "    default: one",
+        "dependencies:",
+        "  - name: dep",
+        `    template-url: ${JSON.stringify(url(rb))}`,
+        "    output-folder: dep",
+        "",
+      ].join("\n"),
+      "templates/t/a.txt": "{{ .Name }}\n",
+      "templates/shared/boilerplate.yml": "variables: []\n",
+      "templates/shared/d.txt": "d\n",
+    })
+    const before = bytesAndTimes(d)
+    const { code, out } = runbooksTest(rb, "place", tmp)
+    return { code, out, before, after: bytesAndTimes(d) }
+  }
+
+  const pastTheRoot = (at: string) => `${"../".repeat(30)}${at.slice(1)}`
+
+  it.each<[string, (rb: string) => string]>([
+    ["climbs past the root and back in", (rb) => pastTheRoot(`${rb}/templates/t`)],
+    ["climbs two folders up and back in", () => "../../outer/rb/templates/t"],
+    ["climbs out of the folder and back in", () => "../rb/templates/t"],
+    ["is absolute", (rb) => `${rb}/templates/t`],
+    ["has a `..` that stays inside", () => "./templates/../templates/t"],
+    ["is plain", () => "templates/t"],
+  ])(
+    "renders the same files when its `path` %s, writing nothing in the runbook's folder and leaving nothing in the temporary one",
+    (_what, path) => {
+      const { code, out, before, after } = ranIn(path, () => "../shared")
+      expect(out).toContain("Results: 1 passed, 0 failed")
+      expect(code).toBe(0)
+      expect(after).toEqual(before)
+    },
+  )
+
+  it.each<[string, (rb: string) => string]>([
+    ["climbs past the root and back in", (rb) => pastTheRoot(`${rb}/templates/shared`)],
+    ["climbs two folders up and back in", () => "../../../../outer/rb/templates/shared"],
+    ["climbs out of the folder and back in", () => "../../../rb/templates/shared"],
+  ])(
+    "refuses to render when a dependency's `template-url` %s, writing nothing in the runbook's folder and leaving nothing in the temporary one",
+    (_what, url) => {
+      const { code, out, before, after } = ranIn(() => "templates/t", url)
+      expect(out).toContain("a folder outside the runbook's folder")
+      expect(code).toBe(1)
+      expect(after).toEqual(before)
+    },
+  )
 })
 
 describe("runbooks validate, on a template's dependencies", () => {

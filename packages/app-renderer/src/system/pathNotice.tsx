@@ -5,6 +5,7 @@ import type { EngineClient, LoginPathState } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted } from "../defect.ts"
 import { Dismiss } from "../sessions/notices.tsx"
 import { makeStore, type Store } from "../store.ts"
+import { readPage, writePage } from "./pageStorage.ts"
 
 export interface Dismissals {
   readonly get: () => number | undefined
@@ -15,20 +16,10 @@ const DISMISSED_KEY = "runbooks.pathNotice.dismissed"
 
 export const sessionDismissals = (): Dismissals => ({
   get: () => {
-    try {
-      const failure = Number(window.sessionStorage.getItem(DISMISSED_KEY))
-      return Number.isInteger(failure) && failure > 0 ? failure : undefined
-    } catch {
-      return undefined
-    }
+    const failure = Number(readPage(DISMISSED_KEY))
+    return Number.isInteger(failure) && failure > 0 ? failure : undefined
   },
-  set: (failure) => {
-    try {
-      window.sessionStorage.setItem(DISMISSED_KEY, String(failure))
-    } catch {
-      /* sessionStorage can refuse a write: a reload then shows the notice again. */
-    }
-  },
+  set: (failure) => writePage(DISMISSED_KEY, String(failure)),
 })
 
 export interface PathNoticeView {

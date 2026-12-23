@@ -1,10 +1,10 @@
-export interface Listeners {
-  readonly add: (listener: () => void) => () => void
-  readonly notify: () => void
+export interface Listeners<A = void> {
+  readonly add: (listener: (told: A) => void) => () => void
+  readonly notify: (told: A) => void
 }
 
-export function makeListeners(): Listeners {
-  const listeners = new Set<() => void>()
+export function makeListeners<A = void>(): Listeners<A> {
+  const listeners = new Set<(told: A) => void>()
   return {
     add: (listener) => {
       listeners.add(listener)
@@ -12,8 +12,8 @@ export function makeListeners(): Listeners {
         listeners.delete(listener)
       }
     },
-    notify: () => {
-      for (const listener of listeners) listener()
+    notify: (told) => {
+      for (const listener of listeners) listener(told)
     },
   }
 }
