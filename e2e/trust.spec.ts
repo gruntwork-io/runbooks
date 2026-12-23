@@ -94,7 +94,7 @@ test.describe("the trust notice", () => {
     const { page } = await launch({ args: [runbook("previews")] })
     await expectCleanRunbook(page)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    const block = page.locator(".template-inline")
+    const block = page.getByRole("region", { name: "<TemplateInline> block" })
     await expect(prompt).toContainText(
       "None of its steps says that it changes this computer or uses the network.",
     )
