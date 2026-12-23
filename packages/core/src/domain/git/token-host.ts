@@ -145,16 +145,18 @@ const tokenOf = (
       host: undefined,
       isFor: `for no host, as ${envSources.get(blanked) ?? "no block"} set ${blanked} blank and ${source ?? "no block"} gave ${variable}`,
     }
-  if (binding.variable === undefined)
-    return { ...found, host: binding.host, isFor: `for ${binding.host}` }
-  const hostSource = envSources.get(binding.variable)
+  const setBy =
+    binding.variable ??
+    (source === undefined ? hosts.find((name) => envSources.has(name)) : undefined)
+  if (setBy === undefined) return { ...found, host: binding.host, isFor: `for ${binding.host}` }
+  const hostSource = envSources.get(setBy)
   if (hostSource !== source)
     return {
       ...found,
       host: undefined,
-      isFor: `for no host, as ${hostSource ?? "no block"} gave ${binding.variable} and ${source ?? "no block"} gave ${variable}`,
+      isFor: `for no host, as ${hostSource ?? "no block"} gave ${setBy} and ${source ?? "no block"} gave ${variable}`,
     }
-  return { ...found, host: binding.host, isFor: `for ${binding.host}, as ${binding.variable} says` }
+  return { ...found, host: binding.host, isFor: `for ${binding.host}, as ${setBy} says` }
 }
 
 /** A token the runbook gives, blank too, takes the place of the person's own tokens and hosts of its provider. */

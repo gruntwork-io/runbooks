@@ -168,9 +168,13 @@ describe("variablesTokens", () => {
         isFor: "for no host, as script gave GH_HOST and login gave GH_ENTERPRISE_TOKEN",
       }),
     ])
-    expect(read({ GITHUB_TOKEN: "t", GH_HOST: "ghe.acme.dev" }, { GH_HOST: "script" })).toEqual([
-      expect.objectContaining({ host: "github.com" }),
-    ])
+    for (const block of [BLOCK_ENV, "login"])
+      expect(
+        read(
+          { GITHUB_TOKEN: "t", GH_HOST: "ghe.acme.dev" },
+          { GITHUB_TOKEN: block, GH_HOST: "script" },
+        ),
+      ).toEqual([expect.objectContaining({ host: "github.com", isFor: "for github.com" })])
   })
   it("binds a token to no host when another block, or the block's own env, set a variable that would name its host blank", () => {
     const blank = (
@@ -282,10 +286,8 @@ describe("variablesTokens", () => {
     ["GITLAB_TOKEN", "GL_HOST"],
   ])("binds the person's own %s to no host the runbook names in %s", (token, variable) => {
     for (const block of [BLOCK_ENV, "script"])
-      for (const own of [{}, { [variable]: "acme.ghe.com" }])
-        expect(
-          read({ [token]: "own", ...own, [variable]: "other.ghe.com" }, { [variable]: block }),
-        ).toEqual([
+      for (const host of ["other.ghe.com", "ghe.other.dev"])
+        expect(read({ [token]: "own", [variable]: host }, { [variable]: block }), host).toEqual([
           expect.objectContaining({
             host: undefined,
             isFor: `for no host, as ${block} gave ${variable} and no block gave ${token}`,

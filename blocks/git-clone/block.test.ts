@@ -4732,6 +4732,15 @@ describe("the token a clone sends", () => {
       { sources: { GITHUB_HOST: "script" } },
     )
     expect(unnamed.sent).toBeUndefined()
+    const server = await cloneOf(
+      REPO_URL,
+      { GITHUB_TOKEN: TOKEN, GH_HOST: "ghe.acme.dev" },
+      { sources: { GH_HOST: "script" } },
+    )
+    expect(server.sent).toBeUndefined()
+    expect(server.logs).toContain(
+      "The clone sends no token: GITHUB_TOKEN is for no host, as script gave GH_HOST and no block gave GITHUB_TOKEN.",
+    )
     const gitlab = await cloneOf(
       EVIL,
       { GITLAB_TOKEN: TOKEN, GL_HOST: "evil.example" },
@@ -5454,6 +5463,16 @@ describe("a person's own forge token, under a host the block's own env names", (
         url: "https://other.ghe.com/acme/infra.git",
         person: { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" },
         own: { GH_HOST: "other.ghe.com" },
+      },
+      {
+        url: REPO_URL,
+        person: { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" },
+        own: { GH_HOST: "ghe.other.dev" },
+      },
+      {
+        url: REPO_URL,
+        person: { GITHUB_TOKEN: TOKEN },
+        own: { GH_HOST: "ghe.other.dev" },
       },
       {
         url: "https://code.example.org/acme/infra.git",
