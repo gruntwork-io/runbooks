@@ -4978,6 +4978,41 @@ describe("resuming a credential", () => {
     })
   })
 
+  it("still hides, in the reopened session, an unmarked output that holds a secret of the login, also where the login can't be read again", async () => {
+    const naming = (): ScriptedProvider => ({
+      ...inEnvironment(),
+      env: Effect.succeed({
+        ...CLOUD_ENV,
+        values: CLOUD_ENV.values.map((value) =>
+          value.name === "CLOUD_ACCOUNT"
+            ? { ...value, name: "account", value: Redacted.make("tok-SECRET"), to: ["output"] }
+            : value,
+        ),
+      }),
+    })
+    const unread = (): ScriptedProvider => ({
+      ...naming(),
+      detect: () => Effect.fail(new CredentialError({ kind: "network", message: "Offline." })),
+      env: Effect.fail(new CredentialError({ kind: "notSignedIn", message: "Sign in first." })),
+    })
+    for (const again of [naming, unread]) {
+      const on = machine(PINNED)
+      await start(on, signedIn, { providers: { cloud: naming } })
+      const outputs = await start(
+        on,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("cloud", "Ready")
+          return yield* engine.getOutputs({ session: rb.view.session })
+        }),
+        { providers: { cloud: again } },
+      )
+      expect(outputs).toEqual({ cloud: { account: { _tag: "Hidden" } } })
+    }
+  })
+
   it("brings a login that has no role back Ready once trusted, without listing a role", async () => {
     const on = machine('<CloudLogin id="cloud" account="111" />')
     await start(on, signedIn, {

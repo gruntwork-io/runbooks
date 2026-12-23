@@ -897,6 +897,26 @@ describe("the tenants a task names in envFrom, checked against the block that li
       },
     )
 
+    const STEP = `<Needy id="a" azureAuthId="az-one" azureTenants={[
+      "landing zone",
+      /* for the invoices */ 'billing',
+    ]} />`
+
+    it.each([
+      ["the sign-in is further down the page", [STEP, CLOUD], []],
+      [
+        "the sign-in has a wrong prop of its own",
+        [CLOUD.replace('title="t"', "title={5}"), STEP],
+        ["title"],
+      ],
+    ])("gives it when %s, from names on several lines", (_, page, others) => {
+      const errors = errorsIn(...page)
+      expect(errors.map(({ prop }) => prop)).toEqual([...others, "azureTenants"])
+      expect(errors.at(-1)?.message).toBe(
+        '`azureTenants` is part of `envFrom` now. In place of `azureAuthId` and `azureTenants`, write envFrom={[{ id: "az-one", tenants: ["landing zone", "billing"] }]}.',
+      )
+    })
+
     const NAME_IT =
       '`azureTenants` is part of `envFrom` now. Name the <AzureAuth> block that lists them in an entry of `envFrom`, with the names beside its id: { id: "<its id>", tenants: ["billing"] }.'
 
