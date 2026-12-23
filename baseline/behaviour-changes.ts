@@ -72,6 +72,7 @@ export type BehaviourChange =
   | "cliTokenFiles"
   | "signInPrefix"
   | "signInIds"
+  | "signInSourceOutputs"
   | "envFromTargets"
 
 interface Change {
@@ -521,6 +522,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Each is a configuration error when the runbook or its test file opens: a prefix is upper-case letters, digits and _, starting with a letter and ending with _",
     unpinned:
       "No baseline fixture or old e2e spec writes another kind: testdata/ has PROD_, CI_ and RUNBOOKS_TEST_. blocks/index.test.ts tests each sign-in block, and packages/cli/src/testFile.test.ts env_prefix.",
+  },
+  signInSourceOutputs: {
+    before:
+      "A block declared no outputs: a sign-in block with a { block } source took whatever name=value lines that block's script wrote. When they held no login, or the block never gives one, such as a GitClone, it went on to the next source in its list",
+    after:
+      "A source block that doesn't declare the outputs the sign-in needs is a configuration error when the runbook opens, and so is one that never gives a login. Both also stop a runbook that signs in today through another source in the same list: taking the block out of the list is enough there",
+    unpinned:
+      "No baseline fixture or old e2e spec has such a source: the block sources in testdata/feature-demos/aws-auth and testdata/feature-demos/google-auth declare names that sign in. packages/core/src/document/graph.test.ts and each sign-in block's block.test.ts test it.",
   },
   signInIds: {
     before:

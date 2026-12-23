@@ -116,6 +116,18 @@ To update, add `outputs` to each Command, Check or Finish whose outputs another 
 <Command id="deploy" env={{ TAG: "{{ .outputs.build.tag }}" }} command='echo "Deploying $TAG"' />
 ```
 
+A sign-in block that takes its credentials from a block, with `detectCredentials={[{ block: "..." }]}`, needs that block to declare them too. When it doesn't, the configuration error names that block, what it declares and the outputs it lacks:
+
+```mdx
+{/* Earlier */}
+<Command id="assume-role" path="assume-role.sh" />
+<AwsAuth id="prod" title="Sign in to prod" detectCredentials={[{ block: "assume-role" }]} />
+
+{/* Now */}
+<Command id="assume-role" outputs={["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"]} path="assume-role.sh" />
+<AwsAuth id="prod" title="Sign in to prod" detectCredentials={[{ block: "assume-role" }]} />
+```
+
 A line in `$RUNBOOK_OUTPUT` or `$RUNBOOK_ENV` that Runbooks can't read now fails the run, naming the line. Earlier versions skipped it. See [Block outputs](/authoring/blocks/command/) on the Command page for the format.
 
 ## A block that works in a repository names it

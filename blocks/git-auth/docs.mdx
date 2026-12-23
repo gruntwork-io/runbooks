@@ -308,6 +308,7 @@ Each of these is a configuration error, which shows in the block's place:
 
 - a `{ block }` source whose id no block has, such as a misspelled one.
 - a `{ block }` source that names a block that doesn't run, such as an Inputs form or another sign-in block. See [A source must run](#a-source-must-run).
+- a `{ block }` source that names a block that doesn't declare the outputs the sign-in needs. See [A source must run](#a-source-must-run).
 - two `{ block }` sources.
 
 ### A source must run
@@ -330,6 +331,23 @@ The script writes the token as a sensitive output:
 ```bash
 echo "sensitive:GITHUB_TOKEN=$TOKEN" >> "$RUNBOOK_OUTPUT"
 ```
+
+#### What the source block declares
+
+The source block lists in `outputs` the names its script writes, and Runbooks keeps only those. It must declare a token the block can take:
+
+| The block declares | The token |
+|--------------------|-----------|
+| `GITHUB_TOKEN` or `GH_TOKEN` | A GitHub token |
+| `GITLAB_TOKEN` | A GitLab token |
+
+A block locked to one provider takes only that provider's: `<GitHubAuth>`, `<GitLabAuth>`, or a GitAuth with `hideProviderSelect`, a `host` or an `instanceUrl`. Any other GitAuth takes either. So does one locked by `hideProviderSelect` or `host` to a `provider` that reads a value, as that value isn't known when the runbook opens.
+
+A source block that declares no token the block can take is a configuration error when the runbook opens. So is a block that runs but has no `outputs` prop to declare them in, such as a `<GitClone>` or a `<Template>`.
+
+The host is optional: `GITHUB_HOST` or `GITLAB_HOST`. Without it, the token is for the host the block pins, or else for `github.com` or `gitlab.com`.
+
+An optional name that the script writes and the block doesn't declare is dropped, with a line in the run's log.
 
 #### Moving from a GitAuth source
 

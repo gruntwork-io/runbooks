@@ -173,6 +173,10 @@ export interface FakeScript {
   readonly tokenTo?: ReadonlyArray<"env" | "output">
   readonly moreTokenVariables?: ReadonlyArray<string>
   readonly parts?: { readonly [part: string]: FakePart }
+  readonly sourceNeeds?: {
+    readonly names: ReadonlyArray<string>
+    readonly unlessValuesHold: string
+  }
   readonly readsExpiry?: true
   readonly sourceTargets?: { readonly [level: string]: ReadonlyArray<string> }
   readonly sourceRegion?: FakeSourceRegion
@@ -1478,6 +1482,13 @@ const readSource = (
     const value = held === undefined || script.trimmedFields !== true ? held : trimLikeRust(held)
     return value === undefined || value === "" ? undefined : value
   }
+  const needs = script.sourceNeeds
+  if (
+    needs !== undefined &&
+    !(source.kind === "values" && holds(needs.unlessValuesHold) !== undefined) &&
+    needs.names.some((name) => trimLikeRust(holds(name) ?? "") === "")
+  )
+    return undefined
   const parts = new Map<string, string>()
   for (const [part, spec] of Object.entries(script.parts ?? {})) {
     const name = fakeName(script, part)[0]

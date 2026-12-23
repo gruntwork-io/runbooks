@@ -4,7 +4,12 @@ import * as nodeFs from "node:fs"
 import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { DateTime, Effect, Layer, Option, Redacted, Schema } from "effect"
-import { BlockId, CredentialError, MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineTask,
+  CredentialError,
+  MAX_TARGET_CHARS,
+} from "@runbooks/blocks-core/contract"
 import { givenOf } from "@runbooks/blocks-core/given"
 import { resolveTag } from "@runbooks/blocks-core/registry"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
@@ -1914,5 +1919,63 @@ describe("a source `detectCredentials` doesn't know", () => {
     expect(() => props({ detectCredentials: [source] })).toThrow(
       'Expected "env", "cli", { env: { prefix: "PROD_" } } or { block: "some-id" }',
     )
+  })
+})
+
+describe("GitAuth, on a source block that doesn't declare a login's outputs", () => {
+  const DECLARING = {
+    ...REGISTRY,
+    Run: defineTask({ ...TOY_REGISTRY.Run, outputsProp: () => "outputs" }),
+  }
+  const errorsFor = (outputs: ReadonlyArray<string>, written: string) =>
+    configErrors(
+      parseRunbook(
+        [
+          `<Run id="keys" command="keys" outputs={${JSON.stringify(outputs)}} />`,
+          `<${written} title="t" id="git" detectCredentials={[{ block: "keys" }]} />`,
+        ].join("\n\n"),
+        DECLARING,
+        { file: RUNBOOK, appVersion: "0.31.0" },
+      ),
+    ).map(({ code, location, message }) => [code, location.prop, message])
+
+  const error = (message: string) => [["undeclaredOutput", "detectCredentials", message]]
+
+  it("is an error that names what to declare, for GitAuth and each alias", () => {
+    const missing = (name: string, tag: string) =>
+      `<Run id="keys"> doesn't declare \`${name}\`, which <${tag} id="git"> needs to sign in. It declares no outputs. To declare it, add \`outputs={["${name}"]}\` to <Run id="keys">.`
+
+    expect(errorsFor([], "GitAuth")).toStrictEqual(
+      error(
+        `${missing("GITHUB_TOKEN", "GitAuth")} <GitAuth id="git"> can also sign in with \`GH_TOKEN\`, or with \`GITLAB_TOKEN\`.`,
+      ),
+    )
+    expect(errorsFor([], "GitHubAuth")).toStrictEqual(
+      error(
+        `${missing("GITHUB_TOKEN", "GitHubAuth")} <GitHubAuth id="git"> can also sign in with \`GH_TOKEN\`.`,
+      ),
+    )
+    expect(errorsFor([], "GitLabAuth")).toStrictEqual(error(missing("GITLAB_TOKEN", "GitLabAuth")))
+  })
+
+  it.each([
+    ["GitAuth", "GITHUB_TOKEN"],
+    ["GitAuth", "GH_TOKEN"],
+    ["GitAuth", "GITLAB_TOKEN"],
+    ['GitAuth provider="gitlab"', "GITHUB_TOKEN"],
+    ["GitHubAuth", "GH_TOKEN"],
+    ["GitLabAuth", "GITLAB_TOKEN"],
+  ])("takes on <%s> a block that declares %s", (written, output) => {
+    expect(errorsFor([output], written)).toStrictEqual([])
+  })
+
+  it.each([
+    ["GitAuth hideProviderSelect", "GITLAB_TOKEN"],
+    ['GitAuth host="github.example.com"', "GITLAB_TOKEN"],
+    ['GitAuth provider="gitlab" hideProviderSelect', "GITHUB_TOKEN"],
+    ["GitHubAuth", "GITLAB_TOKEN"],
+    ["GitLabAuth", "GITHUB_TOKEN"],
+  ])("takes no token of the other provider on <%s>, pinned, such as %s", (written, output) => {
+    expect(errorsFor([output], written).map(([code]) => code)).toStrictEqual(["undeclaredOutput"])
   })
 })

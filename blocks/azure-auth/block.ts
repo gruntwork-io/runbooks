@@ -69,6 +69,30 @@ const ENV_GROUPS = [
   ["AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID"],
 ] as const satisfies ReadonlyArray<ReadonlyArray<(typeof AZURE_NAMES)[number]>>
 
+const CLIENTS = ["ARM", "AZURE"] as const
+const OIDC = ["ARM_CLIENT_ID", "ARM_TENANT_ID", "ARM_USE_OIDC"] as const
+
+const NEEDS_ONE_OF = [
+  ...(["CLIENT_SECRET", "CLIENT_CERTIFICATE_PATH"] as const).flatMap((key) =>
+    CLIENTS.map(
+      (prefix) => [`${prefix}_CLIENT_ID`, `${prefix}_TENANT_ID`, `${prefix}_${key}`] as const,
+    ),
+  ),
+  ["AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_FEDERATED_TOKEN_FILE"],
+  [...OIDC, "ARM_OIDC_TOKEN_FILE_PATH"],
+  [...OIDC, "ARM_OIDC_TOKEN"],
+  ...(["ARM_OIDC_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_URL"] as const).flatMap((url) =>
+    (["ARM_OIDC_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"] as const).map(
+      (token) => [...OIDC, url, token] as const,
+    ),
+  ),
+  ["AZURE_CONFIG_DIR"],
+] as const satisfies ReadonlyArray<
+  ReadonlyArray<
+    (typeof AZURE_NAMES)[number] | "ACTIONS_ID_TOKEN_REQUEST_URL" | "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+  >
+>
+
 const IDENTITY_OUTPUTS = [
   "AZURE_TENANT_ID",
   "ARM_TENANT_ID",
@@ -323,7 +347,7 @@ export const azureAuth = defineCredential({
   class: "credential",
   props: AzureAuthProps,
   children: { kind: "none" },
-  references: { detectCredentials: sourceBlocks },
+  references: { detectCredentials: sourceBlocks(() => NEEDS_ONE_OF) },
   runbookFiles: () => [],
   provides: ["env"],
   effects: ["network", "browser"],

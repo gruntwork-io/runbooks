@@ -1978,7 +1978,11 @@ class Parse {
         if (named === undefined) continue
         const alias = prop === credentialProp && !written.has(prop) ? credentialAlias : undefined
         const as = alias?.prop.name ?? prop
-        this.refer(index, as, named.capability, alias?.at ?? written.get(prop), named.ids, span)
+        const needsOneOf =
+          typeof entry === "string" ? undefined : entry?.needsOneOf?.(readable.props)
+        this.refer(index, as, named.capability, alias?.at ?? written.get(prop), named.ids, span, {
+          needsOneOf,
+        })
       }
     }
     const showWhen = this.showWhen(index, block, props, decodedShared, written, span)
@@ -2311,7 +2315,7 @@ class Parse {
     at: Written | undefined,
     value: ReferenceValue,
     fallback: Span,
-    more: Pick<WrittenReference, "scope" | "shown"> = {},
+    more: Pick<WrittenReference, "scope" | "shown" | "needsOneOf"> = {},
   ): void {
     const targets = typeof value === "string" ? [value] : value
     const asWritten = idsAsWritten(at)

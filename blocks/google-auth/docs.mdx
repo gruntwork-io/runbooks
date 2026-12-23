@@ -362,6 +362,7 @@ Each of these is a configuration error, which shows in the block's place:
 
 - a `{ block }` source whose id no block has, such as a misspelled one. The error names the nearest id.
 - a `{ block }` source that names a block that doesn't run, such as an Inputs form or a sign-in block. See [A source must run](#a-source-must-run).
+- a `{ block }` source that names a block that doesn't declare the outputs the sign-in needs. See [A source must run](#a-source-must-run).
 - two `{ block }` sources.
 - `'adc'` or `'gcloud'` when `methods` leaves out `"gcloud"`. See [Choosing which methods to offer](#choosing-which-methods-to-offer).
 
@@ -385,6 +386,23 @@ The script writes the key as a sensitive output:
 ```bash
 echo "sensitive:GOOGLE_CREDENTIALS=$(cat "$KEY_FILE")" >> "$RUNBOOK_OUTPUT"
 ```
+
+#### What the source block declares
+
+The source block lists in `outputs` the names its script writes, and Runbooks keeps only those. It must declare at least one of these, each enough on its own:
+
+| The block declares | The sign-in |
+|--------------------|-------------|
+| `GOOGLE_APPLICATION_CREDENTIALS` | A credentials file, by its absolute path |
+| `GOOGLE_CREDENTIALS` | The credentials' JSON |
+| `GOOGLE_OAUTH_ACCESS_TOKEN` | An access token |
+| `CLOUDSDK_AUTH_ACCESS_TOKEN` | An access token |
+
+A source block that declares none of these is a configuration error when the runbook opens. So is a block that runs but has no `outputs` prop to declare them in, such as a `<GitClone>` or a `<Template>`.
+
+A project is optional: `CLOUDSDK_CORE_PROJECT`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_PROJECT` or `GCLOUD_PROJECT`, the first of them that is set. The block's `project` comes before it. With neither, the block takes the project the credentials file names, such as a service account key's `project_id`. When the credentials name none, as an access token doesn't, the user chooses a project, or **None**.
+
+An optional name that the script writes and the block doesn't declare is dropped, with a line in the run's log.
 
 ### Confirming detected credentials
 

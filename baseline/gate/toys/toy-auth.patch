@@ -58,7 +58,7 @@ index 0000000000000000000000000000000000000000..023ad8146a95902e044cef2191044f09
 +  class: "credential",
 +  props: ToyAuthProps,
 +  children: { kind: "none" },
-+  references: { detectCredentials: sourceBlocks },
++  references: { detectCredentials: sourceBlocks(() => [["TOY_TOKEN"]]) },
 +  runbookFiles: () => [],
 +  provides: ["env"],
 +  effects: [],
@@ -118,7 +118,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..1ca33ba8f0132175ee74c174936dd35bc56e99fb
 --- /dev/null
 +++ b/blocks/toy-auth/docs.mdx
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,35 @@
 +---
 +title: <ToyAuth>
 +---
@@ -132,6 +132,10 @@ index 0000000000000000000000000000000000000000..1ca33ba8f0132175ee74c174936dd35b
 +```
 +
 +Its provider, `toy`, runs in the app and reaches no network. It finds a token in `TOY_TOKEN` and takes it as it is. It offers no way to sign in: with no token found, the block waits. A block that names it in `envFrom` gets the token as `TOY_TOKEN`, and who it signed in as in `TOY_USER`. `TOY_USER` is also the block's output.
++
++### A source must run
++
++A `{ block }` source names a block that runs a script and declares `TOY_TOKEN` among its outputs.
 +
 +## Props
 +

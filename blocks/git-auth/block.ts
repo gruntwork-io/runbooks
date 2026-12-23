@@ -52,6 +52,7 @@ import {
   DEFAULT_GITLAB_BASE_URL,
   tryNormalizeGitLabHost,
 } from "@runbooks/core/domain/git/gitlab-host"
+import { TOKEN_NAMES } from "@runbooks/core/domain/git/token-host"
 import {
   CLI_SOURCE,
   DEFAULT_HOSTS,
@@ -715,7 +716,11 @@ export const gitAuth = defineCredential({
   props: GitAuthProps,
   writtenChecks: [Schema.makeFilter((p: GitAuthProps) => httpsPinIssues(p))],
   children: { kind: "none" },
-  references: { detectCredentials: sourceBlocks },
+  references: {
+    detectCredentials: sourceBlocks((p: GitAuthProps) =>
+      providersOf(p).flatMap((provider) => TOKEN_NAMES[provider].map((name) => [name] as const)),
+    ),
+  },
   runbookFiles: () => [],
   provides: ["env"],
   effects: ["network", "browser"],

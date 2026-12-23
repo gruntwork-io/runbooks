@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Schema, Stream } from "effect"
-import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, type OutputNames } from "@runbooks/blocks-core/contract"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import type { ConfigError } from "./configError.ts"
 import { configErrors } from "../test-utils/configErrors.ts"
@@ -733,5 +733,174 @@ describe("the reference graph", () => {
         edges(parsed(['<CloudLogin id="cloud" />', '<Note title="{{ .outputs.cloud.token }}" />'])),
       ).toEqual([])
     })
+  })
+})
+
+describe("a reference that needs outputs of the block it names", () => {
+  const NEEDING = {
+    ...DECLARING,
+    Needs: defineTask({
+      name: "Needs",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({
+        from: BlockId,
+        sets: Schema.Array(Schema.NonEmptyArray(Schema.String)),
+      }),
+      children: { kind: "none" },
+      references: {
+        from: {
+          capability: "run",
+          ids: (from: BlockId) => [from],
+          needsOneOf: (p: { readonly sets: ReadonlyArray<OutputNames> }) => p.sets,
+        },
+      },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: [],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    }),
+  }
+
+  const source = (...outputs: ReadonlyArray<string>) =>
+    `<Run id="src" command="go"${
+      outputs.length === 0 ? "" : ` outputs={${JSON.stringify(outputs)}}`
+    } />`
+
+  const needing = (sets: ReadonlyArray<ReadonlyArray<string>>) =>
+    `<Needs id="prod" from="src" sets={${JSON.stringify(sets)}} />`
+
+  const found = (...blocks: ReadonlyArray<string>) => configErrors(parse(blocks, NEEDING))
+
+  const message = (declared: ReadonlyArray<string>, sets: ReadonlyArray<ReadonlyArray<string>>) => {
+    const [only, ...more] = found(source(...declared), needing(sets))
+    expect(more).toStrictEqual([])
+    return only?.message
+  }
+
+  const NOTHING =
+    '<Run id="src"> doesn\'t declare `A`, `B`, which <Needs id="prod"> needs to sign in. It declares no outputs. To declare them, add `outputs={["A", "B"]}` to <Run id="src">.'
+
+  it("says what to declare when there is no other way to sign in", () => {
+    expect(message([], [["A", "B"]])).toBe(NOTHING)
+  })
+
+  it("names one other way", () => {
+    expect(
+      message(
+        [],
+        [
+          ["A", "B"],
+          ["C", "D"],
+        ],
+      ),
+    ).toBe(`${NOTHING} <Needs id="prod"> can also sign in with \`C\`, \`D\`.`)
+  })
+
+  it("names two other ways", () => {
+    expect(message([], [["A", "B"], ["C"], ["D"]])).toBe(
+      `${NOTHING} <Needs id="prod"> can also sign in with \`C\`, or with \`D\`.`,
+    )
+  })
+
+  it("leaves three or more other ways to the docs page", () => {
+    expect(message([], [["A", "B"], ["C"], ["D"], ["E"]])).toBe(
+      `${NOTHING} The docs page of <Needs> lists the other outputs it can sign in with.`,
+    )
+  })
+
+  it("asks for the first set, beside what the block declares, when it declares no name of any", () => {
+    expect(message(["X"], [["A"], ["B"]])).toBe(
+      '<Run id="src"> doesn\'t declare `A`, which <Needs id="prod"> needs to sign in. It declares: `X`. To declare it, write `outputs={["X", "A"]}` on <Run id="src">. <Needs id="prod"> can also sign in with `B`.',
+    )
+  })
+
+  it("asks for the rest of a set the block declares some of", () => {
+    expect(
+      message(
+        ["A"],
+        [
+          ["A", "B"],
+          ["C", "D"],
+        ],
+      ),
+    ).toBe(
+      '<Run id="src"> doesn\'t declare `B`, which <Needs id="prod"> needs to sign in. It declares: `A`. To declare it, write `outputs={["A", "B"]}` on <Run id="src">.',
+    )
+  })
+
+  it("asks for the set with the fewest names missing, then the most declared, then the first", () => {
+    const asked = (declared: ReadonlyArray<string>, sets: ReadonlyArray<ReadonlyArray<string>>) =>
+      message(declared, sets)?.split(", which")[0]
+
+    expect(
+      asked(
+        ["A", "C", "D"],
+        [
+          ["A", "B", "X"],
+          ["C", "D", "E"],
+        ],
+      ),
+    ).toBe('<Run id="src"> doesn\'t declare `E`')
+    expect(
+      asked(
+        ["A", "C", "D"],
+        [
+          ["A", "B"],
+          ["C", "D", "E"],
+        ],
+      ),
+    ).toBe('<Run id="src"> doesn\'t declare `E`')
+    expect(
+      asked(
+        ["A", "C"],
+        [
+          ["A", "B"],
+          ["C", "D"],
+        ],
+      ),
+    ).toBe('<Run id="src"> doesn\'t declare `B`')
+    expect(asked(["C"], [["A"], ["C", "D"]])).toBe('<Run id="src"> doesn\'t declare `D`')
+  })
+
+  it("stops after what the block declares when it has no prop to declare outputs in", () => {
+    const [only] = found(
+      '<Quiet id="src" command="go" />',
+      needing([
+        ["A", "B"],
+        ["C", "D"],
+      ]),
+    )
+    expect(only?.message).toBe(
+      '<Quiet id="src"> doesn\'t declare `A`, `B`, which <Needs id="prod"> needs to sign in. It declares no outputs.',
+    )
+  })
+
+  it("accepts a block that declares any one set in full, with or without other names", () => {
+    const sets = [["A", "B"], ["C"]]
+    expect(found(source("A", "B"), needing(sets))).toStrictEqual([])
+    expect(found(source("C"), needing(sets))).toStrictEqual([])
+    expect(found(source("A", "B", "OPTIONAL"), needing(sets))).toStrictEqual([])
+  })
+
+  it("points at the prop that names the block, suggests nothing and makes no edge", () => {
+    const [only] = found(source(), needing([["A"]]))
+    expect(only?.code).toBe("undeclaredOutput")
+    expect(only?.location.prop).toBe("from")
+    expect(only?.location.span.start.line).toBe(3)
+    expect(only?.location.block).toStrictEqual({ tag: "Needs", id: "prod" })
+    expect(only?.suggestion).toBeUndefined()
+
+    const looping = found('<Run id="src" command="go" dependsOn={["prod"]} />', needing([["A"]]))
+    expect(looping.map((e) => e.code)).toStrictEqual(["undeclaredOutput"])
+  })
+
+  it("gives only its own error for a block that isn't there or doesn't run", () => {
+    expect(found(needing([["A"]])).map((e) => e.code)).toStrictEqual(["missingReference"])
+    expect(
+      found(INPUTS.replace('id="config"', 'id="src"'), needing([["A"]])).map((e) => e.code),
+    ).toStrictEqual(["missingCapability"])
   })
 })

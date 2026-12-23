@@ -472,6 +472,7 @@ const trusted = <A>(
           serveEngine({
             registry: {
               ...TOY_REGISTRY,
+              Run: defineTask({ ...TOY_REGISTRY.Run, outputsProp: () => "outputs" }),
               AwsAuth: awsAuth,
               AssumeRole: assumeRole,
               AccountProbe: accountProbe,
@@ -2392,5 +2393,50 @@ describe("a source `detectCredentials` doesn't know", () => {
     expect(() => props({ detectCredentials: [source] })).toThrow(
       'Expected "env", { env: { prefix: "PROD_" } } or { block: "some-id" }',
     )
+  })
+})
+
+describe("AwsAuth, on a source block that doesn't declare a login's outputs", () => {
+  const errorsFor = (...outputs: ReadonlyArray<string>) =>
+    trusted(
+      [
+        `<Run id="keys" command="keys" outputs={${JSON.stringify(outputs)}} />`,
+        '<AwsAuth title="t" id="aws" detectCredentials={[{ block: "keys" }]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.map(s.document(), ({ blocks }) =>
+          blocks.flatMap((block) =>
+            block._tag === "Misconfigured"
+              ? block.errors.map(({ code, location, message }) => [code, location.prop, message])
+              : [],
+          ),
+        ),
+    )
+
+  it("is an error that names what to declare", async () => {
+    expect(await errorsFor()).toStrictEqual([
+      [
+        "undeclaredOutput",
+        "detectCredentials",
+        '<Run id="keys"> doesn\'t declare `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, which <AwsAuth id="aws"> needs to sign in. It declares no outputs. To declare them, add `outputs={["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]}` to <Run id="keys">. <AwsAuth id="aws"> can also sign in with `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`.',
+      ],
+    ])
+  })
+
+  it("counts an access key without its secret as no login", async () => {
+    expect(await errorsFor("AWS_ACCESS_KEY_ID", "AWS_REGION")).toStrictEqual([
+      [
+        "undeclaredOutput",
+        "detectCredentials",
+        '<Run id="keys"> doesn\'t declare `AWS_SECRET_ACCESS_KEY`, which <AwsAuth id="aws"> needs to sign in. It declares: `AWS_ACCESS_KEY_ID`, `AWS_REGION`. To declare it, write `outputs={["AWS_ACCESS_KEY_ID", "AWS_REGION", "AWS_SECRET_ACCESS_KEY"]}` on <Run id="keys">.',
+      ],
+    ])
+  })
+
+  it.each([
+    ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
+    ["AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE"],
+  ])("takes %s with %s", async (first, second) => {
+    expect(await errorsFor(first, second)).toStrictEqual([])
   })
 })

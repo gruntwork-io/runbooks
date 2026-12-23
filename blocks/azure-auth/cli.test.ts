@@ -93,6 +93,8 @@ settings:
 tests:
   - name: a service principal's tenants are not checked
     env:
+      ARM_CLIENT_ID: 00000000-0000-0000-0000-0000000a9901
+      ARM_TENANT_ID: 00000000-0000-0000-0000-0000000c0501
       ARM_CLIENT_SECRET: fake-azure-secret-0001
     steps:
       - block: azure
@@ -123,7 +125,7 @@ tests:
       "runbook.mdx": runbook,
       "runbook_test.yml": TEST_FILE(then).replace(
         "    steps:",
-        "    env:\n      ARM_CLIENT_SECRET: fake-azure-secret-0001\n    steps:",
+        "    env:\n      ARM_CLIENT_ID: 00000000-0000-0000-0000-0000000a9901\n      ARM_TENANT_ID: 00000000-0000-0000-0000-0000000c0501\n      ARM_CLIENT_SECRET: fake-azure-secret-0001\n    steps:",
       ),
     })
     expect(out).toContain("Results: 1 passed, 0 failed")
@@ -150,6 +152,8 @@ settings:
 tests:
   - name: not held
     env:
+      ARM_CLIENT_ID: 00000000-0000-0000-0000-0000000a9901
+      ARM_TENANT_ID: 00000000-0000-0000-0000-0000000c0501
       ARM_CLIENT_SECRET: fake-azure-secret-0001
     steps:
 ${steps}`,
