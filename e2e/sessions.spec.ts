@@ -211,7 +211,7 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(second.page)
       expect(await sessionName(second.page)).toBe(name)
-      await expect(second.page.getByText(`Resumed session ${name}`)).toBeVisible()
+      await expect(second.page.getByText(`Resumed session ${name}`, { exact: true })).toBeVisible()
       await second.page.getByRole("button", { name: "Dismiss" }).click()
       expect(await showSession(second.page, "from-first-run")).toBe(sessionDir)
     } finally {
@@ -946,10 +946,10 @@ test.describe("Saved sessions", () => {
       await expectRunbook(second.page)
       newName = await sessionName(second.page)
       expect(newName).not.toBe(finishedName)
-      await expect(second.page.getByText(`New session ${newName}`)).toBeVisible()
-      await expect(
-        second.page.getByText(`You finished this runbook in session ${finishedName} (`),
-      ).toBeVisible()
+      await expect(second.page.getByText(`New session ${newName}`, { exact: true })).toBeVisible()
+      await expect(second.page.locator(".session-notice")).toContainText(
+        `You finished this runbook in session ${finishedName} (`,
+      )
       await expect(finishBlock(second.page)).toHaveAttribute("data-status", "Idle")
       expect(await showSession(second.page, "unset")).not.toBe(finishedDir)
 
@@ -958,8 +958,12 @@ test.describe("Saved sessions", () => {
       await expect(sessionButton(dialog, finishedName)).toContainText("Finished")
       await sessionButton(dialog, finishedName).click()
       await expect(second.page.getByTestId("session-name")).toHaveText(finishedName)
-      await expect(second.page.getByText(`Resumed session ${finishedName}`)).toBeVisible()
-      await expect(second.page.getByText(/You finished this runbook in it/)).toBeVisible()
+      await expect(
+        second.page.getByText(`Resumed session ${finishedName}`, { exact: true }),
+      ).toBeVisible()
+      await expect(second.page.locator(".session-notice")).toContainText(
+        /Last used .+\. 2 of 4 steps done\. You finished this runbook .+\. Next time you open it, it starts a new session\./,
+      )
       const finish = finishBlock(second.page)
       await expect(finish.locator(".block-status")).toHaveText("Done")
       await expect(finish.getByText("Next: tell your team.")).toBeVisible()
@@ -973,7 +977,131 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(third.page)
       expect(await sessionName(third.page)).toBe(newName)
-      await expect(third.page.getByText(`Resumed session ${newName}`)).toBeVisible()
+      await expect(
+        third.page.getByText(`Resumed session ${newName}`, { exact: true }),
+      ).toBeVisible()
+    } finally {
+      await third.app.close()
+    }
+  })
+
+  const STEPS_RUNBOOK = `# Steps runbook
+
+<Command id="build" title="Build the release" path="build.sh" />
+
+<Command id="tag" title="Tag the release" command="echo tagged" />
+
+<Command id="announce" title="Announce it" command="echo announced" />
+`
+
+  function stepsRunbook(extra = ""): string {
+    const dir = path.join(tmpDir, "steps-runbook")
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir, "runbook.mdx"), `${STEPS_RUNBOOK}${extra}`)
+    fs.writeFileSync(path.join(dir, "build.sh"), "#!/bin/bash\necho built\n")
+    return dir
+  }
+
+  const noticeOf = (page: Page) => page.locator(".session-notice")
+  const countOf = (page: Page) => page.getByTestId("runbook-progress-count")
+
+  test("the notice of a resumed session says how far you are, once, and not after a reload or from behind", async ({
+    launch,
+  }) => {
+    const launchApp = launcher(launch)
+    const steps = stepsRunbook()
+    const first = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(first.page, "Steps runbook")
+      await run(first.page, "build")
+    } finally {
+      await first.app.close()
+    }
+
+    const { app, page } = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(page, "Steps runbook")
+      await expect(noticeOf(page)).toContainText(/Last used .+\. 1 of 3 steps done\./)
+      await expect(noticeOf(page)).not.toContainText("as you left them")
+      await run(page, "tag")
+      await expect(noticeOf(page)).toContainText("2 of 3 steps done.")
+      await expect(countOf(page)).toHaveText("2 of 3 steps done")
+
+      const reloaded = page.waitForEvent("domcontentloaded")
+      await clickMenuItem(app, ["View", "Reload"])
+      await reloaded
+      await expect(countOf(page)).toHaveText("2 of 3 steps done")
+      await expect(noticeOf(page)).toHaveCount(0)
+
+      await openFileEvent(app, path.join(runbookDir, "runbook.mdx"))
+      await expect(runbookHeading(page, "Session runbook")).toBeVisible({ timeout: 60_000 })
+      await clickMenuItem(app, ["File", "Close Runbook"])
+      await expect(countOf(page)).toHaveText("2 of 3 steps done")
+      await expect(noticeOf(page)).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("the notice names by title the step that starts over after its script changed", async ({
+    launch,
+  }) => {
+    const launchApp = launcher(launch)
+    const steps = stepsRunbook()
+    const first = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(first.page, "Steps runbook")
+      await run(first.page, "build")
+      await run(first.page, "tag")
+    } finally {
+      await first.app.close()
+    }
+    fs.writeFileSync(path.join(steps, "build.sh"), "#!/bin/bash\necho rebuilt\n")
+
+    const second = await launchApp(terminalDir("project"), [steps])
+    try {
+      const { page } = second
+      await expect(page.getByRole("region", { name: "Trust this runbook" })).toBeVisible({
+        timeout: 60_000,
+      })
+      await expect(noticeOf(page).locator(".session-notice-title")).toHaveText(/^Resumed session /)
+      await expect(noticeOf(page).getByRole("listitem")).toHaveText([
+        "The runbook changed, so this step starts over: Build the release.",
+      ])
+    } finally {
+      await second.app.close()
+    }
+  })
+
+  test("the notice counts no step as done in a session that did none, and leaves out the steps that can't run", async ({
+    launch,
+  }) => {
+    const launchApp = launcher(launch)
+    const steps = stepsRunbook(`\n<Command id="broken" title="Never runs" />\n`)
+    const first = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(first.page, "Steps runbook")
+    } finally {
+      await first.app.close()
+    }
+
+    const second = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(second.page, "Steps runbook")
+      await expect(noticeOf(second.page)).toContainText("0 of 4 steps done.")
+      await run(second.page, "build")
+      await run(second.page, "tag")
+    } finally {
+      await second.app.close()
+    }
+
+    const third = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(third.page, "Steps runbook")
+      await expect(noticeOf(third.page)).toContainText("2 of 4 steps done.")
+      await expect(
+        third.page.getByRole("button", { name: "1 can't run. Go to that step." }),
+      ).toBeVisible()
     } finally {
       await third.app.close()
     }

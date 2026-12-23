@@ -75,6 +75,7 @@ export {
   framedBlocksIn,
   markedIn,
   statusOf,
+  stepNameOf,
   type StepCount,
   stepsAmong,
 } from "../stepCount.ts"

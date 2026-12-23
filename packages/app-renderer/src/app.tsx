@@ -289,7 +289,12 @@ function Followed({
         <FilesSplit engine={engine} session={session.session}>
           <RunbookColumn findWords={findWords}>
             {sessions}
-            <OpenedNotice name={session.name} requests={requests} />
+            <OpenedNotice
+              name={session.name}
+              session={session.session}
+              document={document}
+              requests={requests}
+            />
             {notice}
             <Runbook session={session} document={document} place={place} />
           </RunbookColumn>

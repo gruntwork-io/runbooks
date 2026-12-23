@@ -120,6 +120,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - `runbooks validate --output json` gives each runbook's `errorCount` and `warningCount`, which count what its lists leave out.
 - In a runbook with two or more chapters, the chapter bar is at the top of the page, above the trust prompt and the title, and stays there as you scroll to the end. Going to a chapter brings its start just below the bar, with the keyboard focus on it, and the first chapter opens at the top of the page. A jump, a link, **Find** and **Tab** stop below the bar. [Docs](https://runbooks.gruntwork.io/authoring/blocks/chapter/#moving-between-chapters)
 - The title and introduction, above the first chapter, fold to one line on later chapters, with an **Introduction** button that shows them. **If people must read some of that text in every chapter, move it into each chapter.** A block there still shows on every chapter. [Docs](https://runbooks.gruntwork.io/authoring/blocks/chapter/#content-outside-chapters)
+- The notice of a resumed session says how many of the runbook's steps are done, and names by their titles the steps that start over, where it named them by their ids. It shows once each time you come back to a session, and no longer again after **Reload**. [Docs](https://runbooks.gruntwork.io/commands/sessions/#resuming-a-session)
 
 ## 🐛 Fixes
 
