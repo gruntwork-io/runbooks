@@ -1,8 +1,6 @@
 import { PanelLeftClose } from "lucide-react"
 import {
-  createContext,
   type KeyboardEvent,
-  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -13,27 +11,8 @@ import { FIND_IGNORE } from "../find/matches.ts"
 import { useOpening } from "../following.ts"
 import type { WindowCommands } from "../palette/windowCommands.ts"
 import { contentsTip } from "./contentsMenu.tsx"
-import { ContentsRows, type RowProps } from "./contentsRows.tsx"
+import { ContentsRows } from "./contentsRows.tsx"
 import { rowIn, useKeptFocus } from "./keptFocus.ts"
-
-const StopContext = createContext<string | undefined>(undefined)
-
-function PanelRow({ onChoose, textValue, children, ...props }: RowProps) {
-  const stop = useContext(StopContext)
-  return (
-    <li>
-      <button
-        {...props}
-        type="button"
-        tabIndex={props["data-key"] === stop ? 0 : -1}
-        data-text={textValue}
-        onClick={onChoose}
-      >
-        {children}
-      </button>
-    </li>
-  )
-}
 
 const TYPING_MILLIS = 1_000
 
@@ -132,7 +111,7 @@ export function ContentsPanel({
   }, [focusedRef])
 
   const keys = rows?.map(({ key }) => key) ?? []
-  const stop = [focused, here].find((key) => key !== undefined && keys.includes(key)) ?? keys[0]
+  const tabStop = [focused, here].find((key) => key !== undefined && keys.includes(key)) ?? keys[0]
 
   const moveBy = (event: KeyboardEvent<HTMLUListElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return
@@ -196,9 +175,7 @@ export function ContentsPanel({
         }}
       >
         {drawn && rows !== undefined ? (
-          <StopContext value={stop}>
-            <ContentsRows rows={rows} here={here} row={PanelRow} />
-          </StopContext>
+          <ContentsRows rows={rows} here={here} tabStop={tabStop} />
         ) : null}
       </ul>
       <div ref={setContentsFoot} className="contents-foot" />

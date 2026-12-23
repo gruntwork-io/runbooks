@@ -350,15 +350,18 @@ describe("the icon in the panel's place", () => {
     expect(icon()).toBeNull()
   })
 
-  it("takes the arrows from the count and the bar, and gives the count the panel's own sign", async () => {
+  it("puts no arrow on the count and the bar's button, and the panel's own sign on the count", async () => {
     width = 1100
     await opened()
-    expect(count().querySelector(".progress-count-panel")).not.toBeNull()
-    expect(count().querySelector(".progress-count-arrow")).toBeNull()
+    const signs = (button: HTMLElement) =>
+      [...button.querySelectorAll("svg")].map((sign) =>
+        sign.classList.contains("lucide-panel-left"),
+      )
+    expect(signs(count())).toEqual([true])
     expect(count().hasAttribute("aria-haspopup")).toBe(false)
     expect(count().hasAttribute("aria-expanded")).toBe(false)
     expect(count().getAttribute("aria-label")).toBe("0 of 1 step done. Show contents")
-    expect(barButton()!.querySelector(".page-contents-chevron")).toBeNull()
+    expect(signs(barButton()!)).toEqual([false])
     expect(barButton()!.hasAttribute("aria-haspopup")).toBe(false)
     expect(barButton()!.hasAttribute("aria-expanded")).toBe(false)
   })

@@ -29,7 +29,6 @@ type Next =
   | { readonly _tag: "None" }
   | { readonly _tag: "Step"; readonly step: CountedStep }
 
-/** Where Next step would go, while a step is left. */
 export function useNext(document: DocumentView, progress: StepCount): Next | undefined {
   const asked = useTrustAsked(document)
   const known = useShownViews() !== undefined

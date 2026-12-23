@@ -2,7 +2,7 @@ import { Effect, Semaphore } from "effect"
 import { createContext, useContext, useEffect, useLayoutEffect } from "react"
 import { overOthersUp } from "@runbooks/ui/openers"
 import type { EngineClient, Settings, SettingsChange } from "@runbooks/core/protocol"
-import { type ContentsMenuState, type ContentsMenuStore, toggleContents } from "../contents/open.ts"
+import { toggleContents } from "../contents/open.ts"
 import { catchUnlessInterrupted, defectText } from "../defect.ts"
 import { makeSessionRequests, type SessionRequests } from "../sessions/requests.ts"
 import { followSettings, makeSettingsStore, type SettingsStore } from "../settings.ts"
@@ -21,7 +21,6 @@ export interface WindowCommands {
   readonly setPalette: (open: boolean) => void
   readonly menu: Store<boolean>
   readonly setMenu: (open: boolean) => void
-  readonly contentsMenu: ContentsMenuStore
   /** What the reader chose about the panel, which holds also where it couldn't be saved. */
   readonly contentsChoice: Store<PanelChoice>
   readonly chooseContents: (choice: PanelChoice) => void
@@ -64,7 +63,6 @@ export function makeWindowCommands(
     if (!open) themeAsked.set(false)
     menu.set(open)
   }
-  const contentsMenu = makeStore<ContentsMenuState>({ place: undefined })
   const openFromUrl = makeStore(false)
   const settings = makeSettingsStore(undefined)
   const zoomPercent = makeStore(readZoomPercent())
@@ -101,7 +99,7 @@ export function makeWindowCommands(
     ...published.get(),
     setPalette: palette.set,
     togglePalette: () => palette.set(!palette.get()),
-    toggleContents: () => toggleContents({ contentsMenu, published }),
+    toggleContents: () => toggleContents(published.get().contentsPanel),
     openMenu: () => {
       themeAsked.set(true)
       menu.set(true)
@@ -116,7 +114,6 @@ export function makeWindowCommands(
     setPalette: palette.set,
     menu,
     setMenu,
-    contentsMenu,
     contentsChoice,
     chooseContents: (choice) => {
       contentsChoice.set({ ...contentsChoice.get(), ...choice })

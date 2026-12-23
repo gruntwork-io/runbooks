@@ -9,7 +9,7 @@ import {
   type LucideIcon,
   TriangleAlert,
 } from "lucide-react"
-import { type ComponentType, type PointerEvent, type ReactNode, useContext } from "react"
+import { type PointerEvent, useContext } from "react"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { WindowCommandsContext } from "../palette/windowCommands.ts"
 import { ScriptText } from "../scriptText.tsx"
@@ -27,26 +27,6 @@ export const SIGNS: Readonly<Record<Sign, { readonly icon: LucideIcon; readonly 
     cancelled: { icon: CircleMinus, words: "cancelled" },
     cantRun: { icon: CircleAlert, words: "can't run" },
   }
-
-/** What the element around a row is given: a menu's item, or a button beside the runbook. */
-export interface RowProps {
-  readonly children: ReactNode
-  readonly className: string
-  readonly "data-key": string
-  readonly "data-kind": ContentsRow["kind"]
-  readonly "data-outside": "" | undefined
-  readonly "data-deep": "" | undefined
-  readonly "data-state-mark": Sign | undefined
-  /** Empty on the row the reader is at, "chapter" on the chapter on screen. */
-  readonly "data-here": "" | "chapter" | undefined
-  readonly "aria-label": string
-  readonly "aria-description": string | undefined
-  readonly "aria-current": "location" | "page" | undefined
-  /** What a person types to reach the row. */
-  readonly textValue: string
-  readonly onPointerEnter: (event: PointerEvent<HTMLElement>) => void
-  readonly onChoose: () => void
-}
 
 const nameOf = (row: ContentsRow): string =>
   markedOneLine(row.kind === "section" ? row.section.text : row.name)
@@ -117,11 +97,11 @@ const tooltip =
 export function ContentsRows({
   rows,
   here,
-  row: Row,
+  tabStop,
 }: {
   readonly rows: ReadonlyArray<ContentsRow>
   readonly here: string | undefined
-  readonly row: ComponentType<RowProps>
+  readonly tabStop: string | undefined
 }) {
   const commands = useContext(WindowCommandsContext)
   return rows.map((row) => {
@@ -129,32 +109,35 @@ export function ContentsRows({
     const onScreen = row.kind === "chapter" && row.current
     const why = row.kind === "step" ? row.why : undefined
     return (
-      <Row
-        key={row.key}
-        className="contents-row"
-        data-key={row.key}
-        data-kind={row.kind}
-        data-outside={row.kind !== "chapter" && row.outside ? "" : undefined}
-        data-deep={row.kind === "section" && row.deep ? "" : undefined}
-        data-state-mark={row.kind === "step" ? row.sign : undefined}
-        data-here={at ? "" : onScreen ? "chapter" : undefined}
-        aria-label={labelOf(row)}
-        aria-description={why === undefined ? undefined : markedOneLine(why)}
-        aria-current={at ? "location" : onScreen ? "page" : undefined}
-        textValue={nameOf(row)}
-        onPointerEnter={tooltip(row)}
-        onChoose={() => {
-          if (commands !== undefined) landOnRow(commands.published.get(), row)
-        }}
-      >
-        {row.kind === "chapter" ? (
-          <ChapterContent row={row} />
-        ) : row.kind === "section" ? (
-          <Title text={row.section.text} />
-        ) : (
-          <StepContent row={row} />
-        )}
-      </Row>
+      <li key={row.key}>
+        <button
+          type="button"
+          className="contents-row"
+          tabIndex={row.key === tabStop ? 0 : -1}
+          data-key={row.key}
+          data-kind={row.kind}
+          data-text={nameOf(row)}
+          data-outside={row.kind !== "chapter" && row.outside ? "" : undefined}
+          data-deep={row.kind === "section" && row.deep ? "" : undefined}
+          data-state-mark={row.kind === "step" ? row.sign : undefined}
+          data-here={at ? "" : onScreen ? "chapter" : undefined}
+          aria-label={labelOf(row)}
+          aria-description={why === undefined ? undefined : markedOneLine(why)}
+          aria-current={at ? "location" : onScreen ? "page" : undefined}
+          onPointerEnter={tooltip(row)}
+          onClick={() => {
+            if (commands !== undefined) landOnRow(commands.published.get(), row)
+          }}
+        >
+          {row.kind === "chapter" ? (
+            <ChapterContent row={row} />
+          ) : row.kind === "section" ? (
+            <Title text={row.section.text} />
+          ) : (
+            <StepContent row={row} />
+          )}
+        </button>
+      </li>
     )
   })
 }

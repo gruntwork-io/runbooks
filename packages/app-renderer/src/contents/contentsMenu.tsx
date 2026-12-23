@@ -4,32 +4,15 @@ import {
   type ComponentProps,
   type ReactElement,
   useContext,
-  useEffect,
-  useRef,
   useSyncExternalStore,
 } from "react"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@runbooks/ui/dropdown-menu"
 import { usePassesFocusOn } from "../headerFocus.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
-import { lendFocus } from "../lendFocus.ts"
 import { OVER_THE_PAGE } from "../nextStep.tsx"
 import { shortcutOf, useShortcut } from "../palette/shortcut.ts"
 import { type WindowCommands, WindowCommandsContext } from "../palette/windowCommands.ts"
 import { Tipped } from "../progress.tsx"
-import { ContentsRows, type RowProps } from "./contentsRows.tsx"
-import { rowIn, useKeptFocus } from "./keptFocus.ts"
-import {
-  buttonAt,
-  closeContents,
-  type ContentsPlace,
-  toggleContents,
-  useContentsPanel,
-} from "./open.ts"
+import { type ContentsPlace, contentsWay, toggleContents, useContentsPanel } from "./open.ts"
 
 export const contentsTip = (open: boolean): string =>
   `${open ? "Hide" : "Show"} contents (${shortcutOf("B")})`
@@ -38,7 +21,6 @@ interface DataContents {
   readonly "data-contents"?: ContentsPlace
 }
 
-/** Makes its button open the contents: in the panel, or in a menu under the button. */
 export function ContentsMenu({
   place,
   children,
@@ -48,151 +30,13 @@ export function ContentsMenu({
 }) {
   const commands = useContext(WindowCommandsContext)
   const panel = useContentsPanel(commands?.published)
-  if (commands === undefined) return children
-  if (panel !== undefined)
-    return place === "menu" ? null : (
-      <Tipped tip={panel.stands === "away" ? contentsTip(false) : "Go to contents"}>
-        {cloneElement(children as ReactElement<ComponentProps<"button"> & DataContents>, {
-          "data-contents": place,
-          onClick: () => toggleContents(commands, place),
-        })}
-      </Tipped>
-    )
   return (
-    <Menu commands={commands} place={place}>
-      {children}
-    </Menu>
-  )
-}
-
-function Menu({
-  commands,
-  place,
-  children,
-}: {
-  readonly commands: WindowCommands
-  readonly place: ContentsPlace
-  readonly children: ReactElement
-}) {
-  const store = commands.contentsMenu
-  const open = useSyncExternalStore(store.subscribe, store.get).place === place
-  useEffect(
-    () => () => {
-      if (store.get().place === place) closeContents(store)
-    },
-    [store, place],
-  )
-  const trigger = (
-    <DropdownMenuTrigger asChild data-contents={place}>
-      {children}
-    </DropdownMenuTrigger>
-  )
-  return (
-    <DropdownMenu
-      modal={false}
-      open={open}
-      onOpenChange={(next) => {
-        if (next) toggleContents(commands, place)
-        // Another button's press can have opened it there before this one hears of the press.
-        else if (store.get().place === place) closeContents(store)
-      }}
-    >
-      {place === "menu" ? (
-        trigger
-      ) : (
-        // Beside its button while the list is open under it.
-        <Tipped tip={contentsTip(open)} side={open ? "right" : "bottom"}>
-          {trigger}
-        </Tipped>
-      )}
-      <Listing commands={commands} place={place} />
-    </DropdownMenu>
-  )
-}
-
-/** Centres the row once the menu has its height, which is set after it is placed. */
-function centre(menu: HTMLElement, row: HTMLElement, frames = 10): void {
-  requestAnimationFrame(() => {
-    if (menu.scrollHeight > menu.clientHeight)
-      menu.scrollTop = row.offsetTop - (menu.clientHeight - row.offsetHeight) / 2
-    else if (frames > 0) centre(menu, row, frames - 1)
-  })
-}
-
-function MenuRow({ onChoose, ...props }: RowProps) {
-  const store = useContext(WindowCommandsContext)?.contentsMenu
-  return (
-    <DropdownMenuItem
-      {...props}
-      // A row that moves from under a still pointer would give the focus to the menu.
-      onPointerLeave={(event) => event.preventDefault()}
-      // The choice runs once the menu has closed, so the menu can't take the focus back.
-      onSelect={() => store?.set({ ...store.get(), place: undefined, chosen: onChoose })}
-    />
-  )
-}
-
-function Listing({
-  commands,
-  place,
-}: {
-  readonly commands: WindowCommands
-  readonly place: ContentsPlace
-}) {
-  const { published, contentsMenu } = commands
-  const read = () => published.get().contents
-  const contents = useSyncExternalStore(published.subscribe, read)
-  const { here } = useSyncExternalStore(contentsMenu.subscribe, contentsMenu.get)
-  const menu = useRef<HTMLDivElement>(null)
-  const outside = useRef(false)
-  const focusedRef = useKeptFocus(menu, contents?.rows)
-  if (contents === undefined) return null
-  const { rows } = contents
-  return (
-    <DropdownMenuContent
-      ref={menu}
-      className="contents-menu"
-      aria-label="Contents"
-      // Radix would name the menu by its button.
-      aria-labelledby={undefined}
-      align={place === "bar" ? "start" : "end"}
-      collisionPadding={8}
-      onEntryFocus={(event: Event) => {
-        event.preventDefault()
-        outside.current = false
-        const box = menu.current
-        if (box === null) return
-        const row = rowIn(box, here) ?? box.querySelector<HTMLElement>("[data-key]")
-        if (row === null) return
-        row.focus({ preventScroll: true })
-        centre(box, row)
-      }}
-      onFocusCapture={({ target }) => {
-        const { key } = target.dataset
-        if (key !== undefined) focusedRef.current = { key, keys: rows.map((row) => row.key) }
-      }}
-      onInteractOutside={(event) => {
-        if (!event.defaultPrevented) outside.current = true
-      }}
-      onCloseAutoFocus={(event) => {
-        event.preventDefault()
-        focusedRef.current = undefined
-        const state = contentsMenu.get()
-        if (state.chosen !== undefined) {
-          contentsMenu.set({ ...state, chosen: undefined })
-          return state.chosen()
-        }
-        if (outside.current || state.place !== undefined) return
-        if (state.from?.isConnected === true && lendFocus(state.from, state.ringed)) return
-        const button =
-          place === "menu"
-            ? globalThis.document.querySelector<HTMLElement>(".header-menu")
-            : buttonAt(place)
-        if (button !== null) lendFocus(button, state.ringed)
-      }}
-    >
-      <ContentsRows rows={rows} here={here} row={MenuRow} />
-    </DropdownMenuContent>
+    <Tipped tip={contentsWay(panel) === "Show" ? contentsTip(false) : "Go to contents"}>
+      {cloneElement(children as ReactElement<ComponentProps<"button"> & DataContents>, {
+        "data-contents": place,
+        onClick: () => commands?.published.get().contentsPanel?.open("press"),
+      })}
+    </Tipped>
   )
 }
 
@@ -230,28 +74,11 @@ export function HeaderContents({ children }: { readonly children: ReactElement }
 
 const NEVER = () => () => {}
 
-/**
- * ⌘B, and where the list opens when neither button is drawn: over the Menu, which the Menu's own
- * press still reaches.
- */
-export function ContentsShortcut() {
-  const commands = useContext(WindowCommandsContext)
+export function useContentsShortcut({ published }: Pick<WindowCommands, "published">): void {
   useShortcut("B", () => {
-    if (commands === undefined) return
-    const { contentsMenu } = commands
     // A "b" still down after ⌘ came up would type into the list.
     ignoreHeldKey()
-    if (
-      contentsMenu.get().place !== undefined ||
-      globalThis.document.querySelector(OVER_THE_PAGE) === null
-    )
-      toggleContents(commands)
+    if (globalThis.document.querySelector(OVER_THE_PAGE) === null)
+      toggleContents(published.get().contentsPanel)
   })
-  const listed = () => commands?.published.get().contents !== undefined
-  const shown = useSyncExternalStore(commands?.published.subscribe ?? NEVER, listed)
-  return shown ? (
-    <ContentsMenu place="menu">
-      <span className="contents-anchor" aria-hidden="true" />
-    </ContentsMenu>
-  ) : null
 }

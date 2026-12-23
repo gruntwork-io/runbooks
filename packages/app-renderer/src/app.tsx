@@ -8,7 +8,6 @@ import {
   shownSession,
 } from "@runbooks/core/protocol"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
-import { closeContents } from "./contents/open.ts"
 import { FollowingContext, followingOf, OpeningContext } from "./following.ts"
 import { makeOpening } from "./opening.ts"
 import { makeRunLogStore, RunLogContext } from "./logs/runLog.ts"
@@ -92,7 +91,6 @@ export function App({
     launchNoticeOf(engine, () => {
       commands.setPalette(false)
       commands.setMenu(false)
-      closeContents(commands.contentsMenu, false)
     }),
   )
   const [findWords] = useState(() => makeStore(""))

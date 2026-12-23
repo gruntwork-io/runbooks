@@ -8,7 +8,6 @@ import type { Place } from "./place.ts"
 import { makeStore, type Store } from "./store.ts"
 import { trustAskedOf } from "./trust.ts"
 
-/** Where a runbook that was just opened goes. */
 export type Opening =
   | { readonly _tag: "Unknown" }
   /** At its top, until it is trusted. */

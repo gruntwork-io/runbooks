@@ -279,11 +279,11 @@ describe("the row the reader is at", () => {
     expect(read()).toBe("intro")
   })
 
-  it("stays where a row was chosen with Space, which scrolls no menu item", async () => {
+  it.each(["button", "menuitem"])("stays where a %s was chosen with Space", async (role) => {
     const pane = await open()
     act(() => tellJumped(frame(2)))
     const item = document.createElement("div")
-    item.setAttribute("role", "menuitem")
+    item.setAttribute("role", role)
     document.body.append(item)
     fireEvent.keyDown(item, { key: " " })
     scrollTop = 500

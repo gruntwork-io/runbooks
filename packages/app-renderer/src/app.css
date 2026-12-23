@@ -73,10 +73,6 @@
   .title-bar-right {
     @apply relative ml-auto flex flex-none items-center gap-2.5;
   }
-  /* Over the Menu, where the contents list opens when its own buttons aren't drawn. */
-  .contents-anchor {
-    @apply pointer-events-none absolute inset-y-0 -right-2 w-8 opacity-0;
-  }
   .app-logo {
     @apply mr-3 h-8 w-auto flex-none text-[#160C56] dark:text-white;
   }
@@ -115,12 +111,6 @@
   }
   .header-contents {
     @apply cursor-pointer rounded-md transition-colors hover:bg-accent;
-  }
-  .header-contents[aria-expanded="true"] {
-    @apply bg-accent;
-  }
-  .progress-count > .progress-count-arrow {
-    @apply size-3 text-muted-foreground;
   }
   .progress-count > .progress-count-panel {
     @apply ml-0.5 text-muted-foreground;
@@ -802,9 +792,6 @@
     .page-contents-text {
       @apply sr-only;
     }
-    .page-contents-chevron {
-      display: none;
-    }
   }
   @container (width < 150px) {
     .markdown-body .page-position {
@@ -831,9 +818,6 @@
   }
   .runbook-intro-end {
     @apply mb-4 border-t border-border;
-  }
-  .page-contents[aria-expanded="true"] {
-    @apply bg-accent;
   }
   .page-links {
     @apply mt-10 mb-10 flex gap-3 border-t border-border pt-6;
@@ -2657,12 +2641,6 @@
   }
 }
 
-/* Outside the layers, over what the kit's menu item gives its rows. */
-.contents-menu {
-  width: 21.25rem;
-  max-width: calc(100vw - 1rem);
-  padding: 0.375rem;
-}
 .contents-row {
   position: relative;
   display: flex;
@@ -2680,9 +2658,6 @@
 .contents-row[data-kind="chapter"] {
   padding-block: 0.3125rem;
   font-weight: 600;
-}
-.contents-row[data-kind="chapter"]:not(:first-child) {
-  margin-top: 0.25rem;
 }
 .contents-row[data-kind="section"] {
   padding-left: 2rem;

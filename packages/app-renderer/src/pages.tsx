@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, List } from "lucide-react"
+import { ChevronLeft, ChevronRight, List } from "lucide-react"
 import { flushSync } from "react-dom"
 import {
   type Dispatch,
@@ -378,19 +378,12 @@ function PageBar({
 }
 
 function ContentsButton() {
-  const stands = useContext(PanelStandsContext)
-  if (stands === "beside") return null
+  if (useContext(PanelStandsContext) === "beside") return null
   return (
     <ContentsMenu place="bar">
       <Button type="button" variant="ghost" size="sm" className="page-contents h-8 gap-1.5">
         <List aria-hidden="true" />
         <span className="page-contents-text">Contents</span>
-        {stands === undefined ? (
-          <ChevronDown
-            aria-hidden="true"
-            className="page-contents-chevron size-3.5 text-muted-foreground"
-          />
-        ) : null}
       </Button>
     </ContentsMenu>
   )

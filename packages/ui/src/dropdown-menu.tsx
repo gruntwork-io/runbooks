@@ -38,7 +38,6 @@ function holdBackRepeats(event: React.KeyboardEvent): void {
   if (!event.repeat && (event.key === "Enter" || event.key === " ")) ignoreHeldKey()
 }
 
-// The content finds its trigger here, so that the menu can have a name of its own.
 const TriggerContext = React.createContext<React.RefObject<HTMLButtonElement | null>>({
   current: null,
 })
@@ -97,10 +96,7 @@ function DropdownMenuContent({
   onEscapeKeyDown,
   onCloseAutoFocus,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
-  /** As on Radix's own menu: prevent it to choose which row the menu opens on. */
-  onEntryFocus?: (event: Event) => void
-}) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const triggerRef = React.useContext(TriggerContext)
   const onTrigger = (target: EventTarget | null): boolean =>
     target instanceof Node && triggerRef.current?.contains(target) === true
