@@ -7,6 +7,7 @@ import {
   TaskFailed,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
+import { withFullStop } from "@runbooks/core/cut-text"
 import { isSafeShellWord, namedWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
 import { ended, type GitFailure, gitFailureOf, lastLineOf } from "@runbooks/core/domain/git/failure"
@@ -308,7 +309,7 @@ const apiFailure = (error: ForgeApiError, call: ApiCall): TaskFailed | undefined
   if (limited !== undefined) return failed(limited)
   if (error.status !== 401 && error.status !== 403) return undefined
   const reason = reasonOf(error, credential.token)
-  const said = `${reason}${/[.!?]$/.test(reason) ? "" : "."}`
+  const said = withFullStop(reason)
   const fix =
     credential.source === undefined
       ? {
@@ -346,7 +347,7 @@ const notAdopted = (
   const why =
     lookup._tag === "NotFound"
       ? `Runbooks found no ${lower} open from ${branch} in ${repository} into ${base}, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name.`
-      : `Runbooks could not look it up, so this block has no outputs: ${failure}${/[.!?]$/.test(failure) ? "" : "."} Run this block again with Branch Name ${branch} to look again.`
+      : `Runbooks could not look it up, so this block has no outputs: ${withFullStop(failure)} Run this block again with Branch Name ${branch} to look again.`
   return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${TOKEN_VARIABLES[provider].name} said: ${reasonOf(error, secret)})`
 }
 

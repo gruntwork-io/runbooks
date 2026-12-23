@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { cutText } from "./cut-text.ts"
+import { cutText, withFullStop } from "./cut-text.ts"
 
 describe("cutText", () => {
   // U+1F600 is two code units: "\ud83d\ude00".
@@ -41,5 +41,18 @@ describe("cutText", () => {
     expect(cutText(`a${SMILE}`, 10)).toBe(`a${SMILE}`)
     expect(cutText("abc", 0)).toBe("")
     expect(cutText("abc", -2)).toBe("")
+  })
+})
+
+describe("withFullStop", () => {
+  it("adds a full stop, but not after one, a ! or a ?, or a cut's …", () => {
+    const ended = ["Done.", "Stop!", "Why?", "cut off…"]
+    expect(ended.map(withFullStop)).toEqual(ended)
+    expect(["Bad Gateway", "(see above)", "a: b:", ""].map(withFullStop)).toEqual([
+      "Bad Gateway.",
+      "(see above).",
+      "a: b:.",
+      ".",
+    ])
   })
 })

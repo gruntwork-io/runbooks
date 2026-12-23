@@ -1,3 +1,5 @@
+import { withFullStop } from "../../cut-text.ts"
+
 export type GitFailure =
   | { readonly kind: "stoppedByRunbooks" }
   | { readonly kind: "hostKeyNotTrusted" }
@@ -22,8 +24,7 @@ export const lastLineOf = ({ stderr }: Pick<GitSaid, "stderr">): string =>
     .at(-1) ?? ""
 
 /** What git said, already quoted, as the end of a sentence. */
-export const ended = (said: string): string =>
-  said === "" ? "." : `: ${said}${/[.!?…]$/.test(said) ? "" : "."}`
+export const ended = (said: string): string => (said === "" ? "." : `: ${withFullStop(said)}`)
 
 const curlReason = (line: string): string | undefined => {
   if (line.startsWith("fatal: unable to access '")) {

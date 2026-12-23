@@ -7,3 +7,5 @@ export function cutText(text: string, max: number): string {
   }
   return kept
 }
+
+export const withFullStop = (said: string): string => (/[.!?…]$/.test(said) ? said : `${said}.`)

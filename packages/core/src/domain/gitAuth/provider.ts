@@ -19,6 +19,7 @@ import type {
 } from "../../credential/provider.ts"
 import type { InProcessProvider } from "../../credential/inProcess.ts"
 import { CREDENTIAL_LIMITS } from "../../credential/plugin.ts"
+import { withFullStop } from "../../cut-text.ts"
 import type { DeviceFlowStart, OAuthPollResult } from "../../services/GitHubClient.ts"
 import {
   configuredGhHost,
@@ -215,7 +216,7 @@ const notDetected = (
   const more = (all: number) => all - MAX_CHECKED_TARGETS
   return new CredentialError({
     kind: timedOut ? "timedOut" : (refused[0]?.error.kind ?? "notSignedIn"),
-    message: said.map((each) => (/[.!?]$/.test(each) ? each : `${each}.`)).join(" "),
+    message: said.map(withFullStop).join(" "),
     checked: {
       refused: refusedNamed.map(({ host }) => cutHost(host)),
       ...(more(refused.length) > 0 ? { refusedMore: more(refused.length) } : {}),

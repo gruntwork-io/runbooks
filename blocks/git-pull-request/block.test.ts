@@ -1324,6 +1324,18 @@ describe("GitPullRequest's run", () => {
       ])
     })
 
+    it("adds no full stop after words of the host that were cut", async () => {
+      const result = await run(
+        { provider: "github" },
+        {
+          repo: github(),
+          github: () => Effect.fail(new GitHubApiError({ status: 401, message: "a".repeat(201) })),
+        },
+        { values: { branchName: "add-vpc" } },
+      )
+      expect(result.failure).toContain(`: ${"a".repeat(200)}… Give this block a new `)
+    })
+
     it("says the same of GitLab's 403, and that a rate limit takes no more requests for now, naming no block", async () => {
       const onGitLab = (error: GitLabApiError) =>
         run(
@@ -2032,6 +2044,21 @@ describe("GitPullRequest's run", () => {
       "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks could not look it up, so this block has no outputs: Bad Gateway. Run this block again with Branch Name add-vpc to look again. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
     ])
     expect(result.outputs).toEqual({})
+  })
+
+  it("adds no full stop after the words of a failed lookup that were cut", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        github: alreadyThere,
+        open: () => Effect.fail(new GitHubApiError({ status: 502, message: "a".repeat(201) })),
+      },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.warnings.join()).toContain(
+      `: ${"a".repeat(200)}… Run this block again with Branch Name add-vpc to look again.`,
+    )
   })
 
   it("says it left the repository on the branch it pushed, after its warning, when the request already open isn't adopted, whether none was found or the lookup failed", async () => {
