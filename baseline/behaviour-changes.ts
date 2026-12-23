@@ -74,6 +74,7 @@ export type BehaviourChange =
   | "signInIds"
   | "signInSourceOutputs"
   | "envFromTargets"
+  | "boilerplateBin"
 
 interface Change {
   readonly before: string
@@ -547,6 +548,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     unpinned:
       "No baseline fixture or old e2e spec writes azureTenants. blocks/azure-auth/block.test.ts tests the error and the envFrom it gives.",
     removes: ["Command.azureTenants", "Check.azureTenants"],
+  },
+  boilerplateBin: {
+    before:
+      "The app sets BOILERPLATE_BIN, and so every script gets it, to the Boilerplate program that ships in the app",
+    after:
+      "A script gets BOILERPLATE_BIN only if your own environment has it, so a script that runs it fails, or finds no program: name boilerplate in a <Prerequisites> block, and call it by name",
+    unpinned:
+      "No baseline fixture or old e2e spec names BOILERPLATE_BIN or runs boilerplate in a script.",
   },
 }
 
