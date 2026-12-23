@@ -53,12 +53,13 @@ const distinctProps = (props: ReadonlyArray<WrittenProp>): ReadonlyArray<Written
 ]
 
 const propsOf = (entries: Registry, entry: Entry): ReadonlyArray<WrittenProp> => {
-  if ("variants" in entry) return distinctProps(entry.variants.flatMap(writtenProps))
+  if ("variants" in entry)
+    return distinctProps(entry.variants.flatMap((block) => writtenProps(entries, block)))
   if ("of" in entry) {
     const named = Object.hasOwn(entries, entry.of) ? entries[entry.of] : undefined
     return named === undefined ? [] : propsOf(entries, named)
   }
-  return writtenProps(entry)
+  return writtenProps(entries, entry)
 }
 
 const propCases = (tag: string, props: ReadonlyArray<WrittenProp>): ReadonlyArray<Case> =>

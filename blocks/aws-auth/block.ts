@@ -181,6 +181,7 @@ export const awsAuth = defineCredential({
   effects: ["network", "browser"],
   scope: "aws",
   provider: "aws",
+  taskProp: { name: "awsAuthId" },
   envNames: AWS_NAMES,
   outputs: () => ({
     AWS_REGION: { sensitive: false },

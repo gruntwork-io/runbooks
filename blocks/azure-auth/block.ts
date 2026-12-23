@@ -322,6 +322,7 @@ export const azureAuth = defineCredential({
   scope: "azure",
   provider: "azure",
   outsideState: true,
+  taskProp: { name: "azureAuthId" },
   envNames: AZURE_NAMES,
   outputs: () =>
     Object.fromEntries(IDENTITY_OUTPUTS.map((name) => [name, { sensitive: false }] as const)),

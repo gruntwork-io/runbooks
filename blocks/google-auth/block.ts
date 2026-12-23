@@ -388,6 +388,7 @@ export const googleAuth = defineCredential({
   effects: ["network", "browser"],
   scope: "google",
   provider: "google",
+  taskProp: { name: "googleAuthId" },
   envNames: GOOGLE_NAMES,
   outputs: () =>
     Object.fromEntries(

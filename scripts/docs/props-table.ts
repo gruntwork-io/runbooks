@@ -97,6 +97,7 @@ function documented(ast: SchemaAST.AST): {
 }
 
 function variantRows(
+  registry: Registry,
   tag: string,
   block: AnyBlock,
   problems: PropsProblem[],
@@ -145,7 +146,7 @@ function variantRows(
       }
     }
   }
-  return writtenProps(block).map(rowOf)
+  return writtenProps(registry, block).map(rowOf)
 }
 
 export function propRows(
@@ -156,7 +157,7 @@ export function propRows(
   if (blocks.length === 0 || isAlias(registry[tag]!))
     return Result.fail([{ kind: "unknownTag", tag }])
   const problems: PropsProblem[] = []
-  const variants = blocks.map((block) => variantRows(tag, block, problems))
+  const variants = blocks.map((block) => variantRows(registry, tag, block, problems))
   const names = [...new Set(variants.flatMap((variant) => variant.map((row) => row.name)))]
   const rows = names.map((name): PropRow => {
     const each = variants.map((variant) => variant.find((row) => row.name === name))

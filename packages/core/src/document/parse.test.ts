@@ -47,8 +47,14 @@ const SCOPED = {
     ...TOY_REGISTRY.CloudLogin,
     name: "GoogleLogin",
     scope: "google",
+    taskProp: { name: "googleAuthId" },
   }),
-  AzureLogin: defineCredential({ ...TOY_REGISTRY.CloudLogin, name: "AzureLogin", scope: "azure" }),
+  AzureLogin: defineCredential({
+    ...TOY_REGISTRY.CloudLogin,
+    name: "AzureLogin",
+    scope: "azure",
+    taskProp: { name: "azureAuthId" },
+  }),
 }
 
 /** Longer than any warning with each quoted name cut to 60 characters, far shorter than one quoting a name whole. */
@@ -3250,8 +3256,40 @@ describe("parseRunbook", () => {
         ["deprecatedProp", "githubAuthId"],
       ])
       expect(errors('<Run id="a" command="ls" githubAuthId={3} />').map((e) => e.message)).toEqual([
-        '`githubAuthId` must be a block id, such as gitAuthId="git-auth".',
+        '`githubAuthId` must be a block id, such as gitAuthId="git".',
       ])
+      expect(errors('<Run id="a" command="ls" googleAuthId={3} />').map((e) => e.message)).toEqual([
+        '`googleAuthId` must be a block id, such as googleAuthId="google".',
+      ])
+    })
+
+    it("reads the old prop a sign-in block of any scope declares, and none whose sign-in isn't registered", () => {
+      const registry = {
+        Run: TOY_REGISTRY.Run,
+        OtherLogin: defineCredential({
+          ...TOY_REGISTRY.CloudLogin,
+          name: "OtherLogin",
+          scope: "other",
+          taskProp: { name: "otherAuthId" },
+        }),
+      }
+      const read = (source: string) =>
+        parseRunbook(source, registry, { file: "demo/runbook.mdx", appVersion: "0.31.0" })
+      const named = read('<Run id="a" command="ls" otherAuthId="o" />\n\n<OtherLogin id="o" />')
+      const unnamed = read('<Run id="a" command="ls" awsAuthId="o" />\n\n<OtherLogin id="o" />')
+      if (named._tag !== "Parsed" || unnamed._tag !== "Parsed") throw new Error("not parsed")
+      expect(named.document.blocks[0]?.shared.envFrom).toEqual([id("o")])
+      expect(named.document.warnings.map((w) => [w.code, w.location.prop])).toEqual([
+        ["deprecatedProp", "otherAuthId"],
+      ])
+      expect(unnamed.document.blocks[0]?.shared.envFrom).toBeUndefined()
+      expect(unnamed.document.warnings.map((w) => [w.code, w.location.prop])).toEqual([
+        ["unknownProp", "awsAuthId"],
+      ])
+      const refused = read('<Run id="a" command="ls" otherAuthId={3} />')
+      expect(refused._tag === "Parsed" ? refused.document.blocks[0] : refused).toMatchObject({
+        errors: [{ message: '`otherAuthId` must be a block id, such as otherAuthId="other".' }],
+      })
     })
 
     it("refuses a block that has both githubAuthId and gitAuthId, saying to write only gitAuthId", () => {
@@ -3898,7 +3936,7 @@ describe("writtenProps", () => {
     names.map((name) => ({ kind: "own" as const, name }))
 
   it("lists a task's id, its own props, the shared props of a task that runs a process, and the *AuthId names it reads as envFrom", () => {
-    expect(writtenProps(TOY_REGISTRY.Run)).toEqual([
+    expect(writtenProps(SCOPED, TOY_REGISTRY.Run)).toEqual([
       { kind: "id", required: true },
       ...own("command", "path", "shell", "args", "outputs", "doneMessage"),
       ...shared(
@@ -3911,7 +3949,7 @@ describe("writtenProps", () => {
         "env",
         "showWhenBlock",
       ),
-      ...["awsAuthId", "googleAuthId", "azureAuthId", "githubAuthId", "gitAuthId"].map((name) => ({
+      ...["githubAuthId", "gitAuthId", "awsAuthId", "googleAuthId", "azureAuthId"].map((name) => ({
         kind: "deprecated" as const,
         name,
         readAs: "envFrom",
@@ -3920,7 +3958,7 @@ describe("writtenProps", () => {
   })
 
   it("lists a display block's id as optional, its own title and description as its own, and only the shared inputsId", () => {
-    expect(writtenProps(TOY_REGISTRY.Note)).toEqual([
+    expect(writtenProps(SCOPED, TOY_REGISTRY.Note)).toEqual([
       { kind: "id", required: false },
       ...own("type", "title", "description", "confirmationText", "allowPermanentHide"),
       ...shared("inputsId"),
@@ -3928,14 +3966,14 @@ describe("writtenProps", () => {
   })
 
   it("leaves out the prop a block's children fill, and lists suggestFrom on a block with fields", () => {
-    expect(writtenProps(TOY_REGISTRY.Form)).toEqual([
+    expect(writtenProps(SCOPED, TOY_REGISTRY.Form)).toEqual([
       { kind: "id", required: true },
       ...shared("title", "description", "autoCollapse", "inputsId", "suggestFrom"),
     ])
   })
 
   it("reads githubAuthId as a block's own git credential prop, on a block that runs no process", () => {
-    expect(writtenProps(TOY_REGISTRY.Clone)).toEqual([
+    expect(writtenProps(SCOPED, TOY_REGISTRY.Clone)).toEqual([
       { kind: "id", required: true },
       ...own("url", "gitAuthId"),
       ...shared("title", "description", "autoCollapse", "inputsId", "dependsOn", "showWhenBlock"),
@@ -3955,7 +3993,7 @@ describe("writtenProps", () => {
     let checked = 0
     for (const [tag, entry] of Object.entries(SCOPED)) {
       if (isAlias(entry) || isChooser(entry)) continue
-      for (const prop of blocksOf(SCOPED, tag).flatMap(writtenProps)) {
+      for (const prop of blocksOf(SCOPED, tag).flatMap((block) => writtenProps(SCOPED, block))) {
         if (prop.kind === "id") continue
         const target = prop.kind === "deprecated" ? `<${SCOPE_BLOCK[prop.name]} id="x" />\n\n` : ""
         const result = parse(`${target}<${tag} id="a" ${prop.name}="x" />`)
