@@ -68,6 +68,7 @@ export function makeWindowCommands(
     nextStep: undefined,
     sessionFolder: undefined,
     contents: undefined,
+    allRows: undefined,
   })
   const sessions = makeSessionRequests()
   const now = (): CommandWindow => ({

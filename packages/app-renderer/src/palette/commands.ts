@@ -30,17 +30,17 @@ import {
   type SettingsChange,
 } from "@runbooks/core/protocol"
 import type { Pages } from "../blockLink.tsx"
-import type { Contents } from "../contents/rows.ts"
+import { capitalized, type Contents, type ContentsRow } from "../contents/rows.ts"
 import { filesCommands, type GeneratedFilesShown } from "../files/commands.ts"
 import { find, findInPage } from "../find/commands.ts"
 import { logsCommands, type SessionLogs } from "../logs/commands.ts"
 import type { PageMoves } from "../pages.tsx"
-import type { Destination } from "../step.ts"
+import { type Destination, landOnRow } from "../step.ts"
 import type { SessionRequests } from "../sessions/requests.ts"
 import { sessionCommands } from "../sessions/windowCommands.ts"
 import { sendAppCommand, systemCommands } from "../system/commands.ts"
 import { type SessionTrust, trustCommands } from "../trustCommands.ts"
-import type { Section } from "./sections.ts"
+import type { Place } from "./runbookRows.ts"
 import { shortcutOf } from "./shortcut.ts"
 
 export const COMMAND_GROUPS = [
@@ -81,14 +81,14 @@ export interface Action extends Listed {
 export interface Choice {
   readonly key: string
   readonly label: string
-  readonly depth: number
   readonly current?: boolean
+  /** A place in the runbook, drawn and searched as one. Choosing it goes there. */
+  readonly place?: Place
   readonly run: () => void
 }
 
 export interface Choices extends Listed {
   readonly _tag: "Choices"
-  readonly noun: string
   readonly heading: string
   readonly count: string
   readonly empty: string
@@ -108,8 +108,6 @@ export interface Search {
 export type PaletteCommand = Action | Choices | Search
 
 export interface Navigation {
-  readonly sections: () => ReadonlyArray<Section>
-  readonly jump: (section: Section) => void
   readonly pages: PageMoves | undefined
   readonly showHidden: Pages["show"]
   /** Where a block is, to land on it. */
@@ -124,6 +122,8 @@ export interface Published {
   readonly nextStep: { readonly run: (byShortcut: boolean) => void } | undefined
   readonly sessionFolder: string | undefined
   readonly contents: Contents | undefined
+  /** A function, so that no row is made while the palette is closed. */
+  readonly allRows: (() => ReadonlyArray<ContentsRow>) | undefined
 }
 
 export interface CommandWindow extends Published {
@@ -138,6 +138,8 @@ export interface CommandWindow extends Published {
   readonly setOpenFromUrl: (open: boolean) => void
   readonly openInBrowser: (url: string) => void
   readonly sessions: SessionRequests
+  /** The runbook's sections and steps. Only the palette gives them. */
+  readonly places?: ReadonlyArray<Place> | undefined
 }
 
 export type CommandSource = (window: CommandWindow) => ReadonlyArray<PaletteCommand>
@@ -177,8 +179,6 @@ export const EDITED_FILES: ReadonlyArray<{
   { value: "ask", name: "Ask me", icon: Clock, keywords: ["hold", "choose", "edited"] },
 ]
 
-const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1)
-
 const windowCommands: CommandSource = (window) => [
   {
     _tag: "Action",
@@ -201,31 +201,26 @@ const windowCommands: CommandSource = (window) => [
   },
 ]
 
-function sectionLabels(sections: ReadonlyArray<Section>): ReadonlyArray<string> {
-  const seen = new Map<string, number>()
-  return sections.map(({ text }) => {
-    const said = markedOneLine(text)
-    const count = (seen.get(said) ?? 0) + 1
-    seen.set(said, count)
-    return count > 1 ? `${said} (${count})` : said
-  })
+function countOf(places: ReadonlyArray<Place>): string {
+  const steps = places.filter(({ row }) => row.kind === "step").length
+  const sections = places.length - steps
+  if (steps > 0 && sections > 0) return `${places.length} sections and steps`
+  const noun = steps > 0 ? "step" : "section"
+  return places.length === 1 ? `1 ${noun}` : `${places.length} ${noun}s`
 }
 
-const navigationCommands: CommandSource = ({ navigation, files }) => {
+const navigationCommands: CommandSource = ({ navigation, files, places = [] }) => {
   if (navigation === undefined) return []
-  const { pages, jump } = navigation
-  const reveal = () => files?.revealRunbook()
-  const sections = navigation.sections()
+  const { pages } = navigation
   const commands: PaletteCommand[] = []
   if (pages !== undefined)
     commands.push({
       _tag: "Choices",
       id: "goToPage",
       group: "Navigate",
-      label: `Go to ${pages.noun}…`,
+      label: `Go to ${capitalized(pages.noun)}…`,
       icon: BookMarked,
-      keywords: ["page", "contents", "table of contents"],
-      noun: pages.noun,
+      keywords: ["page", "contents", "table of contents", `go to ${pages.noun}`],
       heading: `${capitalized(pages.noun)}s`,
       count: `${pages.names.length} ${pages.noun}s`,
       empty: `No matching ${pages.noun}s.`,
@@ -233,40 +228,33 @@ const navigationCommands: CommandSource = ({ navigation, files }) => {
       choices: pages.names.map((name, page) => ({
         key: String(page),
         label: `${page + 1}. ${markedOneLine(name)}`,
-        depth: 0,
         current: page === pages.current,
         run: () => {
-          reveal()
+          files?.revealRunbook()
           pages.goTo(page)
         },
       })),
     })
-  if (sections.length > 0) {
-    const labels = sectionLabels(sections)
-    const top = Math.min(...sections.map(({ level }) => level))
+  const listed = places.filter(({ row }) => row.kind !== "chapter")
+  if (listed.length > 0)
     commands.push({
       _tag: "Choices",
       id: "jumpToSection",
       group: "Navigate",
-      label: "Jump to section…",
+      label: "Jump to Section or Step…",
       icon: Hash,
-      keywords: ["heading", "go to", "outline"],
-      noun: "section",
-      heading: "Sections",
-      count: sections.length === 1 ? "1 section" : `${sections.length} sections`,
-      empty: "No matching sections.",
+      keywords: ["heading", "go to", "outline", "jump to section"],
+      heading: "Sections and steps",
+      count: countOf(listed),
+      empty: "No matching sections or steps.",
       verb: "Jump",
-      choices: sections.map((section, place) => ({
-        key: section.id,
-        label: labels[place] ?? section.text,
-        depth: section.level - top,
-        run: () => {
-          reveal()
-          jump(section)
-        },
+      choices: listed.map((place) => ({
+        key: place.row.key,
+        label: place.label,
+        place,
+        run: () => landOnRow({ files, navigation }, place.row),
       })),
     })
-  }
   return commands
 }
 
