@@ -78,6 +78,7 @@ Every other prop starts the block over, even one it also shows, such as the tool
 - It doesn't watch the subfolders of a folder with no copy, or the folders it skips, such as cloned repositories or generated output.
 - It waits 300 ms after the last change, so an editor that saves a file several times gives one reload.
 - Once its watch is ready, and again a second later, it reads the files its blocks name and, with `--watch`, the runbook, and takes any that changed as a save. So a save made while the watch starts isn't lost, nor one made just after, which macOS may not report.
+- Every 2 seconds, it looks whether the runbook file is there. When the file, or a folder above it, was moved or deleted and is back, Runbooks watches it again and reads the files its blocks name. With `--watch`, it reloads the runbook too, when its text is new or it was gone long enough for the window to say so.
 - The files that blocks name are watched with or without `--watch`. A change to one never reloads the runbook: its block shows the "Script changed" notice.
 - If the system refuses a watch, Runbooks stops watching and says so. If it refuses only the watch of the [rest of the folder](#what-watch-mode-watches), as for a folder in it that can't be listed, Runbooks says so and goes on watching `runbook.mdx` and the files its blocks name, and a save of `runbook.mdx` reads the rest again. On Linux, the message says how to raise the limit on file watches.
 

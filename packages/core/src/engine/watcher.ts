@@ -1,9 +1,14 @@
 import path from "node:path"
-import { Deferred, Duration, Effect, Option, Stream } from "effect"
+import { Deferred, Duration, Effect, Option, Predicate, Schedule, Stream } from "effect"
 import type { RunbookPath } from "@runbooks/blocks-core/contract"
 import { type FileFact, NOT_COPIED, RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
-import type { FileWatchError, FileWatchLimitError } from "../errors/index.ts"
+import type {
+  FileNotFoundError,
+  FileReadError,
+  FileWatchError,
+  FileWatchLimitError,
+} from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
 import { type FileChangeEvent, FileSystem, type WatchEvent } from "../services/FileSystem.ts"
 import type { EventEnvelope, UnknownSequence, UnknownSession, WatchMode } from "./protocol.ts"
@@ -13,6 +18,9 @@ export const WATCH_DEBOUNCE = Duration.millis(300)
 
 /** macOS can drop a change made just after its watch says it is ready, so the files are read once more. */
 const WATCH_SETTLES_IN = Duration.seconds(1)
+
+/** A watch reports nothing more once its folder has moved, even when the folder is back. */
+const LOOK_EVERY = Duration.seconds(2)
 
 export interface Watched {
   readonly runbook: string
@@ -90,6 +98,10 @@ const touched = (
   }
 }
 
+const isMissing = (error: FileNotFoundError | FileReadError): boolean =>
+  error._tag === "FileNotFoundError" ||
+  (Predicate.hasProperty(error.cause, "code") && error.cause.code === "ENOTDIR")
+
 const unwatchedMessage = (runbook: string, error: FileWatchError | FileWatchLimitError): string => {
   const reason = error.cause instanceof Error ? error.cause.message : String(error.cause)
   const failed = `Runbooks could not watch ${runbook}, or the files it names, for changes (${reason}), so saving them shows nothing here.`
@@ -135,6 +147,10 @@ export const watchSession = (
       }),
     )
 
+    const missing = Effect.suspend(() => fs.stat(watched.runbook)).pipe(
+      Effect.match({ onFailure: isMissing, onSuccess: () => false }),
+    )
+
     const take = Effect.gen(function* () {
       const { runbook, look, folder } = batch
       const paths = [...batch.paths]
@@ -146,6 +162,12 @@ export const watchSession = (
       if (runbook || (look && (yield* textOnDisk) !== watched.lastRead()))
         yield* watched.reload(mode === "runbook" ? "held" : "read")
       else if (folder) yield* watched.folderChanged?.() ?? Effect.void
+    })
+
+    const takeAgain = Effect.suspend(() => {
+      if (reloads) batch[watched.lastRead() === undefined ? "runbook" : "look"] = true
+      if (mode === "runbookAndFiles") batch.folder = true
+      return take
     })
 
     /** Its failure ends no other watch, and it says it is ready all the same: the first look waits for every watch. */
@@ -196,13 +218,25 @@ export const watchSession = (
         Effect.andThen(Deferred.await(ready), Effect.sleep(WATCH_SETTLES_IN)),
         lookAtAll,
       )
+      let lost = false
+      const isBack = Effect.map(missing, (gone) => {
+        if (gone) lost = true
+        return lost && !gone
+      })
+      const back = Stream.merge(
+        Stream.fromEffectSchedule(isBack, Schedule.spaced(LOOK_EVERY)),
+        Stream.fromEffect(Effect.andThen(Deferred.await(ready), isBack)),
+      ).pipe(
+        Stream.filter((found) => found),
+        Stream.as("back" as const),
+      )
       const reported = Stream.mergeAll(watches, { concurrency: "unbounded" }).pipe(
         Stream.mapEffect(({ event, ofFolder }) => {
-          if (event.type !== "ready")
-            return Effect.succeed({
-              ...touched(event, watched.runbook, watched.files(), ofFolder),
-              look: false,
-            })
+          if (event.type !== "ready") {
+            const news = touched(event, watched.runbook, watched.files(), ofFolder)
+            if (event.type === "unlink" && news.runbook) lost = true
+            return Effect.succeed({ ...news, look: false })
+          }
           return --starting === 0
             ? Effect.andThen(Deferred.succeed(ready, undefined), lookAtAll)
             : Effect.succeed({ runbook: false, look: false, paths: [], folder: false })
@@ -235,10 +269,17 @@ export const watchSession = (
           keyOf(watchSetOf(watched.runbook, watched.files(), folderWatched())) !== keyOf(set)
         )
       }).pipe(Stream.as("watchAgain" as const))
-      return Stream.merge(saves, renamed).pipe(
-        Stream.mapEffect((next) =>
-          next === "take" ? Effect.as(take, false) : Effect.succeed(true),
-        ),
+      return Stream.merge(Stream.merge(saves, renamed), back).pipe(
+        Stream.mapEffect((next) => {
+          switch (next) {
+            case "take":
+              return Effect.as(take, false)
+            case "back":
+              return Effect.as(takeAgain, true)
+            case "watchAgain":
+              return Effect.succeed(true)
+          }
+        }),
         Stream.takeUntil((again) => again),
         Stream.runLast,
         Effect.map(Option.getOrElse(() => false)),
