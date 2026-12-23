@@ -5,6 +5,10 @@ export const DEFAULT_GITLAB_BASE_URL = "https://gitlab.com"
 
 export const DEFAULT_GITLAB_HOST = new URL(DEFAULT_GITLAB_BASE_URL).host
 
+export const GITLAB_TOKEN_ENV_VARS = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"] as const
+
+export const PREFIXED_GITLAB_TOKEN_ENV_VARS = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN"] as const
+
 export function tryNormalizeGitLabBaseUrl(input?: string | null): string | undefined {
   const raw = (input ?? "").trim()
   if (!raw) return undefined

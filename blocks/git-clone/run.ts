@@ -29,7 +29,11 @@ import {
   gitRemoteWebHost,
   parseGitRemoteUrl,
 } from "@runbooks/core/domain/git/remote-url"
-import { tokensFor, variablesTokens } from "@runbooks/core/domain/git/token-host"
+import {
+  FORGE_TOKEN_ENV_VARS,
+  tokensFor,
+  variablesTokens,
+} from "@runbooks/core/domain/git/token-host"
 import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
@@ -97,17 +101,7 @@ const pastBound = (
   )
 }
 
-/** Every variable gh and glab read a token from, for their commands and credential helpers; GitAuth's names (request.ts) and the core's token table (token-host.ts) list them again. */
-const FORGE_TOKENS: ReadonlySet<string> = new Set([
-  "GH_TOKEN",
-  "GITHUB_TOKEN",
-  "GH_ENTERPRISE_TOKEN",
-  "GITHUB_ENTERPRISE_TOKEN",
-  "GITLAB_TOKEN",
-  "GITLAB_ACCESS_TOKEN",
-  "OAUTH_TOKEN",
-  "CI_JOB_TOKEN",
-])
+const FORGE_TOKENS: ReadonlySet<string> = new Set([...FORGE_TOKEN_ENV_VARS, "CI_JOB_TOKEN"])
 
 /** Windows reads variable names case aside, so each name is compared in capitals. */
 const gitVariables = (env: RunEnv): Record<string, string> =>

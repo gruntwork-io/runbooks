@@ -3,7 +3,7 @@ import type { Cause } from "effect"
 import { cutText } from "../../cut-text.ts"
 import { Environment } from "../../services/Environment.ts"
 import { ProcessSpawner, type SpawnedProcess } from "../../services/ProcessSpawner.ts"
-import { VCS_TOKEN_ENV_VARS } from "../vcs/redact.ts"
+import { FORGE_TOKEN_ENV_VARS } from "../git/token-host.ts"
 import { SpawnError, SystemCaReadError } from "../../errors/index.ts"
 import type { VcsTransportErrorKind } from "../../errors/index.ts"
 import { errorMessage } from "../../errors/message.ts"
@@ -63,7 +63,7 @@ const coldReadChildEnv = (
   store: StoreLocation,
 ): Record<string, string> => {
   const env: Record<string, string> = { ...app, ELECTRON_RUN_AS_NODE: "1" }
-  for (const name of VCS_TOKEN_ENV_VARS) {
+  for (const name of FORGE_TOKEN_ENV_VARS) {
     delete env[name]
   }
   for (const name of STORE_LOCATION_ENV_VARS) {

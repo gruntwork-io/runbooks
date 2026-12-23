@@ -7,7 +7,13 @@ import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
 import { readYamlData } from "../../document/yamlData.ts"
 import { buildCliEnv } from "../git/cli-token.ts"
 import type { CliEnvOverrides } from "../git/cli-token.ts"
-import { DEFAULT_GITLAB_HOST, envTokenHost, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
+import {
+  DEFAULT_GITLAB_HOST,
+  envTokenHost,
+  GITLAB_TOKEN_ENV_VARS,
+  PREFIXED_GITLAB_TOKEN_ENV_VARS,
+  tryNormalizeGitLabBaseUrl,
+} from "../git/gitlab-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { errorMessage } from "../../errors/message.ts"
@@ -17,11 +23,6 @@ const GLAB_CLI_TIMEOUT_MS = 5_000
 const GLAB_STATUS_TIMEOUT_MS = 10_000
 
 const OAUTH_STALENESS_MARGIN_MS = 60_000
-
-/** Each name is also in VCS_TOKEN_ENV_VARS, which the cold-read child strips. */
-export const GITLAB_TOKEN_ENV_VARS = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"] as const
-
-const PREFIXED_GITLAB_TOKEN_ENV_VARS = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN"] as const
 
 /** As glab does, an empty variable counts as unset. */
 const isSetEnvVar = (value: string | undefined): value is string =>
