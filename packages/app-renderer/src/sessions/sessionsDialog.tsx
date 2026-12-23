@@ -80,7 +80,7 @@ export function Sessions({
   const [stopping, setStopping] = useState<Stopping | undefined>(undefined)
   const [switching, setSwitching] = useState<SessionId | undefined>(undefined)
   const [said, setSaid] = useState<string | undefined>(undefined)
-  const [resetSaid, setResetSaid] = useState<string | undefined>(undefined)
+  const [problem, setProblem] = useState<string | undefined>(undefined)
   const [leaving, setLeaving] = useState<ReadonlySet<SessionId>>(new Set<SessionId>())
   const recentPlace = useRef<number | undefined>(undefined)
   const asked = useRef(0)
@@ -112,7 +112,9 @@ export function Sessions({
     beingReplaced.current = replacing
     const at = asked.current
     const from = document.activeElement
+    const inList = open
     setSaid(undefined)
+    setProblem(undefined)
     setSwitching(target.session)
     const ask = Effect.gen(function* () {
       if (!stop && replacing !== undefined) {
@@ -129,11 +131,12 @@ export function Sessions({
             return onOpened(result.session)
           }
           if (beingReplaced.current === replacing) beingReplaced.current = undefined
-          if (at !== asked.current) return
+          if (inList && at !== asked.current) return
           setSwitching(undefined)
           if (typeof result === "string")
             return setStopping({ _tag: "Switch", target, from, check: result })
-          setSaid(result.message)
+          if (inList) setSaid(result.message)
+          else setProblem(result.message)
         }),
       ),
     )
@@ -158,7 +161,7 @@ export function Sessions({
     if (current === undefined || beingReplaced.current === current.session) return
     const { session } = current
     beingReplaced.current = session
-    setResetSaid(undefined)
+    setProblem(undefined)
     const ask = Effect.gen(function* () {
       if (!stop) {
         const check = yield* scriptRunning(engine, session)
@@ -173,13 +176,14 @@ export function Sessions({
             return onOpened(result.session)
           if (beingReplaced.current === session) beingReplaced.current = undefined
           if (typeof result === "string") return setStopping({ _tag: "Reset", check: result })
-          setResetSaid(result.message)
+          setProblem(result.message)
         }),
       ),
     )
   }
 
   useEffect(() => requests.onResetSession(() => reset(false)))
+  useEffect(() => requests.onOpenSession((target) => switchTo(target, false)))
 
   const confirm =
     stopping === undefined ? null : (
@@ -196,14 +200,14 @@ export function Sessions({
 
   return (
     <>
-      {resetSaid === undefined ? null : (
+      {problem === undefined ? null : (
         <div role="alert" className="sessions-reset-problem">
-          <p>{resetSaid}</p>
+          <p>{problem}</p>
           <button
             type="button"
             className="session-notice-dismiss"
             aria-label="Dismiss"
-            onClick={() => setResetSaid(undefined)}
+            onClick={() => setProblem(undefined)}
           >
             <X aria-hidden />
           </button>

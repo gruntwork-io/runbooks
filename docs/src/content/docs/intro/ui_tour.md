@@ -23,7 +23,7 @@ Choose **Open Runbook…** (**Cmd/Ctrl+O**) from the **Menu** at the top right o
 :::
 
 :::tip[Right-click]
-Right-click a link to **Open Link** in your browser or **Copy Link**. Right-click selected text, or a text field, for **Cut**, **Copy**, **Paste** and **Select All**, as the field allows. Right-clicking a copy button for a path offers **Copy path** and **Copy path quoted for a shell** instead.
+Right-click a link to **Open Link** in your browser or **Copy Link**. Right-click selected text, or a text field, for **Cut**, **Copy**, **Paste** and **Select All**, as the field allows. Right-clicking a copy button for a path, or a path's row in the session menu, offers **Copy path** and **Copy path quoted for a shell** instead.
 :::
 
 :::tip[Light and dark]
@@ -41,7 +41,7 @@ Find doesn't search logs, outputs and source code that are closed, form fields, 
 :::
 
 :::tip[Command palette]
-Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu**, and more: open, reload or close a runbook, switch, rename or reset a session, show the generated files, download logs, switch the theme, [instruction mode](/intro/instruction-mode/), **Auto-accept** or what the block does with a file you changed, open the docs, and copy the app's version for a bug report. **Jump to section** lists the runbook's headings, so you can move to any part of a long runbook without scrolling, and typing a heading's name offers it directly. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to chapter** lists its chapters the same way. Whatever you type, the last row is **Find "…" in runbook**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
+Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu**, and more: open, reload or close a runbook, switch, rename or start a session, show the generated files, download logs, switch the theme, [instruction mode](/intro/instruction-mode/), **Auto-accept** or what the block does with a file you changed, open the docs, and copy the app's version for a bug report. **Jump to section** lists the runbook's headings, so you can move to any part of a long runbook without scrolling, and typing a heading's name offers it directly. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to chapter** lists its chapters the same way. Whatever you type, the last row is **Find "…" in runbook**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
 :::
 
 :::tip[Zoom]

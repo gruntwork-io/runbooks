@@ -2782,7 +2782,7 @@ describe("engine protocol", () => {
     expect(PERSON_ONLY).toContain("RenameSession")
   })
 
-  it("names each window command main sends the page, File > Reset Session's among them, through JSON", () => {
+  it("names each window command main sends the page, File > Start New Session's among them, through JSON", () => {
     expect(WINDOW_COMMANDS).toEqual([
       "find",
       "findNext",

@@ -1029,7 +1029,7 @@ describe("the palette's runbook and session commands", () => {
     expect(options().filter((option) => option?.startsWith("Find "))).toEqual([])
   })
 
-  it("lists, over a runbook, Reload, Switch Session…, Rename Session, Reset Session and Close Runbook, and all but Reload and Close Runbook for session", async () => {
+  it("lists, over a runbook, Reload, the session's commands and Close Runbook, and only those about the session for session", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
     await user.keyboard("{Control>}k{/Control}")
@@ -1040,14 +1040,25 @@ describe("the palette's runbook and session commands", () => {
       "ReloadCtrl+R",
       "Switch Session…",
       "Rename Session",
-      "Reset Session",
+      "Start New Session",
+      "Copy Session Name",
+      "Open Session Folder",
+      "Copy Session Folder Path",
+      "Copy Runbook Path",
       "Close RunbookCtrl+Shift+W",
     ])
     await user.keyboard("session")
-    expect(rowsOf("Runbook")).toHaveLength(3)
-    expect(rowsOf("Runbook")).toEqual(
-      expect.arrayContaining(["Rename Session", "Reset Session", "Switch Session…"]),
-    )
+    expect([...rowsOf("Runbook")].sort()).toEqual([
+      "Copy Session Folder Path",
+      "Copy Session Name",
+      "Open Session Folder",
+      "Rename Session",
+      "Start New Session",
+      "Switch Session…",
+    ])
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("reset")
+    expect(rowsOf("Runbook")).toEqual(["Start New Session"])
   })
 
   it.each(["reload", "refresh"])(

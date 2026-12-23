@@ -847,7 +847,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/sessions.spec.ts",
-        test: "File > Reset Session starts over in a new directory, and is what the next launch resumes",
+        test: "File > Start New Session starts over in a new directory, and is what the next launch resumes",
         asserts: "expect(secondDir).not.toBe(firstDir)",
       },
       {

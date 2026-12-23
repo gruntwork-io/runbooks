@@ -23,7 +23,7 @@ async function resetFromMenu(launched: Launched) {
     launched.app,
     ({ Menu }) => {
       const item = Menu.getApplicationMenu()?.getMenuItemById("reset-session")
-      if (!item) throw new Error("no Reset Session menu item")
+      if (!item) throw new Error("no Start New Session menu item")
       item.click()
     },
     undefined,

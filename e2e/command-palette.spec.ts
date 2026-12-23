@@ -392,7 +392,7 @@ test.describe("Command palette's highlighted row", () => {
 
   async function downToJump() {
     const jump = palette(page).getByRole("option", { name: /Jump to section…/ })
-    for (let row = (await highlight(page)).place; row < 10; row++) {
+    for (let row = (await highlight(page)).place; row < 20; row++) {
       if ((await jump.getAttribute("aria-selected")) === "true") break
       await page.keyboard.press("ArrowDown")
       await expect.poll(async () => (await highlight(page)).place).toBe(row + 1)

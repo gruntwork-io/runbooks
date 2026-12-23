@@ -854,7 +854,7 @@ test.describe("Reload keeps your place", () => {
     const name = page.getByTestId("session-name")
     const first = await name.innerText()
 
-    await test.step("Reset Session after a reload that came back", async () => {
+    await test.step("Start New Session after a reload that came back", async () => {
       const rollback = await atRollbackPlan(page)
       await reload(app, page)
       await expectJustUnderTheBar(page, rollback)

@@ -2,7 +2,13 @@ import { type RefObject, useLayoutEffect, useRef } from "react"
 import { ignoreHeldKey } from "./heldKey.ts"
 
 // In the order the header has them.
-const PASSING = [".header-failed", ".header-cant-run", ".header-next", ".header-menu"] as const
+const PASSING = [
+  ".header-failed",
+  ".header-cant-run",
+  ".title-bar-session",
+  ".header-next",
+  ".header-menu",
+] as const
 
 /** A button of the header that goes away with the focus hands it to the one after it. */
 export function usePassesFocusOn(
@@ -16,7 +22,13 @@ export function usePassesFocusOn(
       const header = button.closest("header")
       const after = PASSING.slice(PASSING.indexOf(own) + 1).join(", ")
       ignoreHeldKey()
-      queueMicrotask(() => header?.querySelector<HTMLElement>(after)?.focus())
+      // A narrow header hides some of them, and those take no focus.
+      queueMicrotask(() => {
+        for (const next of header?.querySelectorAll<HTMLElement>(after) ?? []) {
+          next.focus()
+          if (next.ownerDocument.activeElement === next) return
+        }
+      })
     }
   }, [own])
   return ref

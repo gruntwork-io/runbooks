@@ -87,7 +87,7 @@ describe("what the recent sessions are told", () => {
     ])
   })
 
-  it("is told of the session Reset Session and Switch Session replace", async () => {
+  it("is told of the session Start New Session and Switch Session replace", async () => {
     const { got, lists } = await told(
       Effect.gen(function* () {
         const engine = yield* Engine

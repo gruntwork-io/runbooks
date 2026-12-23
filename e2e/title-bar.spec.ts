@@ -68,11 +68,12 @@ test.describe("the window's title bar", () => {
     const header = await boxOf(page.getByRole("banner"))
     // As high as the controls Electron draws over it on Windows and Linux (TITLE_BAR_HEIGHT).
     expect({ y: header.y, height: header.height }).toEqual({ y: 0, height: 64 })
-    // Past macOS's traffic lights.
     const logo = await boxOf(
       page.getByRole("banner").getByRole("img", { name: "Gruntwork Runbooks" }),
     )
-    expect({ x: logo.x, height: logo.height }).toEqual({ x: 80, height: 32 })
+    // Past macOS's traffic lights. The window's controls are at the other end elsewhere.
+    const left = process.platform === "darwin" ? 80 : 20
+    expect({ x: logo.x, height: logo.height }).toEqual({ x: left, height: 32 })
 
     const overlay = await overlayOf(page)
     if (process.platform === "darwin") expect(overlay).toBeUndefined()
@@ -125,22 +126,21 @@ test.describe("the window's title bar", () => {
     expect(await regions()).toEqual({
       header: "drag",
       controls: [
-        "Copy runbook path: no-drag",
         "Walk the document: no-drag",
-        "Copy session name: no-drag",
-        expect.stringMatching(/^Rename session [a-z-]+: no-drag$/),
-        "Open session directory: no-drag",
+        expect.stringMatching(/^Session [a-z-]+: no-drag$/),
         "Next step: go to the trust notice: no-drag",
         "Menu: no-drag",
       ],
       menus: [],
     })
-    await page.getByTestId("session-name").click()
-    await expect(
-      page.getByRole("banner").getByRole("textbox", { name: "Session name" }),
-    ).toBeFocused()
-    expect((await regions()).controls).toContain("Session name: no-drag")
+    await page.locator(".title-bar-session").click()
+    await expect(page.getByRole("menu")).toBeVisible()
+    expect((await regions()).menus).toEqual(["no-drag"])
+    await page.getByRole("menuitem", { name: "Rename Session" }).click()
+    await expect(page.getByRole("textbox", { name: "Session name" })).toBeFocused()
+    expect((await regions()).menus).toEqual(["no-drag"])
     await page.keyboard.press("Escape")
+    await expect(page.locator("[data-radix-popper-content-wrapper]")).toHaveCount(0)
 
     await menuOf(page).click()
     await expect(page.getByRole("menu")).toBeVisible()
@@ -186,7 +186,7 @@ test.describe("the window's title bar", () => {
     await expect(menuOf(page)).toBeInViewport({ ratio: 1 })
     await expect(banner.getByTestId("runbook-name")).toBeVisible()
     await expect(banner.getByTestId("session-name")).toBeHidden()
-    await expect(banner.getByRole("button", { name: "Open session directory" })).toBeHidden()
+    await expect(banner.locator(".title-bar-session-label")).toBeHidden()
   })
 
   test("colors the window by the theme, from launch and at each change", async ({ launch }) => {
@@ -206,10 +206,11 @@ test.describe("the window's title bar", () => {
     launch,
   }, testInfo: TestInfo) => {
     const folder = testInfo.outputPath("two-steps")
+    const go = testInfo.outputPath("go")
     fs.mkdirSync(folder, { recursive: true })
     fs.writeFileSync(
       path.join(folder, "runbook.mdx"),
-      '# Two steps\n\n<Command id="first" command="true" />\n\n<Command id="second" command="true" />\n',
+      `# Two steps\n\n<Command id="first" command="true" />\n\n<Command id="second" command={\`until [ -e "${go}" ]; do sleep 0.1; done\`} />\n`,
     )
     const { app, page } = await launch({ args: [folder] })
     await expectCleanRunbook(page)
@@ -246,6 +247,7 @@ test.describe("the window's title bar", () => {
       .focus()
     await page.keyboard.press("Enter")
     await banner.getByRole("button", { name: /next step/i }).focus()
+    fs.writeFileSync(go, "")
     await expect(count).toHaveText("2 of 2 steps done")
     await expect(banner.getByRole("button", { name: /next step/i })).toHaveCount(0)
   })

@@ -54,12 +54,12 @@ describe("stopAsk", () => {
     })
   })
 
-  it("asks about starting the runbook over when a script is running and there is no session to switch to", () => {
+  it("asks about starting a new session when a script is running and there is no session to switch to", () => {
     expect(stopAsk(undefined, "running")).toEqual({
       title: "Stop the running script?",
-      detail: "A script is still running. Starting the runbook over stops it.",
+      detail: "A script is still running. Starting a new session stops it.",
       keep: "Keep running",
-      stop: "Stop and start over",
+      stop: "Stop and start new session",
     })
   })
 
@@ -73,13 +73,13 @@ describe("stopAsk", () => {
     })
   })
 
-  it("says Runbooks couldn't check, for starting over, when it can't tell whether a script is running", () => {
+  it("says Runbooks couldn't check, for a new session, when it can't tell whether a script is running", () => {
     expect(stopAsk(undefined, "unknown")).toEqual({
       title: "Stop a script that may be running?",
       detail:
-        "Runbooks couldn't check whether a script is running. Starting the runbook over stops one that is.",
+        "Runbooks couldn't check whether a script is running. Starting a new session stops one that is.",
       keep: "Keep running",
-      stop: "Stop and start over",
+      stop: "Stop and start new session",
     })
   })
 })

@@ -71,7 +71,7 @@ Some work waits until you turn the mode off, and then starts by itself:
 
 Whatever was already going goes on. A run that started before you turned the
 mode on finishes, and **Cancel** is refused until you turn it off. Closing the
-runbook, or [resetting its session](/commands/sessions/#resetting-a-session),
+runbook, or [starting a new session](/commands/sessions/#resetting-a-session),
 still stops a run that is going. A sign-in block that was signed in stays
 signed in, and its login still refreshes before it expires. A preview of next
 files that was showing stays until a value it reads changes, and then it goes
@@ -165,7 +165,7 @@ type them, whether or not you have marked it as done. See
 The [session](/commands/sessions/) holds your marks. They come back when you
 open the runbook again, and when it reloads in [watch mode](/commands/watch/),
 for each block whose ID it still has. Resetting a block takes its mark off, and
-a new session, after you [reset the session](/commands/sessions/#resetting-a-session)
+a new session, after you [start one](/commands/sessions/#resetting-a-session)
 or finish the runbook, starts with none. Turning instruction mode off keeps your
 marks, but only instruction mode shows them or counts them. An
 [AI agent](/commands/mcp/) sees each mark as `markedDone`, and can't make one.

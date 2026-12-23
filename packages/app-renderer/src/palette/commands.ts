@@ -117,6 +117,7 @@ export interface Published {
   readonly files: GeneratedFilesShown | undefined
   readonly trust: SessionTrust | undefined
   readonly nextStep: { readonly run: (byShortcut: boolean) => void } | undefined
+  readonly sessionFolder: string | undefined
 }
 
 export interface CommandWindow extends Published {

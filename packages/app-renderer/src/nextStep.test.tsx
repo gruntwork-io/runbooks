@@ -198,11 +198,8 @@ describe("Next step", () => {
       (button) => button.getAttribute("aria-label") ?? button.textContent,
     )
     expect(names).toEqual([
-      "Copy runbook path",
       "1 failed. Go to that step.",
-      "Copy session name",
-      "Rename session steps",
-      "Open session directory",
+      "Session steps",
       "Go to next step: First",
       "Menu",
     ])
@@ -372,7 +369,7 @@ describe("the palette's Go to Next Step", () => {
 describe("a button of the header that goes away with the focus", () => {
   const button = (name: RegExp) => screen.getByRole("button", { name })
 
-  it("hands it to the one after it: failed, what can't run, Next step, then Menu", async () => {
+  it("hands it to the one after it: failed, what can't run, the session, then Next step and Menu", async () => {
     const broken = {
       _tag: "Misconfigured",
       index: 2,
@@ -400,7 +397,8 @@ describe("a button of the header that goes away with the focus", () => {
     set({ blocks: viewsOf() })
     await waitFor(() => expect(focused()).toBe(button(/^1 can't run/)))
     set({ document: DOCUMENT })
-    await waitFor(() => expect(focused()).toBe(next()))
+    await waitFor(() => expect(focused()).toBe(button(/^Session /)))
+    act(() => next()!.focus())
     set({ blocks: viewsOf({ one: DONE, two: DONE, three: DONE }) })
     await waitFor(() => expect(focused()).toBe(menu()))
   })

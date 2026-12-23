@@ -3,6 +3,7 @@ import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { ElectronApplication, Page } from "@playwright/test"
 import {
+  chooseInSessionMenu,
   clickMenuItem,
   expect,
   INSECURE_SESSION_KEY,
@@ -181,7 +182,7 @@ test.describe("File > Open Recent", () => {
     await shown(page, "local-setup")
     const names = [await sessionName(page)]
     for (let reset = 0; reset < 2; reset++) {
-      await clickMenuItem(app, ["File", "Reset Session"])
+      await clickMenuItem(app, ["File", "Start New Session"])
       await expect(page.getByTestId("session-name")).not.toHaveText(names[0]!)
       names.unshift(await sessionName(page))
     }
@@ -200,7 +201,7 @@ test.describe("File > Open Recent", () => {
     const before = await sessionName(page)
     await expect.poll(() => recentMenu(app)).toEqual([`local-setup (${before})`])
 
-    await page.getByTestId("session-name").click()
+    await chooseInSessionMenu(page, "Rename Session")
     await page.getByRole("textbox", { name: "Session name" }).fill("prod-deploy")
     await page.keyboard.press("Enter")
 

@@ -3,12 +3,15 @@ import path from "node:path"
 import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
 import {
   clickMenuItem,
+  copiedBy,
   expect,
   expectCleanRunbook,
   type Launched,
   sizeWindow,
+  standInForClipboard,
   test,
   trust,
+  zoomTo200,
 } from "./fixtures.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
 
@@ -319,7 +322,7 @@ test.describe("what failed or runs", () => {
     await expect(failed(page)).toHaveCount(0)
   })
 
-  test("leaves three stops of Tab before the page, plus the session's buttons, and one for each problem", async ({
+  test("leaves three stops of Tab before the page, and one for each problem", async ({
     launch,
   }, testInfo) => {
     const { app, page } = await opened(
@@ -344,24 +347,206 @@ test.describe("what failed or runs", () => {
       stops.push(stop)
     }
     expect(stops).toEqual([
-      "Copy runbook path",
       "1 failed. Go to that step.",
       "1 can't run. Go to that step.",
-      "Copy session name",
-      expect.stringMatching(/^Rename session /),
-      "Open session directory",
+      expect.stringMatching(/^Session /),
       "Go to next step: Flaky",
       "Menu",
     ])
   })
 })
 
+test("the session menu works by keyboard, its commands as the palette's, and its name field under Menu where the button is gone", async ({
+  launch,
+}, testInfo) => {
+  const { app, page } = await opened(launch, testInfo, `# Session\n\n${command("done", "Done")}`)
+  await sizeWindow(app, page, 1280, 900)
+  await runInMain(
+    app,
+    ({ shell }) => {
+      shell.openPath = async (folder) => {
+        Object.assign(globalThis, { openedFolder: folder })
+        return ""
+      }
+    },
+    undefined,
+  )
+  const openedFolder = () =>
+    readFromMain(app, () => Reflect.get(globalThis, "openedFolder") as unknown, undefined)
+  await standInForClipboard(page)
+  const session = page.locator(".title-bar-session")
+  const name = page.getByTestId("session-name")
+  const field = page.getByRole("textbox", { name: "Session name" })
+  const said = page.locator("[data-radix-popper-content-wrapper] [role=group]")
+  const under = async (button: Locator) => {
+    const [above, below] = [await button.boundingBox(), await field.boundingBox()]
+    expect(below!.y).toBeGreaterThan(above!.y + above!.height)
+    expect(below!.x).toBeLessThan(above!.x + above!.width)
+    expect(below!.x + below!.width).toBeGreaterThan(above!.x)
+  }
+  const press = async (locator: Locator) => {
+    await locator.focus()
+    await page.keyboard.press("Enter")
+  }
+  const item = (label: string) => page.getByRole("menuitem", { name: label, exact: true })
+  const fromSessionMenu = async (label: string) => {
+    await press(session)
+    await press(item(label))
+  }
+  const fromPalette = async (label: string) => {
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k")
+    await page.getByRole("combobox").fill(label)
+    await press(page.getByRole("option", { name: label, exact: true }))
+  }
+
+  await fromSessionMenu("Rename Session")
+  await expect(field).toBeFocused()
+  await under(session)
+  await page.keyboard.type("by-keyboard")
+  await page.keyboard.press("Enter")
+  await expect(session).toBeFocused()
+  await expect(name).toHaveText("by-keyboard")
+
+  for (const choose of [fromSessionMenu, fromPalette]) {
+    const kept = await name.innerText()
+    const copies: unknown[] = []
+    for (const label of ["Copy Session Name", "Copy Session Folder Path", "Copy Runbook Path"]) {
+      await page.evaluate(() => delete document.body.dataset["copied"])
+      await choose(label)
+      await expect(said).toHaveText("Copied")
+      copies.push(await copiedBy(page))
+      await page.keyboard.press("Escape")
+      await expect(said).toHaveCount(0)
+    }
+    expect(copies).toEqual([
+      kept,
+      expect.stringContaining(path.join("sessions", "dirs")),
+      expect.stringContaining(path.join("header", "runbook.mdx")),
+    ])
+    await runInMain(app, () => void Reflect.deleteProperty(globalThis, "openedFolder"), undefined)
+    await choose("Open Session Folder")
+    await expect.poll(openedFolder).toEqual(expect.stringContaining(path.join("sessions", "dirs")))
+    expect(copies[1]).toContain(await openedFolder())
+    await choose("Switch Session…")
+    await expect(page.getByRole("dialog", { name: "Sessions" })).toBeVisible()
+    await page.keyboard.press("Escape")
+    const before = await name.innerText()
+    await choose("Start New Session")
+    await expect(name).not.toHaveText(before)
+    const after = await name.innerText()
+    await choose("Rename Session")
+    await field.fill(`${after}-renamed`)
+    await page.keyboard.press("Enter")
+    await expect(name).toHaveText(`${after}-renamed`)
+  }
+
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k")
+  await page.getByRole("combobox").fill("reset")
+  await expect(page.getByRole("option").first()).toHaveText("Start New Session")
+  await page.keyboard.press("Escape")
+
+  await sizeWindow(app, page, 1024, 600)
+  await zoomTo200(app, page)
+  await expect(session).toBeHidden()
+  const menu = banner(page).getByRole("button", { name: "Menu" })
+  await press(menu)
+  await press(item("Rename Session"))
+  await expect(field).toBeFocused()
+  await under(menu)
+  await page.keyboard.type("from-the-menu")
+  await page.keyboard.press("Enter")
+  await expect(menu).toBeFocused()
+  await expect(name).toHaveText("from-the-menu")
+  await fromPalette("Copy Runbook Path")
+  await expect(said).toHaveText("Copied")
+})
+
+test("a right-click, or Shift+F10, on a path's row of the session menu offers both forms in its place, whole inside the window", async ({
+  launch,
+}, testInfo) => {
+  const { app, page } = await opened(launch, testInfo, `# Session\n\n${command("done", "Done")}`)
+  await sizeWindow(app, page, 1280, 900)
+  await standInForClipboard(page)
+  const session = page.locator(".title-bar-session")
+  const menu = banner(page).getByRole("button", { name: "Menu" })
+  const both = page.getByRole("menu", { name: "Copy path" })
+  const said = page.locator("[data-radix-popper-content-wrapper] [role=group]")
+  const item = (label: string) => page.getByRole("menuitem", { name: label, exact: true })
+  const inPlaceUnder = async (button: Locator) => {
+    await expect(item("Copy path")).toBeFocused()
+    await expect(page.getByRole("menu")).toHaveCount(1)
+    await expect(both).toBeInViewport({ ratio: 1 })
+    const [above, below] = [await button.boundingBox(), await both.boundingBox()]
+    const { innerHeight } = await page.evaluate(() => ({ innerHeight: window.innerHeight }))
+    if (above!.y + above!.height + 4 + below!.height <= innerHeight)
+      expect(below!.y).toBeGreaterThan(above!.y + above!.height)
+  }
+
+  await session.click()
+  await item("Copy Runbook Path").click({ button: "right" })
+  await inPlaceUnder(session)
+  await item("Copy path quoted for a shell").click()
+  await expect(said).toHaveText("Copied")
+  await expect(session).toBeFocused()
+  expect(await copiedBy(page)).toContain(path.join("header", "runbook.mdx"))
+
+  await page.keyboard.press("Enter")
+  await item("Copy Session Folder Path").focus()
+  await page.keyboard.press("Shift+F10")
+  await inPlaceUnder(session)
+  await page.keyboard.press("Escape")
+  await expect(session).toBeFocused()
+  await page.keyboard.press("Enter")
+  await item("Copy Session Folder Path").focus()
+  await page.keyboard.press("Shift+F10")
+  await page.keyboard.press("Enter")
+  await expect(said).toHaveText("Copied")
+  await expect(session).toBeFocused()
+  expect(await copiedBy(page)).toContain(path.join("sessions", "dirs"))
+
+  // The menu stays open while the window zooms until its button is gone.
+  await sizeWindow(app, page, 1024, 600)
+  for (const zoom of [2, 5]) {
+    for (const way of ["right-click", "Shift+F10"]) {
+      await session.click()
+      await expect(item("Copy Runbook Path")).toBeVisible()
+      await runInMain(
+        app,
+        ({ BrowserWindow }, factor) =>
+          BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(factor),
+        zoom,
+      )
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(Math.floor(1024 / zoom))
+      await expect(session).toBeHidden()
+      if (way === "right-click") {
+        await item("Copy Runbook Path").dispatchEvent("contextmenu")
+      } else {
+        await item("Copy Runbook Path").focus()
+        await page.keyboard.press(way)
+      }
+      await inPlaceUnder(menu)
+      await page.keyboard.press("Escape")
+      await expect(menu).toBeFocused()
+      await runInMain(
+        app,
+        ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1),
+        undefined,
+      )
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1024)
+    }
+  }
+})
+
 const LONG_TITLE =
   "Rotate the carrier webhook signing key in every region, and then tell everyone so"
 
-// In CSS px: the window's own buttons, which don't zoom with the page.
+// In CSS px, but for `taken`: the window's own buttons, which don't zoom with the page.
 const windowButtons = (page: Page) =>
   page.evaluate((mac) => {
+    const zoom =
+      Number(
+        getComputedStyle(document.querySelector("header")!).getPropertyValue("--zoom-percent"),
+      ) / 100
     const overlay = (
       navigator as Navigator & {
         windowControlsOverlay?: { visible: boolean; getTitlebarAreaRect(): DOMRect }
@@ -369,12 +554,10 @@ const windowButtons = (page: Page) =>
     ).windowControlsOverlay
     if (overlay?.visible) {
       const { x, width } = overlay.getTitlebarAreaRect()
-      return { left: x, right: x + width }
+      const right = x + width
+      return { left: x, right, taken: (window.innerWidth - right) * zoom }
     }
-    const zoom = Number(
-      getComputedStyle(document.querySelector("header")!).getPropertyValue("--zoom-percent"),
-    )
-    return { left: mac ? (80 * 100) / zoom : 0, right: window.innerWidth }
+    return { left: mac ? 80 / zoom : 0, right: window.innerWidth, taken: 0 }
   }, process.platform === "darwin")
 
 const layoutOf = (page: Page) =>
@@ -382,7 +565,7 @@ const layoutOf = (page: Page) =>
     const header = document.querySelector("header")!
     const parts = [
       ...header.querySelectorAll(
-        ".app-logo, .session-copy, .title-bar-runbook-name, .progress-count, .title-bar-problem, .title-bar-session-label, .session-name, .session-name-field, .header-next, .header-menu",
+        ".app-logo, .title-bar-runbook-name, .progress-count, .title-bar-problem, .title-bar-session, .header-next, .header-menu",
       ),
     ]
       .filter((element) => element.getClientRects().length > 0)
@@ -430,6 +613,7 @@ test("fits at every width and zoom, clear of the window's buttons, with Menu alw
   await run(page, "flaky").click()
   await expect(failed(page)).toBeVisible()
   const pictures = process.env["HEADER_PICTURES"]
+  const { taken } = await windowButtons(page)
 
   const picture = async (name: string, height: number) => {
     const png = await readFromMain(
@@ -463,6 +647,12 @@ test("fits at every width and zoom, clear of the window's buttons, with Menu alw
         ),
       )
       .toBeCloseTo(percent, -0.5)
+    // Electron tells the page of the window's new size first, and then where its buttons are.
+    await expect
+      .poll(async () => Math.abs((await windowButtons(page)).taken - taken), {
+        message: `the window's buttons where they are at ${width}px`,
+      })
+      .toBeLessThanOrEqual((2 * percent) / 100)
     const { parts, overlaps, outside, height } = await layoutOf(page)
     const buttons = await windowButtons(page)
     const at = `at ${width}px`

@@ -16,6 +16,9 @@ import {
   dialogPicks,
   sizeWindow,
   openFileEvent,
+  chooseInSessionMenu,
+  copiedBy,
+  standInForClipboard,
 } from "./fixtures.ts"
 
 const RUNBOOK = `# Session runbook
@@ -172,7 +175,7 @@ test.describe("Saved sessions", () => {
       launched.app,
       ({ Menu }) => {
         const item = Menu.getApplicationMenu()?.getMenuItemById("reset-session")
-        if (!item) throw new Error("no Reset Session menu item")
+        if (!item) throw new Error("no Start New Session menu item")
         item.click()
       },
       undefined,
@@ -193,12 +196,12 @@ test.describe("Saved sessions", () => {
       await expect(first.page.getByText(/^Resumed session/)).toHaveCount(0)
       sessionDir = await showSession(first.page, "unset")
       expect(path.dirname(sessionDir)).toBe(sessionDirs)
-      const folderButton = first.page.getByRole("button", { name: "Open session directory" })
-      await expect(folderButton).toHaveAttribute("title", /As written: /)
-      await folderButton.click({ button: "right" })
-      await first.page.getByRole("menuitem", { name: "Copy path", exact: true }).click()
-      await expect(first.page.getByText("Copied", { exact: true })).toBeAttached()
-      expect(await first.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(sessionDir)
+      await standInForClipboard(first.page)
+      await chooseInSessionMenu(first.page, "Copy Session Folder Path")
+      await expect(first.page.getByRole("group").getByText("Copied")).toBeVisible()
+      // The scratch userData folder has a space in its name, so the shell's form is quoted.
+      const quote = process.platform === "win32" ? '"' : "'"
+      expect(await copiedBy(first.page)).toBe(`${quote}${sessionDir}${quote}`)
       expect(path.basename(sessionDir)).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
       )
@@ -276,7 +279,7 @@ test.describe("Saved sessions", () => {
       sessionDir = await showSession(first.page, "unset")
       const field = first.page.getByRole("textbox", { name: "Session name" })
 
-      await first.page.getByTestId("session-name").click()
+      await chooseInSessionMenu(first.page, "Rename Session")
       await expect(field).toBeFocused()
       await first.page.keyboard.type("Prod Deploy")
       await expect(field).toHaveValue("prod deploy")
@@ -567,7 +570,7 @@ test.describe("Saved sessions", () => {
     }
   })
 
-  test("File > Reset Session starts over in a new directory, and is what the next launch resumes", async ({
+  test("File > Start New Session starts over in a new directory, and is what the next launch resumes", async ({
     launch,
   }) => {
     const launchApp = launcher(launch)
@@ -826,7 +829,7 @@ test.describe("Saved sessions", () => {
         ["Switch Session…", "dialog", "Sessions"],
         ["Custom CA Certificate…", "dialog", "Custom CA Certificate"],
         ["AI Agent Access…", "dialog", "AI Agent Access"],
-        ["Reset Session", "alertdialog", "Stop the running script?"],
+        ["Start New Session", "alertdialog", "Stop the running script?"],
       ] as const) {
         const dialog = page.getByRole(role, { name: title })
         await menu.focus()
@@ -883,7 +886,7 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(page)
       const long = "w".repeat(63)
-      await page.getByTestId("session-name").click()
+      await chooseInSessionMenu(page, "Rename Session")
       const field = page.getByRole("textbox", { name: "Session name" })
       await field.fill(long)
       await field.press("Enter")
@@ -1006,7 +1009,7 @@ test.describe("Saved sessions", () => {
   }
 
   const noticeOf = (page: Page) => page.locator(".session-notice")
-  const countOf = (page: Page) => page.getByTestId("runbook-progress-count")
+  const countOf = (page: Page) => page.getByTestId("runbook-progress-count").locator(".sr-only")
 
   test("the notice of a resumed session says how far you are, once, and not after a reload or from behind", async ({
     launch,
@@ -1267,7 +1270,7 @@ test.describe("Saved sessions", () => {
     const long = "n".repeat(63)
     try {
       await expectRunbook(page, "Steps")
-      await page.getByTestId("session-name").click()
+      await chooseInSessionMenu(page, "Rename Session")
       const field = page.getByRole("textbox", { name: "Session name" })
       await field.fill(long)
       await field.press("Enter")
@@ -1349,6 +1352,89 @@ test.describe("Saved sessions", () => {
           ),
         )
         .toEqual([asks])
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("the session menu lists the recent sessions, fits long names, and asks before switching from a running script", async ({
+    launch,
+  }) => {
+    const words = "w".repeat(300)
+    const listedWords = `${"w".repeat(200)}…`
+    const long = folderOf("long", titledRunbook(words, [["create", words]]))
+    const local = folderOf("local-setup", LOCAL_RUNBOOK)
+    const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
+    const launched = await launcher(launch)(terminalDir("project"), [long])
+    const { app, page } = launched
+    const longName = "n".repeat(63)
+    const session = page.locator(".title-bar-session")
+    const menu = page.getByRole("menu")
+    const recent = menu.getByRole("group", { name: "Recent" })
+    try {
+      await expectRunbook(page, "Steps")
+      await chooseInSessionMenu(page, "Rename Session")
+      const field = page.getByRole("textbox", { name: "Session name" })
+      await field.fill(longName)
+      await field.press("Enter")
+      await expect(page.getByTestId("session-name")).toHaveText(longName)
+      const localName = await openStepsRunbook(launched, local)
+      await run(page, "clone")
+      const serviceName = await openStepsRunbook(launched, service)
+      await sizeWindow(app, page, 1024, 600)
+
+      await session.focus()
+      await page.keyboard.down("Enter")
+      await page.keyboard.down("Enter")
+      const first = menu.getByRole("menuitem", { name: "Rename Session" })
+      await expect(first).toBeFocused()
+      await page.keyboard.down("Enter")
+      await page.keyboard.up("Enter")
+      await expect(first).toBeFocused()
+      await expect(recent.locator("span > span")).toHaveText([
+        LOCAL,
+        `1 of 2 steps done · ${localName}`,
+        listedWords,
+        `0 of 1 step done · ${longName}`,
+      ])
+      await expect(recent.getByTitle(listedWords, { exact: true })).toHaveCount(1)
+      await expect(recent.getByTitle(`0 of 1 step done · ${longName}`)).toHaveCount(1)
+      expect(
+        await menu.evaluate((element) => {
+          const right = element.getBoundingClientRect().right
+          return [
+            element.scrollWidth - element.clientWidth,
+            right <= window.innerWidth,
+            [...element.querySelectorAll("[role='menuitem']")].every(
+              (row) => row.getBoundingClientRect().right <= right,
+            ),
+          ]
+        }),
+      ).toEqual([0, true, true])
+      expect(await sidewaysIn(page)).toEqual([])
+      await page.keyboard.press("Escape")
+      await expect(menu).toHaveCount(0)
+
+      await blockOf(page, "wait").getByRole("button", { name: "Run", exact: true }).click()
+      await expect(blockOf(page, "wait").getByLabel("Log output", { exact: true })).toContainText(
+        "waiting",
+        { timeout: 30_000 },
+      )
+      const chooseLocal = async () => {
+        await session.click()
+        await recent.getByRole("menuitem", { name: localName }).click()
+      }
+      await chooseLocal()
+      const confirm = page.getByRole("alertdialog")
+      await expect(confirm).toContainText("A script is still running. Switching sessions stops it.")
+      await confirm.getByRole("button", { name: "Keep running" }).click()
+      await expect(session).toBeFocused()
+      await expect(page.getByTestId("session-name")).toHaveText(serviceName)
+
+      await chooseLocal()
+      await confirm.getByRole("button", { name: "Stop and switch" }).click()
+      await expect(page.getByTestId("session-name")).toHaveText(localName)
+      await expect(page.getByRole("dialog")).toHaveCount(0)
     } finally {
       await app.close()
     }

@@ -1,12 +1,4 @@
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipPortal,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@radix-ui/react-tooltip"
 import { Effect } from "effect"
-import { Pencil } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import {
   type EngineClient,
@@ -15,6 +7,7 @@ import {
   sessionNameProblem,
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
+import { ignoreHeldKey } from "../heldKey.ts"
 
 const NOT_RENAMED = failureLines(", so the session keeps its name")
 
@@ -38,53 +31,7 @@ const renaming = (engine: EngineClient, session: SessionId, name: string) =>
     catchUnlessInterrupted((cause) => Effect.succeed(NOT_RENAMED.failed(cause))),
   )
 
-export function SessionName({
-  engine,
-  session,
-  name,
-  onRenameRequest,
-}: {
-  readonly engine: EngineClient
-  readonly session: SessionId
-  readonly name: string
-  readonly onRenameRequest: (listener: () => void) => () => void
-}) {
-  const [editing, setEditing] = useState(false)
-  useEffect(() => onRenameRequest(() => setEditing(true)), [onRenameRequest])
-  return editing ? (
-    <NameField
-      key={name}
-      engine={engine}
-      session={session}
-      name={name}
-      onDone={() => setEditing(false)}
-    />
-  ) : (
-    <TooltipProvider delayDuration={400}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            className="session-name"
-            data-testid="session-name"
-            aria-label={`Rename session ${name}`}
-            onClick={() => setEditing(true)}
-          >
-            <span className="truncate">{name}</span>
-            <Pencil aria-hidden />
-          </button>
-        </TooltipTrigger>
-        <TooltipPortal>
-          <TooltipContent side="bottom" className="session-tooltip">
-            Rename session
-          </TooltipContent>
-        </TooltipPortal>
-      </Tooltip>
-    </TooltipProvider>
-  )
-}
-
-function NameField({
+export function NameField({
   engine,
   session,
   name,
@@ -93,26 +40,28 @@ function NameField({
   readonly engine: EngineClient
   readonly session: SessionId
   readonly name: string
-  readonly onDone: () => void
+  /** `held` says the field still had the focus, so a click elsewhere keeps what it gave it to. */
+  readonly onDone: (held: boolean) => void
 }) {
   const [draft, setDraft] = useState(name)
   const [problem, setProblem] = useState<string | undefined>(undefined)
   const [saving, setSaving] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => {
-    field.current?.focus()
+    field.current?.focus({ preventScroll: true })
     field.current?.select()
   }, [])
 
+  const done = () => onDone(globalThis.document.activeElement === field.current)
   const save = () => {
-    if (draft === name) return onDone()
+    if (draft === name) return done()
     const refused = sessionNameProblem(draft)
     if (refused !== undefined) return setProblem(refused)
     setSaving(true)
     Effect.runFork(
       Effect.flatMap(renaming(engine, session, draft), (why) =>
         Effect.sync(() => {
-          if (why === undefined) return onDone()
+          if (why === undefined) return done()
           setProblem(why)
           setSaving(false)
           field.current?.focus()
@@ -123,9 +72,11 @@ function NameField({
 
   return (
     <form
-      className="session-name-form"
+      className="flex min-h-0 flex-col"
       onSubmit={(event) => {
         event.preventDefault()
+        // A held Enter would ask again, then press what gets the focus.
+        ignoreHeldKey()
         save()
       }}
     >
@@ -143,11 +94,8 @@ function NameField({
           setDraft(event.target.value.toLowerCase())
           setProblem(undefined)
         }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onDone()
-        }}
         onBlur={() => {
-          if (!saving) onDone()
+          if (!saving) onDone(false)
         }}
       />
       {problem === undefined ? null : (

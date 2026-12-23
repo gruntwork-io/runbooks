@@ -19,17 +19,26 @@ If Runbooks can't save the session, as when the disk is full or another program 
 
 Every session has a name made of an adjective and a noun, such as `elegant-elephant`. The title bar shows it after the runbook's name, the [step count](/authoring/blocks/#progress) and any steps that failed or can't run, labelled **Session** where there is room. The window title names the runbook, then the session, as in `Deploy the service (elegant-elephant) - Gruntwork Runbooks`.
 
-A runbook's name is the `title` in its [front matter](/authoring/runbook-structure/#front-matter), if it sets one, and otherwise the name of the folder its `runbook.mdx` is in. A remote runbook at the root of its repository, with no title, is named after the repository. Hover over a title to see the folder's name and the runbook's path. A name with an invisible character in it, a line break or a tab shows each one as a mark that names it, such as `U+200B`, so none can hide or reorder what the name says. The button before the runbook's name copies the full path of its file: for a remote runbook, the file in its temporary clone. As the title bar gets narrower, in a smaller window or zoomed in, the runbook's name and the **Menu** stay. The label **Session** goes first, and then the session's name with its buttons and the button that copies the runbook's path: **Rename Session** in the **Menu** still renames the session there.
+A runbook's name is the `title` in its [front matter](/authoring/runbook-structure/#front-matter), if it sets one, and otherwise the name of the folder its `runbook.mdx` is in. A remote runbook at the root of its repository, with no title, is named after the repository. Hover over a title to see the folder's name and the runbook's path. A name with an invisible character in it, a line break or a tab shows each one as a mark that names it, such as `U+200B`, so none can hide or reorder what the name says. As the title bar gets narrower, in a smaller window or zoomed in, the runbook's name and the **Menu** stay. The label **Session** goes first, then the session's name, for which an icon stands in, and then the session's button. The command palette lists every command of the session menu, and the **Menu** still has **Rename Session**, **Start New Session** and **Switch Session…**.
 
-The copy button before the session's name copies it. The folder button after the name opens the session's directory in your file manager. It is the session's directory for every runbook, including a remote one, whose temporary clone it does not point to. If the directory can't be opened, as when it has been deleted or the file manager does not answer within 10 seconds, the button says why. Right-click it, or focus it and press the menu key or **Shift+F10**, to copy the directory's path as a path copy button does. The copy button before the runbook's name copies the runbook's path. Each copy button says when it has copied, and if it couldn't, why not.
+Click the session's name in the title bar to open the session menu:
 
-Paths on screen are shortened: a path in the session's directory starts with `session/`, as in `session/generated`, and any other path in your home directory starts with `~/`. Hover over one to see it in full. Copy buttons copy the full path, and scripts and other blocks get the full path too. A copy button for a path copies it ready to paste into a shell. On macOS and Linux a path of only letters, digits and `_ @ % + = : , . / -`, not starting with `=`, is copied as it is, and any other path is in single quotes. On Windows a path of only letters, digits and `_ + : . / \ -` is copied as it is, and any other path is in double quotes, so spaces, parentheses and letters such as `é` are kept, unless it has a `$` or a backtick (PowerShell expands them), a `%` or `!` (Command Prompt expands `%VAR%`, and `!VAR!` under delayed expansion), a `*`, `?`, `[` or `]` (PowerShell reads them as a wildcard in a path), a straight or curly double quote, or ends in `\` and has to be quoted, where the backslash escapes the closing quote. Runbooks copies no such path for a shell: the button says why, and **Copy path** copies it for you to quote yourself. A path that ends in `\` and needs no quotes, such as `C:\`, is copied as it is. On every system a path that begins with `-` is copied with `./` in front, so a command doesn't read it as a flag, and a path with a control or invisible character, or of more than 4096 characters, isn't copied for a shell. Right-click the button, or focus it and press the menu key or **Shift+F10**, for **Copy path** and **Copy path quoted for a shell**; hover over it to see the path as written.
+- **Rename Session** and **Start New Session**, as [Renaming a session](#renaming-a-session) and [Starting a new session](#resetting-a-session) describe.
+- Under **Recent**, up to three other sessions, the last used first: each runbook's title, or its folder's name, over how many of its steps are done and the session's name. Choose one to open it as **Switch Session…** does. A session that [can't be chosen there](#switching-sessions) isn't listed.
+- **Switch Session…**, as [Switching sessions](#switching-sessions) describes.
+- **Copy Session Name** copies the name.
+- **Open Session Folder** opens the session's folder in your file manager. It is the session's folder for every runbook, including a remote one, whose temporary clone it does not point to. If the folder can't be opened, as when it has been deleted or the file manager does not answer within 10 seconds, a box under the session's button says why.
+- **Copy Session Folder Path** and **Copy Runbook Path** copy a full path, ready to paste into a shell. For a remote runbook, the runbook's path is that of the file in its temporary clone. Right-click either row, or press the menu key or **Shift+F10** on it, and **Copy path** and **Copy path quoted for a shell** take the menu's place. **Esc** closes them and goes back to the session's button.
+
+After each copy, **Copied** shows under the session's button, or why nothing was copied.
+
+Paths on screen are shortened: a path in the session's directory starts with `session/`, as in `session/generated`, and any other path in your home directory starts with `~/`. Hover over one to see it in full. Copy buttons copy the full path, and scripts and other blocks get the full path too. A copy button for a path copies it ready to paste into a shell. On macOS and Linux a path of only letters, digits and `_ @ % + = : , . / -`, not starting with `=`, is copied as it is, and any other path is in single quotes. On Windows a path of only letters, digits and `_ + : . / \ -` is copied as it is, and any other path is in double quotes, so spaces, parentheses and letters such as `é` are kept, unless it has a `$` or a backtick (PowerShell expands them), a `%` or `!` (Command Prompt expands `%VAR%`, and `!VAR!` under delayed expansion), a `*`, `?`, `[` or `]` (PowerShell reads them as a wildcard in a path), a straight or curly double quote, or ends in `\` and has to be quoted, where the backslash escapes the closing quote. Runbooks copies no such path for a shell: the button, or the box under the session's button, says why, and **Copy path** copies it for you to quote yourself. A path that ends in `\` and needs no quotes, such as `C:\`, is copied as it is. On every system a path that begins with `-` is copied with `./` in front, so a command doesn't read it as a flag, and a path with a control or invisible character, or of more than 4096 characters, isn't copied for a shell. Right-click the button, or focus it and press the menu key or **Shift+F10**, for **Copy path** and **Copy path quoted for a shell**; hover over it to see the path as written.
 
 Runbooks picks the name when it creates the session, and the session keeps it until you rename it. No two sessions share a name. If a random pick is already taken, Runbooks picks again, and after ten tries it adds a number, as in `elegant-elephant-2`.
 
 ### Renaming a session
 
-Click the name in the title bar, or choose **Rename Session** from the **Menu** or the command palette. Type the new name and press <kbd>Enter</kbd>. Press <kbd>Esc</kbd> or click elsewhere to keep the name as it was.
+Choose **Rename Session** from the session menu, the **Menu** or the command palette. The name opens in a field under the session's button, or under **Menu** where the title bar is too narrow for that button. Type the new name and press <kbd>Enter</kbd>. Press <kbd>Esc</kbd> or click elsewhere to keep the name as it was.
 
 A name follows these rules:
 
@@ -38,7 +47,7 @@ A name follows these rules:
 - It starts and ends with a letter or digit, and has no two hyphens in a row.
 - No other session has it.
 
-`prod-deploy` and `release-2026-10-02` are allowed. `Prod Deploy`, `prod_deploy` and `-prod` are not. When a name is refused, the title bar says why and the session keeps its name.
+`prod-deploy` and `release-2026-10-02` are allowed. `Prod Deploy`, `prod_deploy` and `-prod` are not. When a name is refused, the box says why and the session keeps its name.
 
 Renaming changes only what the session is called. Its directory, files and history stay as they are.
 
@@ -46,7 +55,7 @@ Renaming changes only what the session is called. Its directory, files and histo
 
 Opening a runbook resumes its most recent session, unless you [finished the runbook](#finishing-a-session) in it. The session's files are where they were, and each block comes back as you left it, as below. A script gets the variables of the blocks it names in `envFrom` as their last runs left them, and no `export` or `cd` of an earlier script reaches it. That holds for a runbook you close and open again without quitting the app, too.
 
-A notice at the top of the runbook names the session it resumed, and says when you last used it and how many of the runbook's steps are done, as the runbook's [progress](/authoring/blocks/#progress) counts them. If you had finished the runbook in that session, it says when. It scrolls with the runbook and stays until you close it. Click **Start new session** in it to [reset the session](#resetting-a-session) instead.
+A notice at the top of the runbook names the session it resumed, and says when you last used it and how many of the runbook's steps are done, as the runbook's [progress](/authoring/blocks/#progress) counts them. If you had finished the runbook in that session, it says when. It scrolls with the runbook and stays until you close it. Click **Start new session** in it to [start a new session](#resetting-a-session) instead.
 
 The notice shows once each time you come back to a session. It isn't there again after **Reload**, or when the session comes back from behind another one, and the same goes for the notice of a session that opened [in place of a finished one](#finishing-a-session).
 
@@ -117,15 +126,17 @@ A [remote runbook](/commands/open/#remote-sources) is cloned again, into a new t
 
 If a resumed session's directory has been deleted, Runbooks makes it again, empty, when a block next runs. A cloned repository that has been deleted is dropped: its [\<GitClone\>](/authoring/blocks/gitclone/) starts over and says the repository is gone.
 
-## Resetting a session
+<a id="resetting-a-session"></a>
 
-Choose **Reset Session** from the **Menu** or the command palette to start the open runbook over. Its blocks go back to their initial state, and scripts run in an empty directory.
+## Starting a new session
 
-A reset replaces the session with a new one, so the name in the title bar changes. The runbook resumes the new session from then on. If a script is running, or Runbooks can't check whether one is, it asks before it starts over, since the reset stops the script.
+Choose **Start New Session** from the session menu, the **Menu** or the command palette to start the open runbook over. Its blocks go back to their initial state, and scripts run in an empty directory.
+
+The new session takes the place of the one on screen, so the name in the title bar changes. The runbook resumes the new session from then on. If a script is running, or Runbooks can't check whether one is, it asks first, since starting a new session stops the script.
 
 Nothing is deleted. The session that was replaced keeps its directory, files and history on disk. [Switch to it](#switching-sessions) to pick it up again, or [delete it](#deleting-sessions).
 
-If the session is already being reset or switched from, Runbooks does nothing and says the session is still opening or closing. Try again in a moment.
+If a new session is already being started from the session, or it is being switched from, Runbooks does nothing and says the session is still opening or closing. Try again in a moment.
 
 ## Finishing a session
 
@@ -145,7 +156,7 @@ Click a session to open its runbook in it. Its blocks and directory come back as
 
 The switch closes the session that was on screen. If a script is running in it, or Runbooks can't check whether one is, Runbooks asks first, since the switch stops the script.
 
-If the session you click is being opened right now, as when an agent opens its runbook, or the open session is being reset or switched from, Runbooks does nothing and says that session is still opening or closing. Try again in a moment.
+If the session you click is being opened right now, as when an agent opens its runbook, or the open session is being switched from, or a new session is being started from it, Runbooks does nothing and says that session is still opening or closing. Try again in a moment.
 
 ## Recent sessions
 
