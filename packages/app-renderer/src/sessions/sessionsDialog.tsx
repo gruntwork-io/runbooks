@@ -16,6 +16,7 @@ import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { savedProgressText } from "../progress.tsx"
 import { hostPlatform } from "../system/pathCopying.ts"
 import { ago } from "./ago.ts"
@@ -308,6 +309,7 @@ function SessionsList({
   const groups = groupByRunbook(sessions, query, current?.path)
 
   const remove = (target: SavedSessionSummary) => {
+    ignoreRepeatedClicks()
     const rows = groups.flatMap((group) => group.sessions)
     const next = focusAfterDelete(rows, target.session, current?.session)
     setRemoving(target.session)
@@ -394,6 +396,7 @@ function SessionsList({
                     onSwitch={() => onSwitch(session)}
                     onDelete={() => {
                       ignoreHeldKey()
+                      ignoreRepeatedClicks()
                       setConfirming(session.session)
                     }}
                     onConfirm={() => remove(session)}

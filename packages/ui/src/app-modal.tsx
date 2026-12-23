@@ -13,7 +13,7 @@ import {
   overOthers,
   setOpeners,
 } from "./openers.ts"
-import { ignoreRepeatedClicks } from "./repeated-clicks.ts"
+import { ignoreRepeatedClicks, wasHeldBack } from "./repeated-clicks.ts"
 
 const inDialog = (element: Element | null): boolean => element?.closest(DIALOG) != null
 
@@ -41,7 +41,12 @@ function AppModal({
   ...props
 }: Omit<
   React.ComponentProps<typeof DialogContent>,
-  "aria-modal" | "onCloseAutoFocus" | "onFocus" | "onFocusOutside" | "onInteractOutside"
+  | "aria-modal"
+  | "onCloseAutoFocus"
+  | "onFocus"
+  | "onFocusOutside"
+  | "onInteractOutside"
+  | "onPointerDownOutside"
 > & {
   readonly open?: boolean
   readonly onClose: () => void
@@ -63,6 +68,7 @@ function AppModal({
     opener.current = openerNow()
     focusLeft.current = false
     ignoreHeldKey()
+    ignoreRepeatedClicks()
     return () => {
       owed = opener.current
       ignoreRepeatedClicks()
@@ -103,6 +109,10 @@ function AppModal({
           event.preventDefault()
           // A menu that closed as this opened gives the focus back to its button.
           if (onTop && drawnOpen.current && !inDialog(taker)) focusedIn.current?.focus()
+        }}
+        // Radix waits for the click of a press outside, and takes the next key's for one held back.
+        onPointerDownOutside={(event) => {
+          if (wasHeldBack()) event.preventDefault()
         }}
         onInteractOutside={(event) => {
           if (onTop || overOthers(event.target as Element | null)) event.preventDefault()

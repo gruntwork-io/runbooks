@@ -661,6 +661,10 @@ function Generated({
         return file?.review === undefined ? [] : [reviewedOf(file)]
       }),
     )
+  const dismiss = (paths: ReadonlyArray<string>) => {
+    ignoreRepeatedClicks()
+    review(paths)
+  }
   useUserScrolls(scroller, (scroll) => {
     if (scroller === null || marks.size === 0) return
     const top = scroller.getBoundingClientRect().top - scroller.scrollTop
@@ -717,7 +721,7 @@ function Generated({
               type="button"
               className="files-dismiss-all"
               title="Stops highlighting these changes. Files stay as they are."
-              onClick={() => review(Array.from(marks.keys()))}
+              onClick={() => dismiss(Array.from(marks.keys()))}
             >
               <CheckIcon aria-hidden />
               Mark all as reviewed
@@ -766,7 +770,7 @@ function Generated({
               }}
               {...(file.review === undefined
                 ? {}
-                : { review: file.review, onDismiss: () => review([path]) })}
+                : { review: file.review, onDismiss: () => dismiss([path]) })}
             />
           )
         })}

@@ -26,6 +26,7 @@ import { type OpeningStore, SETTLED } from "../opening.ts"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
+import { secondClickArrives } from "../test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -1425,6 +1426,15 @@ describe("the generated files' review marks", () => {
     )
     await screen.findByText("2 not reviewed")
     expect(card("README.md").dataset.change).toBe("Added")
+  })
+
+  it("presses nothing with the second click of a double click, after either button that marks files reviewed", async () => {
+    for (const name of ["Mark as reviewed: README.md", "Mark all as reviewed"]) {
+      await shown({ generated: reviewing() })
+      await userEvent.click(await screen.findByRole("button", { name }))
+      expect(secondClickArrives()).toBe(false)
+      cleanup()
+    }
   })
 
   it("marks each line of a run of changed lines, and no other", async () => {

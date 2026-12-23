@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { type ReactNode, useContext, useId, useState } from "react"
 import type { Approval, ApprovalTarget, BlockView, TargetNoun } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { FollowingContext } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { TARGETS } from "./targetWords.ts"
@@ -27,6 +28,7 @@ export function ApprovalRequest({
   const [answering, setAnswering] = useState<Answering>("open")
   const [said, setSaid] = useState<string>()
   const answer = (approve: boolean) => {
+    ignoreRepeatedClicks()
     setAnswering("asking")
     if (approve && approval.action === "run") say(undefined)
     Effect.runFork(

@@ -74,7 +74,10 @@ export function PathMenu({
   useLayoutEffect(() => {
     if (list.current !== null) setOpeners(list.current, openers)
   }, [openers])
-  useLayoutEffect(() => ignoreRepeatedClicks, [])
+  useLayoutEffect(() => {
+    ignoreRepeatedClicks()
+    return ignoreRepeatedClicks
+  }, [])
   // Once, so that a caller drawn again leaves the focus on the row it has reached.
   useEffect(() => list.current?.querySelector("button")?.focus(), [])
   useEffect(() => {

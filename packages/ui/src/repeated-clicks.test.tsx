@@ -98,6 +98,37 @@ describe("the second click of a double click", () => {
       expect(screen.getByText("Ran 1")).toBeDefined()
     })
 
+  it("presses nothing in a dialog, or a path's menu, that the first one opened", async () => {
+    const pressed: Array<string> = []
+    const opened = [
+      <AppModal key="dialog" onClose={() => {}} aria-describedby={undefined}>
+        <DialogTitle>Stop it?</DialogTitle>
+        <button type="button" onClick={() => pressed.push("Stop")}>
+          Stop
+        </button>
+      </AppModal>,
+      <PathMenu
+        key="menu"
+        place={{ top: 0, left: 0 }}
+        openers={() => []}
+        onAsWritten={() => pressed.push("Copy path")}
+        onForShell={() => {}}
+        onClose={() => {}}
+      />,
+    ]
+    for (const [at, name] of ["Stop", "Copy path"].entries()) {
+      await draw(<Page>{() => null}</Page>)
+      click(run(), 1)
+      cleanup()
+      await draw(opened[at])
+      click(screen.getByText(name), 2)
+      expect(pressed).toHaveLength(at)
+      click(screen.getByText(name), 1)
+      expect(pressed).toHaveLength(at + 1)
+      cleanup()
+    }
+  })
+
   it("counts behind a list that a choice leaves open", async () => {
     await draw(<Page>{() => <List stays />}</Page>)
     click(screen.getByText("Choose"), 1)

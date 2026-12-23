@@ -94,14 +94,8 @@ export function AuthView({
   const [typed, setTyped] = useState<Typed>(() => new Map())
   const keep = (method: string, field: string, text: string) =>
     setTyped((before) => new Map(before).set(method, new Map(before.get(method)).set(field, text)))
-  const send = (action: Action) => {
-    ignoreRepeatedClicks()
-    act({ _tag: "ActOnCredential", action })
-  }
-  const tell = (action: Action) => {
-    ignoreRepeatedClicks()
-    return ask({ _tag: "ActOnCredential", action })
-  }
+  const send = (action: Action) => act({ _tag: "ActOnCredential", action })
+  const tell = (action: Action) => ask({ _tag: "ActOnCredential", action })
   const formId = useId()
   const [picks, setPicks] = useState<Picks>(() => new Map())
   const [refused, setRefused] = useState<string>()
