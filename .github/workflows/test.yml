@@ -410,6 +410,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: bun test packages/app-main/src/system/windowsPath.test.ts
 
+      - name: Run a script beside a bash.exe
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bun test packages/cli/src/windowsPrograms.test.ts
+
   test-runbooks:
     name: Runbook Tests
     needs: stack-tip

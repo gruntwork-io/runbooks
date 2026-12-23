@@ -168,9 +168,10 @@ check-packaged-cli $bin_dir:
     "$bin_dir/{{runbooks_test}}" test --test "reads the runbook's files from a fresh copy for each run" blocks/command/testdata/runbook-source-files
     env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
 
-[doc("Start the packaged app and check that it trusts a runbook, renders a file and writes one")]
+[doc("Start the packaged app and check that it trusts a runbook, renders a file and writes one, and on Windows runs a script under the bash on PATH")]
 check-packaged-app: _bun-install
     mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts --grep "renders each file once trusted"
+    mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts --grep "runs a script under the bash on PATH on Windows"
 
 [positional-arguments]
 [doc("Start the app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]
