@@ -31,6 +31,7 @@ import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 import { ignoreStillPointer } from "./still-pointer.ts"
 import { cn } from "./cn.ts"
 import { ignoreHeldKey } from "./held-key.ts"
+import { openersOf, setOpeners } from "./openers.ts"
 
 // Not the arrows: their repeats go on through the rows.
 function holdBackRepeats(event: React.KeyboardEvent): void {
@@ -41,6 +42,11 @@ function holdBackRepeats(event: React.KeyboardEvent): void {
 const TriggerContext = React.createContext<React.RefObject<HTMLButtonElement | null>>({
   current: null,
 })
+
+function passOn<T>(ref: React.Ref<T> | undefined, node: T | null): void {
+  if (typeof ref === "function") ref(node)
+  else if (ref) ref.current = node
+}
 
 function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
   const trigger = React.useRef<HTMLButtonElement>(null)
@@ -67,8 +73,7 @@ function DropdownMenuTrigger({
     <DropdownMenuPrimitive.Trigger
       ref={(node) => {
         triggerRef.current = node
-        if (typeof ref === "function") ref(node)
-        else if (ref) ref.current = node
+        passOn(ref, node)
       }}
       data-slot="dropdown-menu-trigger"
       onKeyDown={(event) => {
@@ -102,7 +107,12 @@ function DropdownMenuContent({
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
-        ref={ref}
+        // Radix takes aria-controls off the trigger as the menu closes.
+        ref={(node) => {
+          if (node !== null)
+            setOpeners(node, () => (triggerRef.current ? openersOf(triggerRef.current) : []))
+          passOn(ref, node)
+        }}
         onPointerDownOutside={(event) => {
           onPointerDownOutside?.(event)
           if (onTrigger(event.target)) event.preventDefault()

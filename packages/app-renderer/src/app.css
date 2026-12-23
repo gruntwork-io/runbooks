@@ -296,6 +296,11 @@
   .runbook-column-find {
     container: find / inline-size;
   }
+  .runbook-column[data-opening] > *,
+  .app-header[data-counting] [data-testid="runbook-progress-count"],
+  .app-header[data-counting] .progress-bar {
+    visibility: hidden;
+  }
   .runbook-column-notice:empty,
   .runbook-column-find:empty {
     @apply hidden;

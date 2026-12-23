@@ -34,7 +34,7 @@ The trust notice, "Make sure you trust this runbook", stands above the runbook's
 
 | The notice says a runbook can | Blocks |
 |-------------------------------|--------|
-| look for sign-ins already on this computer, and use them | The sign-in blocks, unless `detectCredentials` is `false` or names only another block's outputs |
+| look for sign-ins already on this computer, and use them | `<GoogleAuth>`, and the other sign-in blocks unless `detectCredentials` is `false` or names only another block's outputs |
 | run commands and scripts on this computer | `<Command>`, `<Check>`, `<Finish>`, `<Prerequisites>`, `<GitClone>`, `<GitPullRequest>` |
 | create and change files | `<Template>`, and `<TemplateInline>` with `generateFile` |
 | clone and change git repositories | `<GitClone>`, `<GitPullRequest>` |
@@ -56,7 +56,16 @@ A sign-in block looks for a login once you trust the runbook, in the places its 
 - **It uses it at once** when the block pins where it signs in: `<GitHubAuth>`, `<GitLabAuth>` and a `<GitAuth>` with a host or `hideProviderSelect`, an `<AwsAuth>` with both `ssoAccountId` and `ssoRoleName`, an `<AzureAuth>` with `tenantId` or `subscriptionId`, and a `<GoogleAuth>` with `project`.
 - **It shows it and waits for you to choose Use this login** otherwise. Until then, no block gets it.
 
-`<GitClone>` and `<GitPullRequest>` can use what is on this computer too, and the notice doesn't say so. They do it only when the step runs: in a runbook with no GitAuth, GitHubAuth or GitLabAuth block, they send a GitHub or GitLab token from the environment to the host it is for, and for an SSH URL git uses your SSH keys.
+With `detectCredentials={false}`, or only another block's outputs in it, a sign-in block looks nowhere on this computer for a login to sign in with. Once you trust the runbook, it still reads what its form offers:
+
+- `<AwsAuth>`: the names of your AWS profiles.
+- `<GoogleAuth>`: your gcloud configurations, with the account, project, region and zone of each. It also asks Google whose Application Default Credentials these are, before anybody chooses, when they are a user's login and a configuration names an account. No prop turns that off, so the notice lists every `<GoogleAuth>`.
+- `<GitHubAuth>`, `<GitLabAuth>` and a `<GitAuth>` fixed to one of them, with no host pinned: the hosts `gh` or `glab` knows.
+- `<AzureAuth>`: nothing.
+
+In a resumed session, each sign-in block checks the login that was used in it again, once the runbook is trusted and with no click.
+
+`<GitClone>` and `<GitPullRequest>` can use what is on this computer too, and the notice doesn't say so. They do it only when the step runs: in a runbook with no GitAuth, GitHubAuth or GitLabAuth block, they send a GitHub or GitLab token from the environment to the host it is for, and for an SSH URL git uses your SSH keys. There is one exception: in a resumed session, `<GitPullRequest>` sends such a token once the runbook is trusted, with no click, to ask its host whether the request it opened is still open. For an HTTPS URL it has no token for, `<GitClone>` lets git ask your own credential helper.
 
 A runbook whose steps declare none of the six effects says "None of its steps says that it changes this computer or uses the network." Below the list, the notice says: "Trust it only if you trust its author and have reviewed its code. This window doesn't show everything a runbook can run or write, so read the runbook's own files too." For a runbook opened from a URL it adds: "This is a downloaded copy. Runbooks deletes it when it quits."
 

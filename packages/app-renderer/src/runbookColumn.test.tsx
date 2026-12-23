@@ -6,6 +6,8 @@ afterAll(uninstall)
 const { RunbookColumn } = await import("./runbookColumn.tsx")
 const { keepHeight } = await import("./keptHeight.ts")
 const { makeStore } = await import("./store.ts")
+const { OpeningContext } = await import("./following.ts")
+const { SETTLED } = await import("./opening.ts")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 
 const ROW = 58
@@ -267,5 +269,24 @@ describe("Find's row going from the very top of the page", () => {
     column.resized()
     kept.stop()
     expect(column.scrolled()).toBe(200)
+  })
+})
+
+describe("the page of a runbook that was just opened", () => {
+  it("is hidden until the states are in, or the half second is up", () => {
+    const opening = makeStore({ ...SETTLED.get(), known: false })
+    render(
+      <OpeningContext value={{ ...SETTLED, get: opening.get, subscribe: opening.subscribe }}>
+        <RunbookColumn findWords={makeStore("")}>
+          <p>alpha one</p>
+        </RunbookColumn>
+      </OpeningContext>,
+    )
+    const column = () => screen.getByRole("main").parentElement!
+    expect(column().hasAttribute("data-opening")).toBe(true)
+    act(() => opening.set({ ...opening.get(), late: true }))
+    expect(column().hasAttribute("data-opening")).toBe(false)
+    act(() => opening.set({ ...opening.get(), late: false, known: true }))
+    expect(column().hasAttribute("data-opening")).toBe(false)
   })
 })

@@ -187,6 +187,12 @@ describe("the find bar", () => {
     type("alpha")
     fireEvent.keyDown(input(), { key: "Enter" })
     expect(status()).toBe("2 of 2")
+    await act(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(resolve)
+        }),
+    )
     const scrolls = scrolled.length
 
     const p = document.createElement("p")

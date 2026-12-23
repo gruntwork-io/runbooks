@@ -692,6 +692,7 @@ interface Pass {
   readonly statuses: Map<number, BlockStatus>
   readonly holds: Map<number, ReadonlyArray<Hold>>
   readonly outputs: Map<number, FormOutputs | undefined>
+  readonly published: Map<number, ReadonlyMap<string, Held<string>> | undefined>
   running: ReadonlyArray<Run> | undefined
 }
 
@@ -1777,7 +1778,8 @@ function documentViewOf(
             class: "credential",
             step: true,
             effects: node.block.effects,
-            ...(node.block.request(node.props).detect.some(({ kind }) => kind !== "outputs")
+            ...(node.block.alwaysFindsSignIns === true ||
+            node.block.request(node.props).detect.some(({ kind }) => kind !== "outputs")
               ? { findsSignIns: true }
               : {}),
             ...content,
@@ -3224,15 +3226,23 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  /** Reads what the last update logged, so a save draws no view again. */
-  const overviewNow = (statusAt?: ReadonlyMap<number, BlockStatus | undefined>): SavedOverview => {
+  const titleNow = (index: number): ShownView | undefined => {
+    const node = document.blocks[index]
+    const title = node?.shared.title
+    return node === undefined || title === undefined || !holdsReference(title)
+      ? undefined
+      : { index, title: fill(title, fillSourcesOf(node)).value }
+  }
+
+  /** Reads what the last update logged, so a save draws no view again, unless it is `onceTrusted`. */
+  const overviewNow = (onceTrusted = false): SavedOverview => {
     const { title } = document.frontMatter
     const views = new Map(
       slots.map((slot) => {
         const blockRecord = records.get(slot.index)
         const view = {
           class: slot.node.class,
-          status: statusAt === undefined ? blockRecord?.status : statusAt.get(slot.index),
+          status: onceTrusted ? statusOf(slot) : blockRecord?.status,
           markedDone: blockRecord?.markedDone,
         }
         return [slot.id, view] as const
@@ -3242,11 +3252,17 @@ const openSession = Effect.fnUntraced(function* (
     const { done, total, cantRun, next } = countSteps(
       documentView,
       views,
-      (index) => shownAt(index)?.hidden === true,
+      (index) => (onceTrusted ? hiddenAt(index) : shownAt(index)?.hidden === true),
       instructionMode,
     )
     const following =
-      next === undefined ? {} : { next: listedTitle(stepNameOf(next.block, shownAt(next.index))) }
+      next === undefined
+        ? {}
+        : {
+            next: listedTitle(
+              stepNameOf(next.block, onceTrusted ? titleNow(next.index) : shownAt(next.index)),
+            ),
+          }
     return {
       ...(title?.trim() ? { title: listedTitle(title) } : {}),
       ...(total === 0 ? {} : { progress: { done, total, cantRun, ...following } }),
@@ -3255,7 +3271,7 @@ const openSession = Effect.fnUntraced(function* (
 
   /** Until trust, what the session shows once it is trusted: trust comes back after it opens. */
   const overviewToSave = () =>
-    overviewNow(trust._tag === "Trusted" ? undefined : statusesOnceTrusted())
+    trust._tag === "Trusted" ? overviewNow() : asOnceTrusted(() => overviewNow(true))
 
   const forsakeState = (kind: SavedKind) => {
     forsaken.set("", Array.from(new Set([...(forsaken.get("") ?? []), kind])))
@@ -3494,6 +3510,7 @@ const openSession = Effect.fnUntraced(function* (
       statuses: new Map(),
       holds: new Map(),
       outputs: new Map(),
+      published: new Map(),
       running: undefined,
     }
     currentPass = pass
@@ -3504,12 +3521,12 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const statusesOnceTrusted = (): ReadonlyMap<number, BlockStatus | undefined> => {
+  const asOnceTrusted = <A>(work: () => A): A => {
     const held = currentPass
     currentPass = undefined
     decidingAsTrusted = true
     try {
-      return inOnePass(() => new Map(slots.map((slot) => [slot.index, statusOf(slot)])))
+      return inOnePass(work)
     } finally {
       decidingAsTrusted = false
       currentPass = held
@@ -6137,7 +6154,40 @@ const openSession = Effect.fnUntraced(function* (
         )
 
   const outputsPublished = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
+    decidingAsTrusted ? outputsOnceTrusted(slot) : outputsLogged(slot)
+
+  const outputsLogged = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
     outputsOfRun(runAt(slot.index)) ?? records.get(slot.index)?.published
+
+  const outputsOnceTrusted = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
+    inOnePass(({ published }) => {
+      if (!published.has(slot.index)) {
+        published.set(slot.index, undefined)
+        published.set(slot.index, derivedOnceTrusted(slot))
+      }
+      return published.get(slot.index)
+    })
+
+  const derivedOnceTrusted = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined => {
+    switch (slot.node.class) {
+      case "form":
+        return statusOf(slot)?._tag === "Done" || readsAsSubmitted(slot)
+          ? derivedOutputs(slot)
+          : undefined
+      case "credential": {
+        if (statusOf(slot)?._tag !== "Done" || !credentials.comesBack(slot.index))
+          return outputsLogged(slot)
+        const request = credentialRequestOf(slot)
+        return credentials.savedOutputs(
+          slot.index,
+          Result.isSuccess(request) ? request.success : undefined,
+        )
+      }
+      case "display":
+      case "task":
+        return outputsLogged(slot)
+    }
+  }
 
   const earlierRunOf = (slot: Slot): boolean => {
     const run = runAt(slot.index)

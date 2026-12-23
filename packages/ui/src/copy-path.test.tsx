@@ -6,6 +6,9 @@ afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { CopyPath, copyShellForm, PathCopyingContext, PathMenu } = await import("./copy-path.tsx")
+const { AppModal } = await import("./app-modal.tsx")
+const { DialogTitle } = await import("./dialog.tsx")
+const { useState } = await import("react")
 afterEach(cleanup)
 
 const OVERRIDE = String.fromCodePoint(0x202e)
@@ -233,6 +236,39 @@ describe("the kit's path copier", () => {
   })
 })
 
+function OverMenu() {
+  const [shown, setShown] = useState(false)
+  return (
+    <div onKeyDown={({ key }) => key === "F2" && setShown(true)}>
+      <CopyPath path="/work/runbook.mdx" shown="/work/runbook.mdx" />
+      <AppModal open={shown} onClose={() => setShown(false)} aria-describedby={undefined}>
+        <DialogTitle>Over</DialogTitle>
+      </AppModal>
+    </div>
+  )
+}
+
+describe("a dialog opened from the menu of both copies", () => {
+  it("gives the focus back to the menu's button, though the menu has gone", async () => {
+    render(<OverMenu />)
+    const user = userEvent.setup()
+    const opener = button()
+    fireEvent.contextMenu(opener)
+    await user.keyboard("{F2}")
+    act(() => void fireEvent.pointerDown(screen.getByRole("dialog")))
+    expect(screen.queryByRole("menu")).toBeNull()
+    await user.keyboard("{Escape}")
+    await act(
+      () =>
+        new Promise((settled) => {
+          setTimeout(settled, 20)
+        }),
+    )
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(document.activeElement).toBe(opener)
+  })
+})
+
 describe("why a path isn't copied for a shell", () => {
   it.each([
     [undefined, "it can't. Right-click and choose Copy path."],
@@ -253,6 +289,7 @@ describe("the menu of both copies", () => {
   const menu = (onClose: () => void) => (
     <PathMenu
       place={{ top: 700, left: 900 }}
+      openers={() => []}
       onAsWritten={() => {}}
       onForShell={() => {}}
       onClose={onClose}

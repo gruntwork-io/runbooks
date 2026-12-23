@@ -8440,6 +8440,207 @@ describe("what a list of saved sessions shows of each", () => {
     expect(await closedList(on)).toEqual(none)
   })
 
+  const hiding = (of: string, key: string, is: string, unknown = "show") =>
+    `<When of="${of}" key="${key}" is={["${is}"]} whenUnknown="${unknown}">\n\n<Run id="extra" command="deploy" path="extra.sh" />\n\n<Run id="more" command="deploy" />\n\n</When>`
+  const signingIn = (account: string, token = "tok-SECRET") => ({
+    providers: {
+      cloud: () => ({
+        ...cloud(() => true)(),
+        env: Effect.succeed({
+          ...CLOUD_ENV,
+          values: [
+            { ...CLOUD_ENV.values[0]!, value: Redacted.make(token) },
+            ...CLOUD_ENV.values.slice(1),
+            {
+              name: "account",
+              value: Redacted.make(account),
+              sensitive: false,
+              to: ["output" as const],
+              file: false,
+            },
+          ],
+        }),
+      }),
+    },
+  })
+  const EXTRA = { "/rb/extra.sh": "echo 1" }
+  const submitted = Effect.gen(function* () {
+    const rb = yield* opened
+    yield* rb.set("form", { region: "eu-west-1" })
+    yield* rb.run("form")
+    yield* settle
+    return rb
+  })
+  const untrustedThenAgain = async (
+    on: Machine,
+    file: string,
+    providers?: ReturnType<typeof signingIn>,
+  ) => {
+    on.files[file] = "echo 2"
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        expect(rb.view.trust.trusted).toBe(false)
+        yield* settle
+      }),
+      providers,
+    )
+    const before = await closedList(on)
+    await start(
+      on,
+      Effect.gen(function* () {
+        yield* opened
+        yield* settle
+      }),
+      providers,
+    )
+    return { before, after: await closedList(on) }
+  }
+
+  const threeDone = async (runbook: string, providers?: ReturnType<typeof signingIn>) => {
+    const on = machine(runbook, EXTRA)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* submitted
+        if (providers !== undefined) yield* rb.until("cloud", "Ready")
+        for (const block of providers === undefined ? ["deploy", "other"] : ["deploy"])
+          yield* rb.run(block)
+        yield* settle
+      }),
+      providers,
+    )
+    expect(await closedList(on)).toEqual([{ progress: progressOf(3, 3) }])
+    return on
+  }
+  const DEPLOY_ONE = `${FORM}\n\n<Run id="deploy" command="deploy" />`
+  const BOTH = `${DEPLOY_ONE}\n\n<Run id="other" command="deploy" />`
+
+  it.each(["show", "hide"])(
+    "leaves a form's output deciding which steps count while the session waits for trust, whenUnknown=%s",
+    async (unknown) => {
+      const is = unknown === "show" ? "elsewhere" : "eu-west-1"
+      const runbook = `${BOTH}\n\n${hiding("form", "region", is, unknown)}`
+      if (unknown === "show") {
+        const on = await threeDone(runbook)
+        const kept = [{ progress: progressOf(3, 3) }]
+        expect(await untrustedThenAgain(on, "/rb/extra.sh")).toEqual({ before: kept, after: kept })
+        return
+      }
+      const on = machine(runbook, EXTRA)
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* submitted
+          for (const block of ["deploy", "other", "more"]) yield* rb.run(block)
+          yield* settle
+        }),
+      )
+      const kept = [{ progress: progressOf(4, 5, "extra") }]
+      expect(await closedList(on)).toEqual(kept)
+      expect(await untrustedThenAgain(on, "/rb/extra.sh")).toEqual({ before: kept, after: kept })
+    },
+  )
+
+  it("leaves a sign-in's output deciding which steps count while the session waits for trust", async () => {
+    const providers = signingIn("111-main")
+    const on = await threeDone(
+      `${DEPLOY_ONE}\n\n${PINNED}\n\n${hiding("cloud", "account", "elsewhere")}`,
+      providers,
+    )
+    const kept = [{ progress: progressOf(3, 3) }]
+    expect(await untrustedThenAgain(on, "/rb/extra.sh", providers)).toEqual({
+      before: kept,
+      after: kept,
+    })
+  })
+
+  it.each([
+    ["a form's", "form", "region", "eu-west-1", undefined],
+    ["a sign-in's", "cloud", "account", "111-main", signingIn("111-main")],
+  ])(
+    "keeps the next step's title that reads %s output while the session waits for trust",
+    async (_, of, key, shown, providers) => {
+      const on = machine(
+        `${FORM}\n\n${providers === undefined ? "" : PINNED}\n\n<Run id="use" title="Deploy to {{ .outputs.${of}.${key} }}" command="deploy" path="extra.sh" />`,
+        EXTRA,
+      )
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* submitted
+          if (providers !== undefined) yield* rb.until("cloud", "Ready")
+          yield* settle
+        }),
+        providers,
+      )
+      const kept = await closedList(on)
+      expect(kept[0]?.progress?.next).toContain(shown)
+      expect(await untrustedThenAgain(on, "/rb/extra.sh", providers)).toEqual({
+        before: kept,
+        after: kept,
+      })
+      for (const row of overviews(on))
+        expect(Option.getOrThrow(testPlaintext(row.payload))).not.toContain("SECRET")
+    },
+  )
+
+  it("keeps a sign-in's output that repeats a source block's secret masked in the next step's title", async () => {
+    const providers = signingIn("of-tok-SECRET", "env-SECRET")
+    const on = machine(
+      `<Run id="keys" command="deploy" outputs={["secretToken"]} />\n\n<CloudLogin id="cloud" keysFrom="keys" account="111" role="Admin" />\n\n<Run id="use" title="Deploy to {{ .outputs.cloud.account }}" command="deploy" path="extra.sh" />`,
+      EXTRA,
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.run("keys")
+        yield* rb.until("cloud", "Ready")
+        yield* settle
+      }),
+      providers,
+    )
+    const kept = await closedList(on)
+    expect(kept[0]?.progress?.next).toContain("<redacted>")
+    expect(await untrustedThenAgain(on, "/rb/extra.sh", providers)).toEqual({
+      before: kept,
+      after: kept,
+    })
+    for (const row of overviews(on))
+      expect(Option.getOrThrow(testPlaintext(row.payload))).not.toContain("tok-SECRET")
+  })
+
+  it("masks a saved secret that a sign-in's output repeats, in the title it saves before trust", async () => {
+    const providers = signingIn("of-tok-SECRET")
+    const on = machine(
+      `${PINNED}\n\n<Run id="use" title="Deploy to {{ .outputs.cloud.account }}" command="deploy" path="extra.sh" />`,
+      EXTRA,
+    )
+    await start(
+      on,
+      Effect.flatMap(opened, (rb) => rb.until("cloud", "Ready")),
+      providers,
+    )
+    on.files["/rb/extra.sh"] = "echo 2"
+    await start(on, Effect.andThen(open, settle), providers)
+    const [saved] = await closedList(on)
+    expect(saved?.progress?.next).toStartWith("Deploy to ")
+    expect(saved?.progress?.next).toContain("<redacted>")
+    expect(saved?.progress?.next).not.toContain("tok-SECRET")
+  })
+
+  it("counts the steps a form reset before trust leaves unknown as they are shown once trusted", async () => {
+    const on = await threeDone(`${BOTH}\n\n${hiding("form", "region", "elsewhere")}`)
+    on.files["/rb/extra.sh"] = "echo 2"
+    await untrusted(on, "form")
+    const saved = await closedList(on)
+    expect(saved).toEqual([{ progress: progressOf(2, 5, "form") }])
+    await start(on, opened)
+    expect(await closedList(on)).toEqual(saved)
+  })
+
   it("counts a step marked done in instruction mode", async () => {
     const on = machine(TITLED)
     await start(

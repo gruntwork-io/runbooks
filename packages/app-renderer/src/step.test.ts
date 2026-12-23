@@ -193,6 +193,18 @@ describe("landing on a heading", () => {
     expect(log).toContain("flash 3px solid var(--color-info) -1px")
   })
 
+  it("is at the top a frame later, though a scroll that is under way moved the page", async () => {
+    watched(`<main style="overflow-y: auto"><div class="runbook-body"></div></main>`)
+    const scroller = document.querySelector("main")!
+    scroller.scrollTop = 200
+    landOnHeading(published(), { id: "h", level: 2, text: "Here" })
+    scroller.scrollTop = 90
+    await new Promise((resolve) => {
+      requestAnimationFrame(resolve)
+    })
+    expect(scroller.scrollTop).toBe(0)
+  })
+
   it.each([
     ["the start of the chapters", `<div class="page-start" tabindex="-1"></div>`, ".page-start"],
     ["the runbook's text", "", ".runbook-body"],

@@ -1,6 +1,6 @@
 import { DateTime } from "effect"
 import { Flag, History, type LucideIcon, X } from "lucide-react"
-import { type ReactNode, useEffect, useState } from "react"
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   type DocumentView,
   markedOneLine,
@@ -11,11 +11,14 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { type Said, StatusRegion } from "../announced.tsx"
-import { FIND_IGNORE } from "../find/matches.ts"
+import { FIND_IGNORE, isDrawn } from "../find/matches.ts"
 import type { Opened } from "../live.ts"
 import { ago } from "./ago.ts"
-import { useDocument, useNotSaved, useShownViews } from "../following.ts"
+import { useDocument, useNotSaved, useOpening, useShownViews } from "../following.ts"
+import { ignoreHeldKey } from "../heldKey.ts"
+import { lendFocus } from "../lendFocus.ts"
 import { progressText, useProgress } from "../progress.tsx"
+import { lastReached } from "../scrolling.ts"
 import { readPage, writePage } from "../system/pageStorage.ts"
 import { useOpened, useSessionName } from "./following.ts"
 import type { SessionRequests } from "./requests.ts"
@@ -75,12 +78,16 @@ function wordsOf(
   { resumed, previousFinished, finished }: Opened,
   now: number,
   progress: StepCount,
+  /** Whether the page went to the next step. */
+  atNext: boolean,
+  /** The title of the next step now, if there is one. */
+  next: string | undefined,
 ): NoticeWords | undefined {
   const when = (at: DateTime.Utc) => ago(DateTime.toEpochMillis(at), now)
   if (resumed !== undefined) {
     const finishedAt = resumed.finishedAt ?? finished?.at
     return {
-      title: `Resumed session ${name}`,
+      title: atNext ? "Resumed at your next step" : `Resumed session ${name}`,
       text: [
         `Last used ${when(resumed.lastUsed)}.`,
         ...(progress.total === 0 ? [] : [`${progressText(progress)}.`]),
@@ -94,6 +101,7 @@ function wordsOf(
           : [
               `You finished this runbook ${when(finishedAt)}. Next time you open the runbook, it won't come back to this session.`,
             ]),
+        ...(next === undefined ? [] : [`Next: ${next}.`]),
       ].join(" "),
       stamp: String(DateTime.toEpochMillis(resumed.lastUsed)),
     }
@@ -111,11 +119,14 @@ export function OpenedNotice({
   session,
   document: openedDocument,
   requests,
+  children,
 }: {
   readonly name: string
   readonly session: SessionId
   readonly document: DocumentView
   readonly requests: SessionRequests
+  /** `above` is for the place over the page, `inPage` for the page itself. */
+  readonly children: (above: ReactNode, inPage: ReactNode) => ReactNode
 }) {
   const name = useSessionName() ?? opening
   const opened = useOpened()
@@ -125,7 +136,15 @@ export function OpenedNotice({
   const unencrypted = useNotSaved()?.unencrypted === true
   const [dismissed, setDismissed] = useState(false)
   const [now] = useState(() => Date.now())
-  const words = opened === undefined ? undefined : wordsOf(name, opened, now, progress)
+  const { at } = useOpening()
+  const atNext = at._tag === "Next" && opened?.resumed !== undefined
+  const titleOf = ({ index, block }: StepCount["steps"][number]) =>
+    markedOneLine(stepNameOf(block, shown?.get(index)))
+  const next = atNext && progress.next !== undefined ? titleOf(progress.next) : undefined
+  const words =
+    opened === undefined || at._tag === "Unknown"
+      ? undefined
+      : wordsOf(name, opened, now, progress, atNext, next)
   const stamp = words?.stamp
   const key = `runbooks.backNotice.${session}`
   /** `null`: this return to the session has had its notice already. */
@@ -136,39 +155,100 @@ export function OpenedNotice({
     if (heard && stamp !== undefined) writePage(key, stamp)
   }, [heard, key, stamp])
 
+  // It takes room above the page, so it goes once the person gets on with the runbook.
+  const [seen, setSeen] = useState<Seen>()
+  const resumed = opened?.resumed
+  const listsSteps = resumed?.problems.some((problem) => problem.blocks.length > 0) === true
+  if (atNext && !dismissed && !listsSteps) {
+    const current = seenOf(progress)
+    if (seen === undefined) setSeen(current)
+    else if (movedOn(seen, current)) setDismissed(true)
+    else if (String(current.running) !== String(seen.running) || current.failed !== seen.failed)
+      setSeen(current)
+  }
+
   const nameOf = (id: string) => {
     const block = document.blocks.find((each) => each.id === id)
     return markedOneLine(block === undefined ? id : stepNameOf(block, shown?.get(block.index)))
   }
-  const resumed = opened?.resumed
-  return (
+  const card =
+    words === undefined || !heard || dismissed ? undefined : (
+      <SessionNotice
+        icon={resumed === undefined ? Flag : History}
+        title={words.title}
+        text={words.text}
+        action={
+          resumed === undefined
+            ? { label: "Switch session…", run: requests.switchSession }
+            : { label: "Start new session", run: requests.resetSession }
+        }
+        onDismiss={() => {
+          ignoreHeldKey()
+          setDismissed(true)
+        }}
+      >
+        {resumed === undefined || resumed.problems.length === 0 ? null : (
+          <ul aria-label="Not resumed">
+            {byReason(resumed.problems).map((problem) => (
+              <li key={problem._tag}>{problemText(problem, nameOf, unencrypted)}</li>
+            ))}
+          </ul>
+        )}
+      </SessionNotice>
+    )
+  return children(
+    atNext ? card : undefined,
     <>
       <div {...FIND_IGNORE}>
         <StatusRegion said={dismissed ? undefined : (heard ?? undefined)} />
       </div>
-      {words === undefined || !heard || dismissed ? null : (
-        <SessionNotice
-          icon={resumed === undefined ? Flag : History}
-          title={words.title}
-          text={words.text}
-          action={
-            resumed === undefined
-              ? { label: "Switch session…", run: requests.switchSession }
-              : { label: "Start new session", run: requests.resetSession }
-          }
-          onDismiss={() => setDismissed(true)}
-        >
-          {resumed === undefined || resumed.problems.length === 0 ? null : (
-            <ul aria-label="Not resumed">
-              {byReason(resumed.problems).map((problem) => (
-                <li key={problem._tag}>{problemText(problem, nameOf, unencrypted)}</li>
-              ))}
-            </ul>
-          )}
-        </SessionNotice>
-      )}
-    </>
+      {atNext ? null : card}
+    </>,
   )
+}
+
+interface Seen {
+  readonly done: number
+  readonly total: number
+  readonly failed: number
+  readonly running: ReadonlyArray<number>
+}
+
+const seenOf = ({ done, total, failed, steps }: StepCount): Seen => ({
+  done,
+  total,
+  failed,
+  running: steps.flatMap((step) => (step.running ? [step.index] : [])),
+})
+
+/** A step that started, or a count that changed. */
+const movedOn = (before: Seen, now: Seen): boolean =>
+  now.done !== before.done ||
+  now.total !== before.total ||
+  now.failed > before.failed ||
+  now.running.some((step) => !before.running.includes(step))
+
+/** Where the focus goes from a notice that is gone: nothing scrolls. */
+function focusInView(column: Element): void {
+  if (!column.isConnected || column.querySelector("[data-opened-notice]") !== null) return
+  const scroller = column.querySelector<HTMLElement>(":scope > .app-main")
+  const body = scroller?.querySelector<HTMLElement>(".runbook-body")
+  if (!scroller || !body) return
+  const view = scroller.getBoundingClientRect()
+  const bar = scroller.querySelector(".page-bar")?.getBoundingClientRect().bottom
+  const line = Math.max(view.top, bar ?? view.top)
+  const marks = [
+    ...body.querySelectorAll<HTMLElement>(":is(h1, h2, h3, h4, h5, h6), [data-block-index]"),
+  ].filter(isDrawn)
+  const inView = marks.find((mark) => {
+    const { top } = mark.getBoundingClientRect()
+    return top >= line - 1 && top < view.bottom
+  })
+  const reached = lastReached(
+    marks.map((element) => ({ element })),
+    line,
+  )
+  lendFocus(inView ?? reached?.element ?? body)
 }
 
 function SessionNotice({
@@ -186,8 +266,17 @@ function SessionNotice({
   readonly onDismiss: () => void
   readonly children: ReactNode
 }) {
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const notice = box.current
+    return () => {
+      if (!notice?.contains(globalThis.document.activeElement)) return
+      const column = notice.closest(".runbook-column")
+      if (column !== null) queueMicrotask(() => focusInView(column))
+    }
+  }, [])
   return (
-    <div className="session-notice">
+    <div className="session-notice" data-opened-notice="" ref={box}>
       <Icon aria-hidden />
       <div className="session-notice-text">
         <p className="session-notice-title">{title}</p>
