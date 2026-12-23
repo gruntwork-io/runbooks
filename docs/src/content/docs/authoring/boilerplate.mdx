@@ -753,7 +753,7 @@ variables:
 |-----|--------------|
 | `from` | The provider, `aws`, `google` or `azure`, and one of its lists, such as `aws/account`. Required. |
 | `value` | What the field takes: the item's `id`, the default, or its `name`. |
-| `parent` | Lists what is under this item of the list above, by its ID, such as the roles of one account. It can read another field or a block's output. Left out, the list is read under the item the user chose when signing in, but for `google/zone`, which then lists every region's zones. |
+| `parent` | Only `aws/role`, `google/zone` and `azure/subscription` take one: on another list it is a configuration error. It is the ID of the item to list under, such as the account whose roles you want. It can read another field or a block's output. Left out, the list is read under the item the user chose when signing in, but for `google/zone`, which then lists every region's zones. |
 | `prefill` | `current` starts the field with the login's own item, such as the project it uses. Only for a `string` with no `default`. |
 
 `from` can name these:
@@ -775,13 +775,17 @@ variables:
 
 A row that suggests nothing has no list: its field takes what is typed. `azure/location` takes no `prefill`: one there is a configuration error.
 
+With `value: name`, `prefill: current` works only for `aws/account`, `aws/role`, `google/project`, `azure/tenant` and `azure/subscription`. The other lists have no current name, so there it is a configuration error.
+
 For anything else, such as the VPCs of an account, list the values with a `<Command>` and give them to the field as [options from a block's output](#options-from-a-blocks-output).
 
-**The list.** It opens when the user goes to the field, and narrows as they type to the items whose name or ID holds the text. It shows 50 at a time. In a `list` field, each one picked is added, and picking it again takes it out. Until the user is signed in, a link to the sign-in block stands in its place. A list the provider refuses says why, and the field takes what is typed.
+**The list.** It opens when the user goes to the field, and narrows as they type to the items whose name or ID holds the text. It shows 50 at a time. In a `list` field, each one picked is added, and picking it again takes it out. Until the user is signed in, a link to the sign-in block stands in its place. A list the provider refuses says why, and the field takes what is typed. While a `parent` has no value yet, the list waits, and the field says what for, such as "Waiting for AccountId." That goes for `google/zone` too: only a `parent` you leave out lists every region's zones.
 
 **A prefilled field** shows its value as a [linked value](#defaults-that-use-other-variables), yellow until the user signs in. It follows the login, so it changes when the user picks another project, and it is empty when the login has none. The user can click the **X** to pick another value or type one, and **Reset** links the field again.
 
-An AI agent gets no list. A [runbook test](/authoring/testing/) reads none either: when the step of the sign-in block expects `skip`, a prefilled field gets no value, so set it in the test's `inputs`: until each, and each field that reads one, has a value, the blocks that read the form, and a `<Template>` with such a field in its own form, are blocked. A field that `x-show-when` hides holds nothing by itself.
+**What waits for it.** The blocks that read the form wait for each shown field that has `prefill: current`, or reads such a field, until the sign-in is done or a value is typed. A login with no such item leaves the field empty, and they run: add `validations: [required]` to stop that. A field that `x-show-when` hides holds nothing by itself: the blocks that name it get it empty until the sign-in. A shown field that reads it waits for the sign-in, or for a typed value. Where an `x-show-when` reads a hidden one, the blocks that read the form wait for the sign-in.
+
+An AI agent gets no list. A [runbook test](/authoring/testing/) reads none either: when the step of the sign-in block expects `skip`, a prefilled field gets no value, so set it in the test's `inputs`. Until then, what waits for the field is blocked, a `<Template>` with the field in its own form included.
 
 A sensitive variable, a `list` with [`x-options`](#x-options) or [`x-schema`](#x-schema), and any other type can't have `x-suggest`: each is a configuration error. An `x-suggest` whose provider no block in `suggestFrom` has is a warning, and the field is a plain one. The Boilerplate CLI ignores `x-suggest`.
 

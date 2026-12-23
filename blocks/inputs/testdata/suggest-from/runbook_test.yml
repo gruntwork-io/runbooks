@@ -31,3 +31,5 @@ tests:
         expect: success
       - block: deploy
         expect: blocked
+      - block: account
+        expect: blocked

@@ -1881,10 +1881,10 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
         `${subject("BuiltIn", "elsewhere/constructor")}, but the elsewhere sign-in block offers no such list. It offers: "elsewhere/spot".`,
       ),
       atSuggestFrom(
-        `${subject("Org", "cloud/org")}, with a \`parent\`, but "cloud/org" is a top-level list, which takes none.`,
+        `${subject("Org", "cloud/org")}, with a \`parent\`, but "cloud/org" is a top-level list, which takes none. Remove \`parent\`.`,
       ),
       atSuggestFrom(
-        `${subject("Site", "cloud/site")}, with a \`parent\`, but "cloud/site" is read under the sign-in's current team, so it takes none.`,
+        `${subject("Site", "cloud/site")}, with a \`parent\`, but "cloud/site" is read under the sign-in's current team, so it takes none. Remove \`parent\`.`,
       ),
       atSuggestFrom(
         `${subject("Token", "cloud/rack")}, with a \`parent\` that reads \`{{ .outputs.signin.token }}\`, which is sensitive: a sensitive value can't pick what a list suggests.`,
@@ -1893,7 +1893,7 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
         `${subject("Copied", "cloud/rack")}, with a \`parent\` that reads \`{{ .Copy }}\`, which is sensitive: a sensitive value can't pick what a list suggests.`,
       ),
       atSuggestFrom(
-        `${subject("Here", "cloud/site")}, with \`prefill: current\`, but the sign-in has no current item of "cloud/site" to start the field with.`,
+        `${subject("Here", "cloud/site")}, with \`prefill: current\`, but the sign-in has no current item of "cloud/site" to start the field with. Remove \`prefill\`.`,
       ),
       atSuggestFrom(
         `${subject("TeamName", "cloud/team")}, with \`prefill: current\` and \`value: name\`, but the sign-in has the current id of "cloud/team" and no name. Write \`value: id\`.`,
