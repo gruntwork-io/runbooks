@@ -8,6 +8,7 @@ import {
   expectCleanRunbook,
   type Launched,
   type LaunchOptions,
+  runbookHeading,
   sizeWindow,
   test,
   trust,
@@ -492,4 +493,50 @@ test.describe("The notice about the runbook's file", () => {
         await expect(anyIn(page)).toHaveCount(second ? 1 : 0)
       })
     })
+
+  test("a long list of errors scrolls in the notice, which is a third of the window high at most, with its buttons in view", async ({
+    launch,
+  }, testInfo) => {
+    const folder = folderOf(testInfo)
+    const { page } = await open(launch, folder)
+    const errors = Array.from({ length: 30 }, (_, at) => `<Unknown${at} />`).join("\n\n")
+    fs.writeFileSync(path.join(folder, "runbook.mdx"), `${runbook()}\n\n${errors}`)
+    await pressReload(page, changedIn(page))
+    const held = heldIn(page)
+    await expect(held.getByRole("listitem")).toHaveCount(30)
+    expect((await boxOf(held)).height).toBeLessThanOrEqual(200)
+    await page.locator(".app-header button:visible").last().focus()
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("End")
+    await expect(held.getByRole("listitem").last()).toBeInViewport()
+    await expect(held.getByRole("button", { name: "Reload" })).toBeInViewport({ ratio: 1 })
+    await expect(held.getByRole("button", { name: "Dismiss" })).toBeInViewport({ ratio: 1 })
+  })
+
+  test("a save shows nothing over another runbook's session, and shows once its own is on screen again", async ({
+    launch,
+    launchAgain,
+  }, testInfo) => {
+    const folder = folderOf(testInfo, "launch")
+    const other = folderOf(testInfo, "other")
+    fs.writeFileSync(path.join(other, "runbook.mdx"), "# Other runbook\n")
+    const { app, page } = await open(launch, folder)
+    const name = page.getByTestId("session-name")
+    const own = (await name.textContent()) ?? ""
+    await launchAgain([other])
+    await expect(runbookHeading(page, "Other runbook")).toBeVisible()
+    const drawn = await noticesDrawn(page)
+    save(folder, "second")
+    await page.waitForTimeout(1_500)
+    expect(await drawn()).toEqual([])
+
+    await clickMenuItem(app, ["File", "Switch Session…"])
+    await page
+      .getByRole("dialog", { name: "Sessions" })
+      .locator(".sessions-row-open", { hasText: own })
+      .click()
+    await expect(name).toHaveText(own)
+    await expect(changedIn(page)).toBeVisible()
+    await expect(page.getByText("The first draft.")).toBeAttached()
+  })
 })

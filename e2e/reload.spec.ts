@@ -683,6 +683,34 @@ test.describe("Reload keeps your place", () => {
     })
   })
 
+  test("the notice of a session come back to is behind the one about the file, and the next step stays where it is", async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(testInfo.outputPath("chaptered"), chaptered())
+    const first = await open(launch, folder, "Chaptered runbook")
+    const outline = frameOf(first.page, "outline")
+    await outline.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(outline).toHaveAttribute("data-status", "Done")
+    await first.app.close()
+
+    const { app, page } = await launch({ args: [folder] })
+    await resizeMainWindow(app, 1024, 600)
+    const restore = frameOf(page, "restore")
+    const titles = page.locator(".session-notice-title")
+    await expect(restore).toBeFocused()
+    await expect(titles).toHaveText("Resumed at your next step")
+    await nextFrame(page)
+    await staysPut(page, restore, async () => {
+      save(folder, chaptered({ note: "second" }))
+      await expect(titles).toHaveText("Runbook changed")
+    })
+    await staysPut(page, restore, async () => {
+      save(folder, chaptered())
+      await expect(titles).toHaveText("Resumed at your next step")
+    })
+    await expect(restore).toBeFocused()
+  })
+
   test("a notice that goes while a field has the focus leaves the page where it is", async ({
     launch,
   }, testInfo) => {
