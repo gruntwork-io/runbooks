@@ -4,7 +4,7 @@ import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer
 import type { BoilerplateRendererShape } from "@runbooks/core/services/BoilerplateRenderer"
 import { escapedActions } from "@runbooks/core/document/valueTemplate"
 import { LIMITS } from "@runbooks/core/protocol"
-import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { FileSystem, temporaryFolder } from "@runbooks/core/services/FileSystem"
 import { drainOutput, ProcessSpawner, stdoutWithin } from "@runbooks/core/services/ProcessSpawner"
 import type { OutputBounds, SpawnedProcess } from "@runbooks/core/services/ProcessSpawner"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
@@ -30,7 +30,7 @@ function writeVarFile(variables: Record<string, unknown>) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem
     const yamlText = varFileContent(variables)
-    const tmpDir = yield* fs.mkdtemp("boilerplate-vars-").pipe(
+    const tmpDir = yield* temporaryFolder("boilerplate-vars-").pipe(
       Effect.mapError(
         (err) =>
           new RenderError({
@@ -49,7 +49,7 @@ function writeVarFile(variables: Record<string, unknown>) {
           }),
       ),
     )
-    return { varFilePath, varFileDir: tmpDir }
+    return varFilePath
   })
 }
 
@@ -193,13 +193,10 @@ export const wasmBoilerplate = (cli: BoilerplateCli) =>
                   }),
               ),
             )
-            const { varFilePath, varFileDir } = yield* writeVarFile(variables)
-            yield* runBoilerplate(cli, templateDir, outputDir, varFilePath).pipe(
-              Effect.ensuring(
-                fs.rm(varFileDir, { recursive: true, force: true }).pipe(Effect.ignore),
-              ),
-            )
+            const varFilePath = yield* writeVarFile(variables)
+            yield* runBoilerplate(cli, templateDir, outputDir, varFilePath)
           }).pipe(
+            Effect.scoped,
             Effect.provideService(FileSystem, fs),
             Effect.provideService(ProcessSpawner, spawner),
           ),
