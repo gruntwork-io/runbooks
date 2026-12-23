@@ -197,6 +197,15 @@ const noticeIn = (markup: string): string => {
   return box.querySelector(".trust")?.textContent ?? ""
 }
 
+const NEW_TEXT: Trusting = {
+  changed: {
+    shown: Schema.decodeSync(DocumentView.fields.hash)(HASH),
+    hash: Schema.decodeSync(DocumentView.fields.hash)(`sha256:${"2".repeat(64)}`),
+    blocks: [placed(COMMAND)],
+  },
+}
+
+const FINDS = "look for sign-ins already on this computer, and use them"
 const COMMANDS = "run commands and scripts on this computer"
 const FILES = "create and change files"
 const NETWORK = "connect over the network"
@@ -256,18 +265,41 @@ describe("the trust prompt", () => {
     expect(globalThis.document.activeElement).toBe(button)
   })
 
+  it("asks once for a double click", async () => {
+    const user = userEvent.setup()
+    let asked = 0
+    render(
+      pageOf([COMMAND], {}, () =>
+        Effect.sync(() => {
+          asked += 1
+        }),
+      ),
+    )
+    await user.dblClick(screen.getByRole("button", { name: "I trust this runbook" }))
+    expect(asked).toBe(1)
+  })
+
+  it("trusts no changed runbook for an Enter that is held since before the engine said it changed", async () => {
+    const user = userEvent.setup()
+    let asked = 0
+    const asking = () =>
+      Effect.sync(() => {
+        asked += 1
+      })
+    const { rerender } = render(pageOf([COMMAND], { trusting: { asking: true } }, asking))
+    const button = screen.getByRole("button", { name: "I trust this runbook" })
+    button.focus()
+    await user.keyboard("{Enter>}")
+    rerender(pageOf([COMMAND], { trusting: NEW_TEXT }, asking))
+    expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false)
+    expect(asked).toBe(0)
+    await user.keyboard("{/Enter}{Enter}")
+    expect(asked).toBe(1)
+  })
+
   it.each([
     ["trusting failed", { failed: "Nothing was trusted." }],
-    [
-      "the runbook changed",
-      {
-        changed: {
-          shown: Schema.decodeSync(DocumentView.fields.hash)(HASH),
-          hash: Schema.decodeSync(DocumentView.fields.hash)(`sha256:${"2".repeat(64)}`),
-          blocks: [placed(COMMAND)],
-        },
-      },
-    ],
+    ["the runbook changed", NEW_TEXT],
   ])("leaves the focus on its button when %s", (_case, trusting) => {
     const { rerender } = render(pageOf([COMMAND]))
     const button = screen.getByRole("button", { name: "I trust this runbook" })
@@ -649,6 +681,18 @@ describe("the trust prompt", () => {
       `${LISTS} (1 step)`,
       `${PUSH} if you choose Create default branch (1 step)`,
     ])
+  })
+
+  it("says first that sign-in blocks look for sign-ins on this computer, counting only those that do", () => {
+    const finds = { ...SIGN_IN, findsSignIns: true }
+    const blocks = [COMMAND, finds, { ...SIGN_IN, id: "asks" }, { ...finds, id: "other" }]
+    expect(listedIn(page(blocks))).toEqual([
+      `${FINDS} (2 steps)`,
+      `${COMMANDS} (1 step)`,
+      `${NETWORK} (3 steps)`,
+      `${BROWSER} (3 steps)`,
+    ])
+    expect(listedIn(page(blocks, { hidden: [3] }))[0]).toBe(`${FINDS} (2 steps, 1 hidden for now)`)
   })
 
   it("puts every effect a block may declare in words", () => {

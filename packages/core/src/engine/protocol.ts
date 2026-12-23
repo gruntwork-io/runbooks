@@ -1091,6 +1091,8 @@ const configuredKeys = {
     Schema.NonEmptyArray(Schema.Struct({ label: Schema.String, effects: ChoiceEffects })),
   ),
   viewDataDoes: Schema.optionalKey(Schema.String),
+  /** Whether it looks for sign-ins on this computer once trusted, not only in a block's outputs. */
+  findsSignIns: Schema.optionalKey(Schema.Literal(true)),
   props: Schema.optionalKey(Schema.Json),
   markdown: Schema.optionalKey(MarkdownTrees.annotate({ identifier: "MarkdownTrees" })),
   scriptFiles: Schema.optionalKey(Schema.Array(RunbookPath)),
@@ -1165,7 +1167,7 @@ export const DocumentBlock = everyClass(
       class: Schema.Literal("credential"),
       ...stepKey(true),
       ...effectsKey,
-      ...Struct.pick(configuredKeys, ["props", "markdown"]),
+      ...Struct.pick(configuredKeys, ["findsSignIns", "props", "markdown"]),
     }).check(markdownWithProps),
     Schema.TaggedStruct("Misconfigured", {
       ...placedBlock,

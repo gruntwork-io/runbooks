@@ -1776,6 +1776,9 @@ function documentViewOf(
             class: "credential",
             step: true,
             effects: node.block.effects,
+            ...(node.block.request(node.props).detect.some(({ kind }) => kind !== "outputs")
+              ? { findsSignIns: true }
+              : {}),
             ...content,
           }
       }
