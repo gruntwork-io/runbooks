@@ -39,8 +39,19 @@ const home = path.join(work, "home")
 mkdirSync(home)
 afterAll(() => rmSync(work, { recursive: true, force: true }))
 
-async function inTheWindow(source: string): Promise<{ errors: number; warnings: number }> {
-  const files = testFileSystem({ [RUNBOOK]: source }, ["/rb"])
+type Beside = Readonly<Record<string, string>>
+
+async function inTheWindow(
+  source: string,
+  beside: Beside,
+): Promise<{ errors: number; warnings: number }> {
+  const files = testFileSystem(
+    {
+      [RUNBOOK]: source,
+      ...Object.fromEntries(Object.entries(beside).map(([file, text]) => [`/rb/${file}`, text])),
+    },
+    ["/rb", ...Object.keys(beside).map((file) => path.dirname(`/rb/${file}`))],
+  )
   const served = serveEngine({
     registry,
     appVersion: "0.36.0",
@@ -88,10 +99,14 @@ async function inTheWindow(source: string): Promise<{ errors: number; warnings: 
 }
 
 let made = 0
-function onTheCommandLine(source: string) {
+function onTheCommandLine(source: string, beside: Beside) {
   const folder = path.join(work, `case-${made++}`)
   mkdirSync(folder)
   writeFileSync(path.join(folder, "runbook.mdx"), source)
+  for (const [file, text] of Object.entries(beside)) {
+    mkdirSync(path.dirname(path.join(folder, file)), { recursive: true })
+    writeFileSync(path.join(folder, file), text)
+  }
   writeFileSync(
     path.join(folder, "runbook_test.yml"),
     "version: 1\ntests:\n  - name: opens\n    steps: []\n",
@@ -125,7 +140,46 @@ function onTheCommandLine(source: string) {
 const each = (count: number, block: (index: number) => string) =>
   Array.from({ length: count }, (_, index) => block(index)).join("\n\n")
 
-const CASES: ReadonlyArray<readonly [string, string, { errors: number; warnings: number }]> = [
+const TEMPLATE = `variables:
+  - name: Region
+    type: Enum
+  - name: 7
+dependencies:
+  - name: cloned
+    template-url: "{{ .outputs.repo.clone_path }}/shared"
+    output-folder: .
+  - name: web
+    template-url: https://example.com/shared
+    output-folder: .
+  - name: absolute
+    template-url: /opt/shared
+    output-folder: .
+`
+
+const mixed = (
+  templates: number,
+): readonly [string, string, { errors: number; warnings: number }, Beside] => [
+  `${templates} templates from a clone and the web, each with a wrong reference and a wrong form, and warnings`,
+  [
+    '<GitClone id="repo" title="Clone" />',
+    '<AwsAuth id="aws" title="Sign in" />',
+    '<Command id="reads" title="Reads" path="reads.sh" />',
+    '<DirPicker id="picker" title="Pick" gitCloneId="repo" />',
+    '<Template id="cloned" title="Cloned" path="{{ .outputs.repo.clone_path }}/template" />',
+    each(templates, (i) => `<Template id="t${i}" title="T" path="t${i}" inputsId="nobody" />`),
+  ].join("\n\n"),
+  { errors: 2 + templates * 6, warnings: 3 },
+  {
+    "reads.sh": 'cd "$REPO_FILES"\n',
+    ...Object.fromEntries(
+      Array.from({ length: templates }, (_, i) => [`t${i}/boilerplate.yml`, TEMPLATE]),
+    ),
+  },
+]
+
+const CASES: ReadonlyArray<
+  readonly [string, string, { errors: number; warnings: number }, Beside?]
+> = [
   ["one error", each(1, () => '<Command id="a" command={5} />'), { errors: 1, warnings: 0 }],
   [
     "130 blocks with a wrong prop",
@@ -162,14 +216,17 @@ const CASES: ReadonlyArray<readonly [string, string, { errors: number; warnings:
     each(130, (i) => `<Command id="c${i}" command={5} colour="red" />`),
     { errors: 130, warnings: 130 },
   ],
+  mixed(3),
+  mixed(40),
 ]
 
 describe("a runbook's problems, counted", () => {
   it.each(CASES)(
     "%s: the window, runbooks validate and runbooks test say the same number",
-    async (_, source, expected) => {
-      const { validateJson, validateText, test } = onTheCommandLine(source)
-      expect({ window: await inTheWindow(source), validateJson, validateText, test }).toEqual({
+    async (_, source, expected, beside = {}) => {
+      const { validateJson, validateText, test } = onTheCommandLine(source, beside)
+      const window = await inTheWindow(source, beside)
+      expect({ window, validateJson, validateText, test }).toEqual({
         window: expected,
         validateJson: expected,
         validateText: expected,
