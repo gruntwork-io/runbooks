@@ -248,3 +248,4 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - `<GitAuth>`, `<GitHubAuth>` and `<GitLabAuth>` say when `gh` or `glab` doesn't answer, and for which host. They said that no credentials were found.
 - `runbooks test` and `runbooks mcp` hold a step that names a tenant in its `envFrom` until the tenant has a valid ID, for a service principal too. In v0.36.0-beta.1 the step ran with an empty `AZURE_TENANT_<ROLE>`.
 - A step that needs two tenants whose IDs are both read from the same block says once that it waits for that block, where it said so twice.
+- A `<Template>` renders a `float` field given a whole number, such as `default: 2.0` or a typed `5`. The render failed, saying the value isn't valid for type `float`.

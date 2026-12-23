@@ -9,6 +9,7 @@ const GENERATE = nodePath.resolve(import.meta.dirname, "testdata/generate")
 const LINKED_DEFAULTS = nodePath.resolve(import.meta.dirname, "testdata/linked-defaults")
 const BITS = nodePath.resolve(import.meta.dirname, "testdata/bits")
 const MODES = nodePath.resolve(import.meta.dirname, "testdata/modes")
+const FLOAT_VALUES = nodePath.resolve(import.meta.dirname, "testdata/float-values")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-template-cli-"),
 )
@@ -684,5 +685,132 @@ describe("runbooks validate, on a template's dependencies", () => {
     expect(out).toContain("✗ t: fail (expected success")
     expect(out).toContain(`/boilerplate.yml isn't valid at line 3: ${TYPE_CASE}`)
     expect(code).toBe(1)
+  })
+})
+
+const BOILERPLATE = nodePath.resolve(import.meta.dirname, "../../resources/bin/boilerplate")
+
+const shown = (...names: ReadonlyArray<string>) =>
+  names.map((name) => `{{ .${name} }} {{ printf "%T" .${name} }}\n`).join("")
+
+const field = (name: string, type?: string, def?: string) =>
+  `  - { name: ${name}${type === undefined ? "" : `, type: ${type}`}${def === undefined ? "" : `, default: ${def}`} }`
+
+const config = (...fields: ReadonlyArray<string>) => `variables:\n${fields.join("\n")}\n`
+
+/** What Boilerplate itself renders for the defaults a config writes. */
+const boilerplateRenders = (configText: string, template: string, name: string) => {
+  const at = nodePath.join(folder, name)
+  writeFiles(at, { "t/boilerplate.yml": configText, "t/a.txt": template })
+  const ran = spawnSync(
+    BOILERPLATE,
+    [
+      "--template-url",
+      nodePath.join(at, "t"),
+      "--output-folder",
+      nodePath.join(at, "out"),
+      "--non-interactive",
+      "--no-hooks",
+      "--no-shell",
+    ],
+    { encoding: "utf8", timeout: 60_000 },
+  )
+  expect(ran.status).toBe(0)
+  return nodeFs.readFileSync(nodePath.join(at, "out/a.txt"), "utf8")
+}
+
+const equalFiles = (block: string, files: Record<string, string>) =>
+  [
+    `      - block: ${block}`,
+    "        expect: success",
+    "        assertions:",
+    ...Object.entries(files).flatMap(([path, value]) => [
+      "          - type: file_equals",
+      `            path: ${path}`,
+      `            value: ${JSON.stringify(value)}`,
+    ]),
+    "",
+  ].join("\n")
+
+const step = (block: string) => `      - block: ${block}\n        expect: success\n`
+
+describe("runbooks test, on a template with a `float` field given a whole number", () => {
+  it("renders each default, and each value given, as Boilerplate renders that default", () => {
+    const written = ["2.0", "0.0", "-3.0", "1.5", "1e16", "1e21", "1e-7"]
+    const names = written.map((_, at) => `D${at}`)
+    const defaults = config(...written.map((def, at) => field(`D${at}`, "float", def)))
+    const given = config(field("Five", "float", "5.0"), field("Minus", "float", "-3.0"))
+    const { out } = runbooksTest(
+      {
+        "runbook.mdx": '<Template id="t" path="t" />\n',
+        "t/boilerplate.yaml": config(
+          ...written.map((def, at) => field(`D${at}`, "float", def)),
+          field("Five", "float"),
+          field("Minus", "float"),
+          field("I", "int", "2"),
+          field("N", undefined, "2"),
+        ),
+        "t/a.txt": shown(...names),
+        "t/b.txt": shown("Five", "Minus"),
+        "t/c.txt": shown("I", "N"),
+        "runbook_test.yml": testFile(
+          equalFiles("t", {
+            "a.txt": boilerplateRenders(defaults, shown(...names), "float-defaults"),
+            "b.txt": boilerplateRenders(given, shown("Five", "Minus"), "float-given"),
+            "c.txt": "2 int\n2 string\n",
+          }),
+          "    inputs:\n      t.Five: 5\n      t.Minus: -3\n",
+        ),
+      },
+      "floats",
+    )
+    expect(out).toContain("Results: 1 passed, 0 failed")
+  })
+
+  it("renders so the testdata's values from a form and from another block's output", () => {
+    const { out } = runbooksTest(FLOAT_VALUES)
+    expect(out).toContain("Results: 1 passed, 0 failed")
+  })
+
+  it("renders so a field that a dependency declares, whatever type the other file gives it", () => {
+    const { out } = runbooksTest(
+      {
+        "runbook.mdx": [
+          '<Template id="f" path="f" />',
+          '<Template id="t" path="t" inputsId="f" />',
+          "",
+        ].join("\n\n"),
+        "t/boilerplate.yml": [
+          config(
+            field("Both", "float", "2.0"),
+            field("FloatInt", "float", "2.0"),
+            field("IntFloat", "int", "2"),
+            field("BareFloat", undefined, "2"),
+          ),
+          "dependencies:",
+          "  - { name: dep, template-url: ../dep, output-folder: dep }",
+          "",
+        ].join("\n"),
+        "f/boilerplate.yml": config(field("Only", "float", "2.0")),
+        "dep/boilerplate.yml": config(
+          field("Both", "float", "2.0"),
+          field("FloatInt", "int", "2"),
+          field("IntFloat", "float", "2.0"),
+          field("BareFloat", "float", "2.0"),
+          field("Only", "float", "2.0"),
+        ),
+        "t/a.txt": shown("Both", "FloatInt", "IntFloat", "BareFloat"),
+        "dep/b.txt": shown("Both", "FloatInt", "IntFloat", "BareFloat", "Only"),
+        "runbook_test.yml": testFile(
+          step("f") +
+            equalFiles("t", {
+              "a.txt": "2 float64\n2 float64\n2 int\n2 string\n",
+              "dep/b.txt": "2 float64\n2 int\n2 float64\n2 float64\n2 float64\n",
+            }),
+        ),
+      },
+      "float-dependency",
+    )
+    expect(out).toContain("Results: 1 passed, 0 failed")
   })
 })
