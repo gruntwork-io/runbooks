@@ -9,15 +9,16 @@ import {
   fakeName,
 } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
+import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import {
   type CredentialProvider,
   CredentialProviders,
   type Identity,
-  type ProviderInfo,
 } from "@runbooks/core/credential/provider"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { makeTestLayer } from "@runbooks/core/test-utils/TestLayer"
+import { takesTypedSecret, typedSecretMethod } from "@runbooks/core/test-utils/typedSecret"
 import * as fakes from "./fakes.ts"
 import * as inProcess from "./inProcess.ts"
 import * as registry from "./index.ts"
@@ -29,6 +30,16 @@ const scripts: { readonly [provider: string]: FakeScript } = fakes
 const forms: {
   readonly [provider: string]: (typeof inProcess)[keyof typeof inProcess]
 } = inProcess
+
+const providerLayer = withInProcess(
+  Object.fromEntries(Object.entries(forms).map(([name, form]) => [name, form.live])),
+  fakeCredentialProviders(fakes),
+)
+
+const fromVariablesOnly = new Set<string>()
+for (const block of credentialBlocks)
+  if (!Object.hasOwn(scripts, block.provider) && !(await takesTypedSecret(block, providerLayer)))
+    fromVariablesOnly.add(block.name)
 
 const STATE_DIR = "/state/s1/login"
 const SIGNED_IN_USER = "fake-signed-in-user"
@@ -85,12 +96,7 @@ const outputsOf = (block: CredentialBlock<unknown>, provider: CredentialProvider
 const served = <A>(effect: Effect.Effect<A, unknown, CredentialProviders | Scope.Scope>) =>
   Effect.runPromise(
     Effect.scoped(effect).pipe(
-      Effect.provide(
-        withInProcess(
-          Object.fromEntries(Object.entries(forms).map(([name, form]) => [name, form.live])),
-          fakeCredentialProviders(fakes),
-        ),
-      ),
+      Effect.provide(providerLayer),
       Effect.provide(
         makeTestLayer({
           github: {
@@ -107,10 +113,13 @@ const served = <A>(effect: Effect.Effect<A, unknown, CredentialProviders | Scope
     ),
   )
 
-const detectedLogin = (block: CredentialBlock<unknown>, login: FakeLogin, script: FakeScript) =>
+const detectedLogin = (
+  block: CredentialBlock<unknown>,
+  environment: Readonly<Record<string, string>>,
+) =>
   served(
     Effect.gen(function* () {
-      const provider = yield* opened(block, loginEnvironment(script, login))
+      const provider = yield* opened(block, environment)
       const found = yield* provider.detect([{ kind: "env", prefix: Option.none() }], {
         pins: {},
         requirements: [],
@@ -124,19 +133,11 @@ const detectedLogin = (block: CredentialBlock<unknown>, login: FakeLogin, script
     }).pipe(Effect.orElseSucceed(() => undefined)),
   )
 
-const typedMethod = (info: ProviderInfo) =>
-  info.methods.find(
-    ({ fields, unavailable }) =>
-      unavailable === undefined &&
-      fields.some(({ secret }) => secret) &&
-      fields.every(({ required, secret }) => secret || !required),
-  )
-
 const typedLogin = (block: CredentialBlock<unknown>) =>
   served(
     Effect.gen(function* () {
       const provider = yield* opened(block, {})
-      const method = typedMethod(yield* provider.describe)
+      const method = typedSecretMethod(yield* provider.describe)
       if (method === undefined) return undefined
       const events = yield* Stream.runCollect(
         provider.signIn(
@@ -182,12 +183,23 @@ describe("a credential block's outputs, against the identity its provider signs 
       it(`${block.name}: say who signed in, by the principal, and where, by each target's id, for each login its fake finds in the environment`, async () => {
         const found = []
         for (const login of script.logins) {
-          const signedIn = await detectedLogin(block, login, script)
+          const signedIn = await detectedLogin(block, loginEnvironment(script, login))
           if (signedIn === undefined) continue
           found.push(login.principal)
           expect(said(signedIn), login.principal).toEqual({ who: true, where: [] })
         }
         expect(found.length).toBeGreaterThan(0)
+      })
+    else if (fromVariablesOnly.has(block.name))
+      it(`${block.name}: say who signed in, by the principal, and where, by each target's id, for a secret found in its variables`, async () => {
+        const signedIn = await detectedLogin(
+          block,
+          Object.fromEntries(
+            block.envNames.filter(isSecretName).map((name) => [name, TYPED_SECRET]),
+          ),
+        )
+        expect(signedIn).toBeDefined()
+        if (signedIn !== undefined) expect(said(signedIn)).toEqual({ who: true, where: [] })
       })
     else
       it(`${block.name}: say who signed in, by the principal, and where, by each target's id, for a secret typed in`, async () => {
