@@ -21,6 +21,7 @@ import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 import type {
   CommandGroup,
   CommandSource,
@@ -48,19 +49,6 @@ const { makeWindowCommands, WindowCommandsContext } = await import("./windowComm
 const { customCaCommands, makeDialogOpener } = await import("../system/customCaDialog.tsx")
 afterEach(cleanup)
 
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
 const VIEW = { settings: SETTINGS, file: "/home/settings.json", problems: [] }
 
 const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])

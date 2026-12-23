@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
-import { DocumentView, SessionSummary, Settings } from "@runbooks/core/protocol"
+import { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
@@ -13,6 +13,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 import type { WindowCommands } from "./palette/windowCommands.ts"
 
@@ -51,20 +52,7 @@ const paragraph = (value: string) => ({ type: "paragraph", children: [{ type: "t
 const page = (fields: Record<string, unknown> = {}) =>
   renderToStaticMarkup(<Runbook session={session} document={document(fields)} />)
 
-const settingsWith = (on: boolean) =>
-  Schema.decodeUnknownSync(Settings)({
-    theme: "system",
-    instructionMode: on,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
-  })
+const settingsWith = (on: boolean) => ({ ...SETTINGS, instructionMode: on })
 
 const taskAt = (index: number, id: string) => ({
   _tag: "Configured",

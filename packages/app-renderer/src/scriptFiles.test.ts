@@ -1,29 +1,16 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import { BlockId, DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
+import { BlockId, DocumentView, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { type Following, followingOf } from "./following.ts"
 import type { ScriptFilesShown } from "./scriptFiles.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
 const RELOADED = `sha256:${"2".repeat(64)}`
 const GREET = Schema.decodeSync(BlockId)("greet")
-
-const SETTINGS = Schema.decodeUnknownSync(Settings)({
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-})
 
 const documentOf = (hash: string) => ({
   hash,

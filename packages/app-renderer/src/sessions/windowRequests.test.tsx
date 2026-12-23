@@ -5,6 +5,7 @@ import { makeEngineClient } from "../engine.ts"
 import { fakeMain, type FakeMain } from "../fakeMain.ts"
 import { makeWindowCommands } from "../palette/windowCommands.ts"
 import { installDom } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -71,19 +72,7 @@ const DOCUMENT = {
   warnings: [],
 }
 const VIEW = {
-  settings: {
-    theme: "system",
-    instructionMode: false,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
-  },
+  settings: { ...SETTINGS },
   file: "/home/settings.json",
   problems: [],
 }

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import { BlockId, DocumentView, FilesOnDisk, SessionId, Settings } from "@runbooks/core/protocol"
+import { BlockId, DocumentView, FilesOnDisk, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
 import type { Reloading } from "./reload.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
@@ -15,20 +16,6 @@ const ON_DISK = Schema.decodeUnknownSync(FilesOnDisk)({
   hash: `sha256:${"5".repeat(64)}`,
   files: [{ _tag: "Unreadable", path: "greet.sh", reason: "greet.sh can't be read." }],
 }).hash
-
-const SETTINGS = Schema.decodeUnknownSync(Settings)({
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-})
 
 const OPENED_JSON = { hash: DRAWN, tree: { type: "root", children: [] }, blocks: [], warnings: [] }
 const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)

@@ -25,6 +25,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -572,20 +573,6 @@ describe("what Update offers", () => {
       _tag: "Nothing",
     })
   })
-})
-
-const SETTINGS = Schema.decodeUnknownSync(Settings)({
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
 })
 
 const OPENED = Schema.decodeUnknownSync(DocumentView)({

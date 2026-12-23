@@ -24,6 +24,7 @@ import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -47,20 +48,6 @@ const BUDGET = 32 * 1024
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const FOLDER = "/work/3fa85f64/generated"
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
-
 const text = (path: string, body: string) => ({
   path,
   size: body.length,

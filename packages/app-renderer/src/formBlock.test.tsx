@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { BlockView, DocumentBlock, Settings } from "@runbooks/core/protocol"
+import { BlockView, DocumentBlock } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
@@ -10,6 +10,7 @@ import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
@@ -73,21 +74,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
   live.set({ blocks: new Map([[view.block, view]]), instructionMode })
   const following: Following = {
     live,
-    settings: makeSettingsStore(
-      Schema.decodeUnknownSync(Settings)({
-        theme: "system",
-        instructionMode,
-        runbookWidth: null,
-        askAboutGeneratedFiles: true,
-        autoAccept: true,
-        editedFiles: "template",
-        caBundleFile: null,
-        proxy: null,
-        agentAccess: false,
-        confirmAgentRuns: true,
-        hiddenInRunbooks: [],
-      }),
-    ),
+    settings: makeSettingsStore({ ...SETTINGS, instructionMode }),
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,

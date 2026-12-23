@@ -6,24 +6,11 @@ import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
 import { makeSettingsStore } from "./settings.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 const A = "/runbooks/a/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const B = "/runbooks/b/runbook.mdx"
-
-const SETTINGS = Schema.decodeUnknownSync(Settings)({
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-})
 
 const OPENED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,

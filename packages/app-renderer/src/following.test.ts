@@ -1,35 +1,15 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import {
-  BlockId,
-  DocumentView,
-  LIMITS,
-  SessionId,
-  Settings,
-  TickKey,
-} from "@runbooks/core/protocol"
+import { BlockId, DocumentView, LIMITS, SessionId, TickKey } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fakeMain, fails } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
 const WORKING = "/work/sessions/3fa85f64"
-
-const SETTINGS = Schema.decodeUnknownSync(Settings)({
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-})
 
 const OPENED_JSON = { hash: DRAWN, tree: { type: "root", children: [] }, blocks: [], warnings: [] }
 const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)

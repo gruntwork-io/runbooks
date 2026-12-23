@@ -1,29 +1,16 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Fiber, Logger, Queue, Schema } from "effect"
-import { DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
+import { DocumentView, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
 import type { Trusting } from "./trust.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const SHOWN = `sha256:${"1".repeat(64)}`
 const NOW = `sha256:${"2".repeat(64)}`
 const LATER = `sha256:${"3".repeat(64)}`
-
-const SETTINGS = Schema.decodeUnknownSync(Settings)({
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-})
 
 const OPENED = Schema.decodeUnknownSync(DocumentView)({
   hash: SHOWN,

@@ -5,6 +5,7 @@ import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import type { CommandSource } from "../palette/commands.ts"
 import { installClipboard, installDom } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -39,19 +40,7 @@ const OPEN = {
   openedBy: "person",
 }
 const VIEW = {
-  settings: {
-    theme: "system",
-    instructionMode: false,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
-  },
+  settings: { ...SETTINGS },
   file: "/home/settings.json",
   problems: [],
 }

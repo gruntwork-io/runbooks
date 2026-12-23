@@ -12,6 +12,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
@@ -28,20 +29,6 @@ const HASH = `sha256:${"4".repeat(64)}`
 const DRAWN = `sha256:${"7".repeat(64)}`
 const blockId = Schema.decodeSync(BlockId)
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
-
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
 
 const placed = (fields: Record<string, unknown> = {}) =>
   Schema.decodeUnknownSync(DocumentBlock)({

@@ -19,6 +19,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore, type Trusting } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
@@ -31,20 +32,6 @@ afterEach(cleanup)
 const RUNBOOK = "/work/demo/runbook.mdx"
 const HASH = `sha256:${"0".repeat(64)}`
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
-
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
 
 const session = Schema.decodeUnknownSync(SessionSummary)({
   session: "s-1",

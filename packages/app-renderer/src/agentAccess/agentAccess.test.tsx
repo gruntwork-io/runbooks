@@ -4,6 +4,7 @@ import { AGENT_ACTIONS, AgentAction } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
 import { installClipboard, installDom } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 import { agentAccessOf } from "./control.ts"
 
 const uninstall = installDom()
@@ -16,20 +17,6 @@ const { pageSources } = await import("../pageSources.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { makeDialogOpener } = await import("../system/customCaDialog.tsx")
 const { findTextRanges } = await import("../find/matches.ts")
-
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
 
 type Access = Partial<Pick<typeof SETTINGS, "agentAccess" | "confirmAgentRuns">>
 

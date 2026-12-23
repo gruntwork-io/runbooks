@@ -13,6 +13,7 @@ import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain, streamBuffer } from "./fakeMain.ts"
 import { EVENTS_AHEAD, follow, type Live } from "./live.ts"
 import { makeSettingsStore, type SettingsStore } from "./settings.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const HASH = `sha256:${"0".repeat(64)}`
@@ -115,17 +116,8 @@ const event = (value: Record<string, unknown>) => ({
 
 const settingsWith = (on: boolean, fields: Record<string, unknown> = {}) =>
   Schema.decodeUnknownSync(Settings)({
-    theme: "system",
+    ...SETTINGS,
     instructionMode: on,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
     ...fields,
   })
 
