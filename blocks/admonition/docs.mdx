@@ -25,7 +25,7 @@ The `<Admonition>` block renders a callout box for a note, info, warning, or dan
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
 | `type` | `"note" \| "info" \| "warning" \| "danger"` | Yes |  | Yes | The kind of callout, each drawn in its own colors, with its own icon. |
-| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | No |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | No |  | Yes | The callout's heading, in inline markdown. Without one, or with an empty one, it is the type's name: "Note", "Info", "Warning" or "Danger". It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `description` | `string` | No |  | Yes | The message, in inline markdown, shown in place of the markdown written inside the block. It can read inputs and outputs, as `title` can. |
 | `closable` | `boolean` | No | `false` | Yes | Whether the callout has a close button, which fades it out over a second. It stays hidden until the runbook is shown again. |

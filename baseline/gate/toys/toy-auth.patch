@@ -10,7 +10,7 @@ diff --git a/blocks/index.ts b/blocks/index.ts
 +export { toyAuth as ToyAuth } from "./toy-auth/block.ts"
 diff --git a/blocks/toy-auth/block.ts b/blocks/toy-auth/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..023ad8146a95902e044cef2191044f090c82c4cf
+index 0000000000000000000000000000000000000000..5df63147aff1d929f0671fe0a6cd8b07541fdbf6
 --- /dev/null
 +++ b/blocks/toy-auth/block.ts
 @@ -0,0 +1,63 @@
@@ -115,7 +115,7 @@ index 0000000000000000000000000000000000000000..0b999e90f49a0fbd122710e83bf514d5
 +ToyAuth shared title text
 diff --git a/blocks/toy-auth/docs.mdx b/blocks/toy-auth/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ca33ba8f0132175ee74c174936dd35bc56e99fb
+index 0000000000000000000000000000000000000000..18bb2db119fa520435ee71be3eb601e45c76f8fe
 --- /dev/null
 +++ b/blocks/toy-auth/docs.mdx
 @@ -0,0 +1,35 @@
@@ -143,7 +143,7 @@ index 0000000000000000000000000000000000000000..1ca33ba8f0132175ee74c174936dd35b
 +
 +| Prop | Type | Required | Default | Shown | Description |
 +| --- | --- | --- | --- | --- | --- |
-+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 +| `user` | `string` | No | `"toy"` | No | Who the toy signs in as. |
 +| `detectCredentials` | `false \| ("env" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env"]` | No | Where the block looks for a token, in order: `"env"`, `TOY_TOKEN`; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
 +| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |

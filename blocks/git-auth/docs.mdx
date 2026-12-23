@@ -83,7 +83,7 @@ A block that pins no provider asks once the user picks a method and signs in: wh
 
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
-| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `provider` | `string` | No | `"github"` | No | The provider the block starts on, "github" or "gitlab": it looks for that provider's login first. An `instanceUrl` starts it on GitLab. It may be one value alone, such as `{{ .inputs.GitProvider }}`: the block waits for it, starts over when it changes, and fails on any other value. |
 | `hideProviderSelect` | `boolean` | No | `false` | No | Whether the block is locked to `provider`: the user isn't asked which provider, and the block looks only for that provider's login. |

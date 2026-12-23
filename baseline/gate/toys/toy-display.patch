@@ -117,7 +117,7 @@ index 0000000000000000000000000000000000000000..bcf4fdf4e73a8b55559e7a15e7107995
 +ToyDisplay own text text titled
 diff --git a/blocks/toy-display/docs.mdx b/blocks/toy-display/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..da094e86d11218e7134efb158fc9f587e1ff30d6
+index 0000000000000000000000000000000000000000..b271cc3da01e80ae0ee8665f8dceb2b0716a6dfc
 --- /dev/null
 +++ b/blocks/toy-display/docs.mdx
 @@ -0,0 +1,30 @@
@@ -144,7 +144,7 @@ index 0000000000000000000000000000000000000000..da094e86d11218e7134efb158fc9f587
 +| Prop | Type | Required | Default | Shown | Description |
 +| --- | --- | --- | --- | --- | --- |
 +| `text` | `string` | Yes |  | Yes | What the block shows. It can read inputs and outputs, as `{{ .inputs.name }}`. |
-+| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `id` | `string` | No |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 +| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 +| `inputsId` | `string \| string[]` | No |  | Yes | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 +

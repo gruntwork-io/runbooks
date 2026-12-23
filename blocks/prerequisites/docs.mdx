@@ -38,7 +38,7 @@ A [Check](/authoring/blocks/check/) can test anything, but you write the script,
 
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
-| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `successMessage` | `string` | No |  | Yes | What the line above the tools says once every tool is found, in place of "The tools this runbook needs are installed.". Inline markdown. |
 | `warnMessage` | `string` | No |  | Yes | What the line above the tools says once only optional tools are missing or out of date, in place of "The required tools are installed. Some optional ones are missing or out of date.". Inline markdown. |

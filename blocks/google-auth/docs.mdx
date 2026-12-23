@@ -122,7 +122,7 @@ A configuration set up for another account than the Application Default Credenti
 
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
-| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `project` | `string` | No |  | No | The project the block signs in to: it refuses credentials that can't reach it, and after a Google Sign-In it selects it without asking. It also fills in the Service Account Key tab's project. |
 | `scopes` | `string[]` | No |  | No | OAuth scopes the block requires: Google Sign-In asks for them, and the block refuses a user's credentials that don't grant every one. A service account key is exempt. Without it, Google Sign-In asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none. |

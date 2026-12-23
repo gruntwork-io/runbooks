@@ -84,7 +84,7 @@ index 0000000000000000000000000000000000000000..57cfba06b855f63d8dfc07b92552ed3b
 +Toy own greeting text titled
 diff --git a/blocks/toy/docs.mdx b/blocks/toy/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..8925d4c7fc365f93898e396efa477fd3f71e7b1f
+index 0000000000000000000000000000000000000000..1204c42c649e2dfd84b5f2aaaad9cf86fa7b316f
 --- /dev/null
 +++ b/blocks/toy/docs.mdx
 @@ -0,0 +1,30 @@
@@ -106,7 +106,7 @@ index 0000000000000000000000000000000000000000..8925d4c7fc365f93898e396efa477fd3
 +
 +| Prop | Type | Required | Default | Shown | Description |
 +| --- | --- | --- | --- | --- | --- |
-+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 +| `greeting` | `string` | Yes |  | Yes | What the run says in its log and publishes as the output `said`. |
 +| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 +| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |

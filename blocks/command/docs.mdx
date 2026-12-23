@@ -30,10 +30,10 @@ Write exactly one of `command` and `path`: both, or neither, is a configuration 
 
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
-| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `command` | `string` | No |  | No | The script itself. It runs under bash, unless its shebang names another interpreter. Write `command` or `path`, not both. |
 | `path` | `string` | No |  | No | A script file, relative to the runbook's folder, such as `scripts/deploy.sh`. A path that leaves the folder, such as `../deploy.sh`, is a configuration error. Write `command` or `path`, not both. |
-| `outputs` | `string[]` | No |  | No | The names of the outputs the script writes to `$RUNBOOK_OUTPUT`, such as `outputs={["account_id"]}`. Runbooks keeps only these, and other blocks can read only these. A name is letters, digits and `_`, and doesn't start with a digit. |
+| `outputs` | `string[]` | No |  | No | The names of the outputs the script writes to `$RUNBOOK_OUTPUT`, such as `outputs={["account_id"]}`. Runbooks keeps only these, and other blocks can read only these. A name is at most 100 letters, digits and `_`, and doesn't start with a digit. |
 | `timeoutMs` | `number` | No | `3600000` | No | How long the script may run, in milliseconds, before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead. |
 | `exclusive` | `boolean` | No | `false` | No | Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running. |
 | `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done, and if that block is done but made no repository, the block fails without running its script. |

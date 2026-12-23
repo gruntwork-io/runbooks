@@ -58,7 +58,7 @@ index 0000000000000000000000000000000000000000..c8d37a7298a2dac382e4c08cdbe5fe15
 +})
 diff --git a/blocks/toy-follow/docs.mdx b/blocks/toy-follow/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b9b03a2774cd70933338a8104d0f85eee9236160
+index 0000000000000000000000000000000000000000..5027f899726800d8e14bc3aa6a419263c12d57a9
 --- /dev/null
 +++ b/blocks/toy-follow/docs.mdx
 @@ -0,0 +1,33 @@
@@ -82,7 +82,7 @@ index 0000000000000000000000000000000000000000..b9b03a2774cd70933338a8104d0f85ee
 +
 +| Prop | Type | Required | Default | Shown | Description |
 +| --- | --- | --- | --- | --- | --- |
-+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 +| `after` | `string` | Yes |  | No | ID of a block that runs, such as a Command. The block waits for it: it can run once that block is done. |
 +| `greeting` | `string` | Yes |  | No | What the run says in its log and publishes as the output `said`. |
 +| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |

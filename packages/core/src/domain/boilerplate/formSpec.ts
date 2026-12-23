@@ -16,6 +16,7 @@ import {
   type Validation,
   ValidationKind,
 } from "@runbooks/blocks-core/form"
+import { nameTooLong } from "../../document/nameLimit.ts"
 import { nearest } from "../../document/nearest.ts"
 import { writtenIn } from "../../document/yamlData.ts"
 import {
@@ -117,6 +118,9 @@ export function readBoilerplateForm(
       )
       return
     }
+    const tooLong = nameTooLong(name)
+    if (tooLong !== undefined)
+      report(["variables", index, "name"], `the name of the field "${said(name)}" ${tooLong}`)
     if (indexOf.has(name))
       report(
         ["variables", index, "name"],

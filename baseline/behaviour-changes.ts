@@ -75,6 +75,7 @@ export type BehaviourChange =
   | "signInSourceOutputs"
   | "envFromTargets"
   | "boilerplateBin"
+  | "nameLimit"
 
 interface Change {
   readonly before: string
@@ -556,6 +557,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A script gets BOILERPLATE_BIN only if your own environment has it, so a script that runs it fails, or finds no program: name boilerplate in a <Prerequisites> block, and call it by name",
     unpinned:
       "No baseline fixture or old e2e spec names BOILERPLATE_BIN or runs boilerplate in a script.",
+  },
+  nameLimit: {
+    before: "A block's id, an output's name and a form field's name can be of any length",
+    after:
+      "One of more than 100 characters is a configuration error when the runbook opens, at the id, at outputs or at the field's line",
+    unpinned:
+      "No baseline fixture or old e2e spec has one: the longest names in this repository's runbooks are an id of 49 characters, an output's of 27 and a field's of 30. blocks/index.test.ts tests each tag's id, packages/core/src/document/parse.test.ts outputs, and blocks/inputs/block.test.ts fields.",
   },
 }
 

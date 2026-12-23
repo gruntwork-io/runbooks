@@ -115,6 +115,7 @@ import { cutText, withFullStop } from "../cut-text.ts"
 import { nearest } from "./nearest.ts"
 import { noListOf, parentsIn, splitParents } from "./suggestParents.ts"
 import { prefillOf } from "./suggestFrom.ts"
+import { nameTooLong } from "./nameLimit.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
 import {
@@ -1951,6 +1952,7 @@ class Parse {
       ? { props: props.success, without: new Set() }
       : withoutWrongProps(block, input, props.failure.issue)
     if (readable !== undefined) {
+      this.longOutputs(index, block, readable.props, written, span, where)
       const known = readable.props as Readonly<Record<string, unknown>>
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
       for (const file of blockFiles(block, readable.props)) {
@@ -2203,6 +2205,13 @@ class Parse {
     if (prop !== undefined) {
       const id = blockIdOf(prop.value)
       if (Option.isSome(id) && typeof prop.value === "string") {
+        const tooLong = nameTooLong(prop.value)
+        if (tooLong !== undefined)
+          this.error("badProp", `the id "${said(prop.value)}" of <${tag}> ${tooLong}.`, prop.span, {
+            block: { tag, id: prop.value },
+            prop: "id",
+            index,
+          })
         return { id: id.value, asWritten: prop.value }
       }
       this.error(
@@ -2228,6 +2237,28 @@ class Parse {
       )
     }
     return undefined
+  }
+
+  private longOutputs(
+    index: number,
+    block: AnyBlock,
+    props: unknown,
+    written: ReadonlyMap<string, Written>,
+    span: Span,
+    where: Where,
+  ): void {
+    if (block.class === "display") return
+    const prop = block.outputsProp?.(props)
+    for (const name of Object.keys(block.outputs(props))) {
+      const tooLong = nameTooLong(name)
+      if (tooLong === undefined) continue
+      this.error(
+        "badProp",
+        `the name of the output "${said(name)}" of <${where.tag}> ${tooLong}.`,
+        (prop === undefined ? undefined : written.get(prop)?.span) ?? span,
+        { block: where, ...(prop === undefined ? {} : { prop }), index },
+      )
+    }
   }
 
   private yamlChildren(

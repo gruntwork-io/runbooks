@@ -76,7 +76,7 @@ index 0000000000000000000000000000000000000000..bf130a0dfd0c96b1666bd8c0791a4045
 +ToyForm own field text titled
 diff --git a/blocks/toy-form/docs.mdx b/blocks/toy-form/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..513ff59f170d8b44e0a3580a9904b151891e6a65
+index 0000000000000000000000000000000000000000..e45941142069ab9006c0d90cfdc183e3056cbe3a
 --- /dev/null
 +++ b/blocks/toy-form/docs.mdx
 @@ -0,0 +1,28 @@
@@ -98,7 +98,7 @@ index 0000000000000000000000000000000000000000..513ff59f170d8b44e0a3580a9904b151
 +
 +| Prop | Type | Required | Default | Shown | Description |
 +| --- | --- | --- | --- | --- | --- |
-+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 +| `field` | `string` | Yes |  | No | The name of the form's one text field, which the person must fill in. Other blocks read it as `{{ .inputs.<field> }}`, and as the form's output `value`. |
 +| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 +| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |

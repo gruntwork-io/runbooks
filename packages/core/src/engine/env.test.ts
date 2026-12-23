@@ -630,7 +630,7 @@ describe("a run's environment", () => {
   })
 
   it("holds at most 60 characters of the block's id in the location of that warning", async () => {
-    const id = "c".repeat(100_000)
+    const id = "c".repeat(100)
     const runbook = [
       '<Run id="first" command="first" args={["X=one"]} />',
       '<Run id="second" command="second" args={["X=two"]} />',

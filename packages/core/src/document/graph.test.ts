@@ -388,7 +388,7 @@ describe("the reference graph", () => {
     })
 
     it("lists the outputs a block declares, each as a message names a name: its first 60 characters", () => {
-      const long = "o".repeat(100_000)
+      const long = "o".repeat(100)
       const [found, ...rest] = errors([
         `<Run id="b" command="ls" outputs={["${long}", "ok"]} />`,
         '<Run id="a" command="echo {{ .outputs.b.other }}" />',
@@ -423,7 +423,7 @@ describe("the reference graph", () => {
     })
 
     it("names each block of a cycle as a message names an id: its first 60 characters", () => {
-      const long = (letter: string) => letter.repeat(100_000)
+      const long = (letter: string) => letter.repeat(100)
       const cut = (letter: string) => `${letter.repeat(60)}…`
       const [found, ...rest] = errors([
         `<Run id="${long("a")}" command="ls" dependsOn={["${long("b")}"]} />`,

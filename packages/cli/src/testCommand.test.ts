@@ -1004,7 +1004,7 @@ tests:
 
   it("cuts a long field name in the reason a step fails or waits, and in why a test's input isn't taken", async () => {
     const [missing, listed, unknown, empty] = ["m", "l", "u", "e"].map((letter) =>
-      letter.repeat(200),
+      letter.repeat(100),
     )
     const cut = (letter: string) => `${letter.repeat(60)}…`
     runbook(
@@ -1038,7 +1038,7 @@ tests:
       ...script,
       fields: () =>
         Effect.succeed(
-          toyFormSpec([{ name: "t".repeat(200), type: "string" as const, required: true }]),
+          toyFormSpec([{ name: "t".repeat(100), type: "string" as const, required: true }]),
         ),
     }
     const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
@@ -1063,7 +1063,7 @@ tests:
 
   it("cuts a long field name in why a form the test doesn't name is left as it is", async () => {
     runbook(
-      `<Form id="cfg">\n\`\`\`yaml\n- name: ${"m".repeat(200)}\n  type: string\n  required: true\n\`\`\`\n</Form>`,
+      `<Form id="cfg">\n\`\`\`yaml\n- name: ${"m".repeat(100)}\n  type: string\n  required: true\n\`\`\`\n</Form>`,
       "version: 1\ntests:\n  - name: left\n",
     )
     const { stdout } = await runTest(["rb", "--output", "json"])
