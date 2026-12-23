@@ -4,6 +4,7 @@ import { isValidGitURL, deleteBranch, createPullRequest, createMergeRequest } fr
 import { repositoryChangeSummary } from "../files/changes.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import {
+  type ForgeFailure,
   GitError,
   GitHubApiError,
   GitLabApiError,
@@ -440,7 +441,6 @@ describe("the commit's fallback author", () => {
   const git = {
     getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
     status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
-    hasCommits: () => Effect.succeed(false),
     createBranch: () => Effect.void,
     stageAll: () => Effect.void,
     commit: () => Effect.void,
@@ -514,7 +514,9 @@ describe("the commit's fallback author, when the token's check fails", () => {
     kind?: "network",
   ) => {
     const used: string[] = []
-    const failure = { status, message: "Bad credentials", ...(kind === undefined ? {} : { kind }) }
+    const message = "Bad credentials"
+    const failure: ForgeFailure =
+      kind === undefined ? { status, message } : { status: 0, message, kind }
     const opened = (p: { readonly headBranch: string }) =>
       Effect.sync(() => {
         used.push("open")
@@ -524,7 +526,6 @@ describe("the commit's fallback author, when the token's check fails", () => {
       git: {
         getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
-        hasCommits: () => Effect.succeed(false),
         createBranch: () => Effect.sync(() => void used.push("branch")),
         stageAll: () => Effect.sync(() => void used.push("stage")),
         commit: (_path, _message, options) =>
@@ -604,7 +605,6 @@ describe("push credential username, and the URL its token is for", () => {
   const recordPush = (onPush: (options: PushOptions | undefined) => void) => ({
     getRemoteUrl: () => Effect.succeed("git@gitlab.com:acme/infra.git"),
     status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
-    hasCommits: () => Effect.succeed(false),
     createBranch: () => Effect.void,
     stageAll: () => Effect.void,
     commit: () => Effect.void,

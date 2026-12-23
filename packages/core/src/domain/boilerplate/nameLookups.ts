@@ -18,6 +18,9 @@ export const MAX_DEPTH = 16
 
 export const MAX_TEMPLATES = 1_000
 
+/** The visits an empty for_each_reference list adds are counted apart, so they don't use up MAX_TEMPLATES. */
+const MAX_FALLBACKS = 10 * MAX_TEMPLATES
+
 const OVER_LIMIT = `Runbooks can't check every name this template could write: it would look in more than ${MAX_TEMPLATES.toLocaleString("en-US")} template folders, and a name could read a sensitive value. Name fewer folders a dependency's \`template-url\` could render, or write each \`template-url\` without a value.`
 
 export const ACTION = /\{\{([^{}]*?)\}\}/g
@@ -61,21 +64,24 @@ const given = ([root, name, key]: ReadonlyArray<string>): Stands | undefined => 
 const standsFor = (names: ReadonlyArray<string>, each: Stands | undefined): Stands | undefined =>
   names[0] === "__each__" ? each : given(names)
 
+/** What `{{ .__each__ }}` may read in a dependency. boilerplate v0.17.1 renders one whose for_each_reference list is empty once, with the item of the dependency around it, so both are listed, the referred list's first. */
 const eachOf = (
   dependency: BoilerplateDependency,
   outer: Stands | undefined,
-): Stands | undefined => {
-  if (dependency.for_each !== undefined && dependency.for_each !== null) return undefined
-  const reference = dependency.for_each_reference
-  if (reference === undefined) return outer
+): ReadonlyArray<Stands | undefined> => {
+  const reference = dependency.for_each_reference ?? ""
+  if (reference === "") return [(dependency.for_each ?? []).length > 0 ? undefined : outer]
   const stands = standsFor([reference], outer)
-  return stands && { ...stands, from: reference }
+  const referred = stands && { ...stands, from: reference }
+  return outer === undefined ? [referred] : [referred, outer]
 }
 
-function readsIn(text: string, each: Stands | undefined): ReadonlyArray<NameRead> {
+function readsIn(text: string, eaches: ReadonlyArray<Stands | undefined>): ReadonlyArray<NameRead> {
   return Array.from(text.matchAll(ACTION), ([, code = ""]) => codeOf(code)).flatMap((written) => {
-    const stands = LOOKUP.test(written) ? standsFor(written.slice(1).split("."), each) : undefined
-    return stands === undefined ? [] : [{ written, ...stands }]
+    if (!LOOKUP.test(written)) return []
+    const names = written.slice(1).split(".")
+    const stood = names[0] === "__each__" ? eaches : [given(names)]
+    return stood.flatMap((stands) => (stands === undefined ? [] : [{ written, ...stands }]))
   })
 }
 
@@ -84,6 +90,7 @@ interface Visit {
   readonly depth: number
   readonly each: Stands | undefined
   readonly through?: string
+  readonly fallback: boolean
 }
 
 function configIn(texts: RunbookTexts, { folder, depth }: Visit) {
@@ -110,7 +117,8 @@ export function nameLookups(
   let renderable: ReadonlyArray<string> | undefined
   const picked = () => (renderable = renderable ?? renderableFolders(top, texts))
   let walked = 0
-  visit({ folder: top, depth: 0, each: undefined })
+  let fallbacks = 0
+  visit({ folder: top, depth: 0, each: undefined, fallback: false })
   for (let at = 0; at < visits.length; at++) {
     const here = visits[at]!
     const { folder, depth, each, through } = here
@@ -118,7 +126,8 @@ export function nameLookups(
     if (depth > MAX_DEPTH) break
     const read = configIn(texts, here)
     if (read === undefined) continue
-    if (++walked > MAX_TEMPLATES) return Result.fail(OVER_LIMIT)
+    if (here.fallback ? ++fallbacks > MAX_FALLBACKS : ++walked > MAX_TEMPLATES)
+      return Result.fail(OVER_LIMIT)
     const { file, config } = read
     const along = through === undefined ? {} : { through }
     const skipped = skippedFolders(config.skip_files)
@@ -127,7 +136,7 @@ export function nameLookups(
       const text = path.slice(prefix.length)
       if (!path.startsWith(prefix) || !text.includes("{{")) continue
       if (skipped.some((skip) => text.startsWith(`${skip}/`))) continue
-      const reads = readsIn(text, each)
+      const reads = readsIn(text, [each])
       if (reads.length > 0) names.push({ text, where: folder, ...along, reads })
     }
     for (const dependency of config.dependencies ?? []) {
@@ -138,10 +147,17 @@ export function nameLookups(
       if (!inheritsValues(dependency) || readsVarFiles(dependency)) continue
       const url = dependency["template-url"]
       const inside = dependencyFolder(url, folder)
-      if (inside !== undefined) visit({ folder: inside, depth: depth + 1, each: own, ...along })
-      else if (urlHoldsValue(url))
-        for (const candidate of picked())
-          visit({ folder: candidate, depth: depth + 1, each: own, through: url })
+      const folders = inside !== undefined ? [inside] : urlHoldsValue(url) ? picked() : []
+      const from = inside !== undefined ? along : { through: url }
+      for (const [choice, item] of own.entries())
+        for (const child of folders)
+          visit({
+            folder: child,
+            depth: depth + 1,
+            each: item,
+            ...from,
+            fallback: here.fallback || choice > 0,
+          })
     }
   }
   return Result.succeed(names)

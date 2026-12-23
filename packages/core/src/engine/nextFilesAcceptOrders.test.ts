@@ -110,7 +110,6 @@ const openGates = Effect.suspend(() =>
 )
 
 const renderer = Layer.succeed(BoilerplateRenderer, {
-  renderFile: () => Effect.die("a value renders within its bounds"),
   renderFileStrict: () => Effect.die("a value renders within its bounds"),
   renderTemplate: () => Effect.die("a value renders no folder"),
   renderPreview: (template) =>

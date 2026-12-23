@@ -63,7 +63,6 @@ describe("a run of a block that reads the folder of a picker whose entered value
       labels.length = 0
       const release = Deferred.makeUnsafe<void>()
       const renderer = Layer.succeed(BoilerplateRenderer, {
-        renderFile: () => Effect.die("a value renders within its bounds"),
         renderFileStrict: () => Effect.die("a value renders within its bounds"),
         renderTemplate: () => Effect.die("no block here renders a folder"),
         renderPreview: (text) =>

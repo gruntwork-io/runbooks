@@ -14,6 +14,7 @@ import {
   type TrustState,
   type Unwatched,
 } from "@runbooks/core/protocol"
+import { celebrate } from "@runbooks/ui/celebrate"
 import { approvalOf, instructionOf, logOf } from "./byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { instructionModeOf, type SettingsStore } from "./settings.ts"
@@ -52,6 +53,7 @@ interface Stale {
   notSaved: { readonly now: NotSaved | undefined } | undefined
   readonly ticks: Array<readonly [TickKey, boolean]>
   name: string | undefined
+  finished: boolean
   closed: boolean
 }
 
@@ -119,6 +121,7 @@ function mark(
       stale.notSaved = { now: event.notSaved }
       return
     case "SessionFinished":
+      stale.finished = true
       return
     case "SessionRenamed":
       stale.name = event.name
@@ -196,6 +199,7 @@ export const follow = (
   opened: DocumentView,
   settings: SettingsStore,
   publish: (live: Live) => void,
+  celebrating: () => void = celebrate,
 ): Effect.Effect<void> => {
   const blocks = new Map<string, BlockView>()
   const read = (ids: Iterable<BlockId>) =>
@@ -255,6 +259,7 @@ export const follow = (
       ...(view.previousFinished === undefined ? {} : { previousFinished: view.previousFinished }),
       ...(view.finished === undefined ? {} : { finished: view.finished }),
     }
+    let finished = view.finished !== undefined || view.resumed?.finishedAt !== undefined
     document = yield* engine.GetDocument({ session })
     yield* read(withLifecycle(view))
     const events = yield* Queue.bounded<Stream.Success<Events>, Stream.Error<Events> | Cause.Done>(
@@ -294,6 +299,7 @@ export const follow = (
           notSaved: undefined,
           ticks: [],
           name: undefined,
+          finished: false,
           closed: false,
         }
         for (const change of batch)
@@ -310,6 +316,7 @@ export const follow = (
           document = yield* engine.GetDocument({ session })
           blocks.clear()
           take(now)
+          stale.finished ||= now.finished !== undefined
           yield* read(withLifecycle(now))
         } else {
           for (const one of stale.shown) {
@@ -337,6 +344,10 @@ export const follow = (
         instructionMode = mode
         closed ||= stale.closed
         show(closed ? CLOSED : undefined)
+        if (stale.finished && !finished) {
+          finished = true
+          yield* Effect.ignoreCause(Effect.sync(celebrating))
+        }
       }),
     )
     if (!closed) show(CLOSED)

@@ -1,19 +1,20 @@
 import { heapStats } from "bun:jsc"
-import { describe, expect, it } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { afterAll, beforeAll, describe, expect, it } from "bun:test"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Fiber, Option, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import {
   collectOutput,
   MAX_WHOLE_LINE_CHARS,
   ProcessSpawner,
+  STOP_GRACE_MS,
 } from "@runbooks/core/services/ProcessSpawner"
 import {
   ChildProcessSpawnerLive,
   PENDING_LIMIT,
   RECORD_COST,
-  STOP_GRACE_MS,
   stopsEnded,
 } from "../../layers/ChildProcessSpawner.ts"
 import { MAX_LINE_LENGTH } from "../../layers/lineSplitter.ts"
@@ -107,6 +108,19 @@ describe("the spawner, on real processes", () => {
     expect(lengths.every((n) => n === 1000)).toBe(true)
     expect(firsts.join("")).toBe("0123456789")
   }, 30_000)
+
+  it("hands a waiting reader each line as it comes, with the clock stopped", async () => {
+    const read = Effect.gen(function* () {
+      const spawner = yield* ProcessSpawner
+      const proc = yield* spawner.spawn("/bin/sh", ["-c", "echo one; sleep 0.2; echo two"])
+      return yield* Stream.runCollect(proc.output)
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(TestClock.layer()),
+      Effect.provide(ChildProcessSpawnerLive),
+    )
+    expect(Array.from(await Effect.runPromise(read), ({ line }) => line)).toEqual(["one", "two"])
+  }, 3_000)
 
   it("gives a line longer than the limit whole to collectOutput, so JSON on one line parses", async () => {
     // The child builds the line, since Linux caps one argument at 128K characters.
@@ -410,4 +424,69 @@ describe("the spawner's memory limit, on real processes", () => {
     expect(ended.overMemoryLimit).toBe(false)
     expect(ended.mostMiB).toBeGreaterThanOrEqual(160)
   }, 30_000)
+})
+
+const FLOODED = path.resolve(import.meta.dir, "../../test-utils/floodedSpawner.ts")
+const LOGGED_LINES = 200_000
+
+describe("the spawner, on output that never pauses", () => {
+  let folder = ""
+  let built = ""
+  let channel = ""
+  beforeAll(async () => {
+    folder = mkdtempSync(path.join(os.tmpdir(), "spawner-flood-"))
+    channel = path.join(folder, "channel.log")
+    writeFileSync(channel, `${"x".repeat(100)}\n`.repeat(LOGGED_LINES))
+    // Built once, so that Node runs it too: its pipes and its event loop are not Bun's.
+    const output = await Bun.build({ entrypoints: [FLOODED], outdir: folder, target: "node" })
+    if (!output.success) throw new AggregateError(output.logs, "The harness did not build.")
+    built = output.outputs[0]!.path
+  })
+  afterAll(() => {
+    rmSync(folder, { recursive: true, force: true })
+  })
+
+  const flooded = async (runtime: "bun" | "node") => {
+    const executable = runtime === "bun" ? process.execPath : Bun.which("node")
+    if (executable === null) throw new Error("node is not on PATH, which the test needs.")
+    const child = Bun.spawn([executable, built], {
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 20_000,
+      killSignal: "SIGKILL",
+    })
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" })
+    return JSON.parse(stdout) as { timedOut: boolean; printed: boolean; timerFires: number }
+  }
+
+  for (const runtime of ["bun", "node"] as const) {
+    it(`lets timers fire and ends a process that never stops printing, under ${runtime}`, async () => {
+      const report = await flooded(runtime)
+      expect(report).toMatchObject({ timedOut: true, printed: true })
+      expect(report.timerFires).toBeGreaterThan(5)
+    }, 30_000)
+  }
+
+  it("reads no more of a log channel once its script is stopped", async () => {
+    let read = 0
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const spawner = yield* ProcessSpawner
+        const proc = yield* spawner.spawn("/bin/sh", ["-c", "echo ready; exec sleep 60"], {
+          logChannels: [{ path: channel, formatLine: (line) => (read++, line) }],
+        })
+        yield* Stream.runHead(proc.output)
+        yield* proc.kill
+        yield* proc.exitCode
+      }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+    )
+    expect(read).toBeGreaterThan(0)
+    // Its reader paused the log here: what it had not read by then is left unread.
+    expect(read).toBeLessThan(LOGGED_LINES / 2)
+  })
 })

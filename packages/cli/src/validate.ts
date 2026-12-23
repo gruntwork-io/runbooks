@@ -1,7 +1,7 @@
 import { Console, Deferred, Effect, type Scope, Schema } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
-import { groupIssues } from "@runbooks/core/document/issueGroups"
 import { homeFoldersOf } from "@runbooks/core/document/files"
+import { groupIssues, tallyProblems } from "@runbooks/core/document/issueGroups"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -26,10 +26,7 @@ type Services<R extends Registry> =
   | GitClient
   | Exclude<ServicesOf<R>, Scope.Scope>
 
-interface Checked {
-  readonly runbook: ValidateReport["runbooks"][number]
-  readonly errors: number
-}
+type Checked = ValidateReport["runbooks"][number]
 
 const check = <R extends Registry>(
   file: string,
@@ -47,23 +44,28 @@ const check = <R extends Registry>(
         }),
     }),
     Effect.flatMap(problemsOf),
-    Effect.map(({ errors, warnings, total }) => ({
-      runbook: { path: file, errors, warnings },
-      errors: total,
-    })),
+    Effect.map(({ errors, warnings }) => {
+      const count = tallyProblems([...errors, ...warnings])
+      return {
+        path: file,
+        errorCount: count.errors,
+        warningCount: count.warnings,
+        errors,
+        warnings,
+      }
+    }),
   )
 
 function text(checked: ReadonlyArray<Checked>, cwd: string): string {
   const lines: string[] = []
-  for (const { runbook } of checked) {
-    const { path, errors, warnings } = runbook
+  for (const { path, errors, warnings } of checked) {
     if (errors.length === 0 && warnings.length === 0) lines.push(`${shownPath(path, cwd)}: valid`)
     for (const group of groupIssues([...errors, ...warnings], path))
       lines.push(...groupLines(group, cwd))
   }
-  const invalid = checked.filter(({ errors }) => errors > 0).length
-  const errors = checked.reduce((n, { errors: e }) => n + e, 0)
-  const warnings = checked.reduce((n, { runbook }) => n + runbook.warnings.length, 0)
+  const invalid = checked.filter(({ errorCount }) => errorCount > 0).length
+  const errors = checked.reduce((n, { errorCount }) => n + errorCount, 0)
+  const warnings = checked.reduce((n, { warningCount }) => n + warningCount, 0)
   lines.push(
     `${checked.length} checked: ${checked.length - invalid} valid, ${invalid} invalid. ${errors} ${errors === 1 ? "error" : "errors"}, ${warnings} ${warnings === 1 ? "warning" : "warnings"}.`,
   )
@@ -94,11 +96,11 @@ export const validate = <R extends Registry>(
       )
       if (checking._tag === "Failure") failure = checking.failure
     }
-    const valid = failure === undefined && checked.every(({ errors }) => errors === 0)
+    const valid = failure === undefined && checked.every(({ errorCount }) => errorCount === 0)
     const report: ValidateReport = {
       version: 1,
       outcome: valid ? "valid" : "invalid",
-      runbooks: checked.map(({ runbook }) => runbook),
+      runbooks: checked,
       ...(failure === undefined ? {} : { failure }),
     }
     if (failure !== undefined)

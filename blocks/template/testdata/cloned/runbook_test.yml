@@ -1,0 +1,7 @@
+version: 1
+tests:
+  - name: cloned
+    steps:
+      - block: live
+        expect: config_error
+        error_contains: 'which is in the repository <GitClone id="clone-catalog"> makes'

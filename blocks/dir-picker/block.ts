@@ -43,13 +43,13 @@ const DirPickerProps = Schema.Struct({
       ),
     ).annotate({
       description:
-        "The root: a folder relative to the runbook's folder, such as `.` for the runbook's folder itself, or `envs`. An absolute path, or one that leaves the runbook's folder, such as `../shared`, is a configuration error. Write `rootDir` or `gitCloneId`, not both.",
+        "The root: a folder relative to the runbook's folder, such as `.` for the runbook's folder itself, or `envs`. An absolute path, or one that leaves the runbook's folder, such as `../shared`, is a configuration error. Write `rootDir` or `repository`, not both.",
     }),
   ),
-  gitCloneId: Schema.optionalKey(
+  repository: Schema.optionalKey(
     BlockId.annotate({
       description:
-        "The root: ID of the block whose repository the block lists, such as a GitClone. The block waits until that block has made its repository. Write `rootDir` or `gitCloneId`, not both.",
+        "The root: ID of the block whose repository the block lists, such as a GitClone. The block waits until that block has made its repository. Write `rootDir` or `repository`, not both.",
     }),
   ),
   dirLabels: Schema.optionalKey(
@@ -75,17 +75,17 @@ const DirPickerProps = Schema.Struct({
   ),
 }).check(
   Schema.makeFilter((p) =>
-    p.rootDir !== undefined && p.gitCloneId !== undefined
+    p.rootDir !== undefined && p.repository !== undefined
       ? {
-          path: ["gitCloneId"],
+          path: ["repository"],
           issue:
-            "set `rootDir` or `gitCloneId`, not both: `gitCloneId` makes the block wait for that block's repository",
+            "set `rootDir` or `repository`, not both: `repository` makes the block wait for that block's repository",
         }
-      : p.rootDir === undefined && p.gitCloneId === undefined
+      : p.rootDir === undefined && p.repository === undefined
         ? {
             path: ["rootDir"],
             issue:
-              "set the root to pick a folder in: `rootDir`, a folder in the runbook's folder, or `gitCloneId`, the block that makes the repository",
+              "set the root to pick a folder in: `rootDir`, a folder in the runbook's folder, or `repository`, the block that makes the repository",
           }
         : undefined,
   ),
@@ -93,8 +93,8 @@ const DirPickerProps = Schema.Struct({
 type DirPickerProps = typeof DirPickerProps.Type
 
 const rootOf = (p: DirPickerProps): string =>
-  p.gitCloneId !== undefined
-    ? `the repository ${inlineCode(p.gitCloneId)} makes`
+  p.repository !== undefined
+    ? `the repository ${inlineCode(p.repository)} makes`
     : p.rootDir === undefined || isRunbookFolder(p.rootDir)
       ? "the runbook's folder"
       : `${inlineCode(p.rootDir)}, in the runbook's folder`
@@ -235,11 +235,11 @@ const readFolders = (p: DirPickerProps, input: ViewInput) =>
     const value = input.values.get(PATH_FIELD)
     const path = typeof value === "string" ? value : ""
     const base =
-      p.gitCloneId === undefined
+      p.repository === undefined
         ? Option.some(input.roots.runbook)
         : Option.map(input.repository, (ref) => ref.path)
     if (Option.isNone(base)) return { _tag: "NoRepository" } as const
-    const start = p.gitCloneId === undefined ? joinedPath(base.value, p.rootDir ?? ".") : base.value
+    const start = p.repository === undefined ? joinedPath(base.value, p.rootDir ?? ".") : base.value
     const levels = yield* listLevels(base.value, start, path, depthOf(p))
     return { _tag: "Folders", path, levels } as const
   })
@@ -266,7 +266,7 @@ export const dirPicker = defineForm({
   class: "form",
   props: DirPickerProps,
   children: { kind: "none" },
-  references: { gitCloneId: "repository" },
+  references: { repository: "repository" },
   runbookFiles: () => [],
   provides: ["values"],
   effects: [],

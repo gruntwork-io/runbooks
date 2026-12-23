@@ -23,7 +23,7 @@ export function parseShowWhen(raw: unknown): { showWhen?: ShowWhen; problem?: st
   if (typeof raw !== "object" || Array.isArray(raw)) {
     return { problem: "x-show-when must map variable names to values" }
   }
-  const showWhen: Record<string, string[]> = {}
+  const conditions: Array<readonly [string, string[]]> = []
   for (const [name, accepted] of Object.entries(raw)) {
     const list: unknown[] = Array.isArray(accepted) ? accepted : [accepted]
     const values = list.map(conditionValue)
@@ -32,9 +32,9 @@ export function parseShowWhen(raw: unknown): { showWhen?: ShowWhen; problem?: st
         problem: `x-show-when gives ${said(name)} a value that isn't a string, number or true/false, or a list of them`,
       }
     }
-    showWhen[name] = values as string[]
+    conditions.push([name, values as string[]])
   }
-  return Object.keys(showWhen).length > 0 ? { showWhen } : {}
+  return conditions.length > 0 ? { showWhen: Object.fromEntries(conditions) } : {}
 }
 
 function meets(value: unknown, accepted: readonly string[]): boolean {

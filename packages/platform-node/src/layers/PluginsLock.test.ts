@@ -2,9 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Effect, Exit, Schema } from "effect"
-import { ConfigureResult } from "@runbooks/core/plugin/generated/base"
-import { Platform, PluginProcess, type PluginProtocol } from "@runbooks/core/plugin/transport"
+import { Effect, Exit } from "effect"
+import { ConfigureParams, ConfigureResult } from "@runbooks/core/plugin/generated/base"
+import {
+  type ConfigureFields,
+  Platform,
+  PluginProcess,
+  type PluginProtocol,
+} from "@runbooks/core/plugin/transport"
 import { binaryName, nodePluginProcess } from "./NodePluginProcess.ts"
 import { MAX_LOCK_BYTES, readPluginsLock } from "./PluginsLock.ts"
 
@@ -57,10 +62,10 @@ describe("the checked-in lock", () => {
 
   it("has the owner check each binary against its pin, on every platform", async () => {
     const plugins = await Effect.runPromise(readPluginsLock(CHECKED_IN))
-    const protocol: PluginProtocol<never, unknown, unknown> = {
+    const protocol: PluginProtocol<never, ConfigureFields, unknown> = {
       kind: "credential",
       errorKinds: [],
-      configure: { name: "configure", params: Schema.Unknown, result: ConfigureResult },
+      configure: { name: "configure", params: ConfigureParams, result: ConfigureResult },
       methods: [],
     }
     const runDir = path.join(dir, "run")

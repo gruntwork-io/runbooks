@@ -6,20 +6,15 @@ export const BRIDGE = "engine"
 
 export const MAX_PAGE_MESSAGE = 1_048_576
 
-export interface EngineBridge {
-  readonly send: (message: string) => void
-  readonly onMessage: (listener: (message: string) => void) => () => void
-}
-
 export interface RendererIpc {
   send(channel: string, message: string): void
   on(channel: string, listener: (event: unknown, message: unknown) => void): unknown
   removeListener(channel: string, listener: (event: unknown, message: unknown) => void): unknown
 }
 
-export function makeBridge(ipc: RendererIpc): EngineBridge {
+export function makeBridge(ipc: RendererIpc) {
   return {
-    send: (message) => {
+    send: (message: string) => {
       if (typeof message !== "string") throw new TypeError("A message to the engine is a string.")
       if (message.length > MAX_PAGE_MESSAGE)
         throw new RangeError(
@@ -27,7 +22,7 @@ export function makeBridge(ipc: RendererIpc): EngineBridge {
         )
       ipc.send(FROM_PAGE, message)
     },
-    onMessage: (listener) => {
+    onMessage: (listener: (message: string) => void) => {
       if (typeof listener !== "function") throw new TypeError("The listener is a function.")
       const forward = (_event: unknown, message: unknown) => {
         if (typeof message === "string") listener(message)

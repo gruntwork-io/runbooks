@@ -14,7 +14,7 @@ export interface IssueGroup {
   readonly expected?: string
   readonly received?: string
   readonly suggestion?: string
-  /** What the group stands for: its places, or the errors the one that counts the rest stands for. */
+  /** What the group stands for: its places, or the problems the one that counts the rest stands for. */
   readonly count: number
   readonly places: readonly [Location, ...Location[]]
 }
@@ -23,6 +23,27 @@ type Problem = ConfigError | ConfigWarning
 
 const severityOf = (problem: Problem): IssueGroup["severity"] =>
   problem._tag === "ConfigError" ? "error" : "warning"
+
+export const sameProblem = (problem: Problem): string =>
+  JSON.stringify([severityOf(problem), problem.code, problem.message, problem.location])
+
+export interface ProblemTally {
+  readonly errors: number
+  readonly warnings: number
+}
+
+/** How many problems a runbook has: each once, whatever number of blocks lists it, with the ones a runbook leaves out. */
+export function tallyProblems(problems: ReadonlyArray<Problem>): ProblemTally {
+  const seen = new Set<string>()
+  const tally = { error: 0, warning: 0 }
+  for (const problem of problems) {
+    const same = sameProblem(problem)
+    if (seen.has(same)) continue
+    seen.add(same)
+    tally[severityOf(problem)] += problem.rest ?? 1
+  }
+  return { errors: tally.error, warnings: tally.warning }
+}
 
 export function groupIssues(
   problems: ReadonlyArray<Problem>,
@@ -43,10 +64,10 @@ export function groupIssues(
     const severity = severityOf(problem)
     const expected = problem._tag === "ConfigError" ? problem.expected : undefined
     const received = problem._tag === "ConfigError" ? problem.received : undefined
-    const same = JSON.stringify([severity, code, message, location])
+    const same = sameProblem(problem)
     if (seen.has(same)) continue
     seen.add(same)
-    const count = problem._tag === "ConfigError" ? (problem.rest ?? 1) : 1
+    const count = problem.rest ?? 1
     const key = JSON.stringify([severity, code, message, suggestion, expected, received])
     const found = groups.get(key)
     if (found === undefined)

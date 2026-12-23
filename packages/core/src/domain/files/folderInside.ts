@@ -1,4 +1,4 @@
-import { Result } from "effect"
+import { type Brand, Result } from "effect"
 import { goesUp, isAbsoluteAnywhere } from "../../relative-path.ts"
 import { said } from "../boilerplate/said.ts"
 import { gitFolderPart } from "../git/git-folder.ts"
@@ -13,21 +13,24 @@ export type FolderRefusal =
 
 const encoder = new TextEncoder()
 
+export type PathName = string & Brand.Brand<"PathName">
+
+const isPathName = (part: string): part is PathName => part !== "" && part !== "." && part !== ".."
+
 export const separatorOf = (working: string): string => (working.includes("/") ? "/" : "\\")
 
 const namesOf = (text: string, windows: boolean): ReadonlyArray<string> =>
-  text.split(windows ? /[/\\]/ : "/").filter((part) => part !== "")
+  text.split(windows ? /[/\\]/ : "/")
 
 const settled = (
   names: ReadonlyArray<string>,
   goesUpAs: (part: string) => boolean,
-): ReadonlyArray<string> | undefined => {
-  const kept: Array<string> = []
+): ReadonlyArray<PathName> | undefined => {
+  const kept: Array<PathName> = []
   for (const part of names) {
-    if (part === ".") continue
     if (goesUpAs(part)) {
       if (kept.pop() === undefined) return undefined
-    } else kept.push(part)
+    } else if (isPathName(part)) kept.push(part)
   }
   return kept
 }
@@ -37,7 +40,7 @@ const inside = (
   written: string,
   windows: boolean,
   goesUpAs: (part: string) => boolean,
-): ReadonlyArray<string> | undefined => {
+): ReadonlyArray<PathName> | undefined => {
   const [path, base] = [
     settled(namesOf(written, windows), goesUpAs),
     settled(namesOf(working, windows), goesUpAs),
@@ -47,11 +50,10 @@ const inside = (
   return base.every((name, at) => same(name, path[at] ?? "")) ? path.slice(base.length) : undefined
 }
 
-/** The names are never `.`, `..` or empty. */
 export const folderIn = (
   working: string,
   written: string,
-): Result.Result<ReadonlyArray<string>, FolderRefusal> => {
+): Result.Result<ReadonlyArray<PathName>, FolderRefusal> => {
   if (written.includes("\0")) return Result.fail({ _tag: "HoldsNul" })
   const git = gitFolderPart(written)
   if (git !== undefined) return Result.fail({ _tag: "GitFolder", part: git })

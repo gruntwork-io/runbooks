@@ -169,14 +169,6 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
         exitCode: 1,
       }),
     ),
-  getRepoRoot: (_repoPath) =>
-    Effect.fail(
-      new GitError({
-        command: "rev-parse",
-        stderr: notConfigured("GitClient", "getRepoRoot"),
-        exitCode: 1,
-      }),
-    ),
   getRemoteUrl: (_repoPath) =>
     Effect.fail(
       new GitError({
@@ -214,14 +206,6 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
       new GitError({
         command: "status",
         stderr: notConfigured("GitClient", "status"),
-        exitCode: 1,
-      }),
-    ),
-  hasCommits: (_repoPath) =>
-    Effect.fail(
-      new GitError({
-        command: "log",
-        stderr: notConfigured("GitClient", "hasCommits"),
         exitCode: 1,
       }),
     ),
@@ -283,7 +267,6 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
 const makeStubBoilerplate = (
   overrides: Partial<BoilerplateRendererShape> = {},
 ): BoilerplateRendererShape => ({
-  renderFile: (templateContent, _variables) => Effect.succeed(templateContent),
   renderFileStrict: (templateContent, _variables) => Effect.succeed(templateContent),
   renderPreview: (templateContent, _variables, _bounds) =>
     Effect.succeed({ text: templateContent, length: templateContent.length }),

@@ -1,8 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { inspect } from "node:util"
 import {
-  decodeOutputs,
-  encodeOutputs,
   isSensitiveOutput,
   maskOutput,
   maskOutputs,
@@ -61,23 +59,5 @@ describe("a plain output", () => {
 describe("revealOutput", () => {
   it("passes a missing output through", () => {
     expect(revealOutput(undefined)).toBeUndefined()
-  })
-})
-
-describe("IPC encoding", () => {
-  it("sends each output's real value and whether it's sensitive", () => {
-    expect(encodeOutputs(outputs)).toEqual({
-      user: { value: "alice", sensitive: false },
-      token: { value: SECRET, sensitive: true },
-    })
-  })
-
-  it("round-trips through structured clone, wrapping the sensitive values again", () => {
-    const received = decodeOutputs(structuredClone(encodeOutputs(outputs)))
-
-    expect(received.user).toBe("alice")
-    expect(isSensitiveOutput(received.token!)).toBe(true)
-    expect(revealOutput(received.token)).toBe(SECRET)
-    expect(JSON.stringify(received)).not.toContain(SECRET)
   })
 })

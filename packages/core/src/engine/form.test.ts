@@ -2445,3 +2445,140 @@ describe("what a run started now reads of a field (`inputReader`)", () => {
     expect(read(["size"])).toEqual({ _tag: "Waiting", sensitive: false })
   })
 })
+
+describe("a long name in a message about a linked value", () => {
+  const long = (letter: string) => letter.repeat(200)
+  const cut = (letter: string) => `${letter.repeat(60)}…`
+  const [a, b, block, key] = [long("a"), long("b"), long("k"), long("o")]
+
+  const errorsOf = (fields: ReadonlyArray<ToyField>, sources: FormSources = NONE) =>
+    Object.fromEntries(fieldErrors(formOf(toyFormSpec(fields)), sources))
+
+  it("is cut in a typed value that reads itself", () => {
+    const form = formOf(toyFormSpec([field(a), field(b)]))
+    const typed = { [a]: `{{ .${b} }}`, [b]: `{{ .${a} }}` }
+    const [[, error] = []] = fieldErrors(enter(form, typed, "person", NONE).form, NONE)
+    expect(error).toBe(
+      `The value reads "${cut("b")}", which reads "${cut("a")}": a value can't read itself, or a field whose template reads it.`,
+    )
+  })
+
+  it("is cut in a default of too many parts", () => {
+    const many = Array.from({ length: LIMITS.maxValues + 1 }, (_, n) => `{{ .Region }}-${n}`)
+    expect(problemsOf(toyFormSpec([field(a, { type: "list", default: many })]))).toEqual([
+      `The default of the field "${cut("a")}" holds ${LIMITS.maxValues + 1} parts in {{ }}, more than the ${LIMITS.maxValues} a value may hold.`,
+    ])
+  })
+
+  it("is cut in a default that never renders as written", () => {
+    const spec = toyFormSpec([field(a, { type: "list", default: ["{{ .Env }}-{{ .Env"] })])
+    expect(problemsOf(spec)).toEqual([
+      `The default of the field "${cut("a")}" holds a \`{{\` with no \`}}\` after it at character 12.`,
+    ])
+  })
+
+  it("is cut in a default that reads itself, through a default and a showWhen", () => {
+    const spec = toyFormSpec([
+      field(a, { default: `{{ .${b} }}` }),
+      field(b, { default: "small", showWhen: { [a]: ["small"] } }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      `The default of the field "${cut("a")}" reads "${cut("b")}", whose showWhen reads "${cut("a")}": a default can't read a field whose showWhen depends on it.`,
+    ])
+    const loop = toyFormSpec([field(a, { default: `{{ .${a} }}` })])
+    expect(problemsOf(loop)).toEqual([
+      `The default of the field "${cut("a")}" reads "${cut("a")}": a default can't read itself, or a field whose default reads it.`,
+    ])
+    const two = toyFormSpec([
+      field(a, { default: `{{ .${b} }}` }),
+      field(b, { default: `{{ .${a} }}` }),
+    ])
+    expect(problemsOf(two)[0]).toBe(
+      `The default of the field "${cut("a")}" reads "${cut("b")}", which reads "${cut("a")}": a default can't read itself, or a field whose default reads it.`,
+    )
+  })
+
+  it("is cut where a default reads a field with an error, filled or computed", () => {
+    const errors = errorsOf([
+      field(a, { default: "{{ .Nope }}" }),
+      field("filled", { default: `{{ .${a} }}` }),
+      field("computed", { default: `{{ .${a} | upper }}` }),
+    ])
+    const hasError = `The default reads "${cut("a")}", which has an error.`
+    expect([errors["filled"], errors["computed"]]).toEqual([hasError, hasError])
+  })
+
+  it("is cut where a default reads a name no field has", () => {
+    expect(errorsOf([field("x", { default: `{{ .${a} }}` })])).toEqual({
+      x: `The default reads .${cut("a")}, but no field of this form, or of the forms it reads, is named "${cut("a")}".`,
+    })
+  })
+
+  it("is cut where a default reads a key a field doesn't hold", () => {
+    const errors = errorsOf([
+      field(a, { type: "map", default: { k: "v" } }),
+      field("x", { default: `{{ .${a}.other }}` }),
+    ])
+    expect(errors["x"]).toBe(
+      `The default reads .${cut("a")}.other, which "${cut("a")}" doesn't hold.`,
+    )
+  })
+
+  it("cuts each long name of a path by itself, and writes a path of short names whole", () => {
+    const [f, g, h, i, j] = ["f", "g", "h", "i", "j"].map((letter) => letter.repeat(20))
+    const reads = (path: string) =>
+      errorsOf([
+        field(f!, { type: "map", default: { k: "v" } }),
+        field("x", { default: `{{ .${path} }}` }),
+      ])["x"]
+    const short = `${f}.${g}.${h}.${i}.${j}`
+    expect(reads(short)).toBe(`The default reads .${short}, which "${f}" doesn't hold.`)
+    expect(reads(`${f}.${g}.${"h".repeat(100)}.${i}.${j}`)).toBe(
+      `The default reads .${f}.${g}.${cut("h")}.${i}.${j}, which "${f}" doesn't hold.`,
+    )
+  })
+
+  it("is cut where a default reads an output its block did not give", () => {
+    const fields = [field("x", { default: `{{ .outputs.${block}.${key} }}` })]
+    expect(errorsOf(fields, sourcesOf({}, { [block]: {} }))).toEqual({
+      x: `The default reads .outputs.${cut("k")}.${cut("o")}, which ${cut("k")} did not give.`,
+    })
+  })
+
+  it("is cut where a computed default reads an output its block did not give", () => {
+    const fields = [field("x", { default: `{{ .outputs.${block}.${key} | upper }}` })]
+    expect(errorsOf(fields, sourcesOf({}, { [block]: {} }))).toEqual({
+      x: `The default reads .outputs.${cut("k")}.${cut("o")}, which ${cut("k")} did not give.`,
+    })
+  })
+
+  it("is cut where a default, a typed value or options wait for a block to run", () => {
+    const template = `{{ .outputs.${block}.${key} }}`
+    const options = { _tag: "FromOutput" as const, block, output: key }
+    const form = formOf(
+      toyFormSpec([
+        field("filled", { default: template }),
+        field("typed"),
+        field("picked", { type: "enum", options }),
+      ]),
+    )
+    const typed = enter(form, { typed: template }, "person", NONE).form
+    const waits = (why: string) => [`Waits for ${cut("k")} to run: ${why} ${cut("o")}.`]
+    expect(
+      Object.fromEntries(fieldViews(typed, NONE).map((view) => [view.name, view.unresolved])),
+    ).toEqual({
+      filled: waits("the default reads its output"),
+      typed: waits("the value reads its output"),
+      picked: waits("the options are its output"),
+    })
+  })
+
+  it("is cut where options come from an output its block did not give", () => {
+    const options = { _tag: "FromOutput" as const, block, output: key }
+    expect(
+      errorsOf([field("x", { type: "enum", options })], sourcesOf({}, { [block]: {} })),
+    ).toEqual({
+      x: `The options come from output "${cut("o")}" of block "${cut("k")}", which the block did not give when it ran.`,
+    })
+  })
+})

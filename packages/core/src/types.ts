@@ -16,8 +16,7 @@ export interface FileTreeNode {
 }
 
 export interface ParsedRemoteSource {
-  /** Lowercased, its port kept. */
-  host: string
+  host: Lowercase<string>
   owner: string
   repo: string
   cloneURL: string

@@ -23,6 +23,7 @@ import type { FileProblem } from "@runbooks/core/domain/boilerplate/config"
 import {
   dependencyConfigs,
   dependencyFolders,
+  dependencySources,
 } from "@runbooks/core/domain/boilerplate/dependencies"
 import { nameLookups } from "@runbooks/core/domain/boilerplate/nameLookups"
 import {
@@ -34,7 +35,7 @@ import {
 } from "@runbooks/core/domain/boilerplate/formSpec"
 import { shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import {
-  RENDER_TIME_LIMIT_MILLIS,
+  GENERATE_TIME_LIMIT_MILLIS,
   renderTookTooLong,
 } from "@runbooks/core/domain/files/renderTimeLimit"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
@@ -221,8 +222,8 @@ const renderTemplate = (
             ),
           ),
           Effect.timeoutOrElse({
-            duration: RENDER_TIME_LIMIT_MILLIS,
-            orElse: () => Effect.fail(renderTookTooLong()),
+            duration: GENERATE_TIME_LIMIT_MILLIS,
+            orElse: () => Effect.fail(renderTookTooLong(GENERATE_TIME_LIMIT_MILLIS)),
           }),
         )
     }),
@@ -276,6 +277,7 @@ export const template = defineTask({
   references: { repository: "repository" },
   runbookFiles: (p) => [p.path],
   runbookFilesFrom: (p, texts) => dependencyFolders(p.path, texts),
+  sourceFolders: (p, texts) => dependencySources(p.path, texts),
   ignoredSettings: (p, texts) => (texts.has(p.path) ? [] : ignoredInFile(texts, p.path, "path")),
   runbookFileNoun: "template directory",
   provides: ["run", "values"],

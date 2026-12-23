@@ -238,7 +238,6 @@ describe("a task that needs a tenant role whose id reads a field that is renderi
     const gate: { current: Deferred.Deferred<void> } = { current: Deferred.makeUnsafe<void>() }
     Deferred.doneUnsafe(gate.current, Effect.void)
     const layer = Layer.succeed(BoilerplateRenderer, {
-      renderFile: () => Effect.die("a value renders within its bounds"),
       renderFileStrict: () => Effect.die("a value renders within its bounds"),
       renderPreview: (template, variables) =>
         Effect.gen(function* () {

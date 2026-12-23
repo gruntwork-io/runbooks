@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { Effect, type JsonSchema, Schema, SchemaRepresentation } from "effect"
+import { Effect, Schema } from "effect"
 import YAML from "yaml"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
@@ -15,12 +15,12 @@ import {
   FuzzConfig,
   kindOf,
   MAX_TEST_FILE_BYTES,
+  millisOfDuration,
   parseTestFile,
   readTestFile,
   targetNamed,
   targetsOf,
   TestFile,
-  testFileJsonSchema,
 } from "./testFile.ts"
 
 const run = TOY_REGISTRY.Run
@@ -503,6 +503,12 @@ describe("runbook_test.yml", () => {
     expect(fuzzed(names(101)).message).toContain(`${at("schema", names(101))}at most 100 names`)
   })
 
+  it("reads a timeout in each of its units", () => {
+    expect(["500ms", "30s", "5m", "1h"].map(millisOfDuration)).toEqual([
+      500, 30_000, 300_000, 3_600_000,
+    ])
+  })
+
   it("refuses a value of the wrong type with its line", () => {
     const { message } = decode(
       "version: 2\nsettings:\n  timeout: 5 minutes\ntests:\n  - name: a\n    env:\n      PORT: 8080\n    inputs:\n      config.region: { fuzz: { type: strng } }\n",
@@ -616,24 +622,9 @@ describe("reading runbook_test.yml", () => {
   })
 })
 
-describe("the JSON Schema for editors", () => {
-  const file = JSON.parse(testFileJsonSchema()) as JsonSchema.JsonSchema & {
-    readonly $defs?: JsonSchema.Definitions
-  }
-  const { $defs = {}, ...root } = file
-  const fromFile = SchemaRepresentation.fromJsonSchemaDocument(
-    { dialect: "draft-2020-12", schema: root, definitions: $defs },
-    { patterns: "apply" },
-  ) as Schema.Codec<unknown, unknown>
-
-  const verdicts = (text: string) => {
-    const value: unknown = YAML.parse(text)
-    const options = { onExcessProperty: "error" } as const
-    return [
-      Schema.decodeUnknownResult(TestFile)(value, options)._tag,
-      Schema.decodeUnknownResult(fromFile)(value, options)._tag,
-    ]
-  }
+describe("what TestFile takes", () => {
+  const verdict = (text: string) =>
+    Schema.decodeUnknownResult(TestFile)(YAML.parse(text), { onExcessProperty: "error" })._tag
 
   const FIXTURES = [
     ...new Bun.Glob("testdata/**/runbook_test.yml").scanSync(
@@ -641,18 +632,13 @@ describe("the JSON Schema for editors", () => {
     ),
   ]
 
-  it("is a Draft 2020-12 file with closed keys", () => {
-    expect(file.$schema).toBe("https://json-schema.org/draft/2020-12/schema")
-    expect(file.additionalProperties).toBe(false)
-  })
-
-  it("accepts what TestFile accepts: every fixture and a file with every key", () => {
+  it("accepts every fixture and a file with every key", () => {
     expect(FIXTURES.length).toBeGreaterThanOrEqual(37)
     for (const fixture of FIXTURES) {
       const text = readFileSync(path.resolve(import.meta.dir, "../../..", fixture), "utf8")
-      expect([fixture, ...verdicts(text)]).toEqual([fixture, "Success", "Success"])
+      expect([fixture, verdict(text)]).toEqual([fixture, "Success"])
     }
-    expect(verdicts(FULL)).toEqual(["Success", "Success"])
+    expect(verdict(FULL)).toBe("Success")
   })
 
   it.each([
@@ -709,8 +695,8 @@ describe("the JSON Schema for editors", () => {
     ["no test case", "version: 1\ntests: []\n"],
     ["another version", "version: 2\ntests: [{ name: a }]\n"],
     ["a test case with no name", "tests: [{ description: a }]\n"],
-  ])("refuses what TestFile refuses: %s", (_, text) => {
-    expect(verdicts(text)).toEqual(["Failure", "Failure"])
+  ])("refuses %s", (_, text) => {
+    expect(verdict(text)).toBe("Failure")
   })
 
   it.each([
@@ -720,7 +706,7 @@ describe("the JSON Schema for editors", () => {
     "$$$${X}",
     "a$b costs $5, $$ {x}",
     "$",
-  ])("accepts what TestFile accepts: the env value %s", (value) => {
-    expect(verdicts(withEnvValue(value))).toEqual(["Success", "Success"])
+  ])("accepts the env value %s", (value) => {
+    expect(verdict(withEnvValue(value))).toBe("Success")
   })
 })

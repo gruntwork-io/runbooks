@@ -98,7 +98,7 @@ test.describe("DirPicker in the window", () => {
     await trust(page)
 
     await expect(errorsOf("no_root")).toContainText("set the root to pick a folder in")
-    await expect(errorsOf("two_roots")).toContainText("set `rootDir` or `gitCloneId`, not both")
+    await expect(errorsOf("two_roots")).toContainText("set `rootDir` or `repository`, not both")
     await expect(errorsOf("above")).toContainText("not above the runbook's folder")
     await expect(errorsOf("not_a_repository")).toContainText(
       'names <Command id="setup">, which doesn\'t give a repository',

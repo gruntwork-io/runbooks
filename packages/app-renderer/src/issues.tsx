@@ -10,6 +10,7 @@ import {
   type IssueGroup,
   issueSpots,
   issueWhere,
+  tallyProblems,
 } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { frameId, goToBlock, PagesContext } from "./blockLink.tsx"
@@ -107,19 +108,16 @@ export function IssuesBar({
   const pages = useContext(PagesContext)
   const listId = useId()
 
-  const groups = groupIssues(
-    [
-      ...shown.blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
-      ...shown.warnings,
-    ],
-    runbook,
-  )
+  const problems = [
+    ...shown.blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
+    ...shown.warnings,
+  ]
+  const groups = groupIssues(problems, runbook)
   if (groups.length === 0) return null
 
   const errors = groups.filter(({ severity }) => severity === "error")
   const warnings = groups.filter(({ severity }) => severity === "warning")
-  const errorCount = errors.reduce((sum, group) => sum + group.count, 0)
-  const warningCount = warnings.reduce((sum, group) => sum + group.count, 0)
+  const { errors: errorCount, warnings: warningCount } = tallyProblems(problems)
   const collapsed = collapsedFor === shown.hash
   const copied = result?._tag === "Copied"
 

@@ -1,8 +1,8 @@
 import { Result, Schema } from "effect"
-import { RunbookPath, type RunbookTexts } from "@runbooks/blocks-core/contract"
-import { readYamlData } from "../../document/yamlData.ts"
-import { readDependencies } from "./config.ts"
+import { RunbookPath, type RunbookTexts, type SourceFolder } from "@runbooks/blocks-core/contract"
+import { parseConfigText, readDependencies } from "./config.ts"
 import { boilerplateFileIn, joinedPath } from "./formSpec.ts"
+import { said } from "./said.ts"
 
 const toPath = Schema.decodeSync(RunbookPath)
 
@@ -13,14 +13,22 @@ export const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
 
 const CONFIG = "boilerplate.yml"
 
-function templateUrls(config: string): ReadonlyArray<string> {
-  const read = readYamlData(config)
-  if (Result.isFailure(read)) return []
-  const dependencies = readDependencies(read.success)
+function templateUrls(config: string): ReadonlyArray<{
+  readonly url: string
+  readonly name: string | undefined
+  readonly line: number
+  readonly column: number
+}> {
+  const parsed = parseConfigText(config)
+  if (Result.isFailure(parsed)) return []
+  const { data, at } = parsed.success
+  const dependencies = readDependencies(data)
   if (Result.isFailure(dependencies)) return []
-  return (dependencies.success.dependencies ?? []).flatMap((entry) => {
-    const url = entry["template-url"]
-    return typeof url === "string" ? [url] : []
+  return (dependencies.success.dependencies ?? []).flatMap((entry, index) => {
+    const { name, "template-url": url } = entry
+    if (typeof url !== "string") return []
+    const named = typeof name === "string" ? name : undefined
+    return [{ url, name: named, ...at(["dependencies", index, "template-url"]) }]
   })
 }
 
@@ -33,6 +41,23 @@ export function dependencyFolder(url: string, from: string): string | undefined 
   if (urlHoldsValue(url) || relative.startsWith("/")) return undefined
   if (!relative.split("/").every((part) => LOCAL_PART.test(part))) return undefined
   return joinedPath(from, relative)
+}
+
+const OUTPUT_FOLDER = /^\{\{\s*outputFolder\s*\}\}/
+
+const HOLDS_BRACES = /\{\{|\}\}/
+
+/** What an address is when no value in it could put it in the runbook's folder. A part that holds a value is never judged: `.{{ .V }}` is `..` when the value is `.`. */
+export function elsewhereOf(url: string): SourceFolder["elsewhere"] {
+  if (OUTPUT_FOLDER.test(url)) return { is: "which is in the output folder" }
+  const relative = relativeOf(url)
+  if (relative.startsWith("/")) return { is: "an absolute path" }
+  if (relative.split("/").every((part) => HOLDS_BRACES.test(part) || LOCAL_PART.test(part)))
+    return undefined
+  return {
+    is: 'which Boilerplate may fetch from the web, since a name in it holds a "." or a ":"',
+    where: ', where no folder\'s name holds a "." or a ":"',
+  }
 }
 
 const isIn = (inner: string, folder: string) =>
@@ -48,7 +73,7 @@ function reachedFolders(
     const folder = visited[at]!
     const config = boilerplateFileIn(texts, folder)
     if (config === undefined) continue
-    for (const url of templateUrls(config.text)) {
+    for (const { url } of templateUrls(config.text)) {
       const dependency = dependencyFolder(url, folder)
       if (dependency === undefined || visited.includes(dependency)) continue
       visited.push(dependency)
@@ -64,6 +89,25 @@ export function dependencyFolders(
   texts: RunbookTexts,
 ): ReadonlyArray<RunbookPath> {
   return reachedFolders(template, texts).named.map((folder) => toPath(folder))
+}
+
+export function dependencySources(
+  template: string,
+  texts: RunbookTexts,
+): ReadonlyArray<SourceFolder> {
+  return reachedFolders(template, texts).visited.flatMap((folder) => {
+    const config = boilerplateFileIn(texts, folder)
+    if (config === undefined) return []
+    return templateUrls(config.text).map(({ url, name, line, column }) => ({
+      folder: url,
+      elsewhere: elsewhereOf(url),
+      of: name === undefined ? "A dependency" : `The dependency "${said(name)}"`,
+      instead: "set `template-url` to its path from this file's folder, such as ../shared",
+      file: config.file,
+      line,
+      column,
+    }))
+  })
 }
 
 export function dependencyConfig(

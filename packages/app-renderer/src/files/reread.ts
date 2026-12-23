@@ -32,8 +32,6 @@ export type RereadStore<A> = Store<A> & {
   readonly refresh: () => void
 }
 
-export const POLL_MILLIS = 3000
-
 export interface Poll<A> {
   readonly everyMillis: number
   readonly when: (last: A) => boolean

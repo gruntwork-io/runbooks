@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Redacted, Schema } from "effect"
 import { BlockId, LookupFailed } from "@runbooks/blocks-core/contract"
-import { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
+import { GitHubApiError, GitLabApiError, RetryAfterMillis } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { type EngineClient, Forbidden, LIMITS, type SessionId } from "@runbooks/core/protocol"
@@ -748,7 +748,7 @@ describe("GitClone's lookup, when the forge says no", () => {
             status: 429,
             message: "Retry later",
             rateLimited: true,
-            retryAfterMillis: 120_000,
+            retryAfterMillis: RetryAfterMillis.make(120_000),
           }),
         ),
     }
@@ -772,12 +772,12 @@ describe("GitClone's lookup, when a forge's rate limit quotes the token it was s
     ["a 429", { status: 429 }, "Wait, then try again."],
     [
       "a 403 with retry-after",
-      { status: 403, retryAfterMillis: 60_000 },
+      { status: 403, retryAfterMillis: RetryAfterMillis.make(60_000) },
       "Wait about 1 minute, then try again.",
     ],
     [
       "a 403 with x-ratelimit-remaining: 0",
-      { status: 403, retryAfterMillis: 7_200_000 },
+      { status: 403, retryAfterMillis: RetryAfterMillis.make(7_200_000) },
       "Wait about 2 hours, then try again.",
     ],
   ] as const

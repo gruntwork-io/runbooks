@@ -7,7 +7,7 @@ import {
   TaskFailed,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
-import { namedWord } from "@runbooks/core/domain/exec/blockEnv"
+import { isSafeShellWord, namedWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
@@ -67,10 +67,19 @@ import {
   textOf,
 } from "./fields.ts"
 
-const branchThere = (branch: string, current: string, noun: string): string =>
-  `${branch} is already a branch in the repository, which ${current === "" || current === "HEAD" ? "has no branch checked out" : `is on ${current}`}. ` +
-  `To add changes to the ${noun} open from ${branch}, as Git Push does, check out ${branch} in the repository (git switch ${branch}), then run this block again. ` +
-  `To open a new ${noun}, set Replace Existing Branch to delete ${branch} first, or choose another Branch Name.`
+const branchThere = (branch: string, current: string, noun: string): string => {
+  const named = namedWord(branch, MAX_BRANCH_CHARS)
+  const on =
+    current === "" || current === "HEAD"
+      ? "has no branch checked out"
+      : `is on ${namedWord(current, MAX_BRANCH_CHARS)}`
+  const command = isSafeShellWord(branch) ? ` (git switch ${shellWord(branch)})` : ""
+  return (
+    `${named} is already a branch in the repository, which ${on}. ` +
+    `To add changes to the ${noun} open from ${named}, as Git Push does, check out ${named} in the repository${command}, then run this block again. ` +
+    `To open a new ${noun}, set Replace Existing Branch to delete ${named} first, or choose another Branch Name.`
+  )
+}
 
 const lastLine = (stderr: string): string =>
   stderr

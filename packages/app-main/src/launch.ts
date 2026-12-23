@@ -16,6 +16,7 @@ import {
   type SessionId,
   type SessionsUnreadable,
   shownSession,
+  tallyProblems,
   type UnknownSession,
   type WatchMode,
 } from "@runbooks/core/protocol"
@@ -197,7 +198,12 @@ type LaunchFailure =
 
 type NotOpened =
   | { readonly _tag: "Failed"; readonly what: string; readonly reason: string }
-  | { readonly _tag: "Refused"; readonly what: string; readonly errors: ReadonlyArray<string> }
+  | {
+      readonly _tag: "Refused"
+      readonly what: string
+      readonly errors: ReadonlyArray<string>
+      readonly count: number
+    }
 
 const failureOf = (failure: LaunchFailure): NotOpened => {
   const notOpened = (what: string, reason: string): NotOpened => ({
@@ -285,7 +291,7 @@ const noticeOf = (launch: Launch, outcome: Outcome): LaunchNotice | undefined =>
   switch (outcome._tag) {
     case "Failed":
     case "Refused": {
-      const more = outcome._tag === "Refused" ? outcome.errors.length - MAX_NOTICE_ERRORS : 0
+      const more = outcome._tag === "Refused" ? outcome.count - MAX_NOTICE_ERRORS : 0
       return {
         type: "error",
         message: `Runbooks could not open ${noticeLine(outcome.what)}`,
@@ -552,6 +558,7 @@ const openLaunch = (
         ({ location: { file, span }, message }) =>
           `${file}:${span.start.line}:${span.start.column}: ${message}`,
       ),
+      count: tallyProblems(result.errors).errors,
     })
   }).pipe(
     Effect.scoped,

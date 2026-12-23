@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import path from "node:path"
+import { CHECKED_TEST_SUPPORT } from "./checked-test-support.ts"
 import { PACKAGES, packageOf, type PackageName } from "./packages.ts"
 
 const REPO = path.resolve(import.meta.dirname, "..")
@@ -494,6 +495,41 @@ const isTest = (file: string): boolean => /\.test\.tsx?$/.test(file)
 
 const TEST_MODULE = /(^|\/)[^/]+\.(test|spec)(\.[cm]?[jt]sx?)?$/
 
+const CELEBRATE = "@runbooks/ui/celebrate"
+const CELEBRATE_OWNER = "packages/app-renderer/src/live.ts"
+const CONFETTI = /^canvas-confetti($|\/)/
+
+const celebrateOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "Only the window's event reader starts the confetti" },
+    messages: {
+      confetti:
+        "Only packages/ui imports {{spec}}. Start the confetti with `celebrate` from @runbooks/ui/celebrate, which only {{owner}} imports.",
+      celebrate:
+        "Only {{owner}} imports {{spec}}. It reads the session's events, so the confetti bursts once for the engine's SessionFinished. A view, or another file of the window, draws from what live.ts publishes.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    const pkg = packageOf(file)
+    if (pkg === "ui") return {}
+    const celebrates = pkg === undefined || file === CELEBRATE_OWNER || isTest(file)
+    return imports((node) => {
+      const spec = specOf(node)
+      if (spec === undefined) return
+      const messageId = CONFETTI.test(spec)
+        ? "confetti"
+        : spec === CELEBRATE && !celebrates
+          ? "celebrate"
+          : undefined
+      if (messageId === undefined) return
+      context.report({ node: node.source, messageId, data: { owner: CELEBRATE_OWNER, spec } })
+    })
+  },
+}
+
 const noComputedImport = {
   meta: {
     type: "problem",
@@ -684,6 +720,8 @@ const keyName = (key: Node | undefined, computed: boolean | undefined): string |
   computed === true ? plainText(key) : nameOf(key)
 const SAYS_BUG: ReadonlySet<PackageName> = new Set(["core", "platform-node"])
 const TEST_SUPPORT = /^packages\/[\w-]+\/src\/(?:test-utils|integration)\//
+const isTestSupport = (file: string): boolean =>
+  TEST_SUPPORT.test(file) && !CHECKED_TEST_SUPPORT.has(file)
 
 function effectNames(program: Node): { effects: Set<string>; packages: Set<string> } {
   const effects = new Set(["Effect"])
@@ -718,7 +756,7 @@ const dieOutsideBugInRunbooks = {
     const { file } = fileOf(context)
     const pkg = packageOf(file)
     if (pkg === undefined || !SAYS_BUG.has(pkg) || !/\.tsx?$/.test(file)) return {}
-    if (isTest(file) || TEST_SUPPORT.test(file) || file === BUG_OWNER) return {}
+    if (isTest(file) || isTestSupport(file) || file === BUG_OWNER) return {}
     const report = (node: Node | undefined, name: string | undefined) => {
       if (node !== undefined && name !== undefined && DEFECTS.has(name))
         context.report({ node, messageId: "die", data: { name, owner: BUG_OWNER } })
@@ -946,7 +984,7 @@ const invisibleClassOutsideOwner = {
   },
   create(context: Context) {
     const { file } = fileOf(context)
-    if (packageOf(file) === undefined || isTest(file) || TEST_SUPPORT.test(file)) return {}
+    if (packageOf(file) === undefined || isTest(file) || isTestSupport(file)) return {}
     if (INVISIBLE_OWNERS.has(file)) return {}
     const report = (node: Node) => context.report({ node, messageId: "named" })
     const constructed = (node: Node) => {
@@ -1008,5 +1046,6 @@ export default {
     "no-focused-tests": noFocusedTests,
     "clipboard-outside-owner": clipboardOutsideOwner,
     "invisible-class-outside-owner": invisibleClassOutsideOwner,
+    "celebrate-outside-owner": celebrateOutsideOwner,
   },
 }

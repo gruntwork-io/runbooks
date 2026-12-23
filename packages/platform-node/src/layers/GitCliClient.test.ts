@@ -93,14 +93,6 @@ const runInfo = (repoPath: string) =>
     }).pipe(Effect.provide(layer)),
   )
 
-const runHasCommitsResult = (repoPath: string) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const client = yield* GitClient
-      return yield* client.hasCommits(repoPath)
-    }).pipe(Effect.provide(layer), Effect.result),
-  )
-
 const runCommitResult = (
   repoPath: string,
   message: string,
@@ -639,6 +631,26 @@ describe("GitCliClientLive.getCurrentBranch (real repo)", () => {
     git(repoPath, "checkout", "-q", "-b", "feature/x")
     expect(await runCurrentBranch(repoPath)).toBe("feature/x")
   })
+
+  it("fails, not names a branch, for a folder that isn't a repository, and for one git can't run in", async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitbranch-none-")))
+    const saved = process.env.GIT_CEILING_DIRECTORIES
+    process.env.GIT_CEILING_DIRECTORIES = path.dirname(root)
+    try {
+      const failureIn = (folder: string) =>
+        Effect.runPromise(
+          Effect.flatMap(GitClient, (client) => client.getCurrentBranch(folder)).pipe(
+            Effect.flip,
+            Effect.provide(layer),
+          ),
+        )
+      expect(await failureIn(root)).toMatchObject({ _tag: "GitError", exitCode: 128 })
+      expect(await failureIn(path.join(root, "missing"))).toMatchObject({ _tag: "SpawnError" })
+    } finally {
+      restoreEnv("GIT_CEILING_DIRECTORIES", saved)
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("deleteBranch of the branch a repository with no commit yet is on", () => {
@@ -666,54 +678,6 @@ describe("deleteBranch of the branch a repository with no commit yet is on", () 
     expect(failure instanceof GitError ? failure.stderr : undefined).toBe(
       "Cannot delete branch feature/x because it is currently checked out",
     )
-  })
-})
-
-describe("GitCliClientLive.hasCommits (real repo)", () => {
-  let dir: string
-  let savedCeiling: string | undefined
-  sandboxGitConfig()
-
-  beforeEach(() => {
-    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-githascommits-")))
-    // Stop git's repo discovery at the temp root, so a non-repo dir can't resolve to an enclosing repository.
-    savedCeiling = process.env.GIT_CEILING_DIRECTORIES
-    process.env.GIT_CEILING_DIRECTORIES = path.dirname(dir)
-  })
-
-  afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true })
-    restoreEnv("GIT_CEILING_DIRECTORIES", savedCeiling)
-  })
-
-  it("returns false for a repo with no commits yet", async () => {
-    git(dir, "init")
-
-    expect(await runHasCommitsResult(dir)).toEqual(Result.succeed(false))
-  })
-
-  it("returns true once HEAD has a commit", async () => {
-    git(dir, "init")
-    git(dir, "commit", "--allow-empty", "-m", "first")
-
-    expect(await runHasCommitsResult(dir)).toEqual(Result.succeed(true))
-  })
-
-  it("fails instead of returning false for a directory that isn't a repo", async () => {
-    const result = await runHasCommitsResult(dir)
-
-    expect(result._tag).toBe("Failure")
-    if (result._tag === "Failure") {
-      expect(result.failure._tag).toBe("GitError")
-      expect((result.failure as GitError).exitCode).toBe(128)
-    }
-  })
-
-  it("fails with a SpawnError when git can't run in the path", async () => {
-    const result = await runHasCommitsResult(path.join(dir, "missing"))
-
-    expect(result._tag).toBe("Failure")
-    if (result._tag === "Failure") expect(result.failure._tag).toBe("SpawnError")
   })
 })
 
@@ -2107,20 +2071,6 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
     )
     expect(outcome.args).toEqual(["rev-parse", "--verify", "--quiet", "HEAD"])
     expect(outcome.before).toBeUndefined()
-    expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
-    expect(outcome.killed).toBe(true)
-  })
-
-  it("answers a failure, not a repository with no commit, when the git that resolves HEAD is stopped at 60 seconds", async () => {
-    const outcome = await whileGitRuns(
-      (client) => client.hasCommits(os.tmpdir()),
-      (run, running) =>
-        Effect.gen(function* () {
-          yield* TestClock.adjust(MINUTE)
-          return { args: running.args, after: yield* endOfRun(run), killed: running.killed() }
-        }),
-    )
-    expect(outcome.args).toEqual(["rev-parse", "--verify", "--quiet", "HEAD"])
     expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
     expect(outcome.killed).toBe(true)
   })

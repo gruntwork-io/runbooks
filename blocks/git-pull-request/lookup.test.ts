@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, LookupFailed } from "@runbooks/blocks-core/contract"
-import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
+import { GitError, GitHubApiError, GitLabApiError, RetryAfterMillis } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { type EngineClient, Forbidden, LIMITS, type SessionId } from "@runbooks/core/protocol"
@@ -800,7 +800,7 @@ describe("GitPullRequest's lookup, when the forge says no", () => {
       status: 429,
       message: "Retry later",
       rateLimited: true,
-      retryAfterMillis: 120_000,
+      retryAfterMillis: RetryAfterMillis.make(120_000),
     })
     await withLookups({ github: { listLabels: () => Effect.fail(failure) } }, ({ ask, signIn }) =>
       Effect.gen(function* () {
@@ -842,7 +842,7 @@ describe("GitPullRequest's lookup, when the forge says no", () => {
   const QUOTING = [
     ["a 401", { status: 401 }],
     ["a rate limit", { status: 429, rateLimited: true }],
-    ["a 403 with retry-after", { status: 403, retryAfterMillis: 60_000 }],
+    ["a 403 with retry-after", { status: 403, retryAfterMillis: RetryAfterMillis.make(60_000) }],
   ] as const
 
   for (const [name, refusal] of QUOTING)

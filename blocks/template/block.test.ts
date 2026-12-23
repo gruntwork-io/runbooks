@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { RE2JS } from "re2js"
 import {
   BlockId,
@@ -13,6 +14,7 @@ import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { nameLookups } from "@runbooks/core/domain/boilerplate/nameLookups"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
@@ -41,6 +43,7 @@ import {
   memorySessionDatabase,
   type MemorySessionDatabase,
 } from "@runbooks/core/test-utils/TestSessionDatabase"
+import { settle } from "@runbooks/core/test-utils/settle"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -93,6 +96,24 @@ const publisher = defineTask({
       { _tag: "Output", key: "account", value: "1234" },
       { _tag: "Output", key: "token", value: p.secret ?? "t0ken" },
     ),
+  instruction: () => [],
+})
+
+const cloner = defineTask({
+  name: "Cloner",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: [],
+  outputs: () => ({ clone_path: { sensitive: false }, repo_name: { sensitive: false } }),
+  paths: () => ({ target: { root: "working", path: "catalog" } }),
+  repository: "target",
+  repositoryOutput: "clone_path",
+  run: () => Stream.empty,
   instruction: () => [],
 })
 
@@ -167,7 +188,6 @@ const renderer = (
 ) => {
   const calls: Rendered[] = []
   const shape: BoilerplateRendererShape = {
-    renderFile: (text) => Effect.succeed(text),
     renderFileStrict: (text) => Effect.succeed(text),
     renderPreview: () => Effect.die("Template previews no file"),
     renderTemplate: (templateDir, outputDir, variables, readRoot) =>
@@ -241,6 +261,7 @@ interface Options {
   readonly database?: MemorySessionDatabase
   readonly fs?: FileSystemShape
   readonly settings?: SettingsChange
+  readonly testClock?: boolean
 }
 
 const foldersOf = (files: ReadonlyArray<string>) =>
@@ -320,6 +341,7 @@ const withSession = <A>(
               Echo: echo,
               Publish: publisher,
               Mint: mint,
+              Cloner: cloner,
             },
             appVersion: "0.31.0",
             workingFolders: "/work",
@@ -334,6 +356,7 @@ const withSession = <A>(
         Effect.provide(makeTestGitClient()),
         Effect.provide(Layer.succeed(BoilerplateRenderer, shape)),
         Effect.provide(Layer.succeed(FileSystem, fs)),
+        options.testClock === true ? Effect.provide(TestClock.layer()) : (effect) => effect,
       ),
     ),
   )
@@ -412,6 +435,27 @@ describe("Template's contract", () => {
       ["CidrBlock", { _tag: "Shown", value: "10.0.0.0/16" }],
       ["Environment", { _tag: "Shown", value: "dev" }],
     ])
+  })
+
+  it("sorts its fields by an `order` as Boilerplate reads the number", async () => {
+    const written = { ten: "1_0", nine: "9", eight: "010", three: "0b11" }
+    const names = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.map(s.view("vpc"), (view) => (asTask(view).fields ?? []).map(({ name }) => name)),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": [
+            "variables:",
+            ...Object.entries(written).flatMap(([name, order]) => [
+              `  - name: ${name}`,
+              `    order: ${order}`,
+            ]),
+          ].join("\n"),
+        },
+      },
+    )
+    expect(names).toEqual(["three", "eight", "nine", "ten"])
   })
 
   it("shows a variable whose default is 64 KB of `{{`, never closed, as written, in one pass over it", async () => {
@@ -620,6 +664,7 @@ describe("Template's contract", () => {
           ),
         ],
       ],
+      ["remote", [["badFile", expect.stringContaining("may fetch from the web")]]],
     ])
     const placed = blocks.flatMap((block) =>
       block._tag === "Misconfigured"
@@ -641,6 +686,7 @@ describe("Template's contract", () => {
       ["both", "/rb/templates/both/boilerplate.yml", 2, 5, "path"],
       ["both", "/rb/templates/both/boilerplate.yml", 6, 5, "path"],
       ["both", "/rb/templates/both/boilerplate.yml", 7, 5, "path"],
+      ["remote", "/rb/templates/remote/boilerplate.yml", 4, 5, undefined],
     ])
   })
 
@@ -1594,55 +1640,103 @@ describe("Template's Generate", () => {
     })
   })
 
-  const TOOK_TOO_LONG = `The template took over ${LIMITS.previewTimeLimitMillis / 1000} seconds to render, so Runbooks stopped it.`
+  const TOOK_TOO_LONG = "The template took over 60 seconds to render, so Runbooks stopped it."
   const slow = (times: number): Hang => {
     let left = times
     return { when: (variables) => variables["VpcName"] === "slow" && left-- > 0, stopped: 0 }
   }
+  const rendering = (s: Session, count: number) =>
+    Effect.gen(function* () {
+      for (let tries = 0; tries < 10_000 && s.renders.length < count; tries++) yield* settle
+      expect(s.renders).toHaveLength(count)
+      yield* settle
+    })
+  const statusNow = (s: Session, block: string) => Effect.map(s.view(block), statusOf)
+  const nextNow = (s: Session) =>
+    Effect.map(
+      s.client.GetSession({ session: s.session }),
+      (view) => view.shown.find(({ index }) => index === 0)?.nextFiles,
+    )
 
-  it("stops a render past the command preview's time limit, and fails the run, writing nothing", async () => {
+  it("runs a Generate for up to a minute, then stops its render and fails the run, writing nothing", async () => {
     const hang = slow(1)
-    const [status, generated, took] = await withSession(
+    await withSession(
       '<Template id="vpc" path="templates/vpc" />',
       (s) =>
         Effect.gen(function* () {
           yield* s.set("vpc", { VpcName: "slow" })
-          const started = performance.now()
-          const ended = yield* s.run("vpc")
-          return [ended, yield* s.fs.exists(generatedOf(s)), performance.now() - started] as const
+          const run = yield* Effect.forkChild(s.run("vpc"))
+          yield* rendering(s, 1)
+          yield* TestClock.adjust(LIMITS.previewTimeLimitMillis)
+          yield* settle
+          expect(yield* statusNow(s, "vpc")).toMatchObject({ _tag: "Running" })
+          yield* TestClock.adjust(59_999 - LIMITS.previewTimeLimitMillis)
+          yield* settle
+          expect(yield* statusNow(s, "vpc")).toMatchObject({ _tag: "Running" })
+          expect(hang.stopped).toBe(0)
+          yield* TestClock.adjust(1)
+          yield* settle
+          expect(yield* statusNow(s, "vpc")).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "TaskFailed", message: TOOK_TOO_LONG },
+          })
+          expect(yield* s.fs.exists(generatedOf(s))).toBe(false)
+          expect(hang.stopped).toBe(1)
+          yield* Fiber.interrupt(run)
         }),
-      { files: VPC, renderHangs: hang },
+      { files: VPC, renderHangs: hang, testClock: true },
     )
-    expect(status).toMatchObject({
-      _tag: "Failed",
-      error: { _tag: "TaskFailed", message: TOOK_TOO_LONG },
-    })
-    expect(generated).toBe(false)
-    expect(hang.stopped).toBe(1)
-    // Not before the limit: a timer may fire a millisecond or so early.
-    expect(took).toBeGreaterThan(LIMITS.previewTimeLimitMillis - 50)
   })
 
-  it("stops the next files' render past the command preview's time limit, and shows why", async () => {
+  it("checks what Update would change for up to a minute, then stops the render and shows why", async () => {
     const hang = slow(1)
-    const shown = await withSession(
+    await withSession(
       '<Template id="vpc" path="templates/vpc" />',
       (s) =>
         Effect.gen(function* () {
-          yield* s.run("vpc")
-          yield* s.set("vpc", { VpcName: "slow" })
-          for (let tries = 0; tries < 5000; tries++) {
-            const view = yield* s.client.GetSession({ session: s.session })
-            const next = view.shown.find(({ index }) => index === 0)?.nextFiles
-            if (next?._tag === "Failed") return next
-            yield* Effect.sleep("1 millis")
+          yield* Effect.forkChild(s.run("vpc"))
+          for (let tries = 0; tries < 10_000; tries++) {
+            if ((yield* nextNow(s))?._tag === "Rendered") break
+            yield* settle
           }
-          return undefined
+          const at = s.renders.length + 1
+          yield* s.set("vpc", { VpcName: "slow" })
+          yield* TestClock.adjust(LIMITS.viewDataEveryMillis)
+          yield* rendering(s, at)
+          expect(yield* nextNow(s)).toEqual({ _tag: "Rendering" })
+          yield* TestClock.adjust(59_999)
+          yield* settle
+          expect(yield* nextNow(s)).toEqual({ _tag: "Rendering" })
+          yield* TestClock.adjust(1)
+          yield* settle
+          expect(yield* nextNow(s)).toEqual({ _tag: "Failed", message: TOOK_TOO_LONG })
+          expect(hang.stopped).toBe(1)
+          expect(s.renders).toHaveLength(at)
         }),
-      { files: VPC, renderHangs: hang },
+      { files: VPC, renderHangs: hang, testClock: true },
     )
-    expect(shown).toEqual({ _tag: "Failed", message: TOOK_TOO_LONG })
-    expect(hang.stopped).toBe(1)
+  })
+
+  it("ends a Generate's render when the person stops the run, writing nothing", async () => {
+    const hang = slow(1)
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("vpc", { VpcName: "slow" })
+          yield* s.client.RunBlock({ session: s.session, block: blockId("vpc") })
+          yield* rendering(s, 1)
+          yield* s.client.CancelBlock({ session: s.session, block: blockId("vpc") })
+          yield* settle
+          expect(yield* statusNow(s, "vpc")).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "TaskCancelled" },
+          })
+          expect(hang.stopped).toBe(1)
+          expect(yield* s.fs.exists(generatedOf(s))).toBe(false)
+        }),
+      { files: VPC, renderHangs: hang, testClock: true },
+    )
   })
 
   it("fails with the renderer's reason, writing nothing, when the template cannot be rendered", async () => {
@@ -2327,13 +2421,23 @@ describe("Template's patterns compile once for the document", () => {
 
 describe("a name Template writes that reads a sensitive value", () => {
   const TOKEN = ["  - name: Token", "    type: string", "    sensitive: true"]
+  const KEYS = ["  - name: Keys", "    type: list", "    sensitive: true"]
+  const NONE = [
+    "  - name: Empty",
+    "    type: list",
+    "    default: []",
+    "  - name: Open",
+    "    type: list",
+    "    default: [a]",
+  ]
+
   const configOf = (
     variables: ReadonlyArray<string>,
     depends?: {
       readonly folder: string
       readonly url?: string
       readonly each?: string
-      readonly eachNull?: true
+      readonly items?: string
       readonly inherit?: false
     },
   ) =>
@@ -2347,7 +2451,7 @@ describe("a name Template writes that reads a sensitive value", () => {
             `    template-url: "{{ templateFolder }}/../${depends.url ?? "dep"}"`,
             `    output-folder: "${depends.folder}"`,
             ...(depends.each === undefined ? [] : [`    for_each_reference: ${depends.each}`]),
-            ...(depends.eachNull === true ? ["    for_each: null"] : []),
+            ...(depends.items === undefined ? [] : [`    for_each: ${depends.items}`]),
             ...(depends.inherit === false ? ["    dont-inherit-variables: true"] : []),
           ]),
       "",
@@ -2437,14 +2541,75 @@ describe("a name Template writes that reads a sensitive value", () => {
       says: { written: "{{ .Token }}", lookup: ".Token" },
     },
     own_each: {
-      variables: ["  - name: Keys", "    type: list", "    sensitive: true"],
+      variables: KEYS,
       depends: { folder: "{{ .__each__ }}", each: "Keys" },
       says: { written: "{{ .__each__ }}", lookup: "Keys" },
     },
     own_each_null: {
-      variables: ["  - name: Keys", "    type: list", "    sensitive: true"],
-      depends: { folder: "{{ .__each__ }}", each: "Keys", eachNull: true },
+      variables: KEYS,
+      depends: { folder: "{{ .__each__ }}", each: "Keys", items: "null" },
       says: { written: "{{ .__each__ }}", lookup: "Keys" },
+    },
+    own_each_and_items: {
+      variables: KEYS,
+      depends: { folder: "{{ .__each__ }}", each: "Keys", items: "[a]" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys" },
+    },
+    outer_each_no_items: {
+      variables: KEYS,
+      depends: { folder: "outer", url: "dep_no_items", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys", folder: "templates/dep_no_items" },
+    },
+    outer_each_no_reference: {
+      variables: KEYS,
+      depends: { folder: "outer", url: "dep_no_reference", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys", folder: "templates/dep_no_reference" },
+    },
+    outer_each_own_items: {
+      variables: KEYS,
+      depends: { folder: "outer", url: "dep_own_items", each: "Keys" },
+    },
+    outer_each_empty_list: {
+      variables: [...KEYS, ...NONE],
+      depends: { folder: "outer", url: "dep_empty_list", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys", folder: "templates/dep_empty_list" },
+    },
+    outer_each_empty_list_and_items: {
+      variables: [...KEYS, ...NONE],
+      depends: { folder: "outer", url: "dep_empty_list_items", each: "Keys" },
+      says: {
+        written: "{{ .__each__ }}",
+        lookup: "Keys",
+        folder: "templates/dep_empty_list_items",
+      },
+    },
+    outer_each_two_empty_lists: {
+      variables: [...KEYS, ...NONE],
+      depends: { folder: "outer", url: "dep_two_deep", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys", folder: "templates/dep_empty_list" },
+    },
+    outer_each_file_under_empty_list: {
+      variables: [...KEYS, ...NONE],
+      depends: { folder: "outer", url: "dep_to_named_each", each: "Keys" },
+      says: {
+        written: "{{ .__each__ }}.txt",
+        lookup: "Keys",
+        folder: "templates/dep_named_each",
+      },
+    },
+    both_lists_sensitive: {
+      variables: [...KEYS, "  - name: More", "    type: list", "    sensitive: true"],
+      depends: { folder: "outer", url: "dep_more", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "`More`", folder: "templates/dep_more" },
+    },
+    open_outer_empty_list: {
+      variables: NONE,
+      depends: { folder: "outer", url: "dep_empty_list", each: "Open" },
+    },
+    open_outer_sensitive_list: {
+      variables: [...KEYS, ...NONE],
+      depends: { folder: "outer", url: "dep_keys", each: "Open" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys", folder: "templates/dep_keys" },
     },
     inherited: {
       variables: TOKEN,
@@ -2484,6 +2649,48 @@ describe("a name Template writes that reads a sensitive value", () => {
       "templates/dep_plain/boilerplate.yml":
         "variables:\n  - name: Name\n    type: string\n    default: plain\n",
       "templates/dep_plain/{{ .Name }}.txt": "named\n",
+      "templates/dep_no_items/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        items: "[]",
+      }),
+      "templates/dep_no_reference/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: '""',
+      }),
+      "templates/dep_own_items/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: '""',
+        items: "[a]",
+      }),
+      "templates/dep_empty_list/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: "Empty",
+      }),
+      "templates/dep_empty_list_items/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: "Empty",
+        items: "[a]",
+      }),
+      "templates/dep_two_deep/boilerplate.yml": configOf([], {
+        folder: "inner",
+        url: "dep_empty_list",
+        each: "Empty",
+      }),
+      "templates/dep_to_named_each/boilerplate.yml": configOf([], {
+        folder: "inner",
+        url: "dep_named_each",
+        each: "Empty",
+      }),
+      "templates/dep_named_each/boilerplate.yml": "variables: []\n",
+      "templates/dep_named_each/{{ .__each__ }}.txt": "named\n",
+      "templates/dep_more/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: "More",
+      }),
+      "templates/dep_keys/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: "Keys",
+      }),
       "templates/dep_deep/boilerplate.yml": "variables: []\n",
       "templates/dep_deep/d.txt": "d\n",
       "templates/dep_deep/inner/most/boilerplate.yml": "variables: []\n",
@@ -2551,6 +2758,73 @@ describe("a name Template writes that reads a sensitive value", () => {
     )
     expect(found.size).toBe(Object.values(CASES).filter(({ says }) => says !== undefined).length)
   })
+
+  it("says once, of a name under an empty for_each_reference list, that it reads the item of the sensitive list around it, without its value, and nothing of the same template over a list that isn't sensitive", async () => {
+    const files = (sensitive: boolean) => ({
+      "templates/t/boilerplate.yml": configOf(
+        [...KEYS.slice(0, sensitive ? 3 : 2), "    default: [s3cr3t]", ...NONE],
+        { folder: "sub", url: "dep_empty_list", each: "Keys" },
+      ),
+      "templates/dep_empty_list/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: "Empty",
+      }),
+      "templates/dep/boilerplate.yml": "variables: []\n",
+    })
+    const shown = (sensitive: boolean) =>
+      withSession(
+        '<Template id="t" path="templates/t" />',
+        (s) =>
+          Effect.succeed({
+            errors: s.blocks.flatMap((block) =>
+              block._tag === "Misconfigured" ? block.errors.map(({ message }) => message) : [],
+            ),
+            warnings: s.warnings,
+          }),
+        { files: files(sensitive) },
+      )
+    const [hidden, open] = [await shown(true), await shown(false)]
+    expect(hidden.errors).toEqual([
+      "The name `{{ .__each__ }}` in `templates/dep_empty_list/boilerplate.yml` reads `.__each__`, each item of `Keys`, which is sensitive. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.",
+    ])
+    expect(JSON.stringify([hidden, open])).not.toContain("s3cr3t")
+    expect([open.errors, open.warnings]).toEqual([[], []])
+  })
+
+  const manyFolders = (folders: number, around: number) => {
+    const lists = Array.from({ length: around }, (_, i) => `Around${i}`)
+    const dependency = (name: string, url: string, list: string) => [
+      `  - name: ${name}`,
+      `    template-url: "{{ templateFolder }}/../${url}"`,
+      `    output-folder: ${name}`,
+      `    for_each_reference: ${list}`,
+    ]
+    return new Map([
+      [
+        "t/boilerplate.yml",
+        ["dependencies:", ...lists.flatMap((list) => dependency(list, "mid", list))].join("\n"),
+      ],
+      [
+        "mid/boilerplate.yml",
+        [
+          "dependencies:",
+          ...Array.from({ length: folders }, (_, i) => dependency(`f${i}`, `f${i}`, "Own")).flat(),
+        ].join("\n"),
+      ],
+      ...Array.from({ length: folders }, (_, i): [string, string] => [
+        `f${i}/boilerplate.yml`,
+        "variables: []\n",
+      ]),
+    ])
+  }
+
+  it("doesn't count what an empty list adds against the number of template folders it checks", () => {
+    expect(Result.isSuccess(nameLookups("t", manyFolders(400, 2)))).toBe(true)
+  })
+
+  it("stops, however many items of the lists around it could reach a folder through empty lists", () => {
+    expect(Result.isFailure(nameLookups("t", manyFolders(450, 25)))).toBe(true)
+  }, 30_000)
 
   it("quotes a name that reads a sensitive value, and the folder it is in, marked and cut, however they are written", async () => {
     const hidden = `${String.fromCodePoint(0x202e)}a${String.fromCodePoint(0x200b)}b\nc\td`
@@ -2898,4 +3172,263 @@ describe("a Template whose dynamic template-urls could render more folders than 
       open: { errors: [], ended: "Done", renders: true },
     })
   }, 30_000)
+})
+
+describe("a Template that takes files from outside the runbook's folder", () => {
+  const CLONE = '<Cloner id="clone-catalog" />'
+  const AT = "{{ .outputs.clone_catalog.clone_path }}"
+  const WHY =
+    "which is in the repository <Cloner id=\"clone-catalog\"> makes. A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and"
+
+  const errorsOn = (blocks: string, files: Record<string, string> = {}) =>
+    withSession(
+      `${CLONE}\n\n${blocks}`,
+      (s) =>
+        Effect.succeed(
+          s.blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
+        ),
+      { files },
+    )
+
+  const dependency = (url: string, more = "") =>
+    `${dependingOn(url)}\n${more}`.replace("name: d0", "name: s")
+
+  const refused = (url: string) =>
+    `The dependency "s" comes from ${url}, ${WHY} set \`template-url\` to its path from this file's folder, such as ../shared.`
+
+  it.each([
+    ["the template's own dependency", "templates/t", `${AT}/shared`, ""],
+    ["one its skip skips", "templates/t", `${AT}/shared`, '    skip: "true"\n'],
+    ["one from {{ templateFolder }}", "templates/t", `{{ templateFolder }}/${AT}`, ""],
+    [
+      "one that reads another output first",
+      "templates/t",
+      `./{{ .outputs.clone_catalog.repo_name }}/${AT}`,
+      "",
+    ],
+    ["a dependency of a dependency", "templates/shared", `${AT}/shared`, ""],
+  ])("refuses, at its template-url, %s", async (_name, folder, url, more) => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": dependency("../shared"),
+      "templates/shared/boilerplate.yml": "variables: []\n",
+      [`${folder}/boilerplate.yml`]: dependency(url, more),
+    })
+    expect(
+      errors.map((e) => [e.code, e.location.file, e.location.span.start, e.message, e.suggestion]),
+    ).toEqual([
+      ["badFile", `/rb/${folder}/boilerplate.yml`, { line: 4, column: 5 }, refused(url), undefined],
+    ])
+  })
+
+  it.each(["1_000.5", "2001-12-14T10:00:00Z"])(
+    "refuses an unquoted template-url that Boilerplate reads as no text, %s",
+    async (url) => {
+      const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+        "templates/t/boilerplate.yml": `dependencies:\n  - name: s\n    template-url: ${url}\n    output-folder: d\n`,
+      })
+      expect(errors.map((e) => [e.code, e.location.span.start.line, e.message])).toEqual([
+        [
+          "badProp",
+          3,
+          `The YAML in templates/t/boilerplate.yml isn't valid: the \`template-url\` of the dependency "s" must be text, not \`${url}\`: write it in quotes, as "${url}".`,
+        ],
+      ])
+    },
+  )
+
+  it("refuses a dependency a merge key gives, where it is written", async () => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": `x: &b\n  dependencies:\n    - name: s\n      template-url: "${AT}/shared"\n      output-folder: d\n<<: *b\n`,
+    })
+    expect(errors.map((e) => [e.code, e.location.span.start.line, e.message])).toEqual([
+      ["badFile", 4, refused(`${AT}/shared`)],
+    ])
+  })
+
+  it("refuses a boilerplate.yml with a line only Boilerplate ends, at that line", async () => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": `variables: []\n# note\u2028dependencies: [{name: s, template-url: "${AT}/shared", output-folder: d}]\n`,
+    })
+    expect(errors.map((e) => [e.code, e.location.span.start.line, e.message])).toEqual([
+      [
+        "badProp",
+        2,
+        "The YAML in templates/t/boilerplate.yml isn't valid: It holds the character U+2028, which ends a line for Boilerplate and not for Runbooks: take it out, or write it as `\\u2028` in double quotes.",
+      ],
+    ])
+  })
+
+  it("says which clone a dependency with no name reads", async () => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": `dependencies:\n  - template-url: "${AT}/shared"\n    output-folder: d\n`,
+    })
+    const clone = errors.filter(({ code }) => code === "badFile")
+    expect(clone.map(({ message }) => message)).toEqual([
+      `A dependency comes from ${AT}/shared, ${WHY} set \`template-url\` to its path from this file's folder, such as ../shared.`,
+    ])
+  })
+
+  it.each([
+    ["Template", `<Template id="vpc" path="${AT}/templates/vpc" />`],
+    ["Run", `<Run id="vpc" path="${AT}/templates/vpc" />`],
+  ])("says to copy what the path of a %s names", async (tag, block) => {
+    const errors = await errorsOn(block)
+    expect(errors.map((e) => [e.code, e.message])).toEqual([
+      [
+        "badFile",
+        `\`path\` on <${tag} id="vpc"> names ${AT}/templates/vpc, ${WHY} set \`path\` to its path there.`,
+      ],
+    ])
+  })
+
+  it.each([
+    [
+      "{{ .outputs.clone_catalog.repo_name }}/x.sh",
+      "which holds a `{{ }}`. Runbooks reads the files a block names when the runbook opens, before any value is known: name the file as it is.",
+    ],
+    ["scripts/gone.sh", "which doesn't exist. The path is relative to the runbook's folder."],
+  ])("says of the path %s only what it can know", async (named, why) => {
+    const errors = await errorsOn(`<Run id="named" path="${named}" />`)
+    expect(errors.map((e) => e.message)).toEqual([
+      `\`path\` on <Run id="named"> names ${named}, ${why}`,
+    ])
+  })
+
+  const OUTSIDE =
+    "A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and set `template-url` to its path from this file's folder, such as ../shared"
+  const WEB = 'which Boilerplate may fetch from the web, since a name in it holds a "." or a ":"'
+  const NO_DOTS = `, where no folder's name holds a "." or a ":"`
+
+  it.each(
+    [
+      ["on the web", "git::https://github.com/org/repo//shared", WEB, NO_DOTS],
+      ["on a host with no scheme", "github.com/org/repo", WEB, NO_DOTS],
+      ["on a host, with a value", "github.com/{{ .Org }}/repo", WEB, NO_DOTS],
+      ["a folder's name with a dot", "../shared.v2", WEB, NO_DOTS],
+      ["an absolute path", "/opt/templates/shared", "an absolute path", ""],
+      ["in the output folder", "{{ outputFolder }}/shared", "which is in the output folder", ""],
+    ].flatMap(([name, url, why, where]) =>
+      ["templates/t", "templates/shared"].map(
+        (folder) => [name!, folder, url!, `${why}. ${OUTSIDE}${where}.`] as const,
+      ),
+    ),
+  )("refuses a template-url %s, in %s", async (_name, folder, url, why) => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": dependency("../shared"),
+      "templates/shared/boilerplate.yml": "variables: []\n",
+      [`${folder}/boilerplate.yml`]: dependency(url),
+    })
+    expect(
+      errors.map((e) => [e.code, e.location.file, e.location.span.start, e.message, e.suggestion]),
+    ).toEqual([
+      [
+        "badFile",
+        `/rb/${folder}/boilerplate.yml`,
+        { line: 4, column: 5 },
+        `The dependency "s" comes from ${url}, ${why}`,
+        undefined,
+      ],
+    ])
+  })
+
+  it.each([
+    ["into a clone", `${AT}/shared`],
+    ["on the web", "github.com/org/repo"],
+  ])("lists a template-url %s beside a wrong prop", async (_name, url) => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" target="elsewhere" />', {
+      "templates/t/boilerplate.yml": dependency(url),
+    })
+    expect(errors.map((e) => [e.code, e.location.file])).toEqual([
+      ["badProp", RUNBOOK],
+      ["badFile", "/rb/templates/t/boilerplate.yml"],
+    ])
+  })
+
+  it.each([
+    [
+      "on the web",
+      "git::https://bot:Kx7aq2ZpkW9mR3tY@github.com/org/repo//t?sshkey=c2VjcmV0S2V5",
+      "git::https://<redacted>@github.com/org/repo//t?sshkey=<redacted>",
+    ],
+    [
+      "that reads a clone too",
+      `git::https://bot:Kx7aq2ZpkW9mR3tY@github.com/${AT}?sshkey=c2VjcmV0S2V5`,
+      `git::https://<redacted>@github.com/${AT}?sshkey=<redacted>`,
+    ],
+  ])("shows no credential of an address %s", async (_name, url, shown) => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": dependency(url),
+    })
+    const said = JSON.stringify(errors)
+    expect(errors.map((e) => e.message.split(", which")[0])).toEqual([
+      `The dependency "s" comes from ${shown}`,
+    ])
+    expect(said).not.toContain("Kx7aq2Zp")
+    expect(said).not.toContain("c2VjcmV0")
+  })
+
+  it.each([
+    ["a folder beside the template's", "../shared"],
+    ["one from {{ templateFolder }}", "{{ templateFolder }}/../shared"],
+    ["a value, then a folder", "{{ .Name }}/shared"],
+    ["a folder, then a value", "../{{ .Name }}"],
+    ["a value that may make its name `..`", ".{{ .Name }}/shared"],
+    ["a form's value", "./{{ .Name }}"],
+    ["the repository's name", "../{{ .outputs.clone_catalog.repo_name }}"],
+    ["a Command's output", "{{ .outputs.where.dir }}"],
+    ["a Command's output of the same name", "{{ .outputs.where.clone_path }}"],
+  ])("loads a template-url with %s, which may name a folder of the runbook", async (_name, url) => {
+    const errors = await errorsOn(
+      '<Run id="where" command="pwd" outputs={["dir", "clone_path"]} />\n\n<Template id="live" path="templates/t" />',
+      {
+        "templates/t/boilerplate.yml": dependency(url),
+        "templates/shared/boilerplate.yml": "variables: []\n",
+      },
+    )
+    expect(errors).toEqual([])
+  })
+
+  it.each([
+    [
+      "a flow map",
+      `dependencies: [{ name: s, template-url: "${AT}/x", output-folder: d }]\n`,
+      { line: 1, column: 27 },
+    ],
+    [
+      "an alias, at the key that names it",
+      `at: &at "${AT}/x"\ndependencies:\n  - name: s\n    template-url: *at\n    output-folder: d\n`,
+      { line: 4, column: 5 },
+    ],
+    [
+      "a second entry, with CRLF line ends after a byte order mark",
+      `${String.fromCodePoint(0xfeff)}dependencies:\r\n  - name: r\r\n    template-url: ../shared\r\n    output-folder: r\r\n  - name: s\r\n    output-folder: d\r\n    template-url: "${AT}/x"\r\n`,
+      { line: 7, column: 5 },
+    ],
+  ])("says where the template-url is, in %s", async (_name, config, start) => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": config,
+      "templates/shared/boilerplate.yml": "variables: []\n",
+    })
+    expect(errors.map((e) => [e.message, e.location.span.start])).toEqual([
+      [refused(`${AT}/x`), start],
+    ])
+  })
+
+  it("names the clone each template-url reads, when the page has two", async () => {
+    const errors = await errorsOn(
+      '<Cloner id="other_repo" />\n\n<Template id="live" path="templates/t" />',
+      {
+        "templates/t/boilerplate.yml": dependingOn(
+          `${AT}/x`,
+          "{{ .outputs.other_repo.clone_path }}/y",
+        ),
+      },
+    )
+    expect(
+      errors.map((e) => [e.location.span.start.line, /<Cloner id="[^"]*">/.exec(e.message)?.[0]]),
+    ).toEqual([
+      [4, '<Cloner id="clone-catalog">'],
+      [7, '<Cloner id="other_repo">'],
+    ])
+  })
 })

@@ -292,7 +292,9 @@ describe("what a check gives its view", () => {
         gh: { status: "missing" },
       },
     })
-    const kubectl: Tool = { name: "kubectl", versionArgs: ["version"], optional: false }
+    const [kubectl] = allTools(
+      read({ tools: [{ name: "kubectl", versionArgs: ["version"] }] }),
+    ) as [Tool]
     expect(
       checkFindings([
         checkTool(TOFU, "/usr/bin/tofu", ran("OpenTofu v1.8.2")).result,

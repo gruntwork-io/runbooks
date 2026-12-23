@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
-import { type AnyBlock, registryProblems } from "@runbooks/blocks-core/registry"
 import * as registry from "@runbooks/blocks"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
@@ -12,7 +11,6 @@ import { boundTestFile, parseTestFile, targetNamed, targetsOf } from "@runbooks/
 import { appVersion } from "@runbooks/cli/appVersion"
 import { FIXTURES } from "./baseline.ts"
 import { filesIn, PATCH_DIR, patchFiles } from "./behaviour-changes.ts"
-import { BLOCKS, STAND_IN } from "./standIns.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const PROPS: Record<string, ReadonlyArray<string>> = JSON.parse(
@@ -22,7 +20,7 @@ const PROPS: Record<string, ReadonlyArray<string>> = JSON.parse(
 function problems(fixture: string): string | undefined {
   const folder = path.join(ROOT, path.dirname(fixture))
   const runbook = path.join(folder, "runbook.mdx")
-  const parsed = parseRunbook(readFileSync(runbook, "utf8"), BLOCKS, {
+  const parsed = parseRunbook(readFileSync(runbook, "utf8"), registry, {
     file: runbook,
     appVersion: appVersion(),
   })
@@ -69,7 +67,7 @@ function runbookAsRun(fixture: string): string {
 
 function undeclaredAssertedOutputs(fixture: string): string[] {
   const runbook = path.join(ROOT, path.dirname(fixture), "runbook.mdx")
-  const parsed = parseRunbook(runbookAsRun(fixture), BLOCKS, {
+  const parsed = parseRunbook(runbookAsRun(fixture), registry, {
     file: runbook,
     appVersion: appVersion(),
   })
@@ -94,23 +92,21 @@ function undeclaredAssertedOutputs(fixture: string): string[] {
 }
 
 describe("the runbook_test.yml schema, against the fixtures", () => {
-  it("stands in a block or alias for each of 0.35's 22 tags", () => {
-    expect(Object.keys(STAND_IN).sort()).toEqual(Object.keys(PROPS).sort())
-    const blocks = Object.values(STAND_IN).filter((e): e is AnyBlock => "class" in e)
-    expect(blocks).toHaveLength(18)
+  it("has a block for each of 0.35's 22 tags", () => {
+    expect(Object.keys(PROPS)).toHaveLength(22)
+    expect(Object.keys(PROPS).filter((tag) => !(tag in registry))).toEqual([])
   })
 
-  it("stands GitClone in as a block that makes a repository, which a folder picker's root may wait for", () => {
+  it("lets a folder picker's root wait for the repository a clone makes", () => {
     const runbook = [
       '<GitClone title="Clone the repository" id="repo" />',
-      '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
+      '<DirPicker title="Pick the environment folder" id="target" repository="repo" />',
     ].join("\n\n")
-    const parsed = parseRunbook(runbook, BLOCKS, {
+    const parsed = parseRunbook(runbook, registry, {
       file: "/rb/runbook.mdx",
       appVersion: appVersion(),
     })
     expect(configErrors(parsed).map((e) => `${e.code}: ${e.message}`)).toEqual([])
-    expect(registryProblems(BLOCKS)).toEqual([])
   })
 
   it("warns of no prop a fixture sets on a DirPicker: the four it only shows are props", () => {
@@ -118,7 +114,7 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
     expect(runbooks).toContain("testdata/feature-demos/block-outputs/runbook.mdx")
     const warned = runbooks.flatMap((runbook) => {
       const file = path.join(ROOT, runbook)
-      const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
+      const parsed = parseRunbook(readFileSync(file, "utf8"), registry, {
         file,
         appVersion: appVersion(),
       })
@@ -128,11 +124,6 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
         .map((warning) => `${runbook}: ${warning.message}`)
     })
     expect(warned).toEqual([])
-  })
-
-  it("uses the real registry's entry for each tag it has", () => {
-    expect(Object.keys(registry)).not.toHaveLength(0)
-    for (const [tag, entry] of Object.entries(registry)) expect(BLOCKS[tag]).toBe(entry)
   })
 
   it("decodes every fixture", () => {

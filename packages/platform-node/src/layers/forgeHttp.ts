@@ -1,5 +1,5 @@
-import { Clock, Effect, Schema } from "effect"
-import type { VcsTransportErrorKind } from "@runbooks/core/errors"
+import { Clock, Effect, Option, Schema } from "effect"
+import { type ForgeFailure, RetryAfterMillis } from "@runbooks/core/errors"
 import { quoteLines } from "@runbooks/core/services/ProcessSpawner"
 import { classifyTlsError, transportReason } from "@runbooks/core/domain/tls/system-ca"
 
@@ -10,16 +10,7 @@ export const FORGE_HTTP = {
   listMillis: 2 * 60_000,
   maxListBytes: 64 * 1024 * 1024,
   maxRedirects: 5,
-  maxRateLimitWaitMillis: 24 * 60 * 60 * 1000,
 } as const
-
-export interface ForgeErrorFields {
-  readonly status: number
-  readonly message: string
-  readonly kind?: VcsTransportErrorKind | undefined
-  readonly rateLimited?: boolean | undefined
-  readonly retryAfterMillis?: number | undefined
-}
 
 /** GitHub and GitLab answer 429; GitHub also 403 with x-ratelimit-remaining 0 or a retry-after. */
 const rateLimited = (answer: ForgeAnswer): boolean =>
@@ -27,13 +18,13 @@ const rateLimited = (answer: ForgeAnswer): boolean =>
   (answer.status === 403 &&
     (answer.headers.get("x-ratelimit-remaining") === "0" || answer.headers.has("retry-after")))
 
+const within = Schema.decodeUnknownOption(RetryAfterMillis)
+
 /** GitHub's order: retry-after, seconds or an HTTP date; else x-ratelimit-reset, epoch seconds. */
-const waitOf = (answer: ForgeAnswer, now: number): number | undefined => {
-  const within = (millis: number) =>
-    millis > 0 && millis <= FORGE_HTTP.maxRateLimitWaitMillis ? millis : undefined
+const waitOf = (answer: ForgeAnswer, now: number): Option.Option<RetryAfterMillis> => {
   const retry = answer.headers.get("retry-after") ?? ""
   const retryWait = within(/^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - now)
-  if (retryWait !== undefined || answer.headers.get("x-ratelimit-remaining") !== "0")
+  if (Option.isSome(retryWait) || answer.headers.get("x-ratelimit-remaining") !== "0")
     return retryWait
   return within(Number(answer.headers.get("x-ratelimit-reset")) * 1000 - now)
 }
@@ -41,10 +32,9 @@ const waitOf = (answer: ForgeAnswer, now: number): number | undefined => {
 const rateLimitFields = (
   answer: ForgeAnswer,
   now: number,
-): Pick<ForgeErrorFields, "rateLimited" | "retryAfterMillis"> => {
+): Pick<ForgeFailure, "rateLimited" | "retryAfterMillis"> => {
   if (!rateLimited(answer)) return {}
-  const wait = waitOf(answer, now)
-  return wait === undefined ? { rateLimited: true } : { rateLimited: true, retryAfterMillis: wait }
+  return { rateLimited: true, retryAfterMillis: Option.getOrUndefined(waitOf(answer, now)) }
 }
 
 export interface ForgeAnswer {
@@ -143,7 +133,7 @@ async function fetchWithinOrigin(
 
 export const makeForgeHttp = <E>(
   forge: string,
-  error: (fields: ForgeErrorFields) => E,
+  error: (failure: ForgeFailure) => E,
 ): ForgeHttp<E> => {
   const seconds = Math.round(FORGE_HTTP.requestMillis / 1000)
   const minutes = Math.round(FORGE_HTTP.listMillis / 60_000)

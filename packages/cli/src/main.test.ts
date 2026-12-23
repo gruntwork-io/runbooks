@@ -14,7 +14,7 @@ import path from "node:path"
 import { Schema } from "effect"
 import * as blocks from "@runbooks/blocks"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
-import { STOP_GRACE_MS } from "@runbooks/platform-node/layers/ChildProcessSpawner"
+import { STOP_GRACE_MS } from "@runbooks/core/services/ProcessSpawner"
 import { EXIT, TestReport, ValidateReport } from "./contract.ts"
 import { tempFolder } from "./test-utils/runCliForTest.ts"
 

@@ -2,6 +2,7 @@ import { expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { type Node, parseSync, Visitor } from "oxc-parser"
+import { CHECKED_TEST_SUPPORT } from "../checked-test-support.ts"
 
 const REPO = path.resolve(import.meta.dirname, "../..")
 const TURNS_VERIFICATION_OFF = new RegExp(
@@ -160,7 +161,11 @@ const sources = (): string[] => {
     .toString()
     .split("\0")
     .filter(Boolean)
-    .filter((file) => !/\.test\.tsx?$|\/test-utils\/|\/integration\/|\/testdata\//.test(file))
+    .filter(
+      (file) =>
+        CHECKED_TEST_SUPPORT.has(file) ||
+        !/\.test\.tsx?$|\/test-utils\/|\/integration\/|\/testdata\//.test(file),
+    )
 }
 
 it("turns certificate checks off in no source of the packages or the blocks", () => {

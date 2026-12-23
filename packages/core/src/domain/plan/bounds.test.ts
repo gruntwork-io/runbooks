@@ -1,11 +1,16 @@
 import { describe, expect, it } from "bun:test"
-import { parseRunReport, summarizePlan, summarizePlanDir } from "./summary.ts"
+import { summarizeFile, summarizePlan, summarizePlanDir } from "./summary.ts"
 
 const plan = (resourceChanges: unknown[], extra: Record<string, unknown> = {}) => ({
   format_version: "1.2",
   resource_changes: resourceChanges,
   ...extra,
 })
+
+const entriesOf = (json: unknown) => {
+  const part = summarizeFile({ relativePath: "report.json", content: { json } })
+  return part._tag === "Report" ? [...part.entries] : []
+}
 
 const outputs = (count: number) =>
   Object.fromEntries(
@@ -124,8 +129,7 @@ describe("a text the plan or the run report gives", () => {
   })
 
   it("is cut to 4,096 characters, with … at the cut, in a unit's name, and a report's reason and cause", () => {
-    const [entry] =
-      parseRunReport([{ Name: long, Result: "failed", Reason: long, Cause: long }]) ?? []
+    const [entry] = entriesOf([{ Name: long, Result: "failed", Reason: long, Cause: long }])
     expect(entry?.name).toBe(cut(long))
     expect(entry?.reason).toBe(cut(long))
     expect(entry?.cause).toBe(cut(long))
@@ -137,8 +141,7 @@ describe("a text the plan or the run report gives", () => {
   })
 
   it("keeps a character past U+FFFF whole where it is cut", () => {
-    const [entry] =
-      parseRunReport([{ Name: `${"a".repeat(4094)}\u{1F600}b`, Result: "succeeded" }]) ?? []
+    const [entry] = entriesOf([{ Name: `${"a".repeat(4094)}\u{1F600}b`, Result: "succeeded" }])
     expect(entry?.name).toBe(`${"a".repeat(4094)}…`)
   })
 })

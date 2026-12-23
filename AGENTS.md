@@ -30,7 +30,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 
 ## Key commands
 
-`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests; `just build`, then `just test-e2e-run`, runs the Playwright specs; `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
+`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests, and hands its arguments to `bun test` (CI runs it in shards, `--shard=1/3`); `just build`, then `just test-e2e-run`, runs the Playwright specs; `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
 
 ## Conventions
 
@@ -52,6 +52,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - Nothing memoizes by hand, the React Compiler does (`no-restricted-imports` bans `useMemo`, `useCallback` and `memo`; `react-compiler` rules keep components compilable); the window runs its effects with `Effect.runFork` (`no-restricted-properties`).
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
 - Only `packages/platform-node/src/layers/NodePluginProcess.ts` names a plugin binary (`plugin-binary-outside-owner`).
+- Only `packages/app-renderer/src/live.ts` imports `@runbooks/ui/celebrate`, so the confetti bursts once a session, and only `packages/ui/` imports `canvas-confetti` (`celebrate-outside-owner`).
 - No unused file, export or dependency (knip); a new program goes in `entry` in `knip.json`, marked `!`.
 - No invisible character written literally: use an escape (`scripts/source/invisible-characters.test.ts`).
 - A runbook's fixtures are LF in every checkout (`scripts/source/fixture-line-endings.test.ts`).
@@ -103,7 +104,7 @@ Maximize real code paths and mock only at true boundaries. Service fakes and con
 
 ## The baseline
 
-`baseline/` and the fixtures in `testdata/` freeze what 0.35 and earlier did (22 tags and their props, e2e specs, security tests), checked by `baseline/gate/`. A change to one is a behaviour change recorded in `baseline/behaviour-changes.ts`, not a way to pass a check; a new fixture goes in its block's `testdata/` (`baseline/baseline.test.ts`).
+`baseline/` and the fixtures in `testdata/` freeze what 0.35 and earlier did (22 tags and their props, e2e specs, security tests), checked by `baseline/gate/`. A change to one is a behaviour change recorded in `baseline/behaviour-changes.ts`, not a way to pass a check, and a prop it removes is named in its record's `removes`; a new fixture goes in its block's `testdata/` (`baseline/baseline.test.ts`).
 
 ## Bug fixes
 

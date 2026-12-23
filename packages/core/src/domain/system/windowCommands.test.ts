@@ -11,11 +11,7 @@ import {
   WINDOW_COMMANDS_HELD,
   type WindowCommand,
 } from "../../engine/protocol.ts"
-import {
-  makeAppCommandRelay,
-  makeWindowCommandRelay,
-  type WindowCommandRelay,
-} from "./windowCommands.ts"
+import { type CommandRelay, makeAppCommandRelay, makeWindowCommandRelay } from "./windowCommands.ts"
 
 const as = (origin: Origin) => Effect.provideService(Caller, { origin })
 
@@ -23,7 +19,7 @@ const settle = Effect.gen(function* () {
   for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow
 })
 
-const watching = (relay: WindowCommandRelay, reading?: Deferred.Deferred<void>) =>
+const watching = (relay: CommandRelay<WindowCommand>, reading?: Deferred.Deferred<void>) =>
   Effect.gen(function* () {
     const heard: WindowCommand[] = []
     const fiber = yield* Stream.runForEach(relay.watch, ({ command }) =>
@@ -36,7 +32,7 @@ const watching = (relay: WindowCommandRelay, reading?: Deferred.Deferred<void>) 
   })
 
 const untilHeard = (
-  relay: WindowCommandRelay,
+  relay: CommandRelay<WindowCommand>,
   heard: ReadonlyArray<WindowCommand>,
   probe: WindowCommand,
 ) =>

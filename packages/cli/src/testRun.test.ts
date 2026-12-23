@@ -181,6 +181,24 @@ describe("a test case's step, as the engine answers", () => {
     ])
   })
 
+  it("cuts a long field name at 60 characters when the engine asks for a review", async () => {
+    const report = await reportOf(
+      "fix",
+      {
+        block: "fix",
+        tag: "Run",
+        class: "task",
+        status: { _tag: "Idle" },
+        actions: ["run"],
+        outputs: {},
+      },
+      { _tag: "NeedsReview", form: "fix", fields: [], unreviewed: ["n".repeat(200), "size"] },
+    )
+    expect(report.steps.map((step) => step.message)).toEqual([
+      `Expected success, got fail: Needs review: ${"n".repeat(60)}…, size`,
+    ])
+  })
+
   it("fails, saying why, when an agent driving it is refused the run: in words of its own for an answer only a person gives", async () => {
     const forbidden = (reason: "personOnlyChoice" | "agentAccessOff") =>
       caseReport('<Run id="fix" command="fix" />', "fix", {

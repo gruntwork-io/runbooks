@@ -15,6 +15,9 @@ const scanning = (characters: string, run: boolean): RegExp =>
 
 const SCANS = new WeakMap<RegExp, RegExp>()
 
+/** Characters go-yaml and yaml read otherwise. go-yaml ends a line at a lone carriage return, U+0085, U+2028 and U+2029, skips a byte order mark at the start of any line, and reads a file as UTF-16, which holds NULs, when it starts like one. */
+export const YAML_READ_OTHERWISE = /[\0\u0085\u2028\u2029]|\r(?!\n)|(?!^)\uFEFF/
+
 export interface CharacterAt {
   readonly index: number
   readonly text: string
@@ -104,16 +107,90 @@ export function markedInvisible(text: string): string {
 
 const ESCAPE = "\u001b"
 
-const COLOUR_SEQUENCE = new RegExp(`${ESCAPE}\\[[0-9;]*m`, "gu")
+const COLOUR_SEQUENCE = new RegExp(`${ESCAPE}\\[([0-9;]*)m`, "gu")
 
+/** Sequences with no text between them: only what the last one leaves is seen. */
+const COLOUR_RUN = new RegExp(`(?:${COLOUR_SEQUENCE.source})+`, "gu")
+
+const RESET = `${ESCAPE}[0m`
+
+interface Colours {
+  readonly text: string | undefined
+  readonly background: string | undefined
+}
+
+/** Some terminals drop a sequence's codes after these, such as a reset. */
+const MAX_CODES = 16
+
+const CUBE = [0, 95, 135, 175, 215, 255]
+
+/** The colour as its red, green and blue. A terminal's theme picks the first 16 of the palette, so those are a number, one for a colour's dark and bright shade: terminals turn one into the other for bold, blinking or reversed text. */
+function extendedColour([first = 0, ...rest]: ReadonlyArray<number>): string {
+  if (rest.length > 0) return [first, ...rest].join(";")
+  if (first < 16) return String(first % 8)
+  const grey = first * 10 - 2312
+  if (first > 231) return [grey, grey, grey].join(";")
+  return [36, 6, 1].map((step) => CUBE[Math.floor((first - 16) / step) % 6]).join(";")
+}
+
+/** What a sequence's codes leave. Undefined for one that conceals the text after it (8), or that terminals read differently, so that some may. */
+function coloursAfter(codes: ReadonlyArray<number>, before: Colours): Colours | undefined {
+  let { text, background } = before
+  if (codes.length > MAX_CODES) return undefined
+  for (let at = 0; at < codes.length; at++) {
+    const code = codes[at] || 0
+    const tens = Math.floor(code / 10)
+    const named = code % 10 > 7 ? undefined : String(code % 10)
+    if (code === 8 || code === 58 || code > 107) return undefined
+    if (code === 0) text = background = undefined
+    else if (code === 39) text = undefined
+    else if (code === 49) background = undefined
+    else if (code === 38 || code === 48) {
+      const size = { 2: 3, 5: 1 }[codes[at + 1] ?? 0]
+      const values = codes.slice(at + 2, at + 2 + (size ?? 0))
+      if (values.length !== size || !values.every((value) => value <= 255)) return undefined
+      if (code === 38) text = extendedColour(values)
+      else background = extendedColour(values)
+      at += 1 + size
+    } else if (named !== undefined && (tens === 3 || tens === 9)) text = named
+    else if (named !== undefined && (tens === 4 || tens === 10)) background = named
+  }
+  return { text, background }
+}
+
+/** What a run leaves, or undefined when a terminal may hide the text after it. */
+function coloursAfterRun(run: string, before: Colours): Colours | undefined {
+  let colours = before
+  for (const [, codes = ""] of run.matchAll(COLOUR_SEQUENCE)) {
+    const next = coloursAfter(
+      codes.split(";").map((code) => Number.parseInt(code, 10)),
+      colours,
+    )
+    if (next === undefined) return undefined
+    colours = next
+  }
+  return colours.text !== undefined && colours.text === colours.background ? undefined : colours
+}
+
+/** The text with its colours, which end with it, so that none is left for what is printed next. */
 export function markedKeepingColour(text: string): string {
   let kept = ""
   let from = 0
-  for (const found of text.matchAll(COLOUR_SEQUENCE)) {
-    kept += markedInvisible(text.slice(from, found.index)) + found[0]
-    from = found.index + found[0].length
+  let colours: Colours = { text: undefined, background: undefined }
+  const keeps = (run: string, index: number): boolean => {
+    const next = coloursAfterRun(run, colours)
+    if (next === undefined) return false
+    kept += markedInvisible(text.slice(from, index)) + run
+    colours = next
+    from = index + run.length
+    return true
   }
-  return kept + markedInvisible(text.slice(from))
+  for (const { 0: run, index } of text.matchAll(COLOUR_RUN)) {
+    if (keeps(run, index)) continue
+    for (const one of run.matchAll(COLOUR_SEQUENCE)) keeps(one[0], index + one.index)
+  }
+  const open = colours.text !== undefined || colours.background !== undefined
+  return kept + markedInvisible(text.slice(from)) + (open ? RESET : "")
 }
 
 export function markedOneLine(text: string): string {

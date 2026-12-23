@@ -1927,7 +1927,6 @@ describe("git a test starts", () => {
       "e2e/x.spec.ts",
       "packages/core/src/test-utils/x.ts",
       "packages/platform-node/src/integration/x/y.ts",
-      "packages/platform-node/src/fixtures/credentialFake.ts",
       "blocks/x/fixtures/y.ts",
     ])
       expect(TEST_FILE.test(file), file).toBe(true)

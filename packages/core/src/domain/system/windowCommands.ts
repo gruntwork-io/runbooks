@@ -14,8 +14,6 @@ export interface CommandRelay<C extends string> {
   readonly watch: Stream.Stream<{ readonly command: C }, Forbidden, Caller>
 }
 
-export type WindowCommandRelay = CommandRelay<WindowCommand>
-
 const personOnly = (command: EngineCommand["_tag"]) =>
   Effect.gen(function* () {
     const { origin } = yield* Caller

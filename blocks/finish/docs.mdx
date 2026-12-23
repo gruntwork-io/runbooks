@@ -115,7 +115,7 @@ A runbook can have more than one `<Finish>`, for example one at the end of each 
 
 {/* End of the props table. */}
 
-Folding a Finish block hides its next steps until the user opens it again, and skips [the celebration](#the-celebration). More on [block outputs](/authoring/blocks/check/#block-outputs) in the Check docs, and, in the Command docs, [run order](/authoring/blocks/command/#run-order) (`dependsOn`, `exclusive`), [variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks) (`envFrom`) and [setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
+Folding a Finish block hides its next steps until the user opens it again. More on [block outputs](/authoring/blocks/check/#block-outputs) in the Check docs, and, in the Command docs, [run order](/authoring/blocks/command/#run-order) (`dependsOn`, `exclusive`), [variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks) (`envFrom`) and [setting variables with env](/authoring/blocks/command/#setting-variables-with-env).
 
 ### Deprecated props
 
@@ -136,8 +136,7 @@ When the runbook is finished, confetti bursts from the bottom corners of the win
 - It never blocks the page: clicks go straight through it.
 - Press **Escape**, or click anywhere, to clear it at once.
 - It is skipped when the operating system is set to reduce motion (`prefers-reduced-motion`). The block still shows the success message and the next steps.
-- It happens each time the block goes from not finished to finished, including a successful re-run of the final check. It doesn't replay for a block that was already finished when the window drew it.
-- A block with `autoCollapse` folds as it finishes, so it doesn't celebrate, nor when the user opens it again.
+- It happens once in a session, the first time a `<Finish>` block passes. Running it again, a second `<Finish>` block, or opening a finished session again shows the success message and the next steps, with no confetti.
 
 ## Instruction mode
 

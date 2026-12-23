@@ -2,11 +2,11 @@
 import type { Effect } from "effect"
 import { Config, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
+import { ConfigError, ConfigWarning, MAX_ERRORS } from "@runbooks/core/document/configError"
 import { OutputView } from "@runbooks/core/protocol"
+import { Assertion, ExpectedStatus } from "./testFile.ts"
 
 export const CLI_NAME = "runbooks"
-export const CLI_ALIASES = ["runbooks-test"] as const
 
 export type CommandName = "test" | "validate" | "mcp"
 
@@ -184,22 +184,26 @@ export const CliFailure = Schema.Union([
 ])
 export type CliFailure = typeof CliFailure.Type
 
-export const ExpectedStatus = Schema.Literals([
-  "success",
-  "fail",
-  "warn",
-  "blocked",
-  "ready",
-  "skip",
-  "hidden",
-  "config_error",
+export { ExpectedStatus }
+
+export const StepActual = Schema.Literals([
+  ...ExpectedStatus.literals,
+  "shown",
+  "idle",
+  "running",
+  "cancelled",
+  "timeout",
+  "missing",
 ])
-export type ExpectedStatus = typeof ExpectedStatus.Type
+export type StepActual = typeof StepActual.Type
+
+const AssertionType = Schema.Literals(Assertion.members.map((member) => member.fields.type.literal))
+export type AssertionType = typeof AssertionType.Type
 
 const Millis = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 export const AssertionReport = Schema.Struct({
-  type: Schema.String,
+  type: AssertionType,
   passed: Schema.Boolean,
   message: Schema.optionalKey(Schema.String),
 })
@@ -207,8 +211,8 @@ export const AssertionReport = Schema.Struct({
 export const StepReport = Schema.Struct({
   block: Schema.String,
   expected: ExpectedStatus,
-  /** What the block did: success, warn, fail, blocked, ready, skip, hidden, shown, config_error, idle, running, cancelled, timeout or missing. */
-  actual: Schema.String,
+  /** What the block did. A later version may write a value `StepActual` lacks, so decoding takes any string. */
+  actual: Schema.Union([StepActual, Schema.String]),
   passed: Schema.Boolean,
   exitCode: Schema.optionalKey(Schema.Int),
   durationMillis: Millis,
@@ -229,11 +233,13 @@ export const TestCaseReport = Schema.Struct({
 })
 export type TestCaseReport = typeof TestCaseReport.Type
 
+/** One more counts the parser's unlisted errors, and one the engine's. */
+const ReportedErrors = Schema.Array(ConfigError).check(Schema.isMaxLength(MAX_ERRORS + 2))
+
 export const RunbookTestReport = Schema.Struct({
   path: Schema.String,
   durationMillis: Millis,
-  /** At most MAX_ERRORS errors, then one that counts the parser's rest and one the engine's, each only if some are left out. */
-  errors: Schema.Array(ConfigError),
+  errors: ReportedErrors,
   warnings: Schema.Array(ConfigWarning),
   tests: Schema.Array(TestCaseReport),
 })
@@ -263,7 +269,9 @@ export const ValidateReport = Schema.Struct({
   runbooks: Schema.Array(
     Schema.Struct({
       path: Schema.String,
-      errors: Schema.Array(ConfigError),
+      errorCount: Count,
+      warningCount: Count,
+      errors: ReportedErrors,
       warnings: Schema.Array(ConfigWarning),
     }),
   ),

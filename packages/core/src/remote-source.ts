@@ -67,6 +67,8 @@ const UNSUPPORTED =
 
 class InvalidSource extends Error {}
 
+const lowerCased = (host: string) => host.toLowerCase() as Lowercase<string>
+
 export const parseRemoteSource = (
   raw: string,
   opts: ParseRemoteSourceOptions = {},
@@ -92,7 +94,7 @@ function parse(input: string, opts: ParseRemoteSourceOptions): ParsedRemoteSourc
 
 function parseHttpSource(input: string, opts: ParseRemoteSourceOptions): ParsedRemoteSource {
   const url = parseUrl(input)
-  const host = url.host.toLowerCase()
+  const host = lowerCased(url.host)
 
   const github = url.pathname.match(GITHUB_BROWSER_PATH)
   if (github && !isGitLabHost(host)) {
@@ -135,7 +137,7 @@ function parseShorthand(input: string, opts: ParseRemoteSourceOptions): ParsedRe
   }
 
   const [hostPart, ...rest] = address.split("/")
-  const host = hostPart!.toLowerCase()
+  const host = lowerCased(hostPart!)
   const segments = rest.filter(Boolean)
   if (segments.length < 2) {
     throw new InvalidSource(
@@ -157,11 +159,11 @@ function parseGitSource(source: string): ParsedRemoteSource {
   const { address, subdir, ref } = splitGoGetter(source)
 
   const scp = address.match(SCP_LIKE)
-  let host: string
+  let host: Lowercase<string>
   let repoPath: string
   let cloneURL: string
   if (scp) {
-    host = scp[2]!.toLowerCase()
+    host = lowerCased(scp[2]!)
     repoPath = scp[3]!
     cloneURL = address
   } else {
@@ -174,7 +176,7 @@ function parseGitSource(source: string): ParsedRemoteSource {
           : UNSUPPORTED,
       )
     }
-    host = url.host.toLowerCase()
+    host = lowerCased(url.host)
     repoPath = url.pathname
     const user = protocol === "ssh:" && url.username ? `${url.username}@` : ""
     cloneURL = `${protocol}//${user}${host}${url.pathname.replace(/\/+$/, "")}`
@@ -186,7 +188,7 @@ function parseGitSource(source: string): ParsedRemoteSource {
 }
 
 function repoSource(
-  host: string,
+  host: Lowercase<string>,
   ownerRepoPath: string,
   extra: { ref?: string | undefined; path?: string | undefined } = {},
 ): ParsedRemoteSource {
@@ -202,7 +204,7 @@ function repoSource(
 }
 
 function browserSource(
-  host: string,
+  host: Lowercase<string>,
   ownerRepoPath: string,
   rawRefAndPath: string,
 ): ParsedRemoteSource {

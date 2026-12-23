@@ -17,7 +17,7 @@ import {
 } from "../git/github-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
-import { shellWord, unsafeShellWord } from "../exec/blockEnv.ts"
+import { isSafeShellWord, shellWord } from "../exec/blockEnv.ts"
 
 export const DEFAULT_GITHUB_OAUTH_CLIENT_ID = "Ov23liDbtds8EmGws3np"
 
@@ -48,9 +48,7 @@ export const resolveOAuthClientId = (host: string, configured?: string): string 
 export const oauthUnavailableMessage = (host: string): string =>
   `Sign-in with GitHub isn't set up for ${host}: it needs the client ID of an OAuth app registered on that instance, ` +
   `and the block's oauthClientId gives none for ${host}. Use a personal access token instead` +
-  (unsafeShellWord(host) === undefined
-    ? `, or run: gh auth login --hostname ${shellWord(host)}`
-    : ".")
+  (isSafeShellWord(host) ? `, or run: gh auth login --hostname ${shellWord(host)}` : ".")
 
 export interface GitHubEnvCredential {
   readonly token: string

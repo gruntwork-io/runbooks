@@ -65,11 +65,15 @@ export type BehaviourChange =
   | "strictBoilerplateConfig"
   | "undeclaredOutputRead"
   | "filesPanelFillsWidth"
+  | "clonedTemplate"
+  | "dirPickerRepository"
+  | "celebratesOnce"
 
 interface Change {
   readonly before: string
   readonly after: string
   readonly unpinned?: string
+  readonly removes?: ReadonlyArray<`${string}.${string}`>
 }
 
 export const CHANGES: Record<BehaviourChange, Change> = {
@@ -96,7 +100,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   ambientCredentials: {
     before: "Ambient credential variables are loaded into every script",
-    after: "Stripped unless a credential block is named",
+    after: "Stripped unless a credential block is named, and a warning says so at load",
     unpinned:
       "The fixtures' tests already blank the credential variables they care about, and the runs that read credentials without naming a block use gh or az, which read their own config files, and are skipped in tests. The per-run environment builder (packages/core/src/engine/env.test.ts) tests the stripping.",
   },
@@ -118,7 +122,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   repository: {
     before: 'A pull request block on a page with two repositories uses the "active" one',
-    after: "Must name its repository",
+    after: "Must name its repository, and a warning says so at load",
   },
   scriptTemplates: {
     before: "A script's {{ .inputs.X }} and {{ .outputs.B.K }} are filled in before it runs",
@@ -294,9 +298,9 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   templateTimeLimit: {
     before: "A Template's or TemplateInline's render runs as long as it takes",
     after:
-      "A render past the command preview's time limit, 2 seconds, is stopped, and the block fails, saying the render took too long",
+      "A Template's render past a minute, and a TemplateInline's past 2 seconds, is stopped, and the block fails, saying the render took too long",
     unpinned:
-      "No fixture or old e2e spec renders a template for that long. blocks/template/block.test.ts stops a render that never ends, for a run and for the next files; blocks/template-inline/block.test.ts gives its renderer the limit, and fails a render stopped at it",
+      "No fixture or old e2e spec renders a template for that long. blocks/template/block.test.ts, on the test's clock, stops a render that never ends, for a run and for the next files, and ends one the person stops; blocks/template-inline/block.test.ts gives its renderer the limit, and fails a render stopped at it",
   },
   inheritedVariable: {
     before:
@@ -450,7 +454,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "A variable's `type` the form doesn't know reads as `string`, one of the seven in another case, such as `Enum`, as that type, a number or true/false `name` or `description` as its text, and an `order:` with no value as 0; the render check takes a dependency's or a `skip_files` entry's settings of another kind, and Boilerplate refuses them as it renders",
     after:
-      "A setting Boilerplate refuses is a configuration error at its line, saying what to write: any `type` but `string`, `int`, `float`, `bool`, `list`, `map` or `enum` in lowercase, or none, which is `string`; a `name` or `description` that isn't text; an `order` that isn't a whole number; `options:` on a variable that isn't an `enum`. Each is an error in an `<Inputs>` form and a `<Template>` form, and now in a dependency's variables too, in an entry of `dependencies` and in its own `boilerplate.yml`, which the render check reads: the form already refused `options:` on a variable that isn't an `enum`, so only a dependency's is new. A `<Template>` also reads each dependency's and `skip_files` entry's settings, and the `boilerplate.yml` of each dependency whose `template-url` names its folder without a value, such as `./shared` or `{{ templateFolder }}/../shared`, when the runbook opens, even one its `skip` skips. A dependency whose `template-url` holds a value, such as `{{ .Folder }}/shared`, is checked when the template renders. In a dependency, an enum's options from a block's output are newly refused, since Runbooks fills in none there; so, in a dependency's own `boilerplate.yml`, are `{ value, label }` options and an empty list, and, in either, `validations` that aren't a list. `Enum` says to write `enum`, and `name: 7` to write `\"7\"`",
+      "A setting Boilerplate refuses is a configuration error at its line, saying what to write: any `type` but `string`, `int`, `float`, `bool`, `list`, `map` or `enum` in lowercase, or none, which is `string`; a `name` or `description` that isn't text, such as an unquoted date or a number with `_`; an `order` that isn't a whole number; `options:` on a variable that isn't an `enum`. Each is an error in an `<Inputs>` form and a `<Template>` form, and now in a dependency's variables too, in an entry of `dependencies` and in its own `boilerplate.yml`, which the render check reads: the form already refused `options:` on a variable that isn't an `enum`, so only a dependency's is new. A `<Template>` also reads each dependency's and `skip_files` entry's settings, and the `boilerplate.yml` of each dependency whose `template-url` names its folder without a value, such as `./shared` or `{{ templateFolder }}/../shared`, when the runbook opens, even one its `skip` skips. A dependency whose `template-url` holds a value, such as `{{ .Folder }}/shared`, is checked when the template renders. In a dependency, an enum's options from a block's output are newly refused, since Runbooks fills in none there; so, in a dependency's own `boilerplate.yml`, are `{ value, label }` options and an empty list, and, in either, `validations` that aren't a list. `Enum` says to write `enum`, and `name: 7` to write `\"7\"`",
   },
   undeclaredOutputRead: {
     before:
@@ -467,6 +471,26 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "The panel takes all the width the runbook leaves it, at least 25rem, with no upper bound, and it shows and hides at once, with no slide",
     unpinned:
       "No baseline fixture or old e2e spec reads the panel's width above 25rem or the length of its slide: the old specs that open it drag the runbook's width, which e2e/resize-runbook.spec.ts covers.",
+  },
+  clonedTemplate: {
+    before:
+      "A Template's dependency, or its path, may be in a repository a GitClone cloned, and a dependency's template-url may be one the renderer can never take, both found only when the template renders",
+    after:
+      "It is a configuration error when the runbook opens, which says to copy the files into the runbook's folder: it names the clone, or says that the address is on the web, absolute or in the output folder",
+    unpinned:
+      "No baseline fixture reads a template from a clone or has such an address: blocks/template/block.test.ts holds the errors, blocks/template/testdata/cloned runs through `runbooks test`, and e2e/template.spec.ts opens it.",
+  },
+  dirPickerRepository: {
+    before: "A DirPicker names the block whose repository it lists in gitCloneId",
+    after: "It names it in repository, as every other block that works in a repository does",
+    unpinned: "No baseline fixture or old e2e spec has a DirPicker with gitCloneId.",
+    removes: ["DirPicker.gitCloneId"],
+  },
+  celebratesOnce: {
+    before: "Confetti each time a Finish block goes from not finished to finished, a re-run too",
+    after: "Confetti once a session, the first time a Finish block passes",
+    unpinned:
+      "No baseline fixture runs a passed Finish again. packages/app-renderer/src/live.test.ts tests the new behaviour.",
   },
 }
 

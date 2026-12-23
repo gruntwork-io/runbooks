@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { ConfigError, ConfigWarning, type Location } from "./configError.ts"
-import { groupIssues, issueSpots, issueWhere } from "./issueGroups.ts"
+import { groupIssues, issueSpots, issueWhere, tallyProblems } from "./issueGroups.ts"
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 const OTHER = "/work/demo/templates/a.yml"
@@ -100,6 +100,23 @@ describe("grouping issues", () => {
     const [plain] = groupIssues([warning(1)], RUNBOOK)
     expect(plain && "expected" in plain).toBe(false)
     expect(plain && "suggestion" in plain).toBe(false)
+  })
+})
+
+describe("the number of a runbook's problems", () => {
+  it("counts a problem several blocks list once, one that stands for the rest as all of them, and errors apart from warnings", () => {
+    expect(
+      tallyProblems([
+        error(1),
+        error(1),
+        error(2),
+        error(30, { message: "And 4 more.", rest: 4 }),
+        warning(1),
+        warning(1),
+        warning(40, { message: "And 9 more.", rest: 9 }),
+      ]),
+    ).toEqual({ errors: 6, warnings: 10 })
+    expect(tallyProblems([])).toEqual({ errors: 0, warnings: 0 })
   })
 })
 
