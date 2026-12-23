@@ -3533,6 +3533,10 @@ export function makeCredentials(
             (error) => error.kind === "notSignedIn" || error.kind === "expired",
             (lost) => loginLost(credential, opened.value, state, turn, lost),
           ),
+          // A sign-out ends the provider's process, and the call fails with that end.
+          Effect.mapError((error) =>
+            credential.signingOut > 0 ? noLongerReady(credential) : error,
+          ),
         )
         const now = yield* Clock.currentTimeMillis
         const given = yield* host.update((emit) => {
