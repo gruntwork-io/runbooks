@@ -98,7 +98,13 @@ export { MAX_TYPED_TARGET } from "../credential/provider.ts"
 
 export { providerWords } from "../credential/lifecycle.ts"
 
-export { MAX_UNMET_NAME, signInFixes, unmetName, whyUnreached } from "../credential/lifecycle.ts"
+export {
+  machineLogin,
+  MAX_UNMET_NAME,
+  signInFixes,
+  unmetName,
+  whyUnreached,
+} from "../credential/lifecycle.ts"
 
 export { canSignInWith } from "../credential/lifecycle.ts"
 

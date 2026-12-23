@@ -1129,6 +1129,48 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.calls).toBe(0)
   })
 
+  it.each(["serviceAccount", "role"] as const)(
+    "offers no sign-in to a tenant for a login of the kind %s, though its row needs MFA",
+    async (kind) => {
+      const machine: FakeScript = {
+        ...AZURE_FAKE,
+        logins: AZURE_FAKE.logins.map((login) =>
+          login.token === SECRET
+            ? { ...login, kind, access: { tenant: [CONTOSO, FABRIKAM] } }
+            : login,
+        ),
+      }
+      const seen = await trusted(
+        ROWS,
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "azure", "SignedOut")
+            yield* signInWithSecret(s, "azure")
+            yield* choose(s, "azure", "subscription", null)
+            yield* once(s, "azure", "Ready")
+            yield* ran(s, "pick")
+            const rows = yield* rowsWhen(s, (all) => all[1]?.status === "needsMfa")
+            return {
+              rows,
+              refused: yield* act(s, "azure", { _tag: "SignInTo", role: "billing" }),
+              calls: s.calls().filter((call) => call.method === "signInTo").length,
+            }
+          }),
+        {},
+        undefined,
+        machine,
+      )
+      expect(seen.rows?.[1]?.status).toBe("needsMfa")
+      expect(seen.refused).toEqual({
+        _tag: "NotOffered",
+        field: "role",
+        value: "billing",
+        offered: [],
+      })
+      expect(seen.calls).toBe(0)
+    },
+  )
+
   it("keeps the block Ready as it was when the sign-in to a tenant fails, the row saying why", async () => {
     const failing: FakeScript = {
       ...AZURE_FAKE,

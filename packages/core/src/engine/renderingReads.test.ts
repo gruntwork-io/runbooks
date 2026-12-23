@@ -11,6 +11,7 @@ import {
   type ViewInput,
 } from "@runbooks/blocks-core/contract"
 import type { Blocker } from "@runbooks/blocks-core/status"
+import type { IdentityKind, ReachStatus } from "../credential/provider.ts"
 import { RenderError } from "../errors/index.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
@@ -954,29 +955,31 @@ describe("a sign-in that renews after a run was checked", () => {
   })
 })
 
-const reaching = (kind: "user" | "servicePrincipal") => (): ScriptedProvider => ({
-  info: {
-    methods: [{ name: "sso", label: "SSO", fields: [] }],
-    levels: [{ name: "account", label: "Account", chosen: "afterSignIn", reach: true }],
-    sources: [],
-    requirements: [],
-    names: ["CLOUD_TOKEN"],
-  },
-  detect: () =>
-    Effect.succeed(
-      Option.some({
-        identity: {
-          principal: "me",
-          kind,
-          method: "sso",
-          targets: { account: { id: "own", name: "own" } },
-        },
-        source: "env",
-      }),
-    ),
-  env: Effect.succeed({ values: [], expiresAt: Option.none() }),
-  reach: (_level, ids) => Effect.succeed(ids.map((id) => ({ id, status: "reachable" }))),
-})
+const reaching =
+  (kind: IdentityKind, status: ReachStatus = "reachable") =>
+  (): ScriptedProvider => ({
+    info: {
+      methods: [{ name: "sso", label: "SSO", fields: [] }],
+      levels: [{ name: "account", label: "Account", chosen: "afterSignIn", reach: true }],
+      sources: [],
+      requirements: [],
+      names: ["CLOUD_TOKEN"],
+    },
+    detect: () =>
+      Effect.succeed(
+        Option.some({
+          identity: {
+            principal: "me",
+            kind,
+            method: "sso",
+            targets: { account: { id: "own", name: "own" } },
+          },
+          source: "env",
+        }),
+      ),
+    env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+    reach: (_level, ids) => Effect.succeed(ids.map((id) => ({ id, status }))),
+  })
 
 const LABEL_ID = "{{ .outputs.src.Label }}"
 
@@ -1102,6 +1105,48 @@ describe("a run that needs a role whose id renders", () => {
         { providers: { cloud: reaching(kind) }, machineLoginTargets: "ignore" },
       )
     })
+})
+
+describe("a run that needs a role the sign-in can't reach, where a machine login's targets are ignored", () => {
+  const pressed = async (kind: IdentityKind, options: Options) => {
+    let result: unknown
+    await withEngine(
+      needsRole(false, "111"),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        yield* rb.engine.actOnCredential({ ...rb.target("cloud"), action: { _tag: "Confirm" } })
+        yield* settle
+        result = yield* rb.run()
+      }),
+      { ...options, providers: { cloud: reaching(kind, "noAccess") } },
+    )
+    return result
+  }
+
+  const refused = {
+    _tag: "Refused",
+    reason: {
+      _tag: "Blocked",
+      by: [{ _tag: "TargetUnreachable", block: blockId("cloud"), role: "billing" }],
+    },
+  }
+
+  it.each(["servicePrincipal", "serviceAccount", "role"] as const)(
+    "starts for a %s",
+    async (kind) => {
+      expect(await pressed(kind, { machineLoginTargets: "ignore" })).toMatchObject({
+        _tag: "Started",
+      })
+    },
+  )
+
+  it("is refused for a user, whose login can sign in to the target", async () => {
+    expect(await pressed("user", { machineLoginTargets: "ignore" })).toEqual(refused)
+  })
+
+  it("is refused for a machine login where the targets are checked", async () => {
+    expect(await pressed("serviceAccount", {})).toEqual(refused)
+  })
 })
 
 describe("a run that reads a form nobody has submitted, while a field of it renders", () => {

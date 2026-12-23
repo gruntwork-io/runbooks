@@ -91,7 +91,7 @@ import {
   type Outcome,
 } from "@runbooks/blocks-core/status"
 import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
-import { CredentialAction, holdsRun, targetText } from "../credential/lifecycle.ts"
+import { CredentialAction, holdsRun, machineLogin, targetText } from "../credential/lifecycle.ts"
 import {
   holdContaining,
   holdDifferences,
@@ -101,7 +101,7 @@ import {
 } from "../credential/heldRequest.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { ShownState } from "../credential/shownState.ts"
-import type { CredentialEnv } from "../credential/provider.ts"
+import type { CredentialEnv, IdentityKind } from "../credential/provider.ts"
 import { type ConfigError, ConfigWarning, MAX_ERRORS, type Span } from "../document/configError.ts"
 import { type FoundError, FoundErrors } from "../document/foundErrors.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
@@ -3891,8 +3891,10 @@ const openSession = Effect.fnUntraced(function* (
     return signIn === undefined || wanted.length === 0 ? undefined : { signIn, wanted }
   }
 
-  const ignoresTargetsOf = (state: { readonly identity: { readonly kind: string } }): boolean =>
-    options.machineLoginTargets === "ignore" && state.identity.kind === "servicePrincipal"
+  const ignoresTargetsOf = (state: {
+    readonly identity: { readonly kind: IdentityKind }
+  }): boolean =>
+    options.machineLoginTargets === "ignore" && machineLogin(state.identity.kind) !== undefined
 
   const targetBlockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
     const needed = rolesNeededBy(slot)

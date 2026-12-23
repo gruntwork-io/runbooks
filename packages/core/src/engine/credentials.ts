@@ -38,6 +38,7 @@ import {
   type CredentialStateTag,
   MAX_ROW_NAME,
   type LevelChoice,
+  machineLogin,
   MAX_FORM_TARGETS,
   type MethodLookView,
   type MethodView,
@@ -2544,9 +2545,8 @@ export function makeCredentials(
     state: Ready,
     role: string,
   ): { readonly row: FixableWithRealId } | { readonly offered: ReadonlyArray<string> } => {
-    // A service principal has no user to sign in again.
     const fixable =
-      state.identity.kind === "servicePrincipal"
+      machineLogin(state.identity.kind) !== undefined
         ? []
         : (state.reach ?? []).filter(isFixable).flatMap((row) => {
             const real = credential.reachIds.get(roleKey(row.role))

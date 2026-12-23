@@ -30,6 +30,7 @@ import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   type BlockView,
   canSignInWith,
+  machineLogin,
   MAX_FORM_TARGETS,
   MAX_TYPED_TARGET,
   markedOneLine,
@@ -342,9 +343,9 @@ export function AuthView({
         </>
       )
     case "Ready": {
-      const person = state.identity.kind !== "servicePrincipal"
+      const machine = machineLogin(state.identity.kind)
       const signInTo = (state.reach ?? []).flatMap((row) =>
-        person && row.id !== undefined && signInFixes(row.status)
+        machine === undefined && row.id !== undefined && signInFixes(row.status)
           ? [
               [
                 `Sign in to ${tenantName(row)}`,
@@ -358,7 +359,7 @@ export function AuthView({
           : [],
       )
       const cannotSignIn =
-        !person &&
+        machine !== undefined &&
         (state.reach ?? []).some(
           (row) => row.status !== "invalid" && whyUnreached(row.status) !== undefined,
         )
@@ -369,8 +370,7 @@ export function AuthView({
           {state.reach === undefined ? null : <TenantRows rows={state.reach} onPage={onPage} />}
           {cannotSignIn ? (
             <p className="block-status">
-              A service principal can&apos;t sign in to another tenant here. Give it access to the
-              tenants it needs, then Check again.
+              {`${machine} can't sign in to another tenant here. Give it access to the tenants it needs, then Check again.`}
             </p>
           ) : null}
           <Buttons

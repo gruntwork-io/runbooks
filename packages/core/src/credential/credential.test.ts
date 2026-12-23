@@ -13,6 +13,7 @@ import {
   MAX_UNMET_NAME,
   MethodLookView,
   RowStatus,
+  machineLogin,
   holdsRun,
   providerWords,
   signInFixes,
@@ -440,6 +441,19 @@ describe("credential lifecycle", () => {
     })
     expect(Schema.decodeUnknownSync(json)(wire)._tag).toBe("RequirementNotMet")
   })
+
+  it.each([
+    ["user", undefined],
+    ["guest", undefined],
+    ["servicePrincipal", "A service principal"],
+    ["serviceAccount", "A service account"],
+    ["role", "A role"],
+  ] as const)(
+    "names a login of the kind %s only when no person can sign in with it",
+    (kind, named) => {
+      expect(machineLogin(kind)).toBe(named)
+    },
+  )
 })
 
 describe("the sizes a person is promised", () => {

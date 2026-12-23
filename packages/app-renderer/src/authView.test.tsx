@@ -3505,6 +3505,15 @@ describe("the tenant rows of a service principal", () => {
     ])
   })
 
+  it.each([
+    ["role", "A role"],
+    ["serviceAccount", "A service account"],
+  ])("offers no sign-in to a login of the kind %s either, and names it", (kind, named) => {
+    drawn({ _tag: "Ready", identity: { ...IDENTITY, kind }, source: "env", reach: ROWS })
+    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
+    expect(screen.getByText(HINT.replace("A service principal", named))).toBeDefined()
+  })
+
   it("says nothing of it when every tenant answers, and a user's login offers the sign-in", () => {
     drawn({
       _tag: "Ready",
