@@ -39,6 +39,7 @@ const RULES = [
   "held-value-revealed-outside-engine-values",
   "forge-cli-outside-owner",
   "template-action-outside-owner",
+  "temporary-folder-outside-owner",
 ]
 
 interface Finding {
@@ -1365,6 +1366,78 @@ describe("template-action-outside-owner", () => {
     )
     expect(found[0]?.message).toBe(
       "This looks for a template's braces in a text by hand. Only packages/core/src/document/valueTemplate.ts does: ask holdsAction, holdsBraces, actionSpans, escapedActions or outputNamed.",
+    )
+  })
+})
+
+describe("temporary-folder-outside-owner", () => {
+  const RULE = "temporary-folder-outside-owner"
+  const found = (files: Record<string, string>) => lint(files).filter(({ rule }) => rule === RULE)
+
+  it("reports a call, an import, a taken-out name and an own version of what makes a temporary folder", () => {
+    const makes = [
+      'import { mkdtempSync } from "node:fs"',
+      "export const a = (fs: any) => fs.mkdtemp",
+      'export const b = (fs: any) => fs["mkdtempDisposable"]',
+      "export const c = ({ mkdtemp }: any) => mkdtemp",
+      "export const d = { mkdtemp: mkdtempSync }",
+    ].join("\n")
+    const files = ["packages/core/src/a.ts", "blocks/template/block.ts", "packages/cli/src/a.ts"]
+    for (const file of files) {
+      const reported = found({ [file]: makes })
+      expect(brief(reported)).toEqual([1, 2, 3, 4, 5].map((line) => `${RULE} ${file}:${line}`))
+      expect(reported[0]?.message).toStartWith("mkdtempSync makes a temporary folder")
+      expect(reported[0]?.message).toContain(
+        "Make it with temporaryFolder (packages/core/src/services/FileSystem.ts)",
+      )
+    }
+  })
+
+  it("reports the plain file system, and the git client over it, in the command and in a layer", () => {
+    const FILES =
+      'import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"\nexport const a = NodeFileSystemLive\n'
+    const GIT =
+      'import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"\nexport const a = GitCliClientLive\n'
+    const reported = found({
+      "packages/cli/src/main.ts": FILES,
+      "packages/cli/src/more.ts": GIT,
+      "packages/platform-node/src/layers/Other.ts": FILES,
+      "packages/platform-node/src/layers/All.ts":
+        'import * as files from "./NodeFileSystem.ts"\nexport const a = files.NodeFileSystemLive\n',
+      "packages/cli/src/atOnce.ts": FILES,
+      "packages/cli/src/a.test.ts": FILES,
+      "packages/platform-node/src/layers/GitCliClient.ts": FILES,
+      "packages/platform-node/src/layers/VcsCredentialsLive.ts": GIT,
+      "packages/app-main/src/engine.ts": FILES + GIT.replaceAll(" a ", " b "),
+    })
+    expect(brief(reported).sort()).toEqual([
+      `${RULE} packages/cli/src/main.ts:1`,
+      `${RULE} packages/cli/src/more.ts:1`,
+      `${RULE} packages/platform-node/src/layers/All.ts:2`,
+      `${RULE} packages/platform-node/src/layers/Other.ts:1`,
+    ])
+    expect(reported[0]?.message).toContain("packages/cli/src/atOnce.ts doesn't list")
+  })
+
+  it("leaves each file that removes the folder itself, tests, their support and files outside the packages alone", () => {
+    const makes = 'import { mkdtempSync } from "node:fs"\nexport const a = mkdtempSync\n'
+    const owners = [
+      "packages/core/src/services/FileSystem.ts",
+      "packages/cli/src/atOnce.ts",
+      "packages/cli/src/mcp.ts",
+      "packages/app-main/src/system/cliInstall.ts",
+      "packages/platform-node/src/layers/NodeFileSystem.ts",
+      "packages/platform-node/src/layers/NodePluginProcess.ts",
+    ]
+    for (const owner of owners)
+      expect(readFileSync(path.join(REPO, owner), "utf8")).toContain("mkdtemp")
+    const others = [
+      "packages/cli/src/a.test.ts",
+      "packages/core/src/test-utils/a.ts",
+      "scripts/a.ts",
+    ]
+    expect(found(Object.fromEntries([...owners, ...others].map((file) => [file, makes])))).toEqual(
+      [],
     )
   })
 })

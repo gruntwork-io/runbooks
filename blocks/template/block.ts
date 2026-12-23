@@ -40,7 +40,7 @@ import {
 } from "@runbooks/core/domain/files/renderTimeLimit"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
-import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
+import { FileSystem, temporaryFolder } from "@runbooks/core/services/FileSystem"
 
 const DEFAULT_TARGET = "generated"
 
@@ -172,14 +172,6 @@ const failed = (message: string) => new TaskFailed({ message })
 
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
 
-const runFolder = (fs: FileSystemShape, prefix: string) =>
-  Effect.acquireRelease(
-    Effect.mapError(fs.mkdtemp(prefix), () =>
-      failed("Runbooks could not make a folder to render the template in."),
-    ),
-    (folder) => Effect.ignore(fs.rm(folder, { recursive: true, force: true })),
-  )
-
 const renderTemplate = (
   p: TemplateProps,
   reads: TaskReads,
@@ -189,7 +181,11 @@ const renderTemplate = (
     Effect.gen(function* () {
       const fs = yield* FileSystem
       const renderer = yield* BoilerplateRenderer
-      const copy = yield* runFolder(fs, "runbooks-template-")
+      const copy = yield* temporaryFolder("runbooks-template-").pipe(
+        Effect.mapError(() =>
+          failed("Runbooks could not make a folder to render the template in."),
+        ),
+      )
       const inCopy = (file: string): Effect.Effect<string, TaskFailed> => {
         const place = reads.runbookFolder?.placeOf(file)
         return place === undefined

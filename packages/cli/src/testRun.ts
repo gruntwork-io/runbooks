@@ -52,8 +52,9 @@ import {
   markedKeepingColour,
   markedOneLine,
 } from "@runbooks/core/document/invisible"
-import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { FileSystem, temporaryFolder } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
+import { STOPPED_BY } from "./cliFailure.ts"
 import type {
   AssertionReport,
   AssertionType,
@@ -1217,10 +1218,7 @@ const openInProcess =
   <R extends Registry>(options: RunOptions<R>, loaded: Loaded) =>
   (env: Readonly<Record<string, string>>, envPrefixes: ReadonlyMap<BlockId, string>) =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem
-      const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-test-"), (dir) =>
-        Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
-      )
+      const folder = yield* temporaryFolder("runbooks-test-")
       const environment = { ...options.env, ...env }
       const engine = yield* Layer.build(engineFor(options, folder, environment, envPrefixes))
       // Own scope: effect starts no fiber in a closing scope, so the log would miss SessionClosed.
@@ -1383,7 +1381,7 @@ const runCaseFrom = <R extends Registry, E, Q>(
     let failure: string | undefined
     for (const step of steps) {
       if (yield* Deferred.isDone(options.stop)) {
-        failure = "Stopped by Ctrl-C or SIGTERM."
+        failure = `Stopped by ${STOPPED_BY}.`
         break
       }
       const report = yield* runStep(
@@ -1454,7 +1452,7 @@ export const runTests = <R extends Registry>(
           name: test.name,
           outcome: "skipped",
           durationMillis: 0,
-          message: "Not run: stopped by Ctrl-C or SIGTERM.",
+          message: `Not run: stopped by ${STOPPED_BY}.`,
           steps: [],
           assertions: [],
         })

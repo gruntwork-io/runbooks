@@ -56,6 +56,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
 - A sign-in block a plugin serves, and the core's fake plugin, trim with `given`, `givenOf` or `trimLikeRust`, never `String.trim` (`no-restricted-properties`): a plugin trims as Rust does.
 - Only `packages/platform-node/src/layers/NodePluginProcess.ts` names a plugin binary (`plugin-binary-outside-owner`), and only `packages/core/src/domain/vcs/forgeCli.ts` starts `gh` and `glab`, each without the token variables that would stand in for its own sign-in (`forge-cli-outside-owner`).
+- A temporary folder is made with `temporaryFolder` (`packages/core/src/services/FileSystem.ts`), which removes it when its scope closes, and the command's files come from `recordingNodeFiles` (`packages/cli/src/atOnce.ts`), so a second Ctrl-C removes it too (`temporary-folder-outside-owner`, which names the few files that make one themselves and misses one made with `mkdir`).
 - Only `packages/app-renderer/src/live.ts` imports `@runbooks/ui/celebrate`, so the confetti bursts once a session, and only `packages/ui/` imports `canvas-confetti` (`celebrate-outside-owner`).
 - No unused file, export or dependency (knip); a new program goes in `entry` in `knip.json`, marked `!`.
 - No invisible character written literally: use an escape (`scripts/source/invisible-characters.test.ts`).

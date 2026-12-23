@@ -1293,7 +1293,7 @@ tests:
     expect(code).toBe(1)
     expect(Date.now() - started).toBeLessThan(5_000)
     expect(stderr).toContain("Press Ctrl-C again to stop at once.")
-    expect(stderr).toContain("Stopped by Ctrl-C or SIGTERM")
+    expect(stderr).toContain("Stopped by Ctrl-C, SIGTERM or a closed terminal")
     const report = decodeReport(JSON.parse(stdout))
     expect(report.failure).toEqual({ _tag: "Cancelled" })
     const [first, second] = report.runbooks[0]!.tests
@@ -1482,7 +1482,7 @@ tests:
     expect(report.failure).toEqual({ _tag: "Cancelled" })
     expect(report.runbooks).toEqual([])
     expect(stderr).toContain("Press Ctrl-C again to stop at once.")
-    expect(stderr).toContain("Stopped by Ctrl-C or SIGTERM")
+    expect(stderr).toContain("Stopped by Ctrl-C, SIGTERM or a closed terminal")
     expect(watch.reads.filter((at) => !at.startsWith(`a${path.sep}`))).toEqual([])
     expect(seen.runs).toBe(0)
     const opened = watch.folders.filter((made) => path.basename(made).startsWith("runbooks-open-"))

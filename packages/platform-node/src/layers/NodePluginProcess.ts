@@ -112,9 +112,10 @@ const verify = (
     })
     if (expected === undefined) return yield* notInstalled
     const spawnFailed = (error: Error) => new PluginSpawnFailed({ plugin, message: error.message })
-    const folder = yield* makeRunFolder(config).pipe(Effect.mapError(spawnFailed))
-    // Added before start's stop, so it runs after it: Windows can't remove a running program.
-    yield* Scope.addFinalizer(scope, removeFolder(folder, config.runFolders))
+    // Its release is added before start's stop, so it runs after it: Windows can't remove a running program.
+    const folder = yield* Effect.acquireRelease(makeRunFolder(config), (made) =>
+      removeFolder(made, config.runFolders),
+    ).pipe(Effect.mapError(spawnFailed), Scope.provide(scope))
     const copy = path.join(folder, name)
     yield* copyWhole(binary, copy).pipe(
       Effect.mapError(({ stage, error }) =>

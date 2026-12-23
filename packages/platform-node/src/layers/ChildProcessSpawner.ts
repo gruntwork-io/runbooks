@@ -336,6 +336,8 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           if (left && Date.now() < graceEnds) return
           clearInterval(watch)
           if (left) killGroup("SIGKILL")
+          // A process outside the group can hold them open, and Node goes on while one is.
+          for (const pipe of pipes) pipe.destroy()
           unfinished.delete(killGroup)
           stopping.delete(stopped)
           ended()

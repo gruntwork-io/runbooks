@@ -18,7 +18,7 @@ import {
 import { IDENTIFIER } from "../../document/envName.ts"
 import { LIMITS } from "../../engine/protocol.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
-import { FileSystem } from "../../services/FileSystem.ts"
+import { FileSystem, temporaryFolder } from "../../services/FileSystem.ts"
 import { type CutLine, linesCut, ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import { shellQuote, unsafeShellWord } from "./blockEnv.ts"
 import { LOG_CHANNELS, logChannelFiles, tagLogLine } from "./logChannels.ts"
@@ -205,10 +205,9 @@ export const runScript = (
       const runner = resolveScriptRunner(script, "")
 
       const fs = yield* FileSystem
-      const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-command-"), (made) =>
-        // A script can make its copy of the folder read-only.
-        Effect.ignore(fs.rm(made, { recursive: true, force: true, evenReadOnly: true })),
-      ).pipe(Effect.mapError(couldNot("make a folder for the script")))
+      const folder = yield* temporaryFolder("runbooks-command-").pipe(
+        Effect.mapError(couldNot("make a folder for the script")),
+      )
       const runbook = input.runbookFolder
       const copy = Option.getOrUndefined(runbook?.files ?? Option.none())
       const sourceFolder = `${folder}/source`
