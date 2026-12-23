@@ -59,14 +59,12 @@ function textAt(values: Values, code: string): string | undefined {
 
 /** boilerplate v0.17.1 takes a value given, else the dependency's default, else the config's. */
 function valuesOf(given: Readonly<Record<string, unknown>>, declared: ReadonlyArray<Variable>) {
-  const values: Record<string, unknown> = { ...given }
-  for (const variable of declared)
-    if (!Object.hasOwn(values, variable.name))
-      values[variable.name] = variable.default === undefined ? UNKNOWN : variable.default
-  for (const variable of declared)
-    if (typeof values[variable.name] === "string" && !TEXT_TYPES.has(variable.type))
-      values[variable.name] = UNKNOWN
-  return values
+  const values = new Map(Object.entries(given))
+  for (const { name, default: written = UNKNOWN } of declared)
+    if (!values.has(name)) values.set(name, written)
+  for (const { name, type } of declared)
+    if (typeof values.get(name) === "string" && !TEXT_TYPES.has(type)) values.set(name, UNKNOWN)
+  return Object.fromEntries(values)
 }
 
 function inherited(

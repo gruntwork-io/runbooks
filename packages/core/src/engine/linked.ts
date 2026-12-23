@@ -32,6 +32,7 @@ import {
   type ShownOptions,
   shownOptions,
 } from "../domain/boilerplate/options.ts"
+import { said } from "../domain/boilerplate/said.ts"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { type Held, hold, reveal, visible } from "./held.ts"
 import { fieldLabel } from "./label.ts"
@@ -94,12 +95,12 @@ export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string
   )
   const unfillable = Array.from(linked).flatMap(([name, value]) => {
     const many = tooManyParts(value)
-    if (many !== undefined) return [`The default of the field "${name}" ${many}`]
+    if (many !== undefined) return [`The default of the field "${said(name)}" ${many}`]
     for (const text of stringsIn(value)) {
       const part = unwrittenPart(text)
       if (part === undefined) continue
       const where = part.why === "unpaired" ? "" : ` at character ${part.at + 1}`
-      return [`The default of the field "${name}" holds ${WHY[part.why]}${where}.`]
+      return [`The default of the field "${said(name)}" holds ${WHY[part.why]}${where}.`]
     }
     return []
   })
@@ -120,14 +121,14 @@ export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string
     const path = loop
       .map(({ to, by }, at) =>
         at === 0
-          ? `"${to}"`
-          : `${by === "default" ? "which reads" : "whose showWhen reads"} "${to}"`,
+          ? `"${said(to)}"`
+          : `${by === "default" ? "which reads" : "whose showWhen reads"} "${said(to)}"`,
       )
       .join(", ")
     const why = loop.some(({ by }) => by === "showWhen")
       ? "a default can't read a field whose showWhen depends on it."
       : "a default can't read itself, or a field whose default reads it."
-    return [`The default of the field "${name}" reads ${path}: ${why}`]
+    return [`The default of the field "${said(name)}" reads ${path}: ${why}`]
   })
 }
 
@@ -452,6 +453,9 @@ const TOO_LONG = failed(
   `would come to more than ${LIMITS.maxValuesChars} characters, the most a form's values may hold`,
 )
 
+const notGiven = (block: string, key: string) =>
+  failed(`reads .outputs.${said(block)}.${said(key)}, which ${said(block)} did not give`)
+
 function partComesTo(
   field: string,
   part: Extract<NumberedPiece, { _tag: "Part" }>,
@@ -486,7 +490,7 @@ function partComesTo(
       const { read } = reads.field([name])
       // A name no field has may name what a loop or a `with` sets: the render decides.
       if (read === undefined) continue
-      if (read._tag === "Failed") return failed(`reads "${name}", which has an error`)
+      if (read._tag === "Failed") return failed(`reads "${said(name)}", which has an error`)
       if (read._tag === "Rendering") return read
       if (read._tag === "Waiting") {
         for (const [block, key] of read.outputs) if (!waiting.has(block)) waiting.set(block, key)
@@ -504,7 +508,7 @@ function partComesTo(
       }
       if (output === undefined) {
         if (guarded) continue
-        return failed(`reads .outputs.${block}.${key}, which ${block} did not give`)
+        return notGiven(block, key)
       }
       sensitive ||= output.sensitive
       given.set(block, (given.get(block) ?? new Map()).set(key, reveal(output)))
@@ -563,8 +567,7 @@ function readReference(
     const given = reads.output(reference.block, reference.key)
     if (given === "notRun")
       return { _tag: "Waiting", outputs: new Map([[reference.block, reference.key]]) }
-    if (given === undefined)
-      return failed(`reads ${written(reference)}, which ${reference.block} did not give`)
+    if (given === undefined) return notGiven(reference.block, reference.key)
     const text = reveal(given)
     return { _tag: "Read", sensitive: given.sensitive, root: text, text }
   }
@@ -572,17 +575,17 @@ function readReference(
   const { read, value } = reads.field(reference.path)
   if (read === undefined)
     return failed(
-      `reads ${written(reference)}, but no field of this form, or of the forms it reads, is named "${name}"`,
+      `reads ${written(reference.path)}, but no field of this form, or of the forms it reads, is named "${said(name)}"`,
     )
   switch (read._tag) {
     case "Failed":
-      return failed(`reads "${name}", which has an error`)
+      return failed(`reads "${said(name)}", which has an error`)
     case "Waiting":
     case "Rendering":
       return read
     case "Ready":
       if (value === undefined)
-        return failed(`reads ${written(reference)}, which "${name}" doesn't hold`)
+        return failed(`reads ${written(reference.path)}, which "${said(name)}" doesn't hold`)
       return {
         _tag: "Read",
         sensitive: read.value.sensitive,
@@ -592,10 +595,8 @@ function readReference(
   }
 }
 
-const written = (reference: Reference): string =>
-  reference._tag === "Input"
-    ? `.${reference.path.join(".")}`
-    : `.outputs.${reference.block}.${reference.key}`
+const written = (path: ReadonlyArray<string>): string =>
+  `.${path.map((name) => said(name)).join(".")}`
 
 function combine(
   field: Field,
@@ -787,8 +788,8 @@ export const waitMessages = (
 ): ReadonlyArray<string> =>
   Array.from(outputs, ([block, key]) =>
     what === "options"
-      ? `Waits for ${block} to run: the options are its output ${key}.`
-      : `Waits for ${block} to run: the ${what} reads its output ${key}.`,
+      ? `Waits for ${said(block)} to run: the options are its output ${said(key)}.`
+      : `Waits for ${said(block)} to run: the ${what} reads its output ${said(key)}.`,
   )
 
 export function linkedOptions(

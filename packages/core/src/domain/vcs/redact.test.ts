@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
+import { SCRUBBERS } from "../../test-utils/secretLeaks.ts"
 import {
   holdsInvisibleCharacter,
   INVISIBLE_CHARACTER,
@@ -54,21 +55,23 @@ describe("redactSecrets — shape regexes", () => {
   })
 })
 
+const HEADERS: ReadonlyArray<readonly [string, string]> = [
+  ["Authorization: Bearer fakeopaque0042", "Authorization: Bearer [REDACTED]"],
+  ["> authorization: basic eC1hY2Nlc3MtdG9rZW46ZmFrZQ==", "> authorization: basic [REDACTED]"],
+  ["Proxy-Authorization: Basic dXNlcjpmYWtl", "Proxy-Authorization: Basic [REDACTED]"],
+  ['{"Authorization":"token fakeopaque0042"}', '{"Authorization":"token [REDACTED]"}'],
+  ["{'authorization': 'fakeopaque0042', 'x': 1}", "{'authorization': '[REDACTED]', 'x': 1}"],
+  ["authorization=fakeopaque0042; path=/", "authorization=[REDACTED]; path=/"],
+  [
+    '{"Authorization": ["Basic eC1hY2Nlc3MtdG9rZW46ZmFrZQ=="]}',
+    '{"Authorization": ["Basic [REDACTED]"]}',
+  ],
+  ['"authorization": [ "fakeopaque0042" ]', '"authorization": [ "[REDACTED]" ]'],
+  ["authorization: [fakeopaque0042]", "authorization: [[REDACTED]]"],
+]
+
 describe("redactSecrets: an Authorization header's credentials", () => {
-  it.each([
-    ["Authorization: Bearer fakeopaque0042", "Authorization: Bearer [REDACTED]"],
-    ["> authorization: basic eC1hY2Nlc3MtdG9rZW46ZmFrZQ==", "> authorization: basic [REDACTED]"],
-    ["Proxy-Authorization: Basic dXNlcjpmYWtl", "Proxy-Authorization: Basic [REDACTED]"],
-    ['{"Authorization":"token fakeopaque0042"}', '{"Authorization":"token [REDACTED]"}'],
-    ["{'authorization': 'fakeopaque0042', 'x': 1}", "{'authorization': '[REDACTED]', 'x': 1}"],
-    ["authorization=fakeopaque0042; path=/", "authorization=[REDACTED]; path=/"],
-    [
-      '{"Authorization": ["Basic eC1hY2Nlc3MtdG9rZW46ZmFrZQ=="]}',
-      '{"Authorization": ["Basic [REDACTED]"]}',
-    ],
-    ['"authorization": [ "fakeopaque0042" ]', '"authorization": [ "[REDACTED]" ]'],
-    ["authorization: [fakeopaque0042]", "authorization: [[REDACTED]]"],
-  ])("redacts %s", (text, redacted) => {
+  it.each(HEADERS)("redacts %s", (text, redacted) => {
     expect(redactSecrets(text)).toBe(redacted)
   })
 
@@ -180,21 +183,25 @@ describe("what redaction looks past and what the window marks", () => {
   })
 })
 
+const PARAMETERS: ReadonlyArray<readonly [string, string]> = [
+  ["GET /api?token=fakeopaque0042&page=2", "GET /api?token=[REDACTED]&page=2"],
+  ["private_token=fakeopaque0042 sent", "private_token=[REDACTED] sent"],
+  ["https://user:fakepass0042@example.com/x", "https://[REDACTED]@example.com/x"],
+  ["ssh://deploy:fakepass0042@example.com:22/r", "ssh://[REDACTED]@example.com:22/r"],
+]
+
+const TOKEN_NAMES: ReadonlyArray<readonly [string, string]> = [
+  ["x-token=fakeopaque0042", "x-token=[REDACTED]"],
+  ["impersonated_token=fakeopaque0042", "impersonated_token=[REDACTED]"],
+  ["TOKEN=fakeopaque0042", "TOKEN=[REDACTED]"],
+]
+
 describe("redactSecrets: a token parameter and a URL's password", () => {
-  it.each([
-    ["GET /api?token=fakeopaque0042&page=2", "GET /api?token=[REDACTED]&page=2"],
-    ["private_token=fakeopaque0042 sent", "private_token=[REDACTED] sent"],
-    ["https://user:fakepass0042@example.com/x", "https://[REDACTED]@example.com/x"],
-    ["ssh://deploy:fakepass0042@example.com:22/r", "ssh://[REDACTED]@example.com:22/r"],
-  ])("redacts %s", (text, redacted) => {
+  it.each(PARAMETERS)("redacts %s", (text, redacted) => {
     expect(redactSecrets(text)).toBe(redacted)
   })
 
-  it.each([
-    ["x-token=fakeopaque0042", "x-token=[REDACTED]"],
-    ["impersonated_token=fakeopaque0042", "impersonated_token=[REDACTED]"],
-    ["TOKEN=fakeopaque0042", "TOKEN=[REDACTED]"],
-  ])("redacts %s, a name that ends in the word token", (text, redacted) => {
+  it.each(TOKEN_NAMES)("redacts %s, a name that ends in the word token", (text, redacted) => {
     expect(redactSecrets(text)).toBe(redacted)
   })
 
@@ -212,17 +219,19 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
   })
 })
 
+const COLOURED: ReadonlyArray<readonly [string, string]> = [
+  ["\x1b[1mtoken=fakeopaque0042", "\x1b[1mtoken=[REDACTED]"],
+  ["\x1b[0;31mtoken=fakeopaque0042\x1b[0m", "\x1b[0;31mtoken=[REDACTED]\x1b[0m"],
+  ["GET /api?token=fakeopaque0042\x1b[0m done", "GET /api?token=[REDACTED]\x1b[0m done"],
+  [
+    "\x1b[33mAuthorization: Bearer fakeopaque0042\x1b[0m",
+    "\x1b[33mAuthorization: Bearer [REDACTED]\x1b[0m",
+  ],
+  ["\x1b[31m" + "ghp_" + "a".repeat(36) + "\x1b[0m", "\x1b[31m[REDACTED]\x1b[0m"],
+]
+
 describe("redactSecrets: ANSI colour around a value", () => {
-  it.each([
-    ["\x1b[1mtoken=fakeopaque0042", "\x1b[1mtoken=[REDACTED]"],
-    ["\x1b[0;31mtoken=fakeopaque0042\x1b[0m", "\x1b[0;31mtoken=[REDACTED]\x1b[0m"],
-    ["GET /api?token=fakeopaque0042\x1b[0m done", "GET /api?token=[REDACTED]\x1b[0m done"],
-    [
-      "\x1b[33mAuthorization: Bearer fakeopaque0042\x1b[0m",
-      "\x1b[33mAuthorization: Bearer [REDACTED]\x1b[0m",
-    ],
-    ["\x1b[31m" + "ghp_" + "a".repeat(36) + "\x1b[0m", "\x1b[31m[REDACTED]\x1b[0m"],
-  ])("redacts the value in %j and keeps the sequences", (text, redacted) => {
+  it.each(COLOURED)("redacts the value in %j and keeps the sequences", (text, redacted) => {
     expect(redactSecrets(text)).toBe(redacted)
   })
 })
@@ -237,6 +246,70 @@ describe("redactSecrets: an invisible character just before ESC, a tab or a line
     const redacted = redactSecrets(text)
     expect(redacted).not.toContain("fakeopaque0042")
     expect(redacted.slice(redacted.length - kept.length)).toBe(kept)
+  })
+})
+
+describe("redactSecrets: a text redacted before", () => {
+  it("is the same redacted again", () => {
+    const cases = [
+      ...[...HEADERS, ...PARAMETERS, ...TOKEN_NAMES, ...COLOURED].map(([text]) => ({
+        text,
+        secrets: [],
+      })),
+      ...SCRUBBERS.redactSecrets.cases,
+    ]
+    const changed = cases.flatMap(({ text, secrets }) => {
+      const once = redactSecrets(text, secrets)
+      const twice = redactSecrets(once, secrets)
+      return twice === once ? [] : [{ once, twice }]
+    })
+    expect(changed).toEqual([])
+  })
+
+  it("is the same redacted again, whatever stands around a header's value", () => {
+    const parts = [
+      "authorization",
+      ":",
+      "[",
+      "]",
+      "[REDACTED]",
+      "[redacted]",
+      "[REDACTED",
+      '"',
+      " ",
+      "\n",
+      "Basic ",
+      "fakeopaque0042",
+    ]
+    const changed: string[] = []
+    let texts = ["authorization:"]
+    for (let length = 1; length <= 4; length++) {
+      texts = texts.flatMap((before) => parts.map((part) => before + part))
+      for (const text of texts) {
+        const once = redactSecrets(text)
+        if (redactSecrets(once) !== once) changed.push(text)
+      }
+    }
+    expect(changed).toEqual([])
+  })
+
+  it.each([
+    ["Authorization: [REDACTED fakeopaque0042]", "Authorization: [REDACTED [REDACTED]]"],
+    ["Authorization: [REDACTEDfakeopaque0042]", "Authorization: [[REDACTED]]"],
+    [
+      "Authorization: [REDACTED], token=fakeopaque0042",
+      "Authorization: [REDACTED], token=[REDACTED]",
+    ],
+  ])("takes only a whole [REDACTED] for a hidden value: %s", (text, redacted) => {
+    expect(redactSecrets(text)).toBe(redacted)
+  })
+
+  it("still redacts a header right after one that is redacted already", () => {
+    for (const between of ["", "]", " ", ",", '"', "\n", "\u001b[0m"])
+      for (const value of ["[REDACTED]", "Basic [REDACTED]", "[[REDACTED]]", "[redacted]"])
+        expect(
+          redactSecrets(`Authorization: ${value}${between}Authorization: Bearer fakeopaque0042`),
+        ).toEndWith("Authorization: Bearer [REDACTED]")
   })
 })
 

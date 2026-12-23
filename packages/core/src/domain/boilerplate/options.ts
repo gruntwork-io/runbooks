@@ -1,4 +1,5 @@
 import { Array as Arr } from "effect"
+import { said } from "./said.ts"
 import type { ListedOptions } from "@runbooks/blocks-core/form"
 
 export interface OptionItem {
@@ -77,7 +78,7 @@ export function listedOptions(items: Arr.NonEmptyReadonlyArray<OptionItem>): Lis
 export type OutputOptions = { ok: true; items: OptionItem[] } | { ok: false; error: string }
 
 export function describeOptionsSource(reference: OptionsReference): string {
-  return `output "${reference.outputName}" of block "${reference.blockId}"`
+  return `output "${said(reference.outputName)}" of block "${said(reference.blockId)}"`
 }
 
 const OPTIONS_SHAPE = 'a JSON array of strings or { "value", "label" } objects'

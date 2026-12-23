@@ -623,6 +623,32 @@ tests:
     expect(seen.runs).toBe(1)
   })
 
+  it("gives a block the value a test gives a field named __proto__", async () => {
+    runbook(
+      [
+        '<Form id="config">\n```yaml\n- name: __proto__\n  type: string\n```\n</Form>',
+        '<Script id="use" inputsId="config" env={{ ID: "{{ .inputs.__proto__ }}" }} reportsEnv={["ID"]} />',
+      ].join("\n\n"),
+      `version: 1
+tests:
+  - name: given
+    inputs:
+      config.__proto__: i-123
+    steps:
+      - block: use
+    assertions:
+      - type: output_equals
+        block: use
+        output: id
+        value: i-123
+`,
+    )
+    const { code, stderr, stdout } = await runTest(["rb", "--verbose"])
+    expect(stderr).toContain("rb/runbook.mdx   config.__proto__ = i-123")
+    expect(stdout).toContain("Results: 1 passed, 0 failed, 0 skipped")
+    expect(code).toBe(0)
+  })
+
   it("fails a step whose run meets its block's question and doesn't answer it, naming the choices, and runs it as its answer says", async () => {
     const mdx = [
       "# Twice",
@@ -852,17 +878,26 @@ tests:
   })
 
   it("writes each hidden character and each escape sequence but a color's in a log line as code points with --verbose, as the report does", async () => {
-    const said = ["a\u202Eb\u200Bc\u{E0041}d", "\u001b]0;title\u0007e", "\u001b[31mred\u001b[0m"]
+    const said = [
+      "a\u202Eb\u200Bc\u{E0041}d",
+      "\u001b]0;title\u0007e",
+      "\u001b[31mred\u001b[0m",
+      "\u001b[8mhid",
+      "\u001b[30mblack",
+      "\u001b[40mon black",
+    ]
     runbook(`# Hostile\n\n<Script id="said" say={${JSON.stringify(said)}} />`, DEPLOY_TEST)
     const { stderr } = await runTest(["rb", "--verbose"])
     expect(stderr.split("\n")).toEqual([
       "rb/runbook.mdx said | a[U+202E]b[U+200B]c[U+E0041]d",
       "rb/runbook.mdx said | [U+001B]]0;title[U+0007]e",
       "rb/runbook.mdx said | \u001b[31mred\u001b[0m",
+      "rb/runbook.mdx said | [U+001B][8mhid",
+      "rb/runbook.mdx said | \u001b[30mblack\u001b[0m",
+      "rb/runbook.mdx said | \u001b[40mon black\u001b[0m",
     ])
-    expect(stderr.replaceAll("\u001b[31m", "").replaceAll("\u001b[0m", "")).not.toMatch(
-      INVISIBLE_CHARACTER,
-    )
+    const colours = new RegExp(`${"\u001b"}\\[(?:0|30|31|40)m`, "gu")
+    expect(stderr.replaceAll(colours, "")).not.toMatch(INVISIBLE_CHARACTER)
   })
 
   it("gives a run each ${RUNBOOKS_TEST_DIR} in its test case's env as the real folder runbook_test.yml is in, and each $${ as ${", async () => {
@@ -965,6 +1000,77 @@ tests:
       "rb/runbook_test.yml:6:9: tests[0].steps[0].expects: there is no key expects here. Did you mean expect?",
     )
     expect(seen.runs).toBe(0)
+  })
+
+  it("cuts a long field name in the reason a step fails or waits, and in why a test's input isn't taken", async () => {
+    const [missing, listed, unknown, empty] = ["m", "l", "u", "e"].map((letter) =>
+      letter.repeat(200),
+    )
+    const cut = (letter: string) => `${letter.repeat(60)}…`
+    runbook(
+      [
+        `<Form id="cfg">\n\`\`\`yaml\n- name: ${missing}\n  type: string\n  required: true\n- name: ${listed}\n  type: list\n\`\`\`\n</Form>`,
+        `<Form id="opt">\n\`\`\`yaml\n- name: ${empty}\n  type: string\n\`\`\`\n</Form>`,
+        `<Script id="use" inputsId="opt" env={{ ID: "{{ .inputs.${empty} }}" }} />`,
+        '<Push id="publish" />',
+        '<Ask id="ask" />',
+      ].join("\n\n"),
+      [
+        "version: 1",
+        "tests:",
+        "  - name: form",
+        "    steps: [{ block: cfg }]",
+        "  - name: waits",
+        "    steps: [{ block: use }]",
+        "  - name: invalid",
+        `    inputs: { cfg.${listed}: abc }`,
+        "    steps: [{ block: cfg }]",
+        "  - name: unknown",
+        `    inputs: { cfg.${unknown}: x }`,
+        "  - name: ready",
+        "    steps: [{ block: publish, expect: ready }]",
+        "  - name: run",
+        "    steps: [{ block: ask }]",
+        "",
+      ].join("\n"),
+    )
+    const own = {
+      ...script,
+      fields: () =>
+        Effect.succeed(
+          toyFormSpec([{ name: "t".repeat(200), type: "string" as const, required: true }]),
+        ),
+    }
+    const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+      registry: {
+        ...REGISTRY,
+        Push: { ...own, name: "Push", effects: ["process", "push"] },
+        Ask: { ...own, name: "Ask" },
+      },
+      cwd: folder.path,
+    })
+    const messages = Object.fromEntries(
+      decodeReport(JSON.parse(stdout)).runbooks[0]!.tests.map((t) => [t.name, t.message]),
+    )
+    expect(messages["form"]).toContain(`Needs input: ${cut("m")}`)
+    expect(messages["waits"]).toContain(`Waiting for a value for ${cut("e")} in opt`)
+    expect(messages["invalid"]).toContain(`The test's input cfg.${cut("l")} is invalid: `)
+    expect(messages["unknown"]).toStartWith(`inputs cfg.${cut("u")}: `)
+    expect(messages["ready"]).toContain(`Needs input: ${cut("t")}`)
+    expect(messages["run"]).toContain(`Needs input: ${cut("t")}`)
+    for (const message of Object.values(messages)) expect(message).not.toMatch(/([mluet])\1{60}/)
+  })
+
+  it("cuts a long field name in why a form the test doesn't name is left as it is", async () => {
+    runbook(
+      `<Form id="cfg">\n\`\`\`yaml\n- name: ${"m".repeat(200)}\n  type: string\n  required: true\n\`\`\`\n</Form>`,
+      "version: 1\ntests:\n  - name: left\n",
+    )
+    const { stdout } = await runTest(["rb", "--output", "json"])
+    const [step] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps
+    expect(step!.message).toBe(
+      `Left as it is: the test's inputs don't name it, and it needs ${"m".repeat(60)}…. A block that reads it waits for it.`,
+    )
   })
 
   it("names each input its field holds invalid, and why, in the step of the form or of a block that waits for it", async () => {

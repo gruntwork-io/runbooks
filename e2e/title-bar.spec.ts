@@ -173,7 +173,7 @@ test.describe("the window's title bar", () => {
 
   test("colors the window by the theme, from launch and at each change", async ({ launch }) => {
     const { app, page } = await launch({ settings: { theme: "dark" } })
-    expect((await windowOf(app)).background).toBe("#1F1F1F")
+    expect((await windowOf(app)).background).toBe("#121212")
     await menuOf(page).click()
     await page.getByRole("menuitemradio", { name: "Light" }).click()
     await expect.poll(async () => (await windowOf(app)).background).toBe("#FAF9F5")
@@ -181,7 +181,7 @@ test.describe("the window's title bar", () => {
     await expect(menuOf(page)).toBeFocused()
     await menuOf(page).click()
     await page.getByRole("menuitemradio", { name: "Dark" }).click()
-    await expect.poll(async () => (await windowOf(app)).background).toBe("#1F1F1F")
+    await expect.poll(async () => (await windowOf(app)).background).toBe("#121212")
   })
 
   test("counts the runbook's steps done, in a bar along its bottom edge and, from 1250px wide, in words", async ({

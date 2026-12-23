@@ -42,6 +42,35 @@ describe("the check of what a template writes, reading its boilerplate.yml", () 
     expect(Result.isSuccess(result)).toBe(true)
   })
 
+  it("passes a file named by a variable called `__proto__` that has a default", async () => {
+    const template = path.join(root, "template")
+    mkdirSync(template)
+    writeFileSync(path.join(template, "{{ .__proto__ }}.txt"), "x")
+    const result = await checked(
+      ["variables:", "  - name: __proto__", "    type: string", "    default: named"].join("\n"),
+    )
+    expect(Result.isSuccess(result)).toBe(true)
+  })
+
+  it("refuses a file named by a variable that has no default, or one its type converts from text, and takes the first default of two", async () => {
+    const template = path.join(root, "template")
+    mkdirSync(template)
+    writeFileSync(path.join(template, "{{ .Name }}.txt"), "x")
+    const refusal = async (...lines: string[]) => {
+      const result = await checked(["variables:", ...lines].join("\n"))
+      return Result.isFailure(result) ? result.failure.message : "passed"
+    }
+    const text = ["  - name: Name", "    type: string"]
+    expect(await refusal(...text)).toContain("cannot check before rendering")
+    expect(await refusal(...text, "    default:")).toContain("cannot check before rendering")
+    expect(await refusal("  - name: Name", "    type: int", '    default: "1"')).toContain(
+      "cannot check before rendering",
+    )
+    const [inside, outside] = ["    default: a", "    default: ../../a"]
+    expect(await refusal(...text, inside, ...text, outside)).toBe("passed")
+    expect(await refusal(...text, outside, ...text, inside)).toContain("outside the output folder")
+  })
+
   it("refuses a config whose alias names a node that holds it, naming the file", async () => {
     const result = await checked(
       [

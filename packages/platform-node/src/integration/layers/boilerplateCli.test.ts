@@ -165,6 +165,16 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     expect(filesIn(out)).toEqual({ "hello.txt": "Hello, world!\n" })
   })
 
+  it("writes a file named by a variable called `__proto__`, by its default or the value it is given", async () => {
+    const files = {
+      "boilerplate.yml": "variables:\n  - name: __proto__\n    type: string\n    default: named\n",
+      "{{ .__proto__ }}.txt": "{{ .__proto__ }}\n",
+    }
+    expect(filesIn((await render(files)).out)).toEqual({ "named.txt": "named\n" })
+    const given = await render(files, { ["__proto__"]: "given" })
+    expect(filesIn(given.out)).toEqual({ "given.txt": "given\n" })
+  })
+
   it("never runs a template's hooks, before or after", async () => {
     const config = [
       "variables: []",
