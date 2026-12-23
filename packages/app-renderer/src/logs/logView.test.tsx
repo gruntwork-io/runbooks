@@ -329,6 +329,28 @@ describe("a task's log search", () => {
       expect(edgeMarks()).toBe(0)
     }))
 
+  it("stays open on the Escape of an unfinished composition, in the block and maximized", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Search logs"))
+      await user.type(logInput(), "creat")
+      fireEvent.keyDown(logInput(), { key: "Escape", isComposing: true })
+      expect(logInput()).toHaveProperty("value", "creat")
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("search", { name: "Search logs" })).toBeNull()
+
+      await user.click(button("Search logs"))
+      expect(logInput()).toHaveProperty("value", "creat")
+      await user.click(button("Maximize logs"))
+      const maximized = screen.getByRole("dialog")
+      fireEvent.keyDown(logInput(maximized), { key: "Escape", isComposing: true })
+      expect(screen.queryByRole("dialog")).toBe(maximized)
+      expect(logInput(maximized)).toHaveProperty("value", "creat")
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("search", { name: "Search logs" })).toBeNull()
+      expect(screen.queryByRole("dialog")).toBe(maximized)
+    }))
+
   it("steps with Enter, Shift+Enter and the buttons, wrapping around", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()

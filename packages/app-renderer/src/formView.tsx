@@ -30,6 +30,7 @@ import {
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { unlessComposing } from "@runbooks/ui/composing"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import { EarlierRunHint } from "./earlierRun.tsx"
 import { OptionsWaiting } from "./optionsWaiting.tsx"
@@ -1075,6 +1076,7 @@ function ChoicesControl({
               align="start"
               sideOffset={4}
               aria-label={name}
+              onEscapeKeyDown={unlessComposing()}
             >
               <CommandRoot label={`Search ${name}`}>
                 <CommandInput
@@ -1201,7 +1203,7 @@ function ListControl({ id, field, value, placeholder, suggesting, onChange }: Co
               type="text"
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Enter") return
+                if (event.key !== "Enter" || event.nativeEvent.isComposing) return
                 event.preventDefault()
                 add()
               }}

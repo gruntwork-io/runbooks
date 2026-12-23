@@ -42,6 +42,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { NO_ROW } from "@runbooks/ui/command"
+import { unlessComposing } from "@runbooks/ui/composing"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import {
   anyShown,
@@ -564,7 +565,7 @@ function Targets({
     )
   }
   const closeOnEscape = (event: KeyboardEvent<HTMLFormElement>) => {
-    if (event.key !== "Escape") return
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) return
     setTyping(false)
     setRefused(undefined)
     opener.current?.focus()
@@ -1383,6 +1384,7 @@ function SearchPopover({
           align="start"
           sideOffset={4}
           aria-label={label}
+          onEscapeKeyDown={unlessComposing()}
         >
           <CommandRoot
             ref={followActive}

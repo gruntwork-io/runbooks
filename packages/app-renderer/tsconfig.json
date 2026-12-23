@@ -26,6 +26,7 @@
       "@runbooks/ui/clipboard": ["../ui/src/clipboard.ts"],
       "@runbooks/ui/cn": ["../ui/src/cn.ts"],
       "@runbooks/ui/command": ["../ui/src/command.tsx"],
+      "@runbooks/ui/composing": ["../ui/src/composing.ts"],
       "@runbooks/ui/copy-path": ["../ui/src/copy-path.tsx"],
       "@runbooks/ui/dialog": ["../ui/src/dialog.tsx"],
       "@runbooks/ui/held-key": ["../ui/src/held-key.ts"],
