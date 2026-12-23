@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { RE2JS } from "re2js"
 import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
@@ -35,6 +36,7 @@ import {
   memorySessionDatabase,
   type MemorySessionDatabase,
 } from "@runbooks/core/test-utils/TestSessionDatabase"
+import { settle } from "@runbooks/core/test-utils/settle"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -253,6 +255,7 @@ interface Options {
   readonly database?: MemorySessionDatabase
   readonly fs?: FileSystemShape
   readonly settings?: SettingsChange
+  readonly testClock?: boolean
 }
 
 const foldersOf = (files: ReadonlyArray<string>) =>
@@ -347,6 +350,7 @@ const withSession = <A>(
         Effect.provide(makeTestGitClient()),
         Effect.provide(Layer.succeed(BoilerplateRenderer, shape)),
         Effect.provide(Layer.succeed(FileSystem, fs)),
+        options.testClock === true ? Effect.provide(TestClock.layer()) : (effect) => effect,
       ),
     ),
   )
@@ -1480,55 +1484,103 @@ describe("Template's Generate", () => {
     })
   })
 
-  const TOOK_TOO_LONG = `The template took over ${LIMITS.previewTimeLimitMillis / 1000} seconds to render, so Runbooks stopped it.`
+  const TOOK_TOO_LONG = "The template took over 60 seconds to render, so Runbooks stopped it."
   const slow = (times: number): Hang => {
     let left = times
     return { when: (variables) => variables["VpcName"] === "slow" && left-- > 0, stopped: 0 }
   }
+  const rendering = (s: Session, count: number) =>
+    Effect.gen(function* () {
+      for (let tries = 0; tries < 10_000 && s.renders.length < count; tries++) yield* settle
+      expect(s.renders).toHaveLength(count)
+      yield* settle
+    })
+  const statusNow = (s: Session, block: string) => Effect.map(s.view(block), statusOf)
+  const nextNow = (s: Session) =>
+    Effect.map(
+      s.client.GetSession({ session: s.session }),
+      (view) => view.shown.find(({ index }) => index === 0)?.nextFiles,
+    )
 
-  it("stops a render past the command preview's time limit, and fails the run, writing nothing", async () => {
+  it("runs a Generate for up to a minute, then stops its render and fails the run, writing nothing", async () => {
     const hang = slow(1)
-    const [status, generated, took] = await withSession(
+    await withSession(
       '<Template id="vpc" path="templates/vpc" />',
       (s) =>
         Effect.gen(function* () {
           yield* s.set("vpc", { VpcName: "slow" })
-          const started = performance.now()
-          const ended = yield* s.run("vpc")
-          return [ended, yield* s.fs.exists(generatedOf(s)), performance.now() - started] as const
+          const run = yield* Effect.forkChild(s.run("vpc"))
+          yield* rendering(s, 1)
+          yield* TestClock.adjust(LIMITS.previewTimeLimitMillis)
+          yield* settle
+          expect(yield* statusNow(s, "vpc")).toMatchObject({ _tag: "Running" })
+          yield* TestClock.adjust(59_999 - LIMITS.previewTimeLimitMillis)
+          yield* settle
+          expect(yield* statusNow(s, "vpc")).toMatchObject({ _tag: "Running" })
+          expect(hang.stopped).toBe(0)
+          yield* TestClock.adjust(1)
+          yield* settle
+          expect(yield* statusNow(s, "vpc")).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "TaskFailed", message: TOOK_TOO_LONG },
+          })
+          expect(yield* s.fs.exists(generatedOf(s))).toBe(false)
+          expect(hang.stopped).toBe(1)
+          yield* Fiber.interrupt(run)
         }),
-      { files: VPC, renderHangs: hang },
+      { files: VPC, renderHangs: hang, testClock: true },
     )
-    expect(status).toMatchObject({
-      _tag: "Failed",
-      error: { _tag: "TaskFailed", message: TOOK_TOO_LONG },
-    })
-    expect(generated).toBe(false)
-    expect(hang.stopped).toBe(1)
-    // Not before the limit: a timer may fire a millisecond or so early.
-    expect(took).toBeGreaterThan(LIMITS.previewTimeLimitMillis - 50)
   })
 
-  it("stops the next files' render past the command preview's time limit, and shows why", async () => {
+  it("checks what Update would change for up to a minute, then stops the render and shows why", async () => {
     const hang = slow(1)
-    const shown = await withSession(
+    await withSession(
       '<Template id="vpc" path="templates/vpc" />',
       (s) =>
         Effect.gen(function* () {
-          yield* s.run("vpc")
-          yield* s.set("vpc", { VpcName: "slow" })
-          for (let tries = 0; tries < 5000; tries++) {
-            const view = yield* s.client.GetSession({ session: s.session })
-            const next = view.shown.find(({ index }) => index === 0)?.nextFiles
-            if (next?._tag === "Failed") return next
-            yield* Effect.sleep("1 millis")
+          yield* Effect.forkChild(s.run("vpc"))
+          for (let tries = 0; tries < 10_000; tries++) {
+            if ((yield* nextNow(s))?._tag === "Rendered") break
+            yield* settle
           }
-          return undefined
+          const at = s.renders.length + 1
+          yield* s.set("vpc", { VpcName: "slow" })
+          yield* TestClock.adjust(LIMITS.viewDataEveryMillis)
+          yield* rendering(s, at)
+          expect(yield* nextNow(s)).toEqual({ _tag: "Rendering" })
+          yield* TestClock.adjust(59_999)
+          yield* settle
+          expect(yield* nextNow(s)).toEqual({ _tag: "Rendering" })
+          yield* TestClock.adjust(1)
+          yield* settle
+          expect(yield* nextNow(s)).toEqual({ _tag: "Failed", message: TOOK_TOO_LONG })
+          expect(hang.stopped).toBe(1)
+          expect(s.renders).toHaveLength(at)
         }),
-      { files: VPC, renderHangs: hang },
+      { files: VPC, renderHangs: hang, testClock: true },
     )
-    expect(shown).toEqual({ _tag: "Failed", message: TOOK_TOO_LONG })
-    expect(hang.stopped).toBe(1)
+  })
+
+  it("ends a Generate's render when the person stops the run, writing nothing", async () => {
+    const hang = slow(1)
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("vpc", { VpcName: "slow" })
+          yield* s.client.RunBlock({ session: s.session, block: blockId("vpc") })
+          yield* rendering(s, 1)
+          yield* s.client.CancelBlock({ session: s.session, block: blockId("vpc") })
+          yield* settle
+          expect(yield* statusNow(s, "vpc")).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "TaskCancelled" },
+          })
+          expect(hang.stopped).toBe(1)
+          expect(yield* s.fs.exists(generatedOf(s))).toBe(false)
+        }),
+      { files: VPC, renderHangs: hang, testClock: true },
+    )
   })
 
   it("fails with the renderer's reason, writing nothing, when the template cannot be rendered", async () => {

@@ -297,9 +297,9 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   templateTimeLimit: {
     before: "A Template's or TemplateInline's render runs as long as it takes",
     after:
-      "A render past the command preview's time limit, 2 seconds, is stopped, and the block fails, saying the render took too long",
+      "A Template's render past a minute, and a TemplateInline's past 2 seconds, is stopped, and the block fails, saying the render took too long",
     unpinned:
-      "No fixture or old e2e spec renders a template for that long. blocks/template/block.test.ts stops a render that never ends, for a run and for the next files; blocks/template-inline/block.test.ts gives its renderer the limit, and fails a render stopped at it",
+      "No fixture or old e2e spec renders a template for that long. blocks/template/block.test.ts, on the test's clock, stops a render that never ends, for a run and for the next files, and ends one the person stops; blocks/template-inline/block.test.ts gives its renderer the limit, and fails a render stopped at it",
   },
   inheritedVariable: {
     before:

@@ -35,7 +35,7 @@ import {
 } from "@runbooks/core/domain/boilerplate/formSpec"
 import { shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import {
-  RENDER_TIME_LIMIT_MILLIS,
+  GENERATE_TIME_LIMIT_MILLIS,
   renderTookTooLong,
 } from "@runbooks/core/domain/files/renderTimeLimit"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
@@ -211,8 +211,8 @@ const renderTemplate = (
             ),
           ),
           Effect.timeoutOrElse({
-            duration: RENDER_TIME_LIMIT_MILLIS,
-            orElse: () => Effect.fail(renderTookTooLong()),
+            duration: GENERATE_TIME_LIMIT_MILLIS,
+            orElse: () => Effect.fail(renderTookTooLong(GENERATE_TIME_LIMIT_MILLIS)),
           }),
         )
     }),

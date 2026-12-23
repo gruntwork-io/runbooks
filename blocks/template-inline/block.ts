@@ -30,10 +30,7 @@ import {
 } from "@runbooks/core/document/invisible"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { renderTooLarge } from "@runbooks/core/domain/files/renderSize"
-import {
-  RENDER_TIME_LIMIT_MILLIS,
-  renderTookTooLong,
-} from "@runbooks/core/domain/files/renderTimeLimit"
+import { renderTookTooLong } from "@runbooks/core/domain/files/renderTimeLimit"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import {
@@ -322,7 +319,7 @@ const rootOf = (p: TaskProps) =>
   (p.target ?? DEFAULT_TARGET) === "worktree" ? ("repository" as const) : ("generated" as const)
 
 const RENDER_BOUNDS = {
-  timeLimitMillis: RENDER_TIME_LIMIT_MILLIS,
+  timeLimitMillis: LIMITS.previewTimeLimitMillis,
   maxChars: LIMITS.maxRenderedBytes,
 }
 
@@ -350,7 +347,7 @@ const renderGenerated = Effect.fnUntraced(function* (
     .pipe(
       Effect.mapError((error) =>
         error.tookTooLong === true
-          ? renderTookTooLong()
+          ? renderTookTooLong(RENDER_BOUNDS.timeLimitMillis)
           : failed(`The template could not be rendered: ${redacted(error.message)}`),
       ),
     )
