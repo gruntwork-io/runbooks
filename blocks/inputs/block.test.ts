@@ -517,6 +517,78 @@ describe("Inputs", () => {
     }
   })
 
+  const noted = (runbook: string, files: Record<string, string>) =>
+    withSession(
+      runbook,
+      (s) =>
+        Effect.succeed(
+          s.warnings.map(({ code, location: { span }, message }) => [
+            code,
+            span.start.line,
+            message,
+          ]),
+        ),
+      files,
+    )
+
+  const NUMBERS = [
+    "variables:",
+    "  - name: Account",
+    "    default: 012345678901",
+    "  - name: Version",
+    "    type: enum",
+    "    options: [1.10]",
+    "    default: 1.10",
+    "  - name: Some",
+    "    type: list",
+    '    x-options: ["1", "2"]',
+    "    default: [1, 2.0]",
+    "  - { name: Five, default: 5 }",
+    '  - { name: Quoted, default: "010" }',
+    "  - { name: Count, type: int, default: 010 }",
+    "  - { name: Ratio, type: float, default: 1.10 }",
+    "  - { name: Plain, type: list, default: [010] }",
+    "  - { name: Secret, default: 1.10, sensitive: true }",
+    `  - { name: Long, default: 1.${"0".repeat(70)} }`,
+  ]
+
+  const note = (
+    before: string,
+    line: number,
+    name: string,
+    written: string,
+    number: string,
+    quoted = `"${written}"`,
+  ) => [
+    "numberDefault",
+    line,
+    `${before} has a number to check: the default of the field "${name}" is written \`${written}\`, which YAML reads as the number ${number}. Write ${quoted} to keep it as written.`,
+  ]
+
+  it("warns of a number default whose text isn't as written, at its line in the file its `path` names", async () => {
+    const warnings = await noted('<Inputs id="config" path="vpc" />', {
+      "vpc/boilerplate.yml": NUMBERS.join("\n"),
+    })
+    const file = "The YAML in vpc/boilerplate.yml"
+    expect(warnings).toEqual([
+      note(file, 3, "Account", "012345678901", "12345678901"),
+      note(file, 7, "Version", "1.10", "1.1"),
+      note(file, 11, "Some", "2.0", "2"),
+      note(file, 18, "Long", `1.${"0".repeat(58)}…`, "1", "it in quotes"),
+    ])
+  })
+
+  it("warns of the same in the YAML inside it, where the number is YAML's", async () => {
+    const warnings = await noted(fenced('<Inputs id="config">', NUMBERS), {})
+    const inline = "The YAML in <Inputs>"
+    expect(warnings).toEqual([
+      note(inline, 5, "Account", "012345678901", "12345678901"),
+      note(inline, 9, "Version", "1.10", "1.1"),
+      note(inline, 13, "Some", "2.0", "2"),
+      note(inline, 20, "Long", `1.${"0".repeat(58)}…`, "1", "it in quotes"),
+    ])
+  })
+
   it("leaves a number whose text needs an exponent as the number, in its file", () => {
     for (const written of ["0.0000001", "1e21"]) {
       const { spec } = Result.getOrThrow(

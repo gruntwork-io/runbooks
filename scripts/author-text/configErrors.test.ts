@@ -459,3 +459,24 @@ describe("the limits of a message", () => {
     expect(MAX_CHARACTERS).toBeLessThan(LONG)
   })
 })
+
+describe("a number default in the YAML inside a block", () => {
+  it("quotes it and its field's name marked and cut", () => {
+    const source = runbook(
+      [
+        '<Inputs id="b">',
+        "```yaml",
+        "variables:",
+        `  - name: ${JSON.stringify(marked("n"))}`,
+        `    default: 1.${"0".repeat(LONG)}`,
+        "```",
+        "</Inputs>",
+      ].join("\n"),
+    )
+    const problems = problemsOf(
+      parseRunbook(source, registry, { file: "/rb/runbook.mdx", appVersion: "9.9.9" }),
+    )
+    expect(problems.map((problem) => problem.code)).toContain("numberDefault")
+    check("Inputs", { name: "number default", problems })
+  })
+})

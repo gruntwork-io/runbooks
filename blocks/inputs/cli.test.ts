@@ -107,6 +107,17 @@ describe("runbooks validate, on an Inputs block whose problem only opening the r
     )
   })
 
+  it("warns of a number default not kept as written, and passes", () => {
+    const { code, stdout } = runbooksValidate("rewritten", {
+      "runbook.mdx": '# Rewritten\n\n<Inputs id="where" path="where.yml" />\n',
+      "where.yml": "variables:\n  - name: Version\n    default: 1.10\n",
+    })
+    expect(code).toBe(0)
+    expect(stdout).toContain(
+      'rewritten/where.yml:3:5: warning numberDefault: The YAML in where.yml has a number to check: the default of the field "Version" is written `1.10`, which YAML reads as the number 1.1. Write "1.10" to keep it as written.',
+    )
+  })
+
   it("errs at a prefilled value that reads a key of a string field of the form it names", () => {
     const { code, stdout } = runbooksValidate("key", {
       "runbook.mdx": [
