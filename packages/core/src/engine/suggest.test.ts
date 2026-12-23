@@ -1384,6 +1384,39 @@ describe("a field that starts with the sign-in's current item", () => {
       { page: PREFILLED },
     ))
 
+  const hiding = (suggest: object) =>
+    `${pageOf([
+      { name: "Off", type: "string", default: "off" },
+      { name: "Account", type: "string", ...suggest, showWhen: { Off: ["on"] } },
+      { name: "Extra", type: "string", default: "a", showWhen: { Account: ["111"] } },
+    ])}\n<Run id="reads" inputsId="form" command="echo {{ .inputs.Off }}" />\n`
+  const PLAIN = hiding({})
+
+  it("is waited for from the Reload that adds the first one, until the Reload that takes the last out", () =>
+    withPage(
+      signedInAt("111"),
+      ({ block, save, trust, until }) =>
+        Effect.gen(function* () {
+          const free = { status: { _tag: "Idle" } }
+          yield* trust
+          yield* until("SignedOut")
+          expect(yield* block("reads")).toMatchObject(free)
+          yield* save(hiding({ suggest: suggests("account", { prefill: "current" }) }))
+          expect(yield* block("reads")).toMatchObject({
+            status: {
+              _tag: "Blocked",
+              by: [
+                { _tag: "WaitingFor", block: "form", capability: "values" },
+                { _tag: "WaitingFor", block: "cloud", capability: "run" },
+              ],
+            },
+          })
+          yield* save(PLAIN)
+          expect(yield* block("reads")).toMatchObject(free)
+        }),
+      { page: PLAIN },
+    ))
+
   it("starts empty where the block names no sign-in of its provider", () =>
     withPage(
       signedInAt("111"),

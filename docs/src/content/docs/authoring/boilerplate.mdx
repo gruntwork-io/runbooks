@@ -781,7 +781,7 @@ For anything else, such as the VPCs of an account, list the values with a `<Comm
 
 **A prefilled field** shows its value as a [linked value](#defaults-that-use-other-variables), yellow until the user signs in. It follows the login, so it changes when the user picks another project, and it is empty when the login has none. The user can click the **X** to pick another value or type one, and **Reset** links the field again.
 
-An AI agent gets no list. A [runbook test](/authoring/testing/) reads none either: when the step of the sign-in block expects `skip`, a prefilled field gets no value, so set it in the test's `inputs`: until each has one, the blocks that read the form, and a `<Template>` with such a field in its own form, are blocked.
+An AI agent gets no list. A [runbook test](/authoring/testing/) reads none either: when the step of the sign-in block expects `skip`, a prefilled field gets no value, so set it in the test's `inputs`: until each, and each field that reads one, has a value, the blocks that read the form, and a `<Template>` with such a field in its own form, are blocked. A field that `x-show-when` hides holds nothing by itself.
 
 A sensitive variable, a `list` with [`x-options`](#x-options) or [`x-schema`](#x-schema), and any other type can't have `x-suggest`: each is a configuration error. An `x-suggest` whose provider no block in `suggestFrom` has is a warning, and the field is a plain one. The Boilerplate CLI ignores `x-suggest`.
 

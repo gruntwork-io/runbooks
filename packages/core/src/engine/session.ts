@@ -267,7 +267,8 @@ import {
   heldValuesOf,
   readValuesOf,
   fieldOutputsOf,
-  fieldsToPrefill,
+  hasPrefill,
+  prefillWaits,
   readByForm,
   sameEntered,
   linkedFieldsOf,
@@ -1859,6 +1860,27 @@ function inputsReadBy(node: BlockNode, indices: ReadonlyMap<BlockId, number>): S
   })
 }
 
+/** The blocks that can wait for a prefill: by their own form, or by one they read, however far. */
+function blocksReachingPrefill(
+  document: RunbookDocument,
+  forms: ReadonlyMap<number, Form>,
+): ReadonlySet<number> {
+  const indices = blockIndicesOf(document)
+  const found = new Set([...forms].flatMap(([index, form]) => (hasPrefill(form) ? [index] : [])))
+  for (let grew = found.size > 0; grew;) {
+    grew = false
+    for (const node of document.blocks)
+      if (
+        !found.has(node.index) &&
+        inputsReadBy(node, indices).some((read) => found.has(read.index))
+      ) {
+        found.add(node.index)
+        grew = true
+      }
+  }
+  return found
+}
+
 function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
   const outside = readersOfOutsideState(document)
   const ids = new Map<number, BlockId>()
@@ -2916,6 +2938,7 @@ const openSession = Effect.fnUntraced(function* (
   let documentView = documentViewOf(document, opening.props, texts)
   let slots = slotsOf(document)
   let blockIndices = blockIndicesOf(document)
+  let reachingPrefill = blocksReachingPrefill(document, opening.forms)
   let enclosing = enclosingConditions(document)
   const credentialSlots = credentialSlotsOf(slots)
   let credentialSlotAt = new Map(credentialSlots.map((slot) => [slot.index, slot]))
@@ -3933,7 +3956,7 @@ const openSession = Effect.fnUntraced(function* (
       ...(trust._tag === "Trusted" || decidingAsTrusted ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
-      ...(slot.node.class === "form" ? [] : ownInputsHeld(slot, fieldsToPrefill)),
+      ...(slot.node.class === "form" ? [] : prefillHeld(slot)),
       ...targetBlockersOf(slot),
       ...exclusiveOf(slot),
     ]
@@ -4044,16 +4067,25 @@ const openSession = Effect.fnUntraced(function* (
     return fields.length > 0 ? { _tag: "NeedsInput", fields } : undefined
   }
 
-  const ownInputsHeld = (
-    { index, id: block }: Slot,
-    held: (form: Form, sources: FormSources) => ReadonlyArray<string>,
-  ): ReadonlyArray<Blocker> => {
-    const form = formNowAt(index)
-    return (form === undefined ? [] : held(form, formSourcesOf(index))).map((input) => ({
-      _tag: "EmptyInput",
-      block,
-      input,
-    }))
+  const prefillHeld = (slot: Slot): ReadonlyArray<Blocker> => {
+    if (!reachingPrefill.has(slot.index)) return []
+    const waitedFor = (blocks: ReadonlyArray<BlockId>) =>
+      blocks.map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "run" }))
+    const formAt = formReaderOf(slot.node.class)
+    const read = slot.reads.flatMap(({ index }) => {
+      const form = reachingPrefill.has(index) ? formAt(index) : undefined
+      return form === undefined
+        ? []
+        : waitedFor(prefillWaits(form, formSourcesOf(index, formAt)).blocks)
+    })
+    const form = formNowAt(slot.index)
+    if (form === undefined) return read
+    const { fields, blocks } = prefillWaits(form, formSourcesOf(slot.index))
+    return [
+      ...read,
+      ...fields.map((input): Blocker => ({ _tag: "EmptyInput", block: slot.id, input })),
+      ...waitedFor(blocks),
+    ]
   }
 
   const stillRendering = (
@@ -7607,6 +7639,7 @@ const openSession = Effect.fnUntraced(function* (
           authoredTicks = authoredTicksOf(documentView)
           slots = nextSlots
           blockIndices = blockIndicesOf(read.document)
+          reachingPrefill = blocksReachingPrefill(read.document, read.forms)
           enclosing = enclosingConditions(read.document)
           slotAt = nextSlotAt
           credentialSlotAt = new Map(nextCredentialSlots.map((slot) => [slot.index, slot]))

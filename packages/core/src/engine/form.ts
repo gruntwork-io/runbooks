@@ -39,6 +39,7 @@ import {
   type TemplateRead,
   tooManyParts,
   unread,
+  waitingFor,
   waitMessages,
 } from "./linked.ts"
 import { type FieldView, LIMITS, type Origin, type ValidationView } from "./protocol.ts"
@@ -290,6 +291,9 @@ const ruleView = (rule: Validation): ValidationView =>
 interface Checked extends Entry {
   readonly asked: boolean
   readonly inherited: boolean
+  /** What a field that reads this one gets. */
+  readonly link: Linked<Held<FieldValue> | undefined>
+  /** What everything else gets. */
   readonly gives: Linked<Held<FieldValue> | undefined>
   readonly template: Holds | undefined
   readonly read: TemplateRead | undefined
@@ -310,6 +314,11 @@ const followsLink = ({ field, value }: Entry): boolean =>
   sameValue(reveal(value), field.default)
 
 const isPrefilled = (field: Field): boolean => suggestOf(field)?.prefill !== undefined
+
+export const hasPrefill = (form: Form): boolean => form.some(({ field }) => isPrefilled(field))
+
+const forPrefill = (read: TemplateRead): TemplateRead =>
+  read.value._tag === "Waiting" ? { ...read, value: { ...read.value, prefill: "only" } } : read
 
 type Holds = "default" | "typed"
 
@@ -381,11 +390,11 @@ function templatesOf(
     }
     linking.push({ name: field.name, holds })
     const read =
-      holds === "default"
-        ? readTemplate(field, field.default!, isPrefilled(field) ? currentLookup : lookup, {
-            entered,
-          })
-        : readTemplate(field, reveal(entry.value!), lookup, { entered, typed: true })
+      holds === "typed"
+        ? readTemplate(field, reveal(entry.value!), lookup, { entered, typed: true })
+        : isPrefilled(field)
+          ? forPrefill(readTemplate(field, field.default!, currentLookup, { entered }))
+          : readTemplate(field, field.default!, lookup, { entered })
     linking.pop()
     done.set(key, read)
     return read
@@ -445,9 +454,9 @@ function checkOnce(
     linkedChoices.set(name, linked)
     return linked
   }
-  const readWhen = (entry: Entry, asked: boolean): Pick<Checked, "gives" | "template" | "read"> => {
+  const readWhen = (entry: Entry, asked: boolean): Pick<Checked, "link" | "template" | "read"> => {
     const inherited = inheritedBy(entry)
-    if (inherited !== undefined) return { gives: inherited, template: undefined, read: undefined }
+    if (inherited !== undefined) return { link: inherited, template: undefined, read: undefined }
     const template = asked
       ? holdsOf(entry)
       : isLinkedDefault(entry.field)
@@ -455,26 +464,49 @@ function checkOnce(
         : undefined
     if (template === undefined)
       return {
-        gives: { _tag: "Ready", value: asked ? entry.value : startHeld(entry.field) },
+        link: { _tag: "Ready", value: asked ? entry.value : startHeld(entry.field) },
         template,
         read: undefined,
       }
     const read = templates(entry, template, asked)
-    return { gives: read.value, template, read }
+    return { link: read.value, template, read }
   }
   const givenWhen = (entry: Entry, shown: boolean | undefined) => {
     const given = readWhen(entry, shown === true)
-    const rendering =
-      inheritedBy(entry) === undefined &&
-      (shown === undefined || (shown && optionsAt(entry)?._tag === "Rendering"))
-    return rendering ? { ...given, gives: { _tag: "Rendering" as const } } : given
+    if (inheritedBy(entry) !== undefined) return given
+    if (shown === undefined) return { ...given, link: undecided(entry.field) }
+    return shown && optionsAt(entry)?._tag === "Rendering"
+      ? { ...given, link: { _tag: "Rendering" as const } }
+      : given
+  }
+  const undecidedLinks = new Map<string, Linked<never>>()
+  /** Why nobody can say yet whether an `x-show-when` shows the field. */
+  const undecided = (field: Field): Linked<never> => {
+    const known = undecidedLinks.get(field.name)
+    if (known !== undefined) return known
+    // What a condition that leads back to this field finds, so that it ends.
+    undecidedLinks.set(field.name, { _tag: "Rendering" })
+    const links = Object.keys(field.showWhen ?? {}).flatMap((name) => {
+      const other = entries.get(name)
+      return other === undefined ? [] : [givenWhen(other, shows(other.field)).link]
+    })
+    const waits = links.filter((link) => link._tag === "Waiting")
+    const why: Linked<never> =
+      links.some((link) => link._tag === "Rendering") || waits.length === 0
+        ? { _tag: "Rendering" }
+        : waitingFor(waits)
+    undecidedLinks.set(field.name, why)
+    return why
   }
   const shows = showsOf(
     form.map((entry) => entry.field),
     (field, shown) => {
-      const { gives } = givenWhen(entries.get(field.name)!, shown)
-      if (gives._tag === "Rendering") return UNDECIDED
-      return gives._tag === "Ready" && gives.value !== undefined ? reveal(gives.value) : undefined
+      const entry = entries.get(field.name)!
+      const { link } = givenWhen(entry, shown)
+      if (link._tag === "Rendering") return UNDECIDED
+      const notHere = !shown || inheritedBy(entry) !== undefined
+      if (link._tag === "Waiting" && link.prefill === "only" && notHere) return UNDECIDED
+      return link._tag === "Ready" && link.value !== undefined ? reveal(link.value) : undefined
     },
   )
   const checkedOf = (entry: Entry): Checked => {
@@ -485,7 +517,7 @@ function checkOnce(
     const asked = show === true
     const inherited = inheritedBy(entry) !== undefined
     const given = givenWhen(entry, show)
-    const { gives } = given
+    const gives = show === false || inherited ? unasked(given.link) : given.link
     const source = optionsOf(field)
     const options = optionsAt(entry)
     const optionsWaitFor =
@@ -520,6 +552,7 @@ function checkOnce(
     const result = {
       ...entry,
       ...given,
+      gives,
       asked,
       inherited,
       options: shown,
@@ -537,8 +570,22 @@ function checkOnce(
 const isLinkedDefault = (field: Field): boolean =>
   field.default !== undefined && isLinked(field.default)
 
-const readBy = (checked: Checked): Linked<Held<FieldValue>> =>
-  checked.gives._tag === "Ready" ? { _tag: "Ready", value: givenOf(checked) } : checked.gives
+/** A field the form doesn't ask for holds nothing by itself. */
+const unasked = <A>(link: Linked<A | undefined>): Linked<A | undefined> => {
+  if (link._tag !== "Waiting" || link.prefill === undefined) return link
+  return link.prefill === "only"
+    ? { _tag: "Ready", value: undefined }
+    : { _tag: "Waiting", outputs: link.outputs }
+}
+
+/** A field that is asked holds by itself, so what reads it doesn't wait for its prefill too. */
+function readBy(checked: Checked): Linked<Held<FieldValue>> {
+  const { asked, inherited, link } = checked
+  if (link._tag === "Ready") return { _tag: "Ready", value: givenOf(checked) }
+  return link._tag === "Waiting" && asked && !inherited
+    ? { _tag: "Waiting", outputs: link.outputs }
+    : link
+}
 
 const isShown = ({ asked, error, field }: Checked): boolean =>
   asked && (!field.hidden || error !== undefined)
@@ -772,10 +819,20 @@ export const renderingFieldsOf = (form: Form, sources: FormSources): ReadonlyArr
     gives._tag === "Rendering" ? [field.name] : [],
   )
 
-export const fieldsToPrefill = (form: Form, sources: FormSources): ReadonlyArray<string> =>
-  check(form, sources).flatMap(({ asked, field, waits }) =>
-    asked && isPrefilled(field) && waits.length > 0 ? [field.name] : [],
-  )
+/** What a person can act on where a wait is for a prefill: a field to type in, or a block. */
+export function prefillWaits(
+  form: Form,
+  sources: FormSources,
+): { readonly fields: ReadonlyArray<string>; readonly blocks: ReadonlyArray<BlockId> } {
+  const fields: string[] = []
+  const blocks = new Set<BlockId>()
+  for (const { asked, field, gives } of check(form, sources)) {
+    if (gives._tag !== "Waiting" || gives.prefill === undefined) continue
+    if (asked && !isLocked(field)) fields.push(field.name)
+    else for (const block of gives.outputs.keys()) blocks.add(block)
+  }
+  return { fields, blocks: [...blocks] }
+}
 
 export function fieldsReading(form: Form, names: ReadonlySet<string>): ReadonlySet<string> {
   const reads = form.map(
