@@ -7162,6 +7162,7 @@ const openSession = Effect.fnUntraced(function* (
         ? credentials.shown(slot.index, credentials.stateOf(slot.index))
         : undefined
     const taken = credentialSlotAt.has(slot.index) ? credentials.taken(slot.index) : []
+    const noun = credentialSlotAt.get(slot.index)?.block.reach?.noun
     const instruction = instructionOf(slot)
     const labels = labelsFor(slot)
     const sections = form === undefined ? [] : sectionsOf(form)
@@ -7194,6 +7195,7 @@ const openSession = Effect.fnUntraced(function* (
           ...steps,
           ...published,
           ...(credential === undefined ? {} : { credential }),
+          ...(noun === undefined ? {} : { targetNoun: noun }),
           ...(Arr.isReadonlyArrayNonEmpty(taken) ? { credentialActions: taken } : {}),
         }
       case "task":

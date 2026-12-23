@@ -256,6 +256,7 @@ const reachLogin = {
   reach: {
     prop: "tenants",
     level: "account",
+    noun: { one: "tenant", many: "tenants" },
     env: "TENANT_",
     roles: (p: { readonly tenants?: ReadonlyArray<ReachRole> }) => p.tenants ?? [],
   },

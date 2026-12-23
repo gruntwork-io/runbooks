@@ -148,6 +148,7 @@ const lived = (
       pickPath={pick}
       block="aws"
       onPage={ON_PAGE}
+      noun={{ one: "tenant", many: "tenants" }}
     />
   )
   const { rerender } = render(view(json))

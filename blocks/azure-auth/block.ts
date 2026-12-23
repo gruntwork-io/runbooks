@@ -80,6 +80,8 @@ const IDENTITY_OUTPUTS = [
   "AZURE_AUTH_TYPE",
 ] as const satisfies ReadonlyArray<(typeof AZURE_NAMES)[number]>
 
+const TENANTS = { one: "tenant", many: "tenants" }
+
 const TENANT_ENV = "AZURE_TENANT_"
 
 const OWN_TENANT_KEYS = AZURE_NAMES.flatMap((name) =>
@@ -233,6 +235,7 @@ const AzureAuthProps = Schema.Struct({
     ...methodsIssues(p, LABELS, TIES),
     ...reachRoleIssues(p.tenants ?? [], {
       env: TENANT_ENV,
+      noun: TENANTS,
       reserved: OWN_TENANT_KEYS,
       at: ["tenants"],
     }),
@@ -346,6 +349,7 @@ export const azureAuth = defineCredential({
   reach: {
     prop: "tenants",
     level: TENANT_LEVEL,
+    noun: TENANTS,
     env: TENANT_ENV,
     roles: (p) => p.tenants ?? [],
     idProblem: tenantIdProblem,

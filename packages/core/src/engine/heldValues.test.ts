@@ -165,7 +165,13 @@ const tenantLogin = defineCredential({
     ...(p.levelFields === undefined ? {} : { levelFields: p.levelFields }),
   }),
   instruction: () => [],
-  reach: { prop: "tenants", level: "tenant", env: "TENANT_", roles: (p) => p.tenants ?? [] },
+  reach: {
+    prop: "tenants",
+    level: "tenant",
+    noun: { one: "tenant", many: "tenants" },
+    env: "TENANT_",
+    roles: (p) => p.tenants ?? [],
+  },
 })
 
 let calls: ProviderCall[] = []

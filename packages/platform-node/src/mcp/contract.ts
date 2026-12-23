@@ -59,8 +59,8 @@ const SWITCH =
 const LOOK_AT =
   "CheckAgain with `targets`, on a SignedOut block whose `choices` list them (an `id` in a level's `options`, at each level it names), looks for a login at those targets alone: the block is Detecting, then Found with what it found there, which Confirm takes into use and Decline gives up, or SignedOut with its form as it was. Elsewhere it is NotAllowed, and a target not listed NotOffered. An empty `targets` looks everywhere, as CheckAgain without it."
 
-const TENANT_ROWS =
-  "A Ready block that lists roles (`reach`, as AzureAuth's `tenants`) has a row for each: its tenant, and whether the sign-in reaches it. SignInTo takes a role of a row that needs a sign-in or MFA, or that could not be checked: the block signs in to that tenant, the person finishes it in their browser, and every row is checked again. It is refused (InUse) while a run that uses the login is running. A ChoosingTarget with `needsSignIn` names the target the provider wants the person to sign in to before the choice can go on: SignInTo with that `level` and `id` signs in to it, and the choice goes on from there."
+const REACH_ROWS =
+  "A Ready block that lists roles (`reach`) has a row for each: its target, which `targetNoun` names, such as a tenant, and whether the sign-in reaches it. SignInTo takes a role of a row that needs a sign-in or MFA, or couldn't be checked: the block signs in to that target, the person finishes it in their browser, and every row is checked again. It is refused (InUse) while a run uses the login. A ChoosingTarget with `needsSignIn` names the target the provider wants the person to sign in to before the choice can go on: SignInTo with that `level` and `id` signs in to it, and the choice goes on from there."
 
 const RUNS_FOR_REAL =
   "It runs the block's scripts on the person's machine, with their environment and credentials: they can create, change or destroy real resources."
@@ -263,7 +263,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     ActOnCredential: {
       name: "act_on_block",
       title: "Act on a sign-in block",
-      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, get_block's \`credential\` the block's state, and its \`credentialActions\` the actions its state takes: any other is refused NotAllowed. A listed action can still be refused, such as NotOffered when the block offers no such level, method or target. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${changeTarget(words)} ${SWITCH} ${LOOK_AT} ${TYPED_TARGET} ${TENANT_ROWS} ${ACT_RESULTS} ${words.awaitingApproval}`,
+      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, get_block's \`credential\` the block's state, and its \`credentialActions\` the actions its state takes: any other is refused NotAllowed. A listed action can still be refused, such as NotOffered when the block offers no such level, method or target. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${changeTarget(words)} ${SWITCH} ${LOOK_AT} ${TYPED_TARGET} ${REACH_ROWS} ${ACT_RESULTS} ${words.awaitingApproval}`,
       hints: RUNS,
     },
     ReadEvents: {

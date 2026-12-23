@@ -1440,6 +1440,7 @@ describe("a block's frame, as the engine has the block", () => {
           { _tag: "Done", outcome: "success" },
           {
             class: "credential",
+            targetNoun: { one: "tenant", many: "tenants" },
             credential: {
               _tag: "Ready",
               identity: { principal: "me", kind: "user", method: "cli", targets: {} },

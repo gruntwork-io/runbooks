@@ -4519,7 +4519,13 @@ describe("resuming a credential", () => {
     outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
     request: () => TOY_REGISTRY.CloudLogin.request({}),
     instruction: () => [],
-    reach: { prop: "tenants", level: "tenant", env: "TENANT_", roles: (p) => p.tenants },
+    reach: {
+      prop: "tenants",
+      level: "tenant",
+      noun: { one: "tenant", many: "tenants" },
+      env: "TENANT_",
+      roles: (p) => p.tenants,
+    },
   })
   const WITH_TENANTS = { ...REGISTRY, HeldLogin: heldLogin }
   const namingTenant = (tenant: string) => (): ScriptedProvider => ({

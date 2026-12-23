@@ -2597,7 +2597,7 @@ export function makeCredentials(
       if (run === undefined)
         return yield* new CredentialError({
           kind: "providerFailed",
-          message: `The ${credential.slot.block.provider} credential provider cannot sign in to a tenant. The app and the provider do not match: update the app.`,
+          message: `The ${credential.slot.block.provider} credential provider cannot sign in to a ${credential.slot.block.reach?.noun.one ?? level}. The app and the provider do not match: update the app.`,
         })
       let showing = shown
       const show = (prompt: Partial<Pick<SigningInTo, "url" | "code" | "waiting">>) => {

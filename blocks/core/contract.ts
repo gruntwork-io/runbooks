@@ -855,14 +855,19 @@ export const roleKey = (role: string): string =>
 
 export const roleEnvName = (env: string, role: string): string => `${env}${roleKey(role)}`
 
+export const TargetNoun = Schema.Struct({ one: Schema.String, many: Schema.String })
+export type TargetNoun = typeof TargetNoun.Type
+
 export const reachRoleIssues = (
   roles: ReadonlyArray<ReachRole>,
   {
     env,
+    noun,
     reserved,
     at,
   }: {
     readonly env: string
+    readonly noun: TargetNoun
     readonly reserved: ReadonlyArray<string>
     readonly at: ReadonlyArray<PropertyKey>
   },
@@ -873,7 +878,7 @@ export const reachRoleIssues = (
       ? [
           {
             path: [...at],
-            issue: `it lists ${roles.length} roles, at most ${MAX_REACH_ROLES}: each is a tenant the block checks`,
+            issue: `it lists ${roles.length} roles, at most ${MAX_REACH_ROLES}: each is a ${noun.one} the block checks`,
           },
         ]
       : []
@@ -927,6 +932,7 @@ export const reachRoleIssues = (
 export interface Reach<P> {
   readonly prop: keyof P & string
   readonly level: string
+  readonly noun: TargetNoun
   readonly env: string
   readonly roles: (p: P) => ReadonlyArray<ReachRole>
   readonly idProblem?: (id: string) => string | undefined
@@ -987,6 +993,8 @@ type EachClass =
   | ViewData<unknown, unknown, AskedServices>
   | Lookup<unknown, AskedServices>
   | CredentialBlock<unknown>
+  | Reach<unknown>
+  | RoleNeeds<unknown>
 
 type IsFunction<A> = [A] extends [never]
   ? false
@@ -1046,6 +1054,8 @@ export const BEFORE_TRUST = {
   instruction: true,
   request: true,
   gitCredential: true,
+  roles: true,
+  idProblem: true,
   suggests: true,
   run: false,
   renderOutput: false,

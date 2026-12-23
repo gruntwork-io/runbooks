@@ -502,6 +502,7 @@ export function BlockFrame({
             approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun, undefined) : null
           }
           switching={view.class === "credential" && view.credential?._tag === "Switching"}
+          noun={view.class === "credential" ? view.targetNoun : undefined}
         />
       )}
       {folded ? saying : null}
@@ -1059,7 +1060,8 @@ function TargetWaited({
   const row =
     state?._tag === "Ready" ? state.reach?.find((candidate) => candidate.role === role) : undefined
   const why = row === undefined ? undefined : whyUnreached(row.status)
-  return `to reach the ${row?.label ?? role} tenant${why === undefined ? "" : `, ${why}`}`
+  const noun = (view?.class === "credential" ? view.targetNoun?.one : undefined) ?? "target"
+  return `to reach the ${row?.label ?? role} ${noun}${why === undefined ? "" : `, ${why}`}`
 }
 
 function CancelWaited({
@@ -1354,6 +1356,7 @@ function Body({
           <AuthView
             state={credential?.credential}
             takes={credential?.credentialActions ?? []}
+            noun={credential?.targetNoun}
             act={act}
             ask={answer}
             pickPath={following.pickPath}

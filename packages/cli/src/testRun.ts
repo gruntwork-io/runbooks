@@ -237,7 +237,7 @@ function waitingFor(blocker: Blocker): string {
     case "Exclusive":
       return `${blocker.block} to finish`
     case "TargetUnreachable":
-      return `${blocker.block} to reach its ${blocker.role} tenant`
+      return `${blocker.block} to reach its ${blocker.role} target`
     default: {
       const unhandled: never = blocker
       throw new Error(`runbooks test has no words for the blocker ${JSON.stringify(unhandled)}.`)
@@ -254,7 +254,8 @@ const waitingWords = (s: Session, blocker: Blocker) =>
       state?._tag === "Ready" ? state.reach?.find(({ role }) => role === blocker.role) : undefined
     const why = row === undefined ? undefined : whyUnreached(row.status)
     const said = row?.message === undefined ? "" : `: ${shown(row.message)}`
-    return `${blocker.block} to reach the ${row?.label ?? blocker.role} tenant${why === undefined ? "" : `, ${why}`}${said}`
+    const noun = (view.class === "credential" ? view.targetNoun?.one : undefined) ?? "target"
+    return `${blocker.block} to reach the ${row?.label ?? blocker.role} ${noun}${why === undefined ? "" : `, ${why}`}${said}`
   })
 
 function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {

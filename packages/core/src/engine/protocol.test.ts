@@ -1547,7 +1547,7 @@ describe("engine protocol", () => {
       | "notices"
     >()
     expectTypeOf<Keys<BlockView, "credential">>().toEqualTypeOf<
-      Lifecycle | "approval" | "instruction" | "credential" | "credentialActions"
+      Lifecycle | "approval" | "instruction" | "credential" | "targetNoun" | "credentialActions"
     >()
 
     const json = Schema.toCodecJson(BlockView)
