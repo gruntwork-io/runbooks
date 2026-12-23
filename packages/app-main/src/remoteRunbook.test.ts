@@ -12,22 +12,16 @@ import {
   ProcessSpawner,
   type SpawnOptions,
 } from "@runbooks/core/services/ProcessSpawner"
-import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
 import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
-import {
-  makeTestGitClient,
-  makeTestGitHubClient,
-  makeTestGitLabClient,
-} from "@runbooks/core/test-utils/TestLayer"
+import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
 import { isGit, makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
-import { VcsCredentialsLive } from "@runbooks/platform-node/layers/VcsCredentialsLive"
 import {
   authHintForHost,
   classifyCloneError,
@@ -84,23 +78,17 @@ describe("a runbook opened from a URL whose glab login has expired", () => {
         )
       },
     })
-    const services = VcsCredentialsLive.pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(
-          spawner.layer,
-          git,
-          makeTestGitHubClient(),
-          makeTestGitLabClient(),
-          makeTestEnvironment({ HOME: "/home/person" }),
-          makeTestFileSystem({
-            "/home/person/.config/glab-cli/config.yml": `hosts:
+    const services = Layer.mergeAll(
+      spawner.layer,
+      git,
+      makeTestEnvironment({ HOME: "/home/person" }),
+      makeTestFileSystem({
+        "/home/person/.config/glab-cli/config.yml": `hosts:
     gitlab.com:
         is_oauth2: "true"
         oauth2_expiry_date: 2020-01-02 15:04:05 +0000 UTC
 `,
-          }),
-        ),
-      ),
+      }),
     )
     const error = await Effect.runPromise(
       Effect.flip(resolveRemoteRunbook("https://gitlab.com/group/proj", "/clones")).pipe(
@@ -692,39 +680,23 @@ describe("resolveRemoteRunbook (real git)", () => {
   let clones = ""
   const env = savedEnv(process.env)
   const spawns: Array<{ args: string[]; env?: Record<string, string | undefined> | undefined }> = []
-  const tokenLookups: string[] = []
+  const others: string[] = []
 
   const spawnerLayer = Layer.effect(
     ProcessSpawner,
     Effect.map(ProcessSpawner, (live) => ({
       spawn: (command: string, args: string[], options?: SpawnOptions) => {
         if (isGit(command)) spawns.push({ args, env: options?.env })
+        else others.push(command)
         return live.spawn(command, args, options)
       },
     })),
   ).pipe(Layer.provide(ChildProcessSpawnerLive))
-  const credentials: VcsCredentialsShape = {
-    enumerateGitHubHosts: () => Effect.succeed({ configHosts: [], defaultHost: "github.com" }),
-    detectProvider: () => Effect.succeed("github" as const),
-    tokenForHost: (host: string) =>
-      Effect.sync(() => {
-        tokenLookups.push(host)
-        return TOKEN
-      }),
-    detectGitHubEnv: () => Effect.die("detectGitHubEnv not used"),
-    detectGitHubCli: () => Effect.die("detectGitHubCli not used"),
-    detectGitLabEnv: () => Effect.die("detectGitLabEnv not used"),
-    detectGitLabCli: () => Effect.die("detectGitLabCli not used"),
-    validateDirect: () => Effect.die("validateDirect not used"),
-    enumerateGitLabHosts: () => Effect.die("enumerateGitLabHosts not used"),
-    cliStatus: () => Effect.die("cliStatus not used"),
-  }
   const testLayer = Layer.mergeAll(
     GitCliClientLive.pipe(Layer.provide(spawnerLayer)),
     spawnerLayer,
     NodeFileSystemLive,
     ProcessEnvironmentLive,
-    Layer.succeed(VcsCredentials, credentials),
   )
 
   const openIn = (folder: string, source: string) =>
@@ -773,8 +745,13 @@ describe("resolveRemoteRunbook (real git)", () => {
       "GIT_CEILING_DIRECTORIES",
       "GIT_DIR",
       "GIT_WORK_TREE",
+      "GH_CONFIG_DIR",
+      "GLAB_CONFIG_DIR",
+      "XDG_CONFIG_HOME",
     ])
       setEnv(name, undefined)
+    setEnv("GH_HOST", "git.example.com")
+    setEnv("GH_ENTERPRISE_TOKEN", TOKEN)
 
     const bin = nodePath.join(root, "bin")
     nodeFs.mkdirSync(bin)
@@ -821,7 +798,7 @@ describe("resolveRemoteRunbook (real git)", () => {
 
   beforeEach(() => {
     spawns.length = 0
-    tokenLookups.length = 0
+    others.length = 0
   })
 
   it("https: the ref lookup and the clone send the token, in the environment only", async () => {
@@ -829,7 +806,6 @@ describe("resolveRemoteRunbook (real git)", () => {
 
     expect(runbook.endsWith(nodePath.join("runbooks", "vpc", "runbook.mdx"))).toBe(true)
     expect(nodeFs.readFileSync(runbook, "utf8")).toBe("# VPC\n")
-    expect(tokenLookups).toEqual(["git.example.com"])
     expect(sentToken("ls-remote")).toBe(true)
     expect(sentToken("clone")).toBe(true)
     expect(tokenInAnyArg()).toBe(false)
@@ -1003,7 +979,7 @@ describe("resolveRemoteRunbook (real git)", () => {
     const runbook = await open("git::http://git.example.com/org/repo.git//runbooks/vpc")
 
     expect(nodeFs.readFileSync(runbook, "utf8")).toBe("# VPC\n")
-    expect(tokenLookups).toEqual([])
+    expect(others).toEqual([])
     expect(sentToken("clone")).toBe(false)
   }, 30_000)
 
@@ -1032,7 +1008,7 @@ describe("resolveRemoteRunbook (real git)", () => {
       const err = await openError(source)
 
       expect(err.message).toContain(hint)
-      expect(tokenLookups).toEqual([])
+      expect(others).toEqual([])
       expect(sentToken("clone")).toBe(false)
     },
     30_000,
@@ -1143,13 +1119,13 @@ describe("resolveRemoteRunbook (real git)", () => {
     })
 
     it.each([
-      ["clone", "git::https://git.example.com/org/repo.git//runbooks/vpc"],
-      ["ref lookup", "https://git.example.com/org/repo/tree/main/runbooks/vpc"],
+      ["clone", "clone", "git::https://git.example.com/org/repo.git//runbooks/vpc"],
+      ["ref lookup", "ls-remote", "https://git.example.com/org/repo/tree/main/runbooks/vpc"],
     ])(
       "fails a %s with an error that holds neither the token nor its header",
-      async (_step, source) => {
+      async (_step, subcommand, source) => {
         const err = await openError(source)
-        expect(tokenLookups).toEqual(["git.example.com"])
+        expect(sentToken(subcommand)).toBe(true)
         expect(JSON.stringify(err)).not.toContain(TOKEN)
         expect(JSON.stringify(err)).not.toContain(btoa(`x-access-token:${TOKEN}`))
       },

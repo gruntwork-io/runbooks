@@ -31,14 +31,11 @@ import {
   stopsEnded,
 } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
-import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
-import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
   ProcessEnvironmentLive,
   scriptEnvironment,
 } from "@runbooks/platform-node/layers/ProcessEnvironment"
-import { VcsCredentialsLive } from "@runbooks/platform-node/layers/VcsCredentialsLive"
 import { APP_USER_DATA, TEST_PORT_VARIABLE } from "@runbooks/platform-node/mcp/contract"
 import { contentSecurityPolicy } from "./contentSecurityPolicy.ts"
 import { contextMenuTemplate } from "./contextMenu.ts"
@@ -132,18 +129,6 @@ const RemoteLive = Layer.mergeAll(
   GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
   ChildProcessSpawnerLive,
   ProcessEnvironmentLive,
-  VcsCredentialsLive.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        NodeFileSystemLive,
-        ChildProcessSpawnerLive,
-        ProcessEnvironmentLive,
-        GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
-        GitHubHttpClientLive,
-        GitLabHttpClientLive,
-      ),
-    ),
-  ),
 )
 
 const removeClonesFolder = removeClones(clones).pipe(
