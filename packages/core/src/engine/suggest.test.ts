@@ -217,6 +217,7 @@ interface Page {
   readonly type: (
     values: Readonly<Record<string, string>>,
     as?: "agent",
+    block?: string,
   ) => Effect.Effect<unknown, unknown>
   readonly run: (id: string) => Effect.Effect<unknown, unknown>
   readonly act: (action: CredentialAction, signIn?: string) => Effect.Effect<unknown, unknown>
@@ -288,10 +289,10 @@ const withPage = <A, E>(
               yield* files.writeFile(RUNBOOK, text)
               return yield* reloads.reload(session, "read")
             }),
-          type: (values, as) =>
+          type: (values, as, block = "form") =>
             (as === "agent" ? agent : person).SetValues({
               session,
-              block: blockId("form"),
+              block: blockId(block),
               values,
             }),
           run: (id) => person.RunBlock({ session, block: blockId(id) }),
@@ -1965,4 +1966,195 @@ describe("a sign-out while a list hangs", () => {
         }),
     )
   })
+})
+
+describe("an ask while the sign-in works on its own", () => {
+  const PROMPT = Stream.make({ _tag: "Waiting" as const })
+
+  // The role picked needs a sign-in of its own, which ends when the gate opens.
+  const roleBehindSignIn = (failing = false) => {
+    const gate = Deferred.makeUnsafe<void>()
+    let signed = false
+    const script: ScriptedProvider = {
+      ...signedInAt("111"),
+      info: {
+        ...INFO,
+        levels: [INFO.levels[0]!, { ...INFO.levels[1]!, reach: true }],
+      },
+      signIn: () =>
+        Stream.make({
+          _tag: "SignedIn" as const,
+          identity: { ...identityAt("111"), targets: { account: ACCOUNTS[0]! } },
+        }),
+      select: () =>
+        signed
+          ? Effect.succeed(identityAt("111"))
+          : Effect.fail(
+              new CredentialError({
+                kind: "interactionRequired",
+                message: "Sign in to Admin first.",
+                interaction: { level: "role", id: "Admin" },
+              }),
+            ),
+      signInTo: () =>
+        Stream.concat(
+          PROMPT,
+          Stream.fromEffectDrain(
+            Effect.andThen(
+              Deferred.await(gate),
+              failing
+                ? refusal("accessDenied")
+                : Effect.sync(() => {
+                    signed = true
+                  }),
+            ),
+          ),
+        ),
+    }
+    return { gate, script }
+  }
+
+  const signingInTo = ({ act, trust, until }: Page) =>
+    Effect.gen(function* () {
+      yield* trust
+      yield* until("SignedOut")
+      yield* act({ _tag: "SignIn", method: "sso", fields: {} })
+      yield* until("ChoosingTarget")
+      yield* act({ _tag: "ChooseTarget", level: "role", id: "Admin" })
+      yield* settle
+      yield* until("ChoosingTarget")
+      yield* act({ _tag: "SignInTo", level: "role", id: "Admin" })
+      yield* until("SigningInTo")
+    })
+
+  it("waits through a sign-in to a target, with no call, and then gets the list", () => {
+    const { gate, script } = roleBehindSignIn()
+    return withPage(script, (page) =>
+      Effect.gen(function* () {
+        yield* signingInTo(page)
+        const before = listCalls(page.calls).length
+        const asked = yield* Effect.forkChild(page.asks("Region"))
+        yield* settle
+        expect(asked.pollUnsafe()).toBeUndefined()
+        expect(listCalls(page.calls)).toHaveLength(before)
+        yield* Deferred.succeed(gate, undefined)
+        expect(yield* Fiber.join(asked)).toMatchObject({ _tag: "Items" })
+        expect(listCalls(page.calls).slice(before)).toEqual([["choices", "region", null]])
+      }),
+    )
+  })
+
+  it("is told to sign in where the sign-in to the target fails", () => {
+    const { gate, script } = roleBehindSignIn(true)
+    return withPage(script, (page) =>
+      Effect.gen(function* () {
+        yield* signingInTo(page)
+        const asked = yield* Effect.forkChild(page.asks("Region"))
+        yield* settle
+        expect(asked.pollUnsafe()).toBeUndefined()
+        yield* Deferred.succeed(gate, undefined)
+        expect(yield* Fiber.join(asked)).toEqual(SIGN_IN)
+      }),
+    )
+  })
+
+  const KEYED = PAGE.replace("detect={false}", 'keysFrom="keys"')
+
+  it("waits while a login that was confirmed is taken", () => {
+    const gate = Deferred.makeUnsafe<void>()
+    return withPage(
+      {
+        ...signedInAt("111"),
+        detect: () => Effect.succeed(Option.some({ identity: identityAt("111"), source: "keys" })),
+        env: Effect.as(Deferred.await(gate), envOf({ account: "111" })),
+      },
+      ({ act, asks, run, trust, until }) =>
+        Effect.gen(function* () {
+          yield* trust
+          yield* run("keys")
+          yield* until("Found")
+          expect(yield* asks("Region")).toEqual(SIGN_IN)
+          yield* act({ _tag: "Confirm" })
+          yield* until("Confirming")
+          const asked = yield* Effect.forkChild(asks("Region"))
+          yield* settle
+          expect(asked.pollUnsafe()).toBeUndefined()
+          yield* Deferred.succeed(gate, undefined)
+          expect(yield* Fiber.join(asked)).toMatchObject({ _tag: "Items" })
+        }),
+      { page: KEYED },
+    )
+  })
+
+  const looking = () => {
+    const gate = Deferred.makeUnsafe<void>()
+    const script: ScriptedProvider = {
+      ...signedInAt("111"),
+      detect: () => Effect.as(Deferred.await(gate), Option.none()),
+    }
+    return { gate, script, page: PAGE.replace(" detect={false}", "") }
+  }
+
+  it("waits while a login is looked for, and is told to sign in where there is none", () => {
+    const { gate, script, page } = looking()
+    return withPage(
+      script,
+      ({ asks, trust, until }) =>
+        Effect.gen(function* () {
+          yield* trust
+          yield* until("Detecting")
+          const asked = yield* Effect.forkChild(asks("Region"))
+          yield* settle
+          expect(asked.pollUnsafe()).toBeUndefined()
+          yield* Deferred.succeed(gate, undefined)
+          expect(yield* Fiber.join(asked)).toEqual(SIGN_IN)
+        }),
+      { page },
+    )
+  })
+
+  it("goes on to the sign-in that starts over under it while it waits", () => {
+    const { gate, script } = looking()
+    let runs = 0
+    const ids = defineTask({
+      ...keys,
+      name: "Ids",
+      outputs: () => ({ account: { sensitive: false } }),
+      run: () =>
+        Stream.sync(() => ({ _tag: "Output" as const, key: "account", value: `${++runs}` })),
+    })
+    return withPage(
+      script,
+      ({ asks, run, trust }) =>
+        Effect.gen(function* () {
+          yield* trust
+          yield* run("ids")
+          yield* settle
+          const asked = yield* Effect.forkChild(asks("Region"))
+          yield* settle
+          expect(asked.pollUnsafe()).toBeUndefined()
+          yield* run("ids")
+          yield* settle
+          yield* Deferred.succeed(gate, undefined)
+          yield* settle
+          expect(asked.pollUnsafe()).toBeDefined()
+        }),
+      {
+        registry: { ...registry, Ids: ids } as typeof registry,
+        page: `<Ids id="ids" />\n\n${PAGE.replace("detect={false}", 'account="{{ .outputs.ids.account }}"')}`,
+      },
+    )
+  })
+
+  it("is told to sign in at once where the sign-in waits for a block to be run", () =>
+    withPage(
+      signedInAt("111"),
+      ({ asks, trust }) =>
+        Effect.gen(function* () {
+          yield* trust
+          yield* settle
+          expect(yield* asks("Region")).toEqual(SIGN_IN)
+        }),
+      { page: KEYED },
+    ))
 })
