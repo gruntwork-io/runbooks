@@ -244,6 +244,34 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
             : [new PropError({ prop: "title", message: "Its title is wrong." })],
         ),
     }),
+    Captioned: defineForm({
+      name: "Captioned",
+      since: "0.1.0",
+      class: "form",
+      props: Schema.Struct({ caption: Schema.optionalKey(Schema.String) }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["values"],
+      effects: [],
+      outputs: () => ({}),
+      fields: ({ caption }) =>
+        Effect.succeed({
+          fields: [
+            {
+              name: "region",
+              type: "string",
+              description: caption ?? ">".repeat(200),
+              required: false,
+              validations: [],
+              sensitive: false,
+              locked: false,
+              hidden: false,
+            },
+          ],
+          sections: [],
+        }),
+    }),
     BadForm: defineForm({
       name: "BadForm",
       since: "0.1.0",
@@ -3508,6 +3536,25 @@ describe("Engine values", () => {
           "Its title is wrong.",
         ])
         expect(messages[1]).toEqual(["Name its file.", "Its title is wrong."])
+      }),
+    )
+  })
+
+  it("lists no fault of a form that only the wrong prop's absence causes, though it names no prop", async () => {
+    await withEngine(
+      '<Captioned id="a" caption={5} />\n\n<Captioned id="b" />\n\n<Captioned id="c" caption="ok" />',
+      {},
+      Effect.gen(function* () {
+        const view = yield* open
+        const { blocks } = yield* (yield* Engine).getDocument({ session: view.session })
+        const messages = blocks.map((block) =>
+          block._tag === "Misconfigured" ? block.errors.map(({ message }) => message) : [],
+        )
+        expect(messages).toEqual([
+          ["the `caption` prop of <Captioned>: Expected string"],
+          [expect.stringContaining("nested more than")],
+          [],
+        ])
       }),
     )
   })

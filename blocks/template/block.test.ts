@@ -3331,6 +3331,17 @@ describe("a Template that takes files from outside the runbook's folder", () => 
     ])
   })
 
+  it("lists a repository no block gives beside a wrong prop", async () => {
+    const errors = await errorsOn(
+      '<Template id="live" path="templates/t" target="elsewhere" repository="gone" />',
+      { "templates/t/boilerplate.yml": "variables: []\n" },
+    )
+    expect(errors.map((e) => [e.code, e.location.prop])).toEqual([
+      ["badProp", "target"],
+      ["missingReference", "repository"],
+    ])
+  })
+
   it.each([
     ["into a clone", `${AT}/shared`],
     ["on the web", "github.com/org/repo"],

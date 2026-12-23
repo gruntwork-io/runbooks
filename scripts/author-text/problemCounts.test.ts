@@ -218,6 +218,14 @@ const CASES: ReadonlyArray<
   ],
   mixed(3),
   mixed(40),
+  [
+    "101 blocks with a wrong prop, and 101 wrong fields in the form of one more",
+    `${each(101, (i) => `<Command id="c${i}" command={5} />`)}\n\n<Template id="t" path="t" autoCollapse={5} />`,
+    { errors: 203, warnings: 0 },
+    {
+      "t/boilerplate.yml": `variables:\n${Array.from({ length: 101 }, (_, i) => `  - name: V${i}\n    type: Enum\n`).join("")}`,
+    },
+  ],
 ]
 
 describe("a runbook's problems, counted", () => {

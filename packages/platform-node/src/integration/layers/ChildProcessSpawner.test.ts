@@ -122,6 +122,32 @@ describe("the spawner, on real processes", () => {
     expect(Array.from(await Effect.runPromise(read), ({ line }) => line)).toEqual(["one", "two"])
   }, 3_000)
 
+  it("ends each reader waiting on a silent process that is stopped, and gives each line to one of two readers, with the clock stopped", async () => {
+    const both = (script: string, stop: boolean) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const spawner = yield* ProcessSpawner
+          const proc = yield* spawner.spawn("/bin/sh", ["-c", script])
+          const readers = yield* Effect.forEach([1, 2], () =>
+            Effect.forkChild(Stream.runCollect(proc.output), { startImmediately: true }),
+          )
+          if (stop) yield* proc.kill
+          const read = yield* Effect.forEach(readers, (reader) => Fiber.join(reader))
+          return read.flatMap((lines) => Array.from(lines, ({ line }) => line)).sort()
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(TestClock.layer()),
+          Effect.provide(ChildProcessSpawnerLive),
+        ),
+      )
+    expect(await both("exec sleep 60", true)).toEqual([])
+    expect(await both("sleep 0.2; echo a; sleep 0.1; echo b; echo c", false)).toEqual([
+      "a",
+      "b",
+      "c",
+    ])
+  }, 5_000)
+
   it("gives a line longer than the limit whole to collectOutput, so JSON on one line parses", async () => {
     // The child builds the line, since Linux caps one argument at 128K characters.
     const build = (length: number) => ({
