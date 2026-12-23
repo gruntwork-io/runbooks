@@ -5893,6 +5893,25 @@ describe("a clone or a push the host refused access to", () => {
     expect(credential).toEqual({ block: blockId("git"), kind: "accessDenied" })
   })
 
+  it("links it for each refusal and each provider, with what git said and what to do still in the message", async () => {
+    for (const [provider, url] of [
+      ["github", REPO_URL],
+      ["gitlab", "https://gitlab.com/acme/infra.git"],
+    ] as const)
+      for (const stderr of [FORBIDDEN, BAD_LOGIN, NOT_FOUND]) {
+        const host = new URL(url).host
+        const given = { url, credential: { provider, host } }
+        const refused = await failed("clone", stderr, given)
+        const kept = await failed("clone", stderr, { ...given, keepsFolder: true })
+        expect(refused.credential, `${provider}: ${stderr}`).toEqual({
+          block: blockId("git"),
+          kind: "accessDenied",
+        })
+        expect(kept.credential).toEqual(refused.credential)
+        expect(kept.message).toStartWith(`${refused.message} Runbooks could not remove `)
+      }
+  })
+
   it("tells a refused login to be replaced, and a repository not found to be reached by an account that has it", async () => {
     const login = await failed("clone", BAD_LOGIN, { env: { GITHUB_TOKEN: TOKEN } })
     expect(login.message).toContain(

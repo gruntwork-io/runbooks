@@ -226,6 +226,18 @@ describe("branchProblem", () => {
   })
 })
 
+describe("branchProblem's words about a part", () => {
+  it("name each kind of character nobody sees, and cut a long part", () => {
+    for (const at of [0x85, 0xad, 0x200b, 0x200d, 0x2028, 0x2066, 0x2800, 0xfeff, 0xe0041]) {
+      const named = `<U+${at.toString(16).toUpperCase().padStart(4, "0")}>`
+      const hidden = String.fromCodePoint(at)
+      expect(branchProblem(`a/.b${hidden}c`)).toBe(`its part .b${named}c starts with .`)
+      expect(branchProblem(`a/b${hidden}.lock`)).toBe(`its part b${named}.lock ends with .lock`)
+    }
+    expect(branchProblem(`.${"x".repeat(300)}`)).toBe(`its part .${"x".repeat(79)}… starts with .`)
+  })
+})
+
 describe("GitPullRequest's form", () => {
   it("names its fields for the provider's noun, PR for GitHub and MR for GitLab", () => {
     const names = (p: Partial<GitPullRequestProps>) =>

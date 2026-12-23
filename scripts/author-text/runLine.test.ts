@@ -211,7 +211,7 @@ describe("how a run went, in the window", () => {
           on.lookup = "cannotStart"
           yield* run([NO_LOOK])
 
-          expect(frameOf("tools")?.querySelector(".block-status")).toBe(line!)
+          expect(frameOf("tools")?.querySelector(".block-status") === line).toBe(true)
         }),
       )
     },
@@ -264,7 +264,11 @@ describe("how a run went, in the window", () => {
         observer.disconnect()
 
         expect(line.getAttribute("aria-live")).toBe("polite")
-        expect(regions().filter((region) => region.textContent?.includes(result))).toEqual([line])
+        expect(
+          regions()
+            .filter((region) => region.textContent?.includes(result))
+            .map((region) => region === line),
+        ).toEqual([true])
         expect(heard).toEqual([result])
         expect(others().filter((words) => words !== "")).toEqual(
           before.filter((words) => words !== ""),
