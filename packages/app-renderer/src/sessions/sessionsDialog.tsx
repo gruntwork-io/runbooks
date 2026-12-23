@@ -350,7 +350,7 @@ function SessionsList({
         ) : sessions.length === 0 ? (
           <p className="sessions-quiet">No saved sessions yet.</p>
         ) : groups.length === 0 ? (
-          <p className="sessions-quiet">No sessions match {query.trim()}.</p>
+          <p className="sessions-quiet wrap-anywhere">No sessions match {query.trim()}.</p>
         ) : (
           groups.map((group) => (
             <section key={group.path} aria-label={markedOneLine(group.path)}>
@@ -520,7 +520,7 @@ function StopConfirm({
     >
       <DialogHeader>
         <DialogTitle>{ask.title}</DialogTitle>
-        <DialogDescription>{ask.detail}</DialogDescription>
+        <DialogDescription className="wrap-anywhere">{ask.detail}</DialogDescription>
       </DialogHeader>
       <div className="sessions-confirm-actions">
         <Button variant="outline" onClick={onKeep}>

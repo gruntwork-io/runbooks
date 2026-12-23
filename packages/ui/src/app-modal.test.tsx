@@ -203,6 +203,68 @@ describe("a dialog opened again while the last one fades out", () => {
   })
 })
 
+function Stacked({ underStays = false }: { readonly underStays?: boolean }) {
+  const [shown, setShown] = useState<ReadonlyArray<string>>([])
+  const show = (name: string) => setShown((all) => [...all, name])
+  const close = (name: string) => setShown((all) => all.filter((each) => each !== name))
+  return (
+    <>
+      <button type="button" onClick={() => show("First")}>
+        Open
+      </button>
+      {["First", "Second", "Third"].map((name, at, names) => (
+        <AppModal
+          key={name}
+          open={shown.includes(name)}
+          onClose={() => {
+            if (!underStays || shown.at(-1) === name) close(name)
+          }}
+          aria-describedby={undefined}
+          showCloseButton={false}
+        >
+          <DialogTitle>{name}</DialogTitle>
+          <button type="button" onClick={() => show(names[at + 1]!)}>
+            {`Over ${name}`}
+          </button>
+        </AppModal>
+      ))}
+    </>
+  )
+}
+
+describe("a dialog opened over another", () => {
+  const over = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(button(`Over ${name}`))
+    await settle()
+  }
+
+  it.each(["Second", "Third"])(
+    "gives the focus to what the first was opened from, once the ones under the %s have closed",
+    async (top) => {
+      render(<Stacked />)
+      const user = userEvent.setup()
+      await user.click(button("Open"))
+      await over(user, "First")
+      if (top === "Third") await over(user, "Second")
+      expect(screen.getAllByRole("dialog")).toHaveLength(1)
+      await user.keyboard("{Escape}")
+      await settle()
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(document.activeElement).toBe(button("Open"))
+    },
+  )
+
+  it("gives the focus back into the one under it, where it was, when that one stays open", async () => {
+    render(<Stacked underStays />)
+    const user = userEvent.setup()
+    await user.click(button("Open"))
+    await over(user, "First")
+    await user.keyboard("{Escape}")
+    await settle()
+    expect(document.activeElement?.textContent).toBe("Over First")
+  })
+})
+
 describe("a key held as a dialog moves the focus", () => {
   const repeat = (on: Element) => fireEvent.keyDown(on, { key: "Enter", repeat: true })
 

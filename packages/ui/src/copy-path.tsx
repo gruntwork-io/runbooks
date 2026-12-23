@@ -130,7 +130,7 @@ export function CopyPath({
   const copyForShell = () => {
     setMenu(undefined)
     if (form._tag === "Word") void copy(form.word)
-    else notCopied(`${form.reason}. Right-click to copy it as written.`)
+    else notCopied(`${form.reason}. Right-click and choose Copy path.`)
   }
   const copyAsWritten = () => {
     setMenu(undefined)

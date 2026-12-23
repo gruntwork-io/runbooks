@@ -48,7 +48,7 @@ describe("the kit's path copier", () => {
     await act(async () => void fireEvent.click(button()))
     expect(written).toEqual([])
     expect(screen.getByRole("status").textContent).toBe(
-      "Not copied: it holds U+202E, an invisible character. Right-click to copy it as written.",
+      "Not copied: it holds U+202E, an invisible character. Right-click and choose Copy path.",
     )
     expect(button().getAttribute("title")).toContain("Can't copy for a shell, as it holds U+202E")
   })
@@ -106,6 +106,15 @@ describe("the kit's path copier", () => {
     expect(focused()).toBe("Copy path")
     fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowUp" })
     expect(focused()).toBe("Copy path quoted for a shell")
+  })
+
+  it("leaves the keys their item under a pointer that moves over another", () => {
+    draw()
+    fireEvent.contextMenu(button())
+    const [first, second] = screen.getAllByRole("menuitem")
+    fireEvent.pointerMove(second!, { pointerType: "mouse" })
+    fireEvent.pointerEnter(second!, { pointerType: "mouse" })
+    expect(document.activeElement === first).toBe(true)
   })
 
   it("closes the menu with Escape and gives the focus back to the button", () => {

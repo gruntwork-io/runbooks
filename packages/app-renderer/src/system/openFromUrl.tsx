@@ -114,7 +114,7 @@ function OpenFromUrlForm({
           disabled={cloning}
         />
         {said === undefined ? null : (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm wrap-anywhere text-destructive">
             {said}
           </p>
         )}

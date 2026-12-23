@@ -213,10 +213,12 @@ export const deleting = (
           )
         case "NotTrashed":
           return said(markedInvisible(result.message))
-        case "FolderKept":
+        case "FolderKept": {
+          const why = markedOneLine(result.message)
           return said(
-            `${gone}, but its folder ${markedOneLine(result.path)}, which may hold sign-in files, couldn't be deleted: ${markedOneLine(result.message)}. The session is still listed. Delete it again.`,
+            `${gone}, but its folder ${markedOneLine(result.path)}, which may hold sign-in files, couldn't be deleted: ${why}${why.endsWith(".") ? "" : "."} The session is still listed. Delete it again.`,
           )
+        }
         case "RowKept":
           return said(
             `${gone}, but the session couldn't be deleted, so it is still listed. Delete it again.`,

@@ -167,7 +167,9 @@ function AgentAccessDialog({ view, control }: Shown) {
           </span>
         </label>
 
-        {view.said === undefined ? null : <p className="text-destructive">{view.said}</p>}
+        {view.said === undefined ? null : (
+          <p className="wrap-anywhere text-destructive">{view.said}</p>
+        )}
         {view.settings?.agentAccess === true ? <Reached listener={view.listener} /> : null}
       </div>
     </AppModal>
@@ -180,7 +182,11 @@ function Reached({ listener }: { readonly listener: AgentListenerView | undefine
     case "NotListening":
       return <p className="text-muted-foreground">Getting ready for agents to connect…</p>
     case "CannotListen":
-      return <p className="text-destructive">No agent can reach the app: {listener.reason}</p>
+      return (
+        <p className="wrap-anywhere text-destructive">
+          No agent can reach the app: {listener.reason}
+        </p>
+      )
     case "Listening":
       return <Connect url={listener.url} headersFile={listener.headersFile} />
     default: {

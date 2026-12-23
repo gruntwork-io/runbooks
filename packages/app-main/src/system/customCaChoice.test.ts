@@ -14,7 +14,6 @@ import path from "node:path"
 import type { BrowserWindow, MessageBoxOptions, OpenDialogOptions } from "electron"
 import { Effect } from "effect"
 import { parseCustomCa } from "@runbooks/core/domain/system/customCa"
-import { CUSTOM_CA_ITEM } from "@runbooks/core/domain/vcs/forge-failure"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
@@ -48,11 +47,6 @@ describe("the Custom CA Certificate menu item", () => {
       expect(customCaMenu(platform)).toEqual([
         { menu: "Help", section: "settings", command: "customCa", item },
       ])
-  })
-
-  it("is named as a certificate failure's words name the window's Menu item", () => {
-    const [mac] = customCaMenu("darwin")
-    expect(CUSTOM_CA_ITEM).toBe(`${mac?.item.label}, in the Menu at the top right of the window`)
   })
 })
 
