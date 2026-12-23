@@ -5434,7 +5434,7 @@ describe("a person's own forge token, under a host the block's own env names", (
         ),
       ],
       token: JSON.stringify(spawns).includes(TOKEN),
-      person: JSON.stringify(spawns).includes(PERSON_TOKEN),
+      personSent: JSON.stringify(spawns).includes(PERSON_TOKEN),
     }
   }
 
@@ -5485,7 +5485,7 @@ describe("a person's own forge token, under a host the block's own env names", (
     for (const { url, person, own } of cases)
       seen.push({ url, person, own, ...(await sent(url, person, own)) })
     expect(seen).toEqual(
-      cases.map((each) => ({ ...each, headers: [], token: false, person: false })),
+      cases.map((each) => ({ ...each, headers: [], token: false, personSent: false })),
     )
   })
 
@@ -5531,16 +5531,21 @@ describe("a person's own forge token, under a host the block's own env names", (
   it("sends a token the runbook gives, in env or from a block envFrom names, whatever token or host of that provider is the person's own, and none when it gives a blank one", async () => {
     const seen = []
     for (const { provider, host, person, given, by } of [...GIVEN_TOKENS, ...BLANK_TOKENS]) {
-      const found = await sent(`https://${host}/acme/infra.git`, person, given, by)
-      seen.push({ provider, host, person, given, by, headers: found.headers, own: found.person })
+      const { headers, personSent } = await sent(
+        `https://${host}/acme/infra.git`,
+        person,
+        given,
+        by,
+      )
+      seen.push({ provider, host, person, given, by, headers, personSent })
     }
     expect(seen).toEqual([
       ...GIVEN_TOKENS.map((each) => ({
         ...each,
         headers: [`${each.provider === "github" ? "x-access-token" : "oauth2"}:${GIVEN_TOKEN}`],
-        own: false,
+        personSent: false,
       })),
-      ...BLANK_TOKENS.map((each) => ({ ...each, headers: [], own: false })),
+      ...BLANK_TOKENS.map((each) => ({ ...each, headers: [], personSent: false })),
     ])
   })
 })
