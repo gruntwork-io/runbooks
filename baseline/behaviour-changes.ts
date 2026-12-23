@@ -471,11 +471,11 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   clonedTemplate: {
     before:
-      "A Template's dependency, or its path, may be in a repository a GitClone cloned, read when the template renders",
+      "A Template's dependency, or its path, may be in a repository a GitClone cloned, and a dependency's template-url may be one the renderer can never take, both found only when the template renders",
     after:
-      "It is a configuration error when the runbook opens, naming the clone, which says to copy the files into the runbook's folder",
+      "It is a configuration error when the runbook opens, which says to copy the files into the runbook's folder: it names the clone, or says that the address is on the web, absolute or in the output folder",
     unpinned:
-      "No baseline fixture reads a template from a clone: blocks/template/block.test.ts holds the errors, blocks/template/testdata/cloned runs through `runbooks test`, and e2e/template.spec.ts opens it.",
+      "No baseline fixture reads a template from a clone or has such an address: blocks/template/block.test.ts holds the errors, blocks/template/testdata/cloned runs through `runbooks test`, and e2e/template.spec.ts opens it.",
   },
 }
 

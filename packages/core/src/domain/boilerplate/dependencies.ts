@@ -43,6 +43,23 @@ export function dependencyFolder(url: string, from: string): string | undefined 
   return joinedPath(from, relative)
 }
 
+const OUTPUT_FOLDER = /^\{\{\s*outputFolder\s*\}\}/
+
+const HOLDS_BRACES = /\{\{|\}\}/
+
+/** What an address is when no value in it could put it in the runbook's folder. A part that holds a value is never judged: `.{{ .V }}` is `..` when the value is `.`. */
+export function elsewhereOf(url: string): SourceFolder["elsewhere"] {
+  if (OUTPUT_FOLDER.test(url)) return { is: "which is in the output folder" }
+  const relative = relativeOf(url)
+  if (relative.startsWith("/")) return { is: "an absolute path" }
+  if (relative.split("/").every((part) => HOLDS_BRACES.test(part) || LOCAL_PART.test(part)))
+    return undefined
+  return {
+    is: 'which Boilerplate may fetch from the web, since a name in it holds a "." or a ":"',
+    where: ', where no folder\'s name holds a "." or a ":"',
+  }
+}
+
 const isIn = (inner: string, folder: string) =>
   folder === "." || inner === folder || inner.startsWith(`${folder}/`)
 
@@ -83,6 +100,7 @@ export function dependencySources(
     if (config === undefined) return []
     return templateUrls(config.text).map(({ url, name, line, column }) => ({
       folder: url,
+      elsewhere: elsewhereOf(url),
       of: name === undefined ? "A dependency" : `The dependency "${said(name)}"`,
       instead: "set `template-url` to its path from this file's folder, such as ../shared",
       file: config.file,

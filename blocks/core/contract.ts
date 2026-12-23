@@ -628,6 +628,8 @@ export interface SourceFolder {
   readonly folder: string
   readonly of: string
   readonly instead: string
+  /** What the folder is when the text alone says it can't be in the runbook's folder, and what `instead` then adds. */
+  readonly elsewhere?: { readonly is: string; readonly where?: string } | undefined
   readonly file: string
   readonly line: number
   readonly column: number

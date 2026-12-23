@@ -290,6 +290,41 @@ describe("a dependency in a cloned repository", () => {
   })
 })
 
+describe("a dependency on the web", () => {
+  const at = "https://example.com"
+  const config = [
+    "dependencies:",
+    `  - name: ${JSON.stringify(marked("n"))}`,
+    `    template-url: ${JSON.stringify(`${at}/${marked("u")}`)}`,
+    '    output-folder: "./out"',
+  ].join("\n")
+  const file = "t/boilerplate.yml"
+  const bytes = new TextEncoder().encode(config)
+  const files = new Map([
+    [
+      Schema.decodeSync(RunbookPath)("t"),
+      {
+        _tag: "Found" as const,
+        hash: Schema.decodeSync(ContentHash)(`sha256:${"0".repeat(64)}`),
+        texts: [{ path: file, text: config, bytes, mode: 0o644 }],
+      },
+    ],
+  ])
+
+  it("quotes its name and url marked and cut", () => {
+    const source = runbook('<Template id="b" path="t" />')
+    const result = parseRunbook(
+      source,
+      registry,
+      { file: "/rb/runbook.mdx", appVersion: "9.9.9" },
+      files,
+    )
+    const problems = problemsOf(result)
+    expect(problems.map((problem) => problem.code)).toContain("badFile")
+    check("Template", { name: "dependency on the web", problems })
+  })
+})
+
 describe("a sign-in no block names", () => {
   it("cuts the long ids of the sign-in and the script", () => {
     const source = runbook(

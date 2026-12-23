@@ -85,6 +85,7 @@ import {
   type TooSlow,
 } from "./mdx.ts"
 import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
+import { redactedUrl } from "../domain/boilerplate/redactedUrl.ts"
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
@@ -475,7 +476,7 @@ class Parse {
     this.unnamedGitCredentials(blocks, edges)
     this.unusedSignIns(blocks)
     this.unnamedRepositories(blocks, edges)
-    this.repositorySources(blocks, texts)
+    this.sourcesOutsideRunbook(blocks, texts)
     this.roleSources(blocks, edges)
     this.unknownFields(blocks, texts)
     this.sensitiveNames(blocks, texts)
@@ -548,7 +549,7 @@ class Parse {
     }
   }
 
-  private repositorySources(
+  private sourcesOutsideRunbook(
     blocks: ReadonlyArray<Walked>,
     texts: ReadonlyMap<number, RunbookTexts>,
   ): void {
@@ -558,10 +559,15 @@ class Parse {
         continue
       for (const source of block.sourceFolders(props, texts.get(index) ?? new Map())) {
         const from = this.repositoryRead(source.folder)
-        if (from === undefined) continue
+        const why =
+          from === undefined
+            ? source.elsewhere &&
+              outsideRunbook(source.elsewhere.is, source.instead, source.elsewhere.where)
+            : inRepository(from, source.instead)
+        if (why === undefined) continue
         this.error(
           "badFile",
-          `${source.of} comes from ${saidPath(source.folder)}, ${inRepository(from, source.instead)}`,
+          `${source.of} comes from ${saidPath(redactedUrl(source.folder))}, ${why}`,
           pointSpan(source.line, source.column),
           {
             index,
@@ -2441,8 +2447,11 @@ const whereOf = (walked: Walked): Where => ({
   ...(walked.idAsWritten === undefined ? {} : { id: walked.idAsWritten }),
 })
 
+const outsideRunbook = (why: string, instead: string, where = ""): string =>
+  `${why}. A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and ${instead}${where}.`
+
 const inRepository = (from: Walked, instead: string): string =>
-  `which is in the repository ${blockName(from)} makes. A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and ${instead}.`
+  outsideRunbook(`which is in the repository ${blockName(from)} makes`, instead)
 
 // These run before trust on any script, so each takes linear time: no run of spaces or lines is
 // read again from each place in it.

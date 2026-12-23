@@ -632,6 +632,7 @@ describe("Template's contract", () => {
           ),
         ],
       ],
+      ["remote", [["badFile", expect.stringContaining("may fetch from the web")]]],
     ])
     const placed = blocks.flatMap((block) =>
       block._tag === "Misconfigured"
@@ -653,6 +654,7 @@ describe("Template's contract", () => {
       ["both", "/rb/templates/both/boilerplate.yml", 2, 5, "path"],
       ["both", "/rb/templates/both/boilerplate.yml", 6, 5, "path"],
       ["both", "/rb/templates/both/boilerplate.yml", 7, 5, "path"],
+      ["remote", "/rb/templates/remote/boilerplate.yml", 4, 5, undefined],
     ])
   })
 
@@ -2816,7 +2818,7 @@ describe("a Template whose dynamic template-urls could render more folders than 
   }, 30_000)
 })
 
-describe("a Template that takes files from a repository the page clones", () => {
+describe("a Template that takes files from outside the runbook's folder", () => {
   const CLONE = '<Cloner id="clone-catalog" />'
   const AT = "{{ .outputs.clone_catalog.clone_path }}"
   const WHY =
@@ -2898,7 +2900,72 @@ describe("a Template that takes files from a repository the page clones", () => 
     ])
   })
 
+  const OUTSIDE =
+    "A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and set `template-url` to its path from this file's folder, such as ../shared"
+  const WEB = 'which Boilerplate may fetch from the web, since a name in it holds a "." or a ":"'
+  const NO_DOTS = `, where no folder's name holds a "." or a ":"`
+
+  it.each(
+    [
+      ["on the web", "git::https://github.com/org/repo//shared", WEB, NO_DOTS],
+      ["on a host with no scheme", "github.com/org/repo", WEB, NO_DOTS],
+      ["on a host, with a value", "github.com/{{ .Org }}/repo", WEB, NO_DOTS],
+      ["a folder's name with a dot", "../shared.v2", WEB, NO_DOTS],
+      ["an absolute path", "/opt/templates/shared", "an absolute path", ""],
+      ["in the output folder", "{{ outputFolder }}/shared", "which is in the output folder", ""],
+    ].flatMap(([name, url, why, where]) =>
+      ["templates/t", "templates/shared"].map(
+        (folder) => [name!, folder, url!, `${why}. ${OUTSIDE}${where}.`] as const,
+      ),
+    ),
+  )("refuses a template-url %s, in %s", async (_name, folder, url, why) => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": dependency("../shared"),
+      "templates/shared/boilerplate.yml": "variables: []\n",
+      [`${folder}/boilerplate.yml`]: dependency(url),
+    })
+    expect(
+      errors.map((e) => [e.code, e.location.file, e.location.span.start, e.message, e.suggestion]),
+    ).toEqual([
+      [
+        "badFile",
+        `/rb/${folder}/boilerplate.yml`,
+        { line: 4, column: 5 },
+        `The dependency "s" comes from ${url}, ${why}`,
+        undefined,
+      ],
+    ])
+  })
+
   it.each([
+    [
+      "on the web",
+      "git::https://bot:Kx7aq2ZpkW9mR3tY@github.com/org/repo//t?sshkey=c2VjcmV0S2V5",
+      "git::https://<redacted>@github.com/org/repo//t?sshkey=<redacted>",
+    ],
+    [
+      "that reads a clone too",
+      `git::https://bot:Kx7aq2ZpkW9mR3tY@github.com/${AT}?sshkey=c2VjcmV0S2V5`,
+      `git::https://<redacted>@github.com/${AT}?sshkey=<redacted>`,
+    ],
+  ])("shows no credential of an address %s", async (_name, url, shown) => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": dependency(url),
+    })
+    const said = JSON.stringify(errors)
+    expect(errors.map((e) => e.message.split(", which")[0])).toEqual([
+      `The dependency "s" comes from ${shown}`,
+    ])
+    expect(said).not.toContain("Kx7aq2Zp")
+    expect(said).not.toContain("c2VjcmV0")
+  })
+
+  it.each([
+    ["a folder beside the template's", "../shared"],
+    ["one from {{ templateFolder }}", "{{ templateFolder }}/../shared"],
+    ["a value, then a folder", "{{ .Name }}/shared"],
+    ["a folder, then a value", "../{{ .Name }}"],
+    ["a value that may make its name `..`", ".{{ .Name }}/shared"],
     ["a form's value", "./{{ .Name }}"],
     ["the repository's name", "../{{ .outputs.clone_catalog.repo_name }}"],
     ["a Command's output", "{{ .outputs.where.dir }}"],
@@ -2906,7 +2973,10 @@ describe("a Template that takes files from a repository the page clones", () => 
   ])("loads a template-url with %s, which may name a folder of the runbook", async (_name, url) => {
     const errors = await errorsOn(
       '<Run id="where" command="pwd" outputs={["dir", "clone_path"]} />\n\n<Template id="live" path="templates/t" />',
-      { "templates/t/boilerplate.yml": dependency(url) },
+      {
+        "templates/t/boilerplate.yml": dependency(url),
+        "templates/shared/boilerplate.yml": "variables: []\n",
+      },
     )
     expect(errors).toEqual([])
   })
