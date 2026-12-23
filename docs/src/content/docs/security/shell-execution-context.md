@@ -25,12 +25,12 @@ Earlier versions of Runbooks kept a Bash script's exports, unsets and `cd` for e
 
 Runbooks builds each run's environment when the run starts, from these layers, a later one winning:
 
-1. The environment Runbooks started with, less every variable a sign-in block gives a run, such as `AWS_ACCESS_KEY_ID`, `GOOGLE_APPLICATION_CREDENTIALS` and `GITHUB_TOKEN`, and less the names Runbooks keeps for itself.
+1. The environment Runbooks started with, less every variable the runbook's sign-in blocks declare, such as `AWS_ACCESS_KEY_ID` for an `<AwsAuth>` or `GITHUB_TOKEN` for a `<GitHubAuth>`, and less the names Runbooks keeps for itself.
 2. The variables of each block the block's `envFrom` names, in order: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials.
 3. The block's [`env`](/authoring/blocks/command/#setting-variables-with-env) prop.
 4. The [variables Runbooks sets](#built-in-environment-variables) for the run.
 
-So a script gets a sign-in block's variables, such as `AWS_ACCESS_KEY_ID` or `GITHUB_TOKEN`, only from a sign-in block it names in `envFrom`, even when the terminal that started Runbooks had one set. Runbooks removes only those variables, and no files: an `AWS_PROFILE` or `GH_CONFIG_DIR` the terminal set stays, and `aws`, `gh`, `gcloud` and `az` still find their own logins and config files. See [Credentials reach only the blocks that name them](/authoring/migrating/#credentials-reach-only-the-blocks-that-name-them). The first three layers have a size limit: see [Execution context](/authoring/blocks/command/#execution-context).
+A script runs with your own environment, less the variables of the sign-in blocks in its runbook. It gets those only from the sign-in block it names in `envFrom`. In a runbook with no sign-in block, it runs with your whole environment, as in your terminal. Runbooks removes only those variables, and no files: a `GH_CONFIG_DIR` the terminal set stays, and `aws`, `gh`, `gcloud` and `az` still find their own logins and config files. See [Credentials reach only the blocks that name them](/authoring/migrating/#credentials-reach-only-the-blocks-that-name-them). The first three layers have a size limit: see [Execution context](/authoring/blocks/command/#execution-context).
 
 ### Starting environment
 

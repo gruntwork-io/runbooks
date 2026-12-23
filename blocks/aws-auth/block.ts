@@ -31,6 +31,8 @@ const AWS_NAMES = [
   "AWS_SECURITY_TOKEN",
   "AWS_REGION",
   "AWS_CREDENTIAL_EXPIRATION",
+  "AWS_PROFILE",
+  "AWS_DEFAULT_PROFILE",
 ] as const
 
 const METHODS = ["credentials", "sso", "profile"] as const

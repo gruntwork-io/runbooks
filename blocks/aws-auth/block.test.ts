@@ -199,6 +199,8 @@ describe("AwsAuth's request", () => {
       "AWS_SECURITY_TOKEN",
       "AWS_REGION",
       "AWS_CREDENTIAL_EXPIRATION",
+      "AWS_PROFILE",
+      "AWS_DEFAULT_PROFILE",
     ])
     expect(Object.keys(awsAuth.outputs(props({})))).toEqual([
       "AWS_REGION",
@@ -373,6 +375,8 @@ const AWS_VARIABLES = [
   "AWS_SECURITY_TOKEN",
   "AWS_REGION",
   "AWS_CREDENTIAL_EXPIRATION",
+  "AWS_PROFILE",
+  "AWS_DEFAULT_PROFILE",
 ]
 
 const environmentProbe = defineTask({
@@ -476,6 +480,38 @@ describe("AwsAuth against the fake", () => {
     const signIn = '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />'
     expect(await trusted(`${signIn}\n\n${probe}`, seenBy, PERSON)).toEqual({ KEPT: "kept" })
     expect(await trusted(probe, seenBy, PERSON)).toEqual(PERSON)
+  })
+
+  it("gives a script that names an AwsAuth signed in with keys no AWS_PROFILE and no AWS_DEFAULT_PROFILE of the person's", async () => {
+    const seen = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />',
+        '<EnvironmentProbe id="probe" envFrom={["aws"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "aws", "SignedOut")
+          yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("aws"),
+            action: {
+              _tag: "SignIn",
+              method: "credentials",
+              fields: {
+                accessKeyId: Redacted.make(KEY_ID),
+                secretAccessKey: Redacted.make(SECRET),
+              },
+            },
+          })
+          yield* once(s, "aws", "Ready")
+          return yield* seenBy(s)
+        }),
+      PERSON,
+    )
+    expect(seen?.AWS_ACCESS_KEY_ID).toBe(KEY_ID)
+    expect(seen?.KEPT).toBe("kept")
+    expect(Object.keys(seen ?? {})).not.toContain("AWS_PROFILE")
+    expect(Object.keys(seen ?? {})).not.toContain("AWS_DEFAULT_PROFILE")
   })
 
   it("signs in with a typed secret key, and no event, view or output holds the key", async () => {
