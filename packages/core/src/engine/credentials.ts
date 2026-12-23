@@ -1109,6 +1109,25 @@ const sensitiveSourceValues = (values: {
     secret && Redacted.value(value) !== "" ? [Redacted.value(value)] : [],
   )
 
+const outputsIn = (
+  slot: CredentialSlot,
+  env: CredentialEnv,
+  masked: (text: string) => string,
+): ReadonlyMap<string, Held<string>> =>
+  new Map(
+    env.values.flatMap((value) => {
+      const decl = Object.hasOwn(slot.outputs, value.name) ? slot.outputs[value.name] : undefined
+      if (decl === undefined || !value.to.includes("output")) return []
+      const real = Redacted.value(value.value)
+      return [
+        [
+          value.name,
+          hold(decl.sensitive || value.sensitive || masked(real) !== real, real),
+        ] as const,
+      ]
+    }),
+  )
+
 const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
 
 const SIGNED_IN_ALREADY = "The sign-in to it finished, and the plugin asks for it again."
@@ -1155,6 +1174,11 @@ export interface Credentials {
   readonly sourceSecrets: (index: number) => ReadonlySet<string>
   readonly actedAt: (index: number) => number | undefined
   readonly outputs: (index: number) => ReadonlyMap<string, Held<string>> | undefined
+  /** The outputs of the saved login it `comesBack` with, under the request it would start with. */
+  readonly savedOutputs: (
+    index: number,
+    request: HeldRequest | undefined,
+  ) => ReadonlyMap<string, Held<string>> | undefined
   readonly reload: (
     next: ReadonlyArray<CredentialSlot>,
     kept: ReadonlySet<BlockId>,
@@ -3770,25 +3794,26 @@ export function makeCredentials(
 
     outputs: (index) => {
       const credential = at(index)
-      const { slot } = credential
-      const env = host.store.get(slot.id)
-      if (env === undefined) return undefined
-      const masked = maskerOf(credential)
-      return new Map(
-        env.values.flatMap((value) => {
-          const decl = Object.hasOwn(slot.outputs, value.name)
-            ? slot.outputs[value.name]
-            : undefined
-          if (decl === undefined || !value.to.includes("output")) return []
-          const real = Redacted.value(value.value)
-          return [
-            [
-              value.name,
-              hold(decl.sensitive || value.sensitive || masked(real) !== real, real),
-            ] as const,
-          ]
-        }),
+      const env = host.store.get(credential.slot.id)
+      return env === undefined ? undefined : outputsIn(credential.slot, env, maskerOf(credential))
+    },
+
+    savedOutputs: (index, request) => {
+      const credential = at(index)
+      const saved = resuming.get(credential.slot.id)
+      if (saved === undefined) return undefined
+      const { env } = savedReady(saved)
+      const masked = redactor(
+        [
+          ...heldValuesOf({ ...credential, request }),
+          ...(saved.sourceSecrets ?? []),
+          ...env.values.flatMap(({ value, sensitive }) =>
+            sensitive ? [Redacted.value(value)] : [],
+          ),
+        ],
+        { mark: MASK },
       )
+      return outputsIn(credential.slot, env, masked)
     },
   }
 }
