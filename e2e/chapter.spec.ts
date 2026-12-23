@@ -689,7 +689,7 @@ test.describe("Chapter in the window", () => {
     launch,
   }, testInfo) => {
     const title =
-      "Promote the release from staging to production and watch every region settle down"
+      "Promote the release from staging to production, watch every region settle down, and tell the teams that wait for it which version runs where and who is on call tonight"
     const made = `<Command id="make" title="Make a file" command='echo made > "$GENERATED_FILES/made.txt"' />`
     const folder = writtenIn(
       testInfo.outputPath("long"),
