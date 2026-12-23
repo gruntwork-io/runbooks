@@ -169,6 +169,30 @@ describe("summarizePlanDir on a Terragrunt run --all plan", () => {
 })
 
 describe("summarizePlan", () => {
+  it("sorts the resources by action, most destructive first, whatever their addresses", () => {
+    const { resources } = summarizePlan(
+      "unit",
+      plan([
+        { ...change("a.b_move", { actions: ["no-op"] }), previous_address: "a.old" },
+        change("a.c_import", { actions: ["no-op"], importing: { id: "x" } }),
+        change("a.d_create", { actions: ["create"] }),
+        change("a.e_update", { actions: ["update"] }),
+        change("a.f_forget", { actions: ["forget"] }),
+        change("a.g_replace", { actions: ["delete", "create"] }),
+        change("a.h_delete", { actions: ["delete"] }),
+      ]),
+    )
+    expect(resources.map(({ action }) => action)).toEqual([
+      "delete",
+      "replace",
+      "forget",
+      "update",
+      "create",
+      "import",
+      "move",
+    ])
+  })
+
   it("leaves out no-ops and data source reads", () => {
     const unit = summarizePlan(
       "u",

@@ -239,6 +239,19 @@ describe("planLines", () => {
     expect(lines.some((line) => line.trim() === "# (value cut at 300 characters)")).toBe(true)
   })
 
+  it("shows a number too large for JavaScript as it is written, alone and in a list", () => {
+    const lines = squashed({
+      address: "a.b",
+      action: "create",
+      attributes: [
+        { path: "limit", after: "1e999" },
+        { path: "limits", after: "[1,-1e999]" },
+      ],
+    })
+    expect(lines).toContain("+ limit = 1e999")
+    expect(lines).toContain("+ limits = [1,-1e999]")
+  })
+
   it("says a value cut around its change was cut there, not from its start", () => {
     const lines = text({
       address: "aws_iam_policy.p",
@@ -466,6 +479,7 @@ describe("planLines", () => {
         { path: 'tags["k8s.io/role"]', before: '"a"', after: '"b"' },
         { path: 'tags["q\\"t"]', before: '"q"', after: '"s"' },
         { path: 'tags[""]', before: '"e"', after: '"f"' },
+        { path: 'tags["a\\q"]', before: '"g"', after: '"h"' },
       ],
     })
     expect(lines).toContain("~ tags = {")
@@ -473,6 +487,7 @@ describe("planLines", () => {
     expect(lines).toContain('~ "k8s.io/role" = "a" -> "b"')
     expect(lines).toContain('~ "q\\"t" = "q" -> "s"')
     expect(lines).toContain('~ "" = "e" -> "f"')
+    expect(lines).toContain('~ "a\\\\q" = "g" -> "h"')
     expect(lines.join("\n")).not.toMatch(/~ k8s = |~ io\/role = /)
   })
 

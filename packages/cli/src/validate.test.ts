@@ -75,6 +75,25 @@ describe("runbooks validate", () => {
     expect(report?.errors.at(-1)?.location.span.start.line).toBe(1 + 2 * MAX_ERRORS)
   })
 
+  it("prints its report, as text and as JSON, for a runbook with more errors than it lists both from the parser and from opening it", async () => {
+    const parsed = Array.from({ length: MAX_ERRORS + 30 }, (_, i) => `<Run id="p${i}" args="x" />`)
+    const opened = Array.from(
+      { length: MAX_ERRORS + 40 },
+      (_, i) =>
+        `<Run id="o${i}" command="x" inputsId="config" env={{ X: "{{ .inputs.region.k }}" }} />`,
+    )
+    const form = '<Form id="config">\n```yaml\n- name: region\n  type: string\n```\n</Form>'
+    runbook("both", [form, ...parsed, ...opened].join("\n\n"))
+    const text = await validate(["both"])
+    expect(text.code).toBe(EXIT.failure)
+    expect(text.stdout).toContain(`1 invalid. ${2 * MAX_ERRORS + 70} errors, 0 warnings.`)
+    const json = await validate(["both", "--output", "json"])
+    expect(json.code).toBe(EXIT.failure)
+    const [report] = decodeReport(json.stdout).runbooks
+    expect(report?.errors).toHaveLength(MAX_ERRORS + 2)
+    expect(report?.errors.flatMap(({ rest }) => rest ?? [])).toEqual([30, MAX_ERRORS + 40])
+  })
+
   it("prints one line for the errors that say the same thing, at the first, with how many and every line", async () => {
     runbook(
       "same",
