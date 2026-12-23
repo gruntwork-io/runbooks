@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { Effect, Layer, Redacted, Result, Schema } from "effect"
 import { type BlockId, type Instruction, labelsOf } from "@runbooks/blocks-core/contract"
+import { SUGGEST_PRINCIPAL } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
   blocksOf,
@@ -418,6 +419,45 @@ describe("every credential block's envNames", () => {
       }),
     ).toEqual([])
   })
+})
+
+describe("every credential block's suggests", () => {
+  const SUGGESTING = CREDENTIAL_BLOCKS.flatMap((block) => {
+    const suggests = block.suggests?.(Schema.decodeUnknownSync(block.props)({ title: "Sign in" }))
+    return suggests === undefined ? [] : [{ block, suggests }]
+  })
+
+  it("are declared by more than one block, so the checks below hold something", () => {
+    expect(SUGGESTING.length).toBeGreaterThan(1)
+  })
+
+  for (const { block, suggests } of SUGGESTING)
+    it(`${block.name}: each current item and the principal is an output that is not sensitive, each list is read under a list of the block, reaching one at the top, and none is named ${SUGGEST_PRINCIPAL}`, () => {
+      const lists = Object.entries(suggests.lists)
+      const outputs = [
+        ...(suggests.principal === undefined ? [] : [suggests.principal]),
+        ...lists.flatMap(([, list]) =>
+          list.current === undefined
+            ? []
+            : [list.current.id, ...(list.current.name === undefined ? [] : [list.current.name])],
+        ),
+      ]
+      expect(outputs.filter((name) => !publishes(block, name))).toEqual([])
+      expect(
+        lists.flatMap(([name, list]) =>
+          list.under === undefined || Object.hasOwn(suggests.lists, list.under) ? [] : [name],
+        ),
+      ).toEqual([])
+      const topOf = (name: string, seen: ReadonlySet<string>): string | undefined => {
+        const under = suggests.lists[name]?.under
+        if (under === undefined) return name
+        return seen.has(under) ? undefined : topOf(under, new Set([...seen, name]))
+      }
+      expect(
+        lists.flatMap(([name]) => (topOf(name, new Set()) === undefined ? [name] : [])),
+      ).toEqual([])
+      expect(Object.keys(suggests.lists)).not.toContain(SUGGEST_PRINCIPAL)
+    })
 })
 
 const PINNED: ReadonlyArray<string> = Schema.decodeUnknownSync(

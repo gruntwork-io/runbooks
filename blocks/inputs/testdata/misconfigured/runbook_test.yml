@@ -1,0 +1,34 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: misconfigured
+    steps:
+      - block: region_parent
+        expect: config_error
+        error_contains: 'but "aws/region" is read under the sign-in''s current account, so it takes none'
+      - block: account_prefill
+        expect: config_error
+        error_contains: 'the sign-in has no current item of "aws/account" to start the field with'
+      - block: aws_principal
+        expect: config_error
+        error_contains: 'the aws sign-in block offers no such list. It offers: "aws/account", "aws/role", "aws/region"'
+      - block: region_name
+        expect: config_error
+        error_contains: 'the sign-in has the current id of "google/region" and no name'
+      - block: location_prefill
+        expect: config_error
+        error_contains: 'the sign-in has no current item of "azure/location" to start the field with'
+      - block: from_git
+        expect: config_error
+        error_contains: 'names <GitAuth id="git">, which offers nothing for a form to suggest'
+      - block: two_aws
+        expect: config_error
+        error_contains: 'names <AwsAuth id="aws"> and <AwsAuth id="aws_too">, which both sign in to aws'
+      - block: misspelled
+        expect: config_error
+        error_contains: 'names "awz", and no block has that id'
+      - block: no_list
+        expect: config_error
+        error_contains: 'must be written <provider>/<list>, such as aws/region, not "aws"'

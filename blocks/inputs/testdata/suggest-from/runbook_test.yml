@@ -1,0 +1,21 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: typed while nothing suggests
+    inputs:
+      config.Account: "123456789012"
+      config.Region: eu-west-1
+      config.Project: my-project
+      config.Signer: someone@example.com
+    steps:
+      - block: config
+        expect: success
+      - block: deploy
+        expect: success
+        assertions:
+          - type: output_equals
+            block: deploy
+            output: seen
+            value: 123456789012/eu-west-1/my-project/someone@example.com

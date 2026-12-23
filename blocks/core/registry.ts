@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Function, Schema } from "effect"
 import type {
   Alias,
   BlockClass,
@@ -9,6 +9,7 @@ import type {
   FormBlock,
   Lookup,
   MachineEffect,
+  Suggests,
   TaskBlock,
   ViewData,
 } from "./contract.ts"
@@ -174,6 +175,19 @@ export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
       return block.gitCredential === undefined
         ? block.provides
         : [...block.provides, "git-credential"]
+  }
+}
+
+export function suggestsOf(block: AnyBlock, props: unknown): Suggests | undefined {
+  switch (block.class) {
+    case "credential":
+      return block.suggests?.(props)
+    case "display":
+    case "form":
+    case "task":
+      return undefined
+    default:
+      return Function.absurd(block)
   }
 }
 

@@ -1,7 +1,7 @@
 import { byPlace, type ConfigError, MAX_ERRORS } from "@runbooks/core/document/configError"
 import { restMessage } from "@runbooks/core/document/foundErrors"
 import { markedOneLine, markedOneLineWithin } from "@runbooks/core/document/invisible"
-import { tallyProblems } from "@runbooks/core/document/issueGroups"
+import { sameProblem, tallyProblems } from "@runbooks/core/document/issueGroups"
 import { blockErrorLine } from "@runbooks/core/document/place"
 
 export interface ErroredBlock {
@@ -43,7 +43,7 @@ export function documentErrors(
   const entries: Array<{ readonly tag: string; readonly error: ConfigError }> = []
   for (const { tag, errors } of blocks)
     for (const error of errors) {
-      const key = JSON.stringify([error.code, error.message, error.location])
+      const key = sameProblem(error)
       if (seen.has(key)) continue
       seen.add(key)
       entries.push({ tag, error })

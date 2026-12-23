@@ -24,7 +24,7 @@ type Problem = ConfigError | ConfigWarning
 const severityOf = (problem: Problem): IssueGroup["severity"] =>
   problem._tag === "ConfigError" ? "error" : "warning"
 
-const sameProblem = (problem: Problem): string =>
+export const sameProblem = (problem: Problem): string =>
   JSON.stringify([severityOf(problem), problem.code, problem.message, problem.location])
 
 export interface ProblemTally {
