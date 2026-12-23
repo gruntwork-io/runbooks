@@ -28,6 +28,22 @@ import {
 
 const noFiles = makeTestFileSystem()
 
+const GUARDS = [
+  ["core.fsmonitor", "false"],
+  ["safe.bareRepository", "explicit"],
+  ["protocol.ext.allow", "never"],
+]
+
+/** The entries between the guards gitSpawnEnv adds and the same ones written again after them. */
+const overridesIn = (env: Readonly<Record<string, string | undefined>>) => {
+  const all = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
+    env[`GIT_CONFIG_KEY_${i}`],
+    env[`GIT_CONFIG_VALUE_${i}`],
+  ])
+  expect(all.slice(-GUARDS.length)).toEqual(GUARDS)
+  return all.slice(GUARDS.length, -GUARDS.length)
+}
+
 const environmentIn = (checkout: string, inherited: Readonly<Record<string, string>>) =>
   Effect.gen(function* () {
     const client = gitClientOver(
@@ -59,11 +75,7 @@ const overridesFor = async (
   const env = await Effect.runPromise(
     environmentIn("/repo", inherited).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
   )
-  const all = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
-    env[`GIT_CONFIG_KEY_${i}`],
-    env[`GIT_CONFIG_VALUE_${i}`],
-  ])
-  return { overrides: all.slice(3), env }
+  return { overrides: overridesIn(env), env }
 }
 
 describe("GitClient.environmentIn", () => {
@@ -294,12 +306,7 @@ describe("GitClient.environmentIn", () => {
     ) => {
       const { result, asked } = await runIn(folders, workTree, delayMs)
       if (result._tag === "Failure") return { failure: result.failure, asked }
-      const env = result.success
-      const overrides = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
-        env[`GIT_CONFIG_KEY_${i}`],
-        env[`GIT_CONFIG_VALUE_${i}`],
-      ]).slice(3)
-      return { overrides, asked }
+      return { overrides: overridesIn(result.success), asked }
     }
 
     it("puts the user's value or a stand-in in place of each command a gitlink's own config names, a nested one's too", async () => {
