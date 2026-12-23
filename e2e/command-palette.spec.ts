@@ -647,11 +647,15 @@ test.describe("Command palette's highlighted row", () => {
         input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0),
       )
 
-    await page.mouse.move(box.x + end.x, box.y + y)
-    await page.mouse.down()
-    await page.mouse.move(box.x + start.x, box.y + y, { steps: 5 })
-    await page.mouse.up()
-    expect(await selected(), "a drag").toBe(text)
+    // On Linux another worker's window that opens or closes ends the drag, so it starts over, with no text left selected to move.
+    await expect(async () => {
+      await field.fill(text)
+      await page.mouse.move(box.x + end.x, box.y + y)
+      await page.mouse.down()
+      await page.mouse.move(box.x + start.x, box.y + y, { steps: 5 })
+      await page.mouse.up()
+      expect(await selected(), "a drag").toBe(text)
+    }).toPass({ timeout: 10_000 })
 
     await page.keyboard.press("ArrowRight")
     expect(await selected()).toBe("")
