@@ -13,7 +13,7 @@ import {
   wholeLog,
 } from "./runLog.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const SETUP = Schema.decodeSync(BlockId)("setup")
 
 interface Run {

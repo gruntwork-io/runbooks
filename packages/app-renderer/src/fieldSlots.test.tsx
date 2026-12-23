@@ -48,7 +48,7 @@ const form = (
     pick={() => Effect.succeed({ _tag: "Cancelled" })}
     preview={() => Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers." })}
     runbook="/work/runbook.mdx"
-    session="s-1"
+    session="00000000-0000-7000-8000-000000000001"
     onPage={new Set()}
   />
 )
@@ -218,7 +218,7 @@ const sectioned = (fields: ReadonlyArray<FieldView>) => (
     pick={() => Effect.succeed({ _tag: "Cancelled" })}
     preview={() => Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers." })}
     runbook="/work/runbook.mdx"
-    session="s-1"
+    session="00000000-0000-7000-8000-000000000001"
     onPage={new Set()}
   />
 )
@@ -363,7 +363,7 @@ describe("a view's slot options for a list field in its block's form", () => {
           Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers." })
         }
         runbook="/work/runbook.mdx"
-        session="s-1"
+        session="00000000-0000-7000-8000-000000000001"
         onPage={new Set()}
       />
     </FieldSlots>

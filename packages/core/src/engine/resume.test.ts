@@ -86,6 +86,7 @@ import {
   type RunbookUnreadable,
   SessionBusy,
   SessionId,
+  SessionName,
   SessionsUnreadable,
   shownSession,
   UnknownSession,
@@ -103,6 +104,7 @@ import {
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
+const sessionName = Schema.decodeSync(SessionName)
 
 const line = (text: string): TaskEvent<string> => ({ _tag: "Log", stream: "stdout", line: text })
 
@@ -2162,20 +2164,20 @@ describe("a session's name", () => {
         return { renamed, again, summary, view, events }
       }),
     )
-    expect(first.renamed).toEqual({ _tag: "Renamed", name: "prod-deploy" })
-    expect(first.again).toEqual({ _tag: "Renamed", name: "prod-deploy" })
-    expect(first.summary.map(({ name }) => name)).toEqual(["prod-deploy"])
-    expect(first.view.name).toBe("prod-deploy")
+    expect(first.renamed).toEqual({ _tag: "Renamed", name: sessionName("prod-deploy") })
+    expect(first.again).toEqual({ _tag: "Renamed", name: sessionName("prod-deploy") })
+    expect(first.summary.map(({ name }) => name)).toEqual([sessionName("prod-deploy")])
+    expect(first.view.name).toBe(sessionName("prod-deploy"))
     expect(
       first.events.flatMap(({ event }) => (event._tag === "SessionRenamed" ? [event.name] : [])),
-    ).toEqual(["prod-deploy"])
+    ).toEqual([sessionName("prod-deploy")])
     expect(on.database.sessions().map(({ name }) => name)).toEqual(["prod-deploy"])
 
     const again = await start(
       on,
       Effect.map(open, (rb) => rb.view.name),
     )
-    expect(again).toBe("prod-deploy")
+    expect(again).toBe(sessionName("prod-deploy"))
   })
 
   it("refuses a name a session may not have, and one another open or saved session has", async () => {
@@ -2193,7 +2195,9 @@ describe("a session's name", () => {
           long: yield* rename(session, "a".repeat(64)),
           open: yield* rename(session, a.view.name),
           saved: yield* rename(session, "calm-cedar"),
-          unknown: yield* Effect.flip(rename(Schema.decodeSync(SessionId)("nope"), "fine")),
+          unknown: yield* Effect.flip(
+            rename(Schema.decodeSync(SessionId)("00000000-0000-7000-8000-0000000000ff"), "fine"),
+          ),
           names: (yield* listed).map(({ name }) => name),
           before: { a: a.view.name, b: b.view.name },
         }
@@ -2227,7 +2231,11 @@ describe("a session's name", () => {
       }).pipe(alwaysFirst),
     )
     expect(on.database.sessions()).toEqual([])
-    expect(found).toEqual({ a: "agile-acorn", b: "agile-acorn-2", renamed: { _tag: "NameTaken" } })
+    expect(found).toEqual({
+      a: sessionName("agile-acorn"),
+      b: sessionName("agile-acorn-2"),
+      renamed: { _tag: "NameTaken" },
+    })
   })
 
   it("is one no open, opening or saved session has, ending with the session's id", async () => {
@@ -2262,9 +2270,9 @@ describe("a session's name", () => {
         return { first, opening, last }
       }).pipe(alwaysFirst),
     )
-    expect(names.first).toBe("agile-acorn")
-    expect(names.opening).toEqual(["agile-acorn-2", "agile-acorn-4"])
-    expect(names.last.name).toBe(`agile-acorn-${names.last.session}`)
+    expect(names.first).toBe(sessionName("agile-acorn"))
+    expect(names.opening).toEqual([sessionName("agile-acorn-2"), sessionName("agile-acorn-4")])
+    expect(names.last.name).toBe(sessionName(`agile-acorn-${names.last.session}`))
   })
 })
 
@@ -2419,7 +2427,10 @@ describe("the saved sessions", () => {
         )
         const unknownReplaced = yield* Effect.flip(
           engineDo((engine) =>
-            engine.resumeSession({ session: a.session, replacing: decodeId("nope") }),
+            engine.resumeSession({
+              session: a.session,
+              replacing: decodeId("00000000-0000-7000-8000-0000000000ff"),
+            }),
           ),
         )
         return { a, again, self, unknown, unknownReplaced, open: yield* opens }
@@ -2428,7 +2439,10 @@ describe("the saved sessions", () => {
     expect(found.again._tag === "Opened" && found.again.session.session).toBe(found.a.session)
     expect(found.self._tag === "Opened" && found.self.session.session).toBe(found.a.session)
     expect(found.unknown).toMatchObject({ _tag: "UnknownSession" })
-    expect(found.unknownReplaced).toMatchObject({ _tag: "UnknownSession", session: "nope" })
+    expect(found.unknownReplaced).toMatchObject({
+      _tag: "UnknownSession",
+      session: "00000000-0000-7000-8000-0000000000ff",
+    })
     expect(found.open.map(({ session }) => session)).toEqual([found.a.session])
   })
 
@@ -3367,9 +3381,10 @@ describe("a command interrupted at any step", () => {
       () => engineDo((engine) => engine.openSession({ path: RUNBOOK })),
       (first, on) =>
         Effect.gen(function* () {
-          const named = (yield* engineDo((engine) => engine.listSessions))
-            .map(({ name }) => name)
-            .concat(on.database.sessions().map(({ name }) => name))
+          const opened = yield* engineDo((engine) => engine.listSessions)
+          const named: ReadonlyArray<string> = [...opened, ...on.database.sessions()].map(
+            ({ name }) => name,
+          )
           const renamed = yield* engineDo((engine) =>
             engine.renameSession({ session: first, name: "agile-acorn" }),
           )
@@ -3908,7 +3923,9 @@ describe("a launch", () => {
       }),
     )
     expect(found.started).not.toBe(finished)
-    expect(found.previous).toBe(on.database.sessions().find(({ id }) => id === finished)?.name)
+    expect<string | undefined>(found.previous).toBe(
+      on.database.sessions().find(({ id }) => id === finished)?.name,
+    )
     expect(found.taken).toBe(found.started)
     expect(found.beside).not.toBe(found.started)
     expect(found.beside).not.toBe(finished)
@@ -5889,7 +5906,7 @@ describe("saving a session", () => {
         Effect.flatMap(SessionStore, (store) =>
           store.keep({
             id: ELSEWHERE,
-            name,
+            name: sessionName(name),
             runbook: "/rb/other.mdx",
             runbookHash: rb.view.trust.hash,
             createdAt: 0,

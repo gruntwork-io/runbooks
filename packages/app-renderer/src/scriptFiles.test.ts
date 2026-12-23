@@ -7,7 +7,7 @@ import { type Following, followingOf } from "./following.ts"
 import type { ScriptFilesShown } from "./scriptFiles.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 
-const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+const SESSION = "3fa85f64-5717-7562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
 const RELOADED = `sha256:${"2".repeat(64)}`
 const GREET = Schema.decodeSync(BlockId)("greet")

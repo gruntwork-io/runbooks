@@ -595,9 +595,11 @@ describe("Engine", () => {
       Effect.gen(function* () {
         const { session } = yield* open
         expect(yield* answer(session)).toMatchObject({ _tag: "UnknownApproval", approval: "a1" })
-        expect(yield* answer(Schema.decodeSync(SessionId)("gone"))).toMatchObject({
+        expect(
+          yield* answer(Schema.decodeSync(SessionId)("00000000-0000-7000-8000-0000000000ff")),
+        ).toMatchObject({
           _tag: "UnknownSession",
-          session: "gone",
+          session: "00000000-0000-7000-8000-0000000000ff",
         })
       }),
     )
@@ -1901,7 +1903,7 @@ describe("Engine", () => {
       Effect.gen(function* () {
         const engine = yield* Engine
         const rb = yield* commandsFor(yield* open)
-        const nowhere = Schema.decodeSync(SessionId)("no-such-session")
+        const nowhere = Schema.decodeSync(SessionId)("00000000-0000-7000-8000-0000000000ff")
         expect((yield* Effect.flip(engine.getSession({ session: nowhere })))._tag).toBe(
           "UnknownSession",
         )

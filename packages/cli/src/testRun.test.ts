@@ -87,7 +87,7 @@ const reportOf = (block: string, shown: unknown, refusal: unknown, answer?: stri
   )
 }
 
-const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
+const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed")
 
 const clockOf = (nanos: () => bigint, sleep: Clock.Clock["sleep"]): Clock.Clock => {
   const live = Effect.runSync(Clock.clockWith(Effect.succeed))

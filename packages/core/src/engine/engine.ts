@@ -7,6 +7,7 @@ import {
   Layer,
   Option,
   Random,
+  Result,
   Redacted,
   Ref,
   Schema,
@@ -102,6 +103,7 @@ import {
   RunbookUnreadable,
   SessionBusy,
   SessionId,
+  type SessionName,
   type SetValues,
   type EnterOutputs,
   type MarkDone,
@@ -129,7 +131,7 @@ import {
   type ReviewState,
   reviewFiles,
 } from "../domain/files/review.ts"
-import { sessionNameCandidates, sessionNameProblem } from "../domain/sessions/names.ts"
+import { sessionNameCandidates, sessionNameOf } from "../domain/sessions/names.ts"
 import { RANDOM_BYTES, sessionIdAt } from "../domain/sessions/ids.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
@@ -769,9 +771,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           file: string,
           loaded: ParsedRunbook,
           saved: Option.Option<SavedSession>,
-          previousFinished: Option.Option<{ readonly at: number; readonly name: string }>,
+          previousFinished: Option.Option<{ readonly at: number; readonly name: SessionName }>,
           id: SessionId,
-          name: string,
+          name: SessionName,
           watch: WatchMode,
           opener: Origin,
           launchedFrom: Option.Option<string>,
@@ -887,7 +889,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const openedNew = Effect.fnUntraced(function* (
           file: string,
           loaded: ParsedRunbook,
-          previousFinished: Option.Option<{ readonly at: number; readonly name: string }>,
+          previousFinished: Option.Option<{ readonly at: number; readonly name: SessionName }>,
           watch: WatchMode,
           opener: Origin,
           launchedFrom: Option.Option<string>,
@@ -1157,16 +1159,18 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           renameSession: Effect.fn("Engine.renameSession")(function* ({ session, name }) {
             const found = yield* lookup(session)
-            const problem = sessionNameProblem(name)
-            if (problem !== undefined) return { _tag: "NameInvalid", problem } as const
+            const named = sessionNameOf(name)
+            if (Result.isFailure(named))
+              return { _tag: "NameInvalid", problem: named.failure } as const
+            const next = named.success
             return yield* naming.withPermit(
               Effect.gen(function* () {
-                if (name === found.name()) return { _tag: "Renamed", name } as const
-                if (inUse(name) || (yield* store.namesTaken([name])).length > 0)
+                if (next === found.name()) return { _tag: "Renamed", name: next } as const
+                if (inUse(next) || (yield* store.namesTaken([next])).length > 0)
                   return { _tag: "NameTaken" } as const
-                yield* found.rename(name)
+                yield* found.rename(next)
                 yield* recentsChanged
-                return { _tag: "Renamed", name } as const
+                return { _tag: "Renamed", name: next } as const
               }),
             )
           }),

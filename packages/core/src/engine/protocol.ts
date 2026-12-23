@@ -43,6 +43,7 @@ import { envNameProblem } from "../document/envName.ts"
 import { TickKey, TreeNode } from "../document/tree.ts"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { PlanSummary } from "../domain/plan/summary.ts"
+import { SessionName } from "../domain/sessions/names.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
 export type { EngineBridge } from "./pageBridge.ts"
@@ -93,7 +94,11 @@ export { fullPathIn } from "../domain/files/folderInside.ts"
 
 export type { IconName } from "@runbooks/blocks-core/form"
 
-export { SESSION_NAME_MAX_LENGTH, sessionNameProblem } from "../domain/sessions/names.ts"
+export {
+  SESSION_NAME_MAX_LENGTH,
+  SessionName,
+  sessionNameProblem,
+} from "../domain/sessions/names.ts"
 
 export { MAX_TYPED_TARGET } from "../credential/provider.ts"
 
@@ -145,7 +150,11 @@ export { type ScriptCheck, scriptRunningIn, type StopCheck, stopAsk } from "./st
 
 export { MAX_MARKS } from "../document/invisible.ts"
 
-export const SessionId = Schema.NonEmptyString.pipe(Schema.brand("SessionId"))
+export const SessionId = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, {
+    expected: "a session id",
+  }),
+).pipe(Schema.brand("SessionId"))
 export type SessionId = typeof SessionId.Type
 
 export const RunId = Schema.NonEmptyString.pipe(Schema.brand("RunId"))
@@ -1005,7 +1014,7 @@ export type TrustState = typeof TrustState.Type
 
 export const SessionSummary = Schema.Struct({
   session: SessionId,
-  name: Schema.String,
+  name: SessionName,
   path: Schema.String,
   title: Schema.optionalKey(Schema.String),
   blocks: Schema.Int,
@@ -1048,7 +1057,7 @@ export type Finished = typeof Finished.Type
 
 export const PreviousFinished = Schema.Struct({
   at: Schema.DateTimeUtc,
-  name: Schema.String,
+  name: SessionName,
 })
 export type PreviousFinished = typeof PreviousFinished.Type
 
@@ -1403,7 +1412,7 @@ export type StepProgress = typeof StepProgress.Type
 
 export const SavedSessionSummary = Schema.Struct({
   session: SessionId,
-  name: Schema.String,
+  name: SessionName,
   path: Schema.String,
   createdAt: Schema.DateTimeUtc,
   usedAt: Schema.DateTimeUtc,
@@ -1444,7 +1453,7 @@ export const LaunchResult = Schema.Union([
 export type LaunchResult = typeof LaunchResult.Type
 
 export const RenameResult = Schema.Union([
-  Schema.TaggedStruct("Renamed", { name: Schema.String }),
+  Schema.TaggedStruct("Renamed", { name: SessionName }),
   Schema.TaggedStruct("NameInvalid", { problem: Schema.String }),
   Schema.TaggedStruct("NameTaken", {}),
 ])
@@ -1689,7 +1698,7 @@ export const EngineEvent = Schema.Union([
   }),
   Schema.TaggedStruct("TickChanged", { tick: TickKey, ticked: Schema.Boolean }),
   Schema.TaggedStruct("SessionFinished", { block: BlockId }),
-  Schema.TaggedStruct("SessionRenamed", { name: Schema.String }),
+  Schema.TaggedStruct("SessionRenamed", { name: SessionName }),
   Schema.TaggedStruct("SessionClosed", {}),
 ])
 export type EngineEvent = typeof EngineEvent.Type

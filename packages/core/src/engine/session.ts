@@ -242,6 +242,7 @@ import {
   type ReloadHeld,
   type RunResult,
   type SessionId,
+  type SessionName,
   type SessionSummary,
   type NotSaved,
   type SessionView,
@@ -2669,8 +2670,8 @@ const movesReadyTarget = (action: CredentialAction, state: CredentialState | und
 
 export interface Session {
   readonly id: SessionId
-  readonly name: () => string
-  readonly rename: (name: string) => Effect.Effect<void, UnknownSession>
+  readonly name: () => SessionName
+  readonly rename: (name: SessionName) => Effect.Effect<void, UnknownSession>
   readonly summary: () => Omit<SessionSummary, "openedBy">
   /** The runbook's title and the count of its steps, as a list of sessions shows them. */
   readonly overview: () => SavedOverview
@@ -2831,7 +2832,7 @@ export const SessionWork = Context.Reference<SessionWork>("runbooks/engine/Sessi
 const openSession = Effect.fnUntraced(function* (
   options: {
     readonly id: SessionId
-    readonly name: string
+    readonly name: SessionName
     readonly opener: Origin
     readonly runbook: ParsedRunbook
     readonly appVersion: string

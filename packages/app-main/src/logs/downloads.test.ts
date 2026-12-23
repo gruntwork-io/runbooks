@@ -22,10 +22,10 @@ describe("allowLogDownloads", () => {
   it("lets the page download a blob it made, and cancels every other download", () => {
     const { fake, cancelled } = session()
     allowLogDownloads(fake, PAGE)
-    expect(cancelled(`blob:${PAGE}/6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b`)).toBe(false)
+    expect(cancelled(`blob:${PAGE}/6ec0bd7f-11c0-73da-975e-2a8ad9ebae0b`)).toBe(false)
     for (const url of [
       `${PAGE}/index.html`,
-      "blob:https://example.com/6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b",
+      "blob:https://example.com/6ec0bd7f-11c0-73da-975e-2a8ad9ebae0b",
       "blob:runbooks-app://windows/6ec0bd7f",
       "https://example.com/setup.sh",
       "data:text/plain,hello",

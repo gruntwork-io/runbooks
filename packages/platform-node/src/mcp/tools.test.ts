@@ -867,10 +867,17 @@ describe("the MCP tools", () => {
         result: [{ session, name, path: RUNBOOK, blocks: 3, openedBy: "person" }],
       })
       expect(JSON.parse(listed.text)).toEqual(listed.structured)
-      expect(await call(mcp, "get_session", { session: "nope" })).toMatchObject({
+      expect(
+        await call(mcp, "get_session", { session: "00000000-0000-7000-8000-0000000000ff" }),
+      ).toMatchObject({
         isError: true,
-        structured: { error: { _tag: "UnknownSession", session: "nope" } },
+        structured: {
+          error: { _tag: "UnknownSession", session: "00000000-0000-7000-8000-0000000000ff" },
+        },
       })
+      expect((await call(mcp, "get_session", { session: "nope" })).text).toBe(
+        "Input validation error: Invalid arguments for tool get_session: session: Expected a session id",
+      )
       expect(await call(mcp, "close_session", { session })).toMatchObject({
         isError: true,
         structured: {
@@ -2476,7 +2483,10 @@ describe("the MCP tools", () => {
     try {
       const cancel = new AbortController()
       const waiting = mcp.callTool(
-        { name: "wait_for_block", arguments: { session: "s", block: "b" } },
+        {
+          name: "wait_for_block",
+          arguments: { session: "00000000-0000-7000-8000-000000000001", block: "b" },
+        },
         { signal: cancel.signal },
       )
       await Bun.sleep(50)
@@ -2645,14 +2655,15 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
     })
   })
 
-  it("marks a typed error's text too: a session an agent names that is not open", async () => {
+  it("marks a typed error's text too: a runbook an agent names that can't be read", async () => {
     await withTools({ agentAccess: true }, async ({ mcp }) => {
-      const unknown = await call(mcp, "get_session", { session: h("no_such") })
-      expect(unknown.isError).toBe(true)
-      expect(unknown.structured).toEqual({
-        error: { _tag: "UnknownSession", session: marked("no_such") },
+      const unread = await call(mcp, "open_session", { path: h("/rb/no_such.mdx") })
+      expect(unread.isError).toBe(true)
+      expect(unread.structured?.error).toMatchObject({
+        _tag: "RunbookUnreadable",
+        path: marked("/rb/no_such.mdx"),
       })
-      expect(unseen(readOf(unknown))).toEqual([])
+      expect(unseen(readOf(unread))).toEqual([])
     })
   })
 

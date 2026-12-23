@@ -134,18 +134,22 @@ const stored = (session: string) => keepPlace({ session, page: 2, at: { _tag: "P
 
 describe("the place a page takes as it loads", () => {
   it("opens the chapter the page before kept as it went away", async () => {
-    await windowOn(["s-1"])
+    await windowOn(["00000000-0000-7000-8000-000000000001"])
     await onChapter(1)
     await userEvent.setup().click(screen.getByRole("button", { name: /Next part: Two/ }))
     window.dispatchEvent(new window.Event("pagehide"))
     cleanup()
-    await windowOn(["s-1"])
+    await windowOn(["00000000-0000-7000-8000-000000000001"])
     await onChapter(2)
   })
 
   it("uses it once: another session, then the first again, opens at chapter 1", async () => {
-    stored("s-1")
-    const commands = await windowOn(["s-1", "s-2", "s-1"])
+    stored("00000000-0000-7000-8000-000000000001")
+    const commands = await windowOn([
+      "00000000-0000-7000-8000-000000000001",
+      "00000000-0000-7000-8000-000000000002",
+      "00000000-0000-7000-8000-000000000001",
+    ])
     await onChapter(3)
     await waitFor(() => expect(document.activeElement?.getAttribute("data-runbook-page")).toBe("2"))
     for (const _ of ["to s-2", "back to s-1"]) {
@@ -158,10 +162,10 @@ describe("the place a page takes as it loads", () => {
   })
 
   it("drops another session's place, and one kept when no runbook shows", async () => {
-    for (const sessions of [["s-2"], []]) {
-      stored("s-1")
+    for (const sessions of [["00000000-0000-7000-8000-000000000002"], []]) {
+      stored("00000000-0000-7000-8000-000000000001")
       await windowOn(sessions)
-      expect(takePlace("s-1")).toBeUndefined()
+      expect(takePlace("00000000-0000-7000-8000-000000000001")).toBeUndefined()
       cleanup()
     }
   })

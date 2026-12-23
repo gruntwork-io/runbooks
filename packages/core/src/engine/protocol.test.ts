@@ -115,6 +115,7 @@ import {
   ScriptFiles,
   SessionFolder,
   SessionId,
+  SessionName,
   SessionsUnreadable,
   SessionSummary,
   SessionView,
@@ -138,8 +139,9 @@ import {
   RunApproval,
 } from "./protocol.ts"
 
-const session = Schema.decodeUnknownSync(SessionId)("s1")
+const session = Schema.decodeUnknownSync(SessionId)("00000000-0000-7000-8000-000000000001")
 const blockId = Schema.decodeUnknownSync(BlockId)
+const sessionName = Schema.decodeSync(SessionName)
 
 const STRICT = { onExcessProperty: "error" } as const
 
@@ -292,7 +294,7 @@ const withClient = <A, E>(
 describe("the session the window shows", () => {
   const opened = (id: string, openedBy: "person" | "agent") =>
     Schema.decodeUnknownSync(SessionSummary)({
-      session: `00000000-0000-4000-8000-00000000000${id}`,
+      session: `00000000-0000-7000-8000-00000000000${id}`,
       name: id,
       path: `/rb/${id}/runbook.mdx`,
       blocks: 0,
@@ -301,8 +303,8 @@ describe("the session the window shows", () => {
 
   it("is the last one a person opened, past any an agent opened since", () => {
     const sessions = [opened("1", "person"), opened("2", "person"), opened("3", "agent")]
-    expect(shownSession(sessions)?.name).toBe("2")
-    expect(shownSession([...sessions, opened("4", "person")])?.name).toBe("4")
+    expect(shownSession(sessions)?.name).toBe(sessionName("2"))
+    expect(shownSession([...sessions, opened("4", "person")])?.name).toBe(sessionName("4"))
   })
 
   it("is none while a person opened none", () => {
@@ -323,11 +325,14 @@ describe("engine protocol", () => {
 
   it("decodes a command on arrival and names the field that is wrong", () => {
     expect(() =>
-      Schema.decodeUnknownSync(RunBlock.payloadSchema)({ session: "s1", block: 5 }),
+      Schema.decodeUnknownSync(RunBlock.payloadSchema)({
+        session: "00000000-0000-7000-8000-000000000001",
+        block: 5,
+      }),
     ).toThrow(/at \["block"\]/)
     expect(() =>
       Schema.decodeUnknownSync(WaitForBlock.payloadSchema)({
-        session: "s1",
+        session: "00000000-0000-7000-8000-000000000001",
         block: "greet",
         timeoutMillis: 600_000,
       }),
@@ -338,7 +343,11 @@ describe("engine protocol", () => {
     const set = Schema.decodeUnknownExit(Schema.toCodecJson(SetValues.payloadSchema))
     let deep: unknown = "x"
     for (let level = 0; level < 10_000; level++) deep = [deep]
-    const exit = set({ session: "s1", block: "config", values: { regions: deep } })
+    const exit = set({
+      session: "00000000-0000-7000-8000-000000000001",
+      block: "config",
+      values: { regions: deep },
+    })
     expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(false)
     expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toContain(
       `Expected a value nested at most ${MAX_VALUE_DEPTH} levels deep`,
@@ -348,13 +357,17 @@ describe("engine protocol", () => {
     )
     const atBound: { regions: unknown } = { regions: "x" }
     for (let level = 0; level < MAX_VALUE_DEPTH; level++) atBound.regions = [atBound.regions]
-    expect(Exit.isSuccess(set({ session: "s1", block: "config", values: atBound }))).toBe(true)
+    expect(
+      Exit.isSuccess(
+        set({ session: "00000000-0000-7000-8000-000000000001", block: "config", values: atBound }),
+      ),
+    ).toBe(true)
   })
 
   it("refuses a SetValues of more values, or more characters, than LIMITS says, naming the limit and quoting no value", () => {
     const set = Schema.decodeUnknownExit(Schema.toCodecJson(SetValues.payloadSchema))
     const message = (values: Record<string, unknown>) => {
-      const exit = set({ session: "s1", block: "config", values })
+      const exit = set({ session: "00000000-0000-7000-8000-000000000001", block: "config", values })
       return Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : "decoded"
     }
     const many = (count: number) =>
@@ -378,7 +391,7 @@ describe("engine protocol", () => {
   it("refuses an EnterOutputs of more outputs, or more characters, than LIMITS says, naming the limit and quoting no value", () => {
     const enter = Schema.decodeUnknownExit(Schema.toCodecJson(EnterOutputs.payloadSchema))
     const message = (outputs: ReadonlyArray<unknown>) => {
-      const exit = enter({ session: "s1", block: "use", outputs })
+      const exit = enter({ session: "00000000-0000-7000-8000-000000000001", block: "use", outputs })
       return Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : "decoded"
     }
     const many = (count: number) =>
@@ -406,7 +419,12 @@ describe("engine protocol", () => {
   it("refuses a SetValues of more parts, or more characters of them, than LIMITS says", () => {
     const set = Schema.decodeUnknownExit(Schema.toCodecJson(SetValues.payloadSchema))
     const message = (parts: Record<string, unknown>) => {
-      const exit = set({ session: "s1", block: "config", values: {}, parts })
+      const exit = set({
+        session: "00000000-0000-7000-8000-000000000001",
+        block: "config",
+        values: {},
+        parts,
+      })
       return Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : "decoded"
     }
     const many = (count: number) => ({
@@ -432,19 +450,31 @@ describe("engine protocol", () => {
 
   it("reads a page of events no larger than LIMITS says, waiting no longer than WaitForBlock may", () => {
     const read = Schema.decodeUnknownSync(Schema.toCodecJson(ReadEvents.payloadSchema))
-    expect(read({ session: "s1" })).toEqual({ session })
-    expect(read({ session: "s1", after: 4, limit: LIMITS.maxEventPage, timeoutMillis: 0 })).toEqual(
-      { session, after: 4, limit: LIMITS.maxEventPage, timeoutMillis: 0 },
+    expect(read({ session: "00000000-0000-7000-8000-000000000001" })).toEqual({ session })
+    expect(
+      read({
+        session: "00000000-0000-7000-8000-000000000001",
+        after: 4,
+        limit: LIMITS.maxEventPage,
+        timeoutMillis: 0,
+      }),
+    ).toEqual({ session, after: 4, limit: LIMITS.maxEventPage, timeoutMillis: 0 })
+    expect(() => read({ session: "00000000-0000-7000-8000-000000000001", limit: 0 })).toThrow(
+      /at \["limit"\]/,
     )
-    expect(() => read({ session: "s1", limit: 0 })).toThrow(/at \["limit"\]/)
-    expect(() => read({ session: "s1", limit: LIMITS.maxEventPage + 1 })).toThrow(/at \["limit"\]/)
-    expect(() => read({ session: "s1", timeoutMillis: LIMITS.maxWaitMillis + 1 })).toThrow(
-      /at \["timeoutMillis"\]/,
-    )
+    expect(() =>
+      read({ session: "00000000-0000-7000-8000-000000000001", limit: LIMITS.maxEventPage + 1 }),
+    ).toThrow(/at \["limit"\]/)
+    expect(() =>
+      read({
+        session: "00000000-0000-7000-8000-000000000001",
+        timeoutMillis: LIMITS.maxWaitMillis + 1,
+      }),
+    ).toThrow(/at \["timeoutMillis"\]/)
     const page = Schema.decodeUnknownSync(Schema.toCodecJson(EventPage))
     expect(page({ events: [], next: 4 })).toEqual({ events: [], next: 4 })
     const envelope = {
-      session: "s1",
+      session: "00000000-0000-7000-8000-000000000001",
       sequence: 5,
       at: "2026-11-28T00:00:00.000Z",
       event: { _tag: "SessionClosed" },
@@ -482,7 +512,10 @@ describe("engine protocol", () => {
     })
     const fault = await withClient("agent", (client) =>
       client
-        .RunBlock({ session: Schema.decodeUnknownSync(SessionId)("gone"), block: greet })
+        .RunBlock({
+          session: Schema.decodeUnknownSync(SessionId)("00000000-0000-7000-8000-0000000000ff"),
+          block: greet,
+        })
         .pipe(Effect.flip),
     )
     expect(fault._tag).toBe("UnknownSession")
@@ -977,7 +1010,11 @@ describe("engine protocol", () => {
 
   it("reloads a block's files by the hash its view shows, and answers each outcome through JSON", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(ReloadFiles.payloadSchema))
-    const sent = { session: "s1", block: "greet", hash: `sha256:${"a".repeat(64)}` }
+    const sent = {
+      session: "00000000-0000-7000-8000-000000000001",
+      block: "greet",
+      hash: `sha256:${"a".repeat(64)}`,
+    }
     expect(payload(sent)).toEqual({ session, block: greet, hash })
     const { hash: _, ...unhashed } = sent
     expect(() => payload(unhashed)).toThrow(/at \["hash"\]/)
@@ -1031,8 +1068,13 @@ describe("engine protocol", () => {
 
   it("reads a block's script files by path, with the hash of the document they are from, through JSON", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetScriptFiles.payloadSchema))
-    expect(payload({ session: "s1", block: "greet" })).toEqual({ session, block: greet })
-    expect(() => payload({ session: "s1" })).toThrow(/at \["block"\]/)
+    expect(payload({ session: "00000000-0000-7000-8000-000000000001", block: "greet" })).toEqual({
+      session,
+      block: greet,
+    })
+    expect(() => payload({ session: "00000000-0000-7000-8000-000000000001" })).toThrow(
+      /at \["block"\]/,
+    )
 
     const json = Schema.toCodecJson(ScriptFiles)
     const shell = { path: "greet.sh", language: "bash", text: "echo {{ .inputs.token }}\n" }
@@ -1053,7 +1095,11 @@ describe("engine protocol", () => {
     )
 
     const errors = Schema.toCodecJson(GetScriptFiles.errorSchema)
-    const unknown = { _tag: "UnknownBlock", session: "s1", block: "gone" }
+    const unknown = {
+      _tag: "UnknownBlock",
+      session: "00000000-0000-7000-8000-000000000001",
+      block: "gone",
+    }
     expect(
       JSON.parse(
         JSON.stringify(Schema.encodeSync(errors)(Schema.decodeUnknownSync(errors)(unknown))),
@@ -1070,7 +1116,7 @@ describe("engine protocol", () => {
 
   it("reads the generated folder's files by their path in it, each with its size and content, through JSON, for a person only", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetGeneratedFiles.payloadSchema))
-    expect(payload({ session: "s1" })).toEqual({ session })
+    expect(payload({ session: "00000000-0000-7000-8000-000000000001" })).toEqual({ session })
 
     const json = Schema.toCodecJson(GeneratedFiles)
     const decode = Schema.decodeUnknownSync(json)
@@ -1200,19 +1246,27 @@ describe("engine protocol", () => {
     expect(() => decode(withFile({ review: { _tag: "Removed" } }))).toThrow(/\["review"\]/)
 
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(ReviewGeneratedFiles.payloadSchema))
-    const reviewed = { session: "s1", files: [{ path: "a.md", hash: fileHash }, { path: "e.log" }] }
+    const reviewed = {
+      session: "00000000-0000-7000-8000-000000000001",
+      files: [{ path: "a.md", hash: fileHash }, { path: "e.log" }],
+    }
     expect(payload(reviewed)).toEqual({ session, files: reviewed.files })
-    expect(() => payload({ session: "s1", files: [{ path: "../a.md" }] })).toThrow(
-      /at \["files"\]\[0\]\["path"\]/,
-    )
-    expect(() => payload({ session: "s1", files: [{ path: "a.md", hash: "x" }] })).toThrow(
-      /at \["files"\]\[0\]\["hash"\]/,
-    )
+    expect(() =>
+      payload({ session: "00000000-0000-7000-8000-000000000001", files: [{ path: "../a.md" }] }),
+    ).toThrow(/at \["files"\]\[0\]\["path"\]/)
+    expect(() =>
+      payload({
+        session: "00000000-0000-7000-8000-000000000001",
+        files: [{ path: "a.md", hash: "x" }],
+      }),
+    ).toThrow(/at \["files"\]\[0\]\["hash"\]/)
     const many = Array.from({ length: LIMITS.maxGeneratedFiles + 1 }, (_, i) => ({ path: `f${i}` }))
-    expect(() => payload({ session: "s1", files: many })).toThrow(/at \["files"\]/)
-    expect(payload({ session: "s1", files: many.slice(1) }).files).toHaveLength(
-      LIMITS.maxGeneratedFiles,
+    expect(() => payload({ session: "00000000-0000-7000-8000-000000000001", files: many })).toThrow(
+      /at \["files"\]/,
     )
+    expect(
+      payload({ session: "00000000-0000-7000-8000-000000000001", files: many.slice(1) }).files,
+    ).toHaveLength(LIMITS.maxGeneratedFiles)
 
     const errors = Schema.decodeUnknownSync(Schema.toCodecJson(ReviewGeneratedFiles.errorSchema))
     const refused = {
@@ -1229,7 +1283,7 @@ describe("engine protocol", () => {
   it("takes a person's accept or keep of next files by the version they saw and at least one path inside the output folder, through JSON, for a person only", () => {
     const version = "0123456789abcdef0123456789abcdef"
     const named = {
-      session: "s1",
+      session: "00000000-0000-7000-8000-000000000001",
       block: "gen",
       nextFilesVersion: version,
       files: ["a.tf", "sub/b.tf"],
@@ -1289,7 +1343,10 @@ describe("engine protocol", () => {
       /Expected an absolute path/,
     )
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetRepositoryChanges.payloadSchema))
-    expect(payload({ session: "s1", block: "repo" })).toEqual({ session, block: blockId("repo") })
+    expect(payload({ session: "00000000-0000-7000-8000-000000000001", block: "repo" })).toEqual({
+      session,
+      block: blockId("repo"),
+    })
 
     const json = Schema.toCodecJson(RepositoryChanges)
     const decode = Schema.decodeUnknownSync(json)
@@ -1400,9 +1457,13 @@ describe("engine protocol", () => {
     }
     expect(errors(refused)).toBeInstanceOf(Forbidden)
     expect(errors({ _tag: "UnknownSession", session: "gone" })).toBeInstanceOf(UnknownSession)
-    expect(errors({ _tag: "NoRepository", session: "s1", block: "repo" })).toBeInstanceOf(
-      NoRepository,
-    )
+    expect(
+      errors({
+        _tag: "NoRepository",
+        session: "00000000-0000-7000-8000-000000000001",
+        block: "repo",
+      }),
+    ).toBeInstanceOf(NoRepository)
     const unlisted = { _tag: "RepositoryUnreadable", folder: "/r", message: "git failed." }
     expect(errors(unlisted)).toBeInstanceOf(RepositoryUnreadable)
     expect(PERSON_ONLY).toEqual(expect.arrayContaining(["GetRepositories", "GetRepositoryChanges"]))
@@ -1443,8 +1504,13 @@ describe("engine protocol", () => {
     const top = { folder: "/work/s1/infra", entries: [] }
     expect(through(GetRepositoryFolder.successSchema, top)).toEqual(top)
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetRepositoryFolder.payloadSchema))
-    expect(payload({ session: "s1", block: "repo" })).toEqual({ session, block: blockId("repo") })
-    expect(() => payload({ session: "s1", block: "repo", path: "../up" })).toThrow(/\["path"\]/)
+    expect(payload({ session: "00000000-0000-7000-8000-000000000001", block: "repo" })).toEqual({
+      session,
+      block: blockId("repo"),
+    })
+    expect(() =>
+      payload({ session: "00000000-0000-7000-8000-000000000001", block: "repo", path: "../up" }),
+    ).toThrow(/\["path"\]/)
     for (const name of ["", ".", "..", "a/b"])
       expect(
         () =>
@@ -1483,9 +1549,15 @@ describe("engine protocol", () => {
       Schema.toCodecJson(GetRepositoryFile.payloadSchema),
     )
     for (const outside of ["", "/etc/passwd", "../up", "a/../b"])
-      expect(() => filePayload({ session: "s1", block: "repo", path: outside }), outside).toThrow(
-        /\["path"\]/,
-      )
+      expect(
+        () =>
+          filePayload({
+            session: "00000000-0000-7000-8000-000000000001",
+            block: "repo",
+            path: outside,
+          }),
+        outside,
+      ).toThrow(/\["path"\]/)
 
     expect(PERSON_ONLY).toEqual(
       expect.arrayContaining(["GetRepositoryInfo", "GetRepositoryFolder", "GetRepositoryFile"]),
@@ -1978,7 +2050,7 @@ describe("engine protocol", () => {
     const json = Schema.toCodecJson(SessionView)
     const view: SessionView = {
       session,
-      name: "rb",
+      name: sessionName("rb"),
       path: "/rb/runbook.mdx",
       blocks: [],
       shown: [],
@@ -2695,7 +2767,7 @@ describe("engine protocol", () => {
     const view = Schema.toCodecJson(SessionView)
     const held: SessionView = {
       session,
-      name: "rb",
+      name: sessionName("rb"),
       path: "/rb/runbook.mdx",
       blocks: [],
       shown: [],
@@ -2741,7 +2813,7 @@ describe("engine protocol", () => {
     const view = Schema.toCodecJson(SessionView)
     const unwatched: SessionView = {
       session,
-      name: "rb",
+      name: sessionName("rb"),
       path: "/rb/runbook.mdx",
       blocks: [],
       shown: [],
@@ -2771,7 +2843,7 @@ describe("engine protocol", () => {
     const view = Schema.toCodecJson(SessionView)
     const notSaved: SessionView = {
       session,
-      name: "rb",
+      name: sessionName("rb"),
       path: "/rb/runbook.mdx",
       blocks: [],
       shown: [],
@@ -2800,7 +2872,7 @@ describe("engine protocol", () => {
     const view = Schema.toCodecJson(SessionView)
     const finished: SessionView = {
       session,
-      name: "rb",
+      name: sessionName("rb"),
       path: "/rb/runbook.mdx",
       blocks: [],
       shown: [],
@@ -2815,14 +2887,21 @@ describe("engine protocol", () => {
 
   it("renames a session as a person, answers each outcome, and says the new name, through JSON", () => {
     const payload = Schema.toCodecJson(RenameSession.payloadSchema)
-    expect(Schema.decodeUnknownSync(payload)({ session: "s1", name: "prod-deploy" })).toEqual({
+    expect(
+      Schema.decodeUnknownSync(payload)({
+        session: "00000000-0000-7000-8000-000000000001",
+        name: "prod-deploy",
+      }),
+    ).toEqual({
       session,
       name: "prod-deploy",
     })
-    expect(() => Schema.decodeUnknownSync(payload)({ session: "s1" })).toThrow(/name/)
+    expect(() =>
+      Schema.decodeUnknownSync(payload)({ session: "00000000-0000-7000-8000-000000000001" }),
+    ).toThrow(/name/)
     const result = Schema.toCodecJson(RenameResult)
     for (const answer of [
-      { _tag: "Renamed", name: "prod-deploy" },
+      { _tag: "Renamed", name: sessionName("prod-deploy") },
       { _tag: "NameInvalid", problem: "Enter a name." },
       { _tag: "NameTaken" },
     ] as const)
@@ -2834,7 +2913,7 @@ describe("engine protocol", () => {
       session,
       sequence: 5,
       at,
-      event: { _tag: "SessionRenamed", name: "prod-deploy" },
+      event: { _tag: "SessionRenamed", name: sessionName("prod-deploy") },
     }
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(envelope)))
     expect(wire.event).toEqual({ _tag: "SessionRenamed", name: "prod-deploy" })
@@ -2866,7 +2945,7 @@ describe("engine protocol", () => {
     const view = Schema.toCodecJson(SessionView)
     const resumed: SessionView = {
       session,
-      name: "brave-badger",
+      name: sessionName("brave-badger"),
       path: "/rb/runbook.mdx",
       blocks: [],
       shown: [],
@@ -2890,7 +2969,7 @@ describe("engine protocol", () => {
   it("lists saved sessions within a limit, and resumes, resets and deletes one as a person, through JSON", () => {
     const list = Schema.toCodecJson(SavedSessions)
     const saved = {
-      session: "s1",
+      session: "00000000-0000-7000-8000-000000000001",
       name: "brave-badger",
       path: "/rb/runbook.mdx",
       createdAt: "2026-11-20T09:00:00.000Z",
@@ -2918,10 +2997,17 @@ describe("engine protocol", () => {
     expect(LIMITS.maxSavedSessions).toBe(200)
 
     const resume = Schema.toCodecJson(ResumeSession.payloadSchema)
-    expect(Schema.decodeUnknownSync(resume)({ session: "s1" })).toEqual({ session })
-    expect(Schema.decodeUnknownSync(resume)({ session: "s1", replacing: "s2" })).toEqual({
+    expect(
+      Schema.decodeUnknownSync(resume)({ session: "00000000-0000-7000-8000-000000000001" }),
+    ).toEqual({ session })
+    expect(
+      Schema.decodeUnknownSync(resume)({
+        session: "00000000-0000-7000-8000-000000000001",
+        replacing: "00000000-0000-7000-8000-000000000002",
+      }),
+    ).toEqual({
       session,
-      replacing: Schema.decodeSync(SessionId)("s2"),
+      replacing: Schema.decodeSync(SessionId)("00000000-0000-7000-8000-000000000002"),
     })
     const resumed = Schema.toCodecJson(ResumeResult)
     expect(JSON.parse(JSON.stringify(Schema.encodeSync(resumed)({ _tag: "SessionOpen" })))).toEqual(
@@ -2931,11 +3017,13 @@ describe("engine protocol", () => {
       _tag: "SessionOpen",
     })
     expect(
-      Schema.decodeUnknownSync(Schema.toCodecJson(ResetSession.payloadSchema))({ session: "s1" }),
+      Schema.decodeUnknownSync(Schema.toCodecJson(ResetSession.payloadSchema))({
+        session: "00000000-0000-7000-8000-000000000001",
+      }),
     ).toEqual({ session })
     expect(
       Schema.decodeUnknownSync(Schema.toCodecJson(DeleteSavedSession.payloadSchema))({
-        session: "s1",
+        session: "00000000-0000-7000-8000-000000000001",
       }),
     ).toEqual({ session })
     const deleted = Schema.toCodecJson(DeleteResult)
@@ -3078,12 +3166,20 @@ describe("engine protocol", () => {
 
   it("carries a person's lookup as JSON each way, with its refusals and its block's failure as the errors a client branches on", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(Lookup.payloadSchema))
-    expect(payload({ session: "s1", block: "clone", request: { _tag: "Owners" } })).toEqual({
+    expect(
+      payload({
+        session: "00000000-0000-7000-8000-000000000001",
+        block: "clone",
+        request: { _tag: "Owners" },
+      }),
+    ).toEqual({
       session,
       block: blockId("clone"),
       request: { _tag: "Owners" },
     })
-    expect(() => payload({ session: "s1", block: "clone" })).toThrow()
+    expect(() =>
+      payload({ session: "00000000-0000-7000-8000-000000000001", block: "clone" }),
+    ).toThrow()
     const reply = Schema.decodeUnknownSync(Schema.toCodecJson(Lookup.successSchema))
     expect(reply({ _tag: "Owners", owners: [] })).toEqual({ _tag: "Owners", owners: [] })
     expect(() => reply({ said: "x".repeat(LIMITS.maxLookupReplyChars) })).toThrow(/characters/)
@@ -3183,7 +3279,7 @@ describe("engine protocol", () => {
   it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {
     expect(
       Schema.decodeUnknownSync(Schema.toCodecJson(GetSessionFolder.payloadSchema))({
-        session: "s1",
+        session: "00000000-0000-7000-8000-000000000001",
       }),
     ).toEqual({ session })
     const answer = Schema.toCodecJson(SessionFolder)
@@ -3191,7 +3287,9 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(answer)(JSON.parse(JSON.stringify(folder)))).toEqual(folder)
     expect(() => Schema.decodeUnknownSync(answer)({ folder: "sessions/s1" })).toThrow()
     const errors = Schema.decodeUnknownSync(Schema.toCodecJson(GetSessionFolder.errorSchema))
-    expect(errors({ _tag: "UnknownSession", session: "s1" })).toBeInstanceOf(UnknownSession)
+    expect(
+      errors({ _tag: "UnknownSession", session: "00000000-0000-7000-8000-000000000001" }),
+    ).toBeInstanceOf(UnknownSession)
     expect(
       errors({
         _tag: "Forbidden",
@@ -3208,13 +3306,13 @@ describe("engine protocol", () => {
     const view = Schema.toCodecJson(SessionView)
     const started: SessionView = {
       session,
-      name: "brave-badger",
+      name: sessionName("brave-badger"),
       path: "/rb/runbook.mdx",
       blocks: [],
       shown: [],
       trust: { trusted: false, hash },
       warnings: [],
-      previousFinished: { at, name: "elegant-elephant" },
+      previousFinished: { at, name: sessionName("elegant-elephant") },
     }
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(view)(started)))
     expect(wire.previousFinished).toEqual({
@@ -3244,7 +3342,7 @@ describe("engine protocol", () => {
     const view = Schema.toCodecJson(SessionView)
     const shown: SessionView = {
       session,
-      name: "rb",
+      name: sessionName("rb"),
       path: "/rb/runbook.mdx",
       blocks: [],
       trust: { trusted: true, hash },
@@ -3745,9 +3843,16 @@ describe("a task's next run, which a window draws before Run", () => {
 
   it("runs only the next run a client showed: RunBlock sends its version, and a run past a change is refused, through JSON", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
-    const shown = { session: "s1", block: "greet", nextRunVersion: drawn }
+    const shown = {
+      session: "00000000-0000-7000-8000-000000000001",
+      block: "greet",
+      nextRunVersion: drawn,
+    }
     expect(payload(shown)).toEqual({ session, block: greet, nextRunVersion: version })
-    expect(payload({ session: "s1", block: "greet" })).toEqual({ session, block: greet })
+    expect(payload({ session: "00000000-0000-7000-8000-000000000001", block: "greet" })).toEqual({
+      session,
+      block: greet,
+    })
     for (const nextRunVersion of [
       "",
       drawn.slice(1),
@@ -3976,7 +4081,11 @@ describe("a task's next files, which a window draws before Update", () => {
 
   it("updates only with the next files a client showed: RunBlock sends their version, and a run past a change is refused, through JSON", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
-    const shown = { session: "s1", block: "greet", nextFilesVersion: drawn }
+    const shown = {
+      session: "00000000-0000-7000-8000-000000000001",
+      block: "greet",
+      nextFilesVersion: drawn,
+    }
     expect(payload(shown)).toEqual({ session, block: greet, nextFilesVersion: version })
     for (const nextFilesVersion of ["", drawn.slice(1), `${drawn}0`, drawn.toUpperCase(), "v1"])
       expect(() => payload({ ...shown, nextFilesVersion })).toThrow(/at \["nextFilesVersion"\]/)
@@ -4013,7 +4122,10 @@ describe("a task's next files, which a window draws before Update", () => {
 
   it("is the person's only to read: an agent's GetNextFiles is Forbidden, as the engine refuses it", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetNextFiles.payloadSchema))
-    expect(payload({ session: "s1", block: "greet" })).toEqual({ session, block: greet })
+    expect(payload({ session: "00000000-0000-7000-8000-000000000001", block: "greet" })).toEqual({
+      session,
+      block: greet,
+    })
     const errors = Schema.decodeUnknownSync(Schema.toCodecJson(GetNextFiles.errorSchema))
     expect(
       errors({ _tag: "Forbidden", command: "GetNextFiles", origin: "agent", reason: "personOnly" }),
@@ -4111,7 +4223,9 @@ describe("a task's question, which it asks before its run", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
     for (const choice of ["delete", "use", "skip"])
       for (const answer of [{ choice, ahead: true } as const, { choice, subject: "/work/s/infra" }])
-        expect(payload({ session: "s1", block: "greet", answer })).toEqual({
+        expect(
+          payload({ session: "00000000-0000-7000-8000-000000000001", block: "greet", answer }),
+        ).toEqual({
           session,
           block: greet,
           answer,
@@ -4127,19 +4241,29 @@ describe("a task's question, which it asks before its run", () => {
       { choice: "", ahead: true },
       { choice: "k".repeat(LIMITS.maxChoiceKeyChars + 1), ahead: true },
     ])
-      expect(() => payload({ session: "s1", block: "greet", answer })).toThrow(/at \["answer"\]/)
+      expect(() =>
+        payload({ session: "00000000-0000-7000-8000-000000000001", block: "greet", answer }),
+      ).toThrow(/at \["answer"\]/)
 
     const cancel = Schema.decodeUnknownSync(Schema.toCodecJson(CancelBlock.payloadSchema))
-    expect(cancel({ session: "s1", block: "greet", subject: "/work/s/infra" })).toEqual({
+    expect(
+      cancel({
+        session: "00000000-0000-7000-8000-000000000001",
+        block: "greet",
+        subject: "/work/s/infra",
+      }),
+    ).toEqual({
       session,
       block: greet,
       subject: "/work/s/infra",
     })
     for (const subject of ["x".repeat(LIMITS.maxQuestionChars + 1), ""])
-      expect(() => cancel({ session: "s1", block: "greet", subject })).toThrow(/at \["subject"\]/)
+      expect(() =>
+        cancel({ session: "00000000-0000-7000-8000-000000000001", block: "greet", subject }),
+      ).toThrow(/at \["subject"\]/)
     expect(
       payload({
-        session: "s1",
+        session: "00000000-0000-7000-8000-000000000001",
         block: "greet",
         answer: { choice: "k".repeat(LIMITS.maxChoiceKeyChars), ahead: true },
       }).answer?.choice,

@@ -1,19 +1,33 @@
 import { describe, expect, it } from "bun:test"
+import { Schema } from "effect"
+import { SessionId } from "../../engine/protocol.ts"
 import { RANDOM_BYTES, sessionIdAt } from "./ids.ts"
 
-const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const isSessionId = Schema.is(SessionId)
 
 describe("sessionIdAt", () => {
   it("is a version 7 UUID whose first 48 bits are the time, in milliseconds", () => {
     const id = sessionIdAt(0x0199a5c27e3b, new Uint8Array(RANDOM_BYTES))
     expect(id).toBe("0199a5c2-7e3b-7000-8000-000000000000")
-    expect(id).toMatch(V7)
+    expect(isSessionId(id)).toBe(true)
   })
 
   it("keeps the random bytes but for the version and variant bits", () => {
     const id = sessionIdAt(1, new Uint8Array(RANDOM_BYTES).fill(0xff))
     expect(id).toBe("00000000-0001-7fff-bfff-ffffffffffff")
-    expect(id).toMatch(V7)
+    expect(isSessionId(id)).toBe(true)
+  })
+
+  it("is the one form a session id has: no other version, no capitals, no path", () => {
+    for (const other of [
+      "0199a5c2-7e3b-4000-8000-000000000000",
+      "0199a5c2-7e3b-7000-c000-000000000000",
+      "0199A5C2-7E3B-7000-8000-000000000000",
+      "0199a5c2-7e3b-7000-8000-000000000000/..",
+      "../elsewhere",
+      "",
+    ])
+      expect([other, isSessionId(other)]).toEqual([other, false])
   })
 
   it("sorts by the time it is made at", () => {

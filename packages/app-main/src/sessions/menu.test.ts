@@ -1,7 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import type { MenuItemConstructorOptions } from "electron"
 import { DateTime, Schema } from "effect"
-import { type SavedSessionSummary, SessionId, type WindowCommand } from "@runbooks/core/protocol"
+import {
+  type SavedSessionSummary,
+  SessionId,
+  SessionName,
+  type WindowCommand,
+} from "@runbooks/core/protocol"
 import { applicationMenu } from "../system/menu.ts"
 import { systemMenu } from "../system/systemMenu.ts"
 import {
@@ -77,7 +82,7 @@ const click = (item: MenuItemConstructorOptions | undefined) => {
 describe("the Open Recent submenu", () => {
   const session = (name: string, runbook: string): SavedSessionSummary => ({
     session: Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"),
-    name,
+    name: Schema.decodeSync(SessionName)(name),
     path: runbook,
     createdAt: DateTime.makeUnsafe("2026-12-01T09:00:00.000Z"),
     usedAt: DateTime.makeUnsafe("2026-12-01T10:00:00.000Z"),

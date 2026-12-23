@@ -9,7 +9,7 @@ import { makeSettingsStore } from "./settings.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 
 const A = "/runbooks/a/runbook.mdx"
-const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+const SESSION = "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"
 const B = "/runbooks/b/runbook.mdx"
 
 const OPENED = Schema.decodeUnknownSync(DocumentView)({

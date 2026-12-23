@@ -85,6 +85,7 @@ import {
   PERSON_ONLY,
   PersonOnlyMiddleware,
   SessionId,
+  SessionName,
   type SessionView,
   type SettingsChange,
   type ShownView,
@@ -95,6 +96,7 @@ const RUNBOOK = "/rb/runbook.mdx"
 const STREAM_BUFFER = 16
 const blockId = Schema.decodeSync(BlockId)
 const sessionId = Schema.decodeSync(SessionId)
+const sessionName = Schema.decodeSync(SessionName)
 
 type Script = () => Stream.Stream<TaskEvent<string>, TaskError>
 
@@ -638,7 +640,7 @@ describe("the in-process transport", () => {
           )
           expect(gone).toMatchObject({ _tag: "UnknownBlock", session, block: "gone" })
         }
-        const closed = sessionId("closed")
+        const closed = sessionId("00000000-0000-7000-8000-0000000000ff")
         expect(
           yield* Effect.flip(person.GetScriptFiles({ session: closed, block: blockId("greet") })),
         ).toMatchObject({ _tag: "UnknownSession", session: closed })
@@ -1720,8 +1722,10 @@ describe("the session's document", () => {
         expect(document).not.toHaveProperty("edges")
 
         expect(
-          yield* Effect.flip(person.GetDocument({ session: sessionId("gone") })),
-        ).toMatchObject({ _tag: "UnknownSession", session: "gone" })
+          yield* Effect.flip(
+            person.GetDocument({ session: sessionId("00000000-0000-7000-8000-0000000000ff") }),
+          ),
+        ).toMatchObject({ _tag: "UnknownSession", session: "00000000-0000-7000-8000-0000000000ff" })
       }),
     )
   })
@@ -3035,8 +3039,13 @@ describe("hiding a key in a runbook", () => {
           { runbook: view.path, keys: ["welcome"] },
         ])
         expect(
-          yield* Effect.flip(person.HideInRunbook({ session: sessionId("gone"), key: "welcome" })),
-        ).toMatchObject({ _tag: "UnknownSession", session: "gone" })
+          yield* Effect.flip(
+            person.HideInRunbook({
+              session: sessionId("00000000-0000-7000-8000-0000000000ff"),
+              key: "welcome",
+            }),
+          ),
+        ).toMatchObject({ _tag: "UnknownSession", session: "00000000-0000-7000-8000-0000000000ff" })
       }),
     )
   })
@@ -3162,7 +3171,7 @@ const standIn = (handlers: Layer.Layer<Rpc.ToHandler<EngineCommand>>): Layer.Lay
     Layer.succeed(PersonOnlyMiddleware)((effect) => effect),
   )
 
-const SESSION = sessionId("s1")
+const SESSION = sessionId("00000000-0000-7000-8000-000000000001")
 
 const envelope = (sequence: number): EventEnvelope => ({
   session: SESSION,
@@ -3203,7 +3212,13 @@ describe("the in-process transport's encoding", () => {
         ...UNUSED,
         ListSessions: () =>
           Effect.succeed([
-            { session: SESSION, name: "rb", path: RUNBOOK, blocks: 1.5, openedBy: "person" },
+            {
+              session: SESSION,
+              name: sessionName("rb"),
+              path: RUNBOOK,
+              blocks: 1.5,
+              openedBy: "person",
+            },
           ]),
       }),
     )
