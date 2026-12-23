@@ -138,6 +138,7 @@ interface Session {
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly fields: (block: string) => Effect.Effect<ReadonlyArray<unknown>, unknown>
   readonly errors: (block: string) => Effect.Effect<Record<string, string>, unknown>
+  readonly trusted: Effect.Effect<void, unknown>
 }
 
 const SUGGESTS: Suggests = {
@@ -174,6 +175,7 @@ const withSession = <A>(
   use: (s: Session) => Effect.Effect<A, unknown>,
   files: Record<string, string> = {},
   providers = testCredentialProviders({}, []),
+  opens: "trusted" | "untrusted" = "trusted",
 ): Promise<A> => {
   const { echo, fill, runs, envs } = reader()
   const all = {
@@ -196,7 +198,8 @@ const withSession = <A>(
         const opened = yield* client.OpenSession({ path: RUNBOOK })
         if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
         const { session, trust } = opened.session
-        yield* client.TrustSession({ session, hash: trust.hash })
+        const trusted = Effect.asVoid(client.TrustSession({ session, hash: trust.hash }))
+        if (opens === "trusted") yield* trusted
         const document = yield* client.GetDocument({ session })
         const target = (block: string) => ({ session, block: blockId(block) })
         const view = (block: string) => client.GetBlock(target(block))
@@ -207,6 +210,7 @@ const withSession = <A>(
           warnings: document.warnings,
           runs,
           envs,
+          trusted,
           shown: (block) =>
             Effect.map(view(block), (shown) => {
               const [part] = asTask(shown).instruction ?? []
@@ -989,6 +993,27 @@ describe("Inputs", () => {
       { Region: "us-east-1", Count: 3 },
       { Region: "ap-south-1", Count: 3 },
     ])
+  })
+
+  it("can't be submitted before the runbook is trusted, and gives a task its values once it is", async () => {
+    const runbook = `${CONFIG}\n\n<Echo id="deploy" inputsId="config" />`
+    const runs = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const held: BlockStatus = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }
+          expect(yield* s.status("config")).toEqual(held)
+          expect(yield* s.submit("config")).toEqual({ _tag: "Refused", reason: held })
+          yield* s.trusted
+          expect(yield* s.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* s.run("deploy")
+          return s.runs
+        }),
+      {},
+      undefined,
+      "untrusted",
+    )
+    expect(runs).toEqual([{ Region: "us-east-1", Count: 3 }])
   })
 
   it("holds a reader on a required field empty to start with until a Submit, then gives it only valid values", async () => {
