@@ -5,7 +5,6 @@ import {
   expect,
   expectCleanRunbook,
   type Launched,
-  pointAt,
   sizeWindow,
   test,
   trust,
@@ -340,7 +339,7 @@ test.describe("Contents", () => {
 
     await choose.click()
     await shortcut(page)
-    await pointAt(row(page, "The last step, not done"))
+    await row(page, "The last step, not done").focus()
     await expect(focusedRow(page)).toHaveText(/^The last step/)
     fs.writeFileSync(`${go}-left`, "")
     await expect(row(page, "Only on the left")).toBeVisible()
