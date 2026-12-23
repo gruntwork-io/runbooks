@@ -610,6 +610,9 @@ describe("git-outside-owner", () => {
         'export const c = { command: "git", scope: "git" }',
         'export const d = (say: any) => say("run git status")',
         "export const e = (spawner: any, name: string) => spawner.spawn(`${name}`, [])",
+        'export const f = (labels: Map<string, string>) => labels.get("git") ?? labels.has("git")',
+        'export const g = (labels: Map<string, string>) => labels.set("git", "Git").delete("git")',
+        'export const h = (names: Set<string>) => names.add("git")',
       ].join("\n"),
       "scripts/x.ts": 'export const x = () => Bun.spawnSync(["git", "ls-files"])\n',
     }).filter((f) => f.rule === "git-outside-owner")
@@ -1250,6 +1253,38 @@ describe("no-throw-in-effect", () => {
   })
 })
 
+describe("no-throw-in-effect, through a module imported under another name", () => {
+  it("reports a throw in sync or suspend of Effect, Stream or Layer reached through an alias or a namespace, and not another module's", () => {
+    const code = [
+      'import * as fx from "effect"',
+      'import { Effect as E, Stream as S, Layer as L, Option as O } from "effect"',
+      'import * as Eff from "effect/Effect"',
+      'import * as Str from "effect/Stream"',
+      'import * as Lay from "effect/Layer"',
+      "export const a = E.sync(() => { throw new Error() })",
+      "export const b = S.suspend(() => { throw new Error() })",
+      "export const c = L.sync(() => { throw new Error() })",
+      "export const d = Eff.sync(() => { throw new Error() })",
+      "export const e = Str.suspend(() => { throw new Error() })",
+      "export const f = Lay.suspend(() => { throw new Error() })",
+      "export const g = fx.Effect.sync(() => { throw new Error() })",
+      "export const h = fx.Stream.suspend(() => { throw new Error() })",
+      "export const i = fx.Layer.sync(() => { throw new Error() })",
+      "export const j = O.sync(() => { throw new Error() })",
+      "export const k = fx.Option.sync(() => { throw new Error() })",
+      "export const l = E.try(() => { throw new Error() })",
+    ].join("\n")
+    const found = lint({ "packages/core/src/b.ts": code }).filter(
+      (f) => f.rule === "no-throw-in-effect",
+    )
+    expect(brief(found)).toEqual(
+      [6, 7, 8, 9, 10, 11, 12, 13, 14].map(
+        (line) => `no-throw-in-effect packages/core/src/b.ts:${line}`,
+      ),
+    )
+  })
+})
+
 describe("no-locale-order-in-core", () => {
   it("reports an order by the machine's language in the core and the contract, and not in the plan's list, a test or another package", () => {
     const code = [
@@ -1319,6 +1354,10 @@ describe("forge-cli-outside-owner", () => {
       'export const f = (spawner: any) => spawner.spawn("ghostty", [])',
       'export const g = { command: "gh", args: ["version"] }',
       'export const h = (say: any) => say("run gh auth login")',
+      'export const i = (labels: Map<string, string>) => labels.get("gh") ?? labels.has("glab")',
+      'export const j = (labels: Map<string, string>) => labels.set("gh", "GitHub").delete("glab")',
+      'export const k = (names: Set<string>) => names.add("gh")',
+      'export const l = (get: any) => get("gh", ["version"])',
     ].join("\n")
     const found = lint({
       "packages/core/src/domain/github/auth.ts": code,
@@ -1329,7 +1368,7 @@ describe("forge-cli-outside-owner", () => {
     }).filter((f) => f.rule === "forge-cli-outside-owner")
     expect(brief(found)).toEqual(
       ["blocks/git-auth/block.ts", "packages/core/src/domain/github/auth.ts"].flatMap((file) =>
-        [2, 3, 4, 5, 6].map((line) => `forge-cli-outside-owner ${file}:${line}`),
+        [2, 3, 4, 5, 6, 13].map((line) => `forge-cli-outside-owner ${file}:${line}`),
       ),
     )
     expect(found[0]?.message).toStartWith(
