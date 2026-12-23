@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import path from "node:path"
-import { Effect, Stream } from "effect"
+import { Effect, Order, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
 import { lineDiffHead } from "./lineDiff.ts"
 import {
@@ -45,9 +45,6 @@ type Side =
       readonly hash: string
       readonly bytes: Buffer | undefined
     }
-
-/** Code unit order, not the locale's. */
-const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 const sideOf = (folder: string, at: string) =>
   Effect.gen(function* () {
@@ -159,7 +156,7 @@ const renderedFiles = (rendered: string) =>
               ),
       ),
     )
-    return found.sort(byCodeUnit)
+    return found.sort(Order.String)
   })
 
 const editedOn = (
@@ -195,7 +192,7 @@ export const readNextFiles = (
     )
     const gone = previous
       .filter((at) => !given.has(at) && !renamed.has(inOutput(at)))
-      .sort(byCodeUnit)
+      .sort(Order.String)
     const files: NextFile[] = []
     const writes: string[] = []
     const removed: string[] = []
@@ -233,7 +230,7 @@ export const readNextFiles = (
     const all = [
       ...written.map((at) => ({ at, gives: true })),
       ...gone.map((at) => ({ at, gives: false })),
-    ].sort((a, b) => byCodeUnit(a.at, b.at))
+    ].sort(Order.mapInput(Order.String, ({ at }) => at))
     for (const { at, gives } of all) {
       const disk = yield* sideOf(output, inOutput(at))
       digest.update(`${at}\0${noted(disk)}\n`)

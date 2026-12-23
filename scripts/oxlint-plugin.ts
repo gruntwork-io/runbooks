@@ -1309,6 +1309,33 @@ function registryLines(
   }
 }
 
+const SHELL_QUOTE_OWNER = "packages/core/src/domain/exec/blockEnv.ts"
+
+const HAND_QUOTE = "'" + "\\" + "''"
+
+const shellQuoteOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "Only blockEnv.ts quotes a word for a shell" },
+    messages: {
+      quoted:
+        "This quotes a shell word by hand. Only {{owner}} does: call shellQuote, or shellWord for a word that may need no quotes.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    if (production(context) === undefined || fileOf(context).file === SHELL_QUOTE_OWNER) return {}
+    const text = (node: Node, value: unknown) => {
+      if (typeof value === "string" && value.includes(HAND_QUOTE))
+        context.report({ node, messageId: "quoted", data: { owner: SHELL_QUOTE_OWNER } })
+    }
+    return {
+      Literal: (node: Node) => text(node, node.value),
+      TemplateElement: (node: Node) => text(node, quasiText(node)),
+    }
+  },
+}
+
 export default {
   meta: { name: "runbooks" },
   rules: {
@@ -1335,5 +1362,6 @@ export default {
     "forge-cli-outside-owner": forgeCliOutsideOwner,
     "template-action-outside-owner": templateActionOutsideOwner,
     "temporary-folder-outside-owner": temporaryFolderOutsideOwner,
+    "shell-quote-outside-owner": shellQuoteOutsideOwner,
   },
 }

@@ -5,6 +5,7 @@ import * as path from "node:path"
 import { promisify } from "node:util"
 import { isPathName, pathDelimiter } from "@runbooks/core/domain/git/pathEntries"
 import { errorMessage } from "@runbooks/core/errors/message"
+import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
 import unixLauncherTemplate from "./cli-launcher/runbooks.sh" with { type: "text" }
 import windowsLauncherTemplate from "./cli-launcher/runbooks.cmd" with { type: "text" }
 import { editWindowsPath, PathNotEdited } from "./windowsPath.ts"
@@ -54,10 +55,6 @@ export function resolveLaunchTarget(input: LaunchTargetInput): string {
   return input.execPath
 }
 
-export function shellSingleQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`
-}
-
 const VERBOSE_FLAG = "--verbose"
 
 export function renderTemplate(
@@ -81,7 +78,7 @@ export function renderTemplate(
 export function renderUnixLauncher(target: string): string {
   return renderTemplate(unixLauncherTemplate, "##", "\n", {
     marker: LAUNCHER_MARKER,
-    app: shellSingleQuote(target),
+    app: shellQuote(target),
     verboseFlag: VERBOSE_FLAG,
   })
 }
@@ -138,12 +135,12 @@ export function appleScriptQuote(value: string): string {
 }
 
 export function installCommand(staged: string, launcherPath: string): string {
-  const dir = shellSingleQuote(path.posix.dirname(launcherPath))
-  return `mkdir -p ${dir} && install -m 0755 ${shellSingleQuote(staged)} ${shellSingleQuote(launcherPath)}`
+  const dir = shellQuote(path.posix.dirname(launcherPath))
+  return `mkdir -p ${dir} && install -m 0755 ${shellQuote(staged)} ${shellQuote(launcherPath)}`
 }
 
 export function removeCommand(launcherPath: string): string {
-  return `rm -f ${shellSingleQuote(launcherPath)}`
+  return `rm -f ${shellQuote(launcherPath)}`
 }
 
 export function shellInvocation(

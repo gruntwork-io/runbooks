@@ -40,7 +40,6 @@ import {
   SessionName,
   SessionsUnreadable,
 } from "./protocol.ts"
-import { MAX_RUN_LOG_CHARS } from "./session.ts"
 import {
   MAX_EXPIRED_PER_START,
   MAX_KEPT_SESSIONS,
@@ -1104,8 +1103,8 @@ describe("the saved-state budgets", () => {
   })
 
   it("keep a run's log in 128 lines of the longest a log line may be, and in no fewer characters than are saved", () => {
-    expect(MAX_RUN_LOG_CHARS).toBe(128 * LIMITS.maxLogLineLength)
-    expect(MAX_RUN_LOG_CHARS).toBeGreaterThanOrEqual(MAX_SAVED_LOG_CHARS)
+    expect<number>(LIMITS.maxRunLogChars).toBe(128 * LIMITS.maxLogLineLength)
+    expect(LIMITS.maxRunLogChars).toBeGreaterThanOrEqual(MAX_SAVED_LOG_CHARS)
   })
 })
 

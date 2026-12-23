@@ -1,6 +1,6 @@
 import { Bot, X } from "lucide-react"
 import { type ReactNode, useEffect, useSyncExternalStore } from "react"
-import type { AgentAction, AgentListenerView } from "@runbooks/core/protocol"
+import { type AgentAction, type AgentListenerView, shellQuote } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
@@ -224,8 +224,7 @@ function CopyBox({
 }
 
 function Connect({ url, headersFile }: { readonly url: string; readonly headersFile: string }) {
-  // A single-quoted shell word can't hold a ', so each one is closed, escaped and reopened.
-  const helper = `cat '${headersFile.replaceAll("'", "'\\''")}'`
+  const helper = `cat ${shellQuote(headersFile)}`
   const mcpJson = JSON.stringify(
     { mcpServers: { runbooks: { type: "http", url, headersHelper: helper } } },
     null,

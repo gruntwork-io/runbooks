@@ -1,12 +1,9 @@
 import { Folder } from "lucide-react"
 import type { ReactNode } from "react"
 import { cutText } from "@runbooks/core/cut-text"
-import { markedOneLineWithin } from "@runbooks/core/protocol"
+import { markedOneLineWithin, MAX_SHELL_WORD } from "@runbooks/core/protocol"
 import { CopyPath } from "@runbooks/ui/copy-path"
 import type { Preview } from "./cloneFolder.ts"
-
-/** Linux's PATH_MAX, which MAX_SHELL_WORD in core and prerequisites' MAX_PATH_SHOWN hold too. */
-export const MAX_PATH_SHOWN = 4_096
 
 export function Destination({
   preview,
@@ -15,11 +12,11 @@ export function Destination({
   readonly preview: Preview
   readonly oneLine: (text: string) => ReactNode
 }) {
-  const marked = markedOneLineWithin(preview.path, MAX_PATH_SHOWN)
+  const marked = markedOneLineWithin(preview.path, MAX_SHELL_WORD)
   const label =
-    preview.label.length <= MAX_PATH_SHOWN
+    preview.label.length <= MAX_SHELL_WORD
       ? preview.label
-      : `${cutText(preview.label, MAX_PATH_SHOWN - 1)}…`
+      : `${cutText(preview.label, MAX_SHELL_WORD - 1)}…`
   return (
     <div className="mt-1.5 text-xs text-muted-foreground">
       <p className="m-0 flex items-center gap-1">

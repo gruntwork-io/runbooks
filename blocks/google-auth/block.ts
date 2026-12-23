@@ -315,7 +315,6 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
   }
 }
 
-/** Each word of the gcloud command is quoted by shellWord or shellPath, never by hand. */
 export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> => {
   const offers = (method: (typeof METHODS)[number]) =>
     p.methods === undefined || p.methods.includes(method)

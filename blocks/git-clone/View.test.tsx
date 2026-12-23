@@ -4,13 +4,12 @@ import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { markedOneLine } from "@runbooks/core/document/invisible"
-import { codePointName, FieldView, shellPathFor } from "@runbooks/core/protocol"
+import { codePointName, FieldView, MAX_SHELL_WORD, shellPathFor } from "@runbooks/core/protocol"
 import { installClipboard, installDom } from "@runbooks/ui/test-dom"
 import type { CloneFindings } from "./findings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { MAX_PATH_SHOWN } = await import("./Destination.tsx")
 const { GitCloneView } = await import("./View.tsx")
 const { PathCopyingContext } = await import("@runbooks/ui/copy-path")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
@@ -336,16 +335,16 @@ describe("GitClone's destination under Local Path", () => {
     }
   })
 
-  it("cuts the label and both tooltips at MAX_PATH_SHOWN, however long Local Path is, and copies the whole path", async () => {
+  it("cuts the label and both tooltips at MAX_SHELL_WORD, however long Local Path is, and copies the whole path", async () => {
     const written = installClipboard()
     const names = "a/".repeat(500_000)
     const under = form(names, "")
     const code = under?.querySelector("code")
     const button = screen.getByRole("button", { name: "Copy full path" })
-    expect(code?.title.length).toBe(MAX_PATH_SHOWN)
+    expect(code?.title.length).toBe(MAX_SHELL_WORD)
     expect(code?.title.endsWith("…")).toBe(true)
     expect(button.title.endsWith(`As written: ${code?.title}`)).toBe(true)
-    expect(under?.textContent?.length).toBe(MAX_PATH_SHOWN)
+    expect(under?.textContent?.length).toBe(MAX_SHELL_WORD)
     expect(under?.textContent?.endsWith("…")).toBe(true)
     await act(async () => void fireEvent.click(button))
     expect(written).toEqual([])

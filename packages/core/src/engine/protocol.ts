@@ -141,7 +141,12 @@ export {
 
 export { markedInvisible } from "../document/invisible.ts"
 
-export { type ShellPlatform, shellPathFor } from "../domain/exec/blockEnv.ts"
+export {
+  MAX_SHELL_WORD,
+  type ShellPlatform,
+  shellPathFor,
+  shellQuote,
+} from "../domain/exec/blockEnv.ts"
 
 export { recentSessionsOf, runbookNameOf } from "../domain/system/recentSessions.ts"
 
@@ -181,6 +186,8 @@ export const LIMITS = {
   maxLogLineLength: 16_384,
   maxWaitMillis: 50_000,
   defaultWaitMillis: 30_000,
+  maxRunLogLines: 10_000,
+  maxRunLogChars: 2_097_152,
   maxRunFiles: MAX_RUN_FILES,
   maxFindingsChars: 65_536,
   maxPlanChars: 1_048_576,

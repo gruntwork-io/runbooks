@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import path from "node:path"
-import { Effect, Option, Result, Schema } from "effect"
+import { Effect, Option, Order, Result, Schema } from "effect"
 import {
   PermissionBits,
   type RunbookFile,
@@ -390,7 +390,9 @@ export const readRunbookFolder = (
     return {
       _tag: "Read",
       files,
-      leftOut: leftOut.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+      leftOut: leftOut.sort(
+        Order.mapInput(Order.String, (file: { readonly path: string }) => file.path),
+      ),
     }
   })
 
@@ -439,5 +441,4 @@ function fileText(at: string, bytes: Uint8Array, mode: PermissionBits): FileText
   return notText === undefined ? read : { ...read, notText }
 }
 
-const byName = (a: { readonly name: string }, b: { readonly name: string }) =>
-  a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+const byName = Order.mapInput(Order.String, (entry: { readonly name: string }) => entry.name)

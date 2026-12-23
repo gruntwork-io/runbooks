@@ -5,6 +5,7 @@ import {
   Effect,
   Exit,
   Option,
+  Order,
   Predicate,
   Result,
   Schema,
@@ -3152,7 +3153,7 @@ function overLimit(limit: RunbookFileLimit): string {
 
 function documentHash(source: string, files: ReadonlyMap<RunbookPath, ContentHash>): DocumentHash {
   const runbook = toHash(sha256(source))
-  const entries = [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const entries = [...files].sort(Order.mapInput(Order.String, ([file]) => file))
   return {
     runbook,
     files: Object.fromEntries(entries),

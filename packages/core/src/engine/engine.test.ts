@@ -80,7 +80,7 @@ import {
   UnknownApproval,
   UnknownSequence,
 } from "./protocol.ts"
-import { MAX_RUN_LOG_CHARS, MAX_RUN_LOG_LINES, SessionWork } from "./session.ts"
+import { SessionWork } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -6898,10 +6898,10 @@ describe("a run's lines", () => {
         ),
       )
 
-  it(`are kept, the last ${MAX_RUN_LOG_LINES}: a page says where the kept ones start`, async () => {
+  it(`are kept, the last ${LIMITS.maxRunLogLines}: a page says where the kept ones start`, async () => {
     await withEngine(
       '<Run id="a" command="many" />',
-      { many: written(MAX_RUN_LOG_LINES + 5, 8) },
+      { many: written(LIMITS.maxRunLogLines + 5, 8) },
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
@@ -6911,7 +6911,7 @@ describe("a run's lines", () => {
         expect((yield* rb.task("a", { logOffset: 0, logLimit: 2 })).log).toEqual({
           run: started.run,
           offset: 5,
-          total: MAX_RUN_LOG_LINES + 5,
+          total: LIMITS.maxRunLogLines + 5,
           lines: [
             { stream: "stdout", text: "5 xxxxxx", at: expect.anything() },
             { stream: "stdout", text: "6 xxxxxx", at: expect.anything() },
@@ -6921,9 +6921,9 @@ describe("a run's lines", () => {
     )
   })
 
-  it("are kept within MAX_RUN_LOG_CHARS characters of text, the oldest going first", async () => {
-    // Lines of 16,000 characters: past MAX_RUN_LOG_CHARS in far fewer than MAX_RUN_LOG_LINES.
-    const count = Math.ceil(MAX_RUN_LOG_CHARS / 16_000) + 10
+  it("are kept within LIMITS.maxRunLogChars characters of text, the oldest going first", async () => {
+    // Lines of 16,000 characters: past LIMITS.maxRunLogChars in far fewer than LIMITS.maxRunLogLines.
+    const count = Math.ceil(LIMITS.maxRunLogChars / 16_000) + 10
     await withEngine(
       '<Run id="a" command="wide" />',
       { wide: written(count, 16_000) },
@@ -6934,7 +6934,7 @@ describe("a run's lines", () => {
         yield* rb.wait("a")
         const log = (yield* rb.task("a", { logOffset: 0, logLimit: LIMITS.maxLogLimit })).log
         if (log === undefined) throw new Error("the run has no log")
-        const fit = Math.floor(MAX_RUN_LOG_CHARS / 16_000)
+        const fit = Math.floor(LIMITS.maxRunLogChars / 16_000)
         expect([log.offset, log.total, log.lines.length]).toEqual([count - fit, count, fit])
         expect(log.lines[0]?.text.startsWith(`${count - fit} x`)).toBe(true)
         expect(log.lines.at(-1)?.text.startsWith(`${count - 1} x`)).toBe(true)
@@ -7125,7 +7125,7 @@ describe("a session's events, bounded", () => {
   it("keeps events within LIMITS.keptEventChars characters as JSON, the oldest going first", async () => {
     // Enough runs to log more than LIMITS.keptEventChars, in far fewer events than keptEvents.
     const WIDE = Array.from({ length: 300 }, (_, i) => `${i} `.padEnd(16_000, "x"))
-    const runs = Math.ceil(LIMITS.keptEventChars / MAX_RUN_LOG_CHARS) + 1
+    const runs = Math.ceil(LIMITS.keptEventChars / LIMITS.maxRunLogChars) + 1
     await withEngine(
       '<Run id="a" command="wide" />',
       {

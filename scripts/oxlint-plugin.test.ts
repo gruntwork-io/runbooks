@@ -40,6 +40,7 @@ const RULES = [
   "forge-cli-outside-owner",
   "template-action-outside-owner",
   "temporary-folder-outside-owner",
+  "shell-quote-outside-owner",
 ]
 
 interface Finding {
@@ -1477,6 +1478,24 @@ describe("temporary-folder-outside-owner", () => {
     ]
     expect(found(Object.fromEntries([...owners, ...others].map((file) => [file, makes])))).toEqual(
       [],
+    )
+  })
+})
+
+describe("shell-quote-outside-owner", () => {
+  it("reports a quote escaped for a shell by hand, in a string or a template, and not in blockEnv.ts or a test", () => {
+    const code = [
+      `export const a = (word: string) => "'" + word.replaceAll("'", "'\\\\''") + "'"`,
+      "export const b = (word: string) => `${word}'\\\\''${word}`",
+      `export const c = (word: string) => "'" + word + "'"`,
+    ].join("\n")
+    const found = lint({
+      "packages/app-main/src/a.ts": code,
+      "packages/core/src/domain/exec/blockEnv.ts": code,
+      "packages/app-main/src/a.test.ts": code,
+    }).filter((f) => f.rule === "shell-quote-outside-owner")
+    expect(brief(found)).toEqual(
+      [1, 2].map((line) => `shell-quote-outside-owner packages/app-main/src/a.ts:${line}`),
     )
   })
 })

@@ -14,6 +14,7 @@ import {
   FiberMap,
   Function,
   Option,
+  Order,
   Predicate,
   PubSub,
   Redacted,
@@ -394,10 +395,6 @@ import {
 import { countSteps, stepNameOf } from "../stepCount.ts"
 import { makeWindow, type Window, type WindowBounds } from "./window.ts"
 
-export const MAX_RUN_LOG_LINES = 10_000
-
-export const MAX_RUN_LOG_CHARS = 2_097_152
-
 const cutNote = (cut: number): string =>
   ` … [Runbooks cut the rest of this line: ${cut} characters]`
 
@@ -509,8 +506,8 @@ const encodeEnvelope = Schema.encodeSync(Schema.toCodecJson(EventEnvelope))
 const envelopeChars = (envelope: EventEnvelope) => JSON.stringify(encodeEnvelope(envelope)).length
 
 const RUN_LOG: WindowBounds<LogLine> = {
-  items: MAX_RUN_LOG_LINES,
-  chars: MAX_RUN_LOG_CHARS,
+  items: LIMITS.maxRunLogLines,
+  chars: LIMITS.maxRunLogChars,
   charsOf: (line) => line.text.length,
 }
 
@@ -2451,7 +2448,7 @@ function keepKeyOf(node: BlockNode): string | undefined {
   const cosmetic = new Set(cosmeticPropsOf(block))
   const shared = Object.entries(node.shared)
     .filter(([prop]) => !isShownShared(prop))
-    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .sort(Order.mapInput(Order.String, ([prop]) => prop))
   const encoded = Result.flatMap(Schema.encodeUnknownResult(block.props)(node.props), (props) =>
     Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Json))(props),
   )
