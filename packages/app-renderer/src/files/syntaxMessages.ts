@@ -1,4 +1,4 @@
-import { Predicate } from "effect"
+import { isReadonlyObject } from "effect/Predicate"
 /** Import only types from the worker's modules, or the window's bundle takes Prism's grammars. */
 import type { Language, Token } from "./syntaxTokens.ts"
 
@@ -20,7 +20,7 @@ const isToken = (value: unknown): value is Token =>
   typeof value[1] === "string"
 
 export function replyOf(value: unknown): ColourReply | undefined {
-  if (!Predicate.isReadonlyObject(value)) return undefined
+  if (!isReadonlyObject(value)) return undefined
   if (value._tag === "Started") return { _tag: "Started" }
   if (typeof value.id !== "number") return undefined
   if (value._tag === "Failed") return { _tag: "Failed", id: value.id }

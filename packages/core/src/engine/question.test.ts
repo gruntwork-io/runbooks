@@ -1483,9 +1483,12 @@ describe("an agent's run the person approves, its block's question looked at aga
           yield* Deferred.await(gate.taken)
           yield* Deferred.succeed(ends, undefined)
           yield* rb.wait("other")
-          expect(yield* resolvedOf(rb)).toEqual([false])
+          expect(yield* resolvedOf(rb)).toEqual([])
           yield* Deferred.succeed(gate.open, undefined)
-          yield* Fiber.join(resolving)
+          expect(yield* Fiber.join(resolving)).toEqual({
+            _tag: "Refused",
+            reason: { _tag: "Hidden" },
+          })
           yield* rb.wait("varies")
           expect([yield* resolvedOf(rb), ran]).toEqual([[false], []])
         }),
