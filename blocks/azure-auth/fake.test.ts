@@ -342,3 +342,41 @@ describe("the Azure fake's words for reach, signInTo and a block that is not sig
       })
   })
 })
+
+describe("the Azure fake's detection of a service principal", () => {
+  const whole = {
+    ARM_CLIENT_ID: "00000000-0000-0000-0000-0000000a9901",
+    ARM_TENANT_ID: "00000000-0000-0000-0000-0000000c0501",
+    ARM_CLIENT_SECRET: "fake-azure-secret-0001",
+  }
+  const prefixed = (variables: { readonly [name: string]: string }) =>
+    Object.fromEntries(Object.entries(variables).map(([name, value]) => [`CI_${name}`, value]))
+  const detected = async (variables: { readonly [name: string]: string }) => {
+    const env = await openFake(AZURE_FAKE, { environment: variables })
+    const ci = await openFake(AZURE_FAKE, { environment: prefixed(variables) })
+    const block = await openFake(AZURE_FAKE)
+    const answers = [
+      await env.session.detect([{ kind: "env" }]),
+      await ci.session.detect([{ kind: "env", prefix: "CI_" }]),
+      await block.session.detect([{ kind: "values", from: "create_sp", values: variables }]),
+    ]
+    return answers.map((answer) => ("result" in answer ? answer.result : answer))
+  }
+
+  it("takes the secret with its client and tenant", async () => {
+    expect(await detected(whole)).toMatchObject([{ found: true }, { found: true }, { found: true }])
+  })
+
+  it.each(["ARM_CLIENT_ID", "ARM_TENANT_ID", "ARM_CLIENT_SECRET"] as const)(
+    "finds nothing where %s is absent or empty",
+    async (name) => {
+      const { [name]: _, ...rest } = whole
+      for (const variables of [rest, { ...whole, [name]: "" }])
+        expect(await detected(variables)).toEqual([
+          { found: false },
+          { found: false },
+          { found: false },
+        ])
+    },
+  )
+})

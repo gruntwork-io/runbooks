@@ -355,6 +355,7 @@ describe("a step's own form while its step runs", () => {
     Misconfigured: {},
     Hidden: {},
     NextRunChanged: {},
+    ValueChanged: {},
     QuestionGone: {},
     QuestionUnchecked: {},
     NotOffered: { offered: [] },

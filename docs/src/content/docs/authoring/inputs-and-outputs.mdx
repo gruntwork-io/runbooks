@@ -169,7 +169,7 @@ echo 'users=["alice","bob","charlie"]' >> "$RUNBOOK_OUTPUT"
 
 Runbooks sets `$RUNBOOK_OUTPUT` before the script runs, and reads the file when the script exits with code 0 or 2 (see [Exit codes](#exit-codes)). Each line is one output:
 
-- The key starts with a letter or underscore and contains only letters, digits and underscores.
+- The key starts with a letter or underscore, contains only letters, digits and underscores, and has at most 100 characters.
 - The value is everything after the first `=`, up to the end of the line.
 - For a value with line breaks, write `key<<EOF`, then the value's lines, then `EOF` on a line of its own. A value that comes from outside the script may hold a line break: see the warning below.
 - When a script writes the same key more than once, the last value wins.
@@ -244,7 +244,7 @@ echo "sensitive:AWS_SECRET_ACCESS_KEY=$SECRET_ACCESS_KEY" >> "$RUNBOOK_OUTPUT"
 echo "sensitive:AWS_SESSION_TOKEN=$SESSION_TOKEN" >> "$RUNBOOK_OUTPUT"
 ```
 
-The prefix isn't part of the key. The second output above is named `AWS_SECRET_ACCESS_KEY`, so later blocks read it as `{{ .outputs.<block_id>.AWS_SECRET_ACCESS_KEY }}`. Auth blocks that take credentials from a block, such as `<AwsAuth detectCredentials={[{ block: '<block-id>' }]} />`, find it by its usual name too.
+The prefix isn't part of the key. The second output above is named `AWS_SECRET_ACCESS_KEY`, so later blocks read it as `{{ .outputs.<block_id>.AWS_SECRET_ACCESS_KEY }}`. Auth blocks that take credentials from a block, such as `<AwsAuth detectCredentials={[{ block: '<block-id>' }]} />`, find it by its usual name too. The block that writes it declares that name in its `outputs`.
 
 Runbooks hands a sensitive output's real value only to what uses it:
 

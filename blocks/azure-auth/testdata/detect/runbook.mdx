@@ -39,8 +39,8 @@ With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these bl
 
 <Command
   id="create_sp"
-  outputs={["ARM_CLIENT_SECRET"]}
-  command={`echo "sensitive:ARM_CLIENT_SECRET=fake-azure-secret-0001" >> "$RUNBOOK_OUTPUT"`}
+  outputs={["ARM_CLIENT_ID", "ARM_TENANT_ID", "ARM_CLIENT_SECRET"]}
+  command={`echo "ARM_CLIENT_ID=00000000-0000-0000-0000-0000000a9901" >> "$RUNBOOK_OUTPUT" && echo "ARM_TENANT_ID=00000000-0000-0000-0000-0000000c0501" >> "$RUNBOOK_OUTPUT" && echo "sensitive:ARM_CLIENT_SECRET=fake-azure-secret-0001" >> "$RUNBOOK_OUTPUT"`}
 />
 
 <AzureAuth

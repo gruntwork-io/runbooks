@@ -56,6 +56,21 @@ function Page({ onFocusBack }: { readonly onFocusBack?: () => void }) {
   )
 }
 
+function Asking({ onEscape }: { readonly onEscape: () => void }) {
+  const [open, setOpen] = useState(true)
+  return (
+    <AppModal
+      open={open}
+      onClose={() => setOpen(false)}
+      aria-describedby={undefined}
+      onEscapeKeyDown={onEscape}
+    >
+      <DialogTitle>Settings</DialogTitle>
+      <input aria-label="Name" />
+    </AppModal>
+  )
+}
+
 const button = (name: string) => screen.getByRole("button", { name })
 const dialog = () => screen.queryByRole("dialog", { name: "Settings" })
 /** Past Radix's focus on close, a timer after the dialog goes. */
@@ -100,6 +115,18 @@ describe("the window's dialog", () => {
     expect(screen.queryByTestId(BACKDROP)).toBeNull()
     await settle()
     expect(document.activeElement).toBe(button("Open"))
+  })
+
+  it("stays open on the Escape of an unfinished composition, which its caller isn't told of, and closes on the next", () => {
+    let told = 0
+    render(<Asking onEscape={() => told++} />)
+    const name = screen.getByRole("textbox", { name: "Name" })
+    fireEvent.keyDown(name, { key: "Escape", isComposing: true })
+    expect(dialog()).not.toBeNull()
+    expect(told).toBe(0)
+    fireEvent.keyDown(name, { key: "Escape" })
+    expect(dialog()).toBeNull()
+    expect(told).toBe(1)
   })
 
   it("closes on a click on its backdrop, not in it, with focus back on its opener", async () => {

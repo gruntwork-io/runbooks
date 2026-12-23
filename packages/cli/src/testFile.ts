@@ -1,7 +1,7 @@
 import { Effect, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
 import { isMap, isScalar, isSeq, type LineCounter, type Node } from "yaml"
-import { BlockId, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
+import { BlockId, ifClass, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { type AnyBlock, effectsOf, outputDeclsOf } from "@runbooks/blocks-core/registry"
@@ -340,12 +340,10 @@ export function targetsOf(document: RunbookDocument): Map<BlockId, Target> {
     const outputs =
       node._tag === "Misconfigured" ? undefined : Object.keys(outputDeclsOf(node.block, node.props))
     const external = externalBecause(effectsOf(block))
-    const outputFields =
-      node._tag === "Configured" && node.class === "form"
-        ? Object.entries(node.block.outputs(node.props)).map(
-            ([key, { field }]) => [key, field] as const,
-          )
-        : []
+    const form = node._tag === "Configured" ? ifClass(node, "form") : undefined
+    const outputFields = Object.entries(form?.block.outputs(form.props) ?? {}).map(
+      ([key, { field }]) => [key, field] as const,
+    )
     const target: Target = {
       tag: node.tag,
       kind: kindOf(block),

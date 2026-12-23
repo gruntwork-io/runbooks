@@ -18,7 +18,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-const checked = (config: string) => {
+const checked = (config: string, given: Record<string, unknown> = {}, readRoot?: string) => {
   const template = path.join(root, "template")
   mkdirSync(path.join(template, "x"), { recursive: true })
   writeFileSync(path.join(template, "boilerplate.yml"), config)
@@ -27,7 +27,7 @@ const checked = (config: string) => {
     Effect.result(
       Effect.gen(function* () {
         const fs = yield* FileSystem
-        return yield* checkWrites(fs, template, path.join(root, "out"), {})
+        return yield* checkWrites(fs, template, path.join(root, "out"), given, readRoot)
       }).pipe(Effect.provide(NodeFileSystemLive)),
     ),
   )
@@ -52,6 +52,29 @@ describe("the check of what a template writes, reading its boilerplate.yml", () 
     )
     expect(Result.isSuccess(result)).toBe(true)
   })
+
+  it.each(["Name", "__proto__"])(
+    "refuses a file of a dependency named by a variable with a default that is given as dep.%s",
+    async (name) => {
+      const dependency = path.join(root, "x")
+      mkdirSync(dependency)
+      writeFileSync(path.join(dependency, `{{ .${name} }}.txt`), "x")
+      writeFileSync(
+        path.join(dependency, "boilerplate.yml"),
+        `variables:\n  - name: ${name}\n    type: string\n    default: named\n`,
+      )
+      const result = await checked(
+        ["dependencies:", "  - name: dep", "    template-url: ../x", "    output-folder: ./a"].join(
+          "\n",
+        ),
+        Object.fromEntries([[`dep.${name}`, "../../outside"]]),
+        root,
+      )
+      expect(Result.isFailure(result) ? result.failure.message : "passed").toContain(
+        "cannot check before rendering",
+      )
+    },
+  )
 
   it("refuses a file named by a variable that has no default, or one its type converts from text, and takes the first default of two", async () => {
     const template = path.join(root, "template")

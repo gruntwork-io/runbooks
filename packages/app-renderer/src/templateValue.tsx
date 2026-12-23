@@ -272,6 +272,7 @@ export function ValueChip({
           }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" && event.key !== "Escape") return
+            if (event.nativeEvent.isComposing) return
             event.preventDefault()
             leaving.current = event.key === "Enter" ? "enter" : "escape"
             event.currentTarget.blur()

@@ -4,6 +4,7 @@ import {
   Cause,
   Effect,
   Exit,
+  Function,
   Option,
   Order,
   Predicate,
@@ -20,6 +21,7 @@ import { nodeAt, parseYaml, writtenIn, yamlData } from "./yamlData.ts"
 import {
   BlockId,
   type Capability,
+  ifClass,
   MAX_REACH_ROLE_NAME,
   MAX_REACH_ROLES,
   type NestedReference,
@@ -39,6 +41,7 @@ import {
   effectsOf,
   lookupOf,
   outputDeclsOf,
+  ownFieldsOf,
   type Registry,
   repositoryOutputOf,
   type Resolved,
@@ -122,6 +125,7 @@ import { cutText, withFullStop } from "../cut-text.ts"
 import { nearest } from "./nearest.ts"
 import { noListOf, parentsIn, splitParents } from "./suggestParents.ts"
 import { prefillOf } from "./suggestFrom.ts"
+import { nameTooLong } from "./nameLimit.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
 import {
@@ -187,10 +191,11 @@ function taskPropsOf(registry: Registry): ReadonlyMap<string, TaskProp> {
   const declared = Object.keys(registry)
     .flatMap((tag) => blocksOf(registry, tag))
     .flatMap((block): ReadonlyArray<TaskProp> => {
-      if (block.class !== "credential" || block.taskProp === undefined) return []
-      const { name, older } = block.taskProp
+      const signIn = ifClass(block, "credential")
+      if (signIn?.taskProp === undefined) return []
+      const { name, older } = signIn.taskProp
       const gitCredential = provides(block, "git-credential")
-      const prop = { name, scope: block.scope, gitCredential }
+      const prop = { name, scope: signIn.scope, gitCredential }
       return [...(older === undefined ? [] : [{ ...prop, name: older, newer: name }]), prop]
     })
   return new Map(declared.map((prop) => [prop.name, prop]))
@@ -215,7 +220,7 @@ function targetListsOf(registry: Registry): ReadonlyArray<TargetList> {
             tag: block.name,
             list: reach.prop,
             before: reach.taskPropBefore,
-            signInProp: block.class === "credential" ? block.taskProp?.name : undefined,
+            signInProp: ifClass(block, "credential")?.taskProp?.name,
           },
         ]
   })
@@ -254,6 +259,48 @@ export function onlyShows(block: AnyBlock, prop: string): boolean {
     case "task":
     case "credential":
       return drawsProp(block, prop)
+  }
+}
+
+function showConditionOf(
+  block: AnyBlock,
+  props: Result.Result<unknown, unknown>,
+  named: SharedProps["showWhenBlock"],
+): ShowCondition | undefined {
+  switch (block.class) {
+    case "task":
+      return named === undefined
+        ? undefined
+        : { _tag: "Result", block: named.id, endings: named.status }
+    case "display":
+      return Result.isSuccess(props) ? block.showWhen?.(props.success) : undefined
+    case "form":
+    case "credential":
+      return undefined
+    default:
+      return Function.absurd(block)
+  }
+}
+
+function wantsPageRepository(block: AnyBlock): boolean {
+  switch (block.class) {
+    case "task":
+      return true
+    case "display":
+    case "form":
+    case "credential":
+      return false
+  }
+}
+
+function isSignIn(block: AnyBlock): boolean {
+  switch (block.class) {
+    case "credential":
+      return true
+    case "display":
+    case "form":
+    case "task":
+      return false
   }
 }
 
@@ -675,7 +722,7 @@ class Parse {
 
   private envNameConflicts(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
     const byIndex = new Map(blocks.map((node) => [node.index, node]))
-    const envNamesOf = ({ block }: Walked) => (block.class === "credential" ? block.envNames : [])
+    const envNamesOf = ({ block }: Walked) => ifClass(block, "credential")?.envNames ?? []
     for (const reader of blocks) {
       const sources = edges.flatMap((edge) => {
         const target = byIndex.get(edge.to)
@@ -710,10 +757,10 @@ class Parse {
     texts: ReadonlyMap<number, RunbookTexts>,
   ): void {
     for (const walked of blocks) {
-      const { block, readable, index } = walked
-      if (block.class !== "task" || block.sourceFolders === undefined || readable === undefined)
-        continue
-      for (const source of block.sourceFolders(readable.props, texts.get(index) ?? new Map())) {
+      const { readable, index } = walked
+      const task = ifClass(walked.block, "task")
+      if (task?.sourceFolders === undefined || readable === undefined) continue
+      for (const source of task.sourceFolders(readable.props, texts.get(index) ?? new Map())) {
         const from = this.repositoryRead(source.folder)
         const why =
           from === undefined
@@ -747,9 +794,7 @@ class Parse {
     const suggesting = [...this.suggestAt.values()].flatMap((at) => [...idsAsWritten(at).keys()])
     const named = new Set([...[...this.envFromIds.values()].flat(), ...suggesting])
     const others = new Set(
-      blocks.flatMap(({ block, id }) =>
-        block.class !== "credential" && id !== undefined ? [id] : [],
-      ),
+      blocks.flatMap(({ block, id }) => (!isSignIn(block) && id !== undefined ? [id] : [])),
     )
     const scripts = blocks.filter(
       ({ block, props, index }) =>
@@ -760,7 +805,7 @@ class Parse {
     )
     for (const signIn of blocks) {
       if (
-        signIn.block.class !== "credential" ||
+        !isSignIn(signIn.block) ||
         (signIn.id !== undefined && named.has(signIn.id)) ||
         this.found.hasErrorIn(signIn.index)
       )
@@ -1032,7 +1077,7 @@ class Parse {
       const form: FormAt = {
         index: walked.index,
         fields: this.formFields(walked, texts) ?? [],
-        inherits: walked.block.class === "task" && walked.block.inheritsFields === true,
+        inherits: ifClass(walked.block, "task")?.inheritsFields === true,
         reads: () =>
           (walked.shared.inputsId ?? []).flatMap((id) => {
             const named = byId.get(id)
@@ -1081,17 +1126,17 @@ class Parse {
     { formOf, outputSensitive, anyOutputSensitive, namesUnsure }: Sensitivity,
   ): void {
     const found = blocks.flatMap((reader) => {
-      const { block, props } = reader
+      const { props } = reader
+      const task = ifClass(reader.block, "task")
       if (
-        block.class !== "task" ||
-        block.writtenNames === undefined ||
+        task?.writtenNames === undefined ||
         props === undefined ||
         (this.found.hasErrorIn(reader.index) && namesUnsure(reader))
       )
         return []
       const form = formOf(reader)
       const refused = refusedName(
-        block.writtenNames(props, texts.get(reader.index) ?? new Map()),
+        task.writtenNames(props, texts.get(reader.index) ?? new Map()),
         (source) =>
           source._tag === "Input"
             ? fieldSensitive(form, source.name, outputSensitive)
@@ -1175,30 +1220,31 @@ class Parse {
           )
           continue
         }
-        const { block } = target
-        if (block.class === "credential") signsIn.add(block.provider)
-        if (block.class !== "credential" || block.suggests === undefined) {
+        const signIn = ifClass(target.block, "credential")
+        if (signIn !== undefined) signsIn.add(signIn.provider)
+        if (signIn?.suggests === undefined) {
           this.error(
             "badProp",
-            `\`suggestFrom\` on ${blockName(reader)} names ${blockName(target)}, which ${block.class === "credential" ? "offers nothing for a form to suggest" : "is not a sign-in block"}. A form can suggest from: ${this.suggestingKinds()}.`,
+            `\`suggestFrom\` on ${blockName(reader)} names ${blockName(target)}, which ${signIn === undefined ? "is not a sign-in block" : "offers nothing for a form to suggest"}. A form can suggest from: ${this.suggestingKinds()}.`,
             span,
             detail,
           )
           continue
         }
-        const earlier = providers.get(block.provider)
+        const { provider } = signIn
+        const earlier = providers.get(provider)
         if (earlier !== undefined) {
           this.error(
             "badProp",
-            `\`suggestFrom\` on ${blockName(reader)} names ${blockName(earlier)} and ${blockName(target)}, which both sign in to ${said(block.provider)}. Name one block for each provider.`,
+            `\`suggestFrom\` on ${blockName(reader)} names ${blockName(earlier)} and ${blockName(target)}, which both sign in to ${said(provider)}. Name one block for each provider.`,
             span,
             detail,
           )
           continue
         }
-        providers.set(block.provider, target)
-        const suggests = target.props === undefined ? undefined : suggestsOf(block, target.props)
-        if (suggests !== undefined) suggestsOfProvider.set(block.provider, suggests)
+        providers.set(provider, target)
+        const suggests = target.props === undefined ? undefined : suggestsOf(signIn, target.props)
+        if (suggests !== undefined) suggestsOfProvider.set(provider, suggests)
       }
       // A block with an error may have fields that weren't read.
       if (sound && fields !== undefined && named.length > 0 && suggesting.length === 0)
@@ -1336,9 +1382,7 @@ class Parse {
         Object.keys(this.registry)
           .flatMap((tag) => blocksOf(this.registry, tag))
           .flatMap((candidate) =>
-            candidate.class === "credential" && candidate.suggests !== undefined
-              ? [`<${candidate.name}>`]
-              : [],
+            ifClass(candidate, "credential")?.suggests !== undefined ? [`<${candidate.name}>`] : [],
           ),
       ),
     ].join(", ")
@@ -1368,7 +1412,7 @@ class Parse {
   ): ReadonlyArray<Field> | undefined {
     const { block, readable, index } = walked
     if (readable === undefined || this.unreadFiles.has(index)) return undefined
-    const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
+    const fields = ownFieldsOf(block)
     if (fields === undefined) return []
     const read = Effect.runSyncExit(
       Effect.suspend(() => fields(readable.props, texts.get(index) ?? new Map())),
@@ -1813,10 +1857,11 @@ class Parse {
     const written = this.written(node, tag, index)
     const id = this.id(written, tag, block, span, index)
     const where = { tag, ...(id ? { id: id.asWritten } : {}) }
-    if (block.class === "display" && block.page !== undefined && !this.topLevel.has(node)) {
+    const page = ifClass(block, "display")?.page
+    if (page !== undefined && !this.topLevel.has(node)) {
       this.error(
         "nestedPage",
-        `A <${tag}> must be at the top level of the runbook, not inside another block or ${block.page.noun}.`,
+        `A <${tag}> must be at the top level of the runbook, not inside another block or ${page.noun}.`,
         span,
         { block: where, index },
       )
@@ -1972,6 +2017,7 @@ class Parse {
       ? { props: props.success, without: new Set() }
       : withoutWrongProps(block, input, props.failure.issue)
     if (readable !== undefined) {
+      this.longOutputs(index, block, readable.props, written, span, where)
       const known = readable.props as Readonly<Record<string, unknown>>
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
       const scriptPaths = scriptPathsOf(block, readable.props)
@@ -2000,7 +2046,11 @@ class Parse {
         if (named === undefined) continue
         const alias = prop === credentialProp && !written.has(prop) ? credentialAlias : undefined
         const as = alias?.prop.name ?? prop
-        this.refer(index, as, named.capability, alias?.at ?? written.get(prop), named.ids, span)
+        const needsOneOf =
+          typeof entry === "string" ? undefined : entry?.needsOneOf?.(readable.props)
+        this.refer(index, as, named.capability, alias?.at ?? written.get(prop), named.ids, span, {
+          needsOneOf,
+        })
       }
     }
     const showWhen = this.showWhen(index, block, props, decodedShared, written, span)
@@ -2016,10 +2066,9 @@ class Parse {
     if (envAt !== undefined) this.envAt.set(index, envAt)
     const suggestAt = written.get("suggestFrom")
     if (suggestAt !== undefined && takes(block, "suggestFrom")) this.suggestAt.set(index, suggestAt)
-    if (block.class === "task" && block.writtenNames !== undefined)
-      this.writtenAt.set(index, written)
+    if (ifClass(block, "task")?.writtenNames !== undefined) this.writtenAt.set(index, written)
     const ownRead =
-      block.class === "task" && block.scripts !== undefined
+      ifClass(block, "task")?.scripts !== undefined
         ? readable === undefined
           ? {}
           : withoutWrongScripts(block, readable, input)
@@ -2110,13 +2159,7 @@ class Parse {
     written: ReadonlyMap<string, Written>,
     fallback: Span,
   ): ShowCondition | undefined {
-    const named = shared.showWhenBlock
-    const condition: ShowCondition | undefined =
-      block.class === "task" && named !== undefined
-        ? { _tag: "Result", block: named.id, endings: named.status }
-        : block.class === "display" && block.showWhen !== undefined && Result.isSuccess(props)
-          ? block.showWhen(props.success)
-          : undefined
+    const condition = showConditionOf(block, props, shared.showWhenBlock)
     if (condition === undefined) return undefined
     const [prop, at, asWritten] =
       condition._tag === "Result"
@@ -2217,6 +2260,13 @@ class Parse {
     if (prop !== undefined) {
       const id = blockIdOf(prop.value)
       if (Option.isSome(id) && typeof prop.value === "string") {
+        const tooLong = nameTooLong(prop.value)
+        if (tooLong !== undefined)
+          this.error("badProp", `the id "${said(prop.value)}" of <${tag}> ${tooLong}.`, prop.span, {
+            block: { tag, id: prop.value },
+            prop: "id",
+            index,
+          })
         return { id: id.value, asWritten: prop.value }
       }
       this.error(
@@ -2242,6 +2292,27 @@ class Parse {
       )
     }
     return undefined
+  }
+
+  private longOutputs(
+    index: number,
+    block: AnyBlock,
+    props: unknown,
+    written: ReadonlyMap<string, Written>,
+    span: Span,
+    where: Where,
+  ): void {
+    const prop = block.outputsProp?.(props)
+    for (const name of Object.keys(outputDeclsOf(block, props))) {
+      const tooLong = nameTooLong(name)
+      if (tooLong === undefined) continue
+      this.error(
+        "badProp",
+        `the name of the output "${said(name)}" of <${where.tag}> ${tooLong}.`,
+        (prop === undefined ? undefined : written.get(prop)?.span) ?? span,
+        { block: where, ...(prop === undefined ? {} : { prop }), index },
+      )
+    }
   }
 
   private yamlChildren(
@@ -2329,7 +2400,7 @@ class Parse {
     at: Written | undefined,
     value: ReferenceValue,
     fallback: Span,
-    more: Pick<WrittenReference, "scope" | "shown"> = {},
+    more: Pick<WrittenReference, "scope" | "shown" | "needsOneOf"> = {},
   ): void {
     const targets = typeof value === "string" ? [value] : value
     const asWritten = idsAsWritten(at)
@@ -2392,7 +2463,7 @@ class Parse {
     children: ReadonlyArray<TreeNode>,
     shared: SharedProps,
   ): SharedProps {
-    if (block.class !== "task") return shared
+    if (ifClass(block, "task") === undefined) return shared
     if (block.children.kind === "markdown" && block.children.ownForm === false) return shared
     const form = this.firstForm(children)
     if (form === undefined) return shared
@@ -2616,9 +2687,8 @@ class Parse {
     if (capability !== "repository") return providers
     const listed = providers.filter(
       ({ block, readable }) =>
-        block.class !== "task" ||
         readable === undefined ||
-        block.repository?.listed?.(readable.props) !== false,
+        ifClass(block, "task")?.repository?.listed?.(readable.props) !== false,
     )
     return listed.length > 0 ? listed : providers
   }
@@ -2636,7 +2706,7 @@ class Parse {
     if (named === undefined) return undefined
     const props = referenceCapabilities(block).filter(([prop, capability]) => {
       if (written.has(prop) || !provides(named.block, capability)) return false
-      if (capability !== "repository" || block.class !== "task") return true
+      if (capability !== "repository" || !wantsPageRepository(block)) return true
       const [first, ...others] = this.suggested(capability, except)
       return first === named && others.length === 0
     })
@@ -2689,8 +2759,14 @@ function nodeOf(
       ...(readable === undefined || !filesRead ? {} : { readable }),
     }
   const configured = { ...placed, _tag: "Configured" as const, props }
-  if (block.class === "display") return { ...configured, class: block.class, block }
-  return { ...configured, ...bound(block), ...nameOf(fields) }
+  switch (block.class) {
+    case "display":
+      return { ...configured, class: block.class, block }
+    case "form":
+    case "task":
+    case "credential":
+      return { ...configured, ...bound(block), ...nameOf(fields) }
+  }
 }
 
 function nameOf({ tag, id, idAsWritten }: Pick<Walked, "tag" | "id" | "idAsWritten">): NodeName {
@@ -2921,8 +2997,7 @@ function namedBy(
 const placeOf = (prop: string, span: Span): string =>
   `${prop} ${span.start.line}:${span.start.column}`
 
-const reachOf = (block: AnyBlock): Reach<any> | undefined =>
-  block.class === "credential" ? block.reach : undefined
+const reachOf = (block: AnyBlock): Reach<any> | undefined => ifClass(block, "credential")?.reach
 
 /** A replacement that would take a message this far isn't printed: a cut one can't be pasted. */
 const MAX_MOVED_MESSAGE = 2_000
@@ -3176,8 +3251,10 @@ function overLimit(limit: RunbookFileLimit): string {
   }
 }
 
+export const runbookHash = (source: string): ContentHash => toHash(sha256(source))
+
 function documentHash(source: string, files: ReadonlyMap<RunbookPath, ContentHash>): DocumentHash {
-  const runbook = toHash(sha256(source))
+  const runbook = runbookHash(source)
   const entries = [...files].sort(Order.mapInput(Order.String, ([file]) => file))
   return {
     runbook,

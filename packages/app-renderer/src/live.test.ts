@@ -1338,6 +1338,31 @@ describe("the window following a session", () => {
     )
   })
 
+  it("shows what is at the runbook's path now, as its view gives it, then as each RunbookOnDiskChanged says, until one clears it", async () => {
+    const gone = { _tag: "Gone", path: "/rb/runbook.mdx" } as const
+    const changed = { _tag: "Changed", hash: HASH } as const
+    let session: Record<string, unknown> = { runbookOnDisk: gone }
+    const main = fakeMain((tag, payload) =>
+      answering({ greet: task("greet") }, session)(tag, payload),
+    )
+    const trusted = () => event({ _tag: "TrustChanged", trust: { trusted: true, hash: HASH } })
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect(yield* next).toMatchObject({ runbookOnDisk: gone })
+        main.stream("Events", [event({ _tag: "RunbookOnDiskChanged", runbookOnDisk: changed })])
+        expect(yield* next).toMatchObject({ runbookOnDisk: changed })
+        main.stream("Events", [trusted()])
+        expect(yield* next).toMatchObject({ runbookOnDisk: changed })
+        main.stream("Events", [event({ _tag: "RunbookOnDiskChanged" })])
+        expect(yield* next).not.toHaveProperty("runbookOnDisk")
+        session = { sequence: 9, runbookOnDisk: changed }
+        nextEventIs(9)
+        main.stream("Events", [trusted()])
+        expect(yield* next).toMatchObject({ runbookOnDisk: changed })
+      }),
+    )
+  })
+
   it("shows that the session is not saved, and why, as its view gives it, then as each NotSavedChanged says, until one clears it", async () => {
     const message =
       "This session is not being saved. The session store could not save a session event: database is locked."

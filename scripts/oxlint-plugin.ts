@@ -80,6 +80,11 @@ interface Node {
   readonly left?: Node
   readonly right?: Node
   readonly operator?: string
+  readonly expression?: Node
+  readonly argument?: Node
+  readonly test?: Node
+  readonly consequent?: Node
+  readonly alternate?: Node | null
   readonly arguments?: ReadonlyArray<Node>
   readonly elements?: ReadonlyArray<Node | null>
   readonly expressions?: ReadonlyArray<Node>
@@ -1407,6 +1412,88 @@ const objectGuardOutsidePredicate = {
   },
 }
 
+const CLASSES: ReadonlySet<string> = new Set(["display", "form", "task", "credential"])
+
+const readsAClass = (node: Node | undefined): boolean => {
+  const read = node?.type === "ChainExpression" ? node.expression : node
+  return read?.type === "MemberExpression"
+    ? keyName(read.property, read.computed) === "class"
+    : read?.type === "Identifier" && /(?:^class|Class)$/.test(read.name ?? "")
+}
+
+const asksForAClass = (node: Node | undefined): boolean => {
+  if (node === undefined) return false
+  switch (node.type) {
+    case "CallExpression":
+      return nameOf(node.callee) === "ifClass"
+    case "UnaryExpression":
+      return node.operator === "!" && asksForAClass(node.argument)
+    case "BinaryExpression":
+      return (
+        EQUALITY.has(node.operator ?? "") && (asksForAClass(node.left) || asksForAClass(node.right))
+      )
+    case "LogicalExpression":
+      return node.operator !== "??" && (asksForAClass(node.left) || asksForAClass(node.right))
+    default:
+      return false
+  }
+}
+
+const givesNothing = (node: Node | undefined): boolean => {
+  if (node === undefined) return false
+  switch (node.type) {
+    case "Identifier":
+      return node.name === "undefined"
+    case "Literal":
+      return node.value === null || node.value === false
+    case "ArrayExpression":
+      return node.elements?.length === 0
+    case "ObjectExpression":
+      return node.properties?.length === 0
+    default:
+      return false
+  }
+}
+
+const classChoiceNamesEveryClass = {
+  meta: {
+    type: "problem",
+    docs: { description: "A choice by a block's class names every class" },
+    messages: {
+      one: "This compares a block's class with one class, so a fifth class takes the other side unseen. Read what only that class has through ifClass (@runbooks/blocks-core/contract, or @runbooks/core/protocol in the window). Where both sides do something, write a switch that names every class.",
+      either:
+        "This asks for one class and does something either way, so every class but one gets the same answer and a fifth class gets it unseen. Write a switch that names every class.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    if (production(context) === undefined) return {}
+    const isClass = (node: Node | undefined) => CLASSES.has(plainText(node) ?? "")
+    return {
+      BinaryExpression: (node: Node) => {
+        if (!EQUALITY.has(node.operator ?? "")) return
+        if (
+          (isClass(node.left) && readsAClass(node.right)) ||
+          (isClass(node.right) && readsAClass(node.left))
+        )
+          context.report({ node, messageId: "one" })
+      },
+      ConditionalExpression: (node: Node) => {
+        if (
+          asksForAClass(node.test) &&
+          !givesNothing(node.consequent) &&
+          !givesNothing(node.alternate ?? undefined)
+        )
+          context.report({ node: node.test, messageId: "either" })
+      },
+      IfStatement: (node: Node) => {
+        if (asksForAClass(node.test) && node.alternate)
+          context.report({ node: node.test, messageId: "either" })
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: "runbooks" },
   rules: {
@@ -1436,5 +1523,6 @@ export default {
     "shell-quote-outside-owner": shellQuoteOutsideOwner,
     "import-outside-package-reads": importOutsidePackageReads,
     "object-guard-outside-predicate": objectGuardOutsidePredicate,
+    "class-choice-names-every-class": classChoiceNamesEveryClass,
   },
 }

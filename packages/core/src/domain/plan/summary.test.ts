@@ -264,6 +264,31 @@ describe("summarizePlan", () => {
     ])
   })
 
+  it.each([
+    [
+      "gains a key `__proto__`",
+      '{"a":"1"}',
+      '{"a":"1","__proto__":"x"}',
+      [{ path: "tags.__proto__", after: '"x"' }],
+    ],
+    [
+      "loses a key `__proto__`",
+      '{"a":"1","__proto__":"x"}',
+      '{"a":"1"}',
+      [{ path: "tags.__proto__", before: '"x"' }],
+    ],
+    [
+      "has a map added under the key `constructor`",
+      "{}",
+      '{"constructor":{"a":"1"}}',
+      [{ path: "tags.constructor.a", after: '"1"' }],
+    ],
+  ])("shows only what the plan holds of a map that %s", (_change, before, after, shown) => {
+    const text = `{"actions":["update"],"before":{"tags":${before}},"after":{"tags":${after}}}`
+    const unit = summarizePlan("u", plan([change("a.b", JSON.parse(text))]))
+    expect(unit.resources[0]!.attributes).toEqual(shown)
+  })
+
   describe("a value the plan marks sensitive", () => {
     const attributesOf = (change_: Record<string, unknown>) =>
       summarizePlan("u", plan([change("a.b", { actions: ["update"], ...change_ })])).resources[0]!

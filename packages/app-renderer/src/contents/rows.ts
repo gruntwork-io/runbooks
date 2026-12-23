@@ -3,6 +3,7 @@ import {
   type CountedStep,
   type DocumentBlock,
   type DocumentView,
+  ifClass,
   pageOf,
   type ShownView,
   statusOf,
@@ -97,8 +98,7 @@ function signOf({ state, running, failed, block }: CountedStep, views: RowsSourc
   if (running) return "running"
   const status = statusOf(viewOf(views, block))
   if (state === "done") {
-    const finishes =
-      block._tag === "Configured" && block.class === "task" && block.finishesSession === true
+    const finishes = block._tag === "Configured" && ifClass(block, "task")?.finishesSession === true
     return status?._tag === "Done" && status.outcome === "warning" && !finishes
       ? "warnings"
       : "done"

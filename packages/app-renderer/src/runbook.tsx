@@ -120,7 +120,7 @@ export function Runbook({
         {pages.bar}
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? <InstructionModeBanner /> : null}
-        <WatchNotes document={document} runbook={session.path} />
+        <WatchNotes />
         <TrustPrompt document={document} remote={session.remote === true} />
         <IssuesBar document={document} runbook={session.path} />
         {hidden === 0 ? null : (

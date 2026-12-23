@@ -2,6 +2,7 @@ import { Schema, SchemaGetter } from "effect"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import { assetPath } from "@runbooks/core/document/assetUrl"
 import { IDENTIFIER } from "@runbooks/core/document/envName"
+import { MAX_NAME_CHARS } from "@runbooks/core/document/nameLimit"
 import { holdsBraces } from "@runbooks/core/domain/boilerplate/templateString"
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1"])
@@ -138,8 +139,7 @@ export const IframeFormProps = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   height: Schema.optionalKey(Height),
   outputs: Outputs.annotate({
-    description:
-      "The names of the values a page from `assets/` sets, such as `outputs={[\"region\"]}`, which later blocks read as `{{ .outputs.<id>.<name> }}`. A name is letters, digits and `_`, doesn't start with a digit, and is written once. A site's page sets none, so with outputs `src` is a `./assets/` path. `outputs={[]}` is the same as none.",
+    description: `The names of the values a page from \`assets/\` sets, such as \`outputs={["region"]}\`, which later blocks read as \`{{ .outputs.<id>.<name> }}\`. A name is at most ${MAX_NAME_CHARS} letters, digits and \`_\`, doesn't start with a digit, and is written once. A site's page sets none, so with outputs \`src\` is a \`./assets/\` path. \`outputs={[]}\` is the same as none.`,
   }),
 })
 export type IframeFormProps = typeof IframeFormProps.Type

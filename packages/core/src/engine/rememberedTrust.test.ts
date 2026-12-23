@@ -279,6 +279,27 @@ describe("trusting a runbook until it changes", () => {
     expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
   })
 
+  it("comes back trusted when the person trusted the session again after the runbook's trust was forgotten", async () => {
+    const on = machine()
+    const saved = () => on.database.sessions().map(({ trusted }) => trusted._tag)
+    const { result: first } = await start(
+      on,
+      Effect.gen(function* () {
+        const { session } = yield* open
+        yield* trust(session)
+        yield* (yield* Engine).forgetTrust({ session })
+        const forgotten = saved()
+        yield* trust(session)
+        return { session, forgotten }
+      }),
+    )
+    expect(first.forgotten).toEqual(["None"])
+    expect(saved()).toEqual(["Some"])
+    const { result: again } = await start(on, open)
+    expect(again.session).toBe(first.session)
+    expect(again.trust).toEqual({ trusted: true, hash: again.trust.hash })
+  })
+
   it("keeps a session trusted when the database refuses to remember, its trust not remembered, and says why", async () => {
     const on = machine()
     on.database.failing.add("putRememberedTrust")

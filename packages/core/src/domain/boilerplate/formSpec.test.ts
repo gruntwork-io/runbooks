@@ -544,6 +544,25 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
+  it("finds a field's name of more than 100 characters, an emoji counted as one, and marks what it quotes", () => {
+    const problems = (name: string) =>
+      readBoilerplateForm({ variables: [{ name: "Region" }, { name }] }).problems
+    const [face, joiner] = [String.fromCodePoint(0x1f600), String.fromCodePoint(0x200d)]
+    for (const name of ["n".repeat(100), face.repeat(100)]) expect(problems(name)).toEqual([])
+    expect(problems(face.repeat(101))).toEqual([
+      {
+        path: ["variables", 1, "name"],
+        message: `the name of the field "${face.repeat(30)}…" is 101 characters long, and can have at most 100`,
+      },
+    ])
+    expect(problems(joiner + "n".repeat(100))).toEqual([
+      {
+        path: ["variables", 1, "name"],
+        message: `the name of the field "<U+200D>${"n".repeat(52)}…" is 101 characters long, and can have at most 100`,
+      },
+    ])
+  })
+
   it("gives the problems of a field with every setting wrong in the order its settings are read", () => {
     const keys = read(EVERY_SETTING_WRONG).problems.map((problem) => problem.path.at(-1))
     expect(keys).toEqual([

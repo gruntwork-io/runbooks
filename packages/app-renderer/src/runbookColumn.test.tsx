@@ -14,17 +14,17 @@ const { act, cleanup, fireEvent, render, screen } = await import("@testing-libra
 const ROW = 58
 const VIEW = 500
 
-/** What the page holds, so a taller page can't be scrolled as far. */
+/** What the page holds at first, so a taller page can't be scrolled as far. */
 const CONTENT = 2000
 
-const observers = new Set<() => void>()
+const observers = new Map<() => void, Element[]>()
 class Observer {
   readonly notify: () => void
   constructor(notify: () => void) {
     this.notify = notify
   }
-  observe(): void {
-    observers.add(this.notify)
+  observe(element: Element): void {
+    observers.set(this.notify, [...(observers.get(this.notify) ?? []), element])
   }
   disconnect(): void {
     observers.delete(this.notify)
@@ -99,17 +99,19 @@ function setUp(noticeTall?: number) {
   const view = render(column(noticeTall))
   let drawn = true
   let scrollTop = 0
+  let content = CONTENT
   const page = () => screen.getByRole("main")
   const lay = () => {
     const main = page()
     const height = () => (drawn ? VIEW - above(main) : 0)
     Object.defineProperties(main, {
       clientHeight: { configurable: true, get: height },
+      scrollHeight: { configurable: true, get: () => content },
       scrollTop: {
         configurable: true,
-        get: () => Math.min(scrollTop, CONTENT - height()),
+        get: () => Math.max(0, Math.min(scrollTop, content - height())),
         set: (next: number) => {
-          scrollTop = Math.max(0, Math.min(next, CONTENT - height()))
+          scrollTop = Math.max(0, Math.min(next, content - height()))
         },
       },
     })
@@ -122,9 +124,15 @@ function setUp(noticeTall?: number) {
       page().scrollTop = to
       fireEvent.scroll(page())
     },
-    resized: () => act(() => observers.forEach((notify) => notify())),
+    resized: (which: (element: Element) => boolean = () => true) =>
+      act(() => observers.forEach((observed, notify) => observed.some(which) && notify())),
     draw: (is: boolean) => {
       drawn = is
+    },
+    /** The browser moves the scroll for what grows above the view, before it tells of a scroll. */
+    grow: (where: "above" | "below", by: number) => {
+      content += by
+      if (where === "above" && scrollTop > 0) scrollTop += by
     },
     show: (height: number | undefined, key?: string) => {
       view.rerender(column(height, key))
@@ -202,18 +210,88 @@ describe("the page's scroll as what stands above it gets taller or lower", () =>
     expect(column.scrolled()).toBe(end - ROW)
   })
 
-  it("follows a notice that changes by itself, also one in the page of a low window", () => {
-    for (const isLow of [false, true]) {
-      low = isLow
-      const column = setUp(40)
-      // jsdom lays nothing out until the page is given its sizes, after the first draw.
-      column.resized()
-      column.scrollTo(300)
-      screen.getByTestId("notice").dataset.tall = "100"
-      column.resized()
-      expect(column.scrolled()).toBe(360)
-      cleanup()
-    }
+  it("follows a notice that changes by itself", () => {
+    const column = setUp(40)
+    // jsdom lays nothing out until the page is given its sizes, after the first draw.
+    column.resized()
+    column.scrollTo(300)
+    screen.getByTestId("notice").dataset.tall = "100"
+    column.resized()
+    expect(column.scrolled()).toBe(360)
+  })
+
+  it("leaves a notice in the page of a low window to the browser, and what is held where it is", () => {
+    low = true
+    const column = setUp(40)
+    column.resized()
+    column.scrollTo(300)
+    const held = column.page().querySelector("p")!
+    let grown = 0
+    held.getBoundingClientRect = () => DOMRect.fromRect({ y: 500 + grown - column.scrolled() })
+    const kept = keepHeight(column.page(), held, 200)
+    screen.getByTestId("notice").dataset.tall = "100"
+    grown = 60
+    column.grow("above", grown)
+    column.resized()
+    column.resized()
+    kept.stop()
+    expect(column.scrolled()).toBe(360)
+  })
+
+  const LAST = CONTENT - (VIEW - 40)
+
+  it.each([
+    ["in the middle", 300],
+    ["at the page's end", LAST],
+    ["less than the notice's height from the end", LAST - 10],
+  ])(
+    "adds to what the browser did for a page that changes above the view as the notice goes, %s",
+    (_, at) => {
+      for (const by of [246, -246]) {
+        const column = setUp(40)
+        column.resized()
+        column.scrollTo(at)
+        column.grow("above", by)
+        column.show(undefined)
+        expect(column.scrolled()).toBe(at + by - 40)
+        column.scrollTo(at + by - 40)
+        column.grow("above", -by)
+        column.show(40)
+        expect(column.scrolled()).toBe(at)
+        cleanup()
+      }
+    },
+  )
+
+  it.each([
+    ["taller", 500],
+    ["so much shorter that its end comes into view", -500],
+  ])("moves by the notice's height for a page that gets %s below the view", (_, by) => {
+    const column = setUp(40)
+    column.resized()
+    column.scrollTo(1000)
+    column.grow("below", by)
+    column.show(undefined)
+    expect(column.scrolled()).toBe(960)
+  })
+
+  it("goes by the page as it is once it got taller near its end, with no scroll since", () => {
+    const column = setUp(40)
+    column.resized()
+    column.scrollTo(LAST - 5)
+    column.grow("below", 20)
+    column.resized((element) => element.textContent === "alpha one" && element !== column.page())
+    column.show(undefined)
+    expect(column.scrolled()).toBe(LAST - 5 - 40)
+  })
+
+  it("is back at the page's end once a notice came and went, before the browser told of a scroll", () => {
+    const column = setUp()
+    column.scrollTo(CONTENT - VIEW)
+    column.show(40)
+    expect(column.scrolled()).toBe(LAST)
+    column.show(undefined)
+    expect(column.scrolled()).toBe(CONTENT - VIEW)
   })
 
   it("waits while the page isn't drawn, and follows once it is", async () => {

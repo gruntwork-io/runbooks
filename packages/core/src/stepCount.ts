@@ -1,3 +1,4 @@
+import { type BlockClass, ifClass } from "@runbooks/blocks-core/contract"
 import { type BlockStatus, finishesSessionWith } from "@runbooks/blocks-core/status"
 import type {
   BlockSummary,
@@ -138,9 +139,20 @@ function stepDone(block: DocumentBlock, view: Shown | undefined, instructionMode
   if (markedIn(view, instructionMode)) return true
   const status = statusOf(view)
   if (status?._tag !== "Done") return false
-  const finishes =
-    block._tag === "Configured" && block.class === "task" && block.finishesSession === true
+  const finishes = block._tag === "Configured" && ifClass(block, "task")?.finishesSession === true
   return !finishes || finishesSessionWith(status.outcome)
+}
+
+/** A form's view doesn't say whether it was submitted, so done or open isn't known. */
+function saysIfDone(kind: BlockClass): boolean {
+  switch (kind) {
+    case "form":
+      return false
+    case "display":
+    case "task":
+    case "credential":
+      return true
+  }
 }
 
 export function countSteps(
@@ -168,8 +180,7 @@ export function countSteps(
           ("block" in blocker && blocker.block === form?.id) ||
           (blocker._tag === "WaitingFor" &&
             (checking(views.get(blocker.block), views) ||
-              // A form's view doesn't say whether it was submitted, so done or open isn't known.
-              (block.class !== "form" &&
+              (saysIfDone(block.class) &&
                 blocker.capability === "values" &&
                 formWaitsOnlyForCheck(views.get(blocker.block), views)))) ||
           (blocker._tag === "EmptyInput" &&

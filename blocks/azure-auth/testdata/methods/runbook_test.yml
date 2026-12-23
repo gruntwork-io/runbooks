@@ -5,6 +5,8 @@ settings:
 tests:
   - name: offered methods
     env:
+      ARM_CLIENT_ID: 00000000-0000-0000-0000-0000000a9901
+      ARM_TENANT_ID: 00000000-0000-0000-0000-0000000c0501
       ARM_CLIENT_SECRET: fake-azure-secret-0001
     steps:
       - block: remote

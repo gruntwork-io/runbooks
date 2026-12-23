@@ -8,7 +8,8 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("../app.tsx")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
-const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
 const scopes: Scope.Closeable[] = []
@@ -87,6 +88,27 @@ describe("the Open from URL dialog", () => {
     await user.keyboard("{Escape}")
     await waitFor(() => expect(dialog()).toBeNull())
     expect(sources(main)).toEqual([])
+  })
+
+  it("keeps what is typed, and starts nothing, on the Escape or the Enter of an unfinished composition", async () => {
+    const main = mainOpening()
+    const user = await opened(main)
+    await waitFor(() => expect(document.activeElement).toBe(field()))
+    await user.keyboard("gitlab.acme.dev/x")
+    for (const key of ["Escape", "Enter"]) fireEvent.keyDown(field(), { key, isComposing: true })
+    expect(field()).toHaveProperty("value", "gitlab.acme.dev/x")
+    expect(sources(main)).toEqual([])
+    await user.keyboard("{Enter}")
+    expect(sources(main)).toEqual(["gitlab.acme.dev/x"])
+  })
+
+  it("closes on the plain Escape that follows the Escape of an unfinished composition", async () => {
+    const user = await opened(mainOpening())
+    await waitFor(() => expect(document.activeElement).toBe(field()))
+    fireEvent.keyDown(field(), { key: "Escape", isComposing: true })
+    expect(screen.queryByRole("dialog")).not.toBeNull()
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   })
 
   it("opens from the welcome screen's Open from URL", async () => {

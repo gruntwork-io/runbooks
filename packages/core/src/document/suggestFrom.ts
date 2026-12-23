@@ -1,4 +1,4 @@
-import type { BlockId } from "@runbooks/blocks-core/contract"
+import { type BlockId, ifClass } from "@runbooks/blocks-core/contract"
 import { type Field, SUGGEST_PRINCIPAL, suggestOf } from "@runbooks/blocks-core/form"
 import { type AnyBlock, suggestsOf } from "@runbooks/blocks-core/registry"
 import type { NodeName, ReadableProps, SharedProps } from "./document.ts"
@@ -21,7 +21,7 @@ export const signInFor = <B extends Named>(
 ): (B & SignIn) | undefined => {
   for (const node of blocks) {
     const { block, id } = node
-    if (block.class !== "credential" || block.provider !== provider) continue
+    if (ifClass(block, "credential")?.provider !== provider) continue
     if (id !== undefined && suggestFrom.includes(id)) return { ...node, id }
   }
   return undefined

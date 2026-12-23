@@ -1,5 +1,12 @@
 import { Effect } from "effect"
-import { approvalOf, type BlockView, type CountedStep, countSteps } from "@runbooks/core/protocol"
+import {
+  approvalOf,
+  type BlockView,
+  type CountedStep,
+  countSteps,
+  ifClass,
+  statusOf,
+} from "@runbooks/core/protocol"
 import { SCROLL_KEYS } from "./files/userScrolls.ts"
 import { MODIFIERS } from "./heldKey.ts"
 import type { Live, LiveStore } from "./live.ts"
@@ -56,7 +63,7 @@ export function requestsOf(
 ): ReadonlyArray<{ readonly block: BlockView["block"]; readonly key: string }> {
   return [...views.values()].flatMap((view) => {
     const approval = approvalOf(view)
-    const question = view.class === "task" ? view.question : undefined
+    const question = ifClass(view, "task")?.question
     return [
       ...(approval === undefined
         ? []
@@ -68,15 +75,27 @@ export function requestsOf(
   })
 }
 
-const untrusted = (view: BlockView): boolean =>
-  view.class !== "display" &&
-  view.status._tag === "Blocked" &&
-  view.status.by.some((blocker) => "_tag" in blocker && blocker._tag === "Untrusted")
+function untrusted(view: BlockView): boolean {
+  const status = statusOf(view)
+  return (
+    status?._tag === "Blocked" &&
+    status.by.some((blocker) => "_tag" in blocker && blocker._tag === "Untrusted")
+  )
+}
 
 const finished = ({ opened }: Live): boolean =>
   opened?.finished !== undefined || opened?.resumed?.finishedAt !== undefined
 
-const notSignIn = ({ block }: CountedStep): boolean => block.class !== "credential"
+function notSignIn({ block }: CountedStep): boolean {
+  switch (block.class) {
+    case "display":
+    case "form":
+    case "task":
+      return true
+    case "credential":
+      return false
+  }
+}
 
 const STAYS: Opening = { _tag: "Stays" }
 

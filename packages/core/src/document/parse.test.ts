@@ -2385,6 +2385,56 @@ describe("parseRunbook", () => {
     })
   })
 
+  describe("a name of more than 100 characters", () => {
+    const [longest, over] = ["n".repeat(100), "n".repeat(101)]
+    const cut = `${"n".repeat(60)}…`
+
+    it("refuses a block's id at the id, cut in the error, and nothing that names the block has an error of its own", () => {
+      const source = (name: string) =>
+        [
+          `<Run\n  id="${name}"\n  command="ls"\n  outputs={["k"]}\n/>`,
+          `<Run id="b" command="echo {{ .outputs.${name}.k }}" dependsOn={["${name}"]} />`,
+          `<When of="${name}" key="k" is={["x"]}>shown</When>`,
+        ].join("\n\n")
+      expect(configErrors(parse(source(longest)))).toEqual([])
+      const [error, ...rest] = errors(source(over))
+      expect(rest).toEqual([])
+      expect(error).toMatchObject({
+        code: "badProp",
+        message: `the id "${cut}" of <Run> is 101 characters long, and can have at most 100.`,
+        location: { block: { tag: "Run", id: cut }, prop: "id", span: { start: { line: 2 } } },
+      })
+      expect(parsed(source(over)).blocks.map((node) => node._tag)).toEqual([
+        "Misconfigured",
+        "Configured",
+        "Configured",
+      ])
+    })
+
+    it("refuses each output a block declares, and nothing that reads one has an error of its own", () => {
+      const source = (key: string) =>
+        [
+          `<Run id="a" command="ls" outputs={["${key}", "x${key.slice(1)}", "ok"]} />`,
+          `<Run id="b" command="echo {{ .outputs.a.${key} }}" />`,
+        ].join("\n\n")
+      expect(configErrors(parse(source(longest)))).toEqual([])
+      const said = (name: string) =>
+        `the name of the output "${name}" of <Run> is 101 characters long, and can have at most 100.`
+      expect(brief(errors(source(over)))).toEqual([
+        ["badProp", 1, said(cut)],
+        ["badProp", 1, said(`x${cut.slice(1)}`)],
+      ])
+    })
+
+    it("refuses a long output's name beside another wrong prop of the block", () => {
+      const source = `<Run id="a" command={5} outputs={["${over}"]} />`
+      expect(errors(source).map((error) => error.message)).toEqual([
+        `the name of the output "${cut}" of <Run> is 101 characters long, and can have at most 100.`,
+        "the `command` prop of <Run>: Expected string",
+      ])
+    })
+  })
+
   describe("errors beyond those listed", () => {
     const bad = (count: number, first = 0) =>
       Array.from({ length: count }, (_, index) => `<Run id="b${first + index}" command={5} />`)
@@ -2895,7 +2945,7 @@ describe("parseRunbook", () => {
     })
 
     it("holds at most 60 characters of a block's id in the location of its warnings and errors, as its message quotes it", () => {
-      const longId = "i".repeat(100_000)
+      const longId = "i".repeat(100)
       const warned = parsed(`<Run id="${longId}" command="ls" comand="pwd" />`).warnings
       expect(warned.map(({ code }) => code)).toEqual(["unknownProp"])
       expect(warned[0]?.location.block).toEqual({ tag: "Run", id: `${"i".repeat(60)}…` })
@@ -4019,13 +4069,14 @@ describe("parseRunbook", () => {
 
     it("quotes at most 60 characters of each name the env warning holds", () => {
       const doc = parsed(
-        `<Run id="${"i".repeat(100_000)}" command="ls" env={{ ${"V".repeat(100_000)}: "{{ .inputs.${"p".repeat(100_000)} }}" }} />`,
+        `<Run id="${"i".repeat(100)}" command="ls" env={{ ${"V".repeat(100_000)}: "{{ .inputs.${"p".repeat(100_000)} }}" }} />`,
       )
       expect(doc.warnings.map(({ code }) => code)).toEqual(["unknownField"])
       const message = doc.warnings[0]?.message ?? ""
       expect(message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
       expect(message).toContain(`\`${"V".repeat(60)}…\``)
       expect(message).toContain(`{{ .inputs.${"p".repeat(60)}… }}`)
+      expect(message).not.toContain("i".repeat(61))
     })
 
     it("searches for a suggestion only for a warning it lists", () => {

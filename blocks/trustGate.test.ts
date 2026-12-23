@@ -14,6 +14,7 @@ import {
   waitsForTrust,
 } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { shrinkOnly } from "@runbooks/core/test-utils/shrinkOnly"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -176,6 +177,11 @@ const disagreements = (fixture: string, opened: Opened): ReadonlyArray<string> =
     ]
   })
 
+const PASSED_BUT_NOT_IN_THE_PROMPT = {
+  [registry.Iframe.name]:
+    "its page, a file of the runbook's own, loads only at a click on a card that says to load it only if you trust the runbook",
+}
+
 const opening = new Map<string, Promise<Opened | undefined>>()
 const openedOf = (fixture: string) => {
   const known = opening.get(fixture)
@@ -209,6 +215,21 @@ describe("the blocks the trust prompt lists as waiting for trust (waitsForTrust)
       new Set(["display true", "display false", "form true", "task true", "credential true"]),
     )
   }, 120_000)
+
+  it("leave out the displays that are passed a form's values, each named here with its reason", () => {
+    const passed = Object.keys(registry)
+      .flatMap((tag) => blocksOf(registry, tag))
+      .filter(
+        (block) =>
+          block.class === "display" && block.viewData !== undefined && "passes" in block.viewData,
+      )
+      .map(({ name }) => name)
+    expect(new Set(passed)).toEqual(
+      new Set(shrinkOnly(Object.keys(PASSED_BUT_NOT_IN_THE_PROMPT), 1)),
+    )
+    for (const reason of Object.values(PASSED_BUT_NOT_IN_THE_PROMPT))
+      expect(reason.trim()).not.toBe("")
+  })
 })
 
 describe("the sign-in blocks said to look for sign-ins on this computer (findsSignIns)", () => {
@@ -233,10 +254,18 @@ describe("the sign-in blocks said to look for sign-ins on this computer (findsSi
     blocksOf(registry, tag).some(
       (block) => block.class === "credential" && block.alwaysFindsSignIns === true,
     )
+  const LOGIN_OUTPUTS = [
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "GOOGLE_CREDENTIALS",
+    "AZURE_CONFIG_DIR",
+    "GITHUB_TOKEN",
+    "GITLAB_TOKEN",
+  ]
   const signInsFound = async (tag: string, detect: string) => {
     const opened = await openedUntrustedThenTrusted({
       files: {
-        [RUNBOOK]: `<${registry.Command.name} id="login" command="true" />\n\n<${tag} id="auth" title="Sign in" ${detect} />`,
+        [RUNBOOK]: `<${registry.Command.name} id="login" command="true" outputs={${JSON.stringify(LOGIN_OUTPUTS)}} />\n\n<${tag} id="auth" title="Sign in" ${detect} />`,
       },
       folders: [ROOT, "/state", "/work"],
     })

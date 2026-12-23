@@ -25,6 +25,7 @@ const signIns = Object.entries(registry).flatMap(([tag, entry]) =>
     ? []
     : blocksOf(registry, tag).flatMap((block) => (block.class === "credential" ? [block] : [])),
 )
+const SHOWN = ["AWS", "Azure", "Google Cloud"]
 const names = [...new Set(signIns.flatMap(({ scope, provider }) => [scope, provider]))]
 const itsOwn = [
   ...new Set(
@@ -47,6 +48,7 @@ const oneOf = (words: ReadonlyArray<string>): string =>
 const NAMED = new RegExp(`^(${oneOf(names)})$|"(${oneOf(names)})"`, "g")
 const LISTED = new RegExp(`(?<![\\w./-])(?:${oneOf(names)})/[\\w-]+`, "g")
 const OWN = new RegExp(`(?<![A-Za-z0-9])(?:${oneOf(itsOwn)})(?![a-z])`, "g")
+const SAID = new RegExp(`(?<![\\w-])(?:${oneOf(SHOWN)})(?![\\w-])`, "g")
 
 const wordsOf = (text: string, file: string): ReadonlyArray<string> => [
   ...Array.from(text.matchAll(NAMED), ([, whole, quoted]) => whole ?? quoted ?? "").filter(
@@ -54,6 +56,7 @@ const wordsOf = (text: string, file: string): ReadonlyArray<string> => [
   ),
   ...Array.from(text.matchAll(LISTED), ([list]) => list).filter((list) => !lists.includes(list)),
   ...Array.from(text.matchAll(OWN), ([word]) => word),
+  ...Array.from(text.matchAll(SAID), ([shown]) => shown),
 ]
 
 const wordsIn = (file: string, source: string): ReadonlyArray<string> => {
@@ -111,7 +114,7 @@ describe("the words of one sign-in block", () => {
     expect(lists).toEqual(expect.arrayContaining(["aws/region", "azure/tenant", "google/project"]))
   })
 
-  it("are found as a whole text, a key, a quoted word, a list and a word of a sentence, and not in a longer word or a module's name", () => {
+  it("are found as a whole text, a key, a quoted word, a list, a word of a sentence and a shown name, and not in a longer word or a module's name", () => {
     const source = [
       'export const a = { scope: "aws", azure: 1, ["google"]: 2 }',
       'export const b = `set x="aws" to ${a.scope}, or "azure"`',
@@ -122,6 +125,8 @@ describe("the words of one sign-in block", () => {
       "interface E { readonly tenants: string }",
       'export const f = "such as aws/region or aws/planet"',
       'export const g = "git"',
+      "export const h = `Sign in to AWS first, or to Google Cloud. ${a} Azure`",
+      'export const i = "AWSOME, or AWS_CA_BUNDLE, or Google"',
     ].join("\n")
     const found = [
       "1 aws",
@@ -135,12 +140,13 @@ describe("the words of one sign-in block", () => {
       "7 tenants",
       "8 aws/planet",
     ]
+    const shown = ["10 AWS", "10 Google Cloud", "10 Azure"]
     const at = (file: string, lines: ReadonlyArray<string>) =>
       lines.map((line) => `${file}:${line}`)
     const file = "packages/core/src/a.ts"
-    expect(wordsIn(file, source)).toEqual(at(file, [...found, "9 git"]))
+    expect(wordsIn(file, source)).toEqual(at(file, [...found, "9 git", ...shown]))
     const git = `${GIT_ITSELF}a.ts`
-    expect(wordsIn(git, source)).toEqual(at(git, found))
+    expect(wordsIn(git, source)).toEqual(at(git, [...found, ...shown]))
   })
 
   it("are written nowhere in the core, which asks the block for them, but for a list a sign-in offers, as an example", () => {
