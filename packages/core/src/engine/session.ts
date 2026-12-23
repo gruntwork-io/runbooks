@@ -109,6 +109,7 @@ import {
   type DocumentHash,
   type ParseResult,
   type RunbookDocument,
+  valueSources,
   withError,
   type WrittenInput,
 } from "../document/document.ts"
@@ -3544,10 +3545,10 @@ const openSession = Effect.fnUntraced(function* (
     return state?._tag === "Done" ? state.repository : Option.none()
   }
 
-  const valueSourcesOf = (node: BlockNode): ReadonlyArray<number> => [
-    ...inputsReadBy(node, blockIndices).map(({ index }) => index),
-    node.index,
-  ]
+  const valueSourcesOf = (node: BlockNode): ReadonlyArray<number> =>
+    valueSources(node, node.index, (named) => blockIndices.get(named)).filter(
+      (index) => index !== undefined,
+    )
 
   const inheritsAt = (index: number): boolean => {
     const node = document.blocks[index]

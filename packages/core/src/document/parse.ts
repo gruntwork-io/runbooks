@@ -49,6 +49,7 @@ import {
   type WrittenInput,
   type ParseResult,
   SharedProps,
+  valueSources,
 } from "./document.ts"
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
@@ -756,7 +757,6 @@ class Parse {
     }
   }
 
-  /** Reads the forms in the order the engine's `valueSourcesOf` does. */
   private unknownFields(
     blocks: ReadonlyArray<Walked>,
     texts: ReadonlyMap<number, RunbookTexts>,
@@ -778,8 +778,7 @@ class Parse {
         ),
       )
       if (at === undefined || reads.length === 0) continue
-      const sources = [...(reader.shared.inputsId ?? []).map((id) => byId.get(id)), reader]
-      const fields = sources.map(fieldsOf)
+      const fields = valueSources(reader, reader, (id) => byId.get(id)).map(fieldsOf)
       if (fields.includes(undefined)) continue
       const forms = [...new Set(fields)].filter((names) => names !== undefined)
       const where = {
