@@ -133,6 +133,7 @@ import { RANDOM_BYTES, sessionIdAt } from "../domain/sessions/ids.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
 import { readPlanDir } from "../domain/plan/planDir.ts"
+import { secretValues } from "../domain/vcs/redact.ts"
 import {
   type FormValues,
   makeSession,
@@ -242,7 +243,6 @@ export interface EngineOptions<R extends Registry> {
   readonly workingFolders: string
   readonly stateFolders: string
   readonly processEnvironment: Readonly<Record<string, string>>
-  readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
   readonly liveEnvironment?: LiveEnvironment
   readonly watch?: WatchMode
   readonly blockTimeLimits?: "apply" | "ignore"
@@ -806,8 +806,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             freshPath: options.liveEnvironment?.freshPath ?? Effect.succeedNone,
             registry,
             stateFolder: path.join(stateFolders, id),
-            baseAtStart: base,
-            secrets: options.secrets ?? [],
+            secrets: secretValues(options.processEnvironment).map((value) => Redacted.make(value)),
             network,
             rereadTrust,
             agents,

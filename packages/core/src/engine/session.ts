@@ -2791,7 +2791,6 @@ const openSession = Effect.fnUntraced(function* (
     readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
     readonly registry: Registry
     readonly stateFolder: string
-    readonly baseAtStart: BaseEnvironment
     readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
     readonly network: Effect.Effect<ProviderNetwork>
     readonly rereadTrust: Effect.Effect<void>
@@ -5839,7 +5838,6 @@ const openSession = Effect.fnUntraced(function* (
       ),
     scope,
     stateFolder: options.stateFolder,
-    environment: () => options.baseAtStart,
     environmentNow: () => baseEnvironment,
     secrets: options.secrets,
     store,

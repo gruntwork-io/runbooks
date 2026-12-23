@@ -345,7 +345,6 @@ export const withEnvSession = <A>(
     readonly formValues?: FormValues
     readonly envPrefixes?: ReadonlyMap<BlockId, EnvPrefix>
     readonly systemTrust?: SystemTrustShape
-    readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
     readonly blocks?: Registry
   },
   use: UseEnvSession<A>,
@@ -453,7 +452,6 @@ export const withEnvSession = <A>(
             : { liveEnvironment: setup.liveEnvironment }),
           ...(setup.formValues === undefined ? {} : { formValues: setup.formValues }),
           ...(setup.envPrefixes === undefined ? {} : { envPrefixes: setup.envPrefixes }),
-          ...(setup.secrets === undefined ? {} : { secrets: setup.secrets }),
         }),
       ),
       setup.systemTrust === undefined

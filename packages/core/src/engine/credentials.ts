@@ -92,7 +92,7 @@ import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { said } from "../domain/boilerplate/said.ts"
 import { namedWord } from "../domain/exec/blockEnv.ts"
-import { redactor, secretValues } from "../domain/vcs/redact.ts"
+import { redactor } from "../domain/vcs/redact.ts"
 import { LONE_SURROGATE, markedInvisible } from "../document/invisible.ts"
 import { blockMarkdownTree, textTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
@@ -134,7 +134,6 @@ export interface CredentialHost {
   ) => Effect.Effect<Exclude<SourceRun, { readonly _tag: "Pending" }>>
   readonly scope: Scope.Scope
   readonly stateFolder: string
-  readonly environment: () => ProviderConfig["environment"]
   readonly environmentNow: () => Effect.Effect<ProviderConfig["environment"]>
   readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
   readonly secretsRead: (block: BlockId) => ReadonlyArray<string>
@@ -1255,11 +1254,6 @@ export function makeCredentials(
   ]
 
   const secretsOf = (credential: Credential): ReadonlyArray<string> => [
-    ...secretValues(
-      Object.fromEntries(
-        Array.from(host.environment(), ([name, value]) => [name, Redacted.value(value)]),
-      ),
-    ),
     ...host.secrets.map((secret) => Redacted.value(secret)),
     ...readValuesOf(credential),
   ]

@@ -1470,7 +1470,6 @@ describe("a credential block started with a request, then given the same request
           sourceEnded: () => Effect.never,
           scope,
           stateFolder: "/state/s1",
-          environment: () => new Map(),
           environmentNow: () => Effect.succeed(new Map()),
           secrets: [],
           store: makeCredentialStore([id]),

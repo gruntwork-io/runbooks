@@ -271,7 +271,6 @@ const withCloud = <A>(
     readonly formValues?: FormValues
     readonly envPrefixes?: ReadonlyMap<BlockId, EnvPrefix>
     readonly systemTrust?: SystemTrustShape
-    readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
     readonly providers?: Layer.Layer<CredentialProviders, never, FileSystem>
     readonly blocks?: Registry
   } = {},
@@ -4641,27 +4640,30 @@ describe("signing in", () => {
       expect(message.length).toBe(MAX_PROVIDER_WORDS + "[U+202E]".length - 1)
     })
 
-    it("takes the entry point's secrets out of the provider's words for an id it refuses before sign-in", async () => {
-      const SECRET = "fake-entry-SECRET-0042"
-      let acted: unknown
-      await withCloud(
-        '<GitLogin id="git" />',
-        {
-          git: typedGit(() =>
-            Effect.fail(credentialError("providerFailed", `Refused with ${SECRET}.`)),
-          ),
-        },
-        (rb) =>
-          Effect.gen(function* () {
-            yield* rb.until("git", "SignedOut")
-            yield* rb.act("git", TOKEN_SIGN_IN)
-            yield* rb.until("git", "ChoosingTarget")
-            acted = yield* rb.act("git", choose("not a host"))
-          }),
-        { secrets: [Redacted.make(SECRET)] },
-      )
-      expect(acted).toMatchObject({ _tag: "NotOffered", message: "Refused with [REDACTED]." })
-    })
+    it.each(["AWS_SECRET_ACCESS_KEY", "RUNBOOK_DEPLOY_TOKEN"])(
+      "takes the value of %s out of the provider's words for an id it refuses before sign-in",
+      async (name) => {
+        const SECRET = "fake-entry-SECRET-0042"
+        let acted: unknown
+        await withCloud(
+          '<GitLogin id="git" />',
+          {
+            git: typedGit(() =>
+              Effect.fail(credentialError("providerFailed", `Refused with ${SECRET}.`)),
+            ),
+          },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("git", "SignedOut")
+              yield* rb.act("git", TOKEN_SIGN_IN)
+              yield* rb.until("git", "ChoosingTarget")
+              acted = yield* rb.act("git", choose("not a host"))
+            }),
+          { processEnvironment: { [name]: SECRET } },
+        )
+        expect(acted).toMatchObject({ _tag: "NotOffered", message: "Refused with [REDACTED]." })
+      },
+    )
 
     it("leaves a defect in the provider's check a defect: the id is not answered as refused, and the block stays where it was", async () => {
       await withCloud(
@@ -4892,7 +4894,7 @@ describe("signing in", () => {
                 answered = yield* rb.act("cloud", role("Custom"))
                 expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
               }),
-            { secrets: [Redacted.make("fake-entry-SECRET-0042")] },
+            { processEnvironment: { AWS_SECRET_ACCESS_KEY: "fake-entry-SECRET-0042" } },
           )
           expect(answered).toMatchObject({
             _tag: _case === "the level's listing fails" ? "ListingFailed" : "NotOffered",
@@ -10706,7 +10708,6 @@ describe("the credential store", () => {
           sourceEnded: () => Effect.never,
           scope,
           stateFolder: "/state/s1",
-          environment: () => new Map(),
           environmentNow: () => Effect.succeed(new Map()),
           secrets: [],
           store,
@@ -10767,7 +10768,6 @@ describe("the credential store", () => {
           sourceEnded: () => Effect.never,
           scope,
           stateFolder: "/state/s1",
-          environment: () => new Map(),
           environmentNow: () => Effect.succeed(new Map()),
           secrets: [],
           store,

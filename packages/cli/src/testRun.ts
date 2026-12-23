@@ -9,7 +9,6 @@ import {
   Option,
   Order,
   Random,
-  Redacted,
   Result,
   Schema,
   Scope,
@@ -45,7 +44,6 @@ import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRen
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { said as shortened } from "@runbooks/core/domain/boilerplate/said"
-import { secretValues } from "@runbooks/core/domain/vcs/redact"
 import { cutText } from "@runbooks/core/cut-text"
 import { providerWords, whyUnreached } from "@runbooks/core/credential/lifecycle"
 import {
@@ -993,7 +991,6 @@ export const engineFor = <R extends Registry>(
     workingFolders: path.join(folder, "working"),
     stateFolders: path.join(folder, "state"),
     processEnvironment: environment,
-    secrets: secretValues(environment).map((value) => Redacted.make(value)),
     blockTimeLimits: "ignore",
     formValues: "live",
     envPrefixes,
