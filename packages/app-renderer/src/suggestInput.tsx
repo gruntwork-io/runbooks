@@ -13,6 +13,7 @@ import {
 } from "react"
 import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
+import { listPlace } from "@runbooks/ui/list-place"
 import { Popover, PopoverAnchor, PopoverContent } from "@runbooks/ui/popover"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import { type Said, StatusRegion } from "./announced.tsx"
@@ -22,6 +23,10 @@ import type { Suggested } from "./suggest.ts"
 
 const TYPED_AFTER_MILLIS = 150
 const SLOW_AFTER_MILLIS = 300
+const TALLEST = 300
+/** The panel's `min-w`. */
+const NARROWEST = 288
+const EDGE = 8
 
 type Item = Extract<Suggested, { readonly _tag: "Items" }>["items"][number]
 type SignIn = Extract<Suggested, { readonly _tag: "SignIn" }>
@@ -54,6 +59,12 @@ interface Given {
 
 const REFRESH = { _tag: "Refresh" } as const
 const READING = "Reading the list…"
+
+const placeAt = (box: DOMRect) => {
+  const width = Math.max(box.width, Math.min(NARROWEST, window.innerWidth - 2 * EDGE))
+  const past = window.innerWidth - EDGE - box.left - width
+  return { ...listPlace(box, TALLEST), alignOffset: Math.min(0, past) }
+}
 
 const signInWords = ({ block }: SignIn): string => `Sign in to ${block} for suggestions`
 
@@ -166,6 +177,7 @@ export function SuggestInput({
   const [mark, setMark] = useState<Mark | undefined>(undefined)
   const keyed = mark?.by === "keys" ? mark.row : undefined
   const [offered, setOffered] = useState(true)
+  const [place, setPlace] = useState<ReturnType<typeof placeAt>>()
   const field = useRef<HTMLInputElement>(null)
   const away = useRef(false)
 
@@ -203,8 +215,13 @@ export function SuggestInput({
     setSlow(false)
     setMark(undefined)
   }
+  const openFor = (next: Asked) => {
+    if (asked === undefined && field.current !== null)
+      setPlace(placeAt(field.current.getBoundingClientRect()))
+    setAsked(next)
+  }
   const open = () => {
-    if (asked === undefined) setAsked({ query: "" })
+    if (asked === undefined) openFor({ query: "" })
   }
   const listAll = () => {
     if (asked !== undefined && asked.query !== "") setAsked({ query: "" })
@@ -292,7 +309,7 @@ export function SuggestInput({
             autoComplete="off"
             onChange={(event) => {
               onText(event.target.value)
-              setAsked({ query: event.target.value, typed: true })
+              openFor({ query: event.target.value, typed: true })
               setMark(undefined)
             }}
             onFocus={() => {
@@ -311,7 +328,11 @@ export function SuggestInput({
         <PopoverContent
           role="presentation"
           align="start"
-          className="w-(--radix-popover-trigger-width) max-w-[calc(100vw-2rem)] min-w-72 p-1 data-[state=closed]:animate-none"
+          alignOffset={place?.alignOffset}
+          side={place?.side}
+          avoidCollisions={false}
+          className="flex w-(--radix-popover-trigger-width) max-w-[calc(100vw-2rem)] min-w-[min(18rem,calc(100vw-1rem))] flex-col overflow-y-auto p-1 data-[state=closed]:animate-none dark:scheme-dark"
+          style={{ maxHeight: place?.height }}
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => {
@@ -329,7 +350,7 @@ export function SuggestInput({
               role="listbox"
               id={`${id}-list`}
               aria-label={`Suggestions for ${name}`}
-              className="max-h-[300px] overflow-x-hidden overflow-y-auto dark:scheme-dark"
+              className="min-h-8 overflow-x-hidden overflow-y-auto"
               onPointerMoveCapture={ignoreStillPointer()}
               onPointerLeave={() => {
                 if (mark?.by === "pointer") setMark(undefined)

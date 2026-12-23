@@ -1,6 +1,6 @@
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { expect, expectCleanRunbook, sizeWindow, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, sizeWindow, test, topAbove, trust } from "./fixtures.ts"
 import { forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
@@ -199,32 +199,16 @@ test.describe("GitClone's repository browsers in the window", () => {
       await field.click()
       const list = page.getByRole("dialog")
       const search = list.getByPlaceholder("Search repositories...")
-      const boxOf = async (part: Locator) => {
-        const box = await part.boundingBox()
-        if (box === null) throw new Error("It isn't drawn.")
-        return { top: box.y, bottom: box.y + box.height }
-      }
-      const placed = async () => {
-        await list.evaluate(async (drawn) => {
-          await Promise.allSettled(drawn.getAnimations().map(({ finished }) => finished))
-        })
-        const [own, closed] = [await boxOf(list), await boxOf(field)]
-        expect(own.top, "the list's top is inside the window").toBeGreaterThanOrEqual(0)
-        expect(own.bottom, "the list is above its field").toBeLessThanOrEqual(closed.top)
-        expect(closed.top, "the field is low in the window").toBeGreaterThan(400)
-        expect(closed.top, "the field is in the window").toBeLessThan(600)
-        return own.top
-      }
       await expect(search).toBeInViewport({ ratio: 0.9 })
       await expect(page.getByRole("option", { selected: true })).toHaveText("site-20")
       await expect(options.filter({ hasText: /^site-20$/ })).toBeInViewport({ ratio: 0.99 })
-      const top = await placed()
+      const top = await topAbove(list, field)
 
       await search.fill("quartz")
       await expect(options).toHaveText(["quartz"])
       await expect(options).toBeInViewport({ ratio: 0.99 })
       await expect(search).toBeInViewport({ ratio: 0.9 })
-      expect(await placed(), "the list stays where it opened").toBeCloseTo(top, 0)
+      expect(await topAbove(list, field), "the list stays where it opened").toBeCloseTo(top, 0)
     } finally {
       await forge.close()
     }

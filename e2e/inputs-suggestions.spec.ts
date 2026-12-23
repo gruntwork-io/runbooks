@@ -1,6 +1,6 @@
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, sizeWindow, test, topAbove, trust } from "./fixtures.ts"
 
 const testdata = (block: string) =>
   path.join(import.meta.dirname, "..", "blocks", block, "testdata", "suggest-from")
@@ -132,6 +132,30 @@ test.describe("a form's suggestions in the window", () => {
     await pressed(region, "Enter")
     await expect(region).toHaveValue("us-central1")
     await expect(listOf(page)).toHaveCount(0)
+  })
+
+  test("opens a list upwards from a field low in the smallest window, and keeps it there when a search leaves one row", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [testdata("inputs")], env: DEV_MODE })
+    await trust(page)
+    await sizeWindow(app, page, 1024, 600)
+    await signedInToGcloud(blockOf(page, "gcp"))
+    const region = boxOf(page, "GoogleRegion")
+    // Room below for two rows and not for all four.
+    await region.evaluate((box) => {
+      box.scrollIntoView({ block: "end" })
+      const main = box.closest("main")
+      if (main !== null) main.scrollTop += box.getBoundingClientRect().bottom - 500
+    })
+    await region.click()
+    await expect(rowsOf(page)).toHaveCount(4)
+    const panel = page.locator('[data-slot="popover-content"]')
+    await topAbove(panel, region)
+
+    await region.pressSequentially("europe")
+    await expect(rowsOf(page)).toHaveCount(2)
+    await topAbove(panel, region)
   })
 
   test("adds each zone picked to a list, takes one out again, and links a project picked over the sign-in's back with Reset", async ({

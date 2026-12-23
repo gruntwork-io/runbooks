@@ -571,6 +571,108 @@ interface Says {
   readonly onPage?: ReadonlyArray<string>
 }
 
+describe("a list of suggestions, for the room the window has", () => {
+  const size = (["innerHeight", "innerWidth"] as const).map(
+    (name) => [name, Object.getOwnPropertyDescriptor(window, name)!] as const,
+  )
+  afterEach(() => {
+    for (const [name, own] of size) Object.defineProperty(window, name, own)
+  })
+
+  const resize = (name: "innerHeight" | "innerWidth", value: number) =>
+    Object.defineProperty(window, name, { configurable: true, value })
+  const panel = () => document.querySelector<HTMLElement>('[data-slot="popover-content"]')!
+  const placed = () => [panel().getAttribute("data-side"), panel().style.maxHeight]
+  const HOWS = ["focus", "click", "key", "typing"] as const
+  async function openAt(
+    how: (typeof HOWS)[number],
+    at: { top: number; left?: number; width?: number },
+    answer?: (ask: SuggestAsk) => Answer,
+  ) {
+    resize("innerHeight", 600)
+    const { user } = form([fieldOf("Region", "string")], answer)
+    const drawn = { x: at.left ?? 0, y: at.top, width: at.width ?? 400, height: 36 }
+    const move = (to: object) => {
+      Object.assign(drawn, to)
+    }
+    box().getBoundingClientRect = () => DOMRect.fromRect(drawn)
+    if (how === "focus") await user.tab()
+    else if (how === "click") await user.click(box())
+    else {
+      move({ y: at.top < 300 ? 500 : 100 })
+      await user.tab()
+      await rows()
+      await user.keyboard("{Escape}")
+      move({ y: at.top })
+      await user.keyboard(how === "key" ? "{ArrowDown}" : "u")
+    }
+    await rows()
+    return { user, move }
+  }
+
+  describe.each(HOWS)("opened by %s", (how) => {
+    it.each([
+      ["room below", 100, "bottom", "300px"],
+      ["room only above", 500, "top", "300px"],
+      ["room on neither side, more above", 300, "top", "288px"],
+      ["room on neither side, more below", 250, "bottom", "300px"],
+      ["less room below than the tallest, and less above", 270, "bottom", "282px"],
+    ])("with %s, opens on that side and fits its room", async (_room, top, side, height) => {
+      await openAt(how, { top })
+      expect(placed()).toEqual([side, height])
+    })
+  })
+
+  it.each([
+    [100, 500, "bottom", "300px"],
+    [300, 100, "top", "288px"],
+  ])(
+    "keeps its side and height when a search leaves one row or none, and when it's cleared (top %i)",
+    async (top, moved, side, height) => {
+      const { user, move } = await openAt("click", { top }, ({ query }) =>
+        query === ""
+          ? REGIONS
+          : query === "none"
+            ? { ...listOf(), more: false }
+            : listOf(["a", "a"]),
+      )
+      move({ y: moved })
+      for (const [text, count] of [
+        ["one", 2],
+        ["none", 1],
+        ["", 3],
+      ] as const) {
+        await user.clear(box())
+        if (text !== "") await user.type(box(), text)
+        await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(count))
+        expect(placed()).toEqual([side, height])
+      }
+    },
+  )
+
+  it("chooses again when it is closed and opened after the box moved", async () => {
+    const { user, move } = await openAt("click", { top: 100 })
+    expect(placed()).toEqual(["bottom", "300px"])
+    await user.keyboard("{Escape}")
+    move({ y: 500 })
+    await user.click(box())
+    await rows()
+    expect(placed()).toEqual(["top", "300px"])
+  })
+
+  it.each([
+    ["a narrow box near the right edge", 1024, { left: 800, width: 100 }, 728],
+    ["a narrow box with room to its right", 1024, { left: 700, width: 100 }, 700],
+    ["a wide box", 1024, { left: 130, width: 764 }, 130],
+    ["a window narrower than the panel", 256, { left: 66, width: 124 }, 8],
+  ])("starts at the box's left edge, or 8px inside the window: %s", async (_of, wide, at, left) => {
+    resize("innerWidth", wide)
+    await openAt("click", { top: 100, ...at })
+    const wrapper = panel().parentElement!
+    await waitFor(() => expect(wrapper.style.transform).toStartWith(`translate(${left}px,`))
+  })
+})
+
 describe("what stands in place of suggestions", () => {
   const says = async (
     answer: Suggested,
