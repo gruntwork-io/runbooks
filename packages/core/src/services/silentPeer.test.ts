@@ -322,6 +322,8 @@ describe("a call that gives up on a process that never answers", () => {
   })
 })
 
+const UI_TEST_PAGE = "packages/ui/src/test-utils/test-dom.ts"
+
 const programFiles = (): ReadonlyArray<string> =>
   ["packages", "blocks"].flatMap((top) =>
     readdirSync(resolve(REPO_ROOT, top), { recursive: true, encoding: "utf8" })
@@ -330,7 +332,8 @@ const programFiles = (): ReadonlyArray<string> =>
         (file) =>
           /\.tsx?$/.test(file) &&
           !/\.test\.tsx?$|\.d\.ts$/.test(file) &&
-          !/(^|\/)(node_modules|test-utils|integration|fixtures|testdata)\//.test(file),
+          (file === UI_TEST_PAGE ||
+            !/(^|\/)(node_modules|test-utils|integration|fixtures|testdata)\//.test(file)),
       ),
   )
 
@@ -363,7 +366,7 @@ describe("each spawn site", () => {
   it("bars only the two files that define the spawner", () => {
     for (const file of SPAWNER_FILES)
       expect(spawnsThroughSpawner(readFileSync(resolve(REPO_ROOT, file), "utf8")), file).toBe(true)
-    expect(programFiles()).toEqual(expect.arrayContaining([...SPAWNER_FILES]))
+    expect(programFiles()).toEqual(expect.arrayContaining([...SPAWNER_FILES, UI_TEST_PAGE]))
   })
 
   const sites = programFiles().filter(

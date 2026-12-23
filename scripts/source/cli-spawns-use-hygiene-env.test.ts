@@ -16,6 +16,7 @@ import {
   type TaggedTemplateExpression,
   Visitor,
 } from "oxc-parser"
+import { CHECKED_TEST_SUPPORT } from "../checked-test-support.ts"
 
 const REPO = path.resolve(import.meta.dirname, "../..")
 const TOOLS = { gh: "GH_ENV_OVERRIDES", glab: "GLAB_ENV_OVERRIDES" } as const
@@ -85,7 +86,11 @@ const sources = (): string[] => {
     .toString()
     .split("\0")
     .filter(Boolean)
-    .filter((file) => !/\.test\.tsx?$|\/test-utils\/|\/integration\/|\/testdata\//.test(file))
+    .filter(
+      (file) =>
+        CHECKED_TEST_SUPPORT.has(file) ||
+        !/\.test\.tsx?$|\/test-utils\/|\/integration\/|\/testdata\//.test(file),
+    )
 }
 
 const plain = (argument: Argument | undefined): Expression | undefined =>

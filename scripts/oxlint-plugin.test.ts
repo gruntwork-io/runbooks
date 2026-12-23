@@ -906,12 +906,18 @@ describe("die-outside-bug-in-runbooks", () => {
       "packages/core/src/errors/bug.ts": code,
       "packages/core/src/engine/a.test.ts": code,
       "packages/core/src/test-utils/a.ts": code,
+      "packages/platform-node/src/test-utils/a.ts": code,
+      "packages/platform-node/src/test-utils/pluginStub.ts": code,
       "packages/platform-node/src/integration/a.ts": code,
       "packages/app-main/src/a.ts": code,
       "packages/cli/src/a.ts": code,
     }).filter((f) => f.rule === "die-outside-bug-in-runbooks")
     expect(brief(found)).toEqual(
-      ["packages/core/src/engine/a.ts", "packages/platform-node/src/layers/a.ts"].flatMap((file) =>
+      [
+        "packages/core/src/engine/a.ts",
+        "packages/platform-node/src/layers/a.ts",
+        "packages/platform-node/src/test-utils/pluginStub.ts",
+      ].flatMap((file) =>
         [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20].map(
           (line) => `die-outside-bug-in-runbooks ${file}:${line}`,
         ),
@@ -1089,10 +1095,16 @@ describe("invisible-class-outside-owner", () => {
       "blocks/command/x.ts": code,
       "packages/core/src/x.test.ts": code,
       "packages/core/src/test-utils/secretLeaks.ts": code,
+      "packages/ui/src/test-utils/x.ts": code,
+      "packages/ui/src/test-utils/test-dom.ts": code,
       ...Object.fromEntries(owners.map((owner) => [owner, code])),
     }).filter((f) => f.rule === "invisible-class-outside-owner")
     expect(brief(found)).toEqual(
-      ["blocks/command/x.ts", "packages/core/src/x.ts"].flatMap((file) =>
+      [
+        "blocks/command/x.ts",
+        "packages/core/src/x.ts",
+        "packages/ui/src/test-utils/test-dom.ts",
+      ].flatMap((file) =>
         flagged.map((_, at) => `invisible-class-outside-owner ${file}:${at + 1}`),
       ),
     )

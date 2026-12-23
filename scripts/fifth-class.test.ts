@@ -12,6 +12,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { CHECKED_TEST_SUPPORT } from "./checked-test-support.ts"
 import { PACKAGES } from "./packages.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
@@ -27,6 +28,8 @@ const CLIENTS = [
 ]
 
 const TEST_SUPPORT = /\.test\.tsx?$|\/test-utils\//
+const isTestSupport = (file: string): boolean =>
+  TEST_SUPPORT.test(file) && !CHECKED_TEST_SUPPORT.has(file)
 
 /** Each choice by class, by its file and declaration: no check finds one that leaves the rest to an else, so each is listed by hand. */
 const CHOICES = [
@@ -305,7 +308,7 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
             .filter(
               ({ file }) =>
                 !edited.has(file) &&
-                !TEST_SUPPORT.test(file) &&
+                !isTestSupport(file) &&
                 !CLIENTS.some((client) => file.startsWith(client)),
             )
             .map(({ file }) => file),
