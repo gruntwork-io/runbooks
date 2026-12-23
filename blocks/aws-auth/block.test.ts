@@ -11,6 +11,7 @@ import type { BlockView, EngineClient, WatchMode } from "@runbooks/core/protocol
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { once, openTrusted, type TrustedSession } from "@runbooks/core/test-utils/credentialSession"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { memorySessionDatabase } from "@runbooks/core/test-utils/TestSessionDatabase"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -449,6 +450,7 @@ const trusted = <A>(
   use: (s: Opened) => Effect.Effect<A, unknown>,
   environment: Record<string, string> = {},
   watch?: WatchMode,
+  { aws = AWS_FAKE, database = memorySessionDatabase() } = {},
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb", "/state"])
   return Effect.runPromise(
@@ -477,11 +479,11 @@ const trusted = <A>(
             processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...environment },
           }),
         ),
-        Effect.provide(fakeCredentialProviders({ aws: AWS_FAKE })),
+        Effect.provide(fakeCredentialProviders({ aws })),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(makeTestGitClient()),
-        Effect.provide(testSessionStore()),
+        Effect.provide(testSessionStore({ database })),
         Effect.provide(makeTestSpawner()),
         Effect.provide(Layer.succeed(FileSystem, fs)),
       ),
@@ -2132,6 +2134,54 @@ describe("AwsAuth across a reload", () => {
       {},
       "runbook",
     )
+  })
+})
+
+describe("AwsAuth in a session opened again", () => {
+  it("says who signed in, by credentials and the account's alias, for a login saved with its region alone or with every output", async () => {
+    const { identity: _, ...regionAlone } = {
+      ...AWS_FAKE,
+      fieldNames: { defaultRegion: "AWS_REGION" },
+    }
+    const runbook =
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} ssoAccountId="111111111111" ssoRoleName="Admin" />'
+    for (const [aws, saved] of [
+      [regionAlone, ["AWS_REGION"]],
+      [AWS_FAKE, Object.keys(typedUserOutputs("us-east-1"))],
+    ] as const) {
+      const database = memorySessionDatabase()
+      const before = await trusted(
+        runbook,
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "aws", "SignedOut")
+            yield* s.client.ActOnCredential({
+              session: s.session,
+              block: blockId("aws"),
+              action: {
+                _tag: "SignIn",
+                method: "sso",
+                fields: { ssoStartUrl: Redacted.make("https://example.awsapps.com/start") },
+              },
+            })
+            return yield* once(s, "aws", "Ready")
+          }),
+        {},
+        undefined,
+        { aws, database },
+      )
+      expect(Object.keys(before.outputs ?? {})).toEqual(expect.arrayContaining([...saved]))
+      expect(before.outputs?.["AWS_ACCOUNT_ID"] === undefined).toBe(aws === regionAlone)
+
+      const after = await trusted(runbook, (s) => once(s, "aws", "Ready"), {}, undefined, {
+        database,
+      })
+      expect(after.outputs).toMatchObject({
+        ...typedUserOutputs("us-east-1"),
+        AWS_PRINCIPAL_ARN: { value: expect.stringContaining(":assumed-role/") },
+        AWS_ROLE_NAME: { value: "Admin" },
+      })
+    }
   })
 })
 

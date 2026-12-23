@@ -1055,6 +1055,103 @@ describe("the common auth view", () => {
       expect(described()).toEqual(["RU+2066"])
       expect(document.body.textContent).not.toMatch(/[\u200B\u202E\u2066]/u)
     })
+
+    it("moves over its rows with the arrow keys, Home and End, tells a screen reader which one it is on, and Escape leaves the picked row", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(DETAILED)],
+        defaultMethod: "gcloud",
+      })
+      list().focus()
+      await user.keyboard("{Enter}")
+      const on = () => {
+        const row = document.getElementById(search().getAttribute("aria-activedescendant") ?? "")
+        expect(row?.getAttribute("aria-selected")).toBe("true")
+        return row?.getAttribute("aria-label")
+      }
+      const steps: Array<string | null | undefined> = []
+      for (const key of ["{End}", "{ArrowUp}", "{Home}", "{ArrowDown}"]) {
+        await user.keyboard(key)
+        steps.push(on())
+      }
+      expect(steps).toEqual([
+        "stage, Project acme-staging-dev",
+        `prod, Project acme-prod, ${OPS}`,
+        "dev (active), Project acme-dev · us-central1",
+        "No configuration",
+      ])
+      await user.keyboard("staging")
+      expect(names()).toEqual(["stage, Project acme-staging-dev"])
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(document.activeElement).toBe(list())
+      expect(list().textContent).toBe("dev (active)Project acme-dev · us-central1")
+      expect(sent).toEqual([])
+    })
+
+    it("doesn't sign in on Enter in the search, with a row found or none", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(DETAILED)],
+        defaultMethod: "gcloud",
+      })
+      await user.click(list())
+      await user.type(search(), "nowhere{Enter}")
+      expect(screen.getByRole("dialog").textContent).toContain("Nothing matches.")
+      await user.clear(search())
+      await user.type(search(), "staging{Enter}")
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(list().textContent).toBe("stageProject acme-staging-dev")
+      expect(sent).toEqual([])
+    })
+
+    it("tells apart two rows that read alike, and takes a search's quotes and brackets as they are", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [
+          gcloud([
+            { value: "a", label: "same", detail: "Project p" },
+            { value: "b", label: "same", detail: "Project p" },
+            { value: 'q"[.*]\\', label: 'q"[.*]\\', detail: "Project p" },
+          ]),
+        ],
+        defaultMethod: "gcloud",
+      })
+      await user.click(list())
+      await user.click(screen.getAllByRole("option", { name: "same, Project p" })[1] as HTMLElement)
+      await user.click(list())
+      expect(
+        screen.getAllByRole("option").map((option) => option.getAttribute("aria-checked")),
+      ).toEqual(["false", "false", "true", "false"])
+      await user.type(search(), ".*")
+      expect(names()).toEqual(['q"[.*]\\, Project p'])
+      await user.clear(search())
+      await user.type(search(), '"[[.')
+      await user.keyboard("{Enter}")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: 'q"[.*]\\' }])
+    })
+
+    it("keeps a picked row picked over a sign-in that is refused", async () => {
+      const user = userEvent.setup()
+      const form = { _tag: "SignedOut", methods: [gcloud(DETAILED)], defaultMethod: "gcloud" }
+      const { sent, move } = lived(form)
+      await user.click(list())
+      await user.click(screen.getByRole("option", { name: /^prod/ }))
+      await click("Authenticate")
+      move({ _tag: "SigningIn", method: "gcloud", waiting: false })
+      move({
+        ...form,
+        lastError: { _tag: "CredentialError", kind: "notSignedIn", message: "Refused." },
+      })
+      expect(list().textContent).toBe("prodProject acme-prod")
+      expect(described()).toEqual([OPS])
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "prod" }, { configuration: "prod" }])
+    })
   })
 
   it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {
