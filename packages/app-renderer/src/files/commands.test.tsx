@@ -153,7 +153,7 @@ describe("Show generated files", () => {
       "Open a runbook to get started.",
     )
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Navigate")).toEqual([])
+    expect(groupRows("Navigate")).toEqual(["Find in page…Ctrl+F"])
   })
 
   it("when wide, shows the Files panel after Find in page…, and Hide generated files hides it", async () => {
