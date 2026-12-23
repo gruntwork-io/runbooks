@@ -1998,9 +1998,11 @@ describe("parseRunbook", () => {
         withScripts(`<Sh id="b" command='echo ${references.join(" ")}' />`),
       )
       expect(warnings).toHaveLength(MAX_WARNINGS + 1)
-      expect(warnings.at(-1)?.message).toBe(
-        "And 2 more references in scripts from here on, not listed one by one.",
-      )
+      expect(warnings.at(-1)).toMatchObject({
+        message: "And 2 more references in scripts from here on, not listed one by one.",
+        rest: 2,
+      })
+      expect(warnings.slice(0, -1).filter((warning) => "rest" in warning)).toEqual([])
     })
 
     it("builds no more warnings for a script file of 62,500 references than it lists, and counts the rest", () => {
@@ -2014,6 +2016,7 @@ describe("parseRunbook", () => {
       expect(warnings.at(-1)?.message).toBe(
         `And ${references - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
       )
+      expect(warnings.at(-1)?.rest).toBe(references - MAX_WARNINGS)
     })
 
     it("reads a script file once, however many blocks name it, and counts each block's references", () => {

@@ -1,6 +1,7 @@
 import { byPlace, type ConfigError, MAX_ERRORS } from "@runbooks/core/document/configError"
 import { restMessage } from "@runbooks/core/document/foundErrors"
 import { markedOneLine, markedOneLineWithin } from "@runbooks/core/document/invisible"
+import { tallyProblems } from "@runbooks/core/document/issueGroups"
 import { blockErrorLine } from "@runbooks/core/document/place"
 
 export interface ErroredBlock {
@@ -34,9 +35,6 @@ export interface DocumentErrors {
   readonly lines: ReadonlyArray<string>
 }
 
-export const countErrors = (errors: ReadonlyArray<ConfigError>): number =>
-  errors.reduce((sum, { rest }) => sum + (rest ?? 1), 0)
-
 export function documentErrors(
   blocks: ReadonlyArray<ErroredBlock>,
   runbook: string,
@@ -61,7 +59,7 @@ export function documentErrors(
   const errors = entries.map(({ error }) => error)
   return {
     errors,
-    total: countErrors(errors),
+    total: tallyProblems(errors).errors,
     lines: [
       ...shown.map(({ tag, error }) => markedOneLine(blockErrorLine(tag, error, runbook))),
       ...(last === undefined || rest === 0

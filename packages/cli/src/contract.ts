@@ -269,6 +269,8 @@ export const ValidateReport = Schema.Struct({
   runbooks: Schema.Array(
     Schema.Struct({
       path: Schema.String,
+      errorCount: Count,
+      warningCount: Count,
       errors: ReportedErrors,
       warnings: Schema.Array(ConfigWarning),
     }),

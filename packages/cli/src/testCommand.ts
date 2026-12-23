@@ -12,6 +12,7 @@ import {
 } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
+import { tallyProblems } from "@runbooks/core/document/issueGroups"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
@@ -253,7 +254,7 @@ export const test = <R extends Registry>(
         passed: count("passed"),
         failed,
         skipped: count("skipped"),
-        warnings: runbooks.reduce((n, r) => n + r.warnings.length, 0),
+        warnings: runbooks.reduce((n, r) => n + tallyProblems(r.warnings).warnings, 0),
       },
       ...(fuzzed ? { fuzzSeed } : {}),
       ...(failure === undefined ? {} : { failure }),
