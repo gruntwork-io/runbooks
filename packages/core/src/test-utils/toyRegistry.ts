@@ -25,6 +25,7 @@ import {
   PatternText,
   PlainRule,
   regexRule,
+  Suggest,
   type Validation,
 } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
@@ -277,6 +278,7 @@ export const ToyField = Schema.Union([
     ...toyFields,
     multiline: Schema.optionalKey(Schema.Literal(true)),
     markdown: Schema.optionalKey(Schema.Literal(true)),
+    suggest: Schema.optionalKey(Suggest),
   }).check(
     // A decode of a union would report markdown's problems with every string field's, so one struct checks them.
     Schema.makeFilter(
@@ -302,6 +304,7 @@ export const ToyField = Schema.Union([
     type: Schema.Literal("list"),
     ...toyFields,
     items: Schema.optionalKey(ListItems),
+    suggest: Schema.optionalKey(Suggest),
   }),
   Schema.Struct({
     type: Schema.Literal("map"),
@@ -326,8 +329,10 @@ const toField = (field: ToyField): Field => {
     validations: (field.validations ?? []).map(ruleOf),
   }
   if (filled.type !== "string") return filled
-  const { markdown, ...text } = filled
-  return markdown === true ? { ...text, sensitive: false, multiline: true, markdown } : text
+  const { markdown, suggest, ...text } = filled
+  return markdown === true
+    ? { ...text, sensitive: false, multiline: true, markdown }
+    : { ...text, ...(suggest === undefined ? {} : { suggest }) }
 }
 
 export const toyFormSpec = (fields: ReadonlyArray<ToyField>): FormSpec => ({

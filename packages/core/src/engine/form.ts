@@ -939,6 +939,12 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
       return typedView(field, checked.options, common, suggestViewOf(field, sources))
     })
 
+export const isReadOnly = (form: Form, sources: FormSources, name: string): boolean =>
+  check(form, sources).some(
+    ({ field, inherited }) =>
+      field.name === name && accessOf(field, inherited).readOnly !== undefined,
+  )
+
 type SuggestView = NonNullable<Extract<FieldView, { readonly type: "string" }>["suggest"]>
 
 function suggestViewOf(field: Field, sources: FormSources): SuggestView | undefined {

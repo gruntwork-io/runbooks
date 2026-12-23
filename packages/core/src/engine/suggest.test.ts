@@ -1,0 +1,547 @@
+import { describe, expect, it } from "bun:test"
+import { DateTime, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
+import {
+  BlockId,
+  CredentialError,
+  type CredentialErrorKind,
+  defineTask,
+  type SuggestList,
+} from "@runbooks/blocks-core/contract"
+import type { CredentialAction } from "../credential/lifecycle.ts"
+import type { CredentialEnv, Identity, ProviderInfo, Target } from "../credential/provider.ts"
+import {
+  type ProviderCall,
+  type ScriptedProvider,
+  testCredentialProviders,
+} from "../test-utils/TestCredentialProviders.ts"
+import { settle } from "../test-utils/settle.ts"
+import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
+import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { FileSystem } from "../services/FileSystem.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asCredential } from "../test-utils/views.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
+import { EngineHandlers } from "./handlers.ts"
+import { makeInProcessClient } from "./inProcess.ts"
+import { type EngineClient, Forbidden, LIMITS, SuggestRefused } from "./protocol.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const SECRET = "key-SECRET-0001"
+const blockId = Schema.decodeSync(BlockId)
+
+const SIGN_IN = { _tag: "SignIn" as const, block: blockId("cloud") }
+
+const LISTS: { readonly [list: string]: SuggestList } = {
+  account: { from: "targets", current: { id: "account" } },
+  role: { from: "targets", under: "account" },
+  team: { from: "targets" },
+  region: { from: "choices", under: "account" },
+}
+
+const keys = defineTask({
+  name: "Keys",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: [],
+  outputs: () => ({ secretKey: { sensitive: true } }),
+  paths: () => ({}),
+  run: () => Stream.make({ _tag: "Output" as const, key: "secretKey", value: SECRET }),
+  instruction: () => [],
+})
+
+const registry = {
+  ...TOY_REGISTRY,
+  Keys: keys,
+  CloudLogin: {
+    ...TOY_REGISTRY.CloudLogin,
+    envNames: ["CLOUD_TOKEN"],
+    outputs: () => ({ principal: { sensitive: false }, account: { sensitive: false } }),
+    suggests: () => ({ lists: LISTS, principal: "principal" }),
+  },
+}
+
+const INFO: ProviderInfo = {
+  methods: [{ name: "sso", label: "SSO", fields: [] }],
+  levels: [
+    { name: "account", label: "Account", chosen: "afterSignIn" },
+    { name: "role", label: "Role", chosen: "afterSignIn" },
+  ],
+  sources: [],
+  requirements: [],
+  names: ["CLOUD_TOKEN", "principal", "account"],
+}
+
+const ACCOUNTS: ReadonlyArray<Target> = [
+  { id: "111", name: "production" },
+  { id: "222", name: "staging" },
+]
+
+const identityAt = (account: string, principal = "ada@example.com"): Identity => ({
+  principal,
+  kind: "user",
+  method: "sso",
+  targets: {
+    account: ACCOUNTS.find(({ id }) => id === account) ?? { id: account, name: account },
+    role: { id: "Admin", name: "Admin" },
+  },
+})
+
+const envOf = (values: Readonly<Record<string, string>>, expiresAt?: number): CredentialEnv => ({
+  values: Object.entries(values).map(([name, value]) => ({
+    name,
+    value: Redacted.make(value),
+    sensitive: false,
+    to: ["output" as const],
+    file: false,
+  })),
+  expiresAt: Option.map(Option.fromUndefinedOr(expiresAt), (at) => DateTime.makeUnsafe(at)),
+})
+
+const refusal = (kind: CredentialErrorKind, message = `the cloud said ${kind}`) =>
+  Effect.fail(new CredentialError({ kind, message }))
+
+const signedInAt = (account: string, principal?: string): ScriptedProvider => ({
+  info: INFO,
+  signIn: () =>
+    Stream.make({ _tag: "SignedIn" as const, identity: identityAt(account, principal) }),
+  targets: (level) =>
+    Effect.succeed(
+      level === "account"
+        ? ACCOUNTS
+        : [
+            { id: "Admin", name: "Admin" },
+            { id: "ReadOnly", name: "Read only" },
+          ],
+    ),
+  select: ({ account: to }) => Effect.succeed(identityAt(to ?? "111", principal)),
+  env: Effect.succeed(envOf({ principal: principal ?? "ada@example.com", account })),
+})
+
+const suggests = (list: string, more: Readonly<Record<string, string>> = {}) => ({
+  provider: "cloud",
+  list,
+  value: "id",
+  ...more,
+})
+
+const FIELDS = [
+  { name: "Plain", type: "string" },
+  { name: "Account", type: "string", suggest: suggests("account") },
+  { name: "AccountName", type: "string", suggest: suggests("account", { value: "name" }) },
+  { name: "Role", type: "string", suggest: suggests("role") },
+  { name: "RoleOf", type: "string", suggest: suggests("role", { parent: "{{ .Account }}" }) },
+  { name: "Team", type: "string", suggest: suggests("team") },
+  { name: "Region", type: "string", suggest: suggests("region") },
+  { name: "Elsewhere", type: "string", suggest: { ...suggests("account"), provider: "other" } },
+  { name: "Who", type: "string", suggest: suggests("principal") },
+  { name: "Locked", type: "string", locked: true, suggest: suggests("account") },
+]
+
+const PAGE = `<CloudLogin id="cloud" detect={false} />
+
+<Keys id="keys" />
+
+<Form id="form" suggestFrom={["cloud"]}>
+
+\`\`\`yaml
+${JSON.stringify(FIELDS)}
+\`\`\`
+
+</Form>
+`
+
+interface Page {
+  readonly calls: ReadonlyArray<ProviderCall>
+  readonly trust: Effect.Effect<unknown, unknown>
+  readonly asks: (field: string, query?: string, block?: string) => Asked
+  readonly save: (text: string) => Effect.Effect<unknown, unknown>
+  readonly act: (action: CredentialAction) => Effect.Effect<unknown, unknown>
+  readonly until: (tag: string) => Effect.Effect<void, unknown>
+  readonly signIn: Effect.Effect<void, unknown>
+  readonly signInFromKeys: Effect.Effect<void, unknown>
+}
+
+type Asked = ReturnType<EngineClient["Suggest"]>
+
+const withPage = <A, E>(
+  script: ScriptedProvider,
+  use: (page: Page) => Effect.Effect<A, E>,
+  options: { readonly page?: string; readonly instructionMode?: true; readonly as?: "agent" } = {},
+): Promise<A> => {
+  const calls: ProviderCall[] = []
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        const opened = yield* person.OpenSession({ path: RUNBOOK })
+        if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
+        const { session, trust } = opened.session
+        const files = yield* FileSystem
+        const reloads = yield* RunbookReloads
+        const cloud = { session, block: blockId("cloud") }
+        const act = (action: CredentialAction) => person.ActOnCredential({ ...cloud, action })
+        const until = (tag: string) =>
+          Effect.gen(function* () {
+            for (let look = 0; look < 100; look++) {
+              const { credential } = asCredential(yield* person.GetBlock(cloud))
+              if (credential?._tag === tag) return
+              yield* settle
+            }
+            throw new Error(`the sign-in never came to ${tag}`)
+          })
+        return yield* use({
+          calls,
+          trust: person.TrustSession({ session, hash: trust.hash }),
+          asks: (field, query = "", block = "form") =>
+            (options.as === "agent" ? agent : person).Suggest({
+              session,
+              block: blockId(block),
+              field,
+              query,
+            }),
+          save: (text) =>
+            Effect.gen(function* () {
+              yield* files.writeFile(RUNBOOK, text)
+              return yield* reloads.reload(session, "read")
+            }),
+          act,
+          until,
+          signIn: Effect.gen(function* () {
+            yield* person.TrustSession({ session, hash: trust.hash })
+            yield* until("SignedOut")
+            yield* act({ _tag: "SignIn", method: "sso", fields: {} })
+            yield* until("Ready")
+          }),
+          signInFromKeys: Effect.gen(function* () {
+            yield* person.TrustSession({ session, hash: trust.hash })
+            yield* person.RunBlock({ session, block: blockId("keys") })
+            yield* until("Found")
+            yield* act({ _tag: "Confirm" })
+            yield* until("Ready")
+          }),
+        })
+      }).pipe(
+        Effect.provide(
+          EngineHandlers.pipe(
+            Layer.provideMerge(
+              Engine.layer({
+                registry,
+                appVersion: "0.36.0",
+                workingFolders: "/work",
+                stateFolders: "/state",
+                processEnvironment: {},
+              }),
+            ),
+            Layer.provideMerge(
+              testSettingsStore({
+                agentAccess: true,
+                ...(options.instructionMode === undefined ? {} : { instructionMode: true }),
+              }),
+            ),
+            Layer.provideMerge(makeTestBoilerplate()),
+            Layer.provideMerge(makeTestGitClient()),
+            Layer.provide(testCredentialProviders({ cloud: () => script }, calls)),
+            Layer.provide(testSessionStore()),
+            Layer.provideMerge(makeTestFileSystem({ [RUNBOOK]: options.page ?? PAGE })),
+            Layer.provideMerge(TestClock.layer()),
+          ),
+        ),
+      ),
+    ),
+  )
+}
+
+const listCalls = (calls: ReadonlyArray<ProviderCall>) =>
+  calls.flatMap(({ method, args }) =>
+    method === "targets"
+      ? [[method, args[0], Option.getOrNull(args[1] as Option.Option<string>)]]
+      : [],
+  )
+
+const items = (...of: ReadonlyArray<readonly [value: string, label: string, detail?: string]>) => ({
+  _tag: "Items" as const,
+  items: of.map(([value, label, detail]) => ({
+    value,
+    label,
+    ...(detail === undefined ? {} : { detail }),
+  })),
+  more: false,
+})
+
+describe("what a field suggests from a sign-in", () => {
+  it("lists a level's targets, and gives the field the id or the name, as the author asks", () =>
+    withPage(signedInAt("111"), ({ asks, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        expect(yield* asks("Account")).toEqual(
+          items(["111", "production", "111"], ["222", "staging", "222"]),
+        )
+        expect(yield* asks("AccountName")).toEqual(
+          items(["production", "production", "111"], ["staging", "staging", "222"]),
+        )
+      }),
+    ))
+
+  it("lists a level under the login's own target", () =>
+    withPage(signedInAt("111"), ({ asks, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        expect(yield* asks("Role")).toEqual(
+          items(["Admin", "Admin"], ["ReadOnly", "Read only", "ReadOnly"]),
+        )
+        expect(listCalls(calls)).toEqual([["targets", "role", "111"]])
+      }),
+    ))
+
+  it("puts the items a query starts before the others, in any case, and says when more match than it sends", () =>
+    withPage(
+      {
+        ...signedInAt("111"),
+        targets: () =>
+          Effect.succeed([
+            { id: "1", name: "old-Prod" },
+            { id: "2", name: "PROD" },
+            { id: "prod-3", name: "third" },
+            { id: "4", name: "dev" },
+            ...Array.from({ length: LIMITS.maxSuggestions }, (_, at) => ({
+              id: `x${at}`,
+              name: `many-${at}`,
+            })),
+          ]),
+      },
+      ({ asks, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          expect(yield* asks("Account", " pROd ")).toEqual(
+            items(["2", "PROD", "2"], ["prod-3", "third", "prod-3"], ["1", "old-Prod", "1"]),
+          )
+          expect(yield* asks("Account", "many")).toMatchObject({ more: false })
+          const all = yield* asks("Account")
+          expect(all).toMatchObject({ more: true })
+          expect(all._tag === "Items" && all.items).toHaveLength(LIMITS.maxSuggestions)
+        }),
+    ))
+})
+
+describe("a list that isn't there", () => {
+  it("is not offered, with no call, where the provider has no such level", () =>
+    withPage(signedInAt("111"), ({ asks, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        for (const field of ["Team", "Region", "RoleOf"])
+          expect(yield* asks(field)).toEqual({ _tag: "NotOffered" })
+        expect(listCalls(calls)).toEqual([])
+      }),
+    ))
+
+  it("is not offered, before the sign-in too, for who signed in and for a field no one can type in", () =>
+    withPage(signedInAt("111"), ({ asks, calls, signIn, trust }) =>
+      Effect.gen(function* () {
+        yield* trust
+        for (const ready of [Effect.void, signIn]) {
+          yield* ready
+          for (const field of ["Who", "Locked"])
+            expect(yield* asks(field)).toEqual({ _tag: "NotOffered" })
+        }
+        expect(listCalls(calls)).toEqual([])
+      }),
+    ))
+
+  it("waits for the sign-in, before it and once it is signed out", () =>
+    withPage(signedInAt("111"), ({ act, asks, calls, signIn, trust, until }) =>
+      Effect.gen(function* () {
+        yield* trust
+        yield* until("SignedOut")
+        expect(yield* asks("Account")).toEqual(SIGN_IN)
+        yield* signIn
+        expect(yield* asks("Account")).toMatchObject({ _tag: "Items" })
+        yield* act({ _tag: "SignOut" })
+        yield* until("SignedOut")
+        expect(yield* asks("Account")).toEqual(SIGN_IN)
+        expect(listCalls(calls)).toHaveLength(1)
+      }),
+    ))
+
+  it("is read from the sign-in still, after a reload that moved it down the page", () =>
+    withPage(signedInAt("111"), ({ asks, save, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        expect(yield* save(`<Keys id="above" />\n\n${PAGE}`)).toEqual({ _tag: "Reloaded" })
+        expect(yield* asks("Account")).toMatchObject({ _tag: "Items" })
+      }),
+    ))
+
+  it.each(["notSignedIn", "expired"] as const)(
+    "asks for the sign-in when the provider answers %s, and leaves the sign-in as it is",
+    (kind) =>
+      withPage({ ...signedInAt("111"), targets: () => refusal(kind) }, ({ asks, signIn, until }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          expect(yield* asks("Account")).toEqual(SIGN_IN)
+          yield* settle
+          yield* until("Ready")
+        }),
+      ),
+  )
+
+  it("says why the provider refused, without what the sign-in was given", () =>
+    withPage(
+      {
+        ...signedInAt("111"),
+        targets: () =>
+          refusal("accessDenied", "needs compute.regions.list\u202E, token=abcdefgh12345678"),
+      },
+      ({ asks, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          expect(yield* asks("Account")).toEqual({
+            _tag: "Unavailable",
+            message: "needs compute.regions.list[U+202E], token=[REDACTED]",
+          })
+        }),
+    ))
+
+  it("gives the login's own target, and why, where the provider's targets are fixed", () =>
+    withPage(
+      { ...signedInAt("111"), targets: () => refusal("invalidParams", "the account is fixed") },
+      ({ asks, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          expect(yield* asks("Account")).toEqual({
+            ...items(["111", "production", "111"]),
+            note: "the account is fixed",
+          })
+        }),
+    ))
+
+  it("answers for a provider that breaks, and reads another list after it", () =>
+    withPage(
+      {
+        ...signedInAt("111"),
+        targets: (level) =>
+          level === "account" ? Effect.die(new Error("boom")) : Effect.succeed([]),
+      },
+      ({ asks, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          expect(yield* asks("Account")).toEqual({
+            _tag: "Unavailable",
+            message: "The credential provider stopped with an unexpected error: boom",
+          })
+          expect(yield* asks("Role")).toEqual(items())
+        }),
+    ))
+})
+
+describe("who may ask, and for what", () => {
+  it("is refused to an agent, as a command only a person sends", () =>
+    withPage(
+      signedInAt("111"),
+      ({ asks, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          const refused = yield* Effect.flip(asks("Account"))
+          expect(refused).toBeInstanceOf(Forbidden)
+          expect(refused).toMatchObject({ reason: "personOnly", command: "Suggest" })
+          expect(listCalls(calls)).toEqual([])
+        }),
+      { as: "agent" },
+    ))
+
+  it("is refused in instruction mode, and before the runbook is trusted", async () => {
+    await withPage(
+      signedInAt("111"),
+      ({ asks }) =>
+        Effect.gen(function* () {
+          expect(yield* Effect.flip(asks("Account"))).toMatchObject({ _tag: "InstructionModeOn" })
+        }),
+      { instructionMode: true },
+    )
+    await withPage(signedInAt("111"), ({ asks, calls }) =>
+      Effect.gen(function* () {
+        const refused = yield* Effect.flip(asks("Account"))
+        expect(refused).toBeInstanceOf(SuggestRefused)
+        expect(refused).toMatchObject({ reason: "notTrusted", block: "form" })
+        expect(calls).toEqual([])
+      }),
+    )
+  })
+
+  it("is refused for a field that suggests nothing: one with no list, one whose sign-in the block names none of, and one it hasn't", () =>
+    withPage(signedInAt("111"), ({ asks, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        for (const field of ["Plain", "Elsewhere", "Nowhere"])
+          expect(yield* Effect.flip(asks(field))).toMatchObject({ reason: "noSuggest" })
+      }),
+    ))
+
+  it("is refused for a block with no form, and for a form with a configuration error", () =>
+    withPage(
+      signedInAt("111"),
+      ({ asks, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          for (const block of ["keys", "cloud", "form"])
+            expect(yield* Effect.flip(asks("Account", "", block))).toMatchObject({
+              _tag: "SuggestRefused",
+              reason: "noSuggest",
+              block,
+            })
+        }),
+      { page: PAGE.replace('suggestFrom={["cloud"]}', 'suggestFrom={["keys"]}') },
+    ))
+})
+
+describe("a hidden value", () => {
+  const KEYED = PAGE.replace("detect={false}", 'keysFrom="keys"')
+
+  it("leaves out an item that holds one, whichever text holds it, and says the list has more", () =>
+    withPage(
+      {
+        ...signedInAt("111"),
+        detect: () => Effect.succeed(Option.some({ identity: identityAt("111"), source: "keys" })),
+        targets: () =>
+          Effect.succeed([
+            { id: "eu", name: "Europe" },
+            { id: `x-${SECRET}`, name: "one" },
+            { id: "two", name: `of ${SECRET}` },
+            { id: "three", name: "<redacted>" },
+          ]),
+      },
+      ({ asks, signInFromKeys }) =>
+        Effect.gen(function* () {
+          yield* signInFromKeys
+          const shown = yield* asks("Account")
+          expect(shown).toEqual({ ...items(["eu", "Europe", "eu"]), more: true })
+        }),
+      { page: KEYED },
+    ))
+
+  it("keeps one out of the reason a level's targets are fixed", () =>
+    withPage(
+      {
+        ...signedInAt("111"),
+        detect: () => Effect.succeed(Option.some({ identity: identityAt("111"), source: "keys" })),
+        targets: () => refusal("invalidParams", `The keys ${SECRET} fix the account.`),
+      },
+      ({ asks, signInFromKeys }) =>
+        Effect.gen(function* () {
+          yield* signInFromKeys
+          expect(yield* asks("Account")).toEqual({
+            ...items(["111", "production", "111"]),
+            note: "The keys <redacted> fix the account.",
+          })
+        }),
+      { page: KEYED },
+    ))
+})

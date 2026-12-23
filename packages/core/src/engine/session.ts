@@ -71,6 +71,7 @@ import {
   type Field,
   type FieldValue,
   type FormSpec,
+  suggestOf,
   templateText,
 } from "@runbooks/blocks-core/form"
 import {
@@ -142,6 +143,7 @@ import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
 import { tickedItemsIn, tickedTree } from "../document/ticks.ts"
 import { nearest } from "../document/nearest.ts"
+import { signInFor, suggestsOfSignIn } from "../document/suggestFrom.ts"
 import { blockName } from "../document/graph.ts"
 import {
   namedFileLocation,
@@ -210,6 +212,9 @@ import {
   type NextFilesVersion,
   LookupRefused,
   type LookupRefusal,
+  SuggestRefused,
+  type SuggestRefusal,
+  type SuggestReply,
   type NextRun,
   type NextRunScript,
   type NextRunVersion,
@@ -261,6 +266,7 @@ import {
   sameEntered,
   linkedFieldsOf,
   isReadable,
+  isReadOnly,
   optionsWaitFor,
   fieldsReading,
   namesSecret,
@@ -289,6 +295,7 @@ import {
 import { type RoleRead, roleIdOf } from "./roleIds.ts"
 import { statusOf as credentialStatus } from "./credentialMachine.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
+import { suggestionsIn } from "./suggestions.ts"
 import {
   type BaseEnvironment,
   buildRunEnv,
@@ -2647,6 +2654,10 @@ export interface Session {
     logLimit: number | undefined,
   ) => Effect.Effect<BlockView, UnknownBlock>
   readonly getScriptFiles: (block: BlockId) => Effect.Effect<ScriptFiles, UnknownBlock>
+  readonly suggest: (
+    block: BlockId,
+    ask: { readonly field: string; readonly query: string },
+  ) => Effect.Effect<SuggestReply, UnknownBlock | InstructionModeOn | SuggestRefused>
   readonly lookup: (
     block: BlockId,
     request: Schema.Json,
@@ -4054,10 +4065,7 @@ const openSession = Effect.fnUntraced(function* (
         return slot !== undefined && earlierRunOf(slot)
       },
       suggestedBy: (provider) =>
-        node?.shared.suggestFrom?.find((named) => {
-          const { node: signIn } = slots.find((candidate) => candidate.id === named) ?? {}
-          return signIn?.class === "credential" && signIn.block.provider === provider
-        }),
+        node === undefined ? undefined : signInFor(document.blocks, node.shared, provider)?.id,
       sensitive: (named) => {
         if (node === undefined) return false
         if (named._tag === "Output") {
@@ -7648,6 +7656,50 @@ const openSession = Effect.fnUntraced(function* (
                     language: scriptLanguageOf(scripted, held.text),
                   }),
                 ),
+        })
+      }),
+
+    // Takes no lock, so a list never waits behind a command that holds it.
+    suggest: (block, { field: named, query }) =>
+      Effect.gen(function* () {
+        yield* takenNow({ _tag: "Suggest" })
+        const slot = yield* byId(block)
+        const refuse = (reason: SuggestRefusal, message: string) =>
+          new SuggestRefused({ block, reason, message })
+        const form = formNowAt(slot.index) ?? []
+        const field = form.find((entry) => entry.field.name === named)?.field
+        const suggest = field === undefined ? undefined : suggestOf(field)
+        const signIn =
+          suggest === undefined
+            ? undefined
+            : signInFor(document.blocks, slot.node.shared, suggest.provider)
+        if (suggest === undefined || signIn === undefined)
+          return yield* refuse("noSuggest", `${block} suggests nothing for "${said(named)}".`)
+        if (trust._tag === "Untrusted")
+          return yield* refuse(
+            "notTrusted",
+            `${block} suggests values only once you trust this runbook.`,
+          )
+        const { id: from } = signIn
+        const suggests = suggestsOfSignIn(signIn)
+        const list =
+          suggests !== undefined && Object.hasOwn(suggests.lists, suggest.list)
+            ? suggests.lists[suggest.list]
+            : undefined
+        if (
+          (suggests !== undefined && list === undefined) ||
+          isReadOnly(form, formSourcesOf(slot.index), named)
+        )
+          return { _tag: "NotOffered" }
+        const login = credentials.login(signIn.index)
+        if (list === undefined || login === undefined) return { _tag: "SignIn", block: from }
+        if (suggest.parent !== undefined) return { _tag: "NotOffered" }
+        return yield* suggestionsIn(login, {
+          block: from,
+          name: suggest.list,
+          list,
+          value: suggest.value,
+          query,
         })
       }),
 

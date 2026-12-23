@@ -100,6 +100,7 @@ import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import { characterCount } from "../services/ProcessSpawner.ts"
 import { type Held, hold, redacted, reveal } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
+import type { Login } from "./suggestions.ts"
 
 const START_MARGIN_MILLIS = 10_000
 export const PROVIDER_CALL_TIMEOUT_MILLIS = CREDENTIAL_CALL_BOUNDS.call + START_MARGIN_MILLIS
@@ -1182,6 +1183,7 @@ export interface Credentials {
   readonly sourceSecrets: (index: number) => ReadonlySet<string>
   readonly actedAt: (index: number) => number | undefined
   readonly outputs: (index: number) => ReadonlyMap<string, Held<string>> | undefined
+  readonly login: (index: number) => Login | undefined
   readonly reload: (
     next: ReadonlyArray<CredentialSlot>,
     kept: ReadonlySet<BlockId>,
@@ -3788,6 +3790,23 @@ export function makeCredentials(
         },
         { discard: true },
       ),
+
+    login: (index) => {
+      const credential = credentials.get(index)
+      if (credential?.state?._tag !== "Ready" || Option.isNone(credential.opened)) return undefined
+      const { state } = credential
+      const { info, provider } = credential.opened.value
+      const scrub = scrubberOf(credential)
+      const called = <A>(call: Effect.Effect<A, CredentialError>) =>
+        Effect.catchCause(bounded(call), (cause) => Effect.fail(errorOf(cause)))
+      return {
+        info,
+        identity: state.identity,
+        targets: (level, parent) => called(provider.targets(level, parent, Option.none())),
+        hides: (text) => text.includes(MASK) || scrub(text) !== text,
+        words: (text) => refusedWords(text, scrub),
+      }
+    },
 
     outputs: (index) => {
       const credential = at(index)

@@ -191,6 +191,8 @@ export const LIMITS = {
   maxLookupReplyChars: 524_288,
   lookupTimeLimitMillis: 60_000,
   maxLookupsInFlight: 4,
+  maxSuggestQueryChars: 256,
+  maxSuggestions: 50,
   /** GitHub's limit on a pull request's body; counted here in UTF-16 code units, as a string's length counts them. */
   maxPreviewMarkdownChars: 65_536,
   previewTimeLimitMillis: 2_000,
@@ -2284,6 +2286,45 @@ export class Lookup extends Rpc.make("Lookup", {
   ]),
 }).middleware(PersonOnlyMiddleware) {}
 
+export const Suggestion = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+})
+export type Suggestion = typeof Suggestion.Type
+
+export const SuggestReply = Schema.Union([
+  Schema.TaggedStruct("Items", {
+    items: Schema.Array(Suggestion).check(Schema.isMaxLength(LIMITS.maxSuggestions)),
+    /** The list holds items that these leave out. */
+    more: Schema.Boolean,
+    note: Schema.optionalKey(Schema.String),
+  }),
+  Schema.TaggedStruct("SignIn", { block: BlockId }),
+  Schema.TaggedStruct("Unavailable", { message: Schema.String }),
+  Schema.TaggedStruct("NotOffered", {}),
+])
+export type SuggestReply = typeof SuggestReply.Type
+
+export const SuggestRefusal = Schema.Literals(["notTrusted", "noSuggest"])
+export type SuggestRefusal = typeof SuggestRefusal.Type
+
+export class SuggestRefused extends Schema.TaggedError<SuggestRefused>()("SuggestRefused", {
+  block: BlockId,
+  reason: SuggestRefusal,
+  message: Schema.String,
+}) {}
+
+export class Suggest extends Rpc.make("Suggest", {
+  payload: {
+    ...block,
+    field: Schema.String,
+    query: Schema.String.check(Schema.isMaxLength(LIMITS.maxSuggestQueryChars)),
+  },
+  success: SuggestReply,
+  error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, InstructionModeOn, SuggestRefused]),
+}).middleware(PersonOnlyMiddleware) {}
+
 export class PreviewMarkdown extends Rpc.make("PreviewMarkdown", {
   payload: { text: Schema.String.check(Schema.isMaxLength(LIMITS.maxPreviewMarkdownChars)) },
   success: TreeNode,
@@ -2650,6 +2691,7 @@ export const EngineProtocol = RpcGroup.make(
   GetRepositoryFile,
   GetNextFiles,
   Lookup,
+  Suggest,
   PreviewMarkdown,
   SetValues,
   EnterOutputs,
@@ -2724,6 +2766,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "ResetBlock":
     case "ActOnCredential":
     case "Lookup":
+    case "Suggest":
       return false
     case "ResolveApproval":
       return !request.approve

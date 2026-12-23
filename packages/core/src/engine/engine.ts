@@ -75,6 +75,7 @@ import {
   type GetNextFiles,
   type KeepNextFiles,
   type Lookup,
+  type Suggest,
   type GetDocument,
   type GetOutputs,
   type GetSession,
@@ -194,6 +195,7 @@ export interface EngineShape {
   readonly getRepositoryFolder: Command<typeof GetRepositoryFolder>
   readonly getRepositoryFile: Command<typeof GetRepositoryFile>
   readonly lookup: Command<typeof Lookup>
+  readonly suggest: Command<typeof Suggest>
   readonly previewMarkdown: Command<typeof PreviewMarkdown>
   readonly setValues: Command<typeof SetValues, Caller>
   readonly enterOutputs: Command<typeof EnterOutputs>
@@ -1449,6 +1451,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           lookup: Effect.fn("Engine.lookup")(function* ({ session, block, request }) {
             return yield* (yield* lookup(session)).lookup(block, request)
+          }),
+
+          suggest: Effect.fn("Engine.suggest")(function* ({ session, block, ...asked }) {
+            return yield* (yield* lookup(session)).suggest(block, asked)
           }),
 
           previewMarkdown: Effect.fn("Engine.previewMarkdown")(function* ({ text }) {
