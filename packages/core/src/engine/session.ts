@@ -2663,6 +2663,7 @@ const openSession = Effect.fnUntraced(function* (
     readonly autoAccept: Effect.Effect<boolean>
     readonly instructionMode: Effect.Effect<boolean>
     readonly editedFiles: Effect.Effect<EditedFiles>
+    readonly reloadsOnSave: boolean
     readonly watch?: (
       session: Session,
       files: () => ReadonlyMap<RunbookPath, FileFact>,
@@ -7154,6 +7155,7 @@ const openSession = Effect.fnUntraced(function* (
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
       ...(previousFinished === undefined ? {} : { previousFinished }),
       ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
+      ...(options.reloadsOnSave ? { reloadsOnSave: true as const } : {}),
       ...(unwatched === undefined ? {} : { unwatched }),
       ...(notSaved === undefined ? {} : { notSaved }),
       ...(finishedBy === undefined ? {} : { finished: finishedBy.finished }),

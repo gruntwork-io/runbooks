@@ -1218,6 +1218,21 @@ describe("the window following a session", () => {
     )
   })
 
+  it("says that a save of the runbook reloads the session, as its view does", async () => {
+    for (const reloadsOnSave of [true, undefined] as const) {
+      const main = fakeMain(
+        answering({ greet: task("greet") }, reloadsOnSave === true ? { reloadsOnSave } : {}),
+      )
+      await following(main, (next) =>
+        Effect.gen(function* () {
+          expect((yield* next).reloadsOnSave).toBe(reloadsOnSave)
+          main.stream("Events", [event({ _tag: "ReloadHeldChanged" })])
+          expect((yield* next).reloadsOnSave).toBe(reloadsOnSave)
+        }),
+      )
+    }
+  })
+
   it("shows that the session stopped watching, as its view or an Unwatched says", async () => {
     const message =
       "Runbooks could not watch /runbooks/deploy/runbook.mdx, or the files it names, for changes."

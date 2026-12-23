@@ -107,6 +107,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,

@@ -138,6 +138,7 @@ const pageOf = (
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: onReload,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,

@@ -161,7 +161,7 @@ import {
   sessionsUnreadable,
 } from "./sessionStore.ts"
 import { SettingsStore } from "./settings.ts"
-import { watchSession } from "./watcher.ts"
+import { reloadsRunbook, watchSession } from "./watcher.ts"
 
 type Command<R extends Rpc.Any, Requires = never> = (
   payload: Rpc.Payload<R>,
@@ -838,6 +838,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             saver,
             remembered,
             firstSequence,
+            reloadsOnSave: reloadsRunbook(watch),
             formValues: options.formValues ?? "afterSubmit",
             envPrefixes: options.envPrefixes ?? new Map(),
             servicePrincipalTenants: options.servicePrincipalTenants ?? "check",
@@ -1083,7 +1084,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         return Engine.of({
           openSession: Effect.fn("Engine.openSession")(function* ({ path: file, watch }) {
             const { origin } = yield* Caller
-            if (origin !== "person" && (watch === "runbook" || watch === "runbookAndFiles"))
+            if (origin !== "person" && watch !== undefined && reloadsRunbook(watch))
               return yield* new Forbidden({
                 command: "OpenSession",
                 origin,

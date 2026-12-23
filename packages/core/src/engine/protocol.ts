@@ -1036,6 +1036,7 @@ export const SessionView = Schema.Struct({
   resumed: Schema.optionalKey(Resumed),
   previousFinished: Schema.optionalKey(PreviousFinished),
   reloadHeld: Schema.optionalKey(ReloadHeld),
+  reloadsOnSave: Schema.optionalKey(Schema.Literal(true)),
   unwatched: Schema.optionalKey(Unwatched),
   notSaved: Schema.optionalKey(NotSaved),
   finished: Schema.optionalKey(Finished),

@@ -38,6 +38,7 @@ import {
 import { lookUp } from "./lookup.ts"
 import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
 import { type Previewed, previewMarkdown } from "./previewMarkdown.ts"
+import { sendAppCommand } from "./system/commands.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
 import {
   makeScriptFilesStore,
@@ -105,6 +106,7 @@ export interface Following {
   readonly trust: (remember: boolean) => Effect.Effect<void>
   readonly forgetTrust: () => Effect.Effect<void>
   readonly reload: (block: BlockView["block"], hash: Reloading["hash"]) => Effect.Effect<void>
+  readonly reloadRunbook: () => void
   readonly hide: (key: string) => Effect.Effect<void>
   readonly keepWidth: (width: Settings["runbookWidth"]) => Effect.Effect<void>
   readonly pickPath: (browse: PathBrowse) => Effect.Effect<Picked>
@@ -130,6 +132,7 @@ export const FollowingContext = createContext<Following>({
   trust: () => Effect.void,
   forgetTrust: () => Effect.void,
   reload: () => Effect.void,
+  reloadRunbook: () => {},
   hide: () => Effect.void,
   keepWidth: () => Effect.void,
   pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
@@ -206,6 +209,12 @@ export function useDocument(): DocumentView | undefined {
 export function useReloadHeld(): ReloadHeld | undefined {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().reloadHeld
+  return useSyncExternalStore(live.subscribe, select, select)
+}
+
+export function useReloadsOnSave(): boolean {
+  const { live } = useContext(FollowingContext)
+  const select = () => live.get().reloadsOnSave === true
   return useSyncExternalStore(live.subscribe, select, select)
 }
 
@@ -373,6 +382,7 @@ export function followingOf(
           Effect.sync(() => reloading.set(block, { hash, drawn, answer })),
         )
       }),
+    reloadRunbook: () => sendAppCommand(engine, "reloadRunbook"),
     hide: (key) =>
       hidesInTurn.withPermit(
         Effect.flatMap(askToHide(engine, settingsNow, session, key), (why) =>

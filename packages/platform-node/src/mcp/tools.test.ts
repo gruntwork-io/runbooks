@@ -1321,6 +1321,24 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("says through get_session's schema that a save reloads a session the person opened so, and gives an agent no way to reload it", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) =>
+        Effect.map(client.OpenSession({ path: RUNBOOK, watch: "runbook" }), (result) => {
+          if (result._tag !== "Opened") throw new Error("the runbook did not open")
+          return result.session.session
+        }),
+      )
+      const view = await call(mcp, "get_session", { session })
+      expect(view.isError).toBe(false)
+      expect(view.structured?.result.reloadsOnSave).toBe(true)
+      const { tools } = await mcp.listTools()
+      expect(
+        tools.map((tool) => tool.name).filter((name) => /reload|app_command/.test(name)),
+      ).toEqual([])
+    })
+  })
+
   it("says, through each tool's schema, which block finished the session: get_session's `finished` and read_events' SessionFinished", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, FINISHING))

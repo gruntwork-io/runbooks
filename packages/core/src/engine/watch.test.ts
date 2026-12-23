@@ -1950,6 +1950,54 @@ describe("a session's watcher", () => {
     expect(result).toEqual({ kept: false, other: true, sessions: 2 })
   })
 
+  const openedAs = {
+    "opened new": opened,
+    "opened again from what was saved": (watch: WatchMode) =>
+      Effect.gen(function* () {
+        const saved = yield* opened("off")
+        yield* saved.close
+        return yield* opened(watch)
+      }),
+    "launched by path": (watch: WatchMode) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        return yield* followed(yield* engine.launchRunbook({ path: RUNBOOK, watch }))
+      }),
+    "launched to resume the last": (watch: WatchMode) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const saved = yield* followed(yield* engine.launchRunbook({ path: RUNBOOK }))
+        yield* saved.close
+        return yield* followed(yield* engine.launchRunbook({ watch }))
+      }),
+    "resumed with nothing open": () => TAKEN_UP["resumed with nothing open"]("off"),
+    "resumed in place of another": () => TAKEN_UP["resumed in place of another"]("off"),
+    reset: () => TAKEN_UP.reset("off"),
+  }
+
+  it.each(
+    Object.keys(openedAs).flatMap((way) =>
+      (["off", "notice", "runbook", "runbookAndFiles"] as const).map(
+        (mode) => [way as keyof typeof openedAs, mode] as const,
+      ),
+    ),
+  )(
+    "says in the view of a session %s in `%s` whether a save of the runbook reloads it",
+    async (way, mode) => {
+      const { result } = await withWatch(
+        Effect.flatMap(openedAs[way](mode), (rb) =>
+          Effect.map(rb.session, (now) => [rb.view, now]),
+        ),
+        { appWatch: mode },
+      )
+      const reloads = mode === "runbook" || mode === "runbookAndFiles"
+      for (const view of result) {
+        expect(view.reloadsOnSave).toBe(reloads ? true : undefined)
+        expect("reloadsOnSave" in view).toBe(reloads)
+      }
+    },
+  )
+
   it("watches for an agent that opens the runbook in `notice`", async () => {
     const { watching } = await withWatch(opened("notice"), { origin: "agent" })
     expect(watching.calls).toHaveLength(2)
