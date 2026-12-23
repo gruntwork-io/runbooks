@@ -450,7 +450,7 @@ test.describe("the trust notice and the line on each step", () => {
       width: 1280,
       height: 900,
     })
-    await page.getByRole("button", { name: "Show generated files" }).click()
+    await page.locator(".header-files").click()
     await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
     const button = await buttonOf(page).boundingBox()
     const box = await boxOf(page).boundingBox()

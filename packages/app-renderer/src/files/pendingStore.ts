@@ -8,6 +8,8 @@ import type { BlockId, KeptCount, PendingGroup } from "./pendingText.ts"
 export type PendingStore = Store<ReadonlyArray<PendingGroup>> & {
   /** The kept counts of the blocks with next files, held through a run or a render of the block. */
   readonly kept: Store<ReadonlyArray<KeptCount>>
+  /** The groups, held in the same way. */
+  readonly held: Store<ReadonlyArray<PendingGroup>>
   readonly start: () => () => void
 }
 
@@ -39,16 +41,21 @@ const wantedBy = (live: LiveStore): ReadonlyArray<Wanted> => {
   })
 }
 
-/** A block whose next files are being made again: it renders them, or runs and shows none until it ends. */
+/** A block whose next files are being made again: it renders them, or runs and shows none until it renders. */
 const makingNextFiles = (live: LiveStore): ReadonlySet<BlockId> => {
-  const { document, shown, blocks } = live.get()
+  const { document, shown, blocks, instructionMode } = live.get()
   return new Set(
     (document?.blocks ?? []).flatMap((block) => {
       const view = shown?.get(block.index)
       if (block.id === undefined || view?.hidden === true) return []
+      const known = blocks.get(block.id)
+      const status = statusOf(known)?._tag
+      // A run's end is read before what the block shows next is. One that can't run renders nothing.
+      const rendersNext =
+        status === "Done" && instructionMode !== true && known?.actions.includes("run") === true
       const making =
         view?.nextFiles === undefined
-          ? statusOf(blocks.get(block.id))?._tag === "Running"
+          ? status === "Running" || rendersNext
           : view.nextFiles._tag === "Rendering"
       return making ? [block.id] : []
     }),
@@ -83,6 +90,8 @@ export function makePendingStore(live: LiveStore, nextFiles: NextFilesStore): Pe
   const store = makeStore<ReadonlyArray<PendingGroup>>([])
   const keptStore = makeStore<ReadonlyArray<KeptCount>>([])
   let lastKept = new Map<BlockId, KeptCount>()
+  const heldStore = makeStore<ReadonlyArray<PendingGroup>>([])
+  let lastGroups = new Map<BlockId, PendingGroup>()
   const opened = new Map<string, () => void>()
   let refreshing = false
   let again = false
@@ -103,9 +112,12 @@ export function makePendingStore(live: LiveStore, nextFiles: NextFilesStore): Pe
       for (const [key, one] of wanted)
         if (!opened.has(key)) opened.set(key, nextFiles.open(one.block, one.version))
       const kept = new Map<BlockId, KeptCount>()
+      const holding = new Map<BlockId, PendingGroup>()
       const keepLast = (block: BlockId) => {
         const was = lastKept.get(block)
         if (was !== undefined) kept.set(block, was)
+        const group = lastGroups.get(block)
+        if (group !== undefined) holding.set(block, group)
       }
       const groups = Array.from(wanted.values()).flatMap(({ block, version, title }) => {
         const read = nextFiles.get(block, version)
@@ -113,10 +125,15 @@ export function makePendingStore(live: LiveStore, nextFiles: NextFilesStore): Pe
         if (read?._tag !== "Read" || read.next.total === 0) return []
         const { folder, kept: count } = read.next
         if (count !== undefined) kept.set(block, { block, next: { folder, kept: count } })
-        return [{ block, title, next: read.next }]
+        const group = { block, title, next: read.next }
+        holding.set(block, group)
+        return [group]
       })
       for (const block of makingNextFiles(live)) keepLast(block)
       lastKept = kept
+      lastGroups = holding
+      const held = Array.from(holding.values())
+      if (!same(heldStore.get(), held)) heldStore.set(held)
       if (!same(store.get(), groups)) store.set(groups)
       const counts = Array.from(kept.values())
       if (!sameKept(keptStore.get(), counts)) keptStore.set(counts)
@@ -127,6 +144,7 @@ export function makePendingStore(live: LiveStore, nextFiles: NextFilesStore): Pe
     get: store.get,
     subscribe: store.subscribe,
     kept: keptStore,
+    held: heldStore,
     start: () => {
       const stops = [live.subscribe(refresh), nextFiles.subscribe(refresh)]
       refresh()
@@ -135,6 +153,7 @@ export function makePendingStore(live: LiveStore, nextFiles: NextFilesStore): Pe
         for (const close of opened.values()) close()
         opened.clear()
         lastKept = new Map()
+        lastGroups = new Map()
       }
     },
   }

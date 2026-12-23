@@ -18,7 +18,8 @@ function published() {
   return {
     files: {
       shown: true,
-      toggle: () => undefined,
+      press: () => undefined,
+      badge: undefined,
       revealRunbook: () => void log.push("runbook back"),
     },
     navigation: {

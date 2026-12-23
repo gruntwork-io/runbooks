@@ -519,7 +519,8 @@ describe("the window's commands", () => {
     }
     const files: GeneratedFilesShown = {
       shown: true,
-      toggle: () => calls.push("toggle"),
+      press: () => calls.push("press"),
+      badge: undefined,
       revealRunbook: () => calls.push("reveal"),
     }
     const runChoices = (published: Partial<Pick<CommandWindow, "files">>) => {

@@ -624,7 +624,9 @@ test.describe("Find in page", () => {
     await expect(file).toBeFocused()
     await page.keyboard.press("Shift+Tab")
     await expect(
-      page.getByTestId("code-file-config.txt").getByRole("button", { name: "Dismiss config.txt" }),
+      page
+        .getByTestId("code-file-config.txt")
+        .getByRole("button", { name: "Mark as reviewed: config.txt" }),
     ).toBeFocused()
     await expect(file).not.toHaveAttribute("tabindex")
   })
@@ -736,7 +738,7 @@ test.describe("Find in page", () => {
     await scrollBy(700)
     const line = page.getByText("Paragraph 30.", { exact: true })
     const before = await yOf(line)
-    await page.getByRole("button", { name: "Code", exact: true }).click()
+    await page.locator(".header-files").click()
     await openFind()
     const files = page.getByRole("complementary", { name: "Files" })
     await expect(files).toBeVisible()
@@ -745,7 +747,7 @@ test.describe("Find in page", () => {
     expect(bar.y + bar.height).toBeLessThanOrEqual(await yOf(files))
     expect((await files.boundingBox())!.height).toBeGreaterThan(300)
 
-    await page.getByRole("button", { name: "Markdown", exact: true }).click()
+    await page.getByRole("button", { name: "Back to runbook" }).click()
     await expect(line).toBeVisible()
     await nextFrame()
     expect(await yOf(line)).toBeCloseTo(before, 0)
@@ -795,7 +797,7 @@ test.describe("Find in page", () => {
     await expectWholeRow(NOT_FOUND)
     await page.getByRole("textbox", { name: "Find in runbook" }).fill("needle")
 
-    await page.getByRole("button", { name: "Show generated files" }).click()
+    await page.locator(".header-files").click()
     await page.getByRole("separator", { name: "Resize the runbook" }).press("Home")
     await sameEdges()
     await expectWholeRow("1 of 5")
@@ -842,19 +844,5 @@ test.describe("Find in page", () => {
     expect(
       await input.evaluate((i: HTMLInputElement) => [i.selectionStart, i.selectionEnd]),
     ).toEqual([0, 6])
-  })
-
-  test("stays clear of the narrow layout's Markdown/Code toggle", async ({ launch }, testInfo) => {
-    await launchOn(launch, testInfo, RUNBOOK, "Find in page")
-    await resizeMainWindow(app, 1024, 800)
-    const codeTab = page.getByRole("button", { name: "Code", exact: true })
-    await expect(codeTab).toBeVisible()
-
-    await openFind()
-    await page.keyboard.type("markdown")
-    await expect(page.getByRole("search").locator(".find-status")).toHaveText(NOT_FOUND)
-
-    await codeTab.click({ timeout: 5_000 })
-    await expect(page.getByRole("search")).toBeVisible()
   })
 })

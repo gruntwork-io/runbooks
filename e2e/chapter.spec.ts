@@ -280,11 +280,6 @@ test.describe("Chapter in the window", () => {
     const barBox = await bar.boundingBox()
     if (paneBox === null || barBox === null) throw new Error("the pane or the bar has no box")
     expect(Math.abs(barBox.y - paneBox.y)).toBeLessThanOrEqual(1)
-    const toggle = await page
-      .getByRole("group", { name: "Show the runbook or its files" })
-      .boundingBox()
-    if (toggle === null) throw new Error("the toggle has no box")
-    expect(toggle.y + toggle.height).toBeLessThanOrEqual(paneBox.y)
     for (const name of ["Contents", "Previous chapter", "Next chapter: Deploy hello-world"])
       expect(
         await bar.getByRole("button", { name }).evaluate((button) => {

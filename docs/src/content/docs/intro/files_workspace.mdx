@@ -1,33 +1,44 @@
 ---
-title: Files workspace
+title: Files panel
 sidebar:
   order: 5
 ---
 
 import { Aside, FileTree } from '@astrojs/starlight/components';
 
-The files workspace is the panel on the right side of the Runbooks window, labeled **Files**. It shows two types of files:
+The Files panel, labeled **Files**, shows two types of files:
 
 - [Generated files](#generated-files) are new files the runbook creates. Use them when the user will do something with the files outside the runbook, such as copying them into another project.
 - [Repository files](#repository-files) are a git repository the runbook cloned. Use them when later blocks create, modify, or delete files in that repo, usually before pushing the changes or opening a pull request.
 
-Drag the divider between the runbook and the workspace to change how wide each one is, or focus it and press the left and right arrow keys. The runbook stays at least 400 pixels wide, and the workspace keeps at least 27rem. Runbooks keeps the width in its settings, so it comes back the next time you open the app. Double-click the divider to put back the default widths.
+In a window 1250 pixels wide or more, the panel stands on the right side of the Runbooks window. Drag the divider between the runbook and the panel to change how wide each one is, or focus it and press the left and right arrow keys. The runbook stays at least 400 pixels wide, and the panel keeps at least 27rem. Runbooks keeps the width in its settings, so it comes back the next time you open the app. Double-click the divider to put back the default widths.
 
 A tree of the files stands left of the viewer in each tab: **Generated files**, **All files**, **Changed files** and **Pending**. It is 225 pixels wide. Drag the divider between the tree and the viewer to change its width from 150 to 400 pixels, or focus the divider and press the left and right arrow keys, and double-click it to put back 225. The viewer keeps at least 160 pixels. The button at the top right of the tree hides it, and the button at the top left of the viewer shows it again. The tree keeps its width, and whether it is hidden, as you switch tabs.
 
-Each file shows its text with its lines numbered. Files in HCL (`.tf`, `.tofu`, `.tfvars`, `.hcl`), JSON, YAML, shell, Markdown, TypeScript, Go and Python are syntax colored, by their file extension. A file shows its text at once and takes its colors a moment later, found away from the window so the window keeps answering. Other files show as plain text, and so do a file of more than 8,192 characters or with a line of more than 1,000 characters (counted in UTF-16 code units, so a character outside the Basic Multilingual Plane, such as an emoji, counts as two), and a file whose colors take more than a second to find. The generated files you have open are colored up to 32,768 characters in all, in the order the workspace lists them. A file that would pass that total shows as plain text, and smaller files after it can still be colored. Folded files don't count toward the total. Coloring them takes at most three seconds in all each time a block writes them; past that, the files left show as plain text.
+Each file shows its text with its lines numbered. Files in HCL (`.tf`, `.tofu`, `.tfvars`, `.hcl`), JSON, YAML, shell, Markdown, TypeScript, Go and Python are syntax colored, by their file extension. A file shows its text at once and takes its colors a moment later, found away from the window so the window keeps answering. Other files show as plain text, and so do a file of more than 8,192 characters or with a line of more than 1,000 characters (counted in UTF-16 code units, so a character outside the Basic Multilingual Plane, such as an emoji, counts as two), and a file whose colors take more than a second to find. The generated files you have open are colored up to 32,768 characters in all, in the order the panel lists them. A file that would pass that total shows as plain text, and smaller files after it can still be colored. Folded files don't count toward the total. Coloring them takes at most three seconds in all each time a block writes them; past that, the files left show as plain text.
 
-The workspace starts hidden and opens by itself the first time the runbook generates a file or adds a repository. Once open, it stays open when the files are gone, until you hide it. Hide it with the button at its top right. In a window 1250 pixels wide or more, bring it back with **Show generated files** at the top right of the runbook, and in a narrower one with **Code**. Hiding it at one of these widths leaves it as it was at the other. In a window 1250 pixels wide or more, opening or hiding the workspace keeps your place in the runbook: what you last used there, a button, a field or a step, stays at the same height in the window, and with none of those in view, so does the text you were reading. In a window narrower than 1250 pixels, the runbook and the workspace take turns: the **Markdown** and **Code** buttons above them switch between them.
+The **Files** button in the header shows the panel and hides it, at every width. From 1250 pixels up, the button at the panel's top right hides it too. In a narrower window the panel covers the runbook, and **Back to runbook** at its top left brings you back to where you were. Hiding it at one of these widths leaves it as it was at the other.
+
+The button's number tells you what there is to look at:
+
+- an amber number: changes wait in [**Pending**](#pending-changes), and some are held or will be. It is the Pending tab's number.
+- a plain number while changes wait: how many wait, none of them held.
+- a blue number: how many generated files there are, when some aren't [reviewed](#reviewing-changed-files).
+- a plain number with nothing waiting: how many generated files there are, all reviewed.
+
+A cloned repository's files aren't counted. The button's tooltip says the same in words. When changes wait, the button opens the panel at **Pending**.
+
+From 1250 pixels up, the panel starts hidden and opens by itself the first time the runbook generates a file or adds a repository. Once open, it stays open when the files are gone, until you hide it. Opening or hiding it keeps your place in the runbook: what you last used there, a button, a field or a step, stays at the same height in the window, and with none of those in view, so does the text you were reading. Below 1250 pixels it never opens by itself: only the button's number changes.
 
 <Aside type="tip">
-A runbook that only generates files shows only the **Generated files** tab. A runbook that only clones a repository shows only the **Repository** tab. When both are present, switch between them with the tabs at the top of the workspace.
+A runbook that only generates files shows only the **Generated files** tab. A runbook that only clones a repository shows only the **Repository** tab. When both are present, switch between them with the tabs at the top of the panel.
 </Aside>
 
 ## Generated files
 
-There are two ways a runbook generates files. The workspace opens automatically when either one produces a file.
+There are two ways a runbook generates files. From 1250 pixels up, the panel opens by itself when either one produces a file.
 
-Once there are generated files, the workspace also shows a change made to them outside Runbooks, such as in an editor, within a few seconds.
+Once there are generated files, the panel also shows a change made to them outside Runbooks, such as in an editor, within a few seconds.
 
 ### Template blocks
 
@@ -51,17 +62,17 @@ Scripts run by [Command](/authoring/blocks/command/), [Check](/authoring/blocks/
 />
 ```
 
-Files written to `$GENERATED_FILES` appear in the workspace when the script exits with code 0 or 2.
+Files written to `$GENERATED_FILES` appear in the panel when the script exits with code 0 or 2.
 
 ### Reviewing changed files
 
-The workspace highlights each generated file that changed since you last reviewed it. When a Template you have already generated writes its files again, the highlights show what the block changed in them.
+The panel highlights each generated file that changed since you last reviewed it. When a Template you have already generated writes its files again, the highlights show what the block changed in them.
 
 - In the file tree, a file marked **A** was added and a file marked **M** was modified. A dot next to a folder means a file inside it changed.
 - In the code, the file has a colored border and an **Added** or **Modified** label with its count of added and removed lines. The changed lines are highlighted, and a red line marks where lines were removed.
-- The header above the files shows how many changed, and how many a Template block kept as you changed them. With a repository open too, a dot next to **Generated files** says some changed.
+- The header above the files shows how many are not reviewed, and how many a Template block kept as you changed them. With a repository open too, a dot next to **Generated files** says some aren't reviewed.
 
-Click a modified file in the tree to jump to its first change. It stays highlighted while it's selected, and counts as reviewed once you select another file. Changes to the file while it's selected, such as a Template rendering again as you edit its form, show up in its highlights and count as reviewed with the rest. Scrolling down past a file's changes also counts as reviewing it: once its last changed line, or the end of the file when it was added or shows no changed lines, goes past the top of the workspace. While files are left to review, there's room below the last file to scroll it past the top too. Only your own scrolling counts, not a jump to a file you clicked in the tree. To stop highlighting a file without scrolling past it, click **Dismiss** on the file, or **Dismiss all** in the header.
+Click a modified file in the tree to jump to its first change. It stays highlighted while it's selected, and counts as reviewed once you select another file. Changes to the file while it's selected, such as a Template rendering again as you edit its form, show up in its highlights and count as reviewed with the rest. Scrolling down past a file's changes also counts as reviewing it: once its last changed line, or the end of the file when it was added or shows no changed lines, goes past the top of the panel. While files are left to review, there's room below the last file to scroll it past the top too. Only your own scrolling counts, not a jump to a file you clicked in the tree. To stop highlighting a file without scrolling past it, click **Mark as reviewed** on the file, or **Mark all as reviewed** in the header.
 
 Which files you reviewed is saved with the [session](/commands/sessions/#the-sessions-history), so a resumed session still highlights the ones left to review.
 
@@ -80,11 +91,11 @@ Runbooks writes generated files to a `generated/` folder inside the runbook's [s
       - outputs.tf
 </FileTree>
 
-The files workspace names the folder on a line that reads **Generated files folder**, with its full path when you hover over it, and the **Copy folder path** button next to it copies that path, ready to paste into a shell. The **Copy full path** button on each file copies the file's full path the same way. At its left, a tree lists the folder's files, folders first and each folder closed until you click it, and the viewer shows each file's text. Opening the runbook again resumes the same session, so the files are still there. This holds for a [remote runbook](/commands/open/#remote-sources) too: only its clone is temporary.
+The Files panel names the folder on a line that reads **Generated files folder**, with its full path when you hover over it, and the **Copy folder path** button next to it copies that path, ready to paste into a shell. The **Copy full path** button on each file copies the file's full path the same way. At its left, a tree lists the folder's files, folders first and each folder closed until you click it, and the viewer shows each file's text. Opening the runbook again resumes the same session, so the files are still there. This holds for a [remote runbook](/commands/open/#remote-sources) too: only its clone is temporary.
 
-### What the workspace shows of a file
+### What the panel shows of a file
 
-The workspace shows a file's text when the file is at most 512 KB. It says a larger file is too large to display, and a file with a zero byte in it is shown as a binary file, without its text. It shows at most 4 MB of text at once: a file whose text would go past that is listed without it. It lists the first 500 files it finds, and says when the folder holds more. It doesn't list anything inside a `.git` folder, and it doesn't follow a symlink, so a link in the folder to a file elsewhere isn't shown.
+The panel shows a file's text when the file is at most 512 KB. It says a larger file is too large to display, and a file with a zero byte in it is shown as a binary file, without its text. It shows at most 4 MB of text at once: a file whose text would go past that is listed without it. It lists the first 500 files it finds, and says when the folder holds more. It doesn't list anything inside a `.git` folder, and it doesn't follow a symlink, so a link in the folder to a file elsewhere isn't shown.
 
 ### Subdirectories
 
@@ -106,9 +117,9 @@ echo '{}' > "$GENERATED_FILES/config/app.json"
 
 ## Repository files
 
-Repository files come from a git repository that a [GitClone](/authoring/blocks/gitclone/) block cloned, or from a local checkout the user selected in one. When the block is done, the workspace switches to the **Repository** tab, on its **All files** tab. The first time a change appears in the repository, the workspace switches to its **Changed files** tab, even from **Generated files**. If the block is reset or runs again, the repository leaves the workspace until the block is done again.
+Repository files come from a git repository that a [GitClone](/authoring/blocks/gitclone/) block cloned, or from a local checkout the user selected in one. When the block is done, the panel switches to the **Repository** tab, on its **All files** tab. The first time a change appears in the repository, the panel switches to its **Changed files** tab, even from **Generated files**, unless you are at **Pending** with changes waiting. If the block is reset or runs again, the repository leaves the panel until the block is done again.
 
-A GitClone block with `showFileTree={false}` keeps its repository out of the workspace. The repository is still the block's: the blocks that name it in `repository` start in it.
+A GitClone block with `showFileTree={false}` keeps its repository out of the panel. The repository is still the block's: the blocks that name it in `repository` start in it.
 
 The clone is stored at the local path set in the GitClone block, relative to the working directory. The working directory is the runbook's [session directory](/commands/sessions/). A `cd` in a script [ends with that script](/authoring/blocks/command/#execution-context), so it never moves.
 
@@ -129,11 +140,11 @@ The **All files** tab shows the repository as it is on disk.
 - A tree lists its files and folders, folders first, each folder closed until you click it. Files and folders that git ignores are dimmed.
 - Click a file to show its text in the viewer. The **Copy path in the repository** button on it copies the file's path in the repository.
 
-The workspace reads the open folders and the file you clicked again each time what changed in the repository changes, so an edit shows up here too. An edit only to files git ignores shows up the next time something else changes, or when you switch tabs.
+The panel reads the open folders and the file you clicked again each time what changed in the repository changes, so an edit shows up here too. An edit only to files git ignores shows up the next time something else changes, or when you switch tabs.
 
-#### What the workspace shows of a repository's files
+#### What the panel shows of a repository's files
 
-The workspace lists the first 1000 entries of a folder, and says when the folder holds more. It shows a file's text when the file is at most 512 KB. It says a larger file is too large to display, and a file with a zero byte in it is shown as a binary file, without its text. It doesn't list or show anything in `.git`. A symlink is listed as a file and isn't followed outside the repository: clicking one that leads outside says so instead of showing its target.
+The panel lists the first 1000 entries of a folder, and says when the folder holds more. It shows a file's text when the file is at most 512 KB. It says a larger file is too large to display, and a file with a zero byte in it is shown as a binary file, without its text. It doesn't list or show anything in `.git`. A symlink is listed as a file and isn't followed outside the repository: clicking one that leads outside says so instead of showing its target.
 
 ### Changed files
 
@@ -148,17 +159,17 @@ A file renamed with `git mv` shows as its old path deleted and its new path adde
 
 A file a Template block kept as you changed it, under **Always use mine**, is listed here too, under **Kept as you changed them** in the tree, each with a grey **Kept** badge, and the tab's summary counts them: "1 kept as you changed it". A card for each shows the template's version, which the block didn't write, under "Yours stays. The template's, not written:". **Use the template's file** on a card writes the template's version and ends the keep. A file you deleted shows "Yours stays deleted."
 
-The workspace reads the changes again after each block runs, and every 3 seconds while the runbook has a repository, so it also shows changes made outside Runbooks, such as in an editor.
+The panel reads the changes again after each block runs, and every 3 seconds while the runbook has a repository, so it also shows changes made outside Runbooks, such as in an editor.
 
-#### What the workspace shows of a change
+#### What the panel shows of a change
 
-The workspace lists the first 500 changed files, in path order, and says when the repository has more. It shows a file's diff when both its committed version and the file now are text of at most 512 KB, and it shows at most 4 MB of diffs at once: a file whose diff would go past that is listed without it. A binary file is listed without a diff, and so is a symlink that leads outside the repository, which Runbooks doesn't read. A folder that git doesn't track and that is a repository of its own is listed as one entry. The git that lists the changes stops after 60 seconds, or when it prints more than 134,217,728 characters or 1,000,000 lines, and the workspace shows the error where the changes would be.
+The panel lists the first 500 changed files, in path order, and says when the repository has more. It shows a file's diff when both its committed version and the file now are text of at most 512 KB, and it shows at most 4 MB of diffs at once: a file whose diff would go past that is listed without it. A binary file is listed without a diff, and so is a symlink that leads outside the repository, which Runbooks doesn't read. A folder that git doesn't track and that is a repository of its own is listed as one entry. The git that lists the changes stops after 60 seconds, or when it prints more than 134,217,728 characters or 1,000,000 lines, and the panel shows the error where the changes would be.
 
 ### Multiple repositories
 
 If a runbook's `<GitClone>` blocks add more than one repository, a **Repository shown** dropdown at the top of the **Repository** tab takes the place of what the repository has checked out. It lists each repository with its name, its branch, tag or commit, and its folder, and the tab shows the one you pick. Until you pick another, it shows the first one in the runbook that is done, whether by a clone or a [local checkout](/authoring/blocks/gitclone/#using-a-local-checkout).
 
-The dropdown changes only what the workspace shows. Each block works on the repository its `repository` prop names, whichever one the workspace shows: `$REPO_FILES`, `target="worktree"` and a [GitPullRequest](/authoring/blocks/gitpullrequest/) block all follow `repository`, not the dropdown.
+The dropdown changes only what the panel shows. Each block works on the repository its `repository` prop names, whichever one the panel shows: `$REPO_FILES`, `target="worktree"` and a [GitPullRequest](/authoring/blocks/gitpullrequest/) block all follow `repository`, not the dropdown.
 
 ## Pending changes
 
@@ -188,7 +199,7 @@ Runbooks checks each path a block asks it to read or write. It resolves symlinks
 - the folder that contains the runbook
 - a repository registered by a GitClone block
 
-This covers the template folder a Template block reads, the folder Template and TemplateInline blocks write to, the directories a [DirPicker](/authoring/blocks/dirpicker/) lists, and the file tree, file contents, and git changes shown in the workspace. A symlink inside an allowed folder that points outside it is rejected.
+This covers the template folder a Template block reads, the folder Template and TemplateInline blocks write to, the directories a [DirPicker](/authoring/blocks/dirpicker/) lists, and the file tree, file contents, and git changes shown in the panel. A symlink inside an allowed folder that points outside it is rejected.
 
 A GitClone destination has a stricter rule, because cloning can delete what is already there. It must be a subdirectory of the working directory, and it must not contain the open runbook.
 

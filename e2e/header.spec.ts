@@ -234,7 +234,7 @@ test.describe("Next step", () => {
   test("brings the runbook back from under the files", async ({ launch }, testInfo) => {
     const { app, page } = await opened(launch, testInfo, CHAPTERS)
     await sizeWindow(app, page, 1024, 600)
-    await page.getByRole("button", { name: "Code", exact: true }).click()
+    await page.locator(".header-files").click()
     await expect(frame(page, "target")).toBeHidden()
     await page.keyboard.press(NEXT)
     await expect(frame(page, "target")).toBeFocused()
@@ -322,7 +322,7 @@ test.describe("what failed or runs", () => {
     await expect(failed(page)).toHaveCount(0)
   })
 
-  test("leaves three stops of Tab before the page, and one for each problem", async ({
+  test("leaves four stops of Tab before the page, and one for each problem", async ({
     launch,
   }, testInfo) => {
     const { app, page } = await opened(
@@ -351,6 +351,7 @@ test.describe("what failed or runs", () => {
       "1 can't run. Go to that step.",
       expect.stringMatching(/^Session /),
       "Go to next step: Flaky",
+      "Show files",
       "Menu",
     ])
   })

@@ -675,13 +675,11 @@ test.describe("Reload keeps your place", () => {
     launch,
   }, testInfo) => {
     const { page, verify, heldFromVerify, ended } = await heldByStep(launch, testInfo)
-    const view = page.locator(".files-narrow-toggle")
-
     await heldFromVerify("second")
-    await view.getByRole("button", { name: "Code" }).click()
+    await page.locator(".header-files").click()
     await expect(paneOf(page)).toBeHidden()
     await ended()
-    await view.getByRole("button", { name: "Markdown" }).click()
+    await page.getByRole("button", { name: "Back to runbook" }).click()
     await expectJustUnderTheBar(page, verify)
   })
 
@@ -743,7 +741,7 @@ test.describe("Reload keeps your place", () => {
     const folder = written(testInfo.outputPath("chaptered"), chaptered())
     const { app, page } = await open(launch, folder, "Chaptered runbook")
     const rollback = await atRollbackPlan(page)
-    await page.locator(".files-narrow-toggle").getByRole("button", { name: "Code" }).click()
+    await page.locator(".header-files").click()
     await expect(paneOf(page)).toBeHidden()
     await reload(app, page)
     await expect(barOf(page)).toContainText("Chapter 4 of 5")
@@ -831,7 +829,7 @@ test.describe("Reload keeps your place", () => {
     await expect(files).toBeVisible()
     const away = testInfo.outputPath("made.txt")
     fs.renameSync(path.join(generated, "made.txt"), away)
-    await expect(files).toContainText("will appear here")
+    await expect(files).toContainText("clone, show here")
     fs.renameSync(away, path.join(generated, "made.txt"))
     await expect(files).toContainText("made.txt")
     await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")

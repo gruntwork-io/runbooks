@@ -377,11 +377,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "searches maximized logs with Find…, where Escape closes the search first",
         asserts: "await expect(dialog).toBeVisible()",
       },
-      {
-        file: "e2e/find-in-page.spec.ts",
-        test: "stays clear of the narrow layout's Markdown/Code toggle",
-        asserts: 'await expect(page.getByRole("search")).toBeVisible()',
-      },
     ],
   },
   "electron/e2e/iframe-messaging.spec.ts": {

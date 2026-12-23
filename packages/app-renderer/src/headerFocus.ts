@@ -7,6 +7,7 @@ const PASSING = [
   ".header-cant-run",
   ".title-bar-session",
   ".header-next",
+  ".header-files",
   ".header-menu",
 ] as const
 

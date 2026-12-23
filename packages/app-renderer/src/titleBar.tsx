@@ -5,6 +5,7 @@ import {
   markedOneLine,
   type SessionSummary,
 } from "@runbooks/core/protocol"
+import { FilesButton } from "./files/filesButton.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useDocument } from "./following.ts"
 import { Logo } from "./logo.tsx"
@@ -107,7 +108,12 @@ export function RunbookTitle({
   return (
     <TitleBar
       commands={commands}
-      right={<NextStep document={document} progress={progress} />}
+      right={
+        <>
+          <NextStep document={document} progress={progress} />
+          <FilesButton commands={commands} />
+        </>
+      }
       below={
         <>
           <StepPlace progress={progress} />
