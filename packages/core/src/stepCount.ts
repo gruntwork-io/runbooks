@@ -4,6 +4,7 @@ import type {
   BlockView,
   DocumentBlock,
   DocumentView,
+  FieldView,
   ShownView,
 } from "./engine/protocol.ts"
 import { bugInRunbooksError } from "./errors/bug.ts"
@@ -12,6 +13,7 @@ type Shown = Pick<BlockSummary | BlockView, "class"> & {
   readonly status?: BlockStatus | undefined
   readonly markedDone?: boolean | undefined
   readonly checkingSavedLogin?: boolean | undefined
+  readonly fields?: ReadonlyArray<FieldView> | undefined
 }
 
 export function statusOf(shown: Shown | undefined): BlockStatus | undefined {
@@ -97,6 +99,40 @@ function checking(view: Shown | undefined, views: Views): boolean {
   )
 }
 
+const partsOf = (field: FieldView) =>
+  (field.parts ?? []).flatMap(({ key = [], value }) =>
+    [...key, ...value].flatMap((piece) => (piece._tag === "Part" ? [piece.state] : [])),
+  )
+
+function waitsOnlyForCheck(field: FieldView, views: Views): boolean {
+  const blocks = new Set(
+    partsOf(field).flatMap((state) => (state._tag === "Waiting" ? [state.block] : [])),
+  )
+  // A wait that no part shows is said in `unresolved` alone.
+  return (
+    field.error === undefined &&
+    blocks.size > 0 &&
+    field.unresolved.length <= blocks.size &&
+    Array.from(blocks).every((block) => checking(views.get(block), views))
+  )
+}
+
+/** Whether the check is all that keeps the form from being read. */
+function formWaitsOnlyForCheck(form: Shown | undefined, views: Views): boolean {
+  const fields = form?.fields ?? []
+  const late = fields.filter((field) => waitsOnlyForCheck(field, views))
+  return (
+    late.length > 0 &&
+    fields.every(
+      (field) =>
+        late.includes(field) ||
+        (field.error === undefined &&
+          field.unresolved.length === 0 &&
+          !partsOf(field).some(({ _tag }) => _tag === "Rendering")),
+    )
+  )
+}
+
 function stepDone(block: DocumentBlock, view: Shown | undefined, instructionMode: boolean) {
   if (markedIn(view, instructionMode)) return true
   const status = statusOf(view)
@@ -129,7 +165,17 @@ export function countSteps(
       !status.by.every(
         (blocker) =>
           ("block" in blocker && blocker.block === form?.id) ||
-          (blocker._tag === "WaitingFor" && checking(views.get(blocker.block), views)),
+          (blocker._tag === "WaitingFor" &&
+            (checking(views.get(blocker.block), views) ||
+              // A form's view doesn't say whether it was submitted, so done or open isn't known.
+              (block.class !== "form" &&
+                blocker.capability === "values" &&
+                formWaitsOnlyForCheck(views.get(blocker.block), views)))) ||
+          (blocker._tag === "EmptyInput" &&
+            blocker.block === block.id &&
+            view?.fields?.some(
+              (field) => field.name === blocker.input && waitsOnlyForCheck(field, views),
+            ) === true),
       )
     return waits ? "waiting" : "open"
   }

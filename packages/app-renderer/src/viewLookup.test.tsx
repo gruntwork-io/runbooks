@@ -102,6 +102,7 @@ function drawn(
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
     lookup: (id, request) =>
       Effect.gen(function* () {
         const gate = yield* Deferred.make<LookedUp>()

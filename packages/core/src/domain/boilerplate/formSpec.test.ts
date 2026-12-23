@@ -6,6 +6,7 @@ import {
   LengthRule,
   MAX_PATTERN_CHARS,
   MAX_VALUE_DEPTH,
+  suggestOf,
 } from "@runbooks/blocks-core/form"
 import { parseYaml, yamlData } from "../../document/yamlData.ts"
 import { goRegexRule } from "./goRegex.ts"
@@ -1284,6 +1285,14 @@ describe("a field's `x-suggest`", () => {
           'the `parent` of the `x-suggest` of the field "Child" reads the sensitive field "Account": a sensitive value can\'t pick what a list suggests',
       },
     ])
+    for (const parent of ["{{ .Child }}", "{{ .inputs.Child }}"])
+      expect(problemsOf(parented(parent))).toEqual([
+        {
+          path: at(0, "parent"),
+          message:
+            'the `parent` of the `x-suggest` of the field "Child" reads the field itself: write what holds the id of the item to list under',
+        },
+      ])
   })
 
   it("is read from YAML at the line of each setting, as any other setting is", () => {
@@ -1313,6 +1322,18 @@ describe("prefilled values", () => {
       { ...plain("Count", "int"), default: 3 },
     ])
     expect(withPrefilled(spec, undefined)).toBe(spec)
+  })
+
+  it("win over a field's `prefill: current`, and leave its suggestions", () => {
+    const { spec: suggesting } = read(
+      "variables:\n  - { name: Account, x-suggest: { from: aws/account, prefill: current } }\n  - { name: Other, x-suggest: { from: aws/account, prefill: current } }",
+    )
+    const suggest = { provider: "aws", list: "account", value: "id" as const }
+    const { fields } = withPrefilled(suggesting, { Account: "111" })
+    expect(fields.map((field) => [field.default, suggestOf(field)])).toEqual([
+      ["111", suggest],
+      [undefined, { ...suggest, prefill: "current" }],
+    ])
   })
 
   it("name only fields the form has, a near name suggested", () => {

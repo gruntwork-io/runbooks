@@ -1,0 +1,9 @@
+# Template, suggesting from a sign-in block
+
+A template's own form names a sign-in block in `suggestFrom`, and `Project` starts with the project signed in to.
+
+<GoogleAuth id="gcp" title="Sign in to Google Cloud" detectCredentials={false} />
+
+`network` waits until `Project` has a value, from the sign-in or typed.
+
+<Template id="network" title="Network" path="files" suggestFrom="gcp" />

@@ -1,0 +1,5 @@
+variables:
+  - name: Project
+    type: string
+    description: The project the network is in
+    x-suggest: { from: google/project, prefill: current }

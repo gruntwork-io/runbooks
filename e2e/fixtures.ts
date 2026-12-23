@@ -510,6 +510,19 @@ export async function sizeWindow(
     .toEqual([width, height])
 }
 
+export async function topAbove(panel: Locator, field: Locator) {
+  await panel.evaluate(async (drawn) => {
+    await Promise.allSettled(drawn.getAnimations().map(({ finished }) => finished))
+  })
+  const [own, box] = [await panel.boundingBox(), await field.boundingBox()]
+  if (own === null || box === null) throw new Error("It isn't drawn.")
+  expect(own.y, "the list's top is inside the window").toBeGreaterThanOrEqual(0)
+  expect(own.y + own.height, "the list is above its field").toBeLessThanOrEqual(box.y)
+  expect(box.y, "the field is low in the window").toBeGreaterThan(400)
+  expect(box.y, "the field is in the window").toBeLessThan(600)
+  return own.y
+}
+
 export async function zoomTo200(app: ElectronApplication, page: Page) {
   const width = await page.evaluate(() => window.innerWidth)
   await runInMain(
@@ -544,6 +557,18 @@ export async function dragBy(page: Page, handle: Locator, dx: number): Promise<v
     steps: Math.max(1, Math.ceil(Math.abs(dx - first) / (box.width / 4))),
   })
   await page.mouse.up()
+}
+
+/**
+ * Points at a row in several moves, as a hand does. Lists and menus skip a move that reports no
+ * movement, as a window's first one does, and the first after another worker's window opened on top.
+ */
+export async function pointAt(row: Locator): Promise<void> {
+  await row.hover()
+  const box = await row.boundingBox()
+  if (!box) throw new Error("The row isn't on screen")
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+  await row.page().mouse.move(x + 8, y, { steps: 4 })
 }
 
 export function patchedTestdata(

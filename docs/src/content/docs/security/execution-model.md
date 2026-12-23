@@ -51,6 +51,8 @@ The other files in the runbook's folder, those no block names, count as part of 
 
 Runbooks reads the file once, in its engine. A block in a code block, in inline code or in a `{/* comment */}` is no block, and a runbook that isn't valid MDX, or that contains anything listed in [the section above](#opening-a-runbook-never-runs-its-code), doesn't open.
 
+A form field that [suggests values from a sign-in](/authoring/boilerplate/#x-suggest) reads the sign-in's list only once you trust the runbook and sign in, when you go to the field, and only for you: an agent's request for one is refused. The list holds what the sign-in can see, such as its accounts or regions. The runbook gets the value you pick, not the list.
+
 When you click Run, the window sends the engine the session and the block's ID. It never sends a script, a template value or an environment variable. The engine runs the block only if the session is trusted and the block has nothing left to wait for, and builds the run's environment itself, from what the block names.
 
 A script runs as written: Runbooks doesn't fill in a `{{ }}` in it. A value reaches a script only through the block's [`env`](/authoring/blocks/command/#setting-variables-with-env), as an environment variable, so the shell never runs it as code.

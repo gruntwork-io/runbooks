@@ -4098,11 +4098,16 @@ describe("writtenProps", () => {
     ])
   })
 
-  it("leaves out the prop a block's children fill, and lists suggestFrom on a block with fields", () => {
+  it("leaves out the prop a block's children fill, and lists suggestFrom on a form the author writes, not on one whose fields are code", () => {
     expect(writtenProps(SCOPED, TOY_REGISTRY.Form)).toEqual([
       { kind: "id", required: true },
       ...shared("title", "description", "autoCollapse", "inputsId", "suggestFrom"),
     ])
+    for (const coded of [TOY_REGISTRY.Embed, TOY_REGISTRY.Picker])
+      expect(writtenProps(SCOPED, coded)).not.toContainEqual({
+        kind: "shared",
+        name: "suggestFrom",
+      })
   })
 
   it("reads githubAuthId as a block's own git credential prop, on a block that runs no process", () => {
@@ -4122,7 +4127,7 @@ describe("writtenProps", () => {
     gitAuthId: "GitLogin",
   }
 
-  it("names each prop the parser takes: each own or shared one draws no warning, but suggestFrom on a form whose fields suggest nothing, and each deprecated one a deprecatedProp", () => {
+  it("names each prop the parser takes: each own or shared one draws no warning, and each deprecated one a deprecatedProp", () => {
     let checked = 0
     for (const [tag, entry] of Object.entries(SCOPED)) {
       if (isAlias(entry) || isChooser(entry)) continue
@@ -4134,13 +4139,7 @@ describe("writtenProps", () => {
         expect(
           warnings.filter((w) => w.location.prop === prop.name).map((w) => w.code),
           `<${tag}> ${prop.name}`,
-        ).toEqual(
-          prop.kind === "deprecated"
-            ? ["deprecatedProp"]
-            : prop.name === "suggestFrom" && tag === "Picker"
-              ? ["ignoredSetting"]
-              : [],
-        )
+        ).toEqual(prop.kind === "deprecated" ? ["deprecatedProp"] : [])
         checked++
       }
       const result = parse(`<${tag} id="a" notAProp="x" />`)
@@ -4647,6 +4646,7 @@ describe("a mistake in a field's `x-suggest`, in a block with a wrong prop", () 
     children: { kind: "none" },
     references: {},
     runbookFiles: () => [],
+    ignoredSettings: () => [],
     provides: ["values"],
     effects: [],
     outputs: () => ({}),

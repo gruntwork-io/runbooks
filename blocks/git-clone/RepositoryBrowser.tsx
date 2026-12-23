@@ -20,6 +20,7 @@ import {
   CommandRoot,
   NO_ROW,
 } from "@runbooks/ui/command"
+import { listPlace } from "@runbooks/ui/list-place"
 import type { Listing, Lookup } from "@runbooks/ui/lookup"
 import { Popover, PopoverContent, PopoverTrigger } from "@runbooks/ui/popover"
 import {
@@ -84,19 +85,10 @@ const DEFAULT_BADGE =
 
 /** The search field, the list at its tallest and the popover's borders. */
 const FULL_HEIGHT = 338
-/** PopoverContent's `sideOffset`, and a margin to the window's edge. */
-const TAKEN = 4 + 8
-
-const placeAt = ({ top, bottom }: DOMRect) => {
-  const below = window.innerHeight - bottom - TAKEN
-  const above = top - TAKEN
-  const side = below >= FULL_HEIGHT || below >= above ? ("bottom" as const) : ("top" as const)
+const placeAt = (box: DOMRect) => {
+  const { side, height } = listPlace(box, FULL_HEIGHT)
   // A list above the field has a fixed height, so its search field stays put as the rows change.
-  const style =
-    side === "bottom"
-      ? { maxHeight: Math.min(below, FULL_HEIGHT) }
-      : { height: Math.min(above, FULL_HEIGHT) }
-  return { side, style }
+  return { side, style: side === "bottom" ? { maxHeight: height } : { height } }
 }
 
 function Picker({

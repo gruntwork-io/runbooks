@@ -28,7 +28,7 @@ function recording(
 ): CredentialProvider {
   const note = (method: ProviderCall["method"], args: ReadonlyArray<unknown>) =>
     calls.push({ block, method, args })
-  const { reach, signInTo } = script
+  const { reach, signInTo, choices } = script
   return {
     describe: Effect.suspend(() => {
       note("describe", [])
@@ -76,6 +76,13 @@ function recording(
         Stream.suspend(() => {
           note("signInTo", [level, id])
           return signInTo(level, id)
+        }),
+    }),
+    ...(choices !== undefined && {
+      choices: (list: string, parent: Option.Option<string>) =>
+        Effect.suspend(() => {
+          note("choices", [list, parent])
+          return choices(list, parent)
         }),
     }),
   }

@@ -162,6 +162,14 @@ export const AWS_FAKE: FakeScript = {
     sessionToken: { sensitive: true, typedIn: "sessionToken", emptyTo: ["output"] },
   },
   readsExpiry: true,
+  choices: {
+    region: [
+      { value: "eu-west-1", label: "eu-west-1" },
+      { value: "us-east-1", label: "us-east-1" },
+      { value: "us-hostile-1", label: "us-\u202Eelitsoh-1", detail: "a\u200Bb" },
+      { value: "us-west-2", label: "us-west-2" },
+    ],
+  },
   sourceRegion: {
     field: "defaultRegion",
     env: ["AWS_REGION", "AWS_DEFAULT_REGION"],

@@ -44,7 +44,12 @@ import {
   pluginCredentialProviders,
   stringsIn,
 } from "./plugin.ts"
-import { type CredentialProvider, CredentialProviders, type ProviderConfig } from "./provider.ts"
+import {
+  type CredentialProvider,
+  CredentialProviders,
+  MAX_CHOICE_PARENT,
+  type ProviderConfig,
+} from "./provider.ts"
 
 const STATE = "/state/s1/cloud"
 const SECRET = "typed-secret-0001"
@@ -214,6 +219,9 @@ const refuse =
   (kind: string, message: string, data?: PluginRefusal["data"]): Answer =>
   () =>
     Effect.fail(data === undefined ? { kind, message } : { kind, message, data })
+
+const listOf = (provider: CredentialProvider, list: string, parent: Option.Option<string>) =>
+  provider.choices?.(list, parent) ?? Effect.die("no choices")
 
 const answers =
   (result: unknown): Answer =>
@@ -578,6 +586,60 @@ describe("what the engine gets", () => {
     expect(missing.tool).toEqual({ name: "cloud", installUrl: "https://cloud.example/install" })
   })
 
+  it("says a targets list is cut short only where the plugin says so", async () => {
+    const targets = [{ id: "111", name: "Production" }]
+    const listWith = (result: object) =>
+      withProvider({ targets: answers({ targets, ...result }) }, (provider) =>
+        Effect.map(provider.targets("account", Option.none(), Option.none()), (listed) => [
+          [...listed],
+          listed.more,
+        ]),
+      )
+    expect(await listWith({ more: true })).toEqual([targets, true])
+    for (const whole of [{}, { more: false }])
+      expect(await listWith(whole)).toEqual([targets, undefined])
+  })
+
+  it("names the lists the plugin answers, sends the list asked for and its parent, and leaves out a choice that can't be used", async () => {
+    const sent: Array<unknown> = []
+    const eu = { value: "eu", label: "Europe", detail: "(EU) Europe" }
+    const result = await withProvider(
+      {
+        choices: (params) =>
+          Effect.sync(() => {
+            sent.push(params)
+            return {
+              choices: [eu, { value: "us", label: "US" }, { ...eu, unavailable: "Not enabled." }],
+            }
+          }),
+      },
+      (provider) =>
+        Effect.all([
+          Effect.map(provider.describe, ({ choiceLists }) => choiceLists),
+          listOf(provider, "region", Option.none()),
+          listOf(provider, "zone", Option.some("eu")),
+        ]),
+      { configured: [{ ...CONFIGURED, choiceLists: ["region", "zone"] }] },
+    )
+    const usable = [eu, { value: "us", label: "US" }]
+    expect(result).toEqual([["region", "zone"], usable, usable])
+    expect(sent).toEqual([{ list: "region" }, { list: "zone", parent: "eu" }])
+  })
+
+  it("refuses a choice list under a parent longer than the wire takes, with no call", async () => {
+    let calls = 0
+    const choices = () => Effect.sync(() => ({ choices: [], calls: (calls += 1) }))
+    const under = (length: number) => Option.some("\u{1F600}".repeat(length))
+    const refused = await withProvider({ choices }, (provider) =>
+      Effect.andThen(
+        listOf(provider, "zone", under(MAX_CHOICE_PARENT)),
+        failureOf(listOf(provider, "zone", under(MAX_CHOICE_PARENT + 1))),
+      ),
+    )
+    expect(refused.kind).toBe("invalidParams")
+    expect(calls).toBe(1)
+  })
+
   it("gives sign-in prompts as events, then the identity", async () => {
     const events = await withProvider(
       {
@@ -859,12 +921,15 @@ describe("the secret rules", () => {
     })
   })
 
-  it("refuses an identity or a target that holds a secret env returned", async () => {
-    const [selected, targets] = await withProvider(
+  it("refuses an identity, a target or a choice that holds a secret env returned", async () => {
+    const refused = await withProvider(
       {
         env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }),
         select: answers({ ...IDENTITY, principal: RETURNED_SECRET }),
         targets: answers({ targets: [{ id: "111", name: `key ${RETURNED_SECRET}` }] }),
+        choices: answers({
+          choices: [{ value: "eu", label: "EU", unavailable: `key ${RETURNED_SECRET}` }],
+        }),
       },
       (provider) =>
         Effect.andThen(
@@ -872,13 +937,13 @@ describe("the secret rules", () => {
           Effect.all([
             failureOf(provider.select({ account: "111" })),
             failureOf(provider.targets("account", Option.none(), Option.none())),
+            failureOf(listOf(provider, "region", Option.none())),
           ]),
         ),
     )
-    expect([quotesNoSecret(selected).kind, quotesNoSecret(targets).kind]).toEqual([
-      "providerFailed",
-      "providerFailed",
-    ])
+    expect(refused.map((error) => quotesNoSecret(error).kind)).toEqual(
+      refused.map(() => "providerFailed"),
+    )
   })
 
   it("finds a secret JSON escapes, in an identity and in an error's data", async () => {
@@ -1046,6 +1111,7 @@ describe("the plugin's own time", () => {
       targets: 120_000,
       select: 120_000,
       reach: 45_000,
+      choices: 30_000,
       env: 120_000,
       signOut: 60_000,
       signIn: 900_000,
@@ -1380,5 +1446,60 @@ describe("interactionRequired", () => {
     )
     expect(error.kind).toBe("interactionRequired")
     expect(error.interaction).toBeUndefined()
+  })
+})
+
+describe("calls given up together, then a sign-out", () => {
+  it("has the old process end before a new one is told to sign out", async () => {
+    const events: Array<string> = []
+    let started = 0
+    const memory = memoryPluginProcess("runbooks/test", {
+      "credential/cloud": () =>
+        Effect.sync((): PluginHandler<never> => {
+          const process = started++
+          return {
+            answer: (method) => {
+              events.push(`${method} ${process}`)
+              if (method === "configure") return Effect.succeed(CONFIGURED)
+              return method === "signOut" ? Effect.succeed({}) : Effect.never
+            },
+          }
+        }),
+    })
+    const slowToEnd = Layer.effect(
+      PluginProcess,
+      Effect.map(PluginProcess, (inner) =>
+        PluginProcess.of({
+          open: (protocol, plugin, env, configure) => {
+            const process = started
+            return Effect.tap(inner.open(protocol, plugin, env, configure), () =>
+              Effect.addFinalizer(() =>
+                Effect.andThen(
+                  Effect.sleep(20),
+                  Effect.sync(() => events.push(`ended ${process}`)),
+                ),
+              ),
+            )
+          },
+        }),
+      ),
+    ).pipe(Layer.provide(memory))
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const provider = yield* openPluginProvider("cloud", config())
+          const reads = [
+            yield* Effect.forkChild(listOf(provider, "region", Option.none())),
+            yield* Effect.forkChild(listOf(provider, "zone", Option.none())),
+          ]
+          while (events.length < 3) yield* Effect.sleep(1)
+          yield* Fiber.interruptAll(reads)
+          yield* provider.signOut
+        }),
+      ).pipe(
+        Effect.provide(Layer.provideMerge(slowToEnd, Layer.succeed(FileSystem, stateFolder()))),
+      ),
+    )
+    expect(events.slice(3, 6)).toEqual(["ended 0", "configure 1", "signOut 1"])
   })
 })

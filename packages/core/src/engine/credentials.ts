@@ -9,6 +9,7 @@ import {
   Fiber,
   Latch,
   Option,
+  Order,
   Record as Rec,
   Redacted,
   Result,
@@ -63,6 +64,7 @@ import type {
   ResolvedSource,
   SourceValue,
   Target,
+  TargetList,
 } from "../credential/provider.ts"
 import { MASK, maskOutput, revealOutput } from "../domain/exec/outputValues.ts"
 import {
@@ -100,6 +102,7 @@ import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import { characterCount } from "../services/ProcessSpawner.ts"
 import { type Held, hold, redacted, reveal } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
+import { keepTargets, type Login, type LoginLists } from "./suggestions.ts"
 
 const START_MARGIN_MILLIS = 10_000
 export const PROVIDER_CALL_TIMEOUT_MILLIS = CREDENTIAL_CALL_BOUNDS.call + START_MARGIN_MILLIS
@@ -198,6 +201,7 @@ type Choosing =
   | {
       readonly _tag: "Accept"
       readonly source: string
+      readonly cut: boolean
       readonly from?: ToReady
     }
 
@@ -219,7 +223,7 @@ interface Credential {
   switched: boolean
   settled: Latch.Latch
   moved: Latch.Latch
-  waiting: BlockId | undefined
+  readonly waiting: BlockId | undefined
   readonly answers: Map<string, Answer>
   reachIds: ReadonlyMap<string, string>
   epoch: number
@@ -234,6 +238,12 @@ interface Credential {
   sourceSecrets: ReadonlySet<string>
   acting: boolean
   actedAt: number | undefined
+  lists: LoginLists
+  readonly reading: Login["reading"]
+  signingOut: number
+  readonly finding: number
+  /** Closed by an ask that waits, and opened by whatever may change what it was told. */
+  readonly found: Latch.Latch
 }
 
 const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<Method> =>
@@ -682,12 +692,41 @@ const pinMismatch = (
       .join(" "),
   })
 
+const WORKS_ALONE: ReadonlyArray<CredentialStateTag> = ["Detecting", "Confirming"]
+
+// A sign-in that waits for a block to be run waits for a person.
+const atWork = ({ finding, state, waiting }: Credential): boolean =>
+  finding > 0 || (waiting === undefined && state !== undefined && WORKS_ALONE.includes(state._tag))
+
+// The only write of what `atWork` reads besides the state, so that no change goes unsaid.
+const change = (
+  credential: Credential,
+  to: Partial<Pick<Credential, "finding" | "waiting">>,
+): void => {
+  Object.assign(credential, to)
+  credential.found.openUnsafe()
+}
+
 const sameState = (now: CredentialState | undefined, state: CredentialState): boolean =>
   now === state ||
   (now?._tag === "Ready" &&
     state._tag === "Ready" &&
     now.identity === state.identity &&
     now.source === state.source)
+
+const loginOf = ({ principal, kind, method, targets }: Identity): string =>
+  JSON.stringify([
+    principal,
+    kind,
+    method,
+    Arr.sortWith(
+      Object.entries(targets).flatMap(([level, target]) =>
+        target === null ? [] : [[level, target.id] as const],
+      ),
+      ([level]) => level,
+      Order.String,
+    ),
+  ])
 
 const KEEPS_ANSWERS: ReadonlyArray<CredentialStateTag> = ["Ready", "ChoosingTarget", "SigningInTo"]
 
@@ -1185,6 +1224,7 @@ export interface Credentials {
   readonly sourceSecrets: (index: number) => ReadonlySet<string>
   readonly actedAt: (index: number) => number | undefined
   readonly outputs: (index: number) => ReadonlyMap<string, Held<string>> | undefined
+  readonly login: (index: number) => Login | { readonly settles: Effect.Effect<void> } | undefined
   /** The outputs of the saved login it `comesBack` with, under the request it would start with. */
   readonly savedOutputs: (
     index: number,
@@ -1263,6 +1303,11 @@ export function makeCredentials(
     sourceSecrets: new Set(),
     acting: false,
     actedAt: undefined,
+    lists: new Map(),
+    reading: new Set(),
+    signingOut: 0,
+    finding: 0,
+    found: Latch.makeUnsafe(false),
   })
   let actions = 0
   const acted = (credential: Credential) => {
@@ -1607,6 +1652,7 @@ export function makeCredentials(
     credential.state = state
     if (state._tag === "Ready" && credential.acting) acted(credential)
     if (ENDS_UNACCEPTED.includes(state._tag)) credential.acting = false
+    keepLists(credential, from)
     const signedInAnew =
       from?._tag === "SigningIn" &&
       (next._tag === "Ready" || (next._tag === "ChoosingTarget" && next.identity !== undefined))
@@ -1616,6 +1662,29 @@ export function makeCredentials(
     if (!KEEPS_SOURCE_SECRETS[next._tag]) dropSourceSecrets(credential)
     credential.moved.openUnsafe()
     announce(credential, emit)
+    // Last: an ask that waits goes on at once, and reads the lists.
+    credential.found.openUnsafe()
+  }
+
+  const keepLists = (credential: Credential, from: CredentialState | undefined) => {
+    const { state, opened } = credential
+    // A login found again after it was lost can be someone else's.
+    const goesOn =
+      (state?._tag === "Ready" &&
+        (from?._tag === "ChoosingTarget" ||
+          (from?._tag === "Ready" && loginOf(from.identity) === loginOf(state.identity)))) ||
+      (state?._tag === "ChoosingTarget" && from?._tag === "ChoosingTarget")
+    if (!goesOn) credential.lists = new Map()
+    if (state?._tag !== "ChoosingTarget" || state.identity === undefined || Option.isNone(opened))
+      return
+    const { level, chosen, options } = state
+    const { pins } = revealRequest(requestOf(credential))
+    const parent = parentOf(opened.value.info.levels, level, chosen, pins)
+    const cut = Option.exists(
+      credential.choosing,
+      (toward) => toward._tag === "Accept" && toward.cut,
+    )
+    keepTargets(credential.lists, level.name, parent, options, cut)
   }
 
   const dropAnswers = (credential: Credential) => {
@@ -1997,11 +2066,11 @@ export function makeCredentials(
       const now = host.sourceRun(from)
       if (now._tag !== "Pending") return now
       yield* host.update(() => {
-        if (credential.turn === turn) credential.waiting = from
+        if (credential.turn === turn) change(credential, { waiting: from })
       })
       const run = yield* host.sourceEnded(from)
       yield* host.update(() => {
-        if (credential.turn === turn) credential.waiting = undefined
+        if (credential.turn === turn) change(credential, { waiting: undefined })
       })
       return run
     })
@@ -2123,7 +2192,12 @@ export function makeCredentials(
           name: shownTargetName(named?.name ?? interaction.name ?? interaction.id),
           message: error.message,
         },
-        toward: { _tag: "Accept", source, ...(from === undefined ? {} : { from }) },
+        toward: {
+          _tag: "Accept",
+          source,
+          cut: options.more === true,
+          ...(from === undefined ? {} : { from }),
+        },
       } satisfies Move
     })
 
@@ -2183,7 +2257,12 @@ export function makeCredentials(
           chosen: picked,
           identity,
           ...(current === undefined ? {} : { current }),
-          toward: { _tag: "Accept", source, ...(from === undefined ? {} : { from }) },
+          toward: {
+            _tag: "Accept",
+            source,
+            cut: options.more === true,
+            ...(from === undefined ? {} : { from }),
+          },
         }
       }
       const changed = Object.entries(picked).some(
@@ -2369,6 +2448,8 @@ export function makeCredentials(
           return Option.fromUndefinedOr(host.store.get(credential.slot.id))
         if (checked?._tag === "Found") {
           move(credential, checked.ready, emit)
+          // For the same login `move` keeps them, and they hold what was said while it was lost.
+          credential.lists = new Map()
           return Option.some(checked.ready.env)
         }
         if (checked?._tag === "Unchecked" && lost.kind !== "expired")
@@ -2385,7 +2466,13 @@ export function makeCredentials(
       if (outcome === "gone") return yield* noLongerReady(credential)
       if (Option.isSome(outcome)) return outcome.value
       return yield* lost
-    })
+    }).pipe((looked) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => change(credential, { finding: credential.finding + 1 })),
+        () => looked,
+        () => Effect.sync(() => change(credential, { finding: credential.finding - 1 })),
+      ),
+    )
 
   const detect = (
     credential: Credential,
@@ -2782,8 +2869,12 @@ export function makeCredentials(
   ) =>
     Effect.gen(function* () {
       yield* stop(credential)
+      // Stopping a read ends the plugin's process and its login, so only a sign-out may.
+      const reading = [...credential.reading]
+      credential.lists = new Map()
       const failed = yield* host.unlocked(
-        bounded(opened.provider.signOut).pipe(
+        Fiber.interruptAll(reading).pipe(
+          Effect.andThen(bounded(opened.provider.signOut)),
           Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
         ),
       )
@@ -2794,7 +2885,13 @@ export function makeCredentials(
         move(credential, signedOut(credential, opened, failed ?? why), emit)
       })
       return accepted
-    })
+    }).pipe((signing) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => credential.signingOut++),
+        () => signing,
+        () => Effect.sync(() => credential.signingOut--),
+      ),
+    )
 
   const notOffered = (
     field: Extract<ActResult, { _tag: "NotOffered" }>["field"],
@@ -3213,7 +3310,7 @@ export function makeCredentials(
     scrub: Scrub,
   ): Effect.Effect<
     | { readonly refused: ActResult }
-    | { readonly options: ReadonlyArray<Target>; readonly option: Target | null | undefined }
+    | { readonly options: TargetList; readonly option: Target | null | undefined }
   > =>
     Effect.gen(function* () {
       const listed = yield* Effect.result(
@@ -3284,7 +3381,14 @@ export function makeCredentials(
       } satisfies ChoosingTarget
       yield* stop(credential)
       yield* host.update((emit) =>
-        move(credential, { ...picker, toward: { _tag: "Accept", source, from } }, emit),
+        move(
+          credential,
+          {
+            ...picker,
+            toward: { _tag: "Accept", source, cut: listed.options.more === true, from },
+          },
+          emit,
+        ),
       )
       if (listed.option === undefined) return accepted
       return yield* goOn(credential, opened, picker, level.name, listed.option)
@@ -3376,7 +3480,7 @@ export function makeCredentials(
       yield* stop(credential)
       yield* host.update((emit) => {
         const waited = credential.waiting !== undefined
-        credential.waiting = undefined
+        change(credential, { waiting: undefined })
         if (waited) dropSourceSecrets(credential)
         else move(credential, { _tag: "Detecting" }, emit)
       })
@@ -3407,7 +3511,8 @@ export function makeCredentials(
         onNone: () => Effect.void,
         onSome: ({ scope }) => Scope.close(scope, Exit.void),
       }),
-    )
+      // Whoever waits on it asks again, of the sign-in that takes its place.
+    ).pipe(Effect.ensuring(credential.found.open))
   }
 
   const noLongerReady = (credential: Credential) =>
@@ -3427,6 +3532,10 @@ export function makeCredentials(
           Effect.catchIf(
             (error) => error.kind === "notSignedIn" || error.kind === "expired",
             (lost) => loginLost(credential, opened.value, state, turn, lost),
+          ),
+          // A sign-out ends the provider's process, and the call fails with that end.
+          Effect.mapError((error) =>
+            credential.signingOut > 0 ? noLongerReady(credential) : error,
           ),
         )
         const now = yield* Clock.currentTimeMillis
@@ -3816,6 +3925,35 @@ export function makeCredentials(
         },
         { discard: true },
       ),
+
+    login: (index) => {
+      const credential = credentials.get(index)
+      if (credential === undefined || credential.signingOut > 0) return undefined
+      if (atWork(credential)) {
+        // In the same step as the answer, so that no change can come between the two.
+        credential.found.closeUnsafe()
+        return { settles: credential.found.await }
+      }
+      if (credential.state?._tag !== "Ready" || Option.isNone(credential.opened)) return undefined
+      const { lists, reading, state } = credential
+      const { info, provider } = credential.opened.value
+      const { choices } = provider
+      const scrub = scrubberOf(credential)
+      const called = <A>(call: Effect.Effect<A, CredentialError>) =>
+        Effect.catchCause(bounded(call), (cause) => Effect.fail(errorOf(cause)))
+      return {
+        info,
+        identity: state.identity,
+        lists,
+        reading,
+        targets: (level, parent) => called(provider.targets(level, parent, Option.none())),
+        ...(choices === undefined
+          ? {}
+          : { choices: (list, parent) => called(choices(list, parent)) }),
+        hides: (text) => text.includes(MASK) || scrub(text) !== text,
+        words: (text) => refusedWords(text, scrub),
+      }
+    },
 
     outputs: (index) => {
       const credential = at(index)

@@ -129,6 +129,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "template.spec.ts",
     opens: ["cloned", "generate", "sensitive-names", "sensitive-output-names"],
     how: "its form filled in and Generate clicked",
+    openedBy: { "suggest-from": "inputs-suggestions.spec.ts" },
     unopened: {
       "float-values":
         "It checks the type a template sees for each number, which the window doesn't show: blocks/template/cli.test.ts runs this fixture through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP.",
