@@ -14,6 +14,7 @@ import {
 import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import { Popover, PopoverAnchor, PopoverContent } from "@runbooks/ui/popover"
+import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import { type Said, StatusRegion } from "./announced.tsx"
 import { goToBlock, PagesContext } from "./blockLink.tsx"
 import { ScriptText } from "./scriptText.tsx"
@@ -21,7 +22,6 @@ import type { Suggested } from "./suggest.ts"
 
 const TYPED_AFTER_MILLIS = 150
 const SLOW_AFTER_MILLIS = 300
-const NONE = -1
 
 type Item = Extract<Suggested, { readonly _tag: "Items" }>["items"][number]
 type SignIn = Extract<Suggested, { readonly _tag: "SignIn" }>
@@ -38,6 +38,11 @@ interface Asked {
   readonly query: string
   readonly typed?: true
   readonly refresh?: true
+}
+
+interface Mark {
+  readonly row: number
+  readonly by: "keys" | "pointer"
 }
 
 interface Given {
@@ -158,7 +163,8 @@ export function SuggestInput({
   const [asked, setAsked] = useState<Asked | undefined>(undefined)
   const [given, setGiven] = useState<Given | undefined>(undefined)
   const [slow, setSlow] = useState(false)
-  const [active, setActive] = useState(NONE)
+  const [mark, setMark] = useState<Mark | undefined>(undefined)
+  const keyed = mark?.by === "keys" ? mark.row : undefined
   const [offered, setOffered] = useState(true)
   const field = useRef<HTMLInputElement>(null)
   const away = useRef(false)
@@ -176,7 +182,7 @@ export function SuggestInput({
       setGiven(next)
       setOffered(next.offered)
       setSlow(false)
-      setActive(NONE)
+      setMark(undefined)
     }),
   )
   useEffect(() => {
@@ -187,15 +193,15 @@ export function SuggestInput({
     }
   }, [asked])
   useEffect(() => {
-    if (active !== NONE)
-      globalThis.document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: "nearest" })
-  }, [id, active])
+    if (keyed !== undefined)
+      globalThis.document.getElementById(`${id}-${keyed}`)?.scrollIntoView({ block: "nearest" })
+  }, [id, keyed])
 
   const close = () => {
     setAsked(undefined)
     setGiven(undefined)
     setSlow(false)
-    setActive(NONE)
+    setMark(undefined)
   }
   const open = () => {
     if (asked === undefined) setAsked({ query: "" })
@@ -234,21 +240,21 @@ export function SuggestInput({
       case "ArrowUp":
         if (!offered) return
         event.preventDefault()
-        if (asked === undefined) open()
-        else if (rows.length > 0)
-          setActive(
-            event.key === "ArrowDown"
-              ? (active + 1) % rows.length
-              : active <= 0
-                ? rows.length - 1
-                : active - 1,
-          )
+        if (event.altKey) {
+          if (event.key === "ArrowDown") open()
+          else close()
+        } else if (asked === undefined) open()
+        else if (rows.length > 0) {
+          const from = mark?.row ?? (event.key === "ArrowDown" ? -1 : 0)
+          const step = event.key === "ArrowDown" ? 1 : -1
+          setMark({ row: (from + step + rows.length) % rows.length, by: "keys" })
+        }
         return
       case "Escape":
         close()
         return
       case "Enter": {
-        const row = modified ? undefined : rows[active]
+        const row = modified || keyed === undefined ? undefined : rows[keyed]
         if (row !== undefined) {
           event.preventDefault()
           choose(row)
@@ -277,7 +283,8 @@ export function SuggestInput({
                   "aria-autocomplete": "list",
                   "aria-expanded": lists,
                   "aria-controls": lists ? `${id}-list` : undefined,
-                  "aria-activedescendant": lists && active !== NONE ? `${id}-${active}` : undefined,
+                  "aria-activedescendant":
+                    lists && keyed !== undefined ? `${id}-${keyed}` : undefined,
                 }
               : {})}
             ref={field}
@@ -286,7 +293,7 @@ export function SuggestInput({
             onChange={(event) => {
               onText(event.target.value)
               setAsked({ query: event.target.value, typed: true })
-              setActive(NONE)
+              setMark(undefined)
             }}
             onFocus={() => {
               if (!away.current) open()
@@ -323,6 +330,10 @@ export function SuggestInput({
               id={`${id}-list`}
               aria-label={`Suggestions for ${name}`}
               className="max-h-[300px] overflow-x-hidden overflow-y-auto dark:scheme-dark"
+              onPointerMoveCapture={ignoreStillPointer()}
+              onPointerLeave={() => {
+                if (mark?.by === "pointer") setMark(undefined)
+              }}
             >
               {rows.map((row, index) => {
                 const picked = row._tag === "Item" && chosen.includes(row.item.value)
@@ -331,14 +342,18 @@ export function SuggestInput({
                     key={index}
                     role="option"
                     id={`${id}-${index}`}
-                    aria-selected={index === active}
+                    aria-selected={index === keyed}
                     aria-checked={picked ? true : undefined}
                     className={cn(
-                      "flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm select-none hover:bg-accent",
-                      index === active && "bg-accent text-accent-foreground",
+                      "flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm select-none",
+                      index === mark?.row && "bg-accent text-accent-foreground",
                       row._tag === "Refresh" && "text-muted-foreground",
                       row._tag === "SignIn" && "underline underline-offset-2",
                     )}
+                    onPointerMove={() => {
+                      if (mark?.by !== "pointer" || mark.row !== index)
+                        setMark({ row: index, by: "pointer" })
+                    }}
                     onClick={() => choose(row)}
                   >
                     {row._tag === "Item" ? (

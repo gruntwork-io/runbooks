@@ -4,13 +4,14 @@ import { useState } from "react"
 import { BlockId, FieldView } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
-import { installDom } from "./testDom.ts"
+import { installDom, scrolledTo } from "./testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -134,6 +135,28 @@ const row = (text: string) => screen.getByRole("option", { name: new RegExp(text
 const active = () => {
   const id = box().getAttribute("aria-activedescendant")
   return id === null ? undefined : document.getElementById(id)?.textContent
+}
+const shaded = () =>
+  screen
+    .getAllByRole("option")
+    .filter((each) => [...each.classList].some((name) => name.endsWith("bg-accent")))
+    .map((each) => each.textContent)
+const selected = () =>
+  screen
+    .getAllByRole("option")
+    .filter((each) => each.getAttribute("aria-selected") === "true")
+    .map((each) => each.textContent)
+function pointerMove(element: Element, movementX = 1) {
+  const event = createEvent.pointerMove(element, { pointerType: "mouse" })
+  Object.defineProperties(event, { movementX: { value: movementX }, movementY: { value: 0 } })
+  fireEvent(element, event)
+}
+const arrow = (key: "ArrowDown" | "ArrowUp", held: object = {}) => {
+  let unprevented = false
+  act(() => {
+    unprevented = fireEvent.keyDown(box(), { key, ...held })
+  })
+  return !unprevented
 }
 const later = (millis: number) =>
   act(async () => {
@@ -405,6 +428,141 @@ describe("a field with suggestions", () => {
   })
 })
 
+const EAST = "us-east-1US East (N. Virginia)"
+const WEST = "eu-west-1Europe (Ireland)"
+
+describe("the marked row of a list of suggestions", () => {
+  const opened = async (type: "string" | "list" = "string") => {
+    const page = form([fieldOf("Region", type)])
+    await page.user.click(box())
+    await rows()
+    return page
+  }
+
+  it("is one at a time, the one the keys or the pointer chose last, and the keys go on from it", async () => {
+    await opened()
+    expect(shaded()).toEqual([])
+    pointerMove(row("eu-west-1"))
+    expect(shaded()).toEqual([WEST])
+    pointerMove(row("us-east-1"))
+    expect(shaded()).toEqual([EAST])
+    arrow("ArrowDown")
+    expect(shaded()).toEqual([WEST])
+    pointerMove(row("Refresh"))
+    expect(shaded()).toEqual(["Refresh the list"])
+    arrow("ArrowUp")
+    expect(shaded()).toEqual([WEST])
+    pointerMove(row("eu-west-1"), 0)
+    expect(active()).toBe(WEST)
+  })
+
+  it("is none under a resting pointer, so an arrow key starts at the end and Enter takes the keys' row", async () => {
+    const { sent, user } = await opened()
+    pointerMove(row("eu-west-1"), 0)
+    expect(shaded()).toEqual([])
+    await user.keyboard("{ArrowDown}")
+    pointerMove(row("eu-west-1"), 0)
+    expect(shaded()).toEqual([EAST])
+    await user.keyboard("{Enter}")
+    expect(sent).toEqual([{ Region: "us-east-1" }])
+  })
+
+  it("isn't told to a screen reader, nor scrolled to, when the pointer marked it", async () => {
+    await opened()
+    const byPointer = await scrolledTo(async () => pointerMove(row("eu-west-1")))
+    expect(shaded()).toEqual([WEST])
+    expect(active()).toBeUndefined()
+    expect(selected()).toEqual([])
+    expect(byPointer).toEqual([])
+    const byKeys = await scrolledTo(async () => arrow("ArrowDown"))
+    expect(byKeys).toHaveLength(1)
+    expect(selected()).toEqual([active()!])
+    pointerMove(row("us-east-1"))
+    expect(active()).toBeUndefined()
+    expect(selected()).toEqual([])
+  })
+
+  it("is not taken by Enter when the pointer marked it: a text field keeps what was typed", async () => {
+    const { sent, user } = await opened()
+    await user.type(box(), "eu")
+    await later(200)
+    pointerMove(row("us-east-1"))
+    await user.keyboard("{Enter}")
+    expect(list()).toBeNull()
+    expect(box().value).toBe("eu")
+    expect(sent.at(-1)).toEqual({ Region: "eu" })
+  })
+
+  it("is not taken by Enter when the pointer marked it: a list field adds what was typed", async () => {
+    const { sent, user } = await opened("list")
+    await user.type(box(), "eu")
+    await later(200)
+    pointerMove(row("us-east-1"))
+    await user.keyboard("{Enter}")
+    expect(sent).toEqual([{ Region: ["eu"] }])
+  })
+
+  it("goes when the pointer that marked it leaves the list, and stays when the keys did", async () => {
+    await opened()
+    pointerMove(row("eu-west-1"))
+    fireEvent.pointerLeave(list()!)
+    expect(shaded()).toEqual([])
+    arrow("ArrowDown")
+    fireEvent.pointerLeave(list()!)
+    expect(shaded()).toEqual([EAST])
+    expect(active()).toBe(EAST)
+  })
+
+  it("is not moved by Alt: Alt+Down only opens a closed list and Alt+Up only closes an open one, with the caret left alone", async () => {
+    const { sent, user } = await opened()
+    await user.keyboard("{Escape}")
+    await user.type(box(), "eu")
+    await user.keyboard("{Escape}")
+    expect(arrow("ArrowUp", { altKey: true })).toBe(true)
+    expect(list()).toBeNull()
+    expect(arrow("ArrowDown", { altKey: true })).toBe(true)
+    await rows()
+    expect(shaded()).toEqual([])
+    expect(arrow("ArrowDown", { altKey: true })).toBe(true)
+    expect(shaded()).toEqual([])
+    arrow("ArrowDown")
+    expect(arrow("ArrowDown", { altKey: true })).toBe(true)
+    expect(active()).toBe(EAST)
+    const before = sent.length
+    expect(arrow("ArrowUp", { altKey: true })).toBe(true)
+    expect(list()).toBeNull()
+    expect(box().value).toBe("eu")
+    expect(sent).toHaveLength(before)
+  })
+
+  it("leaves an arrow held with Shift, Ctrl or Command to the box, with Alt held too", async () => {
+    await opened()
+    for (const held of [{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }])
+      for (const altKey of [false, true])
+        for (const key of ["ArrowDown", "ArrowUp"] as const) {
+          expect(arrow(key, { ...held, altKey })).toBe(false)
+          expect(shaded()).toEqual([])
+          expect(list()).not.toBeNull()
+        }
+    expect(arrow("ArrowDown")).toBe(true)
+  })
+
+  it.each(["typing", "a new answer", "closing"])("is cleared by %s", async (by) => {
+    const { asked, user } = await opened()
+    pointerMove(row("eu-west-1"))
+    if (by === "typing") fireEvent.change(box(), { target: { value: "e" } })
+    else if (by === "a new answer") {
+      await user.click(row("Refresh"))
+      await waitFor(() => expect(asked).toHaveLength(2))
+      await later(20)
+    } else {
+      await user.keyboard("{Escape}{ArrowDown}")
+    }
+    await rows()
+    expect(shaded()).toEqual([])
+  })
+})
+
 interface Says {
   readonly announced: string
   readonly shown?: string
@@ -517,7 +675,9 @@ describe("what stands in place of suggestions", () => {
     await user.keyboard("e")
     const plain = screen.getByRole<HTMLInputElement>("textbox", { name: "Region" })
     expect(plain.value).toBe("e")
-    expect(fireEvent.keyDown(plain, { key: "ArrowDown" })).toBe(true)
+    for (const altKey of [false, true])
+      for (const key of ["ArrowDown", "ArrowUp"])
+        expect(fireEvent.keyDown(plain, { key, altKey })).toBe(true)
   })
 
   it("says it is reading a list that takes a while, over the one it has, until it comes", async () => {
