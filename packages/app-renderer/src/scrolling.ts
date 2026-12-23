@@ -29,11 +29,21 @@ export function lastReached<T extends { readonly element: Element }>(
   return last?.mark
 }
 
+let again = 0
+
+/** A smooth scroll under way still adds its next step to this place, so it is set again a frame later. */
+export function placeAtOnce(place: () => void): void {
+  cancelAnimationFrame(again)
+  place()
+  again = requestAnimationFrame(place)
+}
+
 /** Centring what is taller than the room there is would put its top out of view. */
 export function bringIntoView(element: HTMLElement, position: ScrollLogicalPosition): void {
   const scroller = position === "center" ? scrollParent(element) : null
   const tall =
     scroller !== null &&
     element.getBoundingClientRect().height > scroller.clientHeight - scrollPaddingTopOf(scroller)
+  cancelAnimationFrame(again)
   element.scrollIntoView({ behavior: "smooth", block: tall ? "start" : position })
 }

@@ -553,6 +553,37 @@ test.describe("Chapter in the window", () => {
     })
   })
 
+  test("a chapter opened while the page still scrolls to a step stops below the bar", async ({
+    launch,
+  }, testInfo) => {
+    const FAR = [
+      "# Far steps",
+      lines("the introduction", 6),
+      chapterOf("Near", lines("near", 40), step("far"), lines("after it", 40)),
+      chapterOf("Next", lines("next", 40)),
+    ].join("\n\n")
+    const { app, page } = await launch({ args: [writtenIn(testInfo.outputPath("far"), FAR)] })
+    await resizeMainWindow(app, 1280, 900)
+    await expectCleanRunbook(page)
+    await trust(page)
+    const next = barOf(page).getByRole("button", { name: /^Next chapter/ })
+    await goToChapter(page, "Next")
+    await introButton(page).click()
+    await goToChapter(page, "Near")
+    for (const after of [100, 200, 300, 400]) {
+      await page
+        .getByRole("banner")
+        .getByRole("button", { name: /next step/i })
+        .click()
+      await page.waitForTimeout(after)
+      await next.evaluate((button) => button.focus({ preventScroll: true }))
+      await page.keyboard.press("Enter")
+      await expect(shownChapter(page)).toBeFocused()
+      await page.waitForTimeout(500)
+      expect(await belowBar(page, shownChapter(page)), `${after} ms after the jump`).toBe(8)
+    }
+  })
+
   test("the page doesn't move when a button in the chapter bar gets the focus, and Enter held on › goes one chapter on", async ({
     launch,
   }, testInfo) => {

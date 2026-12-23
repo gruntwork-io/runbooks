@@ -13,7 +13,7 @@ import type { PageMoves } from "./pages.tsx"
 import type { Sections } from "./palette/sections.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { type At, keepPlace, type Place } from "./place.ts"
-import { lastReached, scrollParent } from "./scrolling.ts"
+import { lastReached, placeAtOnce, scrollParent } from "./scrolling.ts"
 import { landOnStep, openAround } from "./step.ts"
 import { TRUST_TITLE } from "./trustPrompt.tsx"
 
@@ -153,10 +153,10 @@ interface Hold {
 
 function toChapter({ article, scroller, section }: Shown, before?: string): Landing | undefined {
   if (section === null) {
-    scroller.scrollTop = 0
+    placeAtOnce(() => (scroller.scrollTop = 0))
     return
   }
-  section.scrollIntoView({ block: "start" })
+  placeAtOnce(() => section.scrollIntoView({ block: "start" }))
   if (focusIsFree()) section.focus({ preventScroll: true })
   tellJumped(section, before)
   const bar = barIn(article)?.height ?? 0
@@ -174,7 +174,7 @@ function returnTo(
   const { page, at } = place
   if (page > current) return toChapter(shown, before)
   if (at._tag === "Top") {
-    scroller.scrollTop = 0
+    placeAtOnce(() => (scroller.scrollTop = 0))
     return
   }
   const found = landmarks.find((landmark) => matches(at, landmark.at, section !== null))
@@ -185,8 +185,10 @@ function returnTo(
   }
   const { element } = found
   const bar = barIn(article)?.height ?? 0
-  const line = scroller.getBoundingClientRect().top + bar
-  scroller.scrollTop += element.getBoundingClientRect().top - line - GAP
+  placeAtOnce(() => {
+    const line = scroller.getBoundingClientRect().top + bar
+    scroller.scrollTop += element.getBoundingClientRect().top - line - GAP
+  })
   if (focusIsFree()) lendFocus(element)
   tellJumped(element, before)
   return { element, height: bar + GAP, place }

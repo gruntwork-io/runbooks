@@ -27,7 +27,7 @@ import { lendFocus } from "./lendFocus.ts"
 import { introductionOf } from "./markdown.tsx"
 import type { Place } from "./place.ts"
 import { ScriptText } from "./scriptText.tsx"
-import { bringIntoView, scrollParent } from "./scrolling.ts"
+import { bringIntoView, placeAtOnce, scrollParent } from "./scrolling.ts"
 
 interface Page {
   readonly index: number
@@ -123,9 +123,11 @@ function showIn(
 function openPage(start: HTMLElement, section: HTMLElement, page: number): HTMLElement {
   const bar = start.previousElementSibling!
   const scroller = scrollParent(section)
-  if (scroller !== null) scroller.scrollTop = 0
   const between = () => section.getBoundingClientRect().top - bar.getBoundingClientRect().bottom
-  if (page > 0 && between() >= NEAR_TOP) section.scrollIntoView({ block: "start" })
+  placeAtOnce(() => {
+    if (scroller !== null) scroller.scrollTop = 0
+    if (page > 0 && between() >= NEAR_TOP) section.scrollIntoView({ block: "start" })
+  })
   return page > 0 ? section : start
 }
 

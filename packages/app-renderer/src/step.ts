@@ -7,7 +7,7 @@ import { lendFocus } from "./lendFocus.ts"
 import type { PageMoves } from "./pages.tsx"
 import type { Published } from "./palette/commands.ts"
 import type { Section, Spot } from "./palette/sections.ts"
-import { bringIntoView, scrollParent } from "./scrolling.ts"
+import { bringIntoView, placeAtOnce, scrollParent } from "./scrolling.ts"
 
 function land(
   element: HTMLElement,
@@ -54,7 +54,7 @@ function toTop(): void {
   const body = globalThis.document.querySelector<HTMLElement>(".runbook-body")
   if (body === null) return
   const scroller = scrollParent(body)
-  if (scroller !== null) scroller.scrollTop = 0
+  if (scroller !== null) placeAtOnce(() => (scroller.scrollTop = 0))
   const start = body.parentElement?.querySelector<HTMLElement>(":scope > .page-start") ?? body
   lendFocus(start)
   tellJumped(start)

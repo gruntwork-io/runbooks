@@ -444,6 +444,21 @@ describe("a page loaded again comes back to where it was", () => {
   })
 })
 
+describe("a page that still scrolls as it comes back", () => {
+  it.each<[string, Place, number]>([
+    ["a step", inChapter(step("second")), under(1200)],
+    ["a chapter's start", inChapter(AT_CHAPTER), under(CHAPTER)],
+    ["the top", inChapter(TOP), 0],
+  ])("is at %s a frame later", async (_, place, top) => {
+    open({ place })
+    scroll(scrollTop + 90)
+    await new Promise((resolve) => {
+      requestAnimationFrame(resolve)
+    })
+    expect(scrollTop).toBe(top)
+  })
+})
+
 describe("what changed meanwhile", () => {
   it("gives the chapter's top for a heading or step that is gone, or a step moved to another chapter", () => {
     for (const where of [
