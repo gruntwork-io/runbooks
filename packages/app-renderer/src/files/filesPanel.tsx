@@ -6,6 +6,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react"
@@ -20,6 +21,7 @@ import {
 } from "@runbooks/core/protocol"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { FollowingContext } from "../following.ts"
+import { useKeptAcross } from "../keptHeight.ts"
 import { usePublished } from "../palette/windowCommands.ts"
 import { type GeneratedRead, holdsFiles, makeGeneratedStore } from "./generatedFiles.ts"
 import {
@@ -111,6 +113,9 @@ export function FilesSplit({
   const shown = chosen ?? (hasFiles || hasRepository)
   const width = shownWidth(saved, held)
   const wide = useSyncExternalStore(followWidth, isWide, isWide)
+  if (wide && chosen === undefined && shown) setChosen(true)
+  const split = useRef<HTMLDivElement>(null)
+  useKeptAcross(split, shown ? "shown" : "hidden", wide)
   const request = useSyncExternalStore(reveals.subscribe, reveals.get, reveals.get)
   const [revealed, setRevealed] = useState<Reveal | undefined>(undefined)
   if (request !== undefined && request !== revealed) {
@@ -147,6 +152,7 @@ export function FilesSplit({
       <KeptCountContext value={keptCounts}>
         <FilesRevealContext value={reveals}>
           <div
+            ref={split}
             className="files-split"
             data-files={shown ? "shown" : "hidden"}
             data-narrow={narrow}

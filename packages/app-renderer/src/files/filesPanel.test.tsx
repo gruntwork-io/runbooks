@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { type ReactNode, useContext } from "react"
@@ -18,6 +18,8 @@ import { makeEngineClient } from "../engine.ts"
 import { CARD_TIME_MS, type Colourer, PAGE_TIME_MS } from "./colourer.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import type { BlockId } from "./pendingText.ts"
+import type { WindowCommands } from "../palette/windowCommands.ts"
+import type { GeneratedFilesShown } from "./commands.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
@@ -32,6 +34,9 @@ const { ColourerContext, makeWindowColourer } = await import("./syntax.tsx")
 const { NextFilesView } = await import("../nextFilesView.tsx")
 const { lineCount } = await import("./fileCard.tsx")
 const { sizeText } = await import("./words.ts")
+const { tellJumped } = await import("../jumps.ts")
+const { WindowCommandsContext } = await import("../palette/windowCommands.ts")
+const { keepHeight } = await import("../keptHeight.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
@@ -98,6 +103,7 @@ interface Main {
   settings?: Record<string, unknown>
   colourer?: Colourer
   runbook?: ReactNode
+  palette?: (files: GeneratedFilesShown) => void
 }
 
 const shown = async (given: Main = {}) => {
@@ -150,9 +156,18 @@ const shown = async (given: Main = {}) => {
     <PathCopyingContext value={pathCopying("linux")}>
       <FollowingContext value={following}>
         <ColourerContext value={given.colourer ?? windowColourer}>
-          <FilesSplit engine={engine} session={SESSION}>
-            <main className="app-main">The runbook{given.runbook}</main>
-          </FilesSplit>
+          <WindowCommandsContext
+            value={
+              {
+                publish: (_: string, files: GeneratedFilesShown | undefined) =>
+                  files === undefined ? undefined : given.palette?.(files),
+              } as unknown as WindowCommands
+            }
+          >
+            <FilesSplit engine={engine} session={SESSION}>
+              <main className="app-main">The runbook{given.runbook}</main>
+            </FilesSplit>
+          </WindowCommandsContext>
         </ColourerContext>
       </FollowingContext>
     </PathCopyingContext>,
@@ -3411,5 +3426,398 @@ describe("where a step's Changed files link opens", () => {
     await userEvent.click(links[1] as HTMLElement)
     await next.answer([INFRA, INFRA_2, BESIDE])
     await lands(inRepository("beside"))
+  })
+})
+
+const LISTED = { block: "repo", folder: "/work/3fa85f64/infra" }
+
+let ranTimes = 0
+const ranApp = (live: ReturnType<typeof makeLiveStore>) =>
+  act(() =>
+    live.set({
+      blocks: new Map([
+        [
+          `ran-${++ranTimes}`,
+          Schema.decodeUnknownSync(BlockView)({
+            block: `ran_${ranTimes}`,
+            tag: "Example",
+            class: "task",
+            status: { _tag: "Running" },
+            actions: ["run"],
+            outputs: {},
+          }),
+        ],
+      ]),
+    }),
+  )
+
+const VIEW_TOP = 100
+const VIEW_HEIGHT = 500
+const BAR_HEIGHT = 40
+
+const laidOutRunbook = (steps = 1) => (
+  <div data-runbook-page="1" data-at="0" data-tall="4000">
+    <nav className="page-bar" />
+    <section className="block" aria-label="First step" data-at="600" data-tall="300">
+      <button type="button" data-at="640">
+        Verify
+      </button>
+      <input aria-label="Name" data-at="700" />
+    </section>
+    {Array.from({ length: steps }, (_, at) => (
+      <section key={at} className="block" data-at={1500 + at * 200} data-tall="100">
+        <p>A step</p>
+      </section>
+    ))}
+  </div>
+)
+
+describe("what the person used last in the runbook, as the Files panel comes and goes", () => {
+  const prototype = window.Element.prototype
+  const rect = prototype.getBoundingClientRect
+  const matchMedia = window.matchMedia
+  const observer = globalThis.ResizeObserver
+  let scrollTop = 0
+  let end = { shown: 10_000, hidden: 10_000 }
+  let measured = 0
+  let wide = true
+  const widthFollowers = new Set<() => void>()
+
+  const split = () => document.querySelector<HTMLElement>(".files-split")!
+  const files = () => split().dataset.files as "shown" | "hidden"
+  // The narrower column wraps the text above a thing into more lines, so it stands a fifth lower.
+  const down = (element: Element) =>
+    Number(element.getAttribute("data-at")) * (files() === "shown" ? 1.2 : 1)
+
+  beforeEach(() => {
+    scrollTop = 0
+    end = { shown: 10_000, hidden: 10_000 }
+    wide = true
+    prototype.getBoundingClientRect = function (this: Element) {
+      measured++
+      if (this.matches(".app-main")) return DOMRect.fromRect({ y: VIEW_TOP, height: VIEW_HEIGHT })
+      if (this.matches(".page-bar")) return DOMRect.fromRect({ y: VIEW_TOP, height: BAR_HEIGHT })
+      const tall = Number(this.getAttribute("data-tall") ?? 20)
+      return DOMRect.fromRect({ y: VIEW_TOP + down(this) - scrollTop, height: tall })
+    }
+    window.matchMedia = () =>
+      ({
+        get matches() {
+          return wide
+        },
+        addEventListener: (_: string, changed: () => void) => widthFollowers.add(changed),
+        removeEventListener: (_: string, changed: () => void) => widthFollowers.delete(changed),
+      }) as unknown as MediaQueryList
+    Reflect.set(
+      globalThis,
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+  })
+
+  afterEach(() => {
+    prototype.getBoundingClientRect = rect
+    window.matchMedia = matchMedia
+    Reflect.set(globalThis, "ResizeObserver", observer)
+  })
+
+  const opened = async (given: Main = {}, steps = 1) => {
+    const panel = await shown(Object.assign(given, { runbook: laidOutRunbook(steps) }))
+    const runbook = panel.split.querySelector<HTMLElement>(".app-main")!
+    Object.defineProperty(runbook, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (to: number) => {
+        scrollTop = Math.max(0, Math.min(to, end[files()]))
+      },
+    })
+    await screen.findByText("Files generated by blocks and cloned repositories will appear here.")
+    return { ...panel, runbook }
+  }
+
+  const scrollTo = (runbook: HTMLElement, to: number) => {
+    scrollTop = to
+    fireEvent.scroll(runbook)
+  }
+  const show = () => userEvent.click(screen.getByRole("button", { name: "Show generated files" }))
+  const hide = () => userEvent.click(screen.getByRole("button", { name: "Hide files workspace" }))
+  const check = () => screen.getByRole("button", { name: "Verify" })
+  const step = () => screen.getByRole("region", { name: "First step" })
+  const topOf = (element: Element) => element.getBoundingClientRect().top - VIEW_TOP
+  const bottomOf = (element: Element) => element.getBoundingClientRect().bottom - VIEW_TOP
+
+  it.each<[string, () => unknown, () => Element]>([
+    ["pressed", () => userEvent.click(check()), check],
+    [
+      "typed in",
+      () => fireEvent.input(screen.getByRole("textbox", { name: "Name" })),
+      () => screen.getByRole("textbox", { name: "Name" }),
+    ],
+    [
+      "reached with Tab",
+      () => {
+        check().focus()
+        fireEvent.keyUp(check(), { key: "Tab" })
+      },
+      check,
+    ],
+    ["jumped to", () => act(() => tellJumped(step())), step],
+  ])("stays at its height, shown and hidden, once %s", async (_, use, element) => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await use()
+    const before = topOf(element())
+    await show()
+    expect(files()).toBe("shown")
+    expect(topOf(element())).toBeCloseTo(before)
+    const focused = document.activeElement
+    await hide()
+    expect(topOf(element())).toBeCloseTo(before)
+    expect(focused).not.toBe(element())
+  })
+
+  it("is the last one used", async () => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    const name = screen.getByRole("textbox", { name: "Name" })
+    await userEvent.click(name)
+    const before = topOf(name)
+    await show()
+    expect(topOf(name)).toBeCloseTo(before)
+  })
+
+  it.each<[string, number, (element: Element) => number]>([
+    ["its step's bottom edge", 400, bottomOf],
+    ["its step's top edge, with the bottom out of view", 200, topOf],
+  ])("gives way to %s once it has left the page", async (_, at, edge) => {
+    const { runbook } = await opened()
+    scrollTo(runbook, at)
+    await userEvent.click(check())
+    const button = check()
+    const parent = button.parentElement!
+    button.remove()
+    const before = edge(step())
+    await show()
+    expect(edge(step())).toBeCloseTo(before)
+    await hide()
+    parent.prepend(button)
+    await show()
+    expect(edge(step())).toBeCloseTo(before)
+  })
+
+  it("gives way to its step once it is scrolled out of view", async () => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    scrollTo(runbook, 660)
+    const before = bottomOf(step())
+    await show()
+    expect(bottomOf(step())).toBeCloseTo(before)
+  })
+
+  it("leaves the scroll alone where neither it nor its step is in view", async () => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    scrollTo(runbook, 1100)
+    await show()
+    expect(scrollTop).toBe(1100)
+  })
+
+  it("comes as close as the end of the page lets it", async () => {
+    const { runbook } = await opened()
+    end = { shown: 420, hidden: 10_000 }
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    await show()
+    expect(scrollTop).toBe(420)
+  })
+
+  it("is measured from where the page was last scrolled to, whatever the browser moved since", async () => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    const before = topOf(check())
+    scrollTop = 380
+    await show()
+    expect(topOf(check())).toBeCloseTo(before)
+  })
+
+  it.each<[string, (main: Main) => void]>([
+    ["the first generated file", (main) => (main.generated = { folder: FOLDER, files: TEMPLATE })],
+    ["the first repository", (main) => (main.repositories = [LISTED])],
+  ])("stays at its height as Files opens by itself with %s", async (_, arrive) => {
+    const given: Main = { generated: { folder: FOLDER, files: [] }, changes: undefined }
+    const { runbook, live } = await opened(given)
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    const before = topOf(check())
+    arrive(given)
+    given.changes = { folder: LISTED.folder, files: [], total: 0 }
+    ranApp(live)
+    await waitFor(() => expect(files()).toBe("shown"))
+    expect(topOf(check())).toBeCloseTo(before)
+  })
+
+  it("stays at its height as the palette shows and hides Files", async () => {
+    let palette: GeneratedFilesShown | undefined
+    const { runbook } = await opened({ palette: (published) => (palette = published) })
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    const before = topOf(check())
+    act(() => palette?.toggle())
+    expect(files()).toBe("shown")
+    expect(topOf(check())).toBeCloseTo(before)
+    act(() => palette?.toggle())
+    expect(files()).toBe("hidden")
+    expect(topOf(check())).toBeCloseTo(before)
+  })
+
+  it("keeps a step's link at its height as the link opens Files", async () => {
+    const Link = () => {
+      const reveals = useContext(FilesRevealContext)
+      return (
+        <button
+          type="button"
+          data-at="650"
+          onClick={() => reveals.request("app" as BlockId, "changed")}
+        >
+          Changed files
+        </button>
+      )
+    }
+    const panel = await shown({
+      runbook: (
+        <>
+          {laidOutRunbook()}
+          <Link />
+        </>
+      ),
+    })
+    const runbook = panel.split.querySelector<HTMLElement>(".app-main")!
+    Object.defineProperty(runbook, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (to: number) => {
+        scrollTop = to
+      },
+    })
+    scrollTo(runbook, 400)
+    const link = screen.getByRole("button", { name: "Changed files" })
+    const before = topOf(link)
+    await userEvent.click(link)
+    expect(files()).toBe("shown")
+    expect(topOf(link)).toBeCloseTo(before)
+  })
+
+  it("leaves the page to a hold that is already keeping a place", async () => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    const kept = keepHeight(runbook, step(), 200)
+    await show()
+    expect(scrollTop).toBe(400)
+    kept.stop()
+    await hide()
+    expect(scrollTop).toBe(272)
+  })
+
+  it("moves nothing below 1250 px, or as the window crosses it", async () => {
+    const { runbook } = await opened()
+    const resize = (next: boolean) =>
+      act(() => {
+        wide = next
+        for (const changed of widthFollowers) changed()
+      })
+    resize(false)
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    await show()
+    expect(scrollTop).toBe(400)
+    resize(true)
+    expect(scrollTop).toBe(400)
+  })
+
+  it("reads no more of a runbook of 1000 steps than of one", async () => {
+    const reads: number[] = []
+    for (const steps of [1, 1000]) {
+      const { runbook } = await opened({}, steps)
+      scrollTo(runbook, 400)
+      await userEvent.click(check())
+      measured = 0
+      await show()
+      reads.push(measured)
+      cleanup()
+    }
+    expect(reads[0]).toBeGreaterThan(0)
+    expect(reads[1]).toBe(reads[0]!)
+    expect(reads[0]).toBeLessThan(12)
+  })
+
+  it("stops listening for jumps once the session's panel is gone", async () => {
+    const listening = new Set<unknown>()
+    const added = spyOn(window, "addEventListener")
+    const removed = spyOn(window, "removeEventListener")
+    try {
+      await opened()
+      cleanup()
+      for (const [type, listener] of added.mock.calls)
+        if (type === "runbooks:jumped") listening.add(listener)
+      for (const [type, listener] of removed.mock.calls)
+        if (type === "runbooks:jumped") listening.delete(listener)
+      expect(added.mock.calls.some(([type]) => type === "runbooks:jumped")).toBe(true)
+      expect(listening.size).toBe(0)
+    } finally {
+      added.mockRestore()
+      removed.mockRestore()
+    }
+  })
+})
+
+describe("a Files panel that opened by itself", () => {
+  const NONE = { folder: FOLDER, files: [] }
+  const SOME = { folder: FOLDER, files: TEMPLATE }
+  const APPEAR = "Files generated by blocks and cloned repositories will appear here."
+
+  it("stays open when the files go, says there are none, and shows them as they come back", async () => {
+    const given: Main = { generated: SOME }
+    const { split, live } = await shown(given)
+    await screen.findByText("3 files generated")
+    given.generated = NONE
+    ranApp(live)
+    await screen.findByText(APPEAR)
+    expect(split.dataset.files).toBe("shown")
+    given.generated = SOME
+    ranApp(live)
+    await screen.findByText("3 files generated")
+    expect(split.dataset.files).toBe("shown")
+  })
+
+  it("stays open when its repository goes", async () => {
+    const given: Main = {
+      repositories: [LISTED],
+      changes: { folder: LISTED.folder, files: [], total: 0 },
+    }
+    const { split, live } = await shown(given)
+    await waitFor(() => expect(split.dataset.files).toBe("shown"))
+    given.repositories = []
+    ranApp(live)
+    await screen.findByText(APPEAR)
+    expect(split.dataset.files).toBe("shown")
+  })
+
+  it("starts closed in another session that has no files", async () => {
+    const given: Main = { generated: SOME }
+    await shown(given)
+    await screen.findByText("3 files generated")
+    cleanup()
+    const { split } = await shown()
+    await screen.findByText(APPEAR)
+    expect(split.dataset.files).toBe("hidden")
   })
 })
