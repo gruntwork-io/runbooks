@@ -11,6 +11,7 @@ import {
   net,
   protocol,
   safeStorage,
+  screen,
   type Session,
   session,
   shell,
@@ -67,6 +68,7 @@ import { grants } from "./clipboardPermission.ts"
 import { notFound } from "./pathGuard.ts"
 import { loadedAndShown, loadPage, showWhenReady } from "./pageLoad.ts"
 import { clonesFolder, removeClones } from "./remoteRunbook.ts"
+import { placeBeforeShow } from "./windowPlace.ts"
 import {
   pageAssetType,
   serveRunbookAsset,
@@ -537,6 +539,7 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
       webviewTag: true,
     },
   })
+  placeBeforeShow(appWindow, process.platform, screen)
   appWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
     if (!vetAttach(webPreferences, params, EMBED_PRELOAD)) event.preventDefault()
   })

@@ -12,7 +12,7 @@ There is a [written walkthrough](#written-walkthrough) and a [video walkthrough]
 
 The user installs Runbooks, downloads the `lambda` sample runbook, and opens its folder with **File > Open Runbook…**.
 
-The Runbooks window opens and renders the runbook. It opens where you left it, at the size it was, and maximized or in full screen if it was.
+The Runbooks window opens and renders the runbook. It opens where you left it, at the size it was, and maximized or in full screen if it was. Under Wayland on Linux, the desktop chooses where it goes.
 
 ![Runbooks Example Screenshot 1](../../../assets/screenshots/intro/runbooks-example-1.webp)
 
