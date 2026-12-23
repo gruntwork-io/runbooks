@@ -272,6 +272,36 @@ test.describe("Contents", () => {
     await expect(page.locator(".runbook-page:not([hidden])")).toBeFocused()
   })
 
+  test("opens on the step whose text Find went to, after another one was gone to", async ({
+    launch,
+  }, testInfo) => {
+    const { page } = await opened(
+      launch,
+      testInfo,
+      chapter(
+        "Build",
+        command("first", "First step"),
+        command("second", "Second step", "echo needle"),
+        command("third", "Third step"),
+        lines(60),
+      ),
+    )
+    await page.keyboard.press(`${MOD}+j`)
+    await expect(page.locator("#runbook-block-first")).toBeFocused()
+    await shortcut(page)
+    await expect(focusedRow(page)).toHaveAccessibleName(/^First step/)
+    await page.keyboard.press("Escape")
+    await closed(page)
+
+    await page.keyboard.press(`${MOD}+f`)
+    await page.keyboard.type("needle")
+    await expect(page.getByRole("search")).toContainText("1 of 1")
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("search")).toHaveCount(0)
+    await shortcut(page)
+    await expect(focusedRow(page)).toHaveAccessibleName(/^Second step/)
+  })
+
   test("shows how each step stands, and why one waits", async ({ launch }, testInfo) => {
     const { page } = await opened(launch, testInfo, STATES, { broken: true })
     const run = async (id: string, button = "Run") => {

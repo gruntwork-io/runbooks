@@ -1,4 +1,5 @@
 import { foldedAround } from "../introduction.tsx"
+import { tellFound } from "../jumps.ts"
 import type { Finding, Searched } from "./finder.ts"
 import {
   findMatches,
@@ -53,12 +54,14 @@ function inTitle(bar: Element, query: string): Range {
   return whole
 }
 
+const pageOf = (chapter: number | null) =>
+  document.querySelector<HTMLElement>(`[data-runbook-page="${chapter}"]`)
+
 /** The chapter, or Files, that the count names. */
 export const placeOfMatch = ({ files, chapter }: Match): string | undefined => {
   if (files) return "Files"
   if (chapter === null) return undefined
-  const section = document.querySelector<HTMLElement>(`[data-runbook-page="${chapter}"]`)
-  return section?.dataset["runbookName"]
+  return pageOf(chapter)?.dataset["runbookName"]
 }
 
 /** Where the focus and the page are, to tell whether either has moved since. */
@@ -108,6 +111,12 @@ export function searchPage() {
     if (foldedAround(match.range.startContainer) !== null) showIntroduction()
     for (const details of shutAround(match.range)) details.open = true
     if (title === null) scrollRangeIntoView(match.range)
+    if (!match.files)
+      tellFound(
+        (title === null ? null : pageOf(chapter)) ??
+          match.range.startContainer.parentElement ??
+          undefined,
+      )
     look()
     return filesLeave
   }
@@ -124,6 +133,7 @@ export function searchPage() {
       else page.scrollTop = scrollTop
     }
     if (covered && !filesCover()) coverRunbook(true)
+    tellFound(undefined)
     look()
   }
 

@@ -2,9 +2,11 @@ import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "rea
 import { elementOf } from "../blockLink.tsx"
 import { useUserScrolls } from "../files/userScrolls.ts"
 import { isDrawn } from "../find/matches.ts"
-import { onJumped } from "../jumps.ts"
+import { onFound, onJumped } from "../jumps.ts"
 import { lastReached, scrollParent } from "../scrolling.ts"
 import type { ContentsRow } from "./rows.ts"
+
+const FRAME = "[data-block-index]"
 
 interface Mark {
   readonly key: string
@@ -78,11 +80,14 @@ export function useHere(
   })
   const worked = useEffectEvent((event: Event) => {
     const { target } = event
-    if (!(target instanceof Node)) return
-    for (const row of rows ?? []) {
-      if (row.kind !== "step") continue
-      const frame = elementOf(globalThis.document, row.index)
-      if (frame?.contains(target) === true) place.current = frame
+    let frame = target instanceof Element ? target.closest<HTMLElement>(FRAME) : null
+    while (frame !== null) {
+      const index = Number(frame.dataset["blockIndex"])
+      if (rows?.some((row) => row.kind === "step" && row.index === index) === true) {
+        place.current = frame
+        return
+      }
+      frame = frame.parentElement?.closest<HTMLElement>(FRAME) ?? null
     }
   })
   useEffect(() => {
@@ -91,13 +96,14 @@ export function useHere(
     const listen = (event: Event) => worked(event)
     box.addEventListener("click", listen, true)
     box.addEventListener("input", listen, true)
-    const unfollow = onJumped((landed) => {
-      place.current = landed
-    })
+    const went = (to: Element | undefined) => {
+      place.current = to
+    }
+    const unfollow = [onJumped(went), onFound(went)]
     return () => {
       box.removeEventListener("click", listen, true)
       box.removeEventListener("input", listen, true)
-      unfollow()
+      unfollow.forEach((stop) => stop())
     }
   }, [article])
   return () => {

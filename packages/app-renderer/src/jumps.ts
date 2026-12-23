@@ -25,6 +25,26 @@ export function onWaiting(handle: (from: Element) => void): () => void {
   return () => window.removeEventListener(WAITING, listener)
 }
 
+const FOUND = "runbooks:found"
+
+const foundBy = new WeakMap<Event, { readonly match: Element | undefined }>()
+
+/** Find went to a match, or back from one. Nothing announces it, as Find says its own count. */
+export function tellFound(match: Element | undefined): void {
+  const event = new window.Event(FOUND)
+  foundBy.set(event, { match })
+  window.dispatchEvent(event)
+}
+
+export function onFound(handle: (match: Element | undefined) => void): () => void {
+  const listener = (event: Event) => {
+    const found = foundBy.get(event)
+    if (found !== undefined) handle(found.match)
+  }
+  window.addEventListener(FOUND, listener)
+  return () => window.removeEventListener(FOUND, listener)
+}
+
 const SAID = "runbooks:said"
 
 const saidBy = new WeakMap<Event, string>()

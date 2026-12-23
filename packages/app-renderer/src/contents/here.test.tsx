@@ -6,7 +6,7 @@ import type { ContentsRow } from "./rows.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
-const { tellJumped } = await import("../jumps.ts")
+const { tellFound, tellJumped } = await import("../jumps.ts")
 const { useHere } = await import("./here.ts")
 afterEach(cleanup)
 
@@ -108,6 +108,12 @@ function Page({ rows }: { readonly rows: ReadonlyArray<ContentsRow> }) {
           </h2>
           <div data-block-index="2" data-top="850">
             <button type="button">Run</button>
+            <div data-block-index="4">
+              <input aria-label="Its own form" />
+            </div>
+            <div data-block-index="5">
+              <input aria-label="A step inside" />
+            </div>
           </div>
           <p data-testid="after">After</p>
         </div>
@@ -199,6 +205,16 @@ describe("the row the reader is at", () => {
     expect(read()).toBe("step-1")
   })
 
+  it("is where Find went, and what the scroll says once Find went back", async () => {
+    const pane = await open()
+    scrollTo(pane, 420)
+    act(() => tellJumped(frame(1)))
+    act(() => tellFound(screen.getByTestId("after")))
+    expect(read()).toBe("step-2")
+    act(() => tellFound(undefined))
+    expect(read()).toBe("first")
+  })
+
   it("is the step last clicked or typed in, and no other click changes it", async () => {
     await open()
     fireEvent.click(screen.getByRole("button", { name: "Run" }))
@@ -207,6 +223,16 @@ describe("the row the reader is at", () => {
     expect(read()).toBe("step-1")
     fireEvent.click(screen.getByTestId("after"))
     expect(read()).toBe("step-1")
+  })
+
+  it("is the innermost step that has a row: a step inside a step, and the step a form without one is in", async () => {
+    await open([...ROWS, stepRow(5)])
+    const type = (name: string) =>
+      fireEvent.input(screen.getByRole("textbox", { name }), { target: { value: "a" } })
+    type("A step inside")
+    expect(read()).toBe("step-5")
+    type("Its own form")
+    expect(read()).toBe("step-2")
   })
 
   it("forgets a place that isn't drawn any more", async () => {
