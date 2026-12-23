@@ -426,6 +426,27 @@ describe("Inputs", () => {
     ])
   })
 
+  it("is misconfigured by each `{{ }}` with no quotes in the file its `path` names, at its place there", async () => {
+    const errors = await openErrors('<Inputs id="config" path="vpc" />', {
+      "vpc/boilerplate.yml":
+        "variables:\n  - name: Region\n    default: {{ .N }}\n  - name: Zones\n    default: [{{ .M }}]\n",
+    })
+    const wrong = (line: number, written: string, copy: string, is: string) => [
+      "badProp",
+      line,
+      `The YAML in vpc/boilerplate.yml isn't valid: ${written} \`{{ .${is} }}\` with no quotes, which YAML reads as a map: write it in quotes, as \`${copy}\`.`,
+    ]
+    expect(errors).toEqual([
+      [
+        "config",
+        [
+          wrong(3, 'The `default` of the field "Region" is', 'default: "{{ .N }}"', "N"),
+          wrong(5, 'The `default` of the field "Zones" holds', '"{{ .M }}"', "M"),
+        ],
+      ],
+    ])
+  })
+
   it("warns of a setting that does nothing, in its YAML or the file its `path` names, at its line, and shows its form without it", async () => {
     const warned = (runbook: string, files: Record<string, string> = {}) =>
       withSession(

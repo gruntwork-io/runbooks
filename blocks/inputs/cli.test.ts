@@ -96,6 +96,17 @@ describe("runbooks validate, on an Inputs block whose problem only opening the r
     ])
   })
 
+  it("reports a `{{ }}` with no quotes in the file the block names, at its line", () => {
+    const { code, stdout } = runbooksValidate("unquoted", {
+      "runbook.mdx": '# Unquoted\n\n<Inputs id="where" path="where.yml" />\n',
+      "where.yml": "variables:\n  - name: Region\n    default: {{ .N }}\n",
+    })
+    expect(code).toBe(1)
+    expect(stdout).toContain(
+      'unquoted/where.yml:3:14: error badProp: The YAML in where.yml isn\'t valid: The `default` of the field "Region" is `{{ .N }}` with no quotes, which YAML reads as a map: write it in quotes, as `default: "{{ .N }}"`.',
+    )
+  })
+
   it("errs at a prefilled value that reads a key of a string field of the form it names", () => {
     const { code, stdout } = runbooksValidate("key", {
       "runbook.mdx": [

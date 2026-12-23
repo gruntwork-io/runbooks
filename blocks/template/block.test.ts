@@ -579,6 +579,29 @@ describe("Template's contract", () => {
     ])
   })
 
+  it("refuses a `{{ }}` with no quotes in its config, and in a dependency's", async () => {
+    const runbook = [
+      '<Template id="own" path="templates/own" />',
+      '<Template id="unit" path="templates/unit" />',
+    ].join("\n\n")
+    const unquoted = "variables:\n  - name: Region\n    default: {{ .N }}\n"
+    const blocks = await withSession(runbook, (s) => Effect.succeed(s.blocks), {
+      files: {
+        ...UNIT,
+        "templates/own/boilerplate.yml": unquoted,
+        "templates/shared/boilerplate.yml": unquoted,
+      },
+    })
+    const invalid = (file: string) => [
+      "badProp",
+      `The YAML in ${file} isn't valid: The \`default\` of the field "Region" is \`{{ .N }}\` with no quotes, which YAML reads as a map: write it in quotes, as \`default: "{{ .N }}"\`.`,
+    ]
+    expect(errorsOf(blocks)).toEqual([
+      ["own", [invalid("templates/own/boilerplate.yml")]],
+      ["unit", [invalid("templates/shared/boilerplate.yml")]],
+    ])
+  })
+
   it("refuses a dependency or skip_files setting Boilerplate refuses, in its config and in each dependency's the runbook holds, at its place there, once each", async () => {
     const runbook = [
       '<Template id="own" path="templates/own" />',

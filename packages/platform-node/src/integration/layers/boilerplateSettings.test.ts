@@ -180,8 +180,37 @@ const unquoted: ReadonlyArray<VariableCase> = UNQUOTED.flatMap(([kind, written])
   }),
 )
 
+const KEY_NOT_TEXT =
+  "A list or a map is used as a key, which Boilerplate refuses: write the key as text."
+
+const READ_AS_A_MAP = "with no quotes, which YAML reads as a map: write it in quotes, as"
+
+const AS_A_MAP: ReadonlyArray<VariableCase> = (
+  [
+    ["default", "{{ .N }}", `is \`{{ .N }}\` ${READ_AS_A_MAP} \`default: "{{ .N }}"\``],
+    ["default", "[{{ .N }}]", `holds \`{{ .N }}\` ${READ_AS_A_MAP} \`"{{ .N }}"\``],
+    ["default", "{a: {{ .N }}}", `holds \`{{ .N }}\` ${READ_AS_A_MAP} \`"{{ .N }}"\``],
+    ["x-suggest", "{{ .N }}", `\`x-suggest: "{{ .N }}"\``],
+    ["x-anything", "{{ .N }}", `\`x-anything: "{{ .N }}"\``],
+    ["validations", "[{{ .N }}]", `\`validations\` of the field "Value" holds`],
+    ["default", "{[a]: b}", KEY_NOT_TEXT],
+    ["default", "{? {a: b} : c}", KEY_NOT_TEXT],
+  ] as const
+).map(([setting, written, says]) => ({
+  label: `${setting}: ${written}`,
+  lines: ["- name: Value", `  ${setting}: ${written}`],
+  valid: false,
+  at: [3, says],
+}))
+
 const VARIABLES: ReadonlyArray<VariableCase> = [
   ...unquoted,
+  ...AS_A_MAP,
+  {
+    label: "an action in quotes",
+    lines: ["- name: Value", `  default: '{{ "x" }}'`],
+    valid: true,
+  },
   { label: 'name: "7"', lines: ['- name: "7"', "  default: x"], valid: true },
   {
     label: "name: 7",
@@ -523,6 +552,27 @@ const DEPENDENCIES: ReadonlyArray<ConfigCase> = [
   },
 ]
 
+const MAPS_AS_KEYS: ReadonlyArray<ConfigCase> = [
+  {
+    label: "a dependency's skip: {{ .N }}",
+    config: withDependency({ skip: "{{ .N }}" }),
+    valid: false,
+    at: [6, 'The `skip` of the dependency "dep" is `{{ .N }}` with no quotes'],
+  },
+  {
+    label: "a key Boilerplate ignores: {{ .N }}",
+    config: ["variables: []", "x: {{ .N }}"],
+    valid: false,
+    at: [2, "The `x` is `{{ .N }}` with no quotes"],
+  },
+  {
+    label: "an alias as a key, naming a list",
+    config: ["variables: []", "x: &list [a]", "y: {? *list : b}"],
+    valid: false,
+    at: [2, "A list or a map is used as a key"],
+  },
+]
+
 const skipping = (...entries: string[]) => ["variables: []", "skip_files:", ...entries]
 
 const notText = (what: string, value: string) =>
@@ -660,6 +710,7 @@ const SKIP_FILES: ReadonlyArray<ConfigCase> = [
 describe.each([
   ["a boilerplate.yml dependency's settings", [...DEPENDENCIES, ...UNQUOTED_IN_DEPENDENCIES]],
   ["a boilerplate.yml skip_files entry", [...SKIP_FILES, ...UNQUOTED_IN_SKIP_FILES]],
+  ["a list or a map used as a key", MAPS_AS_KEYS],
 ] as const)("%s", (_, cases) => {
   for (const { label, config, valid, at } of cases)
     it(`${label}: the CLI and the render check each ${verdictOf(valid)}`, async () => {
