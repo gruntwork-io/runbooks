@@ -134,7 +134,8 @@ function Advice({ remote }: { readonly remote: boolean }) {
     <>
       <p>
         Trust it only if you trust its author and have reviewed its code. This window doesn't show
-        everything a runbook can run or write, so read the runbook's own files too.{" "}
+        everything a runbook can run or write, so read the runbook's own files too.
+        {remote ? " This is a downloaded copy. Runbooks deletes it when it quits." : null}{" "}
         <button
           type="button"
           className="trust-link"
@@ -155,7 +156,6 @@ function Advice({ remote }: { readonly remote: boolean }) {
         >
           Open runbook folder
         </button>
-        {remote ? " This is a downloaded copy. Runbooks deletes it when it quits." : null}
       </p>
       {failed === undefined ? null : (
         <p className="trust-failed" role="alert">

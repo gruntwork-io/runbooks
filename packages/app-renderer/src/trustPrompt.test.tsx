@@ -607,7 +607,7 @@ describe("the trust prompt", () => {
   it("says a runbook from a URL is a downloaded copy, and offers it no box", () => {
     const shown = noticeIn(page([COMMAND], { remote: true }))
     expect(shown).toContain(
-      "read the runbook's own files too. Open runbook folder This is a downloaded copy. Runbooks deletes it when it quits.I trust this runbook",
+      "read the runbook's own files too. This is a downloaded copy. Runbooks deletes it when it quits. Open runbook folderI trust this runbook",
     )
     expect(shown).not.toContain("If not ticked")
     expect(noticeIn(page([COMMAND]))).not.toContain("downloaded copy")
