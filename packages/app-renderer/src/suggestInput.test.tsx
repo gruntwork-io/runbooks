@@ -1104,6 +1104,8 @@ describe("a suggestion and what the field takes of it", () => {
     expect(box().getAttribute("aria-expanded")).toBe("false")
     expect(box().hasAttribute("aria-controls")).toBe(false)
     expect(box().hasAttribute("aria-activedescendant")).toBe(false)
+  })
+})
 
 type Known = Readonly<Record<string, unknown>>
 
