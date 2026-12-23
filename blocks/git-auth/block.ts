@@ -721,7 +721,6 @@ export const gitAuth = defineCredential({
   effects: ["network", "browser"],
   scope: "git",
   provider: "git",
-  outsideState: true,
   taskProp: { name: "gitAuthId", older: "githubAuthId" },
   envNames: ALL_NAMES,
   outputs,

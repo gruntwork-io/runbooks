@@ -502,7 +502,6 @@ const gitLogin = defineCredential({
   effects: ["network"],
   scope: "git",
   provider: "git",
-  outsideState: true,
   taskProp: { name: "gitAuthId", older: "githubAuthId" },
   envNames: ["GITHUB_TOKEN", "GITLAB_TOKEN"],
   outputs: () => ({ user: { sensitive: false } }),

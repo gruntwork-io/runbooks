@@ -2738,12 +2738,6 @@ describe("GoogleAuth's title", () => {
   })
 })
 
-describe("GoogleAuth and the outputs of a resumed script", () => {
-  it("declares no outside state: a resumed script that read its sign-in is not marked as from an earlier run", () => {
-    expect(googleAuth.outsideState).toBeUndefined()
-  })
-})
-
 describe("GoogleAuth's suggests", () => {
   it("offers its projects with the current one's id and name, each project's regions and each region's zones with the current one's id, and the account signed in", () => {
     expect(googleAuth.suggests?.(props({}))).toEqual({

@@ -1903,14 +1903,6 @@ const throughEngine = <A>(
   )
 }
 
-describe("GitAuth and the outputs of a resumed script", () => {
-  it("declares that its login stands for something outside the session, for GitAuth and each alias, so a resumed script that read it is marked as from an earlier run", () => {
-    expect(gitAuth.outsideState).toBe(true)
-    expect(gitHubAuth.of).toBe("GitAuth")
-    expect(gitLabAuth.of).toBe("GitAuth")
-  })
-})
-
 describe("GitAuth's suggests", () => {
   it("are none yet: a form can't suggest from a git sign-in", () => {
     expect(gitAuth.suggests).toBeUndefined()

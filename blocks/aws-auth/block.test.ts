@@ -1739,12 +1739,6 @@ describe("the AWS fake, marking what it gives a run", () => {
   })
 })
 
-describe("AwsAuth and the outputs of a resumed script", () => {
-  it("declares no outside state: a resumed script that read its sign-in is not marked as from an earlier run", () => {
-    expect(awsAuth.outsideState).toBeUndefined()
-  })
-})
-
 describe("AwsAuth's suggests", () => {
   it("offers its accounts, each account's roles and regions, the region current from AWS_REGION, and no current account, role or principal, which its plugin doesn't give yet", () => {
     expect(awsAuth.suggests?.(props({}))).toEqual({

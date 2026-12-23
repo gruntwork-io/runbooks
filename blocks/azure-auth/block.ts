@@ -321,7 +321,6 @@ export const azureAuth = defineCredential({
   effects: ["network", "browser"],
   scope: "azure",
   provider: "azure",
-  outsideState: true,
   taskProp: { name: "azureAuthId" },
   envNames: AZURE_NAMES,
   outputs: () =>

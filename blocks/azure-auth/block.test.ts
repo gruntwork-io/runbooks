@@ -4289,12 +4289,6 @@ describe("AzureAuth after the system's trust store is read again", () => {
   })
 })
 
-describe("AzureAuth and the outputs of a resumed script", () => {
-  it("declares that its login stands for something outside the session, so a resumed script that read it is marked as from an earlier run", () => {
-    expect(azureAuth.outsideState).toBe(true)
-  })
-})
-
 describe("AzureAuth's suggests", () => {
   it("offers its tenants and each tenant's subscriptions with the current one's id and name, each subscription's locations with none current, and the principal signed in", () => {
     expect(azureAuth.suggests?.(props({}))).toEqual({

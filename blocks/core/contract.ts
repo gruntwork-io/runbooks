@@ -964,7 +964,6 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly gitCredential?: (
     values: ReadonlyMap<string, Redacted.Redacted<string>>,
   ) => Option.Option<Omit<GitCredentialRef, "block">>
-  readonly outsideState?: true
   /** What a form's fields may suggest from this block. Absent: nothing. */
   readonly suggests?: (p: P) => Suggests
 }
