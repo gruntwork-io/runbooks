@@ -529,6 +529,11 @@ describe("shownState of ids that mask alike", () => {
   it("leaves one alone, and one listed twice, unnumbered", () => {
     expect(view(choosing([SECRET, "plain"], SECRET)).ids).toEqual([MASK, "plain"])
     expect(view(choosing([SECRET, SECRET])).ids).toEqual([MASK, MASK])
+    expect(view(choosing([SECRET, LOUD, SECRET])).ids).toEqual([
+      `${MASK} (1)`,
+      `${MASK} (2)`,
+      `${MASK} (1)`,
+    ])
   })
 
   it("numbers a current that is not listed apart from the option that masks like it", () => {

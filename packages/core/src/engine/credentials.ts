@@ -76,7 +76,7 @@ import {
   type Places,
   fieldList,
   newPlaces,
-  plain,
+  plainOrNumbered,
   shownBeside,
   shownIds,
   type ShownState,
@@ -444,7 +444,7 @@ const methodViews = (
             // `shownState` hides a choice field's real default, as the text its choice is shown as.
             if (listed) return [name, real]
             // A typed field's default is sent back as shown, so its text stands for one value too.
-            return [name, plain(masked, real, fieldList(method.name, name), places)]
+            return [name, plainOrNumbered(masked, real, fieldList(method.name, name), places)]
           }),
       ),
       ...(look === undefined ? {} : { look: lookView(look, method) }),
@@ -506,23 +506,30 @@ const defaultsOf = (request: CredentialRequest, method: MethodView) =>
 
 type Filled = Readonly<Record<string, string>>
 
-/** The id a shown text stands for, if there is one and no other. Matching claims no text. */
+/** The id `text` is shown for. A caller takes a `text` that is itself one of `ids` first. */
 const shownAs = (
   hide: (text: string) => string,
-  { numbers, owners }: Places,
+  places: Places,
   list: string,
   ids: ReadonlyArray<string>,
   text: string,
-): string | undefined => {
-  const places = { numbers: new Map(numbers), owners: new Map(owners) }
-  const shown = shownIds(hide, places, list, ids)
-  const [only, ...more] = new Set(ids.filter((_, at) => shown[at] === text))
-  return more.length === 0 ? only : undefined
+): string | undefined => ids[shownIds(hide, places, list, ids).indexOf(text)]
+
+const GONE = {
+  choice: "stands for none of its choices now. Choose one again.",
+  default: "is not its default now. Send the one shown, or type a value.",
+  value: "stands for no value now. Type a value.",
 }
 
 type SignInFields =
   | { readonly fields: Fields }
-  | { readonly gone: { readonly label: string; readonly sent: string; readonly listed: boolean } }
+  | {
+      readonly gone: {
+        readonly label: string
+        readonly sent: string
+        readonly why: keyof typeof GONE
+      }
+    }
 
 /** A field sent back as the text a default or choice is shown as stands for that value. */
 const signInFields = (
@@ -547,7 +554,6 @@ const signInFields = (
     if (
       fill !== undefined &&
       !listed.includes(sent) &&
-      !shownIds(hide, places, list, listed).includes(sent) &&
       shownBeside(hide, places, list, listed, fill) === sent
     ) {
       typed.push([name, Redacted.make(fill)])
@@ -564,12 +570,14 @@ const signInFields = (
     if (real !== undefined) typed.push([name, Redacted.make(real)])
     else if (
       sent.includes(MASK) &&
-      (choices !== undefined ||
-        fill !== undefined ||
-        (defaults?.[name] !== shown?.[name] && sent === shown?.[name]))
-    )
-      return { gone: { label: field?.label ?? name, sent, listed: choices !== undefined } }
-    else typed.push([name, value])
+      (field?.secret === true
+        ? defaults?.[name] !== shown?.[name] && sent === shown?.[name]
+        : choices !== undefined || fill !== undefined || sent !== defaults?.[name])
+    ) {
+      const why =
+        choices !== undefined ? "choice" : (fill ?? method.defaults[name]) ? "default" : "value"
+      return { gone: { label: field?.label ?? name, sent, why } }
+    } else typed.push([name, value])
   }
   return {
     fields: {
@@ -2734,13 +2742,9 @@ export function makeCredentials(
   const goneRefused = ({
     label,
     sent,
-    listed,
-  }: Extract<SignInFields, { readonly gone: unknown }>["gone"]): ActResult => {
-    const why = listed
-      ? "stands for none of its choices now. Choose one again."
-      : "is not its default now. Send the one shown, or type a value."
-    return typedRefused([], `${said(label)}: ${said(sent)} ${why}`).refused
-  }
+    why,
+  }: Extract<SignInFields, { readonly gone: unknown }>["gone"]): ActResult =>
+    typedRefused([], `${said(label)}: ${said(sent)} ${GONE[why]}`).refused
 
   const unlisted = (
     level: Level,

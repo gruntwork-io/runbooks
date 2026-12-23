@@ -15,7 +15,7 @@ type Hide = (text: string) => string
 const encodeError = Schema.encodeSync(CredentialError)
 const decodeError = Schema.decodeSync(CredentialError)
 
-/** Each id's number, and the one id each list's plain masked text stands for, both kept for good. */
+/** Each id's number, and the one id each masked text of a list stands for, both kept for good. */
 export type Places = {
   readonly numbers: Map<string, number>
   readonly owners: Map<string, string>
@@ -23,19 +23,25 @@ export type Places = {
 
 export const newPlaces = (): Places => ({ numbers: new Map(), owners: new Map() })
 
-const numbered = (text: string, id: string, { numbers }: Places): string => {
-  const place = numbers.get(id) ?? numbers.size + 1
+const ownerOf = (text: string, id: string, list: string, { owners }: Places): string => {
+  const key = JSON.stringify([list, text])
+  const owner = owners.get(key) ?? id
+  owners.set(key, owner)
+  return owner
+}
+
+const numbered = (text: string, id: string, list: string, places: Places): string => {
+  const { numbers } = places
+  let place = numbers.get(id) ?? numbers.size + 1
+  while (ownerOf(`${text} (${place})`, id, list, places) !== id)
+    place = Math.max(place, ...numbers.values()) + 1
   numbers.set(id, place)
   return `${text} (${place})`
 }
 
-/** A plain masked text stays with the first id its list shows as it, so a late pick names no other. */
-export const plain = (text: string, id: string, list: string, places: Places): string => {
-  const key = JSON.stringify([list, text])
-  const owner = places.owners.get(key) ?? id
-  places.owners.set(key, owner)
-  return owner === id ? text : numbered(text, id, places)
-}
+/** A masked text stays with the first id its list shows as it, so a late pick names no other. */
+export const plainOrNumbered = (text: string, id: string, list: string, places: Places): string =>
+  ownerOf(text, id, list, places) === id ? text : numbered(text, id, list, places)
 
 /** Different ids that mask alike are numbered, so that a pick names one. */
 export const shownIds = (
@@ -56,7 +62,9 @@ export const shownIds = (
   return shown.map((text, at) => {
     const id = ids[at] ?? ""
     if (text === id) return text
-    return alike.has(text) ? numbered(text, id, places) : plain(text, id, list, places)
+    return alike.has(text)
+      ? numbered(text, id, list, places)
+      : plainOrNumbered(text, id, list, places)
   })
 }
 
@@ -73,7 +81,9 @@ export const shownBeside = (
   if (at >= 0) return shown[at] ?? MASK
   const text = hide(id)
   if (text === id) return text
-  return shown.includes(text) ? numbered(text, id, places) : plain(text, id, list, places)
+  return shown.includes(text)
+    ? numbered(text, id, list, places)
+    : plainOrNumbered(text, id, list, places)
 }
 
 const targetOf = (hide: Hide, target: Target, id = hide(target.id)): Target => ({
