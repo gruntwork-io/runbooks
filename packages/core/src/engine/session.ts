@@ -6333,7 +6333,7 @@ const openSession = Effect.fnUntraced(function* (
     unlocked: (work) =>
       Effect.acquireUseRelease(
         lock.release(1),
-        () => Effect.interruptible(work),
+        () => work,
         () => lock.take(1),
       ),
     usersOf: (block) => {

@@ -2911,7 +2911,7 @@ export function makeCredentials(
         .pipe(
           Effect.andThen(Effect.forkIn(work, host.scope, { startImmediately: true })),
           Effect.uninterruptible,
-          Effect.andThen(host.unlocked(Deferred.await(done))),
+          Effect.andThen(host.unlocked(Effect.interruptible(Deferred.await(done)))),
         )
     })
 
@@ -3623,7 +3623,8 @@ export function makeCredentials(
       const refused = refusalOf(credential, action, origin)
       if (refused !== undefined) return refused
       const underWay = signingOut.get(credential.slot.id)
-      if (underWay !== undefined) return yield* host.unlocked(Deferred.await(underWay))
+      if (underWay !== undefined)
+        return yield* host.unlocked(Effect.interruptible(Deferred.await(underWay)))
       if (action._tag !== "SignInTo" || "role" in action) credential.again = undefined
       credential.acting = ACTS[action._tag]
       marked = true
