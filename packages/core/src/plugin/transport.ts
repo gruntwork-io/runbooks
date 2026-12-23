@@ -30,13 +30,14 @@ export const PluginEntry = Schema.Struct({
 })
 export type PluginEntry = typeof PluginEntry.Type
 
+const MAX_LINE_BYTES = 1024 * 1024
+
 export const LIMITS = {
   callTimeoutMillis: 30_000,
-  maxLineBytes: 1024 * 1024,
+  maxLineBytes: MAX_LINE_BYTES,
   maxStderrBytes: 64 * 1024,
   maxStreamItems: 10_000,
-  /** Four times `maxLineBytes`. */
-  maxStreamBytes: 4 * 1024 * 1024,
+  maxStreamBytes: 4 * MAX_LINE_BYTES,
   /** At most the plugin's process group is killed after this: the plugin ends the rest itself. */
   exitGraceMillis: 5_000,
 } as const
