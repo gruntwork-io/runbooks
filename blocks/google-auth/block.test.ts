@@ -78,7 +78,9 @@ describe("GoogleAuth's request", () => {
       expect(hint).toContain("GOOGLE_CLOUD_PROJECT")
       expect(hint).toContain("CLOUDSDK_CORE_PROJECT")
       expect(hint).toContain("GOOGLE_PROJECT")
-      expect(hint).toContain("With None they aren't set, and a command that needs a project fails.")
+      expect(hint).toContain(
+        "With None they aren't set. gcloud then uses the project of your own active configuration, if it has one, and a tool that reads only these variables has no project.",
+      )
     }
   })
 

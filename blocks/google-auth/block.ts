@@ -303,7 +303,7 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
     methodLooks: looksOf(scopes.length === 0 ? DEFAULT_SCOPES : scopes),
     levelHints: {
       project:
-        "The project is the default project of the runbook's commands: GOOGLE_CLOUD_PROJECT, CLOUDSDK_CORE_PROJECT and GOOGLE_PROJECT are set to it. With None they aren't set, and a command that needs a project fails.",
+        "The project is the default project of the runbook's commands: GOOGLE_CLOUD_PROJECT, CLOUDSDK_CORE_PROJECT and GOOGLE_PROJECT are set to it. With None they aren't set. gcloud then uses the project of your own active configuration, if it has one, and a tool that reads only these variables has no project.",
     },
   }
 }
