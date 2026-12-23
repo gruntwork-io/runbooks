@@ -1575,30 +1575,33 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(result).toEqual({ shown: 1, env: "notSignedIn" })
   })
 
-  it("can end a signInTo with the chosen target not put back: env fails until a choice", async () => {
-    const result = await withFake(
-      (provider) =>
-        Effect.gen(function* () {
-          yield* signIn(
-            provider,
-            "token",
-            { token: TOKEN },
-            { pins: { tenant: HOME }, requirements: [] },
-          )
-          yield* Stream.runCollect(signInTo(provider, BILLING))
-          const env = yield* Effect.flip(provider.env)
-          yield* provider.select({ tenant: HOME })
-          const after = yield* revealedEnv(provider)
-          return { env, tenant: after.find((v) => v.name === "FAKE_TENANT")?.value }
-        }),
-      { script: tenantsScript({ putBackFails: true }) },
-    )
-    expect(result.env).toMatchObject({
-      kind: "internal",
-      message: 'az account set failed: "The subscription could not be set".',
-    })
-    expect(result.tenant).toBe(HOME)
-  })
+  it.each([
+    ["internal", 'az account set failed: "The subscription could not be set".'],
+    ["timedOut", "az account set did not finish within 60 seconds"],
+  ] as const)(
+    "can end a signInTo with the chosen target not put back: env fails, %s, until a choice",
+    async (kind, message) => {
+      const result = await withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            yield* signIn(
+              provider,
+              "token",
+              { token: TOKEN },
+              { pins: { tenant: HOME }, requirements: [] },
+            )
+            yield* Stream.runCollect(signInTo(provider, BILLING))
+            const env = yield* Effect.flip(provider.env)
+            yield* provider.select({ tenant: HOME })
+            const after = yield* revealedEnv(provider)
+            return { env, tenant: after.find((v) => v.name === "FAKE_TENANT")?.value }
+          }),
+        { script: tenantsScript({ putBackFails: kind }) },
+      )
+      expect(result.env).toMatchObject({ kind, message })
+      expect(result.tenant).toBe(HOME)
+    },
+  )
 
   it("answers a tenant it heard nothing of unknown, with its name and the plugin's words for the deadline", async () => {
     const answers = await withFake(

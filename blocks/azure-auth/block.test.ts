@@ -4141,95 +4141,101 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(change.after.outputs).toEqual(change.before.outputs)
   })
 
-  it("stays signed in, and shows the tenant as reachable, when the default can't be put back after a sign-in to it", async () => {
-    const dropping: FakeScript = {
-      ...AZURE_FAKE,
-      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, putBackFails: true },
-    }
-    const seen = await trusted(
-      ROWS_NEEDING_BILLING,
-      (s) =>
-        Effect.gen(function* () {
-          yield* once(s, "azure", "SignedOut")
-          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
-          yield* choose(s, "azure", "tenant", CONTOSO)
-          yield* choose(s, "azure", "subscription", MANAGEMENT)
-          const before = yield* once(s, "azure", "Ready")
-          yield* ran(s, "pick")
-          yield* viewWhen(
-            s,
-            "azure",
-            asCredential,
-            (view) =>
-              view.credential?._tag === "Ready" &&
-              view.credential.reach?.[1]?.status === "needsMfa",
-          )
-          yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
-          const after = yield* viewWhen(
-            s,
-            "azure",
-            asCredential,
-            (view) =>
-              view.credential?._tag === "Ready" &&
-              view.credential.reach?.[1]?.status === "reachable",
-          )
-          return { before, after }
-        }),
-      {},
-      undefined,
-      dropping,
-    )
-    expect(seen.after.outputs).toEqual(seen.before.outputs)
-    expect(seen.after.credential).toMatchObject({
-      _tag: "Ready",
-      identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: MANAGEMENT } } },
-    })
-  })
+  it.each(["internal", "timedOut"] as const)(
+    "stays signed in, and shows the tenant as reachable, when the default can't be put back after a sign-in to it: %s",
+    async (putBackFails) => {
+      const dropping: FakeScript = {
+        ...AZURE_FAKE,
+        reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, putBackFails },
+      }
+      const seen = await trusted(
+        ROWS_NEEDING_BILLING,
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "azure", "SignedOut")
+            yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+            yield* choose(s, "azure", "tenant", CONTOSO)
+            yield* choose(s, "azure", "subscription", MANAGEMENT)
+            const before = yield* once(s, "azure", "Ready")
+            yield* ran(s, "pick")
+            yield* viewWhen(
+              s,
+              "azure",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "Ready" &&
+                view.credential.reach?.[1]?.status === "needsMfa",
+            )
+            yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+            const after = yield* viewWhen(
+              s,
+              "azure",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "Ready" &&
+                view.credential.reach?.[1]?.status === "reachable",
+            )
+            return { before, after }
+          }),
+        {},
+        undefined,
+        dropping,
+      )
+      expect(seen.after.outputs).toEqual(seen.before.outputs)
+      expect(seen.after.credential).toMatchObject({
+        _tag: "Ready",
+        identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: MANAGEMENT } } },
+      })
+    },
+  )
 
-  it("asks for the choice again when the default can't be put back after a sign-in to a tenant and the login can't be found again", async () => {
-    const dropping: FakeScript = {
-      ...AZURE_FAKE,
-      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, putBackFails: true },
-      refuse: { detect: { kind: "accessDenied", message: "No login in those values." } },
-    }
-    const seen = await trusted(
-      ROWS_NEEDING_BILLING,
-      (s) =>
-        Effect.gen(function* () {
-          yield* once(s, "azure", "SignedOut")
-          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
-          yield* choose(s, "azure", "tenant", CONTOSO)
-          yield* choose(s, "azure", "subscription", null)
-          yield* once(s, "azure", "Ready")
-          yield* ran(s, "pick")
-          yield* viewWhen(
-            s,
-            "azure",
-            asCredential,
-            (view) =>
-              view.credential?._tag === "Ready" &&
-              view.credential.reach?.[1]?.status === "needsMfa",
-          )
-          yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
-          const asked = yield* once(s, "azure", "ChoosingTarget")
-          const again = yield* choose(s, "azure", "tenant", CONTOSO)
-          yield* choose(s, "azure", "subscription", null)
-          const ready = yield* once(s, "azure", "Ready")
-          return { asked, again, ready }
-        }),
-      {},
-      undefined,
-      dropping,
-    )
-    expect(seen.asked.credential).toMatchObject({
-      _tag: "ChoosingTarget",
-      level: { name: "tenant" },
-      chosen: {},
-    })
-    expect(seen.asked.credential).not.toHaveProperty("needsSignIn")
-    expect(seen.asked.credential).toMatchObject({ note: expect.stringContaining("choose again") })
-    expect(seen.ready.outputs).toEqual(shown({ ...AS_USER, ...IN_CONTOSO }))
-  })
+  it.each(["internal", "timedOut"] as const)(
+    "asks for the choice again when the default can't be put back after a sign-in to a tenant and the login can't be found again: %s",
+    async (putBackFails) => {
+      const dropping: FakeScript = {
+        ...AZURE_FAKE,
+        reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, putBackFails },
+        refuse: { detect: { kind: "accessDenied", message: "No login in those values." } },
+      }
+      const seen = await trusted(
+        ROWS_NEEDING_BILLING,
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "azure", "SignedOut")
+            yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+            yield* choose(s, "azure", "tenant", CONTOSO)
+            yield* choose(s, "azure", "subscription", null)
+            yield* once(s, "azure", "Ready")
+            yield* ran(s, "pick")
+            yield* viewWhen(
+              s,
+              "azure",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "Ready" &&
+                view.credential.reach?.[1]?.status === "needsMfa",
+            )
+            yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+            const asked = yield* once(s, "azure", "ChoosingTarget")
+            const again = yield* choose(s, "azure", "tenant", CONTOSO)
+            yield* choose(s, "azure", "subscription", null)
+            const ready = yield* once(s, "azure", "Ready")
+            return { asked, again, ready }
+          }),
+        {},
+        undefined,
+        dropping,
+      )
+      expect(seen.asked.credential).toMatchObject({
+        _tag: "ChoosingTarget",
+        level: { name: "tenant" },
+        chosen: {},
+      })
+      expect(seen.asked.credential).not.toHaveProperty("needsSignIn")
+      expect(seen.asked.credential).toMatchObject({ note: expect.stringContaining("choose again") })
+      expect(seen.ready.outputs).toEqual(shown({ ...AS_USER, ...IN_CONTOSO }))
+    },
+  )
 })
 
 describe("AzureAuth's methods, against the fake", () => {

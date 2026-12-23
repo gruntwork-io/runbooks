@@ -157,6 +157,11 @@ export type FakeFault =
   | "fileOutsideStateDir"
   | "fileReadableByOthers"
 
+const PUT_BACK_FAILURES = {
+  internal: 'az account set failed: "The subscription could not be set".',
+  timedOut: "az account set did not finish within 60 seconds",
+} as const
+
 export interface FakeScript {
   readonly prefix: string
   readonly names?: { readonly [part: string]: string | ReadonlyArray<string> }
@@ -228,7 +233,7 @@ export interface FakeScript {
     readonly level: string
     readonly refused: { readonly [id: string]: Exclude<ReachStatus, "reachable"> }
     readonly waits?: true
-    readonly putBackFails?: true
+    readonly putBackFails?: keyof typeof PUT_BACK_FAILURES
     readonly silent?: ReadonlyArray<string>
     readonly idPattern?: string
     readonly badId?: string
@@ -373,7 +378,7 @@ interface SignedIn {
   readonly chosen?: { readonly [part: string]: string }
   readonly pins: Wire.Pins
   issuedAt: number
-  lost: boolean
+  lost: keyof typeof PUT_BACK_FAILURES | undefined
 }
 
 interface Configured {
@@ -681,7 +686,7 @@ export const fakeCredentialPlugin =
             pins,
             notes,
             issuedAt: now,
-            lost: false,
+            lost: undefined,
             ...(read === undefined ? {} : { read }),
             ...(chosen === undefined ? {} : { chosen }),
           }
@@ -1112,7 +1117,7 @@ export const fakeCredentialPlugin =
             yield* needsInteraction(script, state.login, name, target)
             state.selected.set(name, target)
           }
-          state.lost = false
+          state.lost = undefined
           return identityOf(state)
         })
 
@@ -1195,7 +1200,7 @@ export const fakeCredentialPlugin =
           for (const kind of method?.prompts ?? []) yield* prompt(notify, kind, "FAKE-CODE")
           if (checks.waits === true) return yield* Effect.never
           signedInTo.add(lowerCase(target.id))
-          if (checks.putBackFails === true) state.lost = true
+          state.lost = checks.putBackFails
           return {}
         })
 
@@ -1204,11 +1209,8 @@ export const fakeCredentialPlugin =
           const { script, stateDir } = config
           const state = signedIn
           if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
-          if (state.lost)
-            return yield* refusal(
-              "internal",
-              'az account set failed: "The subscription could not be set".',
-            )
+          if (state.lost !== undefined)
+            return yield* refusal(state.lost, PUT_BACK_FAILURES[state.lost])
           const now = yield* Clock.currentTimeMillis
           const expiry = expiryOf(script, state)
           if (Option.isSome(expiry) && expiry.value - now <= EXPIRY_WARNING_MILLIS) {
