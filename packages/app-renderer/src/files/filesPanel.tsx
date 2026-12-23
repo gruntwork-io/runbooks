@@ -6,7 +6,6 @@ import {
   type ReactNode,
   useContext,
   useEffect,
-  useRef,
   useState,
   useSyncExternalStore,
 } from "react"
@@ -36,7 +35,7 @@ import { makeRepositoriesStore, type RepositoriesRead } from "./repositories.ts"
 import { Counted, PendingLabel, RepositoryView, type Tab } from "./repository.tsx"
 import { KeptCards, KeptTree, PendingTab, useKeptCountWithin, useKeptWithin } from "./pending.tsx"
 import { KeptCountContext, makePendingStore, PendingContext } from "./pendingStore.ts"
-import { holdsFolder, within } from "./pendingText.ts"
+import { type BlockId, type PendingGroup, within } from "./pendingText.ts"
 import {
   FilesRevealContext,
   keptGroupId,
@@ -94,9 +93,9 @@ export function FilesSplit({
     pendingStore.kept.get,
     pendingStore.kept.get,
   )
-  const [reveals] = useState(makeRevealStore)
   const [repositoriesStore] = useState(() => makeRepositoriesStore(engine, session, live))
   useEffect(() => repositoriesStore.start(), [repositoriesStore])
+  const [reveals] = useState(() => makeRevealStore(repositoriesStore.refresh))
   const repositories = useSyncExternalStore(
     repositoriesStore.subscribe,
     repositoriesStore.get,
@@ -119,8 +118,12 @@ export function FilesSplit({
     if (wide) setChosen(true)
     else setNarrow("files")
   }
+  const visible = wide ? shown : narrow === "files"
+  useEffect(() => {
+    if (!visible) reveals.drop()
+  }, [visible, reveals])
   usePublished("files", {
-    shown: wide ? shown : narrow === "files",
+    shown: visible,
     toggle: () => {
       if (wide) setChosen(!shown)
       else setNarrow(narrow === "files" ? "runbook" : "files")
@@ -211,6 +214,46 @@ export function FilesSplit({
 
 type Context = "repository" | "generated"
 
+type Place =
+  | { readonly _tag: "Repository"; readonly block: Repository["block"] }
+  | { readonly _tag: "Generated" }
+
+interface Asked {
+  readonly request: Reveal
+  readonly before: RepositoriesRead
+  readonly found?: { readonly place: Place | undefined }
+}
+
+const tabOf = (request: Reveal): Tab => (request.tab === "pending" ? "pending" : "changed")
+
+function placeOf(
+  path: string | undefined,
+  repositories: RepositoriesRead,
+  read: GeneratedRead,
+): Place | undefined {
+  if (path === undefined) return undefined
+  const places: ReadonlyArray<{ readonly folder: string; readonly place: Place }> = [
+    ...(repositories._tag === "Read"
+      ? repositories.repositories.map(({ folder, block }) => ({
+          folder,
+          place: { _tag: "Repository", block } as const,
+        }))
+      : []),
+    ...(read._tag === "Read"
+      ? [{ folder: read.generated.folder, place: { _tag: "Generated" } as const }]
+      : []),
+  ]
+  let deepest: (typeof places)[number] | undefined
+  for (const one of places) {
+    if (within(one.folder, path) === undefined) continue
+    if (deepest === undefined || within(deepest.folder, one.folder)) deepest = one
+  }
+  return deepest?.place
+}
+
+const waitingFolder = (pending: ReadonlyArray<PendingGroup>, block: BlockId) =>
+  pending.find((group) => group.block === block)?.next.folder
+
 export function FilesPanel({
   engine,
   session,
@@ -246,43 +289,40 @@ export function FilesPanel({
   const pending = useContext(PendingContext)
   const reveals = useContext(FilesRevealContext)
   const request = useSyncExternalStore(reveals.subscribe, reveals.get, reveals.get)
-  const [revealed, setRevealed] = useState<Reveal | undefined>(undefined)
+  const [asked, setAsked] = useState<Asked | undefined>(undefined)
   const roots = [
     ...(repositories._tag === "Read" ? repositories.repositories.map(({ folder }) => folder) : []),
     ...(read._tag === "Read" ? [read.generated.folder] : []),
   ]
-  const folderOf = (block: Reveal["block"]) =>
-    pending.find((group) => group.block === block)?.next.folder
-  if (request !== undefined && request !== revealed) {
-    setRevealed(request)
-    const folder = folderOf(request.block)
-    const inRepository =
-      folder === undefined
-        ? repository !== undefined
-        : repositories._tag === "Read" &&
-          repositories.repositories.some((one) => within(one.folder, folder) !== undefined)
-    const inGenerated =
-      folder !== undefined && read._tag === "Read" && holdsFolder([read.generated.folder], folder)
-    const toGenerated = !inRepository && (inGenerated || holdsFiles(read))
-    setChosen(toGenerated ? "generated" : "repository")
-    setTab(request.tab === "pending" ? "pending" : "changed")
+  const answered = read._tag !== "Reading" && repositories._tag !== "Reading"
+  if (request !== undefined && request !== asked?.request) {
+    setAsked({ request, before: repositories })
+    setTab(tabOf(request))
+  } else if (request !== undefined && asked?.found === undefined && answered) {
+    const folder = waitingFolder(pending, request.block)
+    const path = folder ?? request.file
+    const place = placeOf(path, repositories, read)
+    if (path === undefined || place !== undefined || repositories !== asked?.before) {
+      setAsked({ request, before: repositories, found: { place } })
+      const toGenerated =
+        place === undefined
+          ? (folder !== undefined || repository === undefined) && holdsFiles(read)
+          : place._tag === "Generated"
+      setChosen(toGenerated ? "generated" : "repository")
+      setTab(tabOf(request))
+    }
   }
-  const handled = useRef<Reveal | undefined>(undefined)
+  const found = asked?.request === request ? asked?.found : undefined
   useEffect(() => {
-    if (request === undefined || handled.current === request) return
-    handled.current = request
-    const folder = pending.find((group) => group.block === request.block)?.next.folder
-    const target =
-      folder === undefined || repositories._tag !== "Read"
-        ? undefined
-        : repositories.repositories.find((one) => within(one.folder, folder) !== undefined)
-    if (target !== undefined) onChoose(target.block)
+    if (request === undefined || found === undefined) return
+    if (found.place?._tag === "Repository") onChoose(found.place.block)
     document
       .getElementById(
         request.tab === "pending" ? pendingGroupId(request.block) : keptGroupId(request.block),
       )
       ?.scrollIntoView({ block: "start" })
-  }, [request, pending, repositories, onChoose])
+    reveals.drop()
+  }, [request, found, onChoose, reveals])
   const context: Context = !holdsFiles(read) ? "repository" : (chosen ?? "repository")
   const inRepositoryView =
     context === "repository" && repositories._tag === "Read" && repository !== undefined
@@ -297,7 +337,12 @@ export function FilesPanel({
   if (mounted !== lastMounted) setLastMounted(mounted)
   return (
     <TreeLayoutContext value={layout}>
-      <aside className="files-panel" aria-label="Files">
+      <aside
+        className="files-panel"
+        aria-label="Files"
+        onClickCapture={reveals.drop}
+        onChangeCapture={reveals.drop}
+      >
         <header className="files-panel-header">
           <h2>Files</h2>
           <button

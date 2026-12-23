@@ -1557,6 +1557,7 @@ function TaskView({
                 files: view.files.filter(({ change }) => change !== "deleted").length,
                 removed: view.files.filter(({ change }) => change === "deleted").length,
                 truncated: view.filesTruncated === true,
+                firstFile: view.files[0]?.path,
               }
         }
         state={nextFiles}

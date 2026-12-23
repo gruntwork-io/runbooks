@@ -240,6 +240,7 @@ export interface Written {
   readonly files: number
   readonly removed: number
   readonly truncated: boolean
+  readonly firstFile?: string | undefined
 }
 
 export function writtenLine(written: Written, next: NextFiles | undefined): string {

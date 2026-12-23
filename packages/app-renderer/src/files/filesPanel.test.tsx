@@ -28,6 +28,7 @@ const { FilesSplit } = await import("./filesPanel.tsx")
 const { FilesRevealContext } = await import("./reveal.ts")
 const { pathCopying } = await import("../system/pathCopying.ts")
 const { ColourerContext, makeWindowColourer } = await import("./syntax.tsx")
+const { NextFilesView } = await import("../nextFilesView.tsx")
 const { lineCount } = await import("./fileCard.tsx")
 const { sizeText } = await import("./words.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
@@ -2739,5 +2740,562 @@ describe("a folder the Files panel draws", () => {
       ),
     )
     expect(hiddenIn(choice.innerHTML)).toEqual([])
+  })
+})
+
+describe("where a step's Changed files link opens", () => {
+  const SESSION_DIR = "/work/3fa85f64"
+  const INFRA = { block: "infra", folder: `${SESSION_DIR}/infra` }
+  const INFRA_2 = { block: "infra2", folder: `${SESSION_DIR}/infra-2` }
+  const INNER = { block: "inner", folder: `${SESSION_DIR}/infra/modules/vpc` }
+  const AROUND = { block: "around", folder: SESSION_DIR }
+  const INSIDE = { block: "inside", folder: `${FOLDER}/checkout` }
+  const BESIDE = { block: "beside", folder: `${FOLDER}-2` }
+  const changes = (block: string) => {
+    const repository = [INFRA, INFRA_2, INNER, AROUND, INSIDE, BESIDE].find(
+      (one) => one.block === block,
+    )
+    return {
+      folder: repository?.folder,
+      files: [
+        {
+          path: `${block}.tf`,
+          change: "modified",
+          additions: 1,
+          deletions: 0,
+          diff: { _tag: "Lines", lines: [{ kind: "addition", text: "x" }] },
+        },
+      ],
+      total: 1,
+    }
+  }
+  const GENERATED = { folder: FOLDER, files: TEMPLATE }
+  const link = (firstFile?: string) => (
+    <NextFilesView
+      block={"vpc" as BlockId}
+      written={{ files: 1, removed: 0, truncated: false, firstFile }}
+      state={undefined}
+      shown={undefined}
+      act={() => {}}
+    />
+  )
+  const follow = () =>
+    userEvent.click(
+      within(screen.getByRole("region", { name: "What the block wrote" })).getByRole("button", {
+        name: "Changed files",
+      }),
+    )
+  const place = () => {
+    const list = screen.queryByTestId("filetree-generated")
+    if (list !== null && !list.hidden) return "generated"
+    return screen
+      .queryAllByTestId(/^diff-file-/)
+      .map((card) => card.dataset.testid)
+      .join()
+  }
+  const inRepository = (block: string) => `diff-file-${block}.tf`
+  const settle = () => act(() => Effect.runPromise(Effect.sleep("30 millis")))
+  const startOn = async (where: "generated" | "repository") => {
+    await screen.findByTestId(/^diff-file-/)
+    if (where === "generated")
+      await userEvent.click(screen.getByRole("button", { name: /^Generated files \d/ }))
+  }
+
+  const V1 = Schema.decodeSync(NextFilesVersion)("1".repeat(32))
+  const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
+    ...Schema.encodeSync(DocumentView)(OPENED),
+    blocks: [
+      {
+        _tag: "Configured",
+        index: 0,
+        id: "vpc",
+        tag: "Example",
+        block: "Example",
+        class: "task",
+        span: { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } },
+        step: true,
+        effects: ["files"],
+      },
+    ],
+  })
+  const waitingIn = (folder: string) => ({
+    version: V1,
+    folder,
+    files: [
+      {
+        path: "a.tf",
+        change: "created",
+        additions: 1,
+        deletions: 0,
+        diff: { _tag: "Lines", lines: [{ kind: "addition", text: "x" }] },
+      },
+    ],
+    total: 1,
+    waits: "autoAcceptOff",
+  })
+  const nextFiles = (live: ReturnType<typeof makeLiveStore>, waiting: boolean) =>
+    act(() =>
+      live.set({
+        blocks: new Map(),
+        document: DOCUMENT,
+        shown: new Map([
+          [
+            0,
+            {
+              index: 0,
+              ...(waiting ? { nextFiles: { _tag: "Rendered" as const, version: V1 } } : {}),
+            },
+          ],
+        ]),
+      }),
+    )
+
+  it.each([
+    ["wrote generated files with a repository open", `${FOLDER}/README.md`],
+    ["ran a command that wrote generated files", `${FOLDER}/logs/run.log`],
+    ["only deleted generated files", `${FOLDER}/gone.txt`],
+  ])("opens the generated files for a step that %s", async (_, file) => {
+    await shown({
+      generated: GENERATED,
+      repositories: [INFRA],
+      changes,
+      runbook: link(file),
+    })
+    await startOn("repository")
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it("opens the generated files for a step with a file waiting there", async () => {
+    const { live } = await shown({
+      generated: GENERATED,
+      repositories: [INFRA],
+      changes,
+      next: waitingIn(FOLDER),
+      runbook: link(`${FOLDER}/README.md`),
+    })
+    await startOn("repository")
+    nextFiles(live, true)
+    await settle()
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it("opens the generated files once all that waited has been accepted", async () => {
+    const { live } = await shown({
+      generated: GENERATED,
+      repositories: [INFRA],
+      changes,
+      next: waitingIn(FOLDER),
+      runbook: link(`${FOLDER}/README.md`),
+    })
+    await startOn("repository")
+    nextFiles(live, true)
+    await settle()
+    nextFiles(live, false)
+    await settle()
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it("goes by the folder of what waits before the first file written", async () => {
+    const { live } = await shown({
+      generated: GENERATED,
+      repositories: [INFRA],
+      changes,
+      next: waitingIn(INFRA.folder),
+      runbook: link(`${FOLDER}/README.md`),
+    })
+    await startOn("generated")
+    nextFiles(live, true)
+    await settle()
+    await follow()
+    await settle()
+    expect(place()).toBe(inRepository("infra"))
+  })
+
+  it("opens the generated files for a step that wrote them with no repository open", async () => {
+    await shown({ generated: GENERATED, runbook: link(`${FOLDER}/README.md`) })
+    await screen.findByText("3 files generated")
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it.each([
+    ["wrote into the repository", [INFRA], `${INFRA.folder}/main.tf`, "infra"],
+    ["wrote into the second repository", [INFRA, INFRA_2], `${INFRA_2.folder}/main.tf`, "infra2"],
+    ["wrote into a repository inside another", [INFRA, INNER], `${INNER.folder}/main.tf`, "inner"],
+    ["wrote into the repository around another", [INNER, INFRA], `${INFRA.folder}/a.tf`, "infra"],
+    [
+      "wrote into a repository inside the generated folder",
+      [INFRA, INSIDE],
+      `${INSIDE.folder}/main.tf`,
+      "inside",
+    ],
+    [
+      "wrote into a repository named like the generated folder",
+      [INFRA, BESIDE],
+      `${BESIDE.folder}/main.tf`,
+      "beside",
+    ],
+  ])("opens that repository for a step that %s", async (_, repositories, file, block) => {
+    await shown({ generated: GENERATED, repositories, changes, runbook: link(file) })
+    await startOn("generated")
+    await follow()
+    await settle()
+    expect(place()).toBe(inRepository(block))
+  })
+
+  it("opens the generated files for a step that wrote them inside a repository", async () => {
+    await shown({
+      generated: GENERATED,
+      repositories: [AROUND],
+      changes,
+      runbook: link(`${FOLDER}/README.md`),
+    })
+    await startOn("repository")
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it.each([
+    ["lists no file", undefined],
+    ["wrote outside every folder listed", `${SESSION_DIR}/elsewhere/a.tf`],
+  ])("opens the repository, as before, for a step that %s", async (_, file) => {
+    await shown({ generated: GENERATED, repositories: [INFRA], changes, runbook: link(file) })
+    await startOn("generated")
+    await follow()
+    await settle()
+    expect(place()).toBe(inRepository("infra"))
+  })
+
+  it("opens the generated files, as before, for a step that lists no file with no repository open", async () => {
+    await shown({ generated: GENERATED, runbook: link() })
+    await screen.findByText("3 files generated")
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  const held = () => {
+    let answer: (value: unknown) => void = () => {}
+    const promise = new Promise<unknown>((resolve) => {
+      answer = resolve
+    })
+    return {
+      promise,
+      answer: async (value: unknown) => {
+        answer(value)
+        await settle()
+      },
+    }
+  }
+  const failedGenerated = fails({
+    _tag: "GeneratedFolderUnreadable",
+    folder: FOLDER,
+    message: "The generated folder could not be listed.",
+  })
+
+  it.each([
+    ["the generated files are read first", ["generated", "repositories"]],
+    ["the repositories are read first", ["repositories", "generated"]],
+  ] as const)(
+    "waits for both first reads after a click, then opens the repository written, when %s",
+    async (_, order) => {
+      const reads = { generated: held(), repositories: held() }
+      const answers = { generated: GENERATED, repositories: [INFRA, INFRA_2] }
+      await shown({
+        generated: reads.generated.promise,
+        repositories: reads.repositories.promise,
+        changes,
+        runbook: link(`${INFRA_2.folder}/main.tf`),
+      })
+      await follow()
+      for (const which of order) await reads[which].answer(answers[which])
+      expect(place()).toBe(inRepository("infra2"))
+    },
+  )
+
+  it("waits for the repositories after a click, then opens the generated files written", async () => {
+    const repositories = held()
+    await shown({
+      generated: GENERATED,
+      repositories: repositories.promise,
+      changes,
+      runbook: link(`${FOLDER}/README.md`),
+    })
+    await settle()
+    await follow()
+    await repositories.answer([INFRA])
+    expect(place()).toBe("generated")
+  })
+
+  it("opens the repository written when the first read of the generated files fails", async () => {
+    const generated = held()
+    const repositories = held()
+    await shown({
+      generated: generated.promise,
+      repositories: repositories.promise,
+      changes,
+      runbook: link(`${INFRA_2.folder}/main.tf`),
+    })
+    await follow()
+    await generated.answer(failedGenerated)
+    await repositories.answer([INFRA, INFRA_2])
+    expect(place()).toBe(inRepository("infra2"))
+  })
+
+  it("forgets a click once the first reads answered, though the repositories' one failed", async () => {
+    const repositories = held()
+    const given: Main = {
+      generated: GENERATED,
+      repositories: repositories.promise,
+      changes,
+      runbook: link(`${INFRA_2.folder}/main.tf`),
+    }
+    const { live } = await shown(given)
+    await follow()
+    await repositories.answer(fails({ _tag: "UnknownSession", session: SESSION }))
+    given.repositories = [INFRA, INFRA_2]
+    act(() =>
+      live.set({
+        blocks: new Map([
+          [
+            "infra",
+            Schema.decodeUnknownSync(BlockView)({
+              block: "infra",
+              tag: "Example",
+              class: "task",
+              status: { _tag: "Running" },
+              actions: ["run"],
+              outputs: {},
+            }),
+          ],
+        ]),
+      }),
+    )
+    await screen.findByTestId(/^diff-file-/)
+    await settle()
+    expect(place()).toBe(inRepository("infra"))
+  })
+
+  const stepRan = (live: ReturnType<typeof makeLiveStore>) =>
+    act(() =>
+      live.set({
+        blocks: new Map([
+          [
+            "infra",
+            Schema.decodeUnknownSync(BlockView)({
+              block: "infra",
+              tag: "Example",
+              class: "task",
+              status: { _tag: "Running" },
+              actions: ["run"],
+              outputs: {},
+            }),
+          ],
+        ]),
+      }),
+    )
+  const lands = (where: string) => waitFor(() => expect(place()).toBe(where))
+  const openOn = async (repositories: ReadonlyArray<unknown>, file: string) => {
+    const given: Main = { generated: GENERATED, repositories, changes, runbook: link(file) }
+    const all = await shown(given)
+    await screen.findByTestId(/^diff-file-/)
+    return { ...all, given }
+  }
+
+  it("opens a repository that reaches the list after the click", async () => {
+    const { given } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    expect(place()).toBe(inRepository("infra"))
+    await next.answer([INFRA, INFRA_2])
+    await lands(inRepository("infra2"))
+  })
+
+  it("opens a repository inside another at the next click, once the list has it", async () => {
+    const { given } = await openOn([INFRA], `${INNER.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    expect(place()).toBe(inRepository("infra"))
+    await next.answer([INFRA, INNER])
+    expect(place()).toBe(inRepository("infra"))
+    await follow()
+    await lands(inRepository("inner"))
+  })
+
+  it("isn't settled by a read that began before the click", async () => {
+    const { given, live } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    await startOn("generated")
+    const before = held()
+    given.repositories = before.promise
+    stepRan(live)
+    await settle()
+    const after = held()
+    given.repositories = after.promise
+    await follow()
+    await before.answer([INFRA])
+    expect(place()).toBe("generated")
+    await after.answer([INFRA, INFRA_2])
+    await lands(inRepository("infra2"))
+  })
+
+  it("settles on the first answer after the click, and no later one moves the panel", async () => {
+    const { given, live } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    await startOn("generated")
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    expect(place()).toBe("generated")
+    await next.answer([INFRA])
+    expect(place()).toBe(inRepository("infra"))
+    given.repositories = [INFRA, INFRA_2]
+    stepRan(live)
+    await settle()
+    expect(place()).toBe(inRepository("infra"))
+  })
+
+  it("settles when the read after the click fails", async () => {
+    const { given, live } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    await next.answer(fails({ _tag: "UnknownSession", session: SESSION }))
+    expect(place()).toBe("generated")
+    given.repositories = [INFRA, INFRA_2]
+    stepRan(live)
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  const press = (name: string | RegExp) =>
+    userEvent.click(
+      within(screen.getByRole("complementary", { name: "Files" })).getByRole("button", { name }),
+    )
+
+  it.each([
+    ["the other view", () => press(/^Generated files \d/), "generated"],
+    ["a tab", () => press("All files"), ""],
+    [
+      "another repository",
+      () =>
+        userEvent.selectOptions(
+          screen.getByRole("combobox", { name: "Repository shown" }),
+          "beside",
+        ),
+      inRepository("beside"),
+    ],
+    [
+      "to hide the panel",
+      async () => {
+        await press("Hide files workspace")
+        await userEvent.click(screen.getByRole("button", { name: "Show generated files" }))
+      },
+      inRepository("infra"),
+    ],
+  ])("leaves the person who chose %s before the answer there", async (_, choose, there) => {
+    const { given, split } = await openOn([INFRA, BESIDE], `${INFRA_2.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    await choose()
+    await next.answer([INFRA, BESIDE, INFRA_2])
+    expect(place()).toBe(there)
+    expect(split.dataset.files).toBe("shown")
+  })
+
+  it("leaves a panel hidden before the answer hidden", async () => {
+    const { given, split } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    await press("Hide files workspace")
+    await next.answer([INFRA, INFRA_2])
+    expect(split.dataset.files).toBe("hidden")
+    expect(place()).toBe(inRepository("infra"))
+  })
+
+  it("leaves a narrow window on the runbook when the person went back before the answer", async () => {
+    const matchMedia = window.matchMedia
+    window.matchMedia = () =>
+      ({
+        matches: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList
+    try {
+      const { given, split } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+      const next = held()
+      given.repositories = next.promise
+      await follow()
+      expect(split.dataset.narrow).toBe("files")
+      await userEvent.click(screen.getByRole("button", { name: "Markdown" }))
+      await next.answer([INFRA, INFRA_2])
+      expect(split.dataset.narrow).toBe("runbook")
+      expect(place()).toBe(inRepository("infra"))
+    } finally {
+      window.matchMedia = matchMedia
+    }
+  })
+
+  it("leaves a choice made during the first reads", async () => {
+    const generated = held()
+    await shown({
+      generated: generated.promise,
+      repositories: [INFRA, INFRA_2],
+      changes,
+      runbook: link(`${INFRA_2.folder}/main.tf`),
+    })
+    await screen.findByTestId(/^diff-file-/)
+    await follow()
+    await press("All files")
+    await generated.answer(GENERATED)
+    expect(place()).toBe("")
+  })
+
+  it("follows only the newer of two clicks", async () => {
+    const second = (
+      <NextFilesView
+        block={"subnet" as BlockId}
+        written={{
+          files: 1,
+          removed: 0,
+          truncated: false,
+          firstFile: `${BESIDE.folder}/main.tf`,
+        }}
+        state={undefined}
+        shown={undefined}
+        act={() => {}}
+      />
+    )
+    const given: Main = {
+      generated: GENERATED,
+      repositories: [INFRA],
+      changes,
+      runbook: [
+        <div key="1">{link(`${INFRA_2.folder}/main.tf`)}</div>,
+        <div key="2">{second}</div>,
+      ],
+    }
+    await shown(given)
+    await screen.findByTestId(/^diff-file-/)
+    const next = held()
+    given.repositories = next.promise
+    const links = screen.getAllByRole("button", { name: "Changed files" })
+    await userEvent.click(links[0] as HTMLElement)
+    await userEvent.click(links[1] as HTMLElement)
+    await next.answer([INFRA, INFRA_2, BESIDE])
+    await lands(inRepository("beside"))
   })
 })

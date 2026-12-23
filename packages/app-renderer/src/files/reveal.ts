@@ -7,18 +7,24 @@ export type RevealTab = "pending" | "changed"
 export interface Reveal {
   readonly block: BlockId
   readonly tab: RevealTab
+  readonly file?: string | undefined
 }
 
 export type RevealStore = Store<Reveal | undefined> & {
-  readonly request: (block: BlockId, tab: RevealTab) => void
+  readonly request: (block: BlockId, tab: RevealTab, file?: string) => void
+  readonly drop: () => void
 }
 
-export function makeRevealStore(): RevealStore {
+export function makeRevealStore(onRequest: () => void): RevealStore {
   const store = makeStore<Reveal | undefined>(undefined)
   return {
     get: store.get,
     subscribe: store.subscribe,
-    request: (block, tab) => store.set({ block, tab }),
+    request: (block, tab, file) => {
+      onRequest()
+      store.set({ block, tab, file })
+    },
+    drop: () => store.set(undefined),
   }
 }
 
@@ -26,6 +32,7 @@ export const NO_REVEAL: RevealStore = {
   get: () => undefined,
   subscribe: () => () => {},
   request: () => {},
+  drop: () => {},
 }
 
 export const FilesRevealContext = createContext<RevealStore>(NO_REVEAL)

@@ -759,6 +759,64 @@ test("a generated file changed, or renamed, outside the app leaves what is selec
   await expect(panel.getByRole("alert")).toHaveCount(0)
 })
 
+async function followChangedFiles(page: Page, id: string, wrote: string): Promise<void> {
+  const row = block(page, id)
+  await expect(row.getByText(wrote, { exact: true })).toBeVisible({ timeout: 30_000 })
+  await row.getByRole("button", { name: "Changed files", exact: true }).click()
+}
+
+test("a step's Changed files link opens the generated files it wrote while a repository is open", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await useCheckout(page)
+  const shown = page.getByRole("group", { name: "Files to show" })
+  await generate(page)
+  await expect(shown.getByRole("button", { name: "Repository" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+
+  await followChangedFiles(page, "app", "Wrote 3 files")
+  await expect(generatedFile(page, "README.md")).toBeVisible()
+  await followChangedFiles(page, "app", "Wrote 3 files")
+  await expect(generatedFile(page, "README.md")).toBeVisible()
+})
+
+test("a step's Changed files link opens the second of two repositories, which it wrote into", async ({
+  launch,
+}) => {
+  writeFiles(runbookDir, {
+    "runbook.mdx": `# Files panel
+
+<Command id="checkout" path="checkout.sh" successMessage="Checked out" />
+
+<GitClone id="repo" title="Use the checkout" source="local" prefilledRepoDir="checkout" />
+
+<Command id="checkout-second" path="checkout-second.sh" successMessage="Checked out" />
+
+<GitClone id="second" title="Use the second" source="local" prefilledRepoDir="second" />
+
+<Template id="app" path="templates/app" target="worktree" repository="second" />
+`,
+    "checkout-second.sh": checkoutScript(path.join(tmpDir, "infra.git")).replace(
+      / checkout\n$/,
+      " second\n",
+    ),
+  })
+  const { page } = await open(launch)
+  await useCheckout(page)
+  await run(page, "checkout-second", "Checked out")
+  await useRepo(page, "second")
+  await generate(page)
+
+  await followChangedFiles(page, "app", "Wrote 3 files")
+  await expect(fileDiff(page, "config/app.yaml")).toBeVisible()
+  await expect(
+    page.getByRole("combobox", { name: "Repository shown" }).locator("option:checked"),
+  ).toContainText("second")
+})
+
 function moveFiles(from: string, to: string): void {
   fs.mkdirSync(to, { recursive: true })
   for (const name of fs.readdirSync(from)) fs.renameSync(path.join(from, name), path.join(to, name))
