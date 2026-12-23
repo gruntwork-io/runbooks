@@ -115,6 +115,8 @@ const ENV = () => ({
   RUNBOOKS_FAKE_CREDENTIALS: "1",
 })
 
+const serverFolders = () => readdirSync(home).filter((name) => name.startsWith("runbooks-mcp-"))
+
 const mcpWith = (argv: ReadonlyArray<string>, input: string) =>
   spawnSync(process.execPath, [MAIN, "mcp", ...argv], {
     env: ENV(),
@@ -135,9 +137,8 @@ describe("runbooks mcp, headless", () => {
     expect(ran.stderr).toContain("Serving the Runbooks MCP tools on stdio.")
     expect(ran.stdout).toBe("")
     expect(ran.status).toBe(0)
-    const [made] = readdirSync(home).filter((name) => name.startsWith("runbooks-mcp-"))
-    expect(made).toBeDefined()
-    expect(ran.stderr).toContain(`Working folders, kept: ${path.join(home, made ?? "", "working")}`)
+    expect(ran.stderr).toMatch(/^Working folders, kept: .+[/\\]runbooks-mcp-\w+[/\\]working$/mu)
+    expect(serverFolders()).toEqual([])
   })
 
   it("closes the connection on a message over 4 MiB, saying so on stderr, and exits with messageTooLarge", () => {
@@ -319,8 +320,7 @@ describe("runbooks mcp, headless", () => {
       await mcp.close()
     }
     expect(stderr.join("")).not.toContain("Stopped at once")
-    const [made] = readdirSync(home).filter((name) => name.startsWith("runbooks-mcp-"))
-    expect(readdirSync(path.join(home, made ?? ""))).toEqual(["working"])
+    expect(serverFolders()).toEqual([])
     const all = seen.join("\n")
     expect(all).toContain('"greeting"')
     for (const secret of [SECRET_DEFAULT, SECRET_FIELD, SECRET_KEY])
@@ -441,7 +441,67 @@ describe("runbooks mcp, headless", () => {
     child.kill("SIGTERM")
     expect(await exited).toBe(0)
     expect(stderr).not.toContain("Stopped at once")
+    expect(serverFolders()).toEqual([])
   }, 60_000)
+
+  for (const end of ["a closed input", "a second signal"] as const)
+    it(`keeps a working folder a script made an empty file in, and not the state, after ${end}`, async () => {
+      const at = path.join(folder.path, "touch")
+      const holding = path.join(folder.path, "holding")
+      cpSync(STOP_FIXTURE, at, { recursive: true })
+      writeFileSync(
+        path.join(at, "scripts", "sleeps.sh"),
+        `touch made
+[ -n "\${HOLDING:-}" ] || exit 0
+trap "" INT TERM
+: > "$HOLDING"
+sleep 30
+`,
+      )
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [MAIN, "mcp", "touch"],
+        env: { ...ENV(), ...(end === "a second signal" ? { HOLDING: holding } : {}) },
+        cwd: folder.path,
+        stderr: "pipe",
+      })
+      const mcp = new Client({ name: "test", version: "0.0.0" })
+      await mcp.connect(transport)
+      let stderr = ""
+      transport.stderr?.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
+      let ended = false
+      const closed = new Promise<void>((resolve) => {
+        mcp.onclose = () => {
+          ended = true
+          resolve()
+        }
+      })
+      const call = async (name: string, args: Record<string, unknown>) =>
+        ((await mcp.callTool({ name, arguments: args })).structuredContent as { result: any })
+          .result
+      let session = ""
+      try {
+        session = (await call("list_sessions", {}))[0].session
+        expect((await call("run_block", { session, block: "sleeps" }))._tag).toBe("Started")
+        if (end === "a closed input") {
+          const waited = await call("wait_for_block", { session, block: "sleeps" })
+          expect(waited.block.status).toEqual({ _tag: "Done", outcome: "success" })
+        } else {
+          for (let waits = 0; !existsSync(holding) && waits < 500; waits++) await Bun.sleep(20)
+          const pid = transport.pid!
+          process.kill(pid, "SIGINT")
+          await Bun.sleep(100)
+          if (!ended) process.kill(pid, "SIGTERM")
+          await closed
+          expect(stderr).toContain("Stopped at once")
+        }
+      } finally {
+        await mcp.close()
+      }
+      const [made = ""] = serverFolders()
+      expect(readdirSync(path.join(home, made))).toEqual(["working"])
+      expect(existsSync(path.join(home, made, "working", session, "made"))).toBe(true)
+    }, 60_000)
 
   for (const first of ["stdin", "SIGHUP"] as const)
     it(`lets a script's processes clean up when its terminal closes, which closes stdin and sends SIGHUP, ${first} first`, async () => {
@@ -589,7 +649,7 @@ describe("runbooks mcp, headless", () => {
         if (!ended) kill(pid, "SIGTERM")
         await end
         expect({ left: readdirSync(tmp), holdingKey: holdingKey() }).toEqual({
-          left: [expect.stringMatching(/^runbooks-mcp-/)],
+          left: [],
           holdingKey: [],
         })
       } finally {
