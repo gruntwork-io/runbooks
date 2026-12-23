@@ -7,7 +7,7 @@ import {
 } from "@runbooks/core/credential/fake"
 import type { PluginRefusal } from "@runbooks/core/plugin/memory"
 import { debugQuoted, escapeDebug } from "@runbooks/core/credential/rustDebug"
-import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
+import { trimLikeRust } from "@runbooks/blocks-core/given"
 
 /** A copy of block.ts's DEFAULT_SCOPES. */
 const DEFAULT_SCOPES = [

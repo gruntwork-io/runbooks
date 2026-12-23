@@ -10,6 +10,7 @@ import {
   reachIdIssue,
   roleEnvName,
 } from "@runbooks/blocks-core/contract"
+import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ReachRow } from "@runbooks/core/credential/lifecycle"
 import { type FakeScript, fakeCredentialPlugin } from "@runbooks/core/credential/fake"
@@ -159,12 +160,12 @@ describe("AzureAuth's request", () => {
     )
     expect(asked.detect).toEqual([
       { kind: "named", name: "cli" },
-      { kind: "env", prefix: Option.some("CI_") },
+      { kind: "env", prefix: Option.some(EnvPrefix.make("CI_")) },
       { kind: "env", prefix: Option.none() },
       { kind: "env", prefix: Option.none() },
       { kind: "outputs", from: blockId("create_sp") },
     ])
-    expect(asked.pins).toEqual({ tenant: TENANT, subscription: "Management" })
+    expect(asked.pins).toEqual(givenOf({ tenant: TENANT, subscription: "Management" }))
     expect(asked.requirements).toEqual([
       {
         kind: "roles",
@@ -217,8 +218,10 @@ describe("AzureAuth's request", () => {
   })
 
   it("sends the cloud it names as the plugin's cloud setting, trimmed, and none for a blank cloud or none", () => {
-    expect(request(props({ cloud: "usgovernment" })).settings).toEqual({ cloud: "usgovernment" })
-    expect(request(props({ cloud: " public " })).settings).toEqual({ cloud: "public" })
+    expect(request(props({ cloud: "usgovernment" })).settings).toEqual(
+      givenOf({ cloud: "usgovernment" }),
+    )
+    expect(request(props({ cloud: " public " })).settings).toEqual(givenOf({ cloud: "public" }))
     expect(request(props({ cloud: "  " })).settings).toEqual({})
     expect(request(props({})).settings).toEqual({})
   })
@@ -259,7 +262,9 @@ describe("AzureAuth's request", () => {
         ],
       }),
     )
-    expect(asked.pins).toEqual({ tenant: "contoso.onmicrosoft.com", subscription: "Management" })
+    expect(asked.pins).toEqual(
+      givenOf({ tenant: "contoso.onmicrosoft.com", subscription: "Management" }),
+    )
     expect(asked.requirements).toEqual([
       { kind: "roles", roles: [{ role: "Owner" }, { role: "Reader", scope: "/" }] },
     ])
@@ -279,14 +284,13 @@ describe("AzureAuth's request", () => {
         cloud: "\u0085usgovernment\u0085",
       }),
     )
-    expect(asked.pins).toEqual({
-      tenant: "contoso.onmicrosoft.com",
-      subscription: "\ufeffManagement",
-    })
+    expect(asked.pins).toEqual(
+      givenOf({ tenant: "contoso.onmicrosoft.com", subscription: "\ufeffManagement" }),
+    )
     expect(asked.requirements).toEqual([
       { kind: "roles", roles: [{ role: "Owner", scope: "\ufeff/" }, { role: "Reader" }] },
     ])
-    expect(asked.settings).toEqual({ cloud: "usgovernment" })
+    expect(asked.settings).toEqual(givenOf({ cloud: "usgovernment" }))
   })
 
   it("refuses a cloud with U+FEFF at an end, which the plugin does not trim", () => {
@@ -414,7 +418,7 @@ describe("AzureAuth's props, as the parser reports them", () => {
     )
     for (const { message } of errors)
       expect(message).toContain(
-        "a prefix is upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as CI_",
+        "a prefix is upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as PROD_",
       )
   })
 
@@ -496,7 +500,7 @@ describe("AzureAuth's props, as the parser reports them", () => {
         line: 1,
         prop: "detectCredentials",
         message: expect.stringContaining(
-          "it names more than one block: an AzureAuth block reads one block's outputs at most",
+          "it names more than one block: a sign-in block reads one block's outputs at most",
         ),
       },
     ])

@@ -1,14 +1,19 @@
 import { Option, Schema } from "effect"
 import {
-  BlockId,
   type CredentialRequest,
   defineCredential,
-  type DetectSource,
   inlineCode,
   type MethodLook,
   type InstructionStep,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { given, givenOf } from "@runbooks/blocks-core/given"
+import {
+  detectFrom,
+  detectSources,
+  sourceBlocks,
+  sourceIssues,
+} from "@runbooks/core/credential/detectSources"
 import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
 import {
   defaultSources,
@@ -18,7 +23,6 @@ import {
   openingMethod,
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
-import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 import { drawsAsMarkdown } from "@runbooks/core/document/markdown"
 import {
   isSafeShellWord,
@@ -188,28 +192,6 @@ const DEFAULT_SCOPES = [
   "openid",
 ]
 
-/** The plugin's prefix rule, copied: upper-case letters, digits and underscores, a letter first and an underscore last. */
-const PREFIX = /^[A-Z][A-Z0-9_]*_$/
-
-const Prefix = Schema.String.check(
-  Schema.isPattern(PREFIX, {
-    message:
-      "a prefix is upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as PROD_",
-  }),
-)
-
-const Source = Schema.Union([
-  Schema.Literals(["env", ...NAMED_SOURCES]),
-  Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Prefix) }) }),
-  Schema.Struct({ block: BlockId }),
-])
-
-/** Trims as Rust's trim does, as the plugin does; azure-auth holds a copy, and git-auth one that trims as JavaScript does. */
-const given = (text: string | undefined): string | undefined => {
-  const trimmed = text === undefined ? undefined : trimLikeRust(text)
-  return trimmed === undefined || trimmed === "" ? undefined : trimmed
-}
-
 const GoogleAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to Google Cloud"'),
   project: Schema.optionalKey(
@@ -263,7 +245,7 @@ const GoogleAuthProps = Schema.Struct({
     }),
   ),
   detectCredentials: Schema.optionalKey(
-    Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
+    detectSources(NAMED_SOURCES).annotate({
       description:
         'Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration\'s; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default.',
       default: DEFAULT_SOURCES,
@@ -273,19 +255,8 @@ const GoogleAuthProps = Schema.Struct({
   Schema.makeFilter((p) => {
     const id = given(p.oauthClientId) !== undefined
     const secret = given(p.oauthClientSecret) !== undefined
-    const blocks = Array.isArray(p.detectCredentials)
-      ? p.detectCredentials.filter((source) => typeof source === "object" && "block" in source)
-      : []
     return [
-      ...(blocks.length > 1
-        ? [
-            {
-              path: ["detectCredentials"],
-              issue:
-                "it names more than one block: a GoogleAuth block reads one block's outputs at most",
-            },
-          ]
-        : []),
+      ...sourceIssues(p),
       ...(given(p.oauthClientFile) !== undefined && (id || secret)
         ? [
             {
@@ -310,43 +281,25 @@ const GoogleAuthProps = Schema.Struct({
 )
 export type GoogleAuthProps = typeof GoogleAuthProps.Type
 
-const sourceOf = (source: typeof Source.Type): DetectSource => {
-  if (source === "env") return { kind: "env", prefix: Option.none() }
-  if (source === "adc" || source === "gcloud") return { kind: "named", name: source }
-  if ("block" in source) return { kind: "outputs", from: source.block }
-  return { kind: "env", prefix: Option.fromUndefinedOr(source.env.prefix) }
-}
-
-const filledIn = (fields: { readonly [name: string]: string | undefined }) =>
-  Object.fromEntries(
-    Object.entries(fields).flatMap(([name, value]) => {
-      const text = given(value)
-      return text === undefined ? [] : [[name, text] as const]
-    }),
-  )
-
 export const request = (p: GoogleAuthProps): CredentialRequest => {
   const project = given(p.project)
   const scopes = (p.scopes ?? []).flatMap((scope) => given(scope) ?? [])
   return {
-    detect:
-      p.detectCredentials === false
-        ? []
-        : (p.detectCredentials ?? defaultSources(DEFAULT_SOURCES, p.methods, TIES)).map(sourceOf),
-    pins: project === undefined ? {} : { project },
+    detect: detectFrom(p.detectCredentials ?? defaultSources(DEFAULT_SOURCES, p.methods, TIES)),
+    pins: givenOf({ project }),
     requirements: scopes.length === 0 ? [] : [{ kind: "scopes", scopes }],
-    settings: filledIn({ defaultRegion: p.defaultRegion, defaultZone: p.defaultZone }),
+    settings: givenOf({ defaultRegion: p.defaultRegion, defaultZone: p.defaultZone }),
     methods: requestMethods(p.methods),
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: {
-      service_account: filledIn({ project, defaultRegion: p.defaultRegion }),
-      oauth: filledIn({
+      service_account: givenOf({ project, defaultRegion: p.defaultRegion }),
+      oauth: givenOf({
         clientId: p.oauthClientId,
         clientSecret: p.oauthClientSecret,
         clientFile: p.oauthClientFile,
         defaultRegion: p.defaultRegion,
       }),
-      gcloud: filledIn({ configuration: p.gcloudConfiguration, defaultRegion: p.defaultRegion }),
+      gcloud: givenOf({ configuration: p.gcloudConfiguration, defaultRegion: p.defaultRegion }),
     },
     methodLooks: looksOf(scopes.length === 0 ? DEFAULT_SCOPES : scopes),
     levelHints: {
@@ -429,17 +382,7 @@ export const googleAuth = defineCredential({
   class: "credential",
   props: GoogleAuthProps,
   children: { kind: "none" },
-  references: {
-    detectCredentials: {
-      capability: "run",
-      ids: (sources) =>
-        sources === false
-          ? []
-          : sources.flatMap((source) =>
-              typeof source === "object" && "block" in source ? [source.block] : [],
-            ),
-    },
-  },
+  references: { detectCredentials: sourceBlocks },
   runbookFiles: () => [],
   provides: ["env"],
   effects: ["network", "browser"],

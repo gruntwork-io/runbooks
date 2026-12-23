@@ -1,10 +1,8 @@
 import { Option, Redacted, Result, Schema } from "effect"
 import {
   type Alias,
-  BlockId,
   type CredentialRequest,
   defineCredential,
-  type DetectSource,
   type GitCredentialRef,
   inlineCode,
   type InstructionStep,
@@ -14,7 +12,14 @@ import {
   type OutputDecls,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { given as givenBy, givenOf } from "@runbooks/blocks-core/given"
 import { cutText } from "@runbooks/core/cut-text"
+import {
+  detectFrom,
+  detectSources,
+  sourceBlocks,
+  sourceIssues,
+} from "@runbooks/core/credential/detectSources"
 import { pastedCode } from "@runbooks/core/credential/hints"
 import {
   methodList,
@@ -36,7 +41,6 @@ import {
   shellWord,
   unsafeShellWord,
 } from "@runbooks/core/domain/exec/blockEnv"
-import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
   DEFAULT_GITHUB_HOST,
   githubHostKind,
@@ -76,13 +80,6 @@ const DEFAULT_SOURCES = ["env", CLI_SOURCE] as const
 const DEFAULT_PROVIDER: GitProvider = "github"
 
 const GITLAB_INSTRUCTION_SCOPES = ["read_repository", "write_repository"]
-
-const Prefix = Schema.String.check(
-  Schema.isPattern(ENV_PREFIX_PATTERN, {
-    message:
-      "a prefix is upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as PROD_",
-  }),
-)
 
 const LABELS = {
   [METHODS.oauth]: "Sign in with GitHub",
@@ -248,17 +245,10 @@ const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => 
   }
 }
 
-const Source = Schema.Union([
-  Schema.Literals(["env", CLI_SOURCE]),
-  Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Prefix) }) }),
-  Schema.Struct({ block: BlockId }),
-])
+/** The git provider runs in process, so its values are trimmed as JavaScript trims. */
+const asJavaScript = (text: string) => text.trim()
 
-/** A copy of azure-auth's and google-auth's given(), which trim as Rust does; this one trims as JavaScript does. */
-const given = (text: string | undefined): string | undefined => {
-  const trimmed = text?.trim()
-  return trimmed === undefined || trimmed === "" ? undefined : trimmed
-}
+const given = (text: string | undefined) => givenBy(text, asJavaScript)
 
 interface Written {
   readonly provider?: string
@@ -459,7 +449,7 @@ const GitAuthProps = Schema.Struct({
     }),
   ),
   detectCredentials: Schema.optionalKey(
-    Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
+    detectSources([CLI_SOURCE]).annotate({
       description:
         'Where the block looks for credentials before the user signs in, in order: `"env"`, the GitHub and GitLab token variables, each for its host; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the tokens gh and glab hold; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
       default: DEFAULT_SOURCES,
@@ -480,23 +470,12 @@ const GitAuthProps = Schema.Struct({
 }).check(
   Schema.makeFilter((p) => {
     const start = startOf(p)
-    const blocks = Array.isArray(p.detectCredentials)
-      ? p.detectCredentials.filter((source) => typeof source === "object" && "block" in source)
-      : []
     const instanceUrl = given(p.instanceUrl)
     const host = given(p.host)
     const clientHosts =
       typeof p.oauthClientId === "object" ? Object.keys(p.oauthClientId) : ([] as string[])
     return [
-      ...(blocks.length > 1
-        ? [
-            {
-              path: ["detectCredentials"],
-              issue:
-                "it names more than one block: a GitAuth block reads one block's outputs at most",
-            },
-          ]
-        : []),
+      ...sourceIssues(p),
       ...(instanceUrl !== undefined && p.provider === "github"
         ? [
             {
@@ -535,13 +514,6 @@ const GitAuthProps = Schema.Struct({
   }),
 )
 export type GitAuthProps = typeof GitAuthProps.Type
-
-const sourceOf = (source: typeof Source.Type): DetectSource => {
-  if (source === "env") return { kind: "env", prefix: Option.none() }
-  if (source === CLI_SOURCE) return { kind: "named", name: source }
-  if ("block" in source) return { kind: "outputs", from: source.block }
-  return { kind: "env", prefix: Option.fromUndefinedOr(source.env.prefix) }
-}
 
 const providersOf = (p: Written): ReadonlyArray<GitProvider> => {
   const pinned = pinnedProvider(p)
@@ -625,23 +597,21 @@ const scopesOf = (p: GitAuthProps): ReadonlyArray<string> =>
   (p.oauthScopes ?? []).flatMap((scope) => given(scope) ?? [])
 
 export const request = (p: GitAuthProps): CredentialRequest => {
-  const provider = pinnedProvider(p)
   const host = pinnedHost(p)
   const levelLooks = levelLooksOf(p)
   return {
-    detect:
-      p.detectCredentials === false ? [] : (p.detectCredentials ?? DEFAULT_SOURCES).map(sourceOf),
-    pins: {
-      ...(provider === undefined ? {} : { provider }),
-      ...(host === undefined ? {} : { host }),
-    },
+    detect: detectFrom(p.detectCredentials ?? DEFAULT_SOURCES),
+    pins: givenOf({ provider: pinnedProvider(p), host }, asJavaScript),
     requirements: [],
-    settings: {
-      [SETTINGS.providers]: providersOf(p).join(","),
-      ...(host === undefined ? {} : { [SETTINGS.host]: host }),
-      ...(scopesOf(p).length === 0 ? {} : { [SETTINGS.oauthScopes]: scopesOf(p).join(" ") }),
-      ...clientIdSettings(p),
-    },
+    settings: givenOf(
+      {
+        [SETTINGS.providers]: providersOf(p).join(","),
+        [SETTINGS.host]: host,
+        [SETTINGS.oauthScopes]: scopesOf(p).join(" "),
+        ...clientIdSettings(p),
+      },
+      asJavaScript,
+    ),
     methods: requestMethods(p.methods),
     defaultMethod: Option.some(startingMethod(p)),
     methodDefaults: {},
@@ -745,17 +715,7 @@ export const gitAuth = defineCredential({
   props: GitAuthProps,
   writtenChecks: [Schema.makeFilter((p: GitAuthProps) => httpsPinIssues(p))],
   children: { kind: "none" },
-  references: {
-    detectCredentials: {
-      capability: "run",
-      ids: (sources) =>
-        sources === false
-          ? []
-          : sources.flatMap((source) =>
-              typeof source === "object" && "block" in source ? [source.block] : [],
-            ),
-    },
-  },
+  references: { detectCredentials: sourceBlocks },
   runbookFiles: () => [],
   provides: ["env"],
   effects: ["network", "browser"],

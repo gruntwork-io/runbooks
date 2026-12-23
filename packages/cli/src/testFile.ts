@@ -3,6 +3,7 @@ import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
 import { isMap, isScalar, isSeq, type LineCounter, type Node } from "yaml"
 import { BlockId, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
+import { EnvPrefix } from "@runbooks/blocks-core/given"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { RunbookDocument } from "@runbooks/core/document/document"
 import { nearest } from "@runbooks/core/document/nearest"
@@ -222,7 +223,7 @@ export const Assertion = Schema.Union([
 export type Assertion = typeof Assertion.Type
 
 const STEP_FIELDS = {
-  env_prefix: Schema.String,
+  env_prefix: EnvPrefix,
   missing_outputs: Schema.Array(Text),
   error_contains: Text,
   assertions: Schema.Array(Assertion),

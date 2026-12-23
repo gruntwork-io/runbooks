@@ -12,7 +12,7 @@ import { FileSystem } from "../services/FileSystem.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
 import { pluginCredentialProviders } from "./plugin.ts"
 import { CredentialProviders, type ReachStatus } from "./provider.ts"
-import { trimLikeRust } from "./trimLikeRust.ts"
+import { trimLikeRust } from "@runbooks/blocks-core/given"
 
 export interface FakeLogin {
   readonly token: string

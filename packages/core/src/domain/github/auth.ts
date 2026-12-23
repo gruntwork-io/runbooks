@@ -16,7 +16,7 @@ import {
   tryNormalizeGitHubHost,
 } from "../git/github-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
-import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
+import { ENV_PREFIX_PATTERN } from "@runbooks/blocks-core/given"
 import { isSafeShellWord, shellWord } from "../exec/blockEnv.ts"
 
 export const DEFAULT_GITHUB_OAUTH_CLIENT_ID = "Ov23liDbtds8EmGws3np"
@@ -29,8 +29,6 @@ export const GH_ENV_OVERRIDES: CliEnvOverrides = {
   unset: [...GITHUB_TOKEN_ENV_VARS, ...GITHUB_ENTERPRISE_TOKEN_ENV_VARS, "GH_HOST"],
   set: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" },
 }
-
-export { ENV_PREFIX_PATTERN }
 
 export const detectTokenType = (token: string): GitHubTokenType => {
   if (token.startsWith("ghp_")) return "classic_pat"

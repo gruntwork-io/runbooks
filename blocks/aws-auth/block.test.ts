@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
+import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
@@ -128,12 +129,12 @@ describe("AwsAuth's request", () => {
     )
     expect(asked.detect).toEqual([
       { kind: "env", prefix: Option.none() },
-      { kind: "env", prefix: Option.some("PROD_") },
+      { kind: "env", prefix: Option.some(EnvPrefix.make("PROD_")) },
       { kind: "env", prefix: Option.none() },
       { kind: "outputs", from: blockId("keys") },
     ])
-    expect(asked.pins).toEqual({ account: "111111111111", role: "Admin" })
-    expect(asked.settings).toEqual({ defaultRegion: "us-gov-west-1" })
+    expect(asked.pins).toEqual(givenOf({ account: "111111111111", role: "Admin" }))
+    expect(asked.settings).toEqual(givenOf({ defaultRegion: "us-gov-west-1" }))
     expect(asked.defaultMethod).toEqual(Option.some("sso"))
     expect(asked.methodDefaults["sso"]).toEqual({
       ssoStartUrl: "https://example.awsapps.com/start",
@@ -205,15 +206,11 @@ describe("AwsAuth's request", () => {
     ])
   })
 
-  it("refuses two block sources, and takes any prefix", () => {
+  it("refuses two block sources", () => {
     const refused = (p: object) =>
       Schema.decodeUnknownResult(awsAuth.props)({ ...TITLE, ...p })._tag
     expect(refused({ detectCredentials: [{ block: "a" }, { block: "b" }] })).toBe("Failure")
     expect(refused({ detectCredentials: [{ block: "a" }, "env"] })).toBe("Success")
-    for (const prefix of ["prod_", "PROD", "my-app."])
-      expect(request(props({ detectCredentials: [{ env: { prefix } }] })).detect).toEqual([
-        { kind: "env", prefix: Option.some(prefix) },
-      ])
   })
 })
 
@@ -986,31 +983,13 @@ describe("AwsAuth against the fake", () => {
     expect((await stateOf('defaultRegion="eu-west-1"')).credential?._tag).toBe("SignedOut")
   })
 
-  it("refuses an env prefix the plugin can't read, in its words, and finds the login under one it reads", async () => {
-    const states = await trusted(
-      [
-        '<AwsAuth title="Sign in to AWS" id="lower" detectCredentials={[{ env: { prefix: "prod_" } }]} />',
-        '<AwsAuth title="Sign in to AWS" id="bare" detectCredentials={[{ env: { prefix: "PROD" } }]} />',
-        '<AwsAuth title="Sign in to AWS" id="good" detectCredentials={[{ env: { prefix: "PROD_" } }]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const lower = yield* once(s, "lower", "SignedOut")
-          const bare = yield* once(s, "bare", "SignedOut")
-          const good = yield* once(s, "good", "Found")
-          return { lower, bare, good }
-        }),
+  it("finds the login under the prefix it names", async () => {
+    const found = await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={[{ env: { prefix: "PROD_" } }]} />',
+      (s) => once(s, "aws", "Found"),
       { PROD_AWS_ACCESS_KEY_ID: KEY_ID, PROD_AWS_SECRET_ACCESS_KEY: SECRET },
     )
-    const rule =
-      "is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_"
-    expect(states.lower.credential).toMatchObject({
-      lastError: { kind: "invalidParams", message: `the env source's prefix "prod_" ${rule}` },
-    })
-    expect(states.bare.credential).toMatchObject({
-      lastError: { kind: "invalidParams", message: `the env source's prefix "PROD" ${rule}` },
-    })
-    expect(states.good.credential).toMatchObject({ _tag: "Found", source: "env" })
+    expect(found.credential).toMatchObject({ _tag: "Found", source: "env" })
   })
 
   it("refuses an account pin that is not 12 digits, in the plugin's words, with keys and with an SSO sign-in", async () => {

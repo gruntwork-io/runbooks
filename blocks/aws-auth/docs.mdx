@@ -96,6 +96,13 @@ On a laptop, which is none of those places, a profile with `Ec2InstanceMetadata`
 
 More on [choosing which methods to offer](#choosing-which-methods-to-offer) (`methods`), [pre-selecting the account and role](#pre-selecting-the-account-and-role) (`ssoAccountId`, `ssoRoleName`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
+A blank text prop sets nothing, as if it weren't there.
+
+Each of these is a configuration error, shown at the prop:
+
+- An `{ env: { prefix } }` source whose prefix isn't upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as `PROD_`.
+- Two `{ block }` sources, and the others in [Credential detection](#credential-detection).
+
 ### Values in the props
 
 A prop can read a form's field, as `{{ .inputs.name }}` from an Inputs block that `inputsId` names, or another block's output, as `{{ .outputs.<id>.<key> }}`:
@@ -236,7 +243,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - `ssoAccountId` with `ssoRoleName` pins every login, not an SSO one only: a login that can't reach the account and role is refused. Keys that have no role, an IAM user's, are refused with a message that says so, and an `ssoAccountId` that isn't 12 digits is refused. See [Pre-selecting the account and role](#pre-selecting-the-account-and-role).
 - **Local Profile** refuses a profile that needs an MFA code (`mfa_serial`), one that gets its keys from a command (`credential_process`) or from `aws login` (`login_session`), and one the AWS CLI itself can't use: a `source_profile` chain that loops, a `role_arn` with no source for its keys, or a `duration_seconds` that isn't a whole number. The message names the profile and the setting.
 - **Local Profile** shows no badge for a profile's type. **Check again** reads the profiles again, in place of **Refresh profiles**.
-- A prefix in `detectCredentials` that isn't upper-case letters, digits and `_`, ending with `_`, is refused when the block looks for credentials, naming it. It was read as written.
+- A prefix in `detectCredentials` that isn't upper-case letters, digits and `_`, ending with `_`, is a configuration error when the runbook opens, not an error the block shows when it starts.
 - In a runbook test, a step that expects `skip` looks for a login, and fails when the block finds one. It skipped the block without looking. See [Testing](#testing).
 - A `defaultTab` that names no tab, such as `"keys"`, is a configuration error. The block opened **Static Credentials**. One that reads a value is checked once filled.
 - `title` is required. It was "AWS Authentication" by default.

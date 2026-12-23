@@ -1,13 +1,18 @@
 import { Option, Schema } from "effect"
 import {
-  BlockId,
   type CredentialRequest,
   defineCredential,
-  type DetectSource,
   type MethodLook,
   requiredTitle,
   type InstructionStep,
 } from "@runbooks/blocks-core/contract"
+import { given, givenOf } from "@runbooks/blocks-core/given"
+import {
+  detectFrom,
+  detectSources,
+  sourceBlocks,
+  sourceIssues,
+} from "@runbooks/core/credential/detectSources"
 import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
 import {
   methodList,
@@ -69,13 +74,6 @@ const LOOKS = {
 
 const US_EAST_1 = "us-east-1"
 
-/** An env prefix takes any string here, though the plugin and the fake refuse all but upper-case letters, digits and underscores. */
-const Source = Schema.Union([
-  Schema.Literal("env"),
-  Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Schema.String) }) }),
-  Schema.Struct({ block: BlockId }),
-])
-
 const AwsAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to AWS"'),
   ssoStartUrl: Schema.optionalKey(
@@ -108,55 +106,32 @@ const AwsAuthProps = Schema.Struct({
   defaultTab: Schema.optionalKey(methodTab(LABELS).annotate({ default: DEFAULT_TAB })),
   methods: Schema.optionalKey(methodList(LABELS)),
   detectCredentials: Schema.optionalKey(
-    Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
+    detectSources([]).annotate({
       description:
         'Where the block looks for credentials before the user signs in, in order: `"env"`, the AWS environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
       default: DEFAULT_SOURCES,
     }),
   ),
-}).check(
-  Schema.makeFilter((p) => [
-    ...(Array.isArray(p.detectCredentials) &&
-    p.detectCredentials.filter((source) => typeof source === "object" && "block" in source).length >
-      1
-      ? [
-          {
-            path: ["detectCredentials"],
-            issue:
-              "it names more than one block: an AwsAuth block reads one block's outputs at most",
-          },
-        ]
-      : []),
-    ...methodsIssues(p, LABELS),
-  ]),
-)
+}).check(Schema.makeFilter((p) => [...sourceIssues(p), ...methodsIssues(p, LABELS)]))
 export type AwsAuthProps = typeof AwsAuthProps.Type
 
-const sourceOf = (source: typeof Source.Type): DetectSource => {
-  if (source === "env") return { kind: "env", prefix: Option.none() }
-  if ("block" in source) return { kind: "outputs", from: source.block }
-  return { kind: "env", prefix: Option.fromUndefinedOr(source.env.prefix) }
-}
-
 export const request = (p: AwsAuthProps): CredentialRequest => {
-  const region = { defaultRegion: p.defaultRegion ?? US_EAST_1 }
+  const account = given(p.ssoAccountId)
+  const role = given(p.ssoRoleName)
+  const region = { defaultRegion: given(p.defaultRegion) ?? US_EAST_1 }
   const tab = openingMethod(METHODS, DEFAULT_TAB, p)
   return {
-    detect:
-      p.detectCredentials === false ? [] : (p.detectCredentials ?? DEFAULT_SOURCES).map(sourceOf),
-    pins:
-      p.ssoAccountId !== undefined && p.ssoRoleName !== undefined
-        ? { account: p.ssoAccountId, role: p.ssoRoleName }
-        : {},
+    detect: detectFrom(p.detectCredentials ?? DEFAULT_SOURCES),
+    pins: account !== undefined && role !== undefined ? { account, role } : {},
     requirements: [],
-    settings: p.defaultRegion === undefined ? {} : { defaultRegion: p.defaultRegion },
+    settings: givenOf({ defaultRegion: p.defaultRegion }),
     methods: requestMethods(p.methods),
     defaultMethod: Option.some(tab),
     methodDefaults: {
       credentials: region,
       sso: {
-        ...(p.ssoStartUrl === undefined ? {} : { ssoStartUrl: p.ssoStartUrl }),
-        ssoRegion: p.ssoRegion ?? US_EAST_1,
+        ...givenOf({ ssoStartUrl: p.ssoStartUrl }),
+        ssoRegion: given(p.ssoRegion) ?? US_EAST_1,
         ...region,
       },
       profile: region,
@@ -167,12 +142,13 @@ export const request = (p: AwsAuthProps): CredentialRequest => {
 
 export const instruction = (p: AwsAuthProps): ReadonlyArray<InstructionStep> => {
   const sso = p.methods === undefined || p.methods.includes("sso")
-  const account = pastedCode(p.ssoAccountId)
+  const written = given(p.ssoAccountId)
+  const account = pastedCode(written)
   const hints = hintLines([
-    ["Account", account === undefined ? p.ssoAccountId : undefined],
-    ["SSO start URL", sso ? p.ssoStartUrl : undefined],
-    ["SSO region", sso ? p.ssoRegion : undefined],
-    ["Role", p.ssoRoleName],
+    ["Account", account === undefined ? written : undefined],
+    ["SSO start URL", sso ? given(p.ssoStartUrl) : undefined],
+    ["SSO region", sso ? given(p.ssoRegion) : undefined],
+    ["Role", given(p.ssoRoleName)],
   ])
   return [
     {
@@ -189,17 +165,7 @@ export const awsAuth = defineCredential({
   class: "credential",
   props: AwsAuthProps,
   children: { kind: "none" },
-  references: {
-    detectCredentials: {
-      capability: "run",
-      ids: (sources) =>
-        sources === false
-          ? []
-          : sources.flatMap((source) =>
-              source !== "env" && "block" in source ? [source.block] : [],
-            ),
-    },
-  },
+  references: { detectCredentials: sourceBlocks },
   runbookFiles: () => [],
   provides: ["env"],
   effects: ["network", "browser"],

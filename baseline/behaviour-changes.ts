@@ -69,6 +69,7 @@ export type BehaviourChange =
   | "dirPickerRepository"
   | "celebratesOnce"
   | "cliTokenFiles"
+  | "signInPrefix"
 
 interface Change {
   readonly before: string
@@ -500,6 +501,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Neither takes a token from those files: Runbooks asks the tool, which must be installed, and reads the files only for the hosts they name",
     unpinned:
       "No baseline fixture or old e2e spec has either file. packages/platform-node/src/layers/VcsCredentialsLive.test.ts and packages/core/src/domain/gitAuth/live.test.ts test it.",
+  },
+  signInPrefix: {
+    before:
+      "A sign-in block refuses a prefix such as prod_ in detectCredentials once it looks for a login, and a test file's env_prefix is any text",
+    after:
+      "Each is a configuration error when the runbook or its test file opens: a prefix is upper-case letters, digits and _, starting with a letter and ending with _",
+    unpinned:
+      "No baseline fixture or old e2e spec writes another kind: testdata/ has PROD_, CI_ and RUNBOOKS_TEST_. blocks/index.test.ts tests each sign-in block, and packages/cli/src/testFile.test.ts env_prefix.",
   },
 }
 

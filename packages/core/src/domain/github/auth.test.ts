@@ -10,7 +10,6 @@ import {
   parseGhCliScopes,
   parseGhHostsToken,
   resolveGhHostsPath,
-  ENV_PREFIX_PATTERN,
 } from "./auth.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeTestSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
@@ -142,16 +141,6 @@ describe("detectEnvCredentials — {env:{prefix}} variant", () => {
       detectEnvCredentials("github.com", "lower_").pipe(Effect.provide(layer)),
     )
     expect(result).toBeUndefined()
-  })
-
-  it("ENV_PREFIX_PATTERN allows uppercase snake prefixes ending in underscore only", () => {
-    expect(ENV_PREFIX_PATTERN.test("MYAPP_")).toBe(true)
-    expect(ENV_PREFIX_PATTERN.test("CI_BUILD2_")).toBe(true)
-    expect(ENV_PREFIX_PATTERN.test("MYAPP")).toBe(false)
-    expect(ENV_PREFIX_PATTERN.test("myapp_")).toBe(false)
-    expect(ENV_PREFIX_PATTERN.test("1APP_")).toBe(false)
-    expect(ENV_PREFIX_PATTERN.test("A B_")).toBe(false)
-    expect(ENV_PREFIX_PATTERN.test("")).toBe(false)
   })
 })
 

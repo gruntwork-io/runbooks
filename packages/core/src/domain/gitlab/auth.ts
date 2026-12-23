@@ -15,7 +15,7 @@ import {
   tryNormalizeGitLabBaseUrl,
 } from "../git/gitlab-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
-import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
+import { ENV_PREFIX_PATTERN } from "@runbooks/blocks-core/given"
 import { errorMessage } from "../../errors/message.ts"
 
 const GLAB_CLI_TIMEOUT_MS = 5_000

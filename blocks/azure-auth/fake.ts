@@ -1,7 +1,7 @@
 /** The azure plugin's describe, copied: its methods, fields, levels, named source and requirement kind. */
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"
-import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
+import { trimLikeRust } from "@runbooks/blocks-core/given"
 
 export const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
 export const FABRIKAM = "00000000-0000-0000-0000-0000000fab01"

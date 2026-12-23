@@ -5,6 +5,7 @@ import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { DateTime, Effect, Layer, Option, Redacted, Schema } from "effect"
 import { BlockId, CredentialError, MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
+import { givenOf } from "@runbooks/blocks-core/given"
 import { resolveTag } from "@runbooks/blocks-core/registry"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProvider } from "@runbooks/core/credential/provider"
@@ -67,7 +68,7 @@ describe("GitAuth's request", () => {
       ],
       pins: {},
       requirements: [],
-      settings: { providers: "github,gitlab" },
+      settings: givenOf({ providers: "github,gitlab" }),
       methods: Option.none(),
       defaultMethod: Option.some("oauth"),
       methodDefaults: {},
@@ -252,7 +253,7 @@ describe("GitAuth's request", () => {
 
   it("starts on GitLab, offering it first, and opens Personal Access Token, since GitLab has no OAuth sign-in", () => {
     const asked = request(props({ provider: "gitlab" }))
-    expect([asked.settings.providers, asked.pins, asked.defaultMethod]).toEqual([
+    expect<unknown>([asked.settings.providers, asked.pins, asked.defaultMethod]).toEqual([
       "gitlab,github",
       {},
       Option.some("pat"),
@@ -260,9 +261,11 @@ describe("GitAuth's request", () => {
   })
 
   it("pins the provider with hideProviderSelect, github by default, and offers it alone", () => {
-    expect(request(props({ hideProviderSelect: true })).pins).toEqual({ provider: "github" })
+    expect<unknown>(request(props({ hideProviderSelect: true })).pins).toEqual({
+      provider: "github",
+    })
     const gitlab = request(props({ provider: "gitlab", hideProviderSelect: true }))
-    expect([gitlab.pins, gitlab.settings.providers, gitlab.defaultMethod]).toEqual([
+    expect<unknown>([gitlab.pins, gitlab.settings.providers, gitlab.defaultMethod]).toEqual([
       { provider: "gitlab" },
       "gitlab",
       Option.some("pat"),
@@ -270,11 +273,15 @@ describe("GitAuth's request", () => {
   })
 
   it("pins the host it names, normalized, and the provider with it: a host is one provider's", () => {
-    expect(request(props({ host: "https://GitHub.Example.com/acme/infra" })).pins).toEqual({
-      provider: "github",
-      host: "github.example.com",
-    })
-    expect(request(props({ provider: "gitlab", host: "gitlab.example.com" })).pins).toEqual({
+    expect<unknown>(request(props({ host: "https://GitHub.Example.com/acme/infra" })).pins).toEqual(
+      {
+        provider: "github",
+        host: "github.example.com",
+      },
+    )
+    expect<unknown>(
+      request(props({ provider: "gitlab", host: "gitlab.example.com" })).pins,
+    ).toEqual({
       provider: "gitlab",
       host: "https://gitlab.example.com",
     })
@@ -284,7 +291,7 @@ describe("GitAuth's request", () => {
     const asked = request(
       props({ instanceUrl: "https://gitlab.corp.example/", host: "ignored.example" }),
     )
-    expect([asked.pins, asked.settings.host]).toEqual([
+    expect<unknown>([asked.pins, asked.settings.host]).toEqual([
       { provider: "gitlab", host: "https://gitlab.corp.example" },
       "https://gitlab.corp.example",
     ])
@@ -787,7 +794,10 @@ describe("GitAuth's props, as the parser reports them", () => {
     const allowed = request(
       props({ instanceUrl: "http://gitlab.corp.example/", allowPlainHttp: true }),
     )
-    expect(allowed.pins).toEqual({ provider: "gitlab", host: "http://gitlab.corp.example" })
+    expect<unknown>(allowed.pins).toEqual({
+      provider: "gitlab",
+      host: "http://gitlab.corp.example",
+    })
     const filled = Schema.decodeUnknownExit(gitAuth.props)({
       ...TITLE,
       instanceUrl: "http://gitlab.corp.example",
