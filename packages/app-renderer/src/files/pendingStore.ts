@@ -1,8 +1,7 @@
 import { createContext } from "react"
-import type { NextFilesVersion } from "@runbooks/core/protocol"
+import { type NextFilesVersion, statusOf } from "@runbooks/core/protocol"
 import type { LiveStore } from "../live.ts"
 import type { NextFilesStore } from "../nextFiles.ts"
-import { statusOf } from "../byClass.ts"
 import { makeStore, type Store } from "../store.ts"
 import type { BlockId, KeptCount, PendingGroup } from "./pendingText.ts"
 

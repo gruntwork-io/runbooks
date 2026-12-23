@@ -50,19 +50,20 @@ const at = (index: number, ...children: TreeNode[]): TreeNode => ({
   children,
 })
 
+const BAD_PROP = {
+  _tag: "ConfigError",
+  code: "badProp",
+  message: "<Part> needs the `title` prop.",
+  location: { file: RUNBOOK, span: SPAN },
+}
+
 const part = (index: number, title: string | undefined, configured = true) => ({
   ...(configured
     ? { _tag: "Configured", step: false, effects: [], props: { title } }
     : {
         _tag: "Misconfigured",
-        errors: [
-          {
-            _tag: "ConfigError",
-            code: "badProp",
-            message: "<Part> needs the `title` prop.",
-            location: { file: RUNBOOK, span: SPAN },
-          },
-        ],
+        step: false,
+        errors: [BAD_PROP],
       }),
   index,
   tag: "Part",
@@ -417,6 +418,34 @@ describe("a runbook's pages", () => {
     expect(
       listed.map((item) => within(item).queryByRole("img", { name: "Done" }) !== null),
     ).toEqual([false, true])
+  })
+
+  it("gives a page with a step that can't run no mark, and tells a screen reader how many can't", async () => {
+    const user = userEvent.setup()
+    const done = { status: { _tag: "Done", outcome: "success" } }
+    const broken = {
+      _tag: "Misconfigured",
+      index: 6,
+      tag: "Example",
+      block: "Example",
+      class: "task",
+      id: "fourth",
+      span: SPAN,
+      step: true,
+      errors: [BAD_PROP],
+    }
+    const document = documentOf(
+      THREE_CHILDREN,
+      BLOCKS.map((block, index) => (index === 6 ? broken : block)),
+    )
+    page(document, new Map([["third", viewOf("third", done)]]))
+    await user.click(screen.getByRole("button", { name: "Contents" }))
+    const third = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole(
+      "menuitem",
+    )[2]!
+    expect(third.textContent).toBe("3Three1/2, 1 can't run")
+    expect(third.querySelector(".sr-only")?.textContent).toBe(", 1 can't run")
+    expect(within(third).queryByRole("img", { name: "Done" })).toBeNull()
   })
 
   it("counts a step the engine hides in neither done nor total until it shows, and in instruction mode, where nothing hides", async () => {

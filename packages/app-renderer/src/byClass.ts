@@ -1,6 +1,5 @@
 import type {
   Approval,
-  BlockStatus,
   BlockSummary,
   BlockView,
   DocumentBlock,
@@ -11,22 +10,6 @@ import type {
 
 type Shown = BlockSummary | BlockView
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
-
-export function statusOf(shown: Shown | undefined): BlockStatus | undefined {
-  if (shown === undefined) return undefined
-  switch (shown.class) {
-    case "display":
-      return undefined
-    case "form":
-    case "task":
-    case "credential":
-      return shown.status
-    default: {
-      const unhandled: never = shown
-      throw new Error(`The window has no status of ${JSON.stringify(unhandled)}.`)
-    }
-  }
-}
 
 export function runNeedsInputOf(shown: Shown | undefined): boolean {
   if (shown === undefined) return false

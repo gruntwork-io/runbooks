@@ -3,9 +3,16 @@ import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
 import { bringIntoView } from "./scrolling.ts"
 
+export type Target = string | number
+
 export interface Pages {
-  readonly show: (id: string, position: ScrollLogicalPosition, focus: boolean) => boolean
+  readonly show: (target: Target, position: ScrollLogicalPosition, focus: boolean) => boolean
 }
+
+export const elementOf = (document: Document, target: Target): HTMLElement | null =>
+  typeof target === "string"
+    ? document.getElementById(target)
+    : document.querySelector<HTMLElement>(`[data-block-index="${target}"]`)
 
 export const PagesContext = createContext<Pages>({ show: () => false })
 
@@ -30,6 +37,21 @@ export function goToBlock(
     if (focus === "always" && frame !== null) lendFocus(frame)
   }
   if (frame !== null) tellJumped(frame)
+}
+
+export function goToStep(
+  show: Pages["show"],
+  document: Document,
+  index: number,
+  focus: boolean,
+): HTMLElement | null {
+  const frame = elementOf(document, index)
+  if (!show(index, "center", focus)) {
+    frame?.scrollIntoView({ behavior: "smooth", block: "center" })
+    if (focus && frame !== null) lendFocus(frame)
+  }
+  if (frame !== null) tellJumped(frame)
+  return frame
 }
 
 export function BlockLink({

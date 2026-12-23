@@ -13,7 +13,7 @@ import { useDocument } from "./following.ts"
 import { Logo } from "./logo.tsx"
 import { HeaderMenu } from "./palette/headerMenu.tsx"
 import { onMac } from "./palette/shortcut.ts"
-import { ProgressBar, ProgressCount, StepPlace, useProgress } from "./progress.tsx"
+import { CantRun, ProgressBar, ProgressCount, StepPlace, useProgress } from "./progress.tsx"
 import { ScriptText } from "./scriptText.tsx"
 import type { WindowCommands } from "./palette/windowCommands.ts"
 import { CopyButton } from "./sessions/copyButton.tsx"
@@ -122,8 +122,14 @@ export function RunbookTitle({
         {progress.total === 0 ? null : (
           <div className="title-bar-steps">
             <ProgressCount progress={progress} />
+            {progress.cantRun === 0 ? null : (
+              <span aria-hidden className="title-bar-steps-dot">
+                ·
+              </span>
+            )}
           </div>
         )}
+        <CantRun progress={progress} />
         <StepPlace progress={progress} />
       </div>
       {progress.total === 0 ? null : <ProgressBar progress={progress} />}

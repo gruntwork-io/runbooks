@@ -8,7 +8,12 @@ import {
   useRef,
   useState,
 } from "react"
-import { type DocumentView, markedOneLine } from "@runbooks/core/protocol"
+import {
+  countSteps,
+  type DocumentView,
+  framedBlocksIn,
+  markedOneLine,
+} from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
   DropdownMenu,
@@ -16,24 +21,22 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
-import { frameId, type Pages } from "./blockLink.tsx"
+import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
 import { approvalOf, pageOf } from "./byClass.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
-import { framedBlocksIn } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
 import { bringIntoView, scrollParent } from "./scrolling.ts"
-import { progressOf, type Step, stepsAmong } from "./step.ts"
 
 interface Page {
   readonly index: number
   readonly noun: string
   readonly title: string | undefined
   readonly ids: ReadonlySet<string>
-  readonly steps: ReadonlyArray<Step>
+  readonly tree: DocumentView["tree"]
 }
 
 function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray<Page> {
@@ -42,14 +45,15 @@ function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray
     const block = typeof index === "number" ? document.blocks[index] : undefined
     const page = block === undefined ? undefined : pageOf(block)
     if (block === undefined || page === undefined) return []
-    const framed = framedBlocksIn({ type: "root", children: [node] }, document.blocks)
+    const tree = { type: "root", children: [node] }
+    const framed = framedBlocksIn(tree, document.blocks)
     return [
       {
         index: block.index,
         noun: page.noun,
         title: block.title,
         ids: new Set(framed.flatMap((each) => each.id ?? [])),
-        steps: stepsAmong(framed),
+        tree,
       },
     ]
   })
@@ -60,6 +64,7 @@ interface Entry {
   readonly name: string
   readonly done: number
   readonly total: number
+  readonly cantRun: number
 }
 
 export interface PageMoves {
@@ -85,7 +90,7 @@ type Move =
   | { readonly _tag: "Page" }
   | {
       readonly _tag: "Target"
-      readonly id: string
+      readonly target: Target
       readonly position: ScrollLogicalPosition
       readonly focus: boolean
     }
@@ -97,15 +102,15 @@ interface At {
 
 function showIn(
   at: (next: At) => void,
-  id: string,
+  target: Target,
   position: ScrollLogicalPosition,
   focus: boolean,
 ): boolean {
-  const holder = globalThis.document.getElementById(id)?.closest("[data-runbook-page]")
+  const holder = elementOf(globalThis.document, target)?.closest("[data-runbook-page]")
   if (holder == null || !holder.hasAttribute("hidden")) return false
   at({
     page: Number(holder.getAttribute("data-runbook-page")),
-    move: { _tag: "Target", id, position, focus },
+    move: { _tag: "Target", target, position, focus },
   })
   return true
 }
@@ -117,7 +122,7 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensA
   const instructionMode = useInstructionMode()
   const [at, setAt] = useState<At>({ page: opensAt })
   const [linked] = useState<Pages>(() => ({
-    show: (id, position, focus) => showIn(setAt, id, position, focus),
+    show: (target, position, focus) => showIn(setAt, target, position, focus),
   }))
   const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
   const paged = pages.length > 1
@@ -144,7 +149,7 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensA
     if (paged && last !== undefined && page !== -1 && page !== current)
       setAt({
         page,
-        move: { _tag: "Target", id: frameId(last.block), position: "center", focus: false },
+        move: { _tag: "Target", target: frameId(last.block), position: "center", focus: false },
       })
   }
 
@@ -155,7 +160,7 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensA
     const section = shownRef.current
     if (move === undefined || section === null) return
     if (move._tag === "Target") {
-      const target = section.ownerDocument.getElementById(move.id)
+      const target = elementOf(section.ownerDocument, move.target)
       if (target !== null) bringIntoView(target, move.position)
       if (move.focus && target !== null) lendFocus(target)
       return
@@ -177,7 +182,12 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensA
     return {
       noun: page.noun,
       name: title === undefined || title === "" ? `${capitalized(page.noun)} ${number + 1}` : title,
-      ...progressOf(page.steps, views, shownViews, instructionMode),
+      ...countSteps(
+        { tree: page.tree, blocks: document.blocks },
+        views,
+        (index) => shownViews?.get(index)?.hidden === true,
+        instructionMode,
+      ),
     }
   })
   const goTo = (page: number) => {
@@ -401,7 +411,12 @@ function Contents({
                 <ScriptText text={entry.name} oneLine />
               </span>
               {entry.total === 0 ? null : (
-                <span className="page-steps">{`${entry.done}/${entry.total}`}</span>
+                <span className="page-steps">
+                  {`${entry.done}/${entry.total}`}
+                  {entry.cantRun === 0 ? null : (
+                    <span className="sr-only">{`, ${entry.cantRun} can't run`}</span>
+                  )}
+                </span>
               )}
             </DropdownMenuItem>
           )

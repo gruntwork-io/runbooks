@@ -6,50 +6,58 @@ import {
   TooltipTrigger,
 } from "@radix-ui/react-tooltip"
 import { CircleCheck } from "lucide-react"
-import { useContext, useEffect, useState } from "react"
-import type { DocumentView } from "@runbooks/core/protocol"
-import { type Said, StatusRegion } from "./announced.tsx"
-import { frameId, goToBlock } from "./blockLink.tsx"
-import { useBlockViews, useDocument, useInstructionMode, useShownViews } from "./following.ts"
-import { onJumped } from "./jumps.ts"
-import { framedBlocksIn } from "./markdown.tsx"
-import { WindowCommandsContext } from "./palette/windowCommands.ts"
+import { type ReactElement, useContext, useEffect, useState } from "react"
 import {
-  countedAmong,
-  nextStepAfter,
-  type Progress,
-  progressOf,
-  type Step,
-  stepsAmong,
-  stepsLeft,
-} from "./step.ts"
+  countSteps,
+  type DocumentView,
+  markedOneLine,
+  type StepCount,
+} from "@runbooks/core/protocol"
+import { type Said, StatusRegion } from "./announced.tsx"
+import { elementOf, goToStep } from "./blockLink.tsx"
+import { useBlockViews, useDocument, useInstructionMode, useShownViews } from "./following.ts"
+import { ignoreHeldKey } from "./heldKey.ts"
+import { flash } from "./issues.tsx"
+import { onJumped } from "./jumps.ts"
+import { WindowCommandsContext } from "./palette/windowCommands.ts"
+import { nextStepAfter } from "./step.ts"
 
-export interface RunbookProgress extends Progress {
-  readonly steps: ReadonlyArray<Step>
-  readonly counted: ReadonlyArray<Step>
-  readonly left: ReadonlyArray<Step>
-}
-
-export function useProgress(opened: DocumentView): RunbookProgress {
+export function useProgress(opened: DocumentView): StepCount {
   const document = useDocument() ?? opened
   const views = useBlockViews()
   const shown = useShownViews()
   const instructionMode = useInstructionMode()
-  const steps = stepsAmong(framedBlocksIn(document.tree, document.blocks))
-  return {
-    ...progressOf(steps, views, shown, instructionMode),
-    steps,
-    counted: countedAmong(steps, shown, instructionMode),
-    left: stepsLeft(steps, views, shown, instructionMode),
-  }
+  return countSteps(document, views, (index) => shown?.get(index)?.hidden === true, instructionMode)
 }
 
-const progressText = ({ done, total }: Progress) =>
+const progressText = ({ done, total }: StepCount) =>
   `${done} of ${total} ${total === 1 ? "step" : "steps"} done`
 
-export function ProgressCount({ progress }: { readonly progress: RunbookProgress }) {
+const cantRunText = ({ cantRun }: StepCount) => `${cantRun} can't run`
+
+function Tipped({ tip, children }: { readonly tip: string; readonly children: ReactElement }) {
+  return (
+    <TooltipProvider delayDuration={400}>
+      <Tooltip>
+        <TooltipTrigger asChild>{children}</TooltipTrigger>
+        <TooltipPortal>
+          <TooltipContent side="bottom" className="session-tooltip">
+            {tip}
+          </TooltipContent>
+        </TooltipPortal>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+function useShowHidden() {
   const commands = useContext(WindowCommandsContext)
-  const [last, setLast] = useState<string | undefined>(undefined)
+  return () => commands?.published.get().navigation?.showHidden ?? (() => false)
+}
+
+export function ProgressCount({ progress }: { readonly progress: StepCount }) {
+  const showHidden = useShowHidden()
+  const [last, setLast] = useState<number | undefined>(undefined)
   if (progress.done === progress.total)
     return (
       <span className="progress-count" data-testid="runbook-progress-count" data-finished="">
@@ -58,44 +66,60 @@ export function ProgressCount({ progress }: { readonly progress: RunbookProgress
       </span>
     )
   return (
-    <TooltipProvider delayDuration={400}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            className="progress-count"
-            data-testid="runbook-progress-count"
-            onClick={(event) => {
-              const next = nextStepAfter(progress.steps, progress.left, last)
-              if (next === undefined) return
-              setLast(next.id)
-              goToBlock(
-                commands?.published.get().navigation?.showHidden ?? (() => false),
-                event.currentTarget.ownerDocument,
-                next.id,
-                "never",
-              )
-            }}
-          >
-            {progressText(progress)}
-          </button>
-        </TooltipTrigger>
-        <TooltipPortal>
-          <TooltipContent side="bottom" className="session-tooltip">
-            Go to the next step not done
-          </TooltipContent>
-        </TooltipPortal>
-      </Tooltip>
-    </TooltipProvider>
+    <Tipped tip="Go to the next step not done">
+      <button
+        type="button"
+        className="progress-count"
+        data-testid="runbook-progress-count"
+        onClick={(event) => {
+          const next = nextStepAfter(progress.steps, last)
+          if (next === undefined) return
+          setLast(next.index)
+          goToStep(showHidden(), event.currentTarget.ownerDocument, next.index, false)
+        }}
+      >
+        {progressText(progress)}
+      </button>
+    </Tipped>
   )
 }
 
-export function stepPlaceOf(landed: Element, counted: ReadonlyArray<string>): string {
+export function CantRun({ progress }: { readonly progress: StepCount }) {
+  const showHidden = useShowHidden()
+  if (progress.cantRun === 0) return null
+  const tip = progress.cantRun === 1 ? "Go to that step" : "Go to the first one"
+  return (
+    <Tipped tip={tip}>
+      <button
+        type="button"
+        className="progress-cant-run"
+        aria-label={`${cantRunText(progress)}. ${tip}.`}
+        onClick={(event) => {
+          const first = progress.steps.find(({ state }) => state === "cantRun")
+          if (first === undefined) return
+          ignoreHeldKey()
+          const { ownerDocument } = event.currentTarget
+          const frame = goToStep(showHidden(), ownerDocument, first.index, true)
+          if (frame !== null) flash(frame, true)
+        }}
+      >
+        {cantRunText(progress)}
+      </button>
+    </Tipped>
+  )
+}
+
+interface Named {
+  readonly index: number
+  readonly title: string
+}
+
+export function stepPlaceOf(landed: Element, counted: ReadonlyArray<Named>): string {
   const total = counted.length
-  for (const [number, id] of counted.entries()) {
-    const frame = landed.ownerDocument.getElementById(frameId(id))
+  for (const [number, { index, title }] of counted.entries()) {
+    const frame = elementOf(landed.ownerDocument, index)
     if (frame === null) continue
-    if (frame.contains(landed)) return `At step ${number + 1} of ${total}`
+    if (frame.contains(landed)) return `At step ${number + 1} of ${total}: ${title}`
     if (landed.compareDocumentPosition(frame) & landed.DOCUMENT_POSITION_FOLLOWING)
       return `Before step ${number + 1} of ${total}`
   }
@@ -103,20 +127,28 @@ export function stepPlaceOf(landed: Element, counted: ReadonlyArray<string>): st
 }
 
 /** Drawn beside the count, which hides below 1250px: a hidden live region announces nothing. */
-export function StepPlace({ progress }: { readonly progress: RunbookProgress }) {
+export function StepPlace({ progress }: { readonly progress: StepCount }) {
   const [said, setSaid] = useState<Said>()
-  const counted = progress.counted.map(({ id }) => id).join("\n")
+  const shown = useShownViews()
+  const counted = JSON.stringify(
+    progress.steps.map(({ index, block }): Named => {
+      const title = shown?.get(index)?.title ?? block.title
+      const named = title?.trim() ? title : (block.idAsWritten ?? block.id ?? "Untitled step")
+      return { index, title: markedOneLine(named) }
+    }),
+  )
   useEffect(
     () =>
       onJumped((landed) => {
-        if (counted !== "") setSaid({ words: stepPlaceOf(landed, counted.split("\n")) })
+        const steps: ReadonlyArray<Named> = JSON.parse(counted)
+        if (steps.length > 0) setSaid({ words: stepPlaceOf(landed, steps) })
       }),
     [counted],
   )
   return <StatusRegion said={said} />
 }
 
-export function ProgressBar({ progress }: { readonly progress: Progress }) {
+export function ProgressBar({ progress }: { readonly progress: StepCount }) {
   return (
     <div
       role="progressbar"
@@ -124,7 +156,11 @@ export function ProgressBar({ progress }: { readonly progress: Progress }) {
       aria-valuemin={0}
       aria-valuemax={progress.total}
       aria-valuenow={progress.done}
-      aria-valuetext={progressText(progress)}
+      aria-valuetext={
+        progress.cantRun === 0
+          ? progressText(progress)
+          : `${progressText(progress)}, ${cantRunText(progress)}`
+      }
       data-testid="runbook-progress-bar"
       className="progress-bar"
     >

@@ -1683,10 +1683,21 @@ function documentViewOf(
         ...(autoCollapse === undefined ? {} : { autoCollapse }),
       }
       const page = noun === undefined ? {} : { page: { noun } }
-      if (node._tag === "Misconfigured")
-        return node.class === "display"
-          ? { _tag: "Misconfigured", ...placed, class: "display", ...page, errors: node.errors }
-          : { _tag: "Misconfigured", ...placed, class: node.class, errors: node.errors }
+      if (node._tag === "Misconfigured") {
+        const broken = { _tag: "Misconfigured", ...placed, errors: node.errors } as const
+        switch (node.class) {
+          case "display":
+            return { ...broken, class: "display", ...page, step: false }
+          case "task":
+            return { ...broken, class: "task", step: true }
+          case "credential":
+            return { ...broken, class: "credential", step: true }
+          case "form":
+            return node.nestedIn === undefined
+              ? { ...broken, class: "form", step: true }
+              : { ...broken, class: "form", step: false, nestedIn: node.nestedIn }
+        }
+      }
       const sent = props.get(node.index)
       const markdown = markdownOf(ownerOf(node), block, sent, node.props, blockMarkdownTree)
       const content = {

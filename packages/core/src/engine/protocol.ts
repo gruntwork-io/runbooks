@@ -65,8 +65,18 @@ export {
 } from "../domain/plan/summary.ts"
 
 export { BlockId, MachineEffect } from "@runbooks/blocks-core/contract"
-export { BlockStatus, finishesSessionWith, foldedFindings } from "@runbooks/blocks-core/status"
+export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 export { PathKind } from "@runbooks/blocks-core/form"
+
+export {
+  type CountedStep,
+  countSteps,
+  framedBlocksIn,
+  markedIn,
+  statusOf,
+  type StepCount,
+  stepsAmong,
+} from "../stepCount.ts"
 
 export { assetUrl } from "../document/assetUrl.ts"
 
@@ -1158,17 +1168,27 @@ export const DocumentBlock = everyClass(
       ...placedBlock,
       class: Schema.Literal("display"),
       ...pageKey,
+      ...stepKey(false),
       ...errorsKey,
     }),
     Schema.TaggedStruct("Misconfigured", {
       ...placedBlock,
       class: Schema.Literal("task"),
       ...iconKey,
+      ...stepKey(true),
       ...errorsKey,
     }),
     Schema.TaggedStruct("Misconfigured", {
       ...placedBlock,
       class: Schema.Literals(["form", "credential"]),
+      ...stepKey(true),
+      ...errorsKey,
+    }),
+    Schema.TaggedStruct("Misconfigured", {
+      ...placedBlock,
+      class: Schema.Literal("form"),
+      ...stepKey(false),
+      ...Struct.pick(configuredKeys, ["nestedIn"]),
       ...errorsKey,
     }),
   ]).check(Schema.makeFilter(asWrittenProblem)),

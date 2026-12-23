@@ -69,7 +69,9 @@ A block's `description` is inline markdown, as is each text prop that says so in
 
 ## Progress
 
-The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count next to the session name, such as "2 of 5 steps done", says how many steps are done. Until every step is done, clicking the count scrolls to the next step that isn't. Each click goes on to the one after the last it went to, and from the last back to the first. A step in a hidden [chapter](/authoring/blocks/chapter) shows its chapter first. A window narrower than 1250 pixels, or zoomed in until its page is, shows only the bar. After a jump, by the count, **Jump to section**, a chapter's bar, Contents or links, or a link to a block, a screen reader hears where the user is among the steps, such as "At step 3 of 5", "Before step 3 of 5" or "After step 5 of 5", at any width.
+The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count next to the session name, such as "2 of 5 steps done", says how many steps are done. Until every step is done, clicking the count scrolls to the next step that isn't. Each click goes on to the one after the last it went to, and from the last back to the first. A step in a hidden [chapter](/authoring/blocks/chapter) shows its chapter first. A window narrower than 1250 pixels, or zoomed in until its page is, shows only the bar. After a jump, by the count, **Jump to section**, a chapter's bar, Contents or links, or a link to a block, a screen reader hears where the user is among the steps, such as "At step 3 of 5: Publish the new key", "Before step 3 of 5" or "After step 5 of 5", at any width.
+
+A step with a configuration error, such as a duplicate ID or a script that isn't there, can't run. It still counts as a step, is never done, and after the count the title bar says how many there are, such as "4 can't run", at any width. Clicking that goes to the first of them.
 
 Each block the user acts on is a step. It is done once the block shows it's done, and stops being done if the block goes back:
 
@@ -89,7 +91,7 @@ Each block the user acts on is a step. It is done once the block shows it's done
 | `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` | It opened its pull or merge request. |
 | `<DirPicker>` | It has a path. |
 
-`<Admonition>`, `<Chapter>` and `<ShowWhen>` aren't steps, and neither is a `<TemplateInline>` without `generateFile` or an `<Iframe>` without `outputs`, as there is nothing in them for the user to do. The blocks inside a `<Chapter>` are steps as they would be anywhere else, and its table of contents counts them per chapter. The blocks inside a `<ShowWhen>` are steps only while its content shows. Neither is an `<Inputs>` nested in a `<Command>` or `<Check>`, which is part of that block, nor a block that shows a configuration error, such as a duplicate ID, in its place.
+`<Admonition>`, `<Chapter>` and `<ShowWhen>` aren't steps, and neither is a `<TemplateInline>` without `generateFile` or an `<Iframe>` without `outputs`, as there is nothing in them for the user to do. The blocks inside a `<Chapter>` are steps as they would be anywhere else, and its table of contents counts them per chapter. The blocks inside a `<ShowWhen>` are steps only while its content shows. Neither is an `<Inputs>` nested in a `<Command>` or `<Check>`, which is part of that block.
 
 A [resumed session](/commands/sessions/#resuming-a-session) brings the blocks back as the user left them, so their steps are done as they were. In [instruction mode](/intro/instruction-mode/#tracking-your-progress), a step is done once the user marks it as done.
 

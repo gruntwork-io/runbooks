@@ -1,5 +1,5 @@
 import { type RefObject, useContext, useEffect, useLayoutEffect, useRef } from "react"
-import type { DocumentView } from "@runbooks/core/protocol"
+import { type DocumentView, framedBlocksIn, stepsAmong } from "@runbooks/core/protocol"
 import { frameId } from "./blockLink.tsx"
 import { FIELDS, SCROLL_KEYS } from "./files/userScrolls.ts"
 import { onFindCommand } from "./find/commands.ts"
@@ -9,12 +9,10 @@ import { MODIFIERS } from "./heldKey.ts"
 import { onJumped, tellJumped } from "./jumps.ts"
 import { type KeptHeight, keepHeight } from "./keptHeight.ts"
 import { lendFocus } from "./lendFocus.ts"
-import { framedBlocksIn } from "./markdown.tsx"
 import type { PageMoves } from "./pages.tsx"
 import type { Sections } from "./palette/sections.ts"
 import { type At, keepPlace, type Place } from "./place.ts"
 import { scrollParent } from "./scrolling.ts"
-import { stepsAmong } from "./step.ts"
 
 const GAP = 8
 // More than GAP, so a page measured again where it was returned to finds the same landmark.
@@ -49,6 +47,7 @@ function landmarksOf(
 ): ReadonlyArray<Landmark> {
   const wanted = new Map<string, (element: Element) => Landmark["at"]>()
   for (const { id } of stepsAmong(framedBlocksIn(document.tree, document.blocks))) {
+    if (id === undefined) continue
     wanted.set(frameId(id), (element) => {
       const outside = section !== null && element.closest("[data-runbook-page]") === null
       return { _tag: "Step", id, outside }

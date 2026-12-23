@@ -4,6 +4,7 @@ import { createElement, Fragment, type Key, type ReactNode } from "react"
 import {
   assetUrl,
   type DocumentView,
+  framedBlocksIn,
   MarkdownPart,
   markedInvisible,
   markedOneLine,
@@ -218,26 +219,6 @@ function definitionsIn(tree: TreeNode): Walk["definitions"] {
   const visit = (node: TreeNode) => {
     const part = read(node)
     if (part.type === "definition" && !found.has(part.identifier)) found.set(part.identifier, part)
-    node.children?.forEach(visit)
-  }
-  visit(tree)
-  return found
-}
-
-export function framedBlocksIn(
-  tree: TreeNode,
-  blocks: DocumentView["blocks"],
-  hidden: (index: number) => boolean = () => false,
-): ReadonlyArray<DocumentView["blocks"][number]> {
-  const found: Array<DocumentView["blocks"][number]> = []
-  const visit = (node: TreeNode) => {
-    const part = read(node)
-    if (part.type === "block") {
-      if (hidden(part.index)) return
-      const block = blocks[part.index]
-      if (block !== undefined) found.push(block)
-      if (block?._tag === "Misconfigured" && block.class !== "display") return
-    }
     node.children?.forEach(visit)
   }
   visit(tree)

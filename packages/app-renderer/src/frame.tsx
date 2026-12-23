@@ -44,6 +44,7 @@ import {
   type IconName,
   type Instruction,
   type LogPage,
+  markedIn,
   markedOneLine,
   type NextRun,
   type OutputView,
@@ -52,6 +53,7 @@ import {
   type QuestionView,
   type ShownView,
   describeShowCondition,
+  statusOf,
   takenInInstructionMode,
   whyUnreached,
   foldedFindings,
@@ -64,7 +66,7 @@ import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
-import { approvalOf, instructionOf, runNeedsInputOf, statusOf, viewDataDoesOf } from "./byClass.ts"
+import { approvalOf, instructionOf, runNeedsInputOf, viewDataDoesOf } from "./byClass.ts"
 import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import {
   type Following,
@@ -91,7 +93,6 @@ import { ViewPlan } from "./plan/viewPlan.tsx"
 import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
-import { markedIn } from "./step.ts"
 import { SourceView } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -441,6 +442,7 @@ export function BlockFrame({
       hidden={shown?.hidden === true && !instructionMode}
       aria-label={`<${block.tag}> block`}
       id={block.id === undefined ? undefined : frameId(block.id)}
+      data-block-index={block.step ? block.index : undefined}
       data-folded={folded}
       data-class={block.class}
       data-status={status?._tag}

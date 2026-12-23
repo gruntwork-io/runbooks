@@ -712,7 +712,7 @@ describe("the walk", () => {
           block({ index: 1, id: "inner" }),
         ],
       )
-    expect([...inside({ class: "display" })]).toEqual(["outer", "inner"])
+    expect([...inside({ class: "display", step: false })]).toEqual(["outer", "inner"])
     expect([...inside({})]).toEqual(["outer"])
   })
 

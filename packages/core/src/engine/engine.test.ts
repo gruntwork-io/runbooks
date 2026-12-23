@@ -51,6 +51,7 @@ import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.t
 import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
 import { FileReadError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
+import { countSteps } from "../stepCount.ts"
 import { Engine } from "./engine.ts"
 import {
   type Approval,
@@ -5812,6 +5813,88 @@ describe("a task's own form", () => {
     )
   })
 
+  it.each([
+    ["no id", "<Form>"],
+    ["a bad id", '<Form id="a b">'],
+  ])("with %s, breaks its task, which the engine refuses to run", async (_, tag) => {
+    const { script, seen } = recorder()
+    await withEngine(
+      ['<Run id="deploy" command="record">', "", withFields(tag, []), "", "</Run>"].join("\n"),
+      { record: script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Misconfigured" })
+        expect(yield* rb.run("deploy")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Misconfigured" },
+        })
+        expect(seen).toEqual([])
+      }),
+    )
+  })
+
+  it("with only a prop it doesn't have, leaves its task to run", async () => {
+    const { script, seen } = recorder()
+    await withEngine(
+      [
+        '<Run id="deploy" command="record">',
+        "",
+        withFields('<Form id="opts" colour="red">', ["- name: region", "  type: string"]),
+        "",
+        "</Run>",
+      ].join("\n"),
+      { record: script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("deploy")
+        yield* rb.wait("deploy")
+        expect(seen).toHaveLength(1)
+      }),
+    )
+  })
+
+  it("is marked on a broken block too: whether each is a step, and whose own form a form is", async () => {
+    await withEngine(
+      [
+        '<Run id="deploy" command="ok">',
+        "",
+        withFields('<Form id="opts">', ["- name: region", "  type: nonsense"]),
+        "",
+        "</Run>",
+        "",
+        '<Run id="broken" command={5} />',
+        "",
+        withFields('<Form id="alone">', ["- name: region", "  type: nonsense"]),
+        "",
+        "<CloudLogin />",
+        "",
+        "<Part />",
+      ].join("\n"),
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const document = yield* (yield* Engine).getDocument({ session: view.session })
+        expect(
+          document.blocks.map((b) => [
+            b.tag,
+            b._tag,
+            "step" in b ? b.step : undefined,
+            "nestedIn" in b ? b.nestedIn : undefined,
+          ]),
+        ).toEqual([
+          ["Run", "Configured", true, undefined],
+          ["Form", "Misconfigured", false, 0],
+          ["Run", "Misconfigured", true, undefined],
+          ["Form", "Misconfigured", true, undefined],
+          ["CloudLogin", "Misconfigured", true, undefined],
+          ["Part", "Misconfigured", false, undefined],
+        ])
+      }),
+    )
+  })
+
   it("is a step of its own outside a task", async () => {
     await withEngine(
       [
@@ -5837,6 +5920,132 @@ describe("a task's own form", () => {
           { _tag: "Idle" },
           ["run", "setValues", "confirmValues"],
         ])
+      }),
+    )
+  })
+})
+
+describe("the step count, from what the engine sends", () => {
+  const counted = (session: SessionView["session"], instructionMode = false) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const document = yield* engine.getDocument({ session })
+      const view = yield* engine.getSession({ session })
+      const found = countSteps(
+        document,
+        new Map(view.blocks.map((block) => [block.block, block])),
+        (index) => view.shown.some((each) => each.index === index && each.hidden === true),
+        instructionMode,
+      )
+      return [found.done, found.total, found.cantRun, found.next?.block.id as string | undefined]
+    })
+
+  const rotation = ({ createKey = "", delivery = "command={5}" } = {}) =>
+    [
+      withFields('<Form id="target">', ["- name: environment", "  type: string"]),
+      "",
+      `<Run id="create_key" command="ok" inputsId="target"${createKey} />`,
+      "",
+      '<Run id="publish_key" command="ok" dependsOn="create_keys" />',
+      "",
+      `<Run id="test_delivery" ${delivery} />`,
+      "",
+      '<Run id="publish_key" command="ok" />',
+      "",
+      "<Run command={5} />",
+    ].join("\n")
+
+  it("keeps broken steps in the total, and counts the ones left as a reload mends one", async () => {
+    const files = testFileSystem({ [RUNBOOK]: rotation() })
+    await withEngine(
+      rotation(),
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const reload = (text: string) =>
+          Effect.gen(function* () {
+            yield* files.writeFile(RUNBOOK, text)
+            yield* (yield* Engine).reloadRunbook(view.session, "read")
+            yield* rb.trust
+          })
+        expect((yield* counted(view.session)).slice(0, 3)).toEqual([0, 6, 4])
+        yield* rb.trust
+        yield* rb.run("target")
+        yield* rb.run("create_key")
+        yield* rb.wait("create_key")
+        expect(yield* counted(view.session)).toEqual([2, 6, 4, undefined])
+        yield* reload(rotation({ delivery: 'command="ok"' }))
+        expect((yield* counted(view.session)).slice(1, 3)).toEqual([6, 3])
+        yield* reload(rotation({ createKey: ' dependsOn="create_keys"' }))
+        expect(yield* counted(view.session)).toEqual([1, 6, 5, undefined])
+      }),
+      "person",
+      memorySessionDatabase(),
+      {},
+      testCredentialProviders({}, []),
+      Layer.succeed(FileSystem, files),
+    )
+  })
+
+  it("has a broken step in a part that is hidden only in instruction mode", async () => {
+    await withEngine(
+      [
+        '<Run id="pick" command="ok" outputs={["P"]} />',
+        "",
+        '<When of="pick" key="P" is={["a"]} whenUnknown="hide">',
+        "",
+        "<Run command={5} />",
+        "",
+        "</When>",
+      ].join("\n"),
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        yield* rb.trust
+        expect(yield* counted(view.session)).toEqual([0, 1, 0, "pick"])
+        expect(yield* counted(view.session, true)).toEqual([0, 2, 1, "pick"])
+      }),
+    )
+  })
+
+  it("can go to a task whose own required field is empty, not to one that waits for another form's", async () => {
+    await withEngine(
+      [
+        '<Run id="reads" command="ok {{ .inputs.zone }}" inputsId="config" />',
+        "",
+        '<Run id="own" command="ok">',
+        "",
+        withFields('<Form id="opts">', ["- name: region", "  type: string", "  required: true"]),
+        "",
+        "</Run>",
+        "",
+        withFields('<Form id="config">', ["- name: zone", "  type: string", "  required: true"]),
+      ].join("\n"),
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        yield* rb.trust
+        expect(yield* counted(view.session)).toEqual([0, 3, 0, "own"])
+      }),
+    )
+  })
+
+  it("counts a task whose own form has an error once, as one that can't run", async () => {
+    await withEngine(
+      [
+        '<Run id="deploy" command="ok">',
+        "",
+        withFields('<Form id="opts">', ["- name: region", "  type: nonsense"]),
+        "",
+        "</Run>",
+      ].join("\n"),
+      { ok },
+      Effect.gen(function* () {
+        const view = yield* open
+        expect(yield* counted(view.session)).toEqual([0, 1, 1, undefined])
       }),
     )
   })
@@ -7396,7 +7605,7 @@ describe("what the engine sends of each class", () => {
     const waiting = [...lifecycle, "approval"]
     const placed = ["_tag", "block", "class", "id", "index", "span", "tag"]
     const configured = [...placed, "effects", "step"]
-    const misconfigured = [...placed, "errors"]
+    const misconfigured = [...placed, "errors", "step"]
     interface Row {
       readonly id: string
       readonly summary: ReadonlyArray<string>

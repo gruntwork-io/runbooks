@@ -36,7 +36,7 @@ function spotsOf(group: IssueGroup, runbook: string): ReadonlyArray<Spot> {
   }))
 }
 
-function flash(element: Element, error: boolean) {
+export function flash(element: Element, error: boolean) {
   if (typeof element.animate !== "function") return
   const outline = `3px solid var(${error ? "--color-destructive" : "--color-warning"})`
   element.animate(

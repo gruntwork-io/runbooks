@@ -76,11 +76,12 @@ const part = (index: number, title: string) => ({
   title,
   page: { noun: "part" },
 })
-const step = (index: number, id: string) => ({
+const step = (index: number, id: string, title?: string) => ({
   ...configured(index, "Step"),
   class: "task",
   id,
   step: true,
+  ...(title === undefined ? {} : { title }),
 })
 
 const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
@@ -96,7 +97,7 @@ const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
     ],
   },
   blocks: [
-    step(0, "check"),
+    step(0, "check", "Check the tools"),
     part(1, "One"),
     step(2, "configure"),
     part(3, "Two"),
@@ -202,7 +203,13 @@ describe("the step count, after a jump", () => {
   it("says where its own click went: at the step", async () => {
     await page()
     await userEvent.setup().click(screen.getByTestId("runbook-progress-count"))
-    await heard("At step 1 of 4")
+    await heard("At step 1 of 4: Check the tools")
+  })
+
+  it("names a step it lands on by the title the runbook's values give it", async () => {
+    await page(new Map([[0, { index: 0, title: "Check the\u202etools of prod" }]]))
+    await userEvent.setup().click(screen.getByTestId("runbook-progress-count"))
+    await heard("At step 1 of 4: Check the[U+202E]tools of prod")
   })
 
   it("says where Jump to section went: before the step the section leads to, or after the last", async () => {
@@ -232,7 +239,7 @@ describe("the step count, after a jump", () => {
     await userEvent
       .setup()
       .click(within(screen.getByRole("navigation", { name: "Links" })).getByRole("link"))
-    await heard("At step 4 of 4")
+    await heard("At step 4 of 4: verify")
   })
 
   it("counts only the steps the engine shows: a step a ShowWhen hides is in neither number", async () => {

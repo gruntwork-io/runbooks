@@ -616,6 +616,7 @@ describe("the step count and the progress bar", () => {
         class: "task",
         id: "broken",
         span: SPAN,
+        step: true,
         errors: [
           {
             _tag: "ConfigError",
@@ -667,10 +668,52 @@ describe("the step count and the progress bar", () => {
         }
   }
 
-  it("counts a task, a sign-in and a form with its own Submit, and no form a task holds, nor a note or a misconfigured block", async () => {
+  it("counts a task, a sign-in, a form with its own Submit and a misconfigured step, and no form a task holds, nor a note", async () => {
     await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
-    expect(count()).toBe("0 of 6 steps done")
-    expect(bar()).toEqual({ now: "0", max: "6", text: "0 of 6 steps done", width: "0%" })
+    expect(count()).toBe("0 of 7 steps done")
+    expect(bar()).toEqual({
+      now: "0",
+      max: "7",
+      text: "0 of 7 steps done, 1 can't run",
+      width: "0%",
+    })
+  })
+
+  const cantRun = () => screen.queryByRole("button", { name: /can't run/ })
+
+  it.each([
+    [1, "1 can't run", "1 can't run. Go to that step.", "Go to that step"],
+    [2, "2 can't run", "2 can't run. Go to the first one.", "Go to the first one"],
+  ])(
+    "says after the count how many steps can't run (%i), in a button of its own, with a dot between them",
+    async (broken, words, name, tip) => {
+      const step = RUNBOOK.blocks[6]!
+      const document = documentOf(
+        Array.from({ length: broken }, (_, index) => ({ ...step, index })),
+      )
+      await barOf(renaming(), { blocks: viewsOf() }, { document })
+      const button = cantRun()!
+      expect([button.textContent, button.getAttribute("aria-label")]).toEqual([words, name])
+      expect(button.closest(".title-bar-steps")).toBeNull()
+      expect(button.previousElementSibling?.textContent).toContain("·")
+      await userEvent.setup().hover(button)
+      expect((await screen.findByRole("tooltip")).textContent).toBe(tip)
+      await userEvent.setup().keyboard("{Escape}")
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
+    },
+  )
+
+  it("says nothing of steps that can't run where none is broken, or there is no step", async () => {
+    const one = documentOf([placed(0, { class: "task", id: "check", step: true })])
+    const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: one })
+    expect([cantRun(), bar()?.text]).toEqual([null, "0 of 1 step done"])
+    act(() =>
+      store.set({
+        ...store.get(),
+        document: documentOf([placed(0, { class: "display", id: "note", step: false })]),
+      }),
+    )
+    expect([cantRun(), count()]).toEqual([null, undefined])
   })
 
   it("counts a check that warned as done, and a step that finishes the session only after a clean success", async () => {
@@ -679,9 +722,9 @@ describe("the step count and the progress bar", () => {
       { blocks: viewsOf({ check: WARNED, finish: WARNED }) },
       { document: RUNBOOK },
     )
-    expect(count()).toBe("1 of 6 steps done")
+    expect(count()).toBe("1 of 7 steps done")
     act(() => store.set({ ...store.get(), blocks: viewsOf({ check: WARNED, finish: DONE }) }))
-    expect(count()).toBe("2 of 6 steps done")
+    expect(count()).toBe("2 of 7 steps done")
   })
 
   it("counts a sign-in as done only while it is signed in, not once it is about to expire", async () => {
@@ -690,9 +733,9 @@ describe("the step count and the progress bar", () => {
       { blocks: viewsOf({ login: DONE }) },
       { document: RUNBOOK },
     )
-    expect(count()).toBe("1 of 6 steps done")
+    expect(count()).toBe("1 of 7 steps done")
     act(() => store.set({ ...store.get(), blocks: viewsOf({ login: EXPIRED }) }))
-    expect(count()).toBe("0 of 6 steps done")
+    expect(count()).toBe("0 of 7 steps done")
   })
 
   it("counts a form with its own Submit once it is submitted, and a task with a form of its own once it ran", async () => {
@@ -701,7 +744,7 @@ describe("the step count and the progress bar", () => {
       { blocks: viewsOf({ inputs: DONE, deploy: DONE, opts: DONE }) },
       { document: RUNBOOK },
     )
-    expect(count()).toBe("2 of 6 steps done")
+    expect(count()).toBe("2 of 7 steps done")
   })
 
   it("counts a step the engine hides in neither done nor total, until it shows, and in instruction mode, where nothing hides", async () => {
@@ -711,11 +754,11 @@ describe("the step count and the progress bar", () => {
       { blocks: viewsOf({ later: DONE }), shown: hidden },
       { document: RUNBOOK },
     )
-    expect(count()).toBe("0 of 5 steps done")
+    expect(count()).toBe("0 of 6 steps done")
     act(() => store.set({ ...store.get(), instructionMode: true }))
-    expect(count()).toBe("1 of 6 steps done")
+    expect(count()).toBe("1 of 7 steps done")
     act(() => store.set({ ...store.get(), instructionMode: false, shown: new Map() }))
-    expect(count()).toBe("1 of 6 steps done")
+    expect(count()).toBe("1 of 7 steps done")
   })
 
   it("counts a step the person marked done in instruction mode, whatever its status, and no mark out of it, nor one on a block that is no step", async () => {
@@ -728,11 +771,11 @@ describe("the step count and the progress bar", () => {
       ]),
     )
     const { store } = await barOf(renaming(), { blocks: marked }, { document: RUNBOOK })
-    expect(count()).toBe("0 of 6 steps done")
+    expect(count()).toBe("0 of 7 steps done")
     act(() => store.set({ ...store.get(), instructionMode: true }))
-    expect(count()).toBe("3 of 6 steps done")
+    expect(count()).toBe("3 of 7 steps done")
     act(() => store.set({ ...store.get(), instructionMode: false }))
-    expect(count()).toBe("0 of 6 steps done")
+    expect(count()).toBe("0 of 7 steps done")
   })
 
   it("fills the bar in proportion, and once every step is done says so in green, with a check", async () => {
@@ -762,6 +805,9 @@ describe("the step count and the progress bar", () => {
       for (const block of blocks) {
         const frame = document.createElement("div")
         frame.id = `runbook-block-${block}`
+        frame.dataset["blockIndex"] = String(
+          RUNBOOK.blocks.find((each) => each.id === block)?.index,
+        )
         frame.scrollIntoView = (options) => {
           scrolled.push(`${block} ${typeof options === "object" ? options.block : options}`)
         }
@@ -772,7 +818,7 @@ describe("the step count and the progress bar", () => {
       scrolled.length = 0
       for (const frame of document.querySelectorAll("[id^='runbook-block-']")) frame.remove()
     })
-    const STEPS = ["check", "finish", "inputs", "deploy", "login", "later"]
+    const STEPS = ["check", "finish", "inputs", "deploy", "login", "broken", "later"]
     const button = () => screen.getByRole("button", { name: /steps? done$/ })
 
     it("goes to the next step not done at each click, after the one it went to last, and from the last back to the first", async () => {
@@ -783,12 +829,13 @@ describe("the step count and the progress bar", () => {
         { blocks: viewsOf({ check: DONE, deploy: DONE }) },
         { document: RUNBOOK },
       )
-      expect(button().textContent).toBe("2 of 6 steps done")
-      for (let click = 0; click < 5; click++) await user.click(button())
+      expect(button().textContent).toBe("2 of 7 steps done")
+      for (let click = 0; click < 6; click++) await user.click(button())
       expect(scrolled.splice(0)).toEqual([
         "finish center",
         "inputs center",
         "login center",
+        "broken center",
         "later center",
         "finish center",
       ])
@@ -805,7 +852,7 @@ describe("the step count and the progress bar", () => {
         }),
       )
       await user.click(button())
-      expect(scrolled.splice(0)).toEqual(["finish center"])
+      expect(scrolled.splice(0)).toEqual(["broken center"])
     })
 
     it("passes over a step the person marked done in instruction mode, whatever its status, and not out of that mode", async () => {
@@ -822,14 +869,70 @@ describe("the step count and the progress bar", () => {
       expect(scrolled.splice(0)).toEqual(["finish center"])
 
       act(() => store.set({ ...store.get(), instructionMode: true }))
-      expect(button().textContent).toBe("3 of 6 steps done")
-      for (let click = 0; click < 4; click++) await user.click(button())
+      expect(button().textContent).toBe("3 of 7 steps done")
+      for (let click = 0; click < 5; click++) await user.click(button())
       expect(scrolled.splice(0)).toEqual([
         "deploy center",
         "login center",
+        "broken center",
         "later center",
         "deploy center",
       ])
+    })
+
+    it("goes to each of two steps with one id, and to each with none", async () => {
+      const user = userEvent.setup()
+      const step = RUNBOOK.blocks[6]!
+      const { id: _, ...unnamed } = step
+      const twins = documentOf(
+        [step, step, unnamed, unnamed].map((each, index) => ({ ...each, index })),
+      )
+      for (const index of [0, 1, 2, 3]) {
+        const frame = document.createElement("div")
+        frame.id = `runbook-block-${index}`
+        frame.dataset["blockIndex"] = String(index)
+        frame.scrollIntoView = () => scrolled.push(String(index))
+        document.body.append(frame)
+      }
+      await barOf(renaming(), { blocks: viewsOf() }, { document: twins })
+      for (let click = 0; click < 5; click++) await user.click(button())
+      expect(scrolled.splice(0)).toEqual(["0", "1", "2", "3", "0"])
+    })
+
+    const cantRunFrames = () => {
+      drawFrames(STEPS)
+      for (const frame of document.querySelectorAll<HTMLElement>("[data-block-index]"))
+        frame.append(document.createElement("button"))
+    }
+
+    it("goes from the steps that can't run to the first, flashes it, and puts the focus on it, where a key held down does nothing", async () => {
+      cantRunFrames()
+      const flashed: string[] = []
+      const prototype = window.HTMLElement.prototype
+      prototype.animate = function (this: HTMLElement) {
+        flashed.push(this.id)
+        return {} as Animation
+      }
+      await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
+      const frame = document.getElementById("runbook-block-broken")!
+      let pressed = 0
+      frame.addEventListener("keydown", () => pressed++)
+      cantRun()!.focus()
+      const user = userEvent.setup()
+      await user.keyboard("{Enter>}")
+      expect([document.activeElement, flashed, scrolled]).toEqual([
+        frame,
+        ["runbook-block-broken"],
+        ["broken center"],
+      ])
+      const repeat = () =>
+        fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })
+      expect([repeat(), pressed]).toEqual([false, 0])
+      await user.keyboard("{/Enter}")
+      expect([repeat(), pressed]).toEqual([false, 0])
+      fireEvent.keyDown(document.activeElement!, { key: "Tab" })
+      expect([repeat(), pressed]).toEqual([true, 2])
+      Reflect.deleteProperty(prototype, "animate")
     })
 
     it("shows the page the window hides that holds the step, as a link to it does, and scrolls to nothing itself", async () => {
@@ -853,7 +956,7 @@ describe("the step count and the progress bar", () => {
         }),
       )
       await user.click(button())
-      expect(shownPages).toEqual([["runbook-block-finish", "center", false]])
+      expect(shownPages).toEqual([[1, "center", false]])
       expect(scrolled).toEqual([])
     })
 
@@ -870,7 +973,10 @@ describe("the step count and the progress bar", () => {
     it("is no button once every step is done", async () => {
       const { store } = await barOf(
         renaming(),
-        { blocks: viewsOf({ check: DONE, finish: DONE, inputs: DONE, deploy: DONE, login: DONE }) },
+        {
+          blocks: viewsOf({ check: DONE, finish: DONE, inputs: DONE, deploy: DONE, login: DONE }),
+          shown: new Map<number, ShownView>([[6, { index: 6, hidden: true }]]),
+        },
         { document: RUNBOOK },
       )
       expect(button().textContent).toBe("5 of 6 steps done")
@@ -894,7 +1000,7 @@ describe("the step count and the progress bar", () => {
 
   it("counts the runbook as the session holds it once the window read it, and shows neither for one with no steps", async () => {
     const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
-    expect(count()).toBe("0 of 6 steps done")
+    expect(count()).toBe("0 of 7 steps done")
     act(() =>
       store.set({
         ...store.get(),

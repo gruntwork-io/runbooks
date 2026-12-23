@@ -95,6 +95,12 @@
   .progress-count > svg {
     @apply size-3.5;
   }
+  .title-bar-steps-dot {
+    @apply ml-1.5 text-xs font-normal;
+  }
+  .progress-cant-run {
+    @apply shrink-0 cursor-pointer rounded px-1 py-0.5 text-xs font-normal whitespace-nowrap text-destructive tabular-nums transition-colors hover:bg-accent;
+  }
   .progress-bar {
     @apply absolute inset-x-0 -bottom-px h-[3px];
   }
