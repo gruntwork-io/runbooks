@@ -97,6 +97,16 @@ export const credentialFailed = (
     credential: { block, kind: error.kind },
   })
 
+export const signInContribution = (
+  envNames: ReadonlyArray<string>,
+  values: CredentialEnv["values"],
+) => {
+  const set = new Map(
+    values.filter(({ to }) => to.includes("env")).map(({ name, value }) => [name, value]),
+  )
+  return { set, unset: new Set(envNames.filter((name) => !set.has(name))) }
+}
+
 export const credentialSource = (
   block: BlockId,
   { envNames, envGroups = [] }: Pick<CredentialBlock<object>, "envNames" | "envGroups">,
@@ -109,16 +119,14 @@ export const credentialSource = (
     Effect.mapError((error) => credentialFailed(block, error, "its credentials")),
     Effect.flatMap(({ values }) => {
       const declared = new Set(envNames)
-      const given = values.filter((value) => value.to.includes("env"))
-      const refused = given.filter(({ name }) => !declared.has(name)).map(({ name }) => name)
+      const { set, unset } = signInContribution(envNames, values)
+      const refused = Array.from(set.keys()).filter((name) => !declared.has(name))
       if (refused.length > 0)
         return Effect.fail(
           new TaskFailed({
-            message: `${block} gave ${[...new Set(refused)].sort().join(", ")}, which it does not declare, so the run did not start.`,
+            message: `${block} gave ${refused.sort().join(", ")}, which it does not declare, so the run did not start.`,
           }),
         )
-      const set = new Map(given.map(({ name, value }) => [name, value]))
-      const unset = new Set(envNames.filter((name) => !set.has(name)))
       for (const [name, id] of roles) set.set(name, Redacted.make(id))
       return Effect.succeed({ set, unset })
     }),
@@ -196,12 +204,18 @@ interface Given {
   readonly follows?: string
 }
 
-export const buildRunEnv = Effect.fnUntraced(function* ({
-  base,
-  sources,
-  own,
-  sensitive,
-}: RunEnvLayers) {
+export interface EnvLayer<V> {
+  readonly block: BlockId
+  readonly groups?: EnvSource["groups"] | undefined
+  readonly set: ReadonlyMap<string, V>
+  readonly unset: ReadonlySet<string>
+}
+
+export function layerEnv<V>(
+  base: ReadonlyMap<string, V>,
+  sources: ReadonlyArray<EnvLayer<V>>,
+  own: ReadonlyMap<string, V>,
+) {
   const env = new Map(base)
   const given = new Map<string, Given>()
   /** Each group of the sign-ins so far, and the names of it the last of them to hold it gave. */
@@ -211,7 +225,7 @@ export const buildRunEnv = Effect.fnUntraced(function* ({
   >()
   const conflicts: EnvConflict[] = []
   const follow = (
-    set: ReadonlyMap<string, Redacted.Redacted<string>>,
+    set: ReadonlyMap<string, V>,
     unset: ReadonlySet<string>,
     by: Pick<Given, "from" | "signIn">,
   ) => {
@@ -231,7 +245,7 @@ export const buildRunEnv = Effect.fnUntraced(function* ({
     }
   }
   for (const source of sources) {
-    const { set, unset } = yield* source.contribution
+    const { set, unset } = source
     const by = { from: source.block, signIn: source.groups !== undefined }
     for (const name of unset) {
       const earlier = given.get(name)
@@ -262,13 +276,25 @@ export const buildRunEnv = Effect.fnUntraced(function* ({
     for (const names of source.groups ?? [])
       groups.set(names.join(), { names, gave: new Set(names.filter((name) => set.has(name))) })
   }
-  const ownValues = new Map(Object.entries(own))
   const byOwn = { from: BLOCK_ENV, signIn: false }
-  for (const [name, value] of ownValues) {
+  for (const [name, value] of own) {
     env.set(name, value)
     given.set(name, byOwn)
   }
-  follow(ownValues, new Set(), byOwn)
+  follow(own, new Set(), byOwn)
+  return { env, conflicts, given }
+}
+
+export const buildRunEnv = Effect.fnUntraced(function* ({
+  base,
+  sources,
+  own,
+  sensitive,
+}: RunEnvLayers) {
+  const layers = yield* Effect.forEach(sources, ({ block, groups, contribution }) =>
+    Effect.map(contribution, ({ set, unset }) => ({ block, groups, set, unset })),
+  )
+  const { env, conflicts, given } = layerEnv(base, layers, new Map(Object.entries(own)))
   const built: RunEnv = Object.fromEntries(env)
   const tooLarge = sizeProblem(
     built,

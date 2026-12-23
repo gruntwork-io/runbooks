@@ -31,6 +31,7 @@ import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 import { ignoreStillPointer } from "./still-pointer.ts"
 import { cn } from "./cn.ts"
 import { ignoreHeldKey } from "./held-key.ts"
+import { openersOf, setOpeners } from "./openers.ts"
 
 // Not the arrows: their repeats go on through the rows.
 function holdBackRepeats(event: React.KeyboardEvent): void {
@@ -41,6 +42,11 @@ function holdBackRepeats(event: React.KeyboardEvent): void {
 const TriggerContext = React.createContext<React.RefObject<HTMLButtonElement | null>>({
   current: null,
 })
+
+function passOn<T>(ref: React.Ref<T> | undefined, node: T | null): void {
+  if (typeof ref === "function") ref(node)
+  else if (ref) ref.current = node
+}
 
 function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
   const trigger = React.useRef<HTMLButtonElement>(null)
@@ -67,8 +73,7 @@ function DropdownMenuTrigger({
     <DropdownMenuPrimitive.Trigger
       ref={(node) => {
         triggerRef.current = node
-        if (typeof ref === "function") ref(node)
-        else if (ref) ref.current = node
+        passOn(ref, node)
       }}
       data-slot="dropdown-menu-trigger"
       onKeyDown={(event) => {
@@ -102,7 +107,12 @@ function DropdownMenuContent({
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
-        ref={ref}
+        // Radix takes aria-controls off the trigger as the menu closes.
+        ref={(node) => {
+          if (node !== null)
+            setOpeners(node, () => (triggerRef.current ? openersOf(triggerRef.current) : []))
+          passOn(ref, node)
+        }}
         onPointerDownOutside={(event) => {
           onPointerDownOutside?.(event)
           if (onTrigger(event.target)) event.preventDefault()
@@ -217,6 +227,47 @@ function DropdownMenuRadioItem({
   )
 }
 
+/** Radio items side by side: Up and Down go through them like rows, Left and Right stop at the ends. */
+function DropdownMenuRadioRow({
+  className,
+  onKeyDown,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.RadioGroup>) {
+  return (
+    <DropdownMenuPrimitive.RadioGroup
+      data-slot="dropdown-menu-radio-row"
+      className={cn("flex gap-1 px-1 py-0.5", className)}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+        const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0
+        if (step === 0) return
+        event.preventDefault()
+        const items = [
+          ...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+        ]
+        items[items.findIndex((item) => item === event.target) + step]?.focus()
+      }}
+      {...props}
+    />
+  )
+}
+
+function DropdownMenuRadioButton({
+  className,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
+  return (
+    <DropdownMenuPrimitive.RadioItem
+      data-slot="dropdown-menu-radio-button"
+      className={cn(
+        "border-border focus:bg-accent focus:text-accent-foreground focus:ring-ring data-[state=checked]:bg-accent flex flex-1 scroll-my-1 cursor-default justify-center rounded-md border px-2 py-1 text-sm outline-hidden select-none focus:ring-2 data-[state=checked]:font-bold",
+        className,
+      )}
+      {...props}
+    />
+  )
+}
+
 function DropdownMenuLabel({
   className,
   inset,
@@ -312,6 +363,8 @@ export {
   DropdownMenuCheckboxItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuRadioRow,
+  DropdownMenuRadioButton,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,

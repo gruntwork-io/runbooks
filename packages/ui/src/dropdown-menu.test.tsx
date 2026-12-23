@@ -17,6 +17,7 @@ const {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } = await import("./dropdown-menu.tsx")
+const { openerLeft, openersOf } = await import("./openers.ts")
 afterEach(cleanup)
 
 // Radix keeps a closing menu on the page until its animation ends, which jsdom never runs.
@@ -156,6 +157,16 @@ describe("the kit's menu", () => {
     expect(expanded()).toBe("false")
     await user.click(trigger())
     expect(expanded()).toBe("true")
+  })
+
+  it("gives its trigger as what to focus, for what was in it while it fades out", async () => {
+    render(<Menu chosen={[]} />)
+    const user = userEvent.setup()
+    await user.click(trigger())
+    const row = screen.getByRole("menuitem", { name: "Raw" })
+    await user.click(row)
+    expect(fading()).not.toBeNull()
+    expect(openerLeft(openersOf(row))).toBe(trigger())
   })
 
   it("gives its caller's ref the menu's content", async () => {

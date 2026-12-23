@@ -129,13 +129,13 @@ function whyOf(step: CountedStep, source: RowsSource): string | undefined {
   return named.size === 1 ? `Waits for ${title}` : `Waits for ${title} and ${named.size - 1} more`
 }
 
-function sectionsShown({ sections, listed }: RowsSource) {
+function sectionsShown({ sections, listed }: RowsSource, everyLevel: boolean) {
   const [first] = sections.list
   const title = first?.level === 1 ? first : undefined
   const levels = [
     ...new Set(sections.list.filter((each) => each !== title).map(({ level }) => level)),
   ].sort((a, b) => a - b)
-  const deepest = levels[1] ?? levels[0] ?? 0
+  const deepest = everyLevel ? Number.POSITIVE_INFINITY : (levels[1] ?? levels[0] ?? 0)
   return {
     byId: new Map(
       listed
@@ -177,10 +177,18 @@ function merged(rows: ReadonlyArray<ContentsRow>): ReadonlyArray<ContentsRow> {
 
 /** The contents list, in the runbook's order. None without a step or two rows. */
 export function contentsRowsOf(source: RowsSource): ReadonlyArray<ContentsRow> | undefined {
+  const found = rowsOf(source, false)
+  return source.steps.length === 0 && found.length < 2 ? undefined : found
+}
+
+/** A row for every chapter, section and step, with the headings of all levels. */
+export const allRowsOf = (source: RowsSource): ReadonlyArray<ContentsRow> => rowsOf(source, true)
+
+function rowsOf(source: RowsSource, everyLevel: boolean): ReadonlyArray<ContentsRow> {
   const { document, sections, shownViews } = source
   const roots = rootPages(document)
   const pages = roots.length > 1 ? roots : []
-  const { byId, second } = sectionsShown(source)
+  const { byId, second } = sectionsShown(source, everyLevel)
   const steps = new Map(source.steps.map((step) => [step.index, step]))
   const rows: ContentsRow[] = []
   const visit = (node: DocumentView["tree"], chapter: Counting | undefined) => {
@@ -244,6 +252,5 @@ export function contentsRowsOf(source: RowsSource): ReadonlyArray<ContentsRow> |
     for (const child of node.children ?? []) visit(child, inside)
   }
   visit(document.tree, undefined)
-  const found = merged(rows)
-  return source.steps.length === 0 && found.length < 2 ? undefined : found
+  return merged(rows)
 }

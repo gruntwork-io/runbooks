@@ -101,6 +101,19 @@ export class FoundErrors {
   }
 }
 
+/** `error` as a notice shows it: every text through `clean`, and nothing it quoted to fix it. */
+export function cleanedError(
+  { code, message, location: { file, span }, rest }: ConfigError,
+  clean: (text: string) => string,
+): ConfigError {
+  return new ConfigError({
+    code,
+    message: clean(message),
+    location: { file: clean(file), span },
+    ...(rest === undefined ? {} : { rest }),
+  })
+}
+
 function build({
   index: _index,
   message,

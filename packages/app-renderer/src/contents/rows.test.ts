@@ -8,7 +8,7 @@ import {
   type StepCount,
 } from "@runbooks/core/protocol"
 import { sectionsOf, shownSections } from "../palette/sections.ts"
-import { type ContentsRow, contentsRowsOf } from "./rows.ts"
+import { allRowsOf, type ContentsRow, contentsRowsOf } from "./rows.ts"
 
 type TreeNode = DocumentView["tree"]
 
@@ -102,6 +102,8 @@ interface Given {
   readonly instructionMode?: boolean
   readonly chapter?: number
   readonly next?: (progress: StepCount) => number | undefined
+  /** The palette's rows in place of the list's. */
+  readonly every?: boolean
 }
 
 function rowsOf(document: DocumentView, given: Given = {}) {
@@ -115,7 +117,7 @@ function rowsOf(document: DocumentView, given: Given = {}) {
     instructionMode,
   )
   const sections = sectionsOf(document)
-  return contentsRowsOf({
+  return (given.every === true ? allRowsOf : contentsRowsOf)({
     document,
     sections,
     listed: shownSections(sections.list, shownViews, instructionMode),
@@ -157,6 +159,42 @@ const PLAN = documentOf(
     at(6),
   ],
 )
+
+describe("the rows the palette lists", () => {
+  it("have the headings of every level, but for the title", () => {
+    const document = documentOf(
+      [step("a")],
+      [heading(1, "Title"), heading(2, "Under"), heading(3, "Deep"), heading(6, "Deepest"), at(0)],
+    )
+    expect(told(rowsOf(document, { every: true }))).toEqual([
+      "# Under",
+      "  # Deep",
+      "# Deepest",
+      "- a",
+    ])
+    expect(told(rowsOf(document))).toEqual(["# Under", "  # Deep", "- a"])
+  })
+
+  it("are there where the list, with fewer than two rows and no step, is not", () => {
+    const document = documentOf([], [heading(1, "Title"), heading(2, "Only")])
+    expect(rowsOf(document)).toBeUndefined()
+    expect(told(rowsOf(document, { every: true }))).toEqual(["# Only"])
+  })
+
+  it("leave out a hidden part until it shows, and have it in instruction mode", () => {
+    const document = documentOf(
+      [display("Note"), step("inside")],
+      [at(0, heading(2, "In the note"), at(1))],
+    )
+    const shown = [
+      { index: 0, hidden: true as const },
+      { index: 1, hidden: true as const },
+    ]
+    expect(told(rowsOf(document, { every: true, shown }))).toEqual([])
+    expect(told(rowsOf(document, { every: true }))).toHaveLength(2)
+    expect(told(rowsOf(document, { every: true, shown, instructionMode: true }))).toHaveLength(2)
+  })
+})
 
 describe("the rows of the contents list", () => {
   it("are in the runbook's order, each chapter over what is in it, and the rest at its level", () => {

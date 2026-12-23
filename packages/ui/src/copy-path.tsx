@@ -12,6 +12,7 @@ import {
 import { useCopyToClipboard } from "./clipboard.ts"
 import { cn } from "./cn.ts"
 import { ignoreHeldKey } from "./held-key.ts"
+import { openersOf, setOpeners } from "./openers.ts"
 
 export type ShellForm =
   | { readonly _tag: "Word"; readonly word: string }
@@ -47,11 +48,14 @@ interface Place {
 
 export function PathMenu({
   place,
+  openers,
   onAsWritten,
   onForShell,
   onClose,
 }: {
   readonly place: Place
+  /** What gets the focus once the menu is gone, best first. */
+  readonly openers: () => ReadonlyArray<Element>
   readonly onAsWritten: () => void
   readonly onForShell: () => void
   readonly onClose: (refocus: boolean) => void
@@ -66,6 +70,9 @@ export function PathMenu({
     if (past.right > 0) menu.style.left = `${place.left - past.right}px`
     if (past.bottom > 0) menu.style.top = `${place.top - past.bottom}px`
   }, [place.left, place.top])
+  useLayoutEffect(() => {
+    if (list.current !== null) setOpeners(list.current, openers)
+  }, [openers])
   // Once, so that a caller drawn again leaves the focus on the row it has reached.
   useEffect(() => list.current?.querySelector("button")?.focus(), [])
   useEffect(() => {
@@ -196,6 +203,7 @@ export function CopyPath({
       {menu === undefined ? null : (
         <PathMenu
           place={menu}
+          openers={() => (button.current === null ? [] : openersOf(button.current))}
           onAsWritten={copyAsWritten}
           onForShell={copyForShell}
           onClose={close}

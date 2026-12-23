@@ -152,6 +152,19 @@ describe("redactSourceCredentials", () => {
     expect(redactSourceCredentials(source)).toBe(source)
   })
 
+  it.each([
+    [`https://CORP\\me:${PASSWORD}@host/o/r.git`, "https://CORP\\me:[REDACTED]@host/o/r.git"],
+    [
+      `git::https://CORP\\me:${PASSWORD}@host/o/r.git//x`,
+      "git::https://CORP\\me:[REDACTED]@host/o/r.git//x",
+    ],
+    [`https://CORP\\me:p@${PASSWORD}@host/o/r.git`, "https://CORP\\me:[REDACTED]@host/o/r.git"],
+    [`git::ssh://CORP\\me:${PASSWORD}@host/o/r.git`, "git::ssh://CORP\\me@host/o/r.git"],
+    [`CORP\\me:${PASSWORD}@host/o/r.git`, "host/o/r.git"],
+  ])("takes the password out of a Windows domain login: %s", (input, expected) => {
+    expect(redactSourceCredentials(input)).toBe(expected)
+  })
+
   it("drops tabs and newlines as the URL parser does: a git:: source with one still opens", () => {
     const source = withUserinfo("git::ht\ttps", `user:${PASSWORD}`, "git.example.com/o/r.git//x")
     expect(parse(source).cloneURL).toBe("https://git.example.com/o/r.git")
@@ -176,6 +189,54 @@ describe("redactSourceCredentials", () => {
     ],
   ])("redacts go-getter's sshkey (a private key): %s", (input, expected) => {
     expect(redactSourceCredentials(input)).toBe(expected)
+  })
+
+  // An unencoded "/" in a password ends the host before the "@".
+  it.each([
+    [`https://user:p/${PASSWORD}@github.com/o/r`, "https://github.com/o/r"],
+    [
+      `https://user:p/${PASSWORD}/a@github.com/o/r/tree/main/x`,
+      "https://github.com/o/r/tree/main/x",
+    ],
+    [
+      `git::https://user:p/${PASSWORD}@git.example.com/o/r.git//x`,
+      "git::https://git.example.com/o/r.git//x",
+    ],
+    [`git::ssh://git:p/${PASSWORD}@host/o/r.git//x`, "git::ssh://git@host/o/r.git//x"],
+  ])("takes out a password with a slash in it: %s", (input, expected) => {
+    expect(redactSourceCredentials(input)).toBe(expected)
+  })
+
+  it.each([
+    "https://git.example.com:8443/o/r/tree/main/a@b",
+    "https://[::1]:8443/o/r/tree/main/a@b",
+    "git::ssh://git@host:2222/o/r.git//a@b",
+    "https://github.com/o/r/tree/main/a:b/c@d",
+  ])("leaves the port and an @ in the path of %s alone", (input) => {
+    expect(redactSourceCredentials(input)).toBe(input)
+  })
+
+  it.each([
+    "token",
+    "access_token",
+    "private_token",
+    "X-Amz-Signature",
+    "X-Amz-Security-Token",
+    "sig",
+    "key",
+    "api_key",
+    "password",
+    "client_secret",
+    "PASS%57ORD",
+  ])("redacts the %s parameter", (name) => {
+    expect(redactSourceCredentials(`https://host/o/r?ref=main&${name}=${PASSWORD}#readme`)).toBe(
+      `https://host/o/r?ref=main&${name}=[REDACTED]#readme`,
+    )
+  })
+
+  it("leaves a parameter whose name only holds such a word's letters alone", () => {
+    const source = "https://host/o/r?author=me&keyword=vpc&passage=1&design=2"
+    expect(redactSourceCredentials(source)).toBe(source)
   })
 
   it("leaves the other query parameters alone", () => {

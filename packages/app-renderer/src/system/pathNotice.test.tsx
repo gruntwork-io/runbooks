@@ -43,7 +43,10 @@ afterEach(async () => {
 })
 
 const engineOf = (streams: ReadonlyArray<string>) => {
-  const main = fakeMain((tag) => (tag === "ListSessions" ? [] : undefined), new Set(streams))
+  const main = fakeMain((tag) => {
+    if (tag === "ListSessions") return []
+    return tag === "ListSavedSessions" ? { sessions: [], more: false } : undefined
+  }, new Set(streams))
   const opened = Effect.runSync(Scope.make())
   scope = opened
   return { main, engine: Effect.runSync(Scope.provide(makeEngineClient(main.bridge), opened)) }

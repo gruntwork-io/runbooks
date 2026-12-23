@@ -46,6 +46,7 @@ const ready = (rb: EnvSession, block: string) =>
 const tenants = (
   signIns: Readonly<Record<string, SignIn>>,
   runs: Readonly<Record<string, string>>,
+  printed?: Record<string, Readonly<Record<"before" | "after", ReadonlyArray<string>>>>,
 ) => {
   const runbook = [
     ...Object.keys(signIns).map(
@@ -65,6 +66,16 @@ const tenants = (
     },
     (rb) =>
       Effect.gen(function* () {
+        const exported = () =>
+          Effect.forEach(Object.keys(runs), (id) =>
+            Effect.map(rb.view(id), (view) => {
+              const steps = "instruction" in view ? (view.instruction ?? []) : []
+              const code = steps.flatMap((step) => (step.kind === "code" ? [step.code] : []))
+              const names = Array.from(code.join("\n").matchAll(/^export (\w+)=/gm), (m) => m[1]!)
+              return [id, names] as const
+            }),
+          )
+        const before = printed === undefined ? [] : yield* exported()
         for (const [id, { method, fields = {} }] of Object.entries(signIns)) {
           yield* rb.until(id, "SignedOut")
           yield* rb.act(id, {
@@ -80,6 +91,10 @@ const tenants = (
         for (const id of Object.keys(runs)) {
           expect(yield* rb.run(id)).toEqual({ _tag: "Done", outcome: "success" })
           given[id] = TENANT.map((name) => rb.envOf(id)[name])
+        }
+        if (printed !== undefined) {
+          const after = new Map(yield* exported())
+          for (const [id, names] of before) printed[id] = { before: names, after: after.get(id)! }
         }
         return given
       }),
@@ -139,5 +154,43 @@ describe("the tenant a run's env sets after a sign-in to Azure", () => {
     const [alone] = seen["alone"]!
     expect(alone).toBeDefined()
     expect(seen).toEqual({ alone: [alone, undefined], own: ["own", undefined] })
+  })
+})
+
+describe("the tenant's names in the commands printed for a run's env", () => {
+  const [azure, arm] = TENANT
+  const BOTH = [azure, arm]
+
+  it("are both printed before an az login, and after it ARM_TENANT_ID only where the env writes it", async () => {
+    const printed: Parameters<typeof tenants>[2] = {}
+    await tenants({ login: AZ }, EACH_NAME_SET, printed)
+    expect(printed).toEqual({
+      alone: { before: [], after: [] },
+      AZURE_TENANT_ID: { before: BOTH, after: [azure] },
+      ARM_TENANT_ID: { before: [arm, azure], after: [arm, azure] },
+    })
+  })
+
+  it("are both printed after a service principal's sign-in, whichever the env writes", async () => {
+    const printed: Parameters<typeof tenants>[2] = {}
+    await tenants({ login: PRINCIPAL }, EACH_NAME_SET, printed)
+    expect(printed).toEqual({
+      alone: { before: [], after: [] },
+      AZURE_TENANT_ID: { before: BOTH, after: BOTH },
+      ARM_TENANT_ID: { before: [arm, azure], after: [arm, azure] },
+    })
+  })
+
+  it("are both printed after an az login once a block in envFrom has written ARM_TENANT_ID", async () => {
+    const printed: Parameters<typeof tenants>[2] = {}
+    await tenants(
+      { login: AZ },
+      {
+        writer: 'args={["ARM_TENANT_ID=written"]}',
+        env: 'envFrom={["login", "writer"]} env={{ AZURE_TENANT_ID: "own" }}',
+      },
+      printed,
+    )
+    expect(printed["env"]?.after).toEqual(BOTH)
   })
 })

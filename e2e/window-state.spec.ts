@@ -1,7 +1,7 @@
 import fs from "node:fs"
-import path from "node:path"
 import type { ElectronApplication } from "@playwright/test"
 import { expect, type Launched, test, WIDE_WINDOW } from "./fixtures.ts"
+import { placed, saves, stateFile } from "./window-state.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
 
 interface Rect {
@@ -71,26 +71,6 @@ async function managesWindows(app: ElectronApplication): Promise<boolean> {
   await expect.poll(async () => (await windowOf(app)).maximized).toBe(false)
   return true
 }
-
-const stateFile = (userDataDir: string) => path.join(userDataDir, "Local State")
-
-const savedIn = (userDataDir: string): unknown => {
-  try {
-    return JSON.parse(fs.readFileSync(stateFile(userDataDir), "utf8")).windowStates?.main
-  } catch {
-    return undefined
-  }
-}
-
-const saves = (userDataDir: string, state: Readonly<Record<string, number | boolean>>) =>
-  expect.poll(() => savedIn(userDataDir), { timeout: 30_000 }).toMatchObject(state)
-
-const placed = ({ x, y, width, height }: Rect) => ({
-  left: x,
-  top: y,
-  right: x + width,
-  bottom: y + height,
-})
 
 const size = ({ width, height }: Rect) => ({ width, height })
 

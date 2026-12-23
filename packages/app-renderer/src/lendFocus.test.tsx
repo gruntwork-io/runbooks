@@ -57,4 +57,16 @@ describe("an element the focus was lent to", () => {
     act(() => screen.getByRole("button", { name: "Elsewhere" }).focus())
     expect(text.hasAttribute("tabindex")).toBe(false)
   })
+
+  it("gives the loan back when a dialog it went into sends the focus elsewhere", async () => {
+    render(<Page />)
+    const text = screen.getByText("The match")
+    act(() => void lendFocus(text))
+    act(() => screen.getByTestId("opens").click())
+    await settle()
+    expect(text.hasAttribute("tabindex")).toBe(true)
+    act(() => screen.getByRole("button", { name: "Elsewhere" }).focus())
+    await settle()
+    expect(text.hasAttribute("tabindex")).toBe(false)
+  })
 })

@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { ignoreHeldKey } from "./heldKey.ts"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   type BlockView,
@@ -66,6 +67,12 @@ type Action = Extract<ViewRequest, { readonly _tag: "ActOnCredential" }>["action
 type Choice = NonNullable<Extract<State, { readonly _tag: "SignedOut" }>["choices"]>[number]
 type Typed = ReadonlyMap<string, ReadonlyMap<string, string>>
 
+/** A held Enter would press what gets the focus. */
+const focusNext = (id: string) => {
+  ignoreHeldKey()
+  document.getElementById(id)?.focus()
+}
+
 export function AuthView({
   state,
   takes,
@@ -102,19 +109,16 @@ export function AuthView({
   const ready = state?._tag === "Ready"
   const wasPicking = useRef(false)
   useEffect(() => {
-    if (picking && !wasPicking.current) document.getElementById(`${formId}-picker`)?.focus()
-    else if (!picking && wasPicking.current && ready)
-      document.getElementById(`${formId}-change`)?.focus()
+    if (picking && !wasPicking.current) focusNext(`${formId}-picker`)
+    else if (!picking && wasPicking.current && ready) focusNext(`${formId}-change`)
     wasPicking.current = picking
   }, [picking, ready, formId])
   const switchLevel = state?._tag === "Switching" ? state.choices[0]?.level.name : undefined
   const switching = switchLevel !== undefined
   const wasSwitching = useRef(false)
   useEffect(() => {
-    if (switching && !wasSwitching.current)
-      document.getElementById(`${formId}-${switchLevel}-pick`)?.focus()
-    else if (!switching && wasSwitching.current && ready)
-      document.getElementById(`${formId}-switch`)?.focus()
+    if (switching && !wasSwitching.current) focusNext(`${formId}-${switchLevel}-pick`)
+    else if (!switching && wasSwitching.current && ready) focusNext(`${formId}-switch`)
     wasSwitching.current = switching
   }, [switching, switchLevel, ready, formId])
   const [seen, setSeen] = useState(state?._tag)

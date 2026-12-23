@@ -14,7 +14,7 @@ const { CommandDialog } = await import("./command.tsx")
 const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } =
   await import("./dropdown-menu.tsx")
 const { Popover, PopoverContent, PopoverTrigger } = await import("./popover.tsx")
-const { KEEPS_FOCUS, setOpeners } = await import("./openers.ts")
+const { KEEPS_FOCUS, OVER_OTHERS, setOpeners } = await import("./openers.ts")
 afterEach(cleanup)
 
 const BACKDROP = "modal-backdrop"
@@ -151,6 +151,26 @@ describe("the window's dialog", () => {
       other.remove()
     }
   })
+
+  it.each(["dialog", "alertdialog"])(
+    "stays open below a dialog that opens over others, when a %s of one takes focus",
+    async (role) => {
+      await opened()
+      const other = document.body.appendChild(document.createElement("div"))
+      other.setAttribute("role", role)
+      for (const [name, value] of Object.entries(OVER_OTHERS)) other.setAttribute(name, value)
+      const input = other.appendChild(document.createElement("input"))
+      try {
+        act(() => input.focus())
+        fireEvent.pointerDown(input)
+        await settle()
+        expect(dialog()).not.toBeNull()
+        expect(document.activeElement).toBe(input)
+      } finally {
+        other.remove()
+      }
+    },
+  )
 
   it.each([
     ["a menu", { role: "menu" }],
@@ -459,5 +479,43 @@ describe("a dialog's scroll box", () => {
   it("is left out of the palette", () => {
     render(<CommandDialog onClose={() => {}}>rows</CommandDialog>)
     expect(screen.getByRole("dialog").querySelector(BOX)).toBeNull()
+  })
+})
+
+function OnTop() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open
+      </button>
+      <button type="button">Elsewhere</button>
+      <AppModal
+        overOthers
+        open={open}
+        onClose={() => setOpen(false)}
+        backdrop={BACKDROP}
+        aria-describedby={undefined}
+        showCloseButton={false}
+      >
+        <DialogTitle>Settings</DialogTitle>
+        <button type="button">First</button>
+      </AppModal>
+    </>
+  )
+}
+
+describe("a dialog that opens over others", () => {
+  it("is not closed by a click beside it or focus sent elsewhere, only by Escape", async () => {
+    const user = await opened(<OnTop />)
+    act(() => button("First").focus())
+    await user.click(screen.getByTestId(BACKDROP))
+    act(() => screen.getByRole("button", { name: "Elsewhere", hidden: true }).focus())
+    await settle()
+    expect(dialog()).not.toBeNull()
+    expect(document.activeElement).toBe(button("First"))
+    await user.keyboard("{Escape}")
+    await settle()
+    expect(dialog()).toBeNull()
   })
 })
