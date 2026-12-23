@@ -2856,6 +2856,8 @@ const openSession = Effect.fnUntraced(function* (
         readonly by: ReloadBy
       }
     | undefined
+  let rereadsAsked = 0
+  let documentsTaken = 0
   let heldShown: ReloadHeld | undefined
   let unwatched: Unwatched | undefined
   let notSaved: NotSaved | undefined = saver.locked() ? UNENCRYPTED_NOT_SAVED : undefined
@@ -7351,6 +7353,9 @@ const openSession = Effect.fnUntraced(function* (
             return [node.index, made] as const
           })
           withdrawnByReload = requestsAsked()
+          documentsTaken += 1
+          // While a person's Reload waits, the watcher's read can hold the save it was asked for.
+          const takenFor = by === "watcher" && rereadsAsked > 0 ? "reread" : by
           for (const index of records.keys()) unkeep(index)
           records.clear()
           for (const [index, made] of nextRecords) records.set(index, made)
@@ -7358,11 +7363,11 @@ const openSession = Effect.fnUntraced(function* (
           for (const block of removed) removedSaved.add(block)
           if (trust._tag === "Trusted")
             trust =
-              by === "reread" && hashChanged
+              takenFor === "reread" && hashChanged
                 ? remembered?.combined === next.document.hash.combined
                   ? { ...trust, chosen: true }
                   : { _tag: "Untrusted" }
-                : { ...trust, chosen: trust.chosen && by !== "watcher" }
+                : { ...trust, chosen: trust.chosen && takenFor !== "watcher" }
           const stopped = credentials.reload(nextCredentialSlots, kept)
           store.useBlocks(nextCredentialSlots.map((slot) => slot.id))
           document = read.document
@@ -7487,6 +7492,23 @@ const openSession = Effect.fnUntraced(function* (
           ),
         ),
   )
+
+  const askedByPerson = <E>(
+    reread: Effect.Effect<RunbookReload, E>,
+  ): Effect.Effect<RunbookReload, E> =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        rereadsAsked += 1
+        return documentsTaken
+      }),
+      (takenWhenAsked) =>
+        Effect.map(reread, (answer) =>
+          answer._tag === "Unchanged" && documentsTaken > takenWhenAsked
+            ? ({ _tag: "Reloaded" } as const)
+            : answer,
+        ),
+      () => Effect.sync(() => (rereadsAsked -= 1)),
+    )
 
   const session: Session = {
     id,
@@ -7736,14 +7758,16 @@ const openSession = Effect.fnUntraced(function* (
     fromDisk: {
       lastRead: () => lastRead,
 
-      reload: (readDisk, files, by = "watcher") =>
-        readThenTake(readDisk, ({ text, parsed }) => {
+      reload: (readDisk, files, by = "watcher") => {
+        const reloaded = readThenTake(readDisk, ({ text, parsed }) => {
           lastRead = text
           if (parsed._tag === "Parsed")
             for (const [named, fact] of parsed.files)
               if (heldFiles.has(named)) disk.set(named, fact)
           return attempt(parsed, files, by)
-        }),
+        })
+        return by === "reread" ? askedByPerson(reloaded) : reloaded
+      },
 
       filesChanged: (readDisk) =>
         readThenTake(readDisk, (facts) =>

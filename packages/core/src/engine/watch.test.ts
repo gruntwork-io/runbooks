@@ -63,10 +63,17 @@ const gate = () => {
   return { taken, open, script }
 }
 
-const registryWith = (more: Readonly<Record<string, Script>>) => {
+const registryWith = (more: Readonly<Record<string, Script>>, readingForm = () => {}) => {
   const scripts: Readonly<Record<string, Script>> = { deploy: printsFile("deploy.sh"), ...more }
   return {
     ...TOY_REGISTRY,
+    Form: {
+      ...TOY_REGISTRY.Form,
+      fields: (...read: Parameters<typeof TOY_REGISTRY.Form.fields>) => {
+        readingForm()
+        return TOY_REGISTRY.Form.fields(...read)
+      },
+    },
     Run: defineTask({
       ...TOY_REGISTRY.Run,
       run: (p, input) => scripts[p.command ?? ""]?.(input) ?? Stream.empty,
@@ -142,6 +149,8 @@ interface Options {
   readonly files?: Readonly<Record<string, string>>
   readonly scripts?: Readonly<Record<string, Script>>
   readonly settings?: SettingsChange
+  /** Called each time the fields of a `Form` are read. */
+  readonly readingForm?: () => void
 }
 
 const withWatch = async <A, E>(
@@ -158,6 +167,7 @@ const withWatch = async <A, E>(
     files: initial = FILES,
     scripts = {},
     settings = {},
+    readingForm,
   }: Options = {},
 ) => {
   const inner = testFileSystem({ [RUNBOOK]: runbook, ...initial }, FOLDERS)
@@ -234,7 +244,7 @@ const withWatch = async <A, E>(
     (typeof program === "function" ? program(watching) : program).pipe(
       Effect.provide(
         Engine.layer({
-          registry: registryWith(scripts),
+          registry: registryWith(scripts, readingForm),
           appVersion: "0.31.0",
           workingFolders: "/work",
           stateFolders: "/state",
@@ -1944,6 +1954,11 @@ describe("a session's watcher", () => {
     const BROKEN = `${WAITS}\n\n<div title="unclosed"`
     const DEPLOY = { "/rb/deploy.sh": "echo deploy\n" }
     const COPIES = '<Copies id="copy" command="cat lib.sh" />'
+    const RENAMED = WAITS.replace('command="deploy"', 'command="other"')
+    const WITH_FORM = runbookOf(
+      WAITS,
+      '<Form id="cfg">\n```yaml\n- name: region\n  type: string\n```\n</Form>',
+    )
 
     const heldRead = (file: string) => ({
       path: file,
@@ -2104,6 +2119,286 @@ describe("a session's watcher", () => {
         { runbook: WAITS, files: DEPLOY },
       )
       expect(result).toBeUndefined()
+    })
+
+    describe("that waits for a read while the watcher takes the save", () => {
+      const SAVED_SCRIPT = [["/rb/deploy.sh", "echo v2\n"]] as const
+      const SAVED_RUNBOOK = [[RUNBOOK, CHANGED]] as const
+      const SAVED_BOTH = [...SAVED_SCRIPT, ...SAVED_RUNBOOK]
+      const UNTRUSTED = {
+        _tag: "Refused",
+        reason: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] },
+      } as const
+
+      type Followed = Effect.Success<ReturnType<typeof followed>>
+
+      const racing = async <A>(
+        story: (
+          rb: Followed,
+          watched: Watching,
+        ) => Effect.Effect<A, unknown, Engine | RunbookReloads | Caller | FileSystem>,
+        options: Options = {},
+      ) => {
+        const { result } = await withWatch(
+          (watched) =>
+            Effect.gen(function* () {
+              const rb = yield* opened("runbookAndFiles")
+              yield* rb.trust
+              yield* tick(DEBOUNCE)
+              yield* tick(SETTLES_IN)
+              return yield* story(rb, watched)
+            }),
+          { runbook: WAITS, files: DEPLOY, ...options },
+        )
+        return result
+      }
+
+      const holding = (watched: Watching, file: string) => {
+        const read = heldRead(file)
+        watched.heldRead = read
+        return read
+      }
+      const release = (read: ReturnType<typeof heldRead>) => Deferred.succeed(read.open, undefined)
+      const asking = (rb: Followed) =>
+        Effect.tap(Effect.forkChild(reread(rb.view.session)), () => settle)
+      const answerOf = (asked: Effect.Success<ReturnType<typeof asking>>) =>
+        Effect.map(Fiber.join(asked), (answer) => answer._tag)
+      const saving = (rb: Followed, saves: ReadonlyArray<readonly [string, string]>) =>
+        Effect.forEach(saves, ([file, text]) => rb.write(file, text))
+      const trustOf = (rb: Followed) =>
+        Effect.map(rb.session, ({ trust }) => ({
+          trusted: trust.trusted,
+          changed: trust.hash !== rb.view.trust.hash,
+        }))
+
+      it.each([
+        ["the watcher reads the runbook first", "watcher", SAVED_RUNBOOK, RUNBOOK, 1],
+        ["the watcher reads a script saved beside it", "watcher", SAVED_BOTH, RUNBOOK, 1],
+        ["the watcher looks at a script alone", "watcher", SAVED_SCRIPT, "/rb/deploy.sh", 1],
+        ["two Reloads wait for the watcher", "watcher", SAVED_RUNBOOK, RUNBOOK, 2],
+        ["the Reload reads first", "reload", SAVED_RUNBOOK, RUNBOOK, 1],
+      ] as const)(
+        "asks for the trust once and answers `Reloaded`: %s",
+        async (_name, first, saves, file, reloads) => {
+          const seen = await racing((rb, watched) =>
+            Effect.gen(function* () {
+              if (first === "reload") yield* saving(rb, saves)
+              const slow = holding(watched, file)
+              if (first === "watcher") {
+                yield* saving(rb, saves)
+                yield* tick(DEBOUNCE)
+                yield* Deferred.await(slow.taken)
+              }
+              const asked = yield* Effect.forEach(Array.from({ length: reloads }), () => asking(rb))
+              if (first === "reload") yield* tick(DEBOUNCE)
+              yield* release(slow)
+              const answers = yield* Effect.forEach(asked, answerOf)
+              yield* tick(DEBOUNCE)
+              const trust = yield* trustOf(rb)
+              const run = yield* rb.start("deploy")
+              yield* rb.close
+              const taken = (yield* rb.logged).filter((tag) => tag === "DocumentChanged").length
+              return { answers, ...trust, run, taken }
+            }),
+          )
+          expect(seen).toEqual({
+            answers: Array.from({ length: reloads }, () => "Reloaded" as const),
+            trusted: false,
+            changed: true,
+            run: UNTRUSTED,
+            taken: 1,
+          })
+        },
+      )
+
+      it("asks for the trust when a Reload is asked while the watcher's take is under way", async () => {
+        let readings: number | undefined
+        let ask = () => {}
+        const seen = await racing(
+          (rb) =>
+            Effect.gen(function* () {
+              const reloads = yield* RunbookReloads
+              let asked: Fiber.Fiber<{ readonly _tag: string }, unknown> | undefined
+              ask = () => {
+                asked = Effect.runFork(reloads.reload(rb.view.session, "read", "reread"))
+              }
+              readings = 0
+              yield* rb.write(RUNBOOK, `${WITH_FORM}\n\nChanged.`)
+              yield* tick(DEBOUNCE)
+              if (asked === undefined) return yield* Effect.die(new Error("No Reload was asked."))
+              return { answered: (yield* Fiber.join(asked))._tag, ...(yield* trustOf(rb)) }
+            }),
+          {
+            runbook: WITH_FORM,
+            // The first reading is the parse of the disk's text, the second the take's.
+            readingForm: () => {
+              if (readings === undefined) return
+              readings += 1
+              if (readings === 2) ask()
+            },
+          },
+        )
+        expect(seen).toEqual({ answered: "Reloaded", trusted: false, changed: true })
+      })
+
+      it.each([
+        ["the runbook's own text", [[RUNBOOK, RENAMED]], RUNBOOK],
+        ["a named script", SAVED_SCRIPT, "/rb/deploy.sh"],
+        ["both", [...SAVED_SCRIPT, [RUNBOOK, RENAMED]], RUNBOOK],
+      ] as const)(
+        "runs what was trusted when a run starts before the save is taken, and takes it when the run ends: %s",
+        async (_name, saves, file) => {
+          const run = gate()
+          const ran: Array<string | undefined> = []
+          const seen = await racing(
+            (rb, watched) =>
+              Effect.gen(function* () {
+                const slow = holding(watched, file)
+                yield* saving(rb, saves)
+                yield* tick(DEBOUNCE)
+                yield* Deferred.await(slow.taken)
+                const asked = yield* asking(rb)
+                yield* rb.start("deploy")
+                yield* Deferred.await(run.taken)
+                yield* release(slow)
+                const answered = yield* answerOf(asked)
+                yield* tick(DEBOUNCE)
+                const running = {
+                  ...(yield* trustOf(rb)),
+                  held: (yield* rb.session).reloadHeld?._tag,
+                }
+                yield* Deferred.succeed(run.open, undefined)
+                yield* settle
+                return { answered, running, ended: yield* trustOf(rb) }
+              }),
+            {
+              scripts: {
+                deploy: (input) => {
+                  ran.push(input.files.get("deploy.sh"))
+                  return run.script(input)
+                },
+                other: () => {
+                  ran.push("other")
+                  return Stream.empty
+                },
+              },
+            },
+          )
+          expect(seen).toEqual({
+            answered: "Running",
+            running: { trusted: true, changed: false, held: "Running" },
+            ended: { trusted: false, changed: true },
+          })
+          expect(ran).toEqual(["echo deploy\n"])
+        },
+      )
+
+      it("asks for the trust when the end of a run lets through what waited, while a Reload waits for its read", async () => {
+        const run = gate()
+        const seen = await racing(
+          (rb, watched) =>
+            Effect.gen(function* () {
+              yield* rb.start("wait")
+              yield* Deferred.await(run.taken)
+              yield* saving(rb, SAVED_RUNBOOK)
+              yield* tick(DEBOUNCE)
+              const slow = holding(watched, RUNBOOK)
+              const asked = yield* asking(rb)
+              yield* Deferred.await(slow.taken)
+              yield* Deferred.succeed(run.open, undefined)
+              yield* settle
+              const whileWaiting = yield* trustOf(rb)
+              yield* release(slow)
+              return { whileWaiting, answered: yield* answerOf(asked) }
+            }),
+          { scripts: { wait: run.script } },
+        )
+        expect(seen).toEqual({
+          whileWaiting: { trusted: false, changed: true },
+          answered: "Reloaded",
+        })
+      })
+
+      it.each([
+        ["before the watcher takes the save", "before", true],
+        ["after the watcher takes the save", "after", false],
+        ["after the watcher finds a run going", "running", true],
+      ] as const)(
+        "leaves nothing behind when it is given up, and takes back no question: %s",
+        async (_name, when, trusted) => {
+          const run = gate()
+          const seen = await racing(
+            (rb, watched) =>
+              Effect.gen(function* () {
+                if (when === "running") {
+                  yield* rb.start("wait")
+                  yield* Deferred.await(run.taken)
+                }
+                const slow = holding(watched, RUNBOOK)
+                yield* saving(rb, SAVED_RUNBOOK)
+                yield* tick(DEBOUNCE)
+                yield* Deferred.await(slow.taken)
+                const asked = yield* asking(rb)
+                if (when === "before") yield* Fiber.interrupt(asked)
+                const own = holding(watched, RUNBOOK)
+                yield* release(slow)
+                if (when !== "before") {
+                  yield* Deferred.await(own.taken)
+                  yield* Fiber.interrupt(asked)
+                }
+                delete watched.heldRead
+                yield* Deferred.succeed(run.open, undefined)
+                yield* settle
+                return yield* trustOf(rb)
+              }),
+            { scripts: { wait: run.script } },
+          )
+          expect(seen).toEqual({ trusted, changed: true })
+        },
+      )
+
+      it("keeps the trust for the watcher's saves once a Reload has found nothing changed", async () => {
+        const seen = await racing((rb) =>
+          Effect.gen(function* () {
+            const answered = (yield* reread(rb.view.session))._tag
+            yield* saving(rb, SAVED_RUNBOOK)
+            yield* tick(DEBOUNCE)
+            const first = yield* trustOf(rb)
+            const again = (yield* reread(rb.view.session))._tag
+            yield* rb.write(RUNBOOK, `${CHANGED} Twice.`)
+            yield* tick(DEBOUNCE)
+            return { answered, first, again, second: yield* trustOf(rb) }
+          }),
+        )
+        const kept = { trusted: true, changed: true }
+        expect(seen).toEqual({
+          answered: "Unchanged",
+          first: kept,
+          again: "Unchanged",
+          second: kept,
+        })
+      })
+
+      it("keeps a trust that is remembered for what is taken", async () => {
+        const seen = await racing((rb, watched) =>
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const { session, trust } = rb.view
+            yield* engine.trustSession({ session, hash: trust.hash, remember: true })
+            yield* saving(rb, SAVED_RUNBOOK)
+            yield* tick(DEBOUNCE)
+            const slow = holding(watched, RUNBOOK)
+            yield* rb.write(RUNBOOK, WAITS)
+            yield* tick(DEBOUNCE)
+            yield* Deferred.await(slow.taken)
+            const asked = yield* asking(rb)
+            yield* release(slow)
+            return { answered: yield* answerOf(asked), trust: (yield* rb.session).trust }
+          }),
+        )
+        expect(seen.answered).toBe("Reloaded")
+        expect(seen.trust).toMatchObject({ trusted: true, remembered: true })
+      })
     })
 
     describe("looks again a second after its watch is ready, and compares with what the last reload read", () => {
