@@ -67,6 +67,7 @@ const SESSION = {
 const welcomeMain = () =>
   fakeMain((tag) => {
     if (tag === "ListSessions") return []
+    if (tag === "ListSavedSessions") return { sessions: [], more: false }
     return undefined
   }, STREAMS)
 

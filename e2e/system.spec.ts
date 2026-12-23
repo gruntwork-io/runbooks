@@ -124,7 +124,7 @@ test.describe("the runbooks command", () => {
 
     await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
     const welcomeScreen = page.getByRole("region", { name: "Open a runbook" })
-    const install = welcomeScreen.getByRole("button", { name: /Install command line tool/ })
+    const install = welcomeScreen.getByRole("button", { name: /Install the runbooks command/ })
     await expect(install).toBeEnabled()
     await install.click()
     await expect(welcomeScreen.getByRole("alert")).toContainText("development build")
@@ -242,7 +242,7 @@ test.describe("the application menu", () => {
     await expect(hello.getByRole("button", { name: "Run" })).toBeDisabled()
   })
 
-  test("a drop that isn't a runbook, or doesn't open, keeps the one shown and says why in a box; of several files the first opens, and a box says so", async ({
+  test("a drop that isn't a runbook, or doesn't open, keeps the one shown and says why in a dialog; of several files the first opens, and a dialog says so", async ({
     launch,
   }, testInfo) => {
     const shown = writeRunbook(testInfo, "shown", "# Shown runbook\n\nStays.\n")
@@ -252,36 +252,27 @@ test.describe("the application menu", () => {
     fs.mkdirSync(empty)
     const first = writeRunbook(testInfo, "first", "# First of two\n")
     const second = writeRunbook(testInfo, "second", "# Second of two\n")
-    const { app, page } = await launch({ args: [shown] })
+    const { page } = await launch({ args: [shown] })
     await expectRunbook(page, "Shown runbook")
-    await recordDialogs(app)
 
+    const closed = async (name: string, text: string) => {
+      const dialog = page.getByRole("dialog", { name })
+      await expect(dialog).toContainText(text)
+      await dialog.getByRole("button", { name: "Close" }).click()
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+    }
     await dropFile(page, notes)
-    await expect
-      .poll(() => shownDialogs(app))
-      .toEqual([
-        {
-          kind: "error",
-          text: `\nRunbooks could not open ${notes}\nThis isn't a runbook. A runbook is a .mdx or .md file, or a folder that has a runbook.mdx.`,
-        },
-      ])
+    await closed("Can't open notes.txt", "This isn't a runbook.")
     await dropFile(page, empty)
-    await expect
-      .poll(async () => (await shownDialogs(app)).at(-1))
-      .toEqual({
-        kind: "error",
-        text: `\nRunbooks could not open ${empty}\nThe folder has no runbook.mdx.`,
-      })
+    await closed("Can't open empty", "This folder has no runbook.mdx.")
     await expectRunbook(page, "Shown runbook")
 
     await dropFile(page, path.join(first, "runbook.mdx"), path.join(second, "runbook.mdx"))
     await expectRunbook(page, "First of two")
-    await expect
-      .poll(async () => (await shownDialogs(app)).at(-1))
-      .toEqual({
-        kind: "info",
-        text: `\n2 files dropped; opened the first\nRunbooks opens one runbook at a time. It opened ${path.join(first, "runbook.mdx")}.`,
-      })
+    await closed(
+      "Opened the first of 2 files",
+      `Runbooks opens one runbook at a time. It opened ${path.join(first, "runbook.mdx")}.`,
+    )
   })
 
   test("File > Open from URL…, Switch Session… and Rename Session… open what they name", async ({

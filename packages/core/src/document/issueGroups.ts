@@ -27,6 +27,19 @@ const severityOf = (problem: Problem): IssueGroup["severity"] =>
 export const sameProblem = (problem: Problem): string =>
   JSON.stringify([severityOf(problem), problem.code, problem.message, problem.location])
 
+/** Each problem once, however many blocks list it. */
+export function eachOnce<P extends Problem>(problems: readonly [P, ...P[]]): readonly [P, ...P[]] {
+  const [first, ...others] = problems
+  const seen = new Set([sameProblem(first)])
+  return [
+    first,
+    ...others.filter((problem) => {
+      const same = sameProblem(problem)
+      return !seen.has(same) && seen.add(same)
+    }),
+  ]
+}
+
 export interface ProblemTally {
   readonly errors: number
   readonly warnings: number

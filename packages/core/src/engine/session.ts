@@ -3234,6 +3234,9 @@ const openSession = Effect.fnUntraced(function* (
       : { index, title: fill(title, fillSourcesOf(node)).value }
   }
 
+  const checkingSavedLogin = (slot: Slot): boolean =>
+    credentialSlotAt.has(slot.index) && credentials.checkingSavedLogin(slot.index)
+
   /** Reads what the last update logged, so a save draws no view again, unless it is `onceTrusted`. */
   const overviewNow = (onceTrusted = false): SavedOverview => {
     const { title } = document.frontMatter
@@ -3244,6 +3247,7 @@ const openSession = Effect.fnUntraced(function* (
           class: slot.node.class,
           status: onceTrusted ? statusOf(slot) : blockRecord?.status,
           markedDone: blockRecord?.markedDone,
+          checkingSavedLogin: checkingSavedLogin(slot),
         }
         return [slot.id, view] as const
       }),
@@ -7045,6 +7049,7 @@ const openSession = Effect.fnUntraced(function* (
           ...steps,
           ...published,
           ...(credential === undefined ? {} : { credential }),
+          ...(checkingSavedLogin(slot) ? { checkingSavedLogin: true as const } : {}),
           ...(Arr.isReadonlyArrayNonEmpty(taken) ? { credentialActions: taken } : {}),
         }
       case "task":

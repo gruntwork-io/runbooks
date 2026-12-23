@@ -56,6 +56,7 @@ const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
 const welcomeMain = () =>
   fakeMain((tag) => {
     if (tag === "ListSessions") return []
+    if (tag === "ListSavedSessions") return { sessions: [], more: false }
     if (tag === "ChangeSettings") return { _tag: "Changed", settings: VIEW }
     return undefined
   }, STREAMS)
@@ -365,6 +366,7 @@ describe("the palette's commands with no runbook open", () => {
     const user = userEvent.setup()
     const main = fakeMain((tag) => {
       if (tag === "ListSessions") return []
+      if (tag === "ListSavedSessions") return { sessions: [], more: false }
       if (tag === "ChangeSettings") return dies({ name: "Error", message: "the disk is full" })
       return undefined
     })
@@ -562,7 +564,8 @@ describe("the window commands main sends", () => {
       pages: undefined,
       showHidden: () => false,
     })
-    expect(WINDOW_COMMANDS.filter((id) => !commands.run(id))).toEqual([])
+    // The app asks for the launch notice on this one, which is no command of the palette's.
+    expect(WINDOW_COMMANDS.filter((id) => id !== "launchNotice" && !commands.run(id))).toEqual([])
   })
 
   it("run the window's command of each id, and an id it has none for does nothing", async () => {

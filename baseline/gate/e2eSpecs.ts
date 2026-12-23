@@ -822,7 +822,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         file: "e2e/sessions.spec.ts",
         test: "with no arguments, resumes the session last launched from that directory",
         asserts:
-          'await expect(elsewhere.page.getByText("Open a runbook to get started.")).toBeVisible({',
+          'await expect(elsewhere.page.getByRole("region", { name: "Recent sessions" })).toBeVisible({',
       },
       {
         file: "e2e/sessions.spec.ts",

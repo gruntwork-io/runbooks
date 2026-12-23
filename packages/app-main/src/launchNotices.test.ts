@@ -1,0 +1,158 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Queue } from "effect"
+import { type Launch, type LaunchBox, makeLaterLaunches, MAX_WAITING_LAUNCHES } from "./launch.ts"
+import { type Failure, makeLaunchNotices, type NotOpenedNotice } from "./launchNotices.ts"
+
+const setUp = () => {
+  const later = Effect.runSync(makeLaterLaunches())
+  const logged: string[] = []
+  const boxes: LaunchBox[] = []
+  const notices = makeLaunchNotices({
+    later,
+    log: (line) => logged.push(line),
+    box: (box) => boxes.push(box),
+  })
+  const notice = () => Effect.runSync(notices.service.notice)
+  const queued = () => Effect.runSync(Queue.clear(later))
+  const told = () => Effect.runSync(Queue.clear(notices.changes)).length
+  return { notices, later, logged, boxes, notice, queued, told }
+}
+
+const launch = (argument: string): Launch => ({ argument, startedIn: "/work", inPlace: true })
+
+const failure = (name: string, over: Partial<NotOpenedNotice> = {}): Failure => ({
+  notice: {
+    _tag: "NotOpened",
+    name,
+    from: `/work/${name}`,
+    reason: { _tag: "Missing" },
+    retry: "offered",
+    ...over,
+  },
+  box: { type: "error", message: `Runbooks could not open /work/${name}`, detail: "Why." },
+})
+
+describe("the launch notice main keeps", () => {
+  it("keeps one failure until it is closed, then says how many more there were", () => {
+    const { notices, notice, told } = setUp()
+    expect(notice()).toBeNull()
+    notices.failed(launch("a"), failure("a"))
+    expect(told()).toBe(1)
+    notices.failed(launch("b"), failure("b"))
+    notices.failed(launch("c"), failure("c"))
+    expect(told()).toBe(0)
+    expect(notice()).toEqual(failure("a").notice)
+    notices.close()
+    expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 2 })
+    notices.close()
+    expect(notice()).toBeNull()
+  })
+
+  it("opens again what the dialog is about, though something else failed since, one retry at a time", () => {
+    const { notices, notice, queued } = setUp()
+    notices.failed(launch("a"), failure("a"))
+    notices.failed(launch("b"), failure("b"))
+    notices.retry()
+    notices.retry()
+    expect(queued()).toEqual([{ ...launch("a"), retryOf: 1 }])
+    expect(notice()).toMatchObject({ retry: "running" })
+    notices.failed(launch("c"), failure("c"))
+    expect(notice()).toMatchObject({ name: "a", retry: "running" })
+    notices.failed({ ...launch("a"), retryOf: 1 }, failure("a", { reason: { _tag: "Busy" } }))
+    expect(notice()).toMatchObject({ reason: { _tag: "Busy" }, retry: "offered" })
+    notices.close()
+    expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 2 })
+  })
+
+  it("downloads a URL again from the URL as given", () => {
+    const { notices, queued } = setUp()
+    const remote: Launch = {
+      ...launch("/clones/1"),
+      remote: "https://example.com/r",
+      source: "https://example.com/r?ref=main",
+    }
+    notices.failed(remote, failure("r"))
+    notices.retry()
+    expect(queued()).toEqual([{ ...remote, argument: remote.source!, retryOf: 1 }])
+  })
+
+  it("does nothing for Try again when none is offered", () => {
+    const { notices, notice, queued } = setUp()
+    notices.retry()
+    notices.failed(launch("a"), failure("a", { retry: "none" }))
+    notices.retry()
+    expect(queued()).toEqual([])
+    expect(notice()).toMatchObject({ retry: "none" })
+  })
+
+  it("says Try again couldn't start when too many launches wait, and offers it again", () => {
+    const { notices, later, logged, notice } = setUp()
+    notices.failed(launch("a"), failure("a"))
+    for (let at = 0; at < MAX_WAITING_LAUNCHES; at += 1) Queue.offerUnsafe(later, launch("w"))
+    notices.retry()
+    expect(notice()).toMatchObject({
+      reason: { _tag: "Failed", message: "16 launches already wait to open." },
+      retry: "offered",
+    })
+    expect(logged).toHaveLength(1)
+  })
+
+  it("opens the dialog again when the retry of a closed one fails", () => {
+    const { notices, notice, told } = setUp()
+    notices.failed(launch("a"), failure("a"))
+    notices.failed(launch("b"), failure("b"))
+    notices.retry()
+    notices.close()
+    told()
+    notices.failed({ ...launch("a"), retryOf: 1 }, failure("a"))
+    expect(told()).toBe(1)
+    expect(notice()).toEqual(failure("a").notice)
+    notices.close()
+    expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 1 })
+  })
+
+  it("is gone once a runbook opens, and says so, with nothing more counted", () => {
+    const { notices, notice, told } = setUp()
+    notices.failed(launch("a"), failure("a"))
+    notices.failed(launch("b"), failure("b"))
+    told()
+    notices.opened(launch("c"), "/work/c/runbook.mdx", undefined)
+    expect(notice()).toBeNull()
+    expect(told()).toBe(1)
+    notices.close()
+    expect(notice()).toBeNull()
+    notices.opened(launch("d"), "/work/d/runbook.mdx", undefined)
+    expect(told()).toBe(0)
+  })
+
+  it("says that it opened the first of several files dropped, but not on a retry", () => {
+    const { notices, notice } = setUp()
+    const dropped: Launch = { ...launch("a"), dropped: { files: 3 } }
+    notices.opened(dropped, "/work/a", undefined)
+    expect(notice()).toEqual({ _tag: "OpenedFirst", files: 3, runbook: "/work/a" })
+    notices.opened({ ...dropped, retryOf: 1 }, "/work/a", undefined)
+    expect(notice()).toBeNull()
+  })
+
+  it("says each in a system box once the window's page can't load, the one already kept too", () => {
+    const { notices, boxes, told } = setUp()
+    notices.failed(launch("a"), failure("a"))
+    told()
+    notices.noPage()
+    expect(boxes).toEqual([failure("a").box])
+    notices.failed(launch("b"), failure("b"))
+    const opened: LaunchBox = { type: "info", message: "3 files dropped", detail: "" }
+    notices.opened({ ...launch("c"), dropped: { files: 3 } }, "/work/c", opened)
+    expect(boxes).toEqual([failure("a").box, failure("b").box, opened])
+    expect(told()).toBe(0)
+  })
+
+  it("goes back to the window once its page asks, which a load cut short by a reload does", () => {
+    const { notices, notice, boxes } = setUp()
+    notices.noPage()
+    expect(notice()).toBeNull()
+    notices.failed(launch("a"), failure("a"))
+    expect(boxes).toEqual([])
+    expect(notice()).toEqual(failure("a").notice)
+  })
+})

@@ -8,6 +8,7 @@ import {
   shownSession,
 } from "@runbooks/core/protocol"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
+import { closeContents } from "./contents/open.ts"
 import { FollowingContext, followingOf, OpeningContext } from "./following.ts"
 import { makeOpening } from "./opening.ts"
 import { makeRunLogStore, RunLogContext } from "./logs/runLog.ts"
@@ -28,7 +29,7 @@ import { RunbookColumn } from "./runbookColumn.tsx"
 import { OpenedNotice } from "./sessions/notices.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
 import { Sessions } from "./sessions/sessionsDialog.tsx"
-import { FirstLaunchNotice, firstLaunchNoticeOf } from "./system/launchNotice.tsx"
+import { LaunchNoticeDialog, launchNoticeOf } from "./system/launchNotice.tsx"
 import { OpenFromUrlDialog } from "./system/openFromUrl.tsx"
 import { PathNotice, pathNoticeOf } from "./system/pathNotice.tsx"
 import { hostPlatform, pathCopying } from "./system/pathCopying.ts"
@@ -85,7 +86,13 @@ export function App({
   const requests = commands.sessions
   const [pathsCopied] = useState(() => pathCopying(hostPlatform()))
   const [pathNotice] = useState(() => pathNoticeOf(engine))
-  const [launchNotice] = useState(() => firstLaunchNoticeOf(engine))
+  const [launchNotice] = useState(() =>
+    launchNoticeOf(engine, () => {
+      commands.setPalette(false)
+      commands.setMenu(false)
+      closeContents(commands.contentsMenu, false)
+    }),
+  )
   const [findWords] = useState(() => makeStore(""))
   useEffect(() => {
     const fiber = Effect.runFork(
@@ -101,11 +108,14 @@ export function App({
   useEffect(() => {
     const fiber = Effect.runFork(
       followWindowCommands(engine, (command) => {
-        commands.run(command)
+        if (command === "launchNotice") launchNotice.ask()
+        else commands.run(command)
       }),
     )
     return () => fiber.interruptUnsafe()
-  }, [engine, commands])
+  }, [engine, commands, launchNotice])
+  // After the effect above, so no change between the two is missed.
+  useEffect(() => launchNotice.ask(), [launchNotice])
   useEffect(() => commands.follow(), [commands])
   useShortcut("K", () => commands.run("commandPalette"))
   const openFromUrl = () => commands.setOpenFromUrl(true)
@@ -120,7 +130,6 @@ export function App({
   )
   const notice = (
     <>
-      <FirstLaunchNotice control={launchNotice} />
       <PathNotice control={pathNotice} />
     </>
   )
@@ -164,6 +173,7 @@ export function App({
           )}
           <CommandPalette commands={commands} />
           <OpenFromUrlDialog engine={engine} commands={commands} />
+          <LaunchNoticeDialog control={launchNotice} />
         </div>
       </PathCopyingContext>
     </WindowCommandsContext>

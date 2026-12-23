@@ -259,6 +259,7 @@ describe("the window's Custom CA Certificate… items", () => {
     const main = fakeMain(
       (tag) => {
         if (tag === "ListSessions") return []
+        if (tag === "ListSavedSessions") return { sessions: [], more: false }
         if (tag === "GetCustomCa") return { certificates: [] }
         return undefined
       },

@@ -1,5 +1,6 @@
 import { Effect } from "effect"
 import { createContext, useContext, useEffect } from "react"
+import { overOthersUp } from "@runbooks/ui/openers"
 import type { EngineClient, Settings } from "@runbooks/core/protocol"
 import { type ContentsMenuState, type ContentsMenuStore, showContents } from "../contents/open.ts"
 import { catchUnlessInterrupted, defectText } from "../defect.ts"
@@ -114,6 +115,7 @@ export function makeWindowCommands(
     now,
     commands,
     run: (id) => {
+      if (overOthersUp()) return false
       const found = commands(now()).find((command) => command.id === id)
       if (found?._tag !== "Action" || found.disabled === true) return false
       found.run()

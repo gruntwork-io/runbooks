@@ -93,7 +93,7 @@ test.describe("launching the app", () => {
       await expect(welcome.getByRole("button")).toHaveText([
         /^Open Runbook/,
         /^Open from URL/,
-        /^Install command line tool/,
+        /^Install the runbooks command/,
       ])
       expect(await openRunbooks(page)).toEqual([])
     },
@@ -121,23 +121,23 @@ test.describe("launching the app", () => {
     },
   )
 
-  test("with a path to nothing, says so in the window over the welcome screen, and on its standard error", async ({
+  test("with a path to nothing, says so in a dialog over the welcome screen, and on its standard error", async ({
     launch,
   }) => {
     const missing = path.join(RUNBOOKS, "missing")
     const { page, output } = await launch({ args: [missing] })
     await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    const notice = page.getByRole("alert", { name: `Runbooks could not open ${missing}` })
-    await expect(notice).toContainText("There is no file or folder there.")
+    const notice = page.getByRole("dialog", { name: "Can't open missing" })
+    await expect(notice).toContainText(`Nothing is at ${missing}.`)
     await expect
       .poll(output)
       .toContain(`Runbooks could not open ${missing}: there is no file or folder there.`)
     expect(await openRunbooks(page)).toEqual([])
-    await notice.getByRole("button", { name: "Dismiss" }).click()
+    await notice.getByRole("button", { name: "Close" }).click()
     await expect(notice).toBeHidden()
     await page.reload()
     await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    await expect(page.getByRole("alert")).toHaveCount(0)
+    await expect(page.getByRole("dialog")).toHaveCount(0)
   })
 
   test("with a GitHub URL, clones the repository into its user data folder and shows the runbook", async ({
@@ -207,7 +207,7 @@ test.describe("launching the app", () => {
     expect(own).not.toContain(lines.foreign)
   })
 
-  test("with a URL that can't be cloned, says why in one line without its credentials, and in the window over the welcome screen", async ({
+  test("with a URL that can't be cloned, says why in one line without its credentials, and in a dialog over the welcome screen", async ({
     launch,
     userDataDir,
   }, testInfo) => {
@@ -231,10 +231,8 @@ test.describe("launching the app", () => {
     ).toHaveLength(1)
     expect(output()).not.toContain(password)
     expect(output()).not.toContain(token)
-    const notice = page.getByRole("alert", {
-      name: "Runbooks could not open https://github.com/acme/missing/tree/main/walk",
-    })
-    await expect(notice).toContainText("Authentication failed for github.com/acme/missing")
+    const notice = page.getByRole("dialog", { name: "Can't open walk" })
+    await expect(notice).toContainText("authentication failed for github.com/acme/missing")
     expect(await page.content()).not.toContain(password)
     expect(await page.content()).not.toContain(token)
     expect(await openRunbooks(page)).toEqual([])

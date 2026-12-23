@@ -246,7 +246,7 @@ export function SessionMenu({
     const listing = listingRecent(
       engine,
       (result) => {
-        if (!("_tag" in result)) listed = result.sessions
+        if (result !== undefined && !("_tag" in result)) listed = result.sessions
       },
       0,
     ).pipe(Effect.timeoutOption(MENU_WAITS), Effect.as(true))

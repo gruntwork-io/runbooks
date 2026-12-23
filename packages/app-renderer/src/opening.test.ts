@@ -174,6 +174,16 @@ describe("where a runbook opens", () => {
     expect(afterView(more).at()).toEqual({ _tag: "Stays" })
   })
 
+  it("goes past a sign-in whose saved login is checked again, to the step that waits for it alone", () => {
+    const by = [{ _tag: "WaitingFor", block: "build", capability: "env" }]
+    const signIn = (more: Record<string, unknown>) =>
+      new Map([
+        ...viewsOf({ tag: { _tag: "Blocked", by }, announce: IDLE }),
+        ...viewsOf({ build: { _tag: "Running" } }, { class: "credential", ...more }),
+      ])
+    expect(afterView({ blocks: signIn({ checkingSavedLogin: true }) }).at()).toEqual(NEXT)
+  })
+
   it("takes a sign-in alone as having started a resumed session, and not a new one", () => {
     const [first, ...rest] = document.blocks
     const signIn = { ...first, class: "credential" } as DocumentView["blocks"][number]

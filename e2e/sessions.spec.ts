@@ -253,7 +253,7 @@ test.describe("Saved sessions", () => {
 
     const elsewhere = await launchApp(terminalDir("elsewhere"))
     try {
-      await expect(elsewhere.page.getByText("Open a runbook to get started.")).toBeVisible({
+      await expect(elsewhere.page.getByRole("region", { name: "Recent sessions" })).toBeVisible({
         timeout: 60_000,
       })
     } finally {
@@ -689,11 +689,10 @@ test.describe("Saved sessions", () => {
       const newest = await sessionName(page)
       await clickMenuItem(app, ["File", "Close Runbook"])
 
-      const start = page.getByRole("region", { name: "Open a runbook to get started." })
+      const start = page.locator(".welcome")
       const recent = page.getByRole("region", { name: "Recent sessions" })
       const rows = recent.getByRole("button")
-      const listed = (...names: string[]) =>
-        names.map((name) => new RegExp(`^runbook \\(${name}\\)`))
+      const listed = (...names: string[]) => names.map((name) => new RegExp(`^runbook.*${name}$`))
       await expect(rows).toHaveText(listed(newest, middle, oldest))
       await expect.poll(openRecent).toHaveLength(3)
 
@@ -911,7 +910,7 @@ test.describe("Saved sessions", () => {
       expect((await row.boundingBox())!.width).toBeLessThanOrEqual(512)
       await expect(row).toHaveAttribute(
         "title",
-        new RegExp(`^deploy-the-payments-service-to-production \\(${long}\\)\n`),
+        new RegExp(`^deploy-the-payments-service-to-production\n${long}\n`),
       )
     } finally {
       await app.close()
@@ -1348,7 +1347,7 @@ test.describe("Saved sessions", () => {
       await expect(page.getByTestId("session-name")).toHaveText(long)
       await clickMenuItem(app, ["File", "Close Runbook"])
       const recent = page.getByRole("region", { name: "Recent sessions" }).getByRole("button")
-      await expect(recent).toHaveAttribute("title", new RegExp(`^${listedWords} \\(${long}\\)\n`))
+      await expect(recent).toHaveAttribute("title", new RegExp(`^${listedWords}\n${long}\n`))
       await sizeWindow(app, page, 1024, 600)
       expect(await sidewaysIn(page)).toEqual([])
 

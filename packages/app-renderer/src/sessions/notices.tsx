@@ -78,9 +78,9 @@ function wordsOf(
   { resumed, previousFinished, finished }: Opened,
   now: number,
   progress: StepCount,
-  /** Whether the page went to the next step. */
+  /** Whether the page is at the next step. */
   atNext: boolean,
-  /** The title of the next step now, if there is one. */
+  /** The title of the step it names as the next one. */
   next: string | undefined,
 ): NoticeWords | undefined {
   const when = (at: DateTime.Utc) => ago(DateTime.toEpochMillis(at), now)
@@ -140,17 +140,33 @@ export function OpenedNotice({
   const atNext = at._tag === "Next" && opened?.resumed !== undefined
   const titleOf = ({ index, block }: StepCount["steps"][number]) =>
     markedOneLine(stepNameOf(block, shown?.get(index)))
-  const next = atNext && progress.next !== undefined ? titleOf(progress.next) : undefined
+  /** The sign-ins whose saved login was checked again and is no good. */
+  const [lost, setLost] = useState<ReadonlyArray<number>>([])
+  const next =
+    progress.steps.find(({ index, state }) => lost.includes(index) && state !== "done") ??
+    (atNext ? progress.next : undefined)
   const words =
     opened === undefined || at._tag === "Unknown"
       ? undefined
-      : wordsOf(name, opened, now, progress, atNext, next)
+      : wordsOf(
+          name,
+          opened,
+          now,
+          progress,
+          atNext && lost.length === 0,
+          next === undefined ? undefined : titleOf(next),
+        )
   const stamp = words?.stamp
   const key = `runbooks.backNotice.${session}`
   /** `null`: this return to the session has had its notice already. */
   const [heard, setHeard] = useState<Said | null>()
   if (heard === undefined && words !== undefined)
     setHeard(readPage(key) === words.stamp ? null : { words: `${words.title}. ${words.text}` })
+  const [heardLost, setHeardLost] = useState(false)
+  if (lost.length > 0 && !heardLost && heard && words !== undefined) {
+    setHeardLost(true)
+    setHeard({ words: `${words.title}. ${words.text}` })
+  }
   useEffect(() => {
     if (heard && stamp !== undefined) writePage(key, stamp)
   }, [heard, key, stamp])
@@ -159,12 +175,16 @@ export function OpenedNotice({
   const [seen, setSeen] = useState<Seen>()
   const resumed = opened?.resumed
   const listsSteps = resumed?.problems.some((problem) => problem.blocks.length > 0) === true
-  if (atNext && !dismissed && !listsSteps) {
-    const current = seenOf(progress)
-    if (seen === undefined) setSeen(current)
-    else if (movedOn(seen, current)) setDismissed(true)
-    else if (String(current.running) !== String(seen.running) || current.failed !== seen.failed)
-      setSeen(current)
+  if (resumed !== undefined && at._tag !== "Unknown" && !dismissed) {
+    const newlyLost = seen === undefined ? [] : lostSince(seen, progress)
+    const allLost = [...lost, ...newlyLost]
+    const current = seenOf(progress, allLost, atNext)
+    const stays = !atNext || listsSteps || seen?.atNext !== true
+    if (!stays && movedOn(withLost(seen, newlyLost), current)) setDismissed(true)
+    else {
+      if (JSON.stringify(seen) !== JSON.stringify(current)) setSeen(current)
+      if (newlyLost.length > 0) setLost(allLost)
+    }
   }
 
   const nameOf = (id: string) => {
@@ -208,17 +228,38 @@ export function OpenedNotice({
 }
 
 interface Seen {
+  readonly atNext: boolean
   readonly done: number
   readonly total: number
+  /** But for the sign-ins that are lost: nobody did that. */
   readonly failed: number
   readonly running: ReadonlyArray<number>
+  readonly checking: ReadonlyArray<number>
 }
 
-const seenOf = ({ done, total, failed, steps }: StepCount): Seen => ({
+const indexesOf = (steps: StepCount["steps"]) => steps.map(({ index }) => index)
+
+const seenOf = (
+  { done, total, steps }: StepCount,
+  lost: ReadonlyArray<number>,
+  atNext: boolean,
+): Seen => ({
+  atNext,
   done,
   total,
-  failed,
-  running: steps.flatMap((step) => (step.running ? [step.index] : [])),
+  failed: steps.filter(({ index, failed }) => failed && !lost.includes(index)).length,
+  running: indexesOf(steps.filter(({ running }) => running)),
+  checking: indexesOf(steps.filter(({ checking }) => checking)),
+})
+
+const lostSince = (before: Seen, { steps }: StepCount): ReadonlyArray<number> =>
+  indexesOf(steps.filter(({ index, state }) => before.checking.includes(index) && state !== "done"))
+
+/** What was seen, as if these sign-ins had been lost already. */
+const withLost = (before: Seen, lost: ReadonlyArray<number>): Seen => ({
+  ...before,
+  done: before.done - lost.length,
+  running: [...before.running, ...lost],
 })
 
 /** A step that started, or a count that changed. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { BlockSummary, DocumentView } from "./engine/protocol.ts"
+import { BlockSummary, BlockView, DocumentView } from "./engine/protocol.ts"
 import { countSteps, stepNameOf } from "./stepCount.ts"
 
 type Fields = Readonly<Record<string, unknown>>
@@ -207,6 +207,38 @@ describe("countSteps", () => {
     expect(count(document, { deploy: both }).steps).toEqual(["0 waiting"])
     const untrusted = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }
     expect(count(document, { deploy: untrusted }).next).toBeUndefined()
+  })
+
+  it("counts a sign-in as done while its saved login is checked again, and what waits for it alone as one that can be done", () => {
+    const document = documentOf([
+      { ...task("cloud"), class: "credential" },
+      task("after"),
+      task("later"),
+    ])
+    const by = [...waitingFor("cloud").by, ...waitingFor("after").by]
+    const views = viewsOf({ after: waitingFor("cloud"), later: { _tag: "Blocked", by } })
+    const signIn = (more: Fields) =>
+      Schema.decodeUnknownSync(BlockView)({
+        block: "cloud",
+        tag: "X",
+        class: "credential",
+        status: { _tag: "Running" },
+        actions: [],
+        outputs: {},
+        ...more,
+      })
+    const counted = (more: Fields, instructionMode = false) =>
+      countSteps(document, new Map([...views, ["cloud", signIn(more)]]), shown, instructionMode)
+
+    const now = counted({ checkingSavedLogin: true })
+    expect(now.steps.map(({ state }) => state)).toEqual(["done", "open", "waiting"])
+    expect([now.done, now.running, now.next?.index]).toEqual([1, 0, 1])
+    expect(now.steps.map(({ checking }) => checking)).toEqual([true, false, false])
+    expect(counted({ checkingSavedLogin: true }, true).done).toBe(1)
+
+    const lost = counted({})
+    expect(lost.steps.map(({ state }) => state)).toEqual(["open", "waiting", "waiting"])
+    expect([lost.done, lost.running, lost.next?.index]).toEqual([0, 1, 0])
   })
 
   it("counts no step as waiting in instruction mode", () => {

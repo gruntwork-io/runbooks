@@ -456,7 +456,10 @@ describe("the Header menu's AI Agent Access… item", () => {
   it("opens the dialog, after Custom CA Certificate… in the menu's last section, and from the palette on agent", async () => {
     const user = userEvent.setup()
     const main = fakeMain(
-      (tag) => (tag === "ListSessions" ? [] : undefined),
+      (tag) => {
+        if (tag === "ListSessions") return []
+        return tag === "ListSavedSessions" ? { sessions: [], more: false } : undefined
+      },
       new Set(["Events", "WatchSettings", "WatchAgentListener", "WatchWindowCommands"]),
     )
     const opened = Effect.runSync(Scope.make())

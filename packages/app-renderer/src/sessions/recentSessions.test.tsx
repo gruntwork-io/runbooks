@@ -8,7 +8,6 @@ import { installDom } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { RecentSessionsList } = await import("./recentSessions.tsx")
 const { makeSessionRequests } = await import("./requests.ts")
 const { Sessions } = await import("./sessionsDialog.tsx")
 const { Welcome } = await import("../welcome.tsx")
@@ -16,7 +15,7 @@ const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
-const TEN = 10
+const SHOWN = 5
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -65,17 +64,39 @@ const listOf = (sessions: ReadonlyArray<unknown>, resume?: (payload: unknown) =>
     return undefined
   })
 
-const draw = async (main: FakeMain, onOpened: (session: SessionId) => void = () => {}) => {
+const draw = async (main: FakeMain, onOpened: () => void = () => {}) => {
   render(
-    <RecentSessionsList
+    <Welcome
       engine={await clientOf(main)}
       requests={makeSessionRequests()}
+      openFromUrl={() => {}}
       onOpened={onOpened}
+      version="0.36.0"
     />,
   )
 }
 
-const rows = () => screen.queryAllByRole("button").map((button) => button.textContent ?? "")
+const sessionRows = () =>
+  screen
+    .queryAllByRole("region", { name: "Recent sessions" })
+    .flatMap((list) => within(list).queryAllByRole("button"))
+
+const rows = () => sessionRows().map((button) => button.textContent ?? "")
+
+const firstRow = async () =>
+  waitFor(() => {
+    const [first] = sessionRows()
+    if (first === undefined) throw new Error("No session is listed.")
+    return first
+  })
+
+const later = () => {
+  let answer: (value: unknown) => void = () => {}
+  const promise = new Promise((resolve) => {
+    answer = resolve
+  })
+  return { promise, answer }
+}
 
 describe("the welcome screen's recent sessions", () => {
   it("lists each saved session as its runbook's folder, its name and when it was used, last used first as the engine gives them", async () => {
@@ -88,14 +109,14 @@ describe("the welcome screen's recent sessions", () => {
     )
     await screen.findByRole("heading", { name: "Recent sessions" })
     expect(rows()).toEqual([
-      "deploy (brave-badger)1 hour ago",
-      "network (calm-crane)2 hours ago",
-      "notes.md (keen-kiwi)yesterday",
+      "deploy1 hour agobrave-badger",
+      "network2 hours agocalm-crane",
+      "notes.mdyesterdaykeen-kiwi",
     ])
   })
 
-  it("leaves out a session whose runbook is gone, and lists no more than ten", async () => {
-    const many = Array.from({ length: TEN + 4 }, (_, n) =>
+  it("leaves out a session whose runbook is gone, and lists no more than five", async () => {
+    const many = Array.from({ length: SHOWN + 4 }, (_, n) =>
       saved(n + 1, `session-${n + 1}`, `/work/r${n + 1}/runbook.mdx`),
     )
     await draw(
@@ -105,47 +126,45 @@ describe("the welcome screen's recent sessions", () => {
       ]),
     )
     await screen.findByRole("heading", { name: "Recent sessions" })
-    expect(rows()).toHaveLength(TEN)
+    expect(rows()).toHaveLength(SHOWN)
     expect(rows().some((row) => row.includes("swift-heron"))).toBe(false)
   })
 
-  it("draws nothing before the engine has answered, when there are no saved sessions, or when none has its runbook", async () => {
-    await draw(listOf([]))
-    await waitFor(() => expect(screen.queryByRole("heading")).toBeNull())
-    cleanup()
-    await draw(
-      listOf([saved(1, "swift-heron", "/work/moved/runbook.mdx", { runbookFound: false })]),
-    )
-    await waitFor(() => expect(screen.queryByRole("heading")).toBeNull())
-    expect(screen.queryByRole("alert")).toBeNull()
+  it.each([
+    [{ done: 1, total: 3, cantRun: 0, next: "Staging" }, "1 of 3 steps done · "],
+    [{ done: 0, total: 1, cantRun: 0 }, "0 of 1 step done · "],
+    [{ done: 0, total: 6, cantRun: 4, next: "Staging" }, "0 of 6 steps done · 4 can't run · "],
+  ])("says the progress %o before the session's name", async (progress, said) => {
+    await draw(listOf([saved(1, "brave-badger", "/work/deploy/runbook.mdx", { progress })]))
+    expect((await firstRow()).textContent).toBe(`deploy1 hour ago${said}brave-badger`)
   })
 
   it("marks an invisible character in a runbook's name, and shows the whole path on hover", async () => {
     const path = "/work/in\u202Efra\u200Bx/runbook.mdx"
     await draw(listOf([saved(1, "brave-badger", path)]))
-    const [button] = await screen.findAllByRole("button")
-    expect(button?.textContent).toContain("U+202E")
-    expect(button?.textContent).not.toMatch(/[\u202E\u200B]/u)
-    expect(button?.getAttribute("title")).toBe(
-      "in[U+202E]fra[U+200B]x (brave-badger)\n/work/in[U+202E]fra[U+200B]x/runbook.mdx",
+    const button = await firstRow()
+    expect(button.textContent).toContain("U+202E")
+    expect(button.textContent).not.toMatch(/[\u202E\u200B]/u)
+    expect(button.getAttribute("title")).toBe(
+      "in[U+202E]fra[U+200B]x\nbrave-badger\n/work/in[U+202E]fra[U+200B]x/runbook.mdx",
     )
   })
 
-  it("resumes the session of the row that was clicked, replacing nothing, and tells the window which opened", async () => {
+  it("resumes the session of the row that was clicked, replacing nothing, and tells the window that one opened", async () => {
     const main = listOf([
       saved(1, "brave-badger", "/work/deploy/runbook.mdx"),
       saved(2, "calm-crane", "/work/network/runbook.mdx"),
     ])
-    const opened: string[] = []
-    await draw(main, (session) => void opened.push(session))
+    let opened = 0
+    await draw(main, () => opened++)
     await userEvent.setup().click(await screen.findByRole("button", { name: /calm-crane/ }))
-    await waitFor(() => expect(opened).toEqual([id(2)]))
+    await waitFor(() => expect(opened).toBe(1))
     expect(main.asked.filter(({ tag }) => tag === "ResumeSession")).toEqual([
       { tag: "ResumeSession", payload: { session: id(2) } },
     ])
   })
 
-  it("disables every row while one opens, and takes a second click for none", async () => {
+  it("turns every row off while one opens, and takes a second click for none", async () => {
     let finish: (value: unknown) => void = () => {}
     const pending = new Promise((resolve) => {
       finish = resolve
@@ -161,32 +180,130 @@ describe("the welcome screen's recent sessions", () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole("button", { name: /brave-badger/ }))
     await waitFor(() =>
-      expect(screen.getAllByRole("button").every((button) => button.hasAttribute("disabled"))).toBe(
-        true,
-      ),
+      expect(sessionRows().map((button) => button.getAttribute("aria-disabled"))).toEqual([
+        "true",
+        "true",
+      ]),
     )
     await user.click(screen.getByRole("button", { name: /calm-crane/ }))
     expect(main.asked.filter(({ tag }) => tag === "ResumeSession")).toHaveLength(1)
     finish({ _tag: "Opened", session: view(id(1)) })
-    await waitFor(() =>
-      expect(screen.getAllByRole("button")[0]?.hasAttribute("disabled")).toBe(false),
-    )
+    await waitFor(() => expect(sessionRows()[0]?.getAttribute("aria-disabled")).toBe("false"))
   })
 
   it("says, as an alert under the list, why a session did not open, and keeps the list to try another", async () => {
-    const opened: string[] = []
+    let opened = 0
     const main = listOf([saved(1, "brave-badger", "/work/deploy/runbook.mdx")], () =>
       fails({ _tag: "UnknownSession", session: id(1) }),
     )
-    await draw(main, (session) => void opened.push(session))
+    await draw(main, () => opened++)
     await userEvent.setup().click(await screen.findByRole("button", { name: /brave-badger/ }))
     expect((await screen.findByRole("alert")).textContent).toBe(
       "brave-badger is no longer saved, so it can't be opened.",
     )
-    expect(opened).toEqual([])
+    expect(opened).toBe(0)
     expect(
       within(screen.getByRole("region", { name: "Recent sessions" })).getAllByRole("button"),
     ).toHaveLength(1)
+  })
+
+  const PATH = "/work/deploy/runbook.mdx"
+  const problem = (line: number, message: string) => ({
+    _tag: "ConfigError",
+    code: "badProp",
+    message,
+    location: { file: PATH, span: { start: { line, column: 1 }, end: { line, column: 2 } } },
+  })
+  const invalid = (...errors: ReadonlyArray<unknown>) => ({ _tag: "Invalid", errors, warnings: [] })
+  const cannotOpen = () => screen.findByRole("dialog", { name: "Can't open deploy" })
+  const resumes = (main: FakeMain) => main.asked.filter(({ tag }) => tag === "ResumeSession")
+
+  it("shows the errors of a session's runbook in the dialog, each once, and Try again opens the same session", async () => {
+    const answers: unknown[] = [
+      invalid(problem(3, "No `a`."), problem(3, "No `a`."), problem(7, "No `b`.")),
+      invalid(problem(7, "No `b`.")),
+      { _tag: "Opened", session: view(id(1)) },
+    ]
+    const main = listOf([saved(1, "brave-badger", PATH)], () => answers.shift())
+    let opened = 0
+    await draw(main, () => opened++)
+    const user = userEvent.setup()
+    await user.click(await firstRow())
+    const dialog = await cannotOpen()
+    expect(dialog.textContent).toContain("runbook.mdx has 2 errors. Fix them and save the file")
+    const errors = () =>
+      within(within(dialog).getByRole("list", { name: "Errors" }))
+        .getAllByRole("listitem")
+        .map((row) => row.textContent)
+    expect(errors()).toEqual(["Line 3No `a`.", "Line 7No `b`."])
+    expect(within(dialog).getByText(PATH)).toBeDefined()
+    expect(screen.queryByRole("alert")).toBeNull()
+
+    const again = within(dialog).getByRole("button", { name: "Try again" })
+    await user.click(again)
+    await waitFor(() => expect(errors()).toEqual(["Line 7No `b`."]))
+    expect(dialog.textContent).toContain("runbook.mdx has 1 error. Fix it and save the file")
+    expect(opened).toBe(0)
+
+    await user.click(again)
+    await waitFor(() => expect(opened).toBe(1))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(resumes(main).map(({ payload }) => payload)).toEqual([
+      { session: id(1) },
+      { session: id(1) },
+      { session: id(1) },
+    ])
+  })
+
+  it.each([
+    [{ path: PATH, message: "whole", said: "denied" }, `Runbooks can't read ${PATH}: denied`],
+    [
+      { path: PATH, message: "whole", missing: true },
+      `Nothing is at ${PATH}. It may have been moved, renamed or deleted.`,
+    ],
+  ])("says in the dialog why a session's runbook can't be read: %j", async (failure, text) => {
+    const main = listOf([saved(1, "brave-badger", PATH)], () =>
+      fails({ _tag: "RunbookUnreadable", ...failure }),
+    )
+    await draw(main)
+    await userEvent.setup().click(await firstRow())
+    expect((await cannotOpen()).textContent).toContain(text)
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("tries once at a time, and says under the list, without the dialog, that the session is gone", async () => {
+    const second = later()
+    const answers: unknown[] = [invalid(problem(3, "No `a`.")), second.promise]
+    const main = listOf([saved(1, "brave-badger", PATH)], () => answers.shift())
+    await draw(main)
+    const user = userEvent.setup()
+    const row = await firstRow()
+    await user.click(row)
+    const again = within(await cannotOpen()).getByRole("button", { name: "Try again" })
+    await user.click(again)
+    await user.click(again)
+    expect(again.getAttribute("aria-disabled")).toBe("true")
+    expect(resumes(main)).toHaveLength(2)
+    second.answer(fails({ _tag: "UnknownSession", session: id(1) }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(screen.getByRole("alert").textContent).toBe(
+      "brave-badger is no longer saved, so it can't be opened.",
+    )
+    await waitFor(() => expect(document.activeElement).toBe(row))
+  })
+
+  it("shows the dialog again when it is closed while it tries, and that fails", async () => {
+    const second = later()
+    const answers: unknown[] = [invalid(problem(3, "No `a`.")), second.promise]
+    await draw(listOf([saved(1, "brave-badger", PATH)], () => answers.shift()))
+    const user = userEvent.setup()
+    await user.click(await firstRow())
+    const dialog = await cannotOpen()
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }))
+    await user.click(within(dialog).getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    second.answer(invalid(problem(9, "No `c`.")))
+    expect((await cannotOpen()).textContent).toContain("Line 9No `c`.")
   })
 
   it("says an agent has the session open when it does", async () => {
@@ -198,18 +315,6 @@ describe("the welcome screen's recent sessions", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(
       "An agent has brave-badger open, so it can't be opened here.",
     )
-  })
-
-  it("says why the sessions can't be listed, as an alert, and no heading", async () => {
-    await draw(
-      fakeMain((tag) =>
-        tag === "ListSavedSessions"
-          ? fails({ _tag: "SessionsUnreadable", message: "The database is locked." })
-          : undefined,
-      ),
-    )
-    expect((await screen.findByRole("alert")).textContent).toContain("The database is locked.")
-    expect(screen.queryByRole("heading")).toBeNull()
   })
 
   it("clears an earlier alert when another session is tried", async () => {
@@ -228,50 +333,6 @@ describe("the welcome screen's recent sessions", () => {
   })
 })
 
-describe("the recent sessions' runbook titles", () => {
-  const sessions = [saved(1, "brave-badger", "/work/deploy/runbook.mdx")]
-  const listingAs = (detailed: () => unknown) =>
-    fakeMain((tag, payload) => {
-      if (tag !== "ListSavedSessions") return undefined
-      return (payload as { details?: boolean }).details === true
-        ? detailed()
-        : { sessions, more: false }
-    })
-  const titled = () => ({
-    sessions: [{ ...sessions[0], title: "Launch a new\u202E service" }],
-    more: false,
-  })
-  const row = () => screen.findByRole("button", undefined, { timeout: 3000 })
-
-  it("are shown in place of the folders' names", async () => {
-    await draw(listingAs(titled))
-    expect((await row()).textContent).toStartWith("Launch a newU+202E service (brave-badger)")
-    expect((await row()).getAttribute("title")).toBe(
-      "Launch a new[U+202E] service (brave-badger)\n/work/deploy/runbook.mdx",
-    )
-  })
-
-  it.each([
-    ["never answer", () => new Promise(() => {})],
-    ["answer without one", () => ({ sessions, more: false })],
-    ["fail", () => fails({ _tag: "SessionsUnreadable", message: "Locked." })],
-  ])("give way to the folders' names when the details %s", async (_, detailed) => {
-    await draw(listingAs(detailed))
-    expect((await row()).textContent).toStartWith("deploy (brave-badger)")
-    expect(screen.queryByRole("alert")).toBeNull()
-  })
-
-  it("replace the folders' names when the details answer late", async () => {
-    const late = later()
-    await draw(listingAs(() => late.promise))
-    expect((await row()).textContent).toStartWith("deploy (brave-badger)")
-    late.answer(titled())
-    await waitFor(async () =>
-      expect((await row()).textContent).toStartWith("Launch a newU+202E service"),
-    )
-  })
-})
-
 const several = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, n) =>
     saved(from + n, `session-${from + n}`, `/work/r${from + n}/runbook.mdx`),
@@ -280,10 +341,7 @@ const several = (from: number, to: number) =>
 const named = (...numbers: number[]) => numbers.map((n) => `session-${n}`)
 
 const recentNames = () =>
-  screen
-    .queryAllByRole("region", { name: "Recent sessions" })
-    .flatMap((list) => within(list).getAllByRole("button"))
-    .map((button) => /\((.*)\)/.exec(button.textContent ?? "")?.[1])
+  sessionRows().map((button) => button.querySelector(".welcome-recent-session")?.textContent)
 
 const asksDetails = (payload: unknown) => (payload as { details?: boolean }).details === true
 
@@ -297,14 +355,6 @@ const answersArrive = () =>
       setTimeout(resolve, 10)
     })
   })
-
-const later = () => {
-  let answer: (value: unknown) => void = () => {}
-  const promise = new Promise((resolve) => {
-    answer = resolve
-  })
-  return { promise, answer }
-}
 
 describe("a session deleted in the Sessions dialog over the start screen", () => {
   const dialog = () => screen.getByRole("dialog", { name: "Sessions" })
@@ -376,21 +426,15 @@ describe("a session deleted in the Sessions dialog over the start screen", () =>
     await waitFor(() => expect(recentNames()).toEqual(named(1, 3)))
   })
 
-  it("leaves ten in Recent sessions, in the order they had, when more than ten are saved", async () => {
-    const { remove } = await startScreen(12)
-    expect(recentNames()).toEqual(named(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
+  it("leaves five in Recent sessions, in the order they had, when more than five are saved", async () => {
+    const { remove } = await startScreen(7)
+    expect(recentNames()).toEqual(named(1, 2, 3, 4, 5))
     await remove(4)
-    await waitFor(() => expect(recentNames()).toEqual(named(1, 2, 3, 5, 6, 7, 8, 9, 10, 11)))
+    await waitFor(() => expect(recentNames()).toEqual(named(1, 2, 3, 5, 6)))
   })
 
-  it("takes the Recent sessions heading with it when it was the last, and nothing else of the start screen", async () => {
+  it("takes the Recent sessions heading with it when it was the last, and shows the first-time form", async () => {
     const { remove } = await startScreen(2)
-    const heading = screen.getByRole("heading", { name: "Recent sessions" })
-    const list = heading.closest("section")
-    const page = list?.parentElement
-    const others = () => [...(page?.children ?? [])].filter((part) => part !== list)
-    const before = others().map((part) => part.outerHTML)
-    expect(before.length).toBeGreaterThan(1)
     await remove(1)
     await waitFor(() => expect(recentNames()).toEqual(named(2)))
     await remove(2)
@@ -398,7 +442,10 @@ describe("a session deleted in the Sessions dialog over the start screen", () =>
       expect(screen.queryByRole("heading", { name: "Recent sessions" })).toBeNull(),
     )
     await answersArrive()
-    expect([...(page?.children ?? [])].map((part) => part.outerHTML)).toEqual(before)
+    expect(screen.queryByText("All sessions…")).toBeNull()
+    expect(
+      screen.getByRole("heading", { name: "Open a runbook to get started.", hidden: true }),
+    ).toBeDefined()
   })
 
   it.each([
@@ -432,7 +479,7 @@ describe("a session deleted in the Sessions dialog over the start screen", () =>
 describe("the focus and what is said, around a deleted recent session", () => {
   const rowNamed = (n: number) =>
     within(screen.getByRole("region", { name: "Recent sessions" })).getByRole("button", {
-      name: new RegExp(`\\(session-${n}\\)`),
+      name: new RegExp(`session-${n}$`),
     })
 
   const startScreen = async (count: number) => {
@@ -510,6 +557,18 @@ describe("the focus and what is said, around a deleted recent session", () => {
     expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false)
   })
 
+  it("goes from All sessions…, gone with the last session, to the first button of the start screen", async () => {
+    const { user, requests, close, deleted } = await startScreen(1)
+    act(() => screen.getByRole("button", { name: "All sessions…" }).focus())
+    act(() => requests.switchSession())
+    const dialog = screen.getByRole("dialog", { name: "Sessions" })
+    await user.click(await within(dialog).findByRole("button", { name: "Delete session-1" }))
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }))
+    await deleted()
+    await close()
+    expect(document.activeElement).toBe(firstWay())
+  })
+
   it("stays on a row that wasn't deleted", async () => {
     const { deleteFrom, close, deleted } = await startScreen(3)
     await deleteFrom(1, 2)
@@ -535,9 +594,8 @@ describe("the focus and what is said, around a deleted recent session", () => {
   it("gives the whole of a session's name on hover, after its runbook's", async () => {
     const name = "w".repeat(63)
     await draw(listOf([saved(1, name, "/work/in\u202Efra/runbook.mdx")]))
-    const [button] = await screen.findAllByRole("button")
-    expect(button?.getAttribute("title")).toBe(
-      `in[U+202E]fra (${name})\n/work/in[U+202E]fra/runbook.mdx`,
+    expect((await firstRow()).getAttribute("title")).toBe(
+      `in[U+202E]fra\n${name}\n/work/in[U+202E]fra/runbook.mdx`,
     )
   })
 })
@@ -554,7 +612,13 @@ describe("the recent sessions, told that one was deleted", () => {
     })
     const requests = makeSessionRequests()
     const list = (
-      <RecentSessionsList engine={await clientOf(main)} requests={requests} onOpened={() => {}} />
+      <Welcome
+        engine={await clientOf(main)}
+        requests={requests}
+        openFromUrl={() => {}}
+        onOpened={() => {}}
+        version="0.36.0"
+      />
     )
     const { unmount } = render(strict ? <StrictMode>{list}</StrictMode> : list)
     await waitFor(() => expect(answers).toHaveLength(strict ? 2 : 1))
@@ -568,20 +632,20 @@ describe("the recent sessions, told that one was deleted", () => {
 
   it("drop it, and show the next in its place, before they are read again", async () => {
     const { answers, answer, deleted } = await readingInTurn()
-    await answer(0, several(1, 12))
+    await answer(0, several(1, 7))
     deleted(1)
-    expect(recentNames()).toEqual(named(2, 3, 4, 5, 6, 7, 8, 9, 10, 11))
+    expect(recentNames()).toEqual(named(2, 3, 4, 5, 6))
     await waitFor(() => expect(answers).toHaveLength(2))
   })
 
   it("show what is saved now once they are read again", async () => {
     const { answers, answer, deleted } = await readingInTurn()
-    await answer(0, several(1, 10))
+    await answer(0, several(1, 5))
     deleted(3)
-    expect(recentNames()).toHaveLength(TEN - 1)
+    expect(recentNames()).toHaveLength(SHOWN - 1)
     await waitFor(() => expect(answers).toHaveLength(2))
-    await answer(1, [...several(1, 2), ...several(4, 11)])
-    expect(recentNames()).toEqual(named(1, 2, 4, 5, 6, 7, 8, 9, 10, 11))
+    await answer(1, [...several(1, 2), ...several(4, 6)])
+    expect(recentNames()).toEqual(named(1, 2, 4, 5, 6))
   })
 
   it("keep the rest, and say nothing, when they can't be read again", async () => {

@@ -5,6 +5,17 @@ const KEEPS = "data-keeps-focus"
 /** For what takes the focus from an open dialog on purpose: the dialog closes and leaves it there. */
 export const KEEPS_FOCUS = { [KEEPS]: "" } as const
 
+const OVER = "data-over-others"
+
+/** For a dialog that opens over whatever is open, which stays open below it. */
+export const OVER_OTHERS = { [OVER]: "" } as const
+
+export const overOthers = (element: Element | null): boolean =>
+  element?.closest(`[${OVER}]`) != null
+
+export const overOthersUp = (): boolean =>
+  globalThis.document?.querySelector(`[${OVER}][role="dialog"]:not([data-state="closed"])`) != null
+
 export const keepsFocus = (element: Element | null): boolean =>
   element?.closest(`${DIALOG}, [role="menu"], [${KEEPS}]`) != null
 
