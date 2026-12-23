@@ -195,7 +195,7 @@ const stopOnInterrupt = <R extends Registry>(options: CliOptions<R>, stopping: s
     yield* options.interrupted.pipe(
       Effect.andThen(Console.error(`Stopping: ${stopping}. Press Ctrl-C again to stop at once.`)),
       Effect.andThen(Deferred.succeed(stop, undefined)),
-      Effect.forkScoped,
+      Effect.forkScoped({ startImmediately: true }),
     )
     return stop
   })
@@ -266,7 +266,7 @@ export const runCli = <R extends Registry>(
           const command = jsonCommand(commandPath, argv, options.env)
           if (command !== undefined && errors.length > 0) {
             const failure = badFlag(errors, argv, options.env)
-            yield* Console.error(describeFailure(failure, command))
+            yield* Console.error(describeFailure(failure, command, options.cwd))
             yield* Console.log(JSON.stringify(refusedReport(command, failure), null, 2))
           }
           return EXIT.failure
