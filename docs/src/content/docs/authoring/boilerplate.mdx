@@ -725,6 +725,63 @@ Like an `enum`'s `options`, an option can have a [label](#options), and the list
 
 The picker then waits for that block, and each value picked must be one of the options it output.
 
+### `x-suggest`
+
+Suggests values from a cloud sign-in in the runbook, for a `string` variable or for each entry of a `list`: the AWS accounts, Google Cloud projects or Azure subscriptions the login can use. The field still takes any text, so nobody has to pick from the list.
+
+```yaml
+variables:
+  - name: AccountId
+    type: string
+    x-suggest: { from: aws/account }
+  - name: RoleName
+    type: string
+    x-suggest: { from: aws/role, parent: "{{ .AccountId }}" }
+  - name: Region
+    type: string
+    x-suggest: { from: aws/region, prefill: current }
+```
+
+`from` names a provider and one of its lists, not a block, so a shared `boilerplate.yml` works with any runbook. The [`<Inputs>`](/authoring/blocks/inputs/#suggestions-from-a-sign-in) or [`<Template>`](/authoring/blocks/template/) block with the form names the sign-in block in `suggestFrom`, one for each provider:
+
+```mdx
+<AwsAuth id="aws" title="Sign in to AWS" />
+<Inputs id="config" path="forms/account" suggestFrom="aws" />
+```
+
+| Key | What it does |
+|-----|--------------|
+| `from` | The provider, `aws`, `google` or `azure`, and one of its lists, such as `aws/account`. Required. |
+| `value` | What the field takes: the item's `id`, the default, or its `name`. |
+| `parent` | Lists what is under this item of the list above, by its ID, such as the roles of one account. It can read another field or a block's output. Left out, the list is read under the item the user chose when signing in. |
+| `prefill` | `current` starts the field with the login's own item, such as the project it uses. Only for a `string` with no `default`. |
+
+`from` can name these:
+
+| `from` | What it suggests | `prefill: current` starts with |
+|--------|------------------|--------------------------------|
+| `aws/account` | The accounts the login can use | |
+| `aws/role` | The roles it can use in an account | |
+| `aws/region` | | The sign-in's region |
+| `google/project` | The projects the login can use | The project |
+| `google/region`, `google/zone` | | The sign-in's region or zone |
+| `google/principal` | | Who signed in |
+| `azure/tenant` | The tenants the login can use | The tenant |
+| `azure/subscription` | The subscriptions of a tenant | The subscription |
+| `azure/principal` | | Who signed in |
+
+A row that suggests nothing has no list: its field takes what is typed. A row with nothing in the last column takes no `prefill`: one there is a configuration error.
+
+For anything else, such as the VPCs of an account, list the values with a `<Command>` and give them to the field as [options from a block's output](#options-from-a-blocks-output).
+
+**The list.** It opens when the user goes to the field, and narrows as they type to the items whose name or ID holds the text. It shows 50 at a time. In a `list` field, each one picked is added, and picking it again takes it out. Until the user is signed in, a link to the sign-in block stands in its place. A list the provider refuses says why, and the field takes what is typed.
+
+**A prefilled field** shows its value as a [linked value](#defaults-that-use-other-variables), yellow until the user signs in. It follows the login, so it changes when the user picks another project, and it is empty when the login has none. The user can click the **X** to pick another value or type one, and **Reset** links the field again.
+
+An AI agent gets no list. A [runbook test](/authoring/testing/) reads none either: when the step of the sign-in block expects `skip`, a prefilled field gets no value, so set it in the test's `inputs`: until each has one, the blocks that read the form, and a `<Template>` with such a field in its own form, are blocked.
+
+A sensitive variable, a `list` with [`x-options`](#x-options) or [`x-schema`](#x-schema), and any other type can't have `x-suggest`: each is a configuration error. An `x-suggest` whose provider no block in `suggestFrom` has is a warning, and the field is a plain one. The Boilerplate CLI ignores `x-suggest`.
+
 ### `x-schema`
 
 A `map` variable collects key-value pairs where each value is a string. When each key needs several values, such as an email address, account ID, and name for each AWS account, give the map an `x-schema`. Runbooks then renders a structured form for each entry:

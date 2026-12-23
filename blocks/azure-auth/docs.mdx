@@ -189,6 +189,18 @@ Reference them with `{{ .outputs.azure.AZURE_PRINCIPAL_NAME }}`. The tenant and 
 Earlier versions also published `AZURE_CONFIG_DIR`, `AZURE_EXTENSION_DIR`, `ARM_USE_CLI`, the client secret, the certificate's path and `__AUTHENTICATED`. The configuration directory holds the sign-in, and is as good as it to whatever reads it, so none of these is an output now. To wait for the block, name it in `envFrom`.
 </Aside>
 
+## What forms can suggest
+
+A form field can suggest what this login can use, with [`x-suggest`](/authoring/boilerplate/#x-suggest), when the form's block names this one in `suggestFrom`. The tenants and subscriptions are the ones the block shows when the user chooses them, read for the person at the window only.
+
+| `from` | What it suggests | `prefill: current` starts with |
+|--------|------------------|--------------------------------|
+| `azure/tenant` | The tenants the sign-in can use | `AZURE_TENANT_ID`, or `AZURE_TENANT_NAME` with `value: name` |
+| `azure/subscription` | The subscriptions in the tenant `parent` names, else in the one signed in to | `AZURE_SUBSCRIPTION_ID`, or `AZURE_SUBSCRIPTION_NAME` with `value: name` |
+| `azure/principal` | | `AZURE_PRINCIPAL_NAME` |
+
+A tenant the Azure CLI isn't signed in to lists no subscriptions, and the list says why. A tenant-level sign-in has no subscription, so a field that starts with it is empty.
+
 ## Azure Government
 
 Set `cloud="usgovernment"` to sign in to Azure Government:

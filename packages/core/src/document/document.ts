@@ -200,7 +200,7 @@ export const SharedProps = Schema.Struct({
   suggestFrom: Schema.optionalKey(
     OneOrMoreIds.annotate({
       description:
-        "ID of a sign-in block, or an array of IDs with one block per provider, that the form's `x-suggest` fields name by provider. The form never waits for it. What reads a field with `prefill: current` waits until the sign-in, or what is typed, gives the field its value.",
+        "ID of a sign-in block, or an array of IDs with one block per provider, that the form's `x-suggest` fields name by provider. The form never waits for it. What reads the form waits until each field with `prefill: current` has a value, from the sign-in or typed.",
     }),
   ),
   envFrom: Schema.optionalKey(

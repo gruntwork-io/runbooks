@@ -8,6 +8,8 @@ tests:
       config.Account: "123456789012"
       config.Region: eu-west-1
       config.Project: my-project
+      config.Tenant: my-tenant
+      config.Subscription: my-subscription
       config.Signer: someone@example.com
     steps:
       - block: config
@@ -19,3 +21,11 @@ tests:
             block: deploy
             output: seen
             value: 123456789012/eu-west-1/my-project/someone@example.com
+  - name: with no sign-in, the form is submitted and what reads it waits for its prefilled fields
+    inputs:
+      config.Account: "123456789012"
+    steps:
+      - block: config
+        expect: success
+      - block: deploy
+        expect: blocked
