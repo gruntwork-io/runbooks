@@ -3,7 +3,6 @@ import { flushSync } from "react-dom"
 import {
   type Dispatch,
   type Key,
-  type MouseEvent,
   type ReactNode,
   type Ref,
   type SetStateAction,
@@ -248,19 +247,6 @@ export function usePages(
     )
   }
 
-  const onClick = (event: MouseEvent) => {
-    if (!paged || event.defaultPrevented || !(event.target instanceof Element)) return
-    const href = event.target.closest("a[href^='#']")?.getAttribute("href")
-    if (href == null) return
-    let id: string
-    try {
-      id = decodeURIComponent(href.slice(1))
-    } catch {
-      return
-    }
-    if (linked.show(id, "start", false)) event.preventDefault()
-  }
-
   const shown = pages[current]
   const moves: PageMoves | undefined =
     paged && shown !== undefined
@@ -295,7 +281,6 @@ export function usePages(
     unfolded,
     moves,
     moved,
-    onClick,
   }
 }
 

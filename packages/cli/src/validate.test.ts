@@ -47,6 +47,13 @@ describe("runbooks validate", () => {
     expect(run.stderr).toBe("")
   })
 
+  it("says nothing of a link to a place the runbook doesn't have", async () => {
+    runbook("links", `${GOOD}\nSee the [plan](#no-such-heading).\n`)
+    const run = await validate(["links"])
+    expect(run.code).toBe(EXIT.success)
+    expect(run.stdout).not.toContain("no-such-heading")
+  })
+
   it("prints each configuration error at its line and column, and fails", async () => {
     runbook("bad", BAD_PROP)
     const run = await validate(["bad/runbook.mdx"])

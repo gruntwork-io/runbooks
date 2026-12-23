@@ -10,13 +10,12 @@ import {
   TriangleAlert,
 } from "lucide-react"
 import { type ComponentType, type PointerEvent, type ReactNode, useContext } from "react"
-import { flushSync } from "react-dom"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { ignoreHeldKey } from "../heldKey.ts"
 import type { Published } from "../palette/commands.ts"
 import { WindowCommandsContext } from "../palette/windowCommands.ts"
 import { ScriptText } from "../scriptText.tsx"
-import { landOnHeading, landOnStep } from "../step.ts"
+import { goToPage, landOnHeading, landOnStep } from "../step.ts"
 import { capitalized, type ChapterRow, type ContentsRow, type Sign, type StepRow } from "./rows.ts"
 
 const SIGNS: Readonly<Record<Sign, { readonly icon: LucideIcon; readonly words: string }>> = {
@@ -120,8 +119,7 @@ function choose(published: Published, row: ContentsRow): void {
   ignoreHeldKey()
   if (row.kind === "step") return landOnStep(published, row.index, "info")
   if (row.kind === "section") return landOnHeading(published, row.section)
-  published.files?.revealRunbook()
-  flushSync(() => published.navigation?.pages?.goTo(row.page))
+  goToPage(published, row.page)
 }
 
 export function ContentsRows({

@@ -157,7 +157,39 @@ describe("the runbook's sections", () => {
       ...Schema.encodeSync(DocumentView)(DOCUMENT),
       tree: { type: "root", children: [{ type: "paragraph", children: [text("Text.")] }] },
     })
-    expect(sectionsOf(empty)).toEqual({ list: [], ids: new Map() })
+    const { list, all, ids } = sectionsOf(empty)
+    expect([list, all, ids]).toEqual([[], [], new Map()])
+  })
+
+  it("know every heading, those in steps too, with what is around each and each block", () => {
+    const nested = Schema.decodeUnknownSync(DocumentView)({
+      ...Schema.encodeSync(DocumentView)(DOCUMENT),
+      tree: {
+        type: "root",
+        children: [
+          at(
+            0,
+            at(
+              1,
+              at(2, heading(2, text("In a step")), {
+                type: "footnoteDefinition",
+                identifier: "a",
+              }),
+            ),
+          ),
+          heading(2, text("After")),
+        ],
+      },
+    })
+    const { list, all, blocks, footnotes } = sectionsOf(nested)
+    const spot = { page: 0, around: [0, 1, 2], steps: [2] }
+    expect(list.map(({ id }) => id)).toEqual(["runbook-section-0"])
+    expect(all).toEqual([
+      { id: "runbook-section-step-0", level: 2, text: "In a step", within: [1, 2], ...spot },
+      { id: "runbook-section-0", level: 2, text: "After", around: [], steps: [] },
+    ])
+    expect(blocks.get(2)).toEqual({ page: 0, around: [0, 1], steps: [] })
+    expect([...footnotes]).toEqual([["user-content-fn-a", spot]])
   })
 
   it("give each heading its id in the window, and no other heading an id", () => {
@@ -214,7 +246,7 @@ describe("the runbook's sections", () => {
       ["Deploy", "runbook-section-1"],
       ["Aside", "runbook-section-part-0"],
       ["  ", ""],
-      ["Its own", ""],
+      ["Its own", "runbook-section-step-0"],
       ["Verify", "runbook-section-2"],
       ["End", "runbook-section-3"],
     ])

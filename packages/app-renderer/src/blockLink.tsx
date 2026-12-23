@@ -3,16 +3,19 @@ import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
 import { bringIntoView } from "./scrolling.ts"
 
-export type Target = string | number
+/** An element, its id, or the index of a step's or a chapter's block. */
+export type Target = string | number | HTMLElement
 
 export interface Pages {
   readonly show: (target: Target, position: ScrollLogicalPosition, focus: boolean) => boolean
 }
 
-export const elementOf = (document: Document, target: Target): HTMLElement | null =>
-  typeof target === "string"
-    ? document.getElementById(target)
-    : document.querySelector<HTMLElement>(`[data-block-index="${target}"]`)
+export function elementOf(document: Document, target: Target): HTMLElement | null {
+  if (typeof target === "string") return document.getElementById(target)
+  if (typeof target === "number")
+    return document.querySelector<HTMLElement>(`[data-block-index="${target}"]`)
+  return target.isConnected ? target : null
+}
 
 export const PagesContext = createContext<Pages>({ show: () => false })
 

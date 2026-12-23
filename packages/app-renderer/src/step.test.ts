@@ -156,6 +156,36 @@ describe("landing on a heading", () => {
     expect(document.activeElement).toBe(document.body)
   })
 
+  const undrawn = (id: string) => `<h2 id="${id}">Here</h2>`
+  const step = (index: number, inside = "") =>
+    `<section data-block-index="${index}">${inside}</section>`
+  it.each([
+    ["inside a step that isn't done or can't run", step(1) + step(2), "2"],
+    ["in a done step that is folded", step(1, step(2, undrawn("h"))), "2"],
+    ["in a note that is closed, in a step that is drawn", step(1), "1"],
+  ])("lands on the nearest step that is drawn for one %s", (_, html, index) => {
+    watched(html)
+    const heading = document.getElementById("h")
+    if (heading !== null) heading.checkVisibility = () => false
+    landOnHeading(paged(), { ...section, steps: [1, 2] })
+    expect(document.activeElement?.getAttribute("data-block-index")).toBe(index)
+    expect(log).not.toContain("start of 1")
+  })
+
+  it("lands a block that isn't on the page on the step around it, as for a heading", () => {
+    watched(step(1))
+    const given = paged()
+    const navigation = { ...given.navigation, blockAt: () => ({ target: 7, page: 3, steps: [1] }) }
+    landOnStep({ ...given, navigation }, 7, "info")
+    expect(document.activeElement).toBe(document.querySelector("section"))
+  })
+
+  it("goes to the chapter's start where no step around is drawn either", () => {
+    watched("")
+    landOnHeading(paged(), { ...section, steps: [1, 2] })
+    expect(log).toContain("start of 1")
+  })
+
   it("flashes a small heading mostly outside its edge, which has no room below the letters", () => {
     watched(`<h3 id="h">Here</h3>`)
     scrolls()

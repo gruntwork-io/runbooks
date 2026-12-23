@@ -388,7 +388,8 @@ describe("the introduction of a runbook with chapters", () => {
       fireEvent.click(screen.getByRole("link", { name: "Ask again" }))
     })
     expect(folded()).toEqual([false, false])
-    expect(asked).toEqual(["Who to ask"])
+    // As the introduction unfolds, and again by the landing.
+    expect(asked).toEqual(["Who to ask", "Who to ask"])
     expect(screen.getByText("Part 2 of 2")).toBeDefined()
   })
 

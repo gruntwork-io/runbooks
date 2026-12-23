@@ -323,6 +323,11 @@ describe("the rows of the contents list", () => {
     expect(told(rowsOf(documentOf([step("a")], [at(0)])))).toEqual(["- a"])
   })
 
+  it("gives a heading inside a step no row, though it has an id", () => {
+    const document = documentOf([step("a")], [heading(2, "Out"), at(0, heading(2, "In the step"))])
+    expect(told(rowsOf(document))).toEqual(["# Out", "- a"])
+  })
+
   it.each([[[]], [[heading(1, "Title"), heading(2, "Only")]]])(
     "is none without steps and with fewer than two rows (%#)",
     (tree) => {

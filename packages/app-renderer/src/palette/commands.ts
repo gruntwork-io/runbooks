@@ -35,6 +35,7 @@ import { filesCommands, type GeneratedFilesShown } from "../files/commands.ts"
 import { find, findInPage } from "../find/commands.ts"
 import { logsCommands, type SessionLogs } from "../logs/commands.ts"
 import type { PageMoves } from "../pages.tsx"
+import type { Destination } from "../step.ts"
 import type { SessionRequests } from "../sessions/requests.ts"
 import { sessionCommands } from "../sessions/windowCommands.ts"
 import { sendAppCommand, systemCommands } from "../system/commands.ts"
@@ -111,6 +112,8 @@ export interface Navigation {
   readonly jump: (section: Section) => void
   readonly pages: PageMoves | undefined
   readonly showHidden: Pages["show"]
+  /** Where a block is, to land on it. */
+  readonly blockAt?: (index: number) => Destination
 }
 
 export interface Published {

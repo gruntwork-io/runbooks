@@ -13,6 +13,8 @@ import {
 } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { IssuesBar } from "./issues.tsx"
+import { placesOf } from "./links/names.ts"
+import { PlacesContext } from "./links/placeLink.tsx"
 import { lendFocus } from "./lendFocus.ts"
 import { Markdown, unknownParts } from "./markdown.tsx"
 import { useNext } from "./nextStep.tsx"
@@ -82,6 +84,7 @@ export function Runbook({
   const instructionMode = useInstructionMode()
   const pages = usePages(document, runbookNameOf(document.title, session.path)?.name, place)
   const sections = sectionsOf(document)
+  const places = { find: placesOf(document, sections), sections }
   const article = useReturning({
     session: session.session,
     document,
@@ -93,7 +96,10 @@ export function Runbook({
   })
   const shownViews = useShownViews()
   const listed = shownSections(sections.list, shownViews, instructionMode)
-  usePublished("navigation", navigationOf(listed, pages.moves, pages.pages))
+  usePublished(
+    "navigation",
+    navigationOf(listed, pages.moves, pages.pages, document, sections.blocks),
+  )
   const progress = useProgress(opened)
   const next = useNext(document, progress)
   const rows = contentsRowsOf({
@@ -122,21 +128,19 @@ export function Runbook({
             {`This window can't show ${hidden === 1 ? "1 part" : `${hidden} parts`} of the runbook yet, so it shows their text: ${unknown.map(([label, count]) => `${label} (${count})`).join(", ")}.`}
           </p>
         )}
-        <div
-          className="runbook-body"
-          style={{ display: "flow-root", overflowY: "clip" }}
-          onClick={pages.onClick}
-        >
+        <div className="runbook-body" style={{ display: "flow-root", overflowY: "clip" }}>
           <div style={{ transform: "translate(0)" }}>
             <TrustAsked document={document}>
-              <Markdown
-                document={document}
-                runbook={session.path}
-                session={session.session}
-                page={pages.draw}
-                arrange={pages.arrange}
-                sections={sections.ids}
-              />
+              <PlacesContext value={places}>
+                <Markdown
+                  document={document}
+                  runbook={session.path}
+                  session={session.session}
+                  page={pages.draw}
+                  arrange={pages.arrange}
+                  sections={sections.ids}
+                />
+              </PlacesContext>
             </TrustAsked>
           </div>
         </div>

@@ -644,14 +644,17 @@ describe("a runbook's pages", () => {
     }
   })
 
-  it("shows the page a fragment link goes to, then scrolls to its target, and leaves focus on the link", async () => {
-    const user = userEvent.setup()
+  it("shows the page a link in the text to a step goes to, then scrolls the step to the middle and focuses it", async () => {
     page()
     const link = screen.getByRole("link", { name: "To third" })
-    const asked = await scrolls(() => user.click(link))
+    const asked = await scrolls(() => {
+      fireEvent.click(link)
+    })
     expect(position()).toBe("Part 3 of 3 · Three")
-    expect(asked).toEqual([["runbook-block-third", { behavior: "smooth", block: "start" }]])
-    expect(globalThis.document.activeElement).toBe(link)
+    // As its chapter comes on screen, and again by the landing.
+    const middle = ["runbook-block-third", { behavior: "smooth", block: "center" }] as const
+    expect(asked).toEqual([middle, middle])
+    expect(inFocus()?.id).toBe("runbook-block-third")
   })
 
   it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle and focuses it, as the link's own page is hidden now", async () => {

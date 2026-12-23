@@ -102,7 +102,7 @@ const documentOf = (...children: TreeNode[]) =>
     warnings: [],
   })
 
-const intro = [heading("Welcome"), { type: "link", url: "#nowhere", children: [text("Elsewhere")] }]
+const intro = [heading("Welcome"), { type: "link", url: "#welcome", children: [text("Elsewhere")] }]
 const after = [heading("Notes"), heading("Notes"), outside!]
 const chapterOne = at(0, first!, heading("Notes"), heading("Notes"), second!)
 const chapterTwo = at(1, heading("Rollback plan"), third!)

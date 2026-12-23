@@ -14,7 +14,8 @@ import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { findOpens } from "./find/matches.ts"
 import { BlockFrame } from "./frame.tsx"
 import { NO_TICKS, useInstructionMode, useShownViews, useTicking } from "./following.ts"
-import { textOf } from "./palette/sections.ts"
+import { FootnoteLink, PlaceLink, Unlinked } from "./links/placeLink.tsx"
+import { footnoteId, textOf } from "./palette/sections.ts"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 
 type TreeNode = DocumentView["tree"]
@@ -495,13 +496,13 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
     case "table":
       return table(tree, part, key, walk)
     case "link":
-      return link(part.url, part.title, children(tree, walk), key, holdsBlock(tree))
+      return link(part.url, part.title, tree, key, walk)
     case "linkReference": {
       const definition = walk.definitions.get(part.identifier)
       return definition === undefined ? (
         <Fragment key={key}>{children(tree, walk)}</Fragment>
       ) : (
-        link(definition.url, definition.title, children(tree, walk), key, holdsBlock(tree))
+        link(definition.url, definition.title, tree, key, walk)
       )
     }
     case "image":
@@ -510,14 +511,19 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
       return image(part.alt, walk.definitions.get(part.identifier)?.url ?? "", key, walk)
     case "definition":
       return null
-    case "footnoteReference":
+    case "footnoteReference": {
+      const id = footnoteId(part.identifier)
+      const number = <ScriptText text={part.label ?? part.identifier} oneLine />
       return (
         <sup key={key}>
-          <a href={`#${footnoteId(part.identifier)}`}>
-            <ScriptText text={part.label ?? part.identifier} oneLine />
-          </a>
+          {walk.runbook === undefined ? (
+            <a href={`#${id}`}>{number}</a>
+          ) : (
+            <FootnoteLink id={id}>{number}</FootnoteLink>
+          )}
         </sup>
       )
+    }
     case "footnoteDefinition":
       return (
         <div key={key} className="footnote" id={footnoteId(part.identifier)}>
@@ -562,8 +568,6 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
     }
   }
 }
-
-const footnoteId = (identifier: string) => `user-content-fn-${markedOneLine(identifier)}`
 
 function list(
   tree: TreeNode,
@@ -661,32 +665,32 @@ function table(
 function link(
   url: string,
   title: string | null | undefined,
-  content: ReactNode,
+  tree: TreeNode,
   key: number,
-  holding: boolean,
+  walk: Walk,
 ): ReactNode {
-  const target = holding ? undefined : linkTarget(url)
-  if (target !== undefined)
+  const target = holdsBlock(tree) ? undefined : linkTarget(url)
+  const content = children(tree, walk)
+  if (target === undefined)
     return (
-      <a
-        key={key}
-        href={target}
-        title={typeof title === "string" ? markedInvisible(title) : undefined}
-      >
+      <Unlinked key={key} reason={url}>
         {content}
-      </a>
+      </Unlinked>
+    )
+  if (target.startsWith("#") && walk.runbook !== undefined)
+    return (
+      <PlaceLink key={key} href={target} title={title}>
+        {content}
+      </PlaceLink>
     )
   return (
-    <span key={key} className="unlinked">
+    <a
+      key={key}
+      href={target}
+      title={typeof title === "string" ? markedInvisible(title) : undefined}
+    >
       {content}
-      {url === "" ? null : (
-        <span className="unlinked-url">
-          {" ("}
-          <ScriptText text={url} oneLine />
-          {")"}
-        </span>
-      )}
-    </span>
+    </a>
   )
 }
 
@@ -803,13 +807,7 @@ function element(
   walk: Walk,
 ): ReactNode {
   if (name === "a")
-    return link(
-      stringProp(props, "href") ?? "",
-      stringProp(props, "title"),
-      children(tree, walk),
-      key,
-      holdsBlock(tree),
-    )
+    return link(stringProp(props, "href") ?? "", stringProp(props, "title"), tree, key, walk)
   if (AROUND_NO_BLOCK.has(name) && holdsBlock(tree))
     return <Fragment key={key}>{children(tree, walk)}</Fragment>
   const kind = MEDIA.get(name)

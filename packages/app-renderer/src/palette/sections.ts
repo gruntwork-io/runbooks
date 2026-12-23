@@ -1,4 +1,4 @@
-import type { DocumentView, ShownView } from "@runbooks/core/protocol"
+import { type DocumentView, markedOneLine, type ShownView } from "@runbooks/core/protocol"
 import { holdsSections, pageOf } from "../byClass.ts"
 
 type TreeNode = DocumentView["tree"]
@@ -12,10 +12,29 @@ export interface Section {
   readonly within?: ReadonlyArray<number>
 }
 
+/** Where something stands in the runbook. */
+export interface Spot {
+  readonly page?: number
+  /** The blocks around it, from the outside in. */
+  readonly around: ReadonlyArray<number>
+  /** Those of them that are steps. */
+  readonly steps: ReadonlyArray<number>
+}
+
+export type Heading = Section & Spot
+
 export interface Sections {
   readonly list: ReadonlyArray<Section>
+  /** Every heading with a text, those inside steps too. */
+  readonly all: ReadonlyArray<Heading>
   readonly ids: ReadonlyMap<TreeNode, string>
+  readonly blocks: ReadonlyMap<number, Spot>
+  /** The footnotes the runbook's text defines, by element id. */
+  readonly footnotes: ReadonlyMap<string, Spot>
 }
+
+export const footnoteId = (identifier: string): string =>
+  `user-content-fn-${markedOneLine(identifier)}`
 
 const sectionId = (place: number): string => `runbook-section-${place}`
 
@@ -43,38 +62,59 @@ export function textOf(node: TreeNode): string {
   return (node.children ?? []).map(textOf).join("")
 }
 
-interface Around {
-  readonly page?: number
+interface Around extends Spot {
+  /** The display blocks around, but for the chapter. */
   readonly within: ReadonlyArray<number>
   /** Whether a block that isn't a chapter is around, which gives an id of the other form. */
   readonly inPart: boolean
+  /** Whether a block whose headings aren't the runbook's own is around. */
+  readonly inStep: boolean
 }
+
+const spotOf = ({ page, around, steps }: Around): Spot => ({
+  ...(page === undefined ? {} : { page }),
+  around,
+  steps,
+})
 
 export function sectionsOf(document: Pick<DocumentView, "tree" | "blocks">): Sections {
   const list: Section[] = []
+  const all: Heading[] = []
   const ids = new Map<TreeNode, string>()
-  // Counted apart, so a heading in a part doesn't renumber the others.
+  const blocks = new Map<number, Spot>()
+  const footnotes = new Map<string, Spot>()
+  // Counted apart, so a heading in a part or a step doesn't renumber the others.
   let plain = 0
   let parts = 0
+  let stepped = 0
   const visit = (node: TreeNode, around: Around, atRoot: boolean) => {
     if (node.type === "block") {
       const index = node["index"]
       const block = typeof index === "number" ? document.blocks[index] : undefined
       let inside = around
       if (block !== undefined) {
-        if (!holdsSections(block)) return
+        blocks.set(block.index, spotOf(around))
         const chapter = pageOf(block) !== undefined
-        inside =
-          chapter && atRoot
-            ? { ...around, page: block.index }
+        inside = {
+          ...around,
+          around: [...around.around, block.index],
+          inStep: around.inStep || !holdsSections(block),
+          steps: block.step ? [...around.steps, block.index] : around.steps,
+          ...(chapter && atRoot
+            ? { page: block.index }
             : {
-                ...around,
                 within: [...around.within, block.index],
                 inPart: around.inPart || !chapter,
-              }
+              }),
+        }
       }
       for (const child of node.children ?? []) visit(child, inside, false)
       return
+    }
+    const identifier = node["identifier"]
+    if (node.type === "footnoteDefinition" && typeof identifier === "string") {
+      const id = footnoteId(identifier)
+      if (!footnotes.has(id)) footnotes.set(id, spotOf(around))
     }
     const level = levelOf(node)
     if (level === undefined) {
@@ -83,20 +123,26 @@ export function sectionsOf(document: Pick<DocumentView, "tree" | "blocks">): Sec
     }
     const text = textOf(node).trim()
     if (text === "") return
-    const { page, within, inPart } = around
-    const id = inPart ? `runbook-section-part-${parts++}` : sectionId(plain++)
-    list.push({
+    const { page, within, inPart, inStep } = around
+    const id = inStep
+      ? `runbook-section-step-${stepped++}`
+      : inPart
+        ? `runbook-section-part-${parts++}`
+        : sectionId(plain++)
+    const section: Section = {
       id,
       level,
       text,
       ...(page === undefined ? {} : { page }),
       ...(within.length === 0 ? {} : { within }),
-    })
+    }
+    if (!inStep) list.push(section)
+    all.push({ ...section, ...spotOf(around) })
     ids.set(node, id)
   }
-  const outside: Around = { within: [], inPart: false }
+  const outside: Around = { around: [], steps: [], within: [], inPart: false, inStep: false }
   for (const child of document.tree.children ?? []) visit(child, outside, true)
-  return { list, ids }
+  return { list, all, ids, blocks, footnotes }
 }
 
 /** The headings whose part shows. A closed `<details>` and the folded introduction count as shown. */

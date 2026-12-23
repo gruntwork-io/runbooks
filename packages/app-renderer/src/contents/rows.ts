@@ -146,7 +146,8 @@ function sectionsShown({ sections, listed }: RowsSource) {
   }
 }
 
-function rootPages({ tree, blocks }: RowsSource["document"]) {
+/** The chapters' blocks, in order. */
+export function rootPages({ tree, blocks }: RowsSource["document"]) {
   return (tree.children ?? []).flatMap((node) => {
     const index = node.type === "block" ? node["index"] : undefined
     const block = typeof index === "number" ? blocks[index] : undefined

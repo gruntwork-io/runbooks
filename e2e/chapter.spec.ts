@@ -495,7 +495,16 @@ test.describe("Chapter in the window", () => {
 
     await goToChapter(page, "Operate")
     await shown.getByRole("link", { name: "the sign-off" }).click()
-    await expect.poll(() => belowBar(page, frameOf(page, "signoff"))).toBe(8)
+    const signoff = frameOf(page, "signoff")
+    await expect(signoff).toBeFocused()
+    // A step lands in the middle of what is left 8 px under the bar.
+    const offCentre = async () => {
+      const framed = await boxOf(signoff)
+      const pane = await boxOf(paneOf(page))
+      const after = pane.y + pane.height - (framed.y + framed.height)
+      return Math.abs(Math.round((await belowBar(page, signoff)) - 8 - after))
+    }
+    await expect.poll(offCentre).toBeLessThanOrEqual(2)
 
     await test.step("Shift+Tab back to the bar leaves nothing focused behind it", async () => {
       await frameOf(page, "signoff").getByRole("button", { name: "Run", exact: true }).focus()
