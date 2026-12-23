@@ -24,7 +24,6 @@ import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import { azureTenantsNeeds, azureTenantsProp } from "@runbooks/core/domain/exec/scriptTask"
 import { memoryPluginProcess } from "@runbooks/core/plugin/memory"
 import type { BlockView, EngineClient } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -688,22 +687,15 @@ describe("AzureAuth's tenants", () => {
   })
 })
 
-describe("a task's azureTenants, checked against the AzureAuth in its envFrom", () => {
-  it("looks for the scope AzureAuth declares", () => {
-    expect(azureTenantsNeeds.scope).toBe(azureAuth.scope)
-  })
-
+describe("the tenants a task names in envFrom, checked against the block that lists them", () => {
+  const read = (...blocks: ReadonlyArray<string>) =>
+    parseRunbook(
+      blocks.join("\n\n"),
+      { ...REGISTRY, Needy: needy },
+      { file: RUNBOOK, appVersion: "0.31.0" },
+    )
   const errorsIn = (...blocks: ReadonlyArray<string>) =>
-    configErrors(
-      parseRunbook(
-        blocks.join("\n\n"),
-        { ...REGISTRY, Needy: needy },
-        {
-          file: RUNBOOK,
-          appVersion: "0.31.0",
-        },
-      ),
-    ).map((error) => ({
+    configErrors(read(...blocks)).map((error) => ({
       code: error.code,
       line: error.location.span.start.line,
       prop: error.location.prop,
@@ -712,87 +704,332 @@ describe("a task's azureTenants, checked against the AzureAuth in its envFrom", 
     }))
   const AZURE =
     '<AzureAuth id="azure" title="t" tenants={[{ role: "landing zone" }, { role: "billing", id: "{{ .outputs.pick.Id }}" }]} />'
+  const SECOND = '<AzureAuth id="second" title="t" tenants={[{ role: "billing" }]} />'
   const PICK = '<Run id="pick" outputs={["Id"]} />'
 
-  it("takes the roles the one AzureAuth in envFrom lists, however they are spelled, and one it names with azureAuthId", () => {
+  it("takes the names the block lists, however they are spelled, one as text, none, and two blocks each with its own", () => {
     expect(
       errorsIn(
         AZURE,
+        SECOND,
         PICK,
-        '<Needy id="a" envFrom={["azure"]} azureTenants={["Landing-Zone", "billing"]} />',
-        '<Needy id="b" azureAuthId="azure" azureTenants="billing" />',
-        '<Needy id="c" envFrom={["azure"]} azureTenants={[]} />',
-        '<Needy id="d" azureTenants={[]} />',
+        '<Needy id="a" envFrom={["pick", { id: "azure", tenants: ["Landing-Zone", "billing"] }]} />',
+        '<Needy id="b" envFrom={[{ id: "azure", tenants: "billing" }]} />',
+        '<Needy id="c" envFrom={[{ id: "azure", tenants: [] }]} />',
+        '<Needy id="d" envFrom={[{ id: "azure" }]} />',
+        '<Needy id="e" envFrom={[{ id: "azure", tenants: ["billing"] }, { id: "second", tenants: ["billing"] }]} />',
       ),
     ).toEqual([])
   })
 
-  it("is an error when envFrom names no AzureAuth, or two, at azureTenants", () => {
-    const errors = errorsIn(
-      AZURE,
-      '<AzureAuth id="second" title="t" tenants={[{ role: "billing" }]} />',
-      PICK,
-      '<Needy id="none" azureTenants={["billing"]} />',
-      '<Needy id="task_only" envFrom={["pick"]} azureTenants={["billing"]} />',
-      '<Needy id="both" envFrom={["azure", "second"]} azureTenants={["billing"]} />',
-    )
-    expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
-      ["noRoleSource", 7, "azureTenants"],
-      ["noRoleSource", 9, "azureTenants"],
-      ["noRoleSource", 11, "azureTenants"],
-    ])
-    expect(errors[0]?.message).toContain("envFrom")
-    expect(errors[2]?.message).toContain("azure")
-    expect(errors[2]?.message).toContain("second")
-  })
-
-  it("is an error for a role the AzureAuth does not list, naming the ones it does and the nearest", () => {
+  it("is an error for a name the block does not list, and for a list the block does not have", () => {
     const errors = errorsIn(
       AZURE,
       PICK,
       '<AzureAuth id="bare" title="t" />',
-      '<Needy id="typo" envFrom={["azure"]} azureTenants={["landing zone", "billng"]} />',
-      '<Needy id="bare_user" envFrom={["bare"]} azureTenants={["billing"]} />',
+      '<Needy id="typo" envFrom={[{ id: "azure", tenants: ["landing zone", "billng"] }]} />',
+      '<Needy id="bare_user" envFrom={[{ id: "bare", tenants: ["billing"] }]} />',
+      '<Needy id="other" envFrom={[{ id: "azure", tenant: ["billing"] }]} />',
+      '<Needy id="task" envFrom={[{ id: "pick", tenants: ["billing"] }]} />',
+      '<Needy id="twice" envFrom={["azure", { id: "azure", tenants: ["billing"] }]} />',
+      '<Needy id="gone" envFrom={[{ id: "nobody", tenants: ["billing"] }]} />',
     )
-    expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
-      ["unknownRole", 7, "azureTenants"],
-      ["unknownRole", 9, "azureTenants"],
+    expect(errors.map((e) => [e.code, e.line, e.prop, e.message, e.suggestion])).toEqual([
+      [
+        "unknownRole",
+        7,
+        "envFrom",
+        '`envFrom` on <Needy id="typo"> names "billng" in `tenants`, which <AzureAuth id="azure"> doesn\'t list. It lists: landing zone, billing.',
+        "billing",
+      ],
+      [
+        "unknownRole",
+        9,
+        "envFrom",
+        '`envFrom` on <Needy id="bare_user"> names "billing" in `tenants`, but <AzureAuth id="bare"> has no `tenants`. List it there first.',
+        undefined,
+      ],
+      [
+        "badProp",
+        11,
+        "envFrom",
+        '`envFrom` on <Needy id="other"> names `tenant` for <AzureAuth id="azure">, whose list is `tenants`.',
+        "tenants",
+      ],
+      [
+        "badProp",
+        13,
+        "envFrom",
+        '`envFrom` on <Needy id="task"> names `tenants` for <Run id="pick">, which has no list of its own to name from. Only a sign-in block with one has: <AzureAuth>\'s `tenants`. Name <Run id="pick"> by its id alone.',
+        undefined,
+      ],
+      [
+        "badProp",
+        15,
+        "envFrom",
+        expect.stringContaining('names "azure" more than once'),
+        undefined,
+      ],
+      ["missingReference", 17, "envFrom", expect.stringContaining("nobody"), undefined],
     ])
-    expect(errors[0]?.message).toContain("billng")
-    expect(errors[0]?.message).toContain("landing zone, billing")
-    expect(errors[0]?.suggestion).toBe("billing")
-    expect(errors[1]?.message).toContain("lists no tenants")
   })
 
-  it("checks the roles of a step, or of an AzureAuth, with another prop wrong", () => {
+  it.each([
+    ["3", 'the names the script needs are a list of text, such as ["landing zone"] (at 0.tenants)'],
+    ['[""]', 'a name has letters or digits, such as "landing zone" (at 0.tenants.0)'],
+    [
+      '["{{ .inputs.x }}"]',
+      "a name is written as it is, not as a `{{ }}`: Runbooks checks it when the runbook opens (at 0.tenants.0)",
+    ],
+    ['["billing"], accounts: ["a"]', "an entry takes `id` and one list of names (at 0.accounts)"],
+  ])("says what is wrong with an entry whose names are %s", (names, words) => {
+    const errors = errorsIn(
+      AZURE,
+      PICK,
+      `<Needy id="a" envFrom={[{ id: "azure", tenants: ${names} }]} />`,
+    )
+    expect(errors.map(({ code, line, prop, message }) => [code, line, prop, message])).toEqual([
+      ["badProp", 5, "envFrom", `the \`envFrom\` prop of <Needy>: ${words}`],
+    ])
+  })
+
+  it("checks the names of a step, or of an AzureAuth, with another prop wrong", () => {
     const errors = errorsIn(
       AZURE,
       PICK,
       '<AzureAuth id="broken" title="t" tenants={[{ role: "billing" }]} detectCredentials={5} />',
-      '<Needy id="step" envFrom={["azure"]} azureTenants="billng" note={5} />',
-      '<Needy id="user" envFrom={["broken"]} azureTenants="other" />',
+      '<Needy id="step" envFrom={[{ id: "azure", tenants: ["billng"] }]} note={5} />',
+      '<Needy id="user" envFrom={[{ id: "broken", tenants: ["other"] }]} />',
     )
     expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
       ["badProp", 5, "detectCredentials"],
-      ["unknownRole", 7, "azureTenants"],
+      ["unknownRole", 7, "envFrom"],
       ["badProp", 7, "note"],
-      ["unknownRole", 9, "azureTenants"],
+      ["unknownRole", 9, "envFrom"],
     ])
   })
 
-  it("says nothing of roles it cannot read: an AzureAuth's wrong tenants, a step's wrong azureTenants, and an envFrom beside a wrong shared prop", () => {
+  it("says nothing of names it cannot check: an AzureAuth's wrong tenants, and a wrong envFrom, which other wrong shared props don't hide", () => {
     const errors = errorsIn(
       AZURE,
       PICK,
       '<AzureAuth id="broken" title="t" tenants="billing" />',
-      '<Needy id="user" envFrom={["broken"]} azureTenants="billing" />',
-      '<Needy id="step" azureTenants={[5]} />',
-      '<Needy id="unread" envFrom={["azure"]} env={5} azureTenants="billing" />',
+      '<Needy id="user" envFrom={[{ id: "broken", tenants: ["billing"] }]} />',
+      '<Needy id="unread" envFrom={[{ id: "azure", tenants: ["billng"] }, 5]} />',
+      '<Needy id="read" envFrom={[{ id: "azure", tenants: ["billng"] }]} env={5} />',
     )
     expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
       ["badProp", 5, "tenants"],
-      ["badProp", 9, "azureTenants"],
+      ["badProp", 9, "envFrom"],
+      ["unknownRole", 11, "envFrom"],
       ["badProp", 11, "env"],
+    ])
+  })
+
+  it.each([
+    [
+      "5",
+      'it names a block, "login", or lists blocks, ["pick", "login"], or a sign-in with the names a script needs from its list, [{ id: "login", <list>: ["<name>"] }]',
+    ],
+    ['[{ tenants: ["billing"] }]', "Missing key (at 0.id)"],
+  ])("says what is wrong with an envFrom of %s", (envFrom, words) => {
+    const errors = errorsIn(AZURE, PICK, `<Needy id="a" envFrom={${envFrom}} />`)
+    expect(errors.map(({ code, line, prop, message }) => [code, line, prop, message])).toEqual([
+      ["badProp", 5, "envFrom", `the \`envFrom\` prop of <Needy>: ${words}`],
+    ])
+  })
+
+  describe("azureTenants, which envFrom holds now", () => {
+    const [OTHER, GITHUB, CLOUD] = [
+      '<AzureAuth id="az-two" title="t" tenants={[{ role: "billing" }]} />',
+      '<GitHubLogin id="gh" />',
+      '<AzureAuth id="az-one" title="t" tenants={[{ role: "landing zone" }, { role: "billing" }]} />',
+    ]
+
+    it.each([
+      [
+        "a sign-in in envFrom",
+        'envFrom={["pick", "az_one"]} azureTenants="billing"',
+        "`envFrom` and `azureTenants`",
+        '["pick", { id: "az_one", tenants: ["billing"] }]',
+      ],
+      [
+        "a sign-in in azureAuthId",
+        'envFrom={["pick"]} azureAuthId="az-one" azureTenants={["landing zone", "billing"]}',
+        "`envFrom`, `azureAuthId` and `azureTenants`",
+        '["pick", { id: "az-one", tenants: ["landing zone", "billing"] }]',
+      ],
+      [
+        "no sign-in named, and one on the page",
+        'azureTenants={["billing"]}',
+        "`azureTenants`",
+        '[{ id: "az-one", tenants: ["billing"] }]',
+      ],
+      [
+        "another sign-in named beside it",
+        'githubAuthId="gh" azureTenants={["billing"]} azureAuthId="az-one"',
+        "`githubAuthId`, `azureTenants` and `azureAuthId`",
+        '["gh", { id: "az-one", tenants: ["billing"] }]',
+      ],
+      [
+        "an entry that names a tenant already",
+        'envFrom={[{ id: "az-one", tenants: ["landing zone"] }]} azureTenants={["billing"]}',
+        "`envFrom` and `azureTenants`",
+        '[{ id: "az-one", tenants: ["landing zone", "billing"] }]',
+      ],
+    ])(
+      "gives the envFrom to write for %s, which then loads clean",
+      (_, written, replaced, envFrom) => {
+        const page = [PICK, GITHUB, CLOUD]
+        const result = read(...page, `<Needy id="a" ${written} />`)
+        const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+        expect(warnings.filter(({ code }) => code === "deprecatedProp")).toEqual([])
+        const errors = errorsIn(...page, `<Needy id="a" ${written} />`)
+        expect(errors.map(({ code, line, prop, message }) => [code, line, prop, message])).toEqual([
+          [
+            "badProp",
+            7,
+            "azureTenants",
+            `\`azureTenants\` is part of \`envFrom\` now. In place of ${replaced}, write envFrom={${envFrom}}.`,
+          ],
+        ])
+        expect(errorsIn(...page, `<Needy id="a" envFrom={${envFrom}} />`)).toEqual([])
+      },
+    )
+
+    const NAME_IT =
+      '`azureTenants` is part of `envFrom` now. Name the <AzureAuth> block that lists them in an entry of `envFrom`, with the names beside its id: { id: "<its id>", tenants: ["billing"] }.'
+
+    it.each([
+      ["no AzureAuth is on the page", [PICK], 'azureTenants={["billing"]}', NAME_IT],
+      ["two are, and it names neither", [CLOUD, OTHER], 'azureTenants={["billing"]}', NAME_IT],
+      [
+        "envFrom names both",
+        [CLOUD, OTHER],
+        'envFrom={["az-one", "az-two"]} azureTenants={["billing"]}',
+        NAME_IT,
+      ],
+      [
+        "it names nothing",
+        [CLOUD],
+        "azureTenants={[]}",
+        "`azureTenants` is part of `envFrom` now, and this one names nothing. Remove it.",
+      ],
+    ])("says what to do when %s", (_, page, written, message) => {
+      expect(
+        errorsIn(...page, `<Needy id="a" ${written} />`).map((error) => error.message),
+      ).toEqual([message])
+    })
+
+    it.each([
+      ["envFrom is wrong", 'envFrom={5} azureTenants={["billing"]}'],
+      [
+        "envFrom is wrong beside an older prop",
+        'envFrom={["pick", 5]} azureAuthId="az-one" azureTenants={["billing"]}',
+      ],
+      ["an older prop holds no block id", 'azureAuthId={5} azureTenants={["billing"]}'],
+      [
+        "envFrom names a block twice",
+        'envFrom={["az-one", { id: "az_one", tenants: ["landing zone"] }]} azureTenants={["billing"]}',
+      ],
+    ])("prints no envFrom that would lose a source, as when %s", (_, written) => {
+      const errors = errorsIn(CLOUD, PICK, `<Needy id="a" ${written} />`)
+      expect(errors.filter(({ prop }) => prop === "azureTenants").map((e) => e.message)).toEqual([
+        NAME_IT,
+      ])
+    })
+
+    const hidden = Array.from({ length: 20 }, (_, i) => String.fromCodePoint(0x202e).repeat(64 - i))
+
+    it.each([
+      [
+        "many entries have long ids",
+        Array.from({ length: 20 }, (_, i) => `${"p".repeat(98)}${i + 10}`),
+        ["billing"],
+        '["billing"]',
+      ],
+      ["the names alone are too long", [], hidden, '["<name>"]'],
+    ])("prints no envFrom, rather than a cut one, when %s", (_, steps, names, printed) => {
+      const page = [CLOUD, ...steps.map((step) => `<Run id="${step}" />`)]
+      const [error, ...others] = errorsIn(
+        ...page,
+        `<Needy id="a" envFrom={${JSON.stringify(steps)}} azureTenants={${JSON.stringify(names)}} />`,
+      )
+      expect(others).toEqual([])
+      expect(error?.message).toBe(NAME_IT.replace('["billing"]', printed))
+    })
+
+    it("prints the whole envFrom beside another shared prop that is wrong", () => {
+      const errors = errorsIn(
+        CLOUD,
+        PICK,
+        '<Needy id="a" envFrom={["pick"]} env={5} azureTenants={["billing"]} />',
+      )
+      expect(errors.map((error) => error.message)).toContain(
+        '`azureTenants` is part of `envFrom` now. In place of `envFrom` and `azureTenants`, write envFrom={["pick", { id: "az-one", tenants: ["billing"] }]}.',
+      )
+    })
+
+    it.each([
+      ["a quoted name", `azureTenants={['a "quoted" one']}`, 'a "quoted" one'],
+      ["a name with a backslash", String.raw`azureTenants={["a\\one"]}`, "a\\one"],
+      ["a name with a hidden character", String.raw`azureTenants={["a\u202Eone"]}`, "a\u202Eone"],
+      ["a name as long as a role's may be", `azureTenants="${"n".repeat(64)}"`, "n".repeat(64)],
+      ["an envFrom given as one text", 'envFrom="pick" azureTenants="billing"', "billing"],
+      ["a long id", `envFrom="${"i".repeat(100)}" azureTenants="billing"`, "billing"],
+    ])("prints an envFrom that reads back, for %s", (_, written, role) => {
+      const pages = [
+        `<AzureAuth id="az" title="t" tenants={[{ role: ${JSON.stringify(role)} }]} />`,
+        PICK,
+        `<Run id="${"i".repeat(100)}" />`,
+      ]
+      const [error] = errorsIn(...pages, `<Needy id="a" ${written} />`)
+      const printed = /write envFrom=\{(.*)\}\.$/.exec(error?.message ?? "")?.[1]
+      expect(printed).toBeDefined()
+      expect(printed).not.toContain("\u202E")
+      expect(errorsIn(...pages, `<Needy id="a" envFrom={${printed}} />`)).toEqual([])
+    })
+  })
+
+  it("takes no name in an entry for the id of a block: a sign-in only a name spells is one no block names", () => {
+    const result = read(
+      '<AzureAuth id="azure" title="t" tenants={[{ role: "spare" }]} />',
+      '<GitHubLogin id="spare" />',
+      '<Script id="step" command="ls" envFrom={[{ id: "azure", tenants: ["spare"] }]} />',
+      '<Script id="other" command="ls" />',
+    )
+    expect(configErrors(result)).toEqual([])
+    const warnings = result._tag === "Parsed" ? result.document.warnings : []
+    expect(warnings.map(({ code, location }) => [code, location.block?.id])).toEqual([
+      ["unusedSignIn", "spare"],
+    ])
+  })
+
+  it("counts the sign-in an entry names in a misspelled envFrom, and not one only a name there spells", () => {
+    const result = read(
+      '<AzureAuth id="azure" title="t" tenants={[{ role: "spare" }]} />',
+      '<GitHubLogin id="spare" />',
+      '<Script id="step" command="ls" envFrm={[{ id: "azure", tenants: ["spare"] }]} />',
+    )
+    expect(configErrors(result)).toEqual([])
+    const warnings = result._tag === "Parsed" ? result.document.warnings : []
+    expect(
+      warnings.flatMap(({ code, location }) =>
+        code === "unusedSignIn" ? [location.block?.id] : [],
+      ),
+    ).toEqual(["spare"])
+  })
+
+  it("keeps an entry's names in the envFrom a warning on an older prop gives", () => {
+    const result = read(
+      '<AzureAuth id="azure" title="t" tenants={[{ role: "billing" }]} />',
+      '<GitHubLogin id="gh" />',
+      '<Needy id="a" envFrom={[{ id: "azure", tenants: ["billing"] }]} githubAuthId="gh" />',
+    )
+    expect(configErrors(result)).toEqual([])
+    const warnings = result._tag === "Parsed" ? result.document.warnings : []
+    expect(warnings.map(({ message }) => message)).toEqual([
+      expect.stringContaining('envFrom={[{ id: "azure", tenants: ["billing"] }, "gh"]}'),
     ])
   })
 
@@ -844,20 +1081,24 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     `<Pick id="pick" value="${FABRIKAM}" />`,
   ].join("\n")
 
-  const signInAtContoso = (s: Opened) =>
+  const signInAtContoso = (s: Opened, block = "azure") =>
     Effect.gen(function* () {
-      yield* once(s, "azure", "SignedOut")
-      yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
-      yield* choose(s, "azure", "tenant", CONTOSO)
-      yield* choose(s, "azure", "subscription", null)
-      yield* once(s, "azure", "Ready")
+      yield* once(s, block, "SignedOut")
+      yield* act(s, block, { _tag: "SignIn", method: "cli", fields: {} })
+      yield* choose(s, block, "tenant", CONTOSO)
+      yield* choose(s, block, "subscription", null)
+      yield* once(s, block, "Ready")
     })
 
-  const rowsWhen = (s: Opened, until: (rows: ReadonlyArray<ReachRow>) => boolean) =>
+  const rowsWhen = (
+    s: Opened,
+    until: (rows: ReadonlyArray<ReachRow>) => boolean,
+    block = "azure",
+  ) =>
     Effect.map(
       viewWhen(
         s,
-        "azure",
+        block,
         asCredential,
         (view) =>
           view.credential?._tag === "Ready" &&
@@ -1250,7 +1491,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     )
 
   it("gives a run that names the block each role's tenant ID in AZURE_TENANT_<ROLE>, and none for a role not needed or not known yet", async () => {
-    const needy = '<Needy id="needy" envFrom={["azure"]} azureTenants={["landing zone"]} />'
+    const needy = '<Needy id="needy" envFrom={[{ id: "azure", tenants: ["landing zone"] }]} />'
     const known = await envOf(`${ROWS}\n\n${needy}`, ["pick"])
     expect(known).toEqual(
       shown({ TENANTS: `AZURE_TENANT_BILLING=${FABRIKAM} AZURE_TENANT_LANDING_ZONE=${CONTOSO}` }),
@@ -1269,8 +1510,8 @@ describe("AzureAuth's tenant rows, against the fake", () => {
 
   const NEEDS = [
     ROWS,
-    '<Needy id="billing_step" envFrom={["azure"]} azureTenants={["landing zone", "billing"]} />',
-    '<Needy id="own_step" envFrom={["azure"]} azureTenants={["landing zone"]} />',
+    '<Needy id="billing_step" envFrom={[{ id: "azure", tenants: ["landing zone", "billing"] }]} />',
+    '<Needy id="own_step" envFrom={[{ id: "azure", tenants: ["landing zone"] }]} />',
   ].join("\n\n")
 
   const statusOfBlock = (s: Opened, block: string) =>
@@ -1348,6 +1589,46 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     })
     expect(seen.view.outputs).toEqual({})
     expect(seen.after.slice(seen.before)).toEqual([{ level: "tenant", ids: [CONTOSO] }])
+  })
+
+  it("asks each of two sign-ins a step names tenants of, as it starts, and holds it for both", async () => {
+    const refused: Record<string, "needsSignIn"> = {}
+    const script: FakeScript = { ...AZURE_FAKE, reach: { level: "tenant", refused } }
+    const seen = await trusted(
+      [
+        `<AzureAuth id="azure" title="t" detectCredentials={false} tenants={[{ role: "billing", id: "${FABRIKAM}" }]} />`,
+        '<AzureAuth id="second" title="t" detectCredentials={false} tenants={[{ role: "landing zone" }]} />',
+        '<Needy id="both" envFrom={[{ id: "azure", tenants: ["billing"] }, { id: "second", tenants: ["landing zone"] }]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          for (const block of ["azure", "second"]) {
+            yield* signInAtContoso(s, block)
+            yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable", block)
+          }
+          const ready = yield* statusOfBlock(s, "both")
+          const before = reaches(s).length
+          refused[CONTOSO] = "needsSignIn"
+          refused[FABRIKAM] = "needsSignIn"
+          const result = yield* s.client.RunBlock({ session: s.session, block: blockId("both") })
+          return { ready, result, asked: reaches(s).slice(before) }
+        }),
+      {},
+      undefined,
+      script,
+    )
+    expect(seen.ready).toEqual({ _tag: "Idle" })
+    expect(seen.asked.map(({ params }) => params.ids)).toEqual([[FABRIKAM], [CONTOSO]])
+    expect(seen.result).toEqual({
+      _tag: "Refused",
+      reason: {
+        _tag: "Blocked",
+        by: [
+          { _tag: "TargetUnreachable", block: blockId("azure"), role: "billing" },
+          { _tag: "TargetUnreachable", block: blockId("second"), role: "landing zone" },
+        ],
+      },
+    })
   })
 
   it("checks the roles an agent's run needs again when the person approves it, and starts nothing for a tenant that stopped working", async () => {
@@ -1496,7 +1777,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
         '  { role: "billing", id: "{{ .outputs.pick.BillingTenantId }}", optional: true },',
         "]} />",
         `<Pick id="pick" value={${JSON.stringify(value)}} />`,
-        '<Needy id="needy" envFrom={["azure"]} azureTenants={["billing"]} />',
+        '<Needy id="needy" envFrom={[{ id: "azure", tenants: ["billing"] }]} />',
         '<Needy id="other" envFrom={["azure"]} />',
       ].join("\n")
 
@@ -1567,7 +1848,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     }
     const PROGRAM = [
       '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenants={[{ role: "landing zone" }]} />',
-      '<Needy id="needy" envFrom={["azure"]} azureTenants={["landing zone"]} />',
+      '<Needy id="needy" envFrom={[{ id: "azure", tenants: ["landing zone"] }]} />',
     ].join("\n")
 
     it("shows a row that says the id came from the sign-in and is too long, holds the step that needs it, and asks the provider nothing", async () => {
@@ -1920,7 +2201,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
 
   it("names a block once when the step depends on it and a role's id reads it too", async () => {
     const seen = await trusted(
-      `${ROWS}\n\n<Needy id="both" envFrom={["azure"]} dependsOn="pick" azureTenants={["billing"]} />`,
+      `${ROWS}\n\n<Needy id="both" envFrom={[{ id: "azure", tenants: ["billing"] }]} dependsOn="pick" />`,
       (s) =>
         Effect.gen(function* () {
           yield* signInAtContoso(s)
@@ -2050,7 +2331,7 @@ describe("a role that is not optional, whose id comes to nothing", () => {
   const FOR = [
     '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenants={[{ role: "billing", id: "{{ .outputs.pick.BillingTenantId }}" }]} />',
     '<Pick id="pick" value="" />',
-    '<Needy id="billing_step" envFrom={["azure"]} azureTenants={["billing"]} />',
+    '<Needy id="billing_step" envFrom={[{ id: "azure", tenants: ["billing"] }]} />',
   ].join("\n")
 
   it("says so in its row and holds the step that needs it, blocked by the tenant, rather than waiting for nothing", async () => {
@@ -2216,7 +2497,7 @@ const needy = defineTask({
   name: "Needy",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({ ...azureTenantsProp, note: Schema.optionalKey(Schema.String) }),
+  props: Schema.Struct({ note: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
@@ -2234,7 +2515,6 @@ const needy = defineTask({
         .join(" "),
     } as const),
   instruction: () => [],
-  reaches: azureTenantsNeeds,
 })
 
 const probe = defineTask({

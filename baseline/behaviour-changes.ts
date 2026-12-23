@@ -72,6 +72,7 @@ export type BehaviourChange =
   | "cliTokenFiles"
   | "signInPrefix"
   | "signInIds"
+  | "envFromTargets"
 
 interface Change {
   readonly before: string
@@ -528,6 +529,15 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "It is a configuration error when the runbook opens: an account ID is 12 digits, and a tenant ID is a GUID or a domain name. One that reads a value is checked once it is filled",
     unpinned:
       "No baseline fixture or old e2e spec writes one: testdata/feature-demos/azure-auth fills its tenantId from a form, and nothing in testdata/ sets ssoAccountId. blocks/aws-auth/block.test.ts and blocks/azure-auth/block.test.ts test it.",
+  },
+  envFromTargets: {
+    before:
+      "A Command or Check names the Azure tenants its script needs in azureTenants, and Runbooks finds the AzureAuth in envFrom that lists them",
+    after:
+      'It names them beside the sign-in\'s id in envFrom, as envFrom={[{ id: "azure", tenants: ["billing"] }]}. azureTenants is a configuration error that gives the envFrom to write',
+    unpinned:
+      "No baseline fixture or old e2e spec writes azureTenants. blocks/azure-auth/block.test.ts tests the error and the envFrom it gives.",
+    removes: ["Command.azureTenants", "Check.azureTenants"],
   },
 }
 

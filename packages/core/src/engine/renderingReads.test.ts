@@ -288,14 +288,13 @@ const needy = defineTask({
   name: "Needy",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({ roles: Schema.Array(Schema.String) }),
+  props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
-  reaches: { prop: "roles", scope: "aws", roles: (p) => p.roles },
   run: (_p, input) => scripted.run({ command: "" }, input),
   instruction: () => [],
 })
@@ -988,12 +987,13 @@ const needsRole = (optional: boolean, id = LABEL_ID, needed = "billing") =>
   page(
     source(),
     `<ReachLogin id="cloud" tenants={[{ role: "billing", id: ${JSON.stringify(id)}, optional: ${optional} }, { role: "audit", id: "fixed" }]} />`,
-    `<Needy id="gen" envFrom={["cloud"]} roles={["${needed}"]} />`,
+    `<Needy id="gen" envFrom={[{ id: "cloud", tenants: ["${needed}"] }]} />`,
   )
 
-const roleConfirmed = Effect.gen(function* () {
+const rolesConfirmed = Effect.fnUntraced(function* (...signIns: ReadonlyArray<string>) {
   const rb = yield* opened(["src"])
-  yield* rb.engine.actOnCredential({ ...rb.target("cloud"), action: { _tag: "Confirm" } })
+  for (const signIn of signIns)
+    yield* rb.engine.actOnCredential({ ...rb.target(signIn), action: { _tag: "Confirm" } })
   yield* settle
   expect((yield* rb.run())._tag).toBe("Started")
   yield* rb.ended()
@@ -1001,8 +1001,8 @@ const roleConfirmed = Effect.gen(function* () {
   return rb
 })
 
-const roleReady = Effect.gen(function* () {
-  const rb = yield* roleConfirmed
+const rolesReady = Effect.fnUntraced(function* (...signIns: ReadonlyArray<string>) {
+  const rb = yield* rolesConfirmed(...signIns)
   yield* shut
   yield* rb.set("src", { Name: "api" })
   // A sign-in reads submitted values: Submit again, which goes past a render that hasn't ended.
@@ -1019,7 +1019,7 @@ describe("a run that needs a role whose id renders", () => {
     await withEngine(
       needsRole(false),
       Effect.gen(function* () {
-        const rb = yield* roleConfirmed
+        const rb = yield* rolesConfirmed("cloud")
         yield* shut
         yield* rb.set("src", { Name: "api" })
         const running = yield* Effect.forkChild(rb.run())
@@ -1034,11 +1034,31 @@ describe("a run that needs a role whose id renders", () => {
     await withEngine(
       needsRole(false),
       Effect.gen(function* () {
-        const rb = yield* roleReady
+        const rb = yield* rolesReady("cloud")
         yield* rb.set("src", { Label: "typed" })
         const running = yield* Effect.forkChild(rb.run())
         yield* settle
         expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+      }),
+      { providers: { cloud: reaching("user") } },
+    )
+  })
+
+  it("waits for the id of a role of its second sign-in", async () => {
+    await withEngine(
+      page(
+        source(),
+        '<ReachLogin id="first" tenants={[{ role: "audit", id: "fixed" }]} />',
+        `<ReachLogin id="cloud" tenants={[{ role: "billing", id: ${JSON.stringify(LABEL_ID)} }]} />`,
+        '<Needy id="gen" envFrom={[{ id: "first", tenants: ["audit"] }, { id: "cloud", tenants: ["billing"] }]} />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* rolesReady("first", "cloud")
+        const running = yield* Effect.forkChild(rb.run())
+        yield* settle
+        expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+        yield* open
+        expect([(yield* Fiber.join(running))._tag, ran.length]).toEqual(["Started", 1])
       }),
       { providers: { cloud: reaching("user") } },
     )
@@ -1054,7 +1074,7 @@ describe("a run that needs a role whose id renders", () => {
       await withEngine(
         needsRole(optional),
         Effect.gen(function* () {
-          const rb = yield* roleReady
+          const rb = yield* rolesReady("cloud")
           const running = yield* Effect.forkChild(rb.run())
           yield* settle
           expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
@@ -1069,7 +1089,7 @@ describe("a run that needs a role whose id renders", () => {
       await withEngine(
         needsRole(optional),
         Effect.gen(function* () {
-          const rb = yield* roleReady
+          const rb = yield* rolesReady("cloud")
           const running = yield* Effect.forkChild(rb.run())
           yield* turns
           yield* TestClock.adjust(LIMITS.maxRenderWaitMillis)
@@ -1098,7 +1118,7 @@ describe("a run that needs a role whose id renders", () => {
       await withEngine(
         runbook,
         Effect.gen(function* () {
-          const rb = yield* roleReady
+          const rb = yield* rolesReady("cloud")
           const running = yield* Effect.forkChild(rb.run())
           yield* settle
           expect([running.pollUnsafe() !== undefined, ran.length]).toEqual([true, 1])

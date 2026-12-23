@@ -6,8 +6,6 @@ import {
   type RunbookFiles,
   RunbookPath,
   type RunbookTexts,
-  type RoleNeeds,
-  roleKey,
   type RunEnv,
   type ScriptSource,
   type TaskEvent,
@@ -71,41 +69,6 @@ export const scriptProps = {
         "ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done, and if that block is done but made no repository, the block fails without running its script.",
     }),
   ),
-}
-
-const AZURE_SCOPE = "azure"
-
-const AzureTenants = Schema.Union([Schema.String, Schema.Array(Schema.String)]).check(
-  Schema.makeFilter((names: string | ReadonlyArray<string>) => {
-    const bad = (typeof names === "string" ? [names] : names).find((name) => roleKey(name) === "")
-    return bad === undefined
-      ? undefined
-      : `"${bad}" names no role: a role is named by letters or digits, as in azureTenants={["landing zone"]}`
-  }),
-)
-
-export const azureTenantsProp = {
-  azureTenants: Schema.optionalKey(
-    AzureTenants.annotate({
-      description:
-        "The roles of the Azure tenants the script acts in, as an AzureAuth block's `tenants` names them: `azureTenants={[\"landing zone\", \"billing\"]}`, or one name as text. The AzureAuth block must be the one in `envFrom`, and must list each role. The script waits for what each role's `id` reads, does not start if the sign-in can't get a token in that tenant, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`.",
-    }),
-  ),
-}
-
-export interface AzureTenantsProps {
-  readonly azureTenants?: string | ReadonlyArray<string>
-}
-
-export const azureTenantsNeeds: RoleNeeds<AzureTenantsProps> = {
-  prop: "azureTenants",
-  scope: AZURE_SCOPE,
-  roles: ({ azureTenants }) =>
-    azureTenants === undefined
-      ? []
-      : typeof azureTenants === "string"
-        ? [azureTenants]
-        : azureTenants,
 }
 
 export interface ScriptProps {

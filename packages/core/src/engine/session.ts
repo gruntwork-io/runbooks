@@ -3032,12 +3032,11 @@ const openSession = Effect.fnUntraced(function* (
       const fields = new Set([target.formOutputs[condition.key]?.field])
       add(target.id, target.index, readFormAt(target.index), readFormAt, fields)
     }
-    const needed = rolesNeededBy(slot)
-    const state = needed === undefined ? undefined : credentials.stateOf(needed.signIn.index)
-    if (needed !== undefined && state?._tag === "Ready") {
-      const wanted = new Set(needed.wanted.map(roleKey))
-      for (const { role, id: roleId } of rolesOfCredential(needed.signIn)) {
-        if (roleId._tag !== "Pending" || !wanted.has(roleKey(role.role))) continue
+    for (const { signIn, wanted } of rolesNeededBy(slot)) {
+      if (credentials.stateOf(signIn.index)?._tag !== "Ready") continue
+      const names = new Set(wanted.map(roleKey))
+      for (const { role, id: roleId } of rolesOfCredential(signIn)) {
+        if (roleId._tag !== "Pending" || !names.has(roleKey(role.role))) continue
         // Only outputs: a sign-in whose own inputs render is Blocked itself.
         for (const { block, key } of outputsRead(role.id ?? "")) {
           const target = givingForm(blockIndices.get(block) ?? -1)
@@ -3882,23 +3881,17 @@ const openSession = Effect.fnUntraced(function* (
 
   const rolesNeededBy = (
     slot: Slot,
-  ):
-    | { readonly signIn: ConfiguredCredential; readonly wanted: ReadonlyArray<string> }
-    | undefined => {
+  ): ReadonlyArray<{
+    readonly signIn: ConfiguredCredential
+    readonly wanted: ReadonlyArray<string>
+  }> => {
     const { node } = slot
-    if (node._tag === "Misconfigured" || node.class !== "task") return undefined
-    const needs = node.block.reaches
-    if (needs === undefined) return undefined
-    const wanted = needs.roles(node.props)
-    const signIn = slot.waits
-      .flatMap(({ target, blocker }) =>
-        blocker.capability === "env" ? [credentialSlotAt.get(target)] : [],
-      )
-      .find(
-        (credential) =>
-          credential?.block.scope === needs.scope && credential.block.reach !== undefined,
-      )
-    return signIn === undefined || wanted.length === 0 ? undefined : { signIn, wanted }
+    if (node._tag === "Misconfigured" || node.class !== "task") return []
+    return (node.shared.envFrom ?? []).flatMap(({ id: block, needs }) => {
+      const target = slots.find((candidate) => candidate.id === block)
+      const signIn = target === undefined ? undefined : credentialSlotAt.get(target.index)
+      return signIn === undefined || needs === undefined ? [] : [{ signIn, wanted: needs.names }]
+    })
   }
 
   const ignoresTargetsOf = (state: {
@@ -3906,10 +3899,14 @@ const openSession = Effect.fnUntraced(function* (
   }): boolean =>
     options.machineLoginTargets === "ignore" && machineLogin(state.identity.kind) !== undefined
 
-  const targetBlockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
-    const needed = rolesNeededBy(slot)
-    if (needed === undefined) return []
-    const { signIn, wanted } = needed
+  const targetBlockersOf = (slot: Slot): ReadonlyArray<Blocker> =>
+    rolesNeededBy(slot).flatMap(({ signIn, wanted }) => unreachedIn(slot, signIn, wanted))
+
+  const unreachedIn = (
+    slot: Slot,
+    signIn: ConfiguredCredential,
+    wanted: ReadonlyArray<string>,
+  ): ReadonlyArray<Blocker> => {
     const state = credentials.stateOf(signIn.index)
     if (state?._tag !== "Ready") return []
     const reads = rolesOfCredential(signIn)
@@ -3952,16 +3949,17 @@ const openSession = Effect.fnUntraced(function* (
 
   const recheckTargets = (slot: Slot): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const needed = rolesNeededBy(slot)
-      if (
-        needed === undefined ||
-        notReady(slot) !== undefined ||
-        statusOf(slot)?._tag === "Running"
+      if (notReady(slot) !== undefined || statusOf(slot)?._tag === "Running") return Effect.void
+      return Effect.forEach(
+        rolesNeededBy(slot),
+        ({ signIn, wanted }) => {
+          const state = credentials.stateOf(signIn.index)
+          return state?._tag === "Ready" && ignoresTargetsOf(state)
+            ? Effect.void
+            : credentials.recheck(signIn.index, wanted)
+        },
+        { concurrency: "unbounded", discard: true },
       )
-        return Effect.void
-      const state = credentials.stateOf(needed.signIn.index)
-      if (state?._tag === "Ready" && ignoresTargetsOf(state)) return Effect.void
-      return credentials.recheck(needed.signIn.index, needed.wanted)
     })
 
   const notReady = (
@@ -5979,7 +5977,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
     const indices = new Set<number>()
-    for (const block of slot.node.shared.envFrom ?? []) {
+    for (const { id: block } of slot.node.shared.envFrom ?? []) {
       const from = slots.find((candidate) => candidate.id === block)
       if (from !== undefined) indices.add(from.index)
     }
@@ -6506,7 +6504,7 @@ const openSession = Effect.fnUntraced(function* (
     slot: Slot,
     roleIds: ReadonlyMap<BlockId, ReadonlyMap<string, string>>,
   ): Effect.Effect<ReadonlyArray<EnvSource>> =>
-    Effect.forEach(slot.node.shared.envFrom ?? [], (block) => {
+    Effect.forEach(slot.node.shared.envFrom ?? [], ({ id: block }) => {
       const target = slots.find((candidate) => candidate.id === block)
       const credential = target === undefined ? undefined : credentialSlotAt.get(target.index)
       const roles = roleIds.get(block)
@@ -6815,7 +6813,7 @@ const openSession = Effect.fnUntraced(function* (
       ),
       sensitive: sensitiveNames(slot.node.shared.env ?? {}, referenceReaderOf(slot)),
       roleIds: new Map(
-        (slot.node.shared.envFrom ?? []).flatMap((block) => {
+        (slot.node.shared.envFrom ?? []).flatMap(({ id: block }) => {
           const index = blockIndices.get(block)
           return index !== undefined && credentialSlotAt.has(index)
             ? [[block, credentials.roleEnv(index)] as const]

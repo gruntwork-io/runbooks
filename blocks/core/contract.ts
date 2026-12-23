@@ -707,7 +707,6 @@ export interface TaskBlock<
   readonly shown?: ShownProps<P, S>
   readonly messages?: TaskMessagesOf<P, NoInfer<S>>
   readonly cosmetic?: CosmeticProps<P>
-  readonly reaches?: RoleNeeds<P>
   readonly viewData?: ViewData<P, V, R>
   readonly lookup?: Lookup<P, R>
 }
@@ -936,12 +935,8 @@ export interface Reach<P> {
   readonly env: string
   readonly roles: (p: P) => ReadonlyArray<ReachRole>
   readonly idProblem?: (id: string) => string | undefined
-}
-
-export interface RoleNeeds<P> {
-  readonly prop: keyof P & string
-  readonly scope: string
-  readonly roles: (p: P) => ReadonlyArray<string>
+  /** A task's prop that an earlier version read the names from. */
+  readonly taskPropBefore?: string
 }
 
 /** A list a credential block's sign-in offers, which a form's field may suggest from. */
@@ -994,7 +989,6 @@ type EachClass =
   | Lookup<unknown, AskedServices>
   | CredentialBlock<unknown>
   | Reach<unknown>
-  | RoleNeeds<unknown>
 
 type IsFunction<A> = [A] extends [never]
   ? false

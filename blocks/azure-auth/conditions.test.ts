@@ -14,7 +14,6 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { azureTenantsNeeds, azureTenantsProp } from "@runbooks/core/domain/exec/scriptTask"
 import { asCredential, asTask, viewWhen } from "@runbooks/core/test-utils/views"
 import { azureAuth } from "./block.ts"
 import { AZURE_FAKE, CONTOSO, FABRIKAM } from "./fake.ts"
@@ -41,7 +40,7 @@ const needy = defineTask({
   name: "Needy",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({ ...azureTenantsProp }),
+  props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
@@ -50,7 +49,6 @@ const needy = defineTask({
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
-  reaches: azureTenantsNeeds,
 })
 
 const trusted = <A>(
@@ -188,7 +186,7 @@ describe("a task that needs a tenant role whose id reads an input, with the sign
       `<Pick id="pick" value="${CONTOSO}" />`,
       form,
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} inputsId="cfg" tenants={[{ role: "billing", id: ${JSON.stringify(id)} }]} />`,
-      '<Needy id="needy" envFrom={["azure"]} azureTenants={["billing"]} />',
+      '<Needy id="needy" envFrom={[{ id: "azure", tenants: ["billing"] }]} />',
     ].join("\n\n")
   const statusOfNeedy = (s: TrustedSession) =>
     Effect.map(
@@ -231,7 +229,7 @@ describe("a task that needs a tenant role whose id reads a field that is renderi
   const runbook = [
     FORM,
     `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} inputsId="cfg" tenants={[{ role: "billing", id: ${JSON.stringify(`{{ if .inputs.Label }}${CONTOSO}{{ else }}${FABRIKAM}{{ end }}`)} }]} />`,
-    '<Needy id="needy" envFrom={["azure"]} azureTenants={["billing"]} />',
+    '<Needy id="needy" envFrom={[{ id: "azure", tenants: ["billing"] }]} />',
   ].join("\n\n")
 
   const gated = () => {
