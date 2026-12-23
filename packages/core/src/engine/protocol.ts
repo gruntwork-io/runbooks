@@ -105,7 +105,13 @@ export { markedOneLine } from "../document/invisible.ts"
 export { markedOneLineWithin } from "../document/invisible.ts"
 export { fileIn, place } from "../document/place.ts"
 
-export { groupIssues, type IssueGroup, issueSpots, issueWhere } from "../document/issueGroups.ts"
+export {
+  groupIssues,
+  type IssueGroup,
+  issueSpots,
+  issueWhere,
+  tallyProblems,
+} from "../document/issueGroups.ts"
 
 export { markedInvisible } from "../document/invisible.ts"
 
