@@ -171,11 +171,42 @@ test.describe("Watch mode", () => {
     await expect(notice.locator("p")).toHaveText(
       "This runbook changed on disk, but the new version has an error. You're still seeing the earlier version. It reloads once this is fixed:",
     )
-    await expect(notice.getByRole("button")).toHaveCount(0)
+    await expect(notice.getByRole("button", { name: "Reload" })).toHaveCount(0)
 
     fs.writeFileSync(file, runbook("After edit", "watch-after"))
     await expect(runbookHeading(page, "After edit")).toBeVisible()
     await expect(notice).toHaveCount(0)
+  })
+
+  test("with --watch, a save says nothing, and errors and then a missing file show above the page, wherever it is scrolled", async ({
+    launch,
+  }, testInfo) => {
+    const long = (heading: string) =>
+      `${runbook(heading, "watch")}\n${Array.from({ length: 80 }, (_, at) => `Line ${at + 1}.`).join("\n\n")}\n`
+    const folder = runbookFolder(testInfo, { "runbook.mdx": long("Before edit") })
+    const file = path.join(folder, "runbook.mdx")
+    const { page } = await launchOn(launch, ["--watch"], folder)
+    await page.waitForTimeout(WATCH_SETTLED_MS)
+    const line = page.getByText("Line 60.", { exact: true })
+    await line.scrollIntoViewIfNeeded()
+    const lineAt = async () => (await line.boundingBox())?.y ?? Number.NaN
+    const before = await lineAt()
+    const notices = page.locator('[data-notice="file"]')
+
+    fs.writeFileSync(file, long("After edit"))
+    await expect(page.getByRole("heading", { name: "After edit" })).toBeAttached()
+    await expect(notices).toHaveCount(0)
+
+    fs.writeFileSync(file, long("Broken").replace(" />", ""))
+    const held = page.getByRole("region", { name: "This runbook changed on disk" })
+    await expect(held).toBeInViewport({ ratio: 1 })
+    expect(Math.abs((await lineAt()) - before)).toBeLessThanOrEqual(1)
+
+    fs.renameSync(folder, `${folder}-away`)
+    const gone = page.getByRole("region", { name: "This runbook's file is gone" })
+    await expect(gone).toBeInViewport({ ratio: 1, timeout: 5_000 })
+    await expect(held).toHaveCount(0)
+    expect(Math.abs((await lineAt()) - before)).toBeLessThanOrEqual(1)
   })
 
   for (const flags of [[], ["--watch", "--disable-live-file-reload"]]) {
@@ -313,6 +344,8 @@ test.describe("Watch mode", () => {
     await openFromStartScreen(page, name)
     const block = page.locator("#runbook-block-greet")
     await editScript(block, path.join(folder, "greet.sh"), "script-after")
+    fs.writeFileSync(path.join(folder, "runbook.mdx"), scriptRunbook("Saved since")["runbook.mdx"]!)
+    await expect(page.getByRole("region", { name: "Runbook changed" })).toBeVisible()
 
     await clickMenuItem(app, ["File", "Switch Session…"])
     await page
@@ -320,6 +353,7 @@ test.describe("Watch mode", () => {
       .locator(".sessions-row-open", { hasText: otherName })
       .click()
     await expect(runbookHeading(page, "Other runbook")).toBeVisible()
+    await expect(page.getByRole("region", { name: "Runbook changed" })).toHaveCount(0)
     await editScript(block, path.join(other, "greet.sh"), "other-after")
   })
 

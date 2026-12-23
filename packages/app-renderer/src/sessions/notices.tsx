@@ -10,6 +10,7 @@ import {
   stepNameOf,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { cn } from "@runbooks/ui/cn"
 import { type Said, StatusRegion } from "../announced.tsx"
 import { FIND_IGNORE, isDrawn } from "../find/matches.ts"
 import type { Opened } from "../live.ts"
@@ -194,6 +195,7 @@ export function OpenedNotice({
   const card =
     words === undefined || !heard || dismissed ? undefined : (
       <SessionNotice
+        of="opened"
         icon={resumed === undefined ? Flag : History}
         title={words.title}
         text={words.text}
@@ -269,9 +271,9 @@ const movedOn = (before: Seen, now: Seen): boolean =>
   now.failed > before.failed ||
   now.running.some((step) => !before.running.includes(step))
 
-/** Where the focus goes from a notice that is gone: nothing scrolls. */
-function focusInView(column: Element): void {
-  if (!column.isConnected || column.querySelector("[data-opened-notice]") !== null) return
+/** Where the focus goes from a notice that is gone, and not only drawn elsewhere: nothing scrolls. */
+function focusInView(column: Element, of: NoticeOf): void {
+  if (!column.isConnected || column.querySelector(`[data-notice="${of}"]`) !== null) return
   const scroller = column.querySelector<HTMLElement>(":scope > .app-main")
   const body = scroller?.querySelector<HTMLElement>(".runbook-body")
   if (!scroller || !body) return
@@ -292,43 +294,90 @@ function focusInView(column: Element): void {
   lendFocus(inView ?? reached?.element ?? body)
 }
 
-function SessionNotice({
+/** Whether a notice is about how the session was opened, or about the runbook's file. */
+type NoticeOf = "opened" | "file"
+
+interface NoticeAction {
+  readonly label: string
+  readonly run: () => void
+  readonly primary?: boolean
+}
+
+export function SessionNotice({
+  of,
   icon: Icon,
+  tone = "info",
+  region,
+  className,
   title,
   text,
   action,
   onDismiss,
   children,
 }: {
+  readonly of: NoticeOf
   readonly icon: LucideIcon
-  readonly title: string
+  readonly tone?: "info" | "warning"
+  readonly region?: string
+  readonly className?: string | undefined
+  readonly title: string | undefined
   readonly text: string
-  readonly action: { readonly label: string; readonly run: () => void }
+  readonly action: NoticeAction | undefined
   readonly onDismiss: () => void
   readonly children: ReactNode
 }) {
-  const box = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const notice = box.current
     return () => {
       if (!notice?.contains(globalThis.document.activeElement)) return
       const column = notice.closest(".runbook-column")
-      if (column !== null) queueMicrotask(() => focusInView(column))
+      if (column !== null) queueMicrotask(() => focusInView(column, of))
     }
-  }, [])
+  }, [of])
   return (
-    <div className="session-notice" data-opened-notice="" ref={box}>
+    <section
+      className={cn("session-notice", className)}
+      aria-label={region}
+      data-notice={of}
+      data-tone={tone}
+      ref={box}
+    >
       <Icon aria-hidden />
       <div className="session-notice-text">
-        <p className="session-notice-title">{title}</p>
+        {title === undefined ? null : <p className="session-notice-title">{title}</p>}
         <p>{text}</p>
         {children}
       </div>
-      <Button variant="outline" size="sm" className="shrink-0" onClick={action.run}>
-        {action.label}
-      </Button>
+      {action === undefined ? null : <Action {...action} />}
       <Dismiss onDismiss={onDismiss} />
-    </div>
+    </section>
+  )
+}
+
+function Action({ label, run, primary = false }: NoticeAction) {
+  const button = useRef<HTMLButtonElement>(null)
+  // The cross takes the focus of a button that goes while its notice stays.
+  useLayoutEffect(() => {
+    const own = button.current
+    const cross = own?.nextElementSibling
+    return () => {
+      if (own !== globalThis.document.activeElement || !(cross instanceof HTMLElement)) return
+      queueMicrotask(() => {
+        if (cross.isConnected) cross.focus({ preventScroll: true })
+      })
+    }
+  }, [])
+  return (
+    <Button
+      ref={button}
+      variant={primary ? "default" : "outline"}
+      size="sm"
+      className={cn("shrink-0", primary && "bg-info text-info-foreground hover:bg-info/90")}
+      onClick={run}
+    >
+      {label}
+    </Button>
   )
 }
 

@@ -18,6 +18,7 @@ import type {
   NotSaved,
   Refusal,
   ReloadHeld,
+  RunbookOnDisk,
   RunResult,
   SessionId,
   Settings,
@@ -225,6 +226,12 @@ export function useReloadHeld(): ReloadHeld | undefined {
 export function useReloadsOnSave(): boolean {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().reloadsOnSave === true
+  return useSyncExternalStore(live.subscribe, select, select)
+}
+
+export function useRunbookOnDisk(): RunbookOnDisk | undefined {
+  const { live } = useContext(FollowingContext)
+  const select = () => live.get().runbookOnDisk
   return useSyncExternalStore(live.subscribe, select, select)
 }
 
