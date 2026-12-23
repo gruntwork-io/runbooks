@@ -283,9 +283,9 @@ import {
   unreviewedOf,
 } from "./form.ts"
 import {
-  type CredentialSlot,
   makeCredentials,
   type OpenProvider,
+  type PlacedSlot,
   type ProviderNetwork,
   savedLoginOf,
   type SourceRun,
@@ -1916,7 +1916,7 @@ function walkedBy(node: BlockNode): ReadonlySet<BlockId> {
   )
 }
 
-interface ConfiguredCredential extends CredentialSlot {
+interface ConfiguredCredential extends PlacedSlot {
   readonly node: ConfiguredNode<"credential">
 }
 
@@ -3262,7 +3262,7 @@ const openSession = Effect.fnUntraced(function* (
   let fileHashes = fileHashesOf(document)
 
   const credentialWrite = (
-    slot: CredentialSlot,
+    slot: PlacedSlot,
     state: CredentialState | undefined,
     env: CredentialEnv | undefined,
     files: Readonly<Record<string, string>>,

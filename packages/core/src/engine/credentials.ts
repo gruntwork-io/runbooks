@@ -107,11 +107,14 @@ export const SIGN_IN_TIMEOUT_MILLIS = CREDENTIAL_CALL_BOUNDS.signIn + START_MARG
 /** Timers stop while the machine sleeps, so a watch reads the clock again at least this often. */
 const EXPIRY_CHECK_MILLIS = 60_000
 
-export interface CredentialSlot {
-  readonly index: number
+interface CredentialSlot {
   readonly id: BlockId
   readonly block: CredentialBlock<any>
   readonly outputs: OutputDecls<string>
+}
+
+export interface PlacedSlot extends CredentialSlot {
+  readonly index: number
 }
 
 export type ProviderNetwork = Pick<ProviderConfig, "caBundleFile" | "proxy">
@@ -157,7 +160,7 @@ interface Answer {
 }
 
 export interface Asked {
-  readonly index: number
+  readonly credential: Credential
   readonly targets: ReadonlyArray<{ readonly role: string; readonly id: string }>
 }
 
@@ -1163,12 +1166,12 @@ export interface Credentials {
   readonly enter: (
     startWith: (index: number) => HeldRequest | undefined,
     emit: (event: EngineEvent) => void,
-  ) => ReadonlyArray<number>
+  ) => ReadonlyArray<Credential>
   readonly requestOf: (index: number) => HeldRequest | undefined
   /** For a request that reveals the same as the one started with, whichever of its values are sensitive. */
   readonly retake: (index: number, request: HeldRequest, emit: (event: EngineEvent) => void) => void
   readonly restart: (index: number) => Effect.Effect<void>
-  readonly begin: (started: ReadonlyArray<number>, open: OpenProvider) => Effect.Effect<void>
+  readonly begin: (started: ReadonlyArray<Credential>, open: OpenProvider) => Effect.Effect<void>
   readonly refusal: (
     index: number,
     action: CredentialAction,
@@ -1191,7 +1194,7 @@ export interface Credentials {
     request: HeldRequest | undefined,
   ) => ReadonlyMap<string, Held<string>> | undefined
   readonly reload: (
-    next: ReadonlyArray<CredentialSlot>,
+    next: ReadonlyArray<PlacedSlot>,
     kept: ReadonlySet<BlockId>,
   ) => Effect.Effect<void>
   readonly storeSizes: () => Readonly<Record<string, number>>
@@ -1224,7 +1227,7 @@ const ENDS_UNACCEPTED: ReadonlyArray<CredentialStateTag> = [
 ]
 
 export function makeCredentials(
-  first: ReadonlyArray<CredentialSlot>,
+  first: ReadonlyArray<PlacedSlot>,
   host: CredentialHost,
 ): Credentials {
   let slots = first
@@ -1276,6 +1279,8 @@ export function makeCredentials(
       throw bugInRunbooksError(`the block at place ${index} is not a credential block`)
     return credential
   }
+  const currentRecordOf = ({ slot }: Credential): Credential | undefined =>
+    Array.from(credentials.values()).find((each) => each.slot.id === slot.id)
   const requestOf = (credential: Credential): HeldRequest => {
     if (credential.request === undefined)
       throw bugInRunbooksError(
@@ -1512,13 +1517,19 @@ export function makeCredentials(
     }
   }
 
-  const shownFor = (index: number, state: CredentialState | undefined): ShownState | undefined =>
+  const shownOf = (
+    credential: Credential,
+    state: CredentialState | undefined,
+  ): ShownState | undefined =>
     state === undefined
       ? undefined
-      : shownState(state, heldValuesOf(at(index)), placesOf(at(index)))
+      : shownState(state, heldValuesOf(credential), placesOf(credential))
+
+  const shownFor = (index: number, state: CredentialState | undefined): ShownState | undefined =>
+    state === undefined ? undefined : shownOf(at(index), state)
 
   const announce = (credential: Credential, emit: (event: EngineEvent) => void) => {
-    const state = shownFor(credential.slot.index, credential.state)
+    const state = shownOf(credential, credential.state)
     if (state !== undefined) emit({ _tag: "CredentialChanged", block: credential.slot.id, state })
   }
 
@@ -1721,7 +1732,7 @@ export function makeCredentials(
       if (targets.length > 0 && Option.isSome(credential.opened))
         give(credential.opened.value, host.secretsRead(credential.slot.id))
       for (const { role, id } of targets) credential.asking.add(askKey(role, id))
-      return targets.length === 0 ? [] : [{ index: credential.slot.index, targets }]
+      return targets.length === 0 ? [] : [{ credential, targets }]
     })
 
   const answerFor = (credential: Credential, id: string, reached: Reached | undefined): Answer => {
@@ -2868,10 +2879,10 @@ export function makeCredentials(
     )
 
   const movedSince = (credential: Credential, state: CredentialState): ActResult | undefined => {
-    const now = at(credential.slot.index)
+    const now = currentRecordOf(credential)
     return now === credential && sameState(credential.state, state) && !host.closing()
       ? undefined
-      : { _tag: "NotAllowed", state: now.state?._tag ?? "Blocked" }
+      : { _tag: "NotAllowed", state: now?.state?._tag ?? "Blocked" }
   }
 
   const inUseNow = (credential: Credential): ActResult | undefined => {
@@ -3590,10 +3601,10 @@ export function makeCredentials(
           let back = readyBefore(credential)
           if (back !== undefined && credential.switched) {
             yield* host.unlocked(credential.settled.await)
-            const now = at(credential.slot.index)
+            const now = currentRecordOf(credential)
             back = now === credential && !host.closing() ? readyBefore(credential) : undefined
             if (back === undefined)
-              return { _tag: "NotAllowed", state: now.state?._tag ?? "Blocked" } as const
+              return { _tag: "NotAllowed", state: now?.state?._tag ?? "Blocked" } as const
           }
           if (back !== undefined) {
             yield* stop(credential)
@@ -3709,7 +3720,7 @@ export function makeCredentials(
         const credential = fresh(slot, request)
         credentials.set(slot.index, credential)
         move(credential, { _tag: "Detecting" }, emit)
-        return [slot.index]
+        return [credential]
       }),
 
     requestOf: (index) => at(index).request,
@@ -3727,7 +3738,14 @@ export function makeCredentials(
     },
 
     begin: (started, open) =>
-      Effect.forEach(started, (index) => detect(at(index), open), { discard: true }),
+      Effect.forEach(
+        started,
+        (credential) =>
+          Effect.suspend(() =>
+            currentRecordOf(credential) === credential ? detect(credential, open) : Effect.void,
+          ),
+        { discard: true },
+      ),
 
     taken: (index) => {
       const credential = at(index)
@@ -3808,12 +3826,8 @@ export function makeCredentials(
     check: (asked) =>
       Effect.forEach(
         asked,
-        ({ index, targets }) => {
-          const credential = credentials.get(index)
-          return credential === undefined
-            ? Effect.void
-            : Effect.asVoid(Effect.forkIn(check(credential, targets), host.scope))
-        },
+        ({ credential, targets }) =>
+          Effect.asVoid(Effect.forkIn(check(credential, targets), host.scope)),
         { discard: true },
       ),
 
