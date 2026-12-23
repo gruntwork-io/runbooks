@@ -6,49 +6,66 @@ import { GOOGLE_REGIONS } from "./regions.ts"
 // What the Google fake answers to a call a block never sends, in the words
 // of the Google plugin's refusals.
 // The refusal texts that are the plugin's are copied from its source at
-// runbooks-plugins 6cb860a: crates/credential-google/src/{files,oauth,plugin,session,settings}.rs.
+// runbooks-plugins v0.4.0: crates/credential-google/src/{api,files,gcloud,oauth,plugin,session,settings}.rs
+// and crates/transport/src/{declared,untrusted}.rs.
 
 const invalid = (message: string) => ({ kind: "invalidParams", message })
 const refused = async (answer: Promise<FakeAnswer>) => refusalOf(await answer)
 const ROLES = [{ kind: "roles", roles: [{ role: "r" }] }]
 
 describe("the Google fake's refusal of a call's pins and requirements", () => {
-  it("names every pin level but project, then every requirement but scopes, in one refusal", async () => {
+  it("names a pin level but project, then a project pin with every requirement but scopes", async () => {
     const { session } = await openFake(GOOGLE_FAKE)
-    const level = (name: string) => `pins has level ${name}; this plugin's only level is "project"`
     const roles = `requirements has kind "roles"; this plugin checks only "scopes"`
+    const level = (call: string, name: string) =>
+      invalid(`${call}: this plugin has no level ${name}`)
     expect(await refused(session.detect([{ kind: "env" }], { pins: { zone: "x" } }))).toEqual(
-      invalid(level('"zone"')),
+      level("detect", "zone"),
     )
     expect(
       await refused(session.signIn("service_account", { key: "k" }, { pins: { zone: "x" } })),
-    ).toEqual(invalid(level('"zone"')))
+    ).toEqual(level("signIn", "zone"))
     expect(await refused(session.detect([{ kind: "env" }], { requirements: ROLES }))).toEqual(
       invalid(roles),
     )
-    // The plugin reads its pins from a map, so the order of two levels varies; the fake takes them by name.
     expect(
       await refused(
         session.detect([{ kind: "env" }], {
-          pins: { zone: "x", aaa: "y", project: "p" },
+          pins: { zone: "x", aaa: "y", project: "p p" },
           requirements: ROLES,
         }),
       ),
-    ).toEqual(invalid(`${level('"aaa"')}; ${level('"zone"')}; ${roles}`))
-    expect(await refused(session.detect([], { pins: { 'a"b': "x" } }))).toEqual(
-      invalid(level('"a\\"b"')),
+    ).toEqual(level("detect", "aaa"))
+    expect(
+      await refused(
+        session.detect([{ kind: "env" }], { pins: { project: "p p" }, requirements: ROLES }),
+      ),
+    ).toEqual(
+      invalid(
+        `pins.project must be a Google Cloud project ID, such as my-project-123456; ${roles}`,
+      ),
     )
   })
 
-  it("checks them before the sources and the fields", async () => {
+  it("takes a project pin of up to 256 visible ASCII characters, and a blank one as none", async () => {
     const { session } = await openFake(GOOGLE_FAKE)
-    const unknownZone = invalid(`pins has level "zone"; this plugin's only level is "project"`)
+    const notAnId = invalid(
+      "pins.project must be a Google Cloud project ID, such as my-project-123456",
+    )
+    for (const project of ["p".repeat(257), ".", "..", "a b", "caf\u00e9", "a\u001bb"])
+      expect(await refused(session.detect([], { pins: { project } }))).toEqual(notAnId)
+    for (const project of ["p".repeat(256), "...", "!~", " p\n", "  "])
+      expect(await session.detect([], { pins: { project } })).toEqual({ result: { found: false } })
+  })
+
+  it("checks a level it lacks before the sources, and a field the method lacks before that", async () => {
+    const { session } = await openFake(GOOGLE_FAKE)
     expect(
       await refused(session.detect([{ kind: "env", prefix: "x" }], { pins: { zone: "x" } })),
-    ).toEqual(unknownZone)
+    ).toEqual(invalid("detect: this plugin has no level zone"))
     expect(
       await refused(session.signIn("service_account", { aaa: "1" }, { pins: { zone: "x" } })),
-    ).toEqual(unknownZone)
+    ).toEqual(invalid("signIn: method service_account has no field aaa"))
   })
 })
 
@@ -57,11 +74,21 @@ describe("the Google fake's refusal of detection sources", () => {
   const named = (shown: string) =>
     `this plugin has no detection source named ${shown}; its named sources are adc and gcloud`
 
-  it("refuses a prefix that is not upper-case letters, digits and underscores ending in one, whole and quoted", async () => {
+  const HIDDEN = "(a name that is not an identifier)"
+
+  it("refuses a prefix that is not upper-case letters, digits and underscores ending in one, shown only as an identifier", async () => {
     const { session } = await openFake(GOOGLE_FAKE)
-    for (const bad of ["prod", "PROD", "1PROD_", "_", 'P"_', "P".repeat(70)])
+    for (const [bad, shown] of [
+      ["prod", "prod"],
+      ["PROD", "PROD"],
+      ["1PROD_", "1PROD_"],
+      ["_", "_"],
+      ['P"_', HIDDEN],
+      ["P".repeat(64), "P".repeat(64)],
+      ["P".repeat(65), HIDDEN],
+    ] as const)
       expect(await refused(session.detect([{ kind: "env", prefix: bad }]))).toEqual(
-        invalid(prefix(`"${bad.replace('"', '\\"')}"`)),
+        invalid(prefix(shown)),
       )
     expect(
       await session.detect([
@@ -83,31 +110,41 @@ describe("the Google fake's refusal of detection sources", () => {
           { kind: "env", prefix: "B" },
         ]),
       ),
-    ).toEqual(invalid(`${prefix('"a"')}; ${named('"zzz"')}; ${prefix('"B"')}`))
-    expect(await refused(session.detect([{ kind: "named", name: 'a"b\n' }]))).toEqual(
-      invalid(named('"a\\"b\\n"')),
-    )
+    ).toEqual(invalid(`${prefix("a")}; ${named("zzz")}; ${prefix("B")}`))
+    for (const [name, shown] of [
+      ['a"b\n', HIDDEN],
+      ["n".repeat(64), "n".repeat(64)],
+      ["n".repeat(65), HIDDEN],
+    ] as const)
+      expect(await refused(session.detect([{ kind: "named", name }]))).toEqual(
+        invalid(named(shown)),
+      )
+  })
+
+  it("names 8 sources it can't read, and counts the ones past them", async () => {
+    const { session } = await openFake(GOOGLE_FAKE)
+    const names = Array.from({ length: 9 }, (_, at) => `s${at}`)
+    const sources = names.map((name) => ({ kind: "named", name }))
+    const problems = names.slice(0, 8).map(named).join("; ")
+    expect(await refused(session.detect(sources.slice(0, 8)))).toEqual(invalid(problems))
+    expect(await refused(session.detect(sources))).toEqual(invalid(`${problems} and 1 more`))
   })
 })
 
 describe("the Google fake's refusal of a sign-in's fields", () => {
-  const lacks = (method: string, names: string, fields: string) =>
-    invalid(`${method} has no field ${names}; its fields are ${fields}`)
+  const lacks = (method: string, names: string) =>
+    invalid(`signIn: method ${method} has no field ${names}`)
 
-  it("names every field its method lacks, sorted and shown only as an identifier, with the method's own", async () => {
+  it("names every field its method lacks, sorted, each once, and only as an identifier", async () => {
     const { session } = await openFake(GOOGLE_FAKE)
     expect(await refused(session.signIn("service_account", { zz: "1", aa: "2" }))).toEqual(
-      lacks("service_account", "aa, zz", "key, keyFile, project, defaultRegion"),
+      lacks("service_account", "aa, zz"),
     )
     expect(await refused(session.signIn("oauth", { zz: "1", aa: "2" }))).toEqual(
-      lacks("oauth", "aa, zz", "clientId, clientSecret, clientFile, defaultRegion"),
+      lacks("oauth", "aa, zz"),
     )
     expect(await refused(session.signIn("gcloud", { "a b": "1", "c d": "2" }))).toEqual(
-      lacks(
-        "gcloud",
-        "(a name that is not an identifier), (a name that is not an identifier)",
-        "configuration, defaultRegion",
-      ),
+      lacks("gcloud", "(a name that is not an identifier)"),
     )
   })
 
@@ -191,7 +228,7 @@ describe("the Google fake's refusal of a gcloud configuration set up for another
 
 describe("the Google fake's answer when each source holds a login it refuses", () => {
   const cannotRead = (principal: string) =>
-    `The block uses project locked-9999, which ${principal} can't read. Sign in as an identity with access to it.`
+    `The block uses project "locked-9999", which "${principal}" can't read. Sign in as an identity with access to it.`
 
   it("joins the refusals with a semicolon, each led by the variable it was read from, in the order the sources are given", async () => {
     const { session } = await openFake(GOOGLE_FAKE, {
@@ -274,7 +311,7 @@ describe("the Google fake's service account key file", () => {
     const { session } = await fileOn({ environment: { HOME: "/home/me" } })
     for (const path of ["rel.json", "~x/k.json", "./k.json"])
       expect(await refused(session.signIn("service_account", { keyFile: path }))).toEqual(
-        invalid(`keyFile must be an absolute path, not ${path}`),
+        invalid("keyFile must be an absolute path"),
       )
     const homeless = await fileOn({ environment: { HOME: "", USERPROFILE: "\t" } })
     expect(
@@ -303,6 +340,168 @@ describe("the Google fake's service account key file", () => {
     expect(await read("/big.json")).toEqual(
       invalid("keyFile /big.json: the file is larger than 65536 bytes"),
     )
+  })
+})
+
+describe("the Google fake's limits on what a refusal or a warning shows", () => {
+  it("names 8 settings it lacks, and counts the ones past them", async () => {
+    const names = Array.from({ length: 9 }, (_, at) => `s${at}`)
+    const configured = async (count: number) => {
+      const settings = Object.fromEntries(names.slice(0, count).map((name) => [name, "1"]))
+      return refusalOf((await openFake(GOOGLE_FAKE, { settings })).configured)
+    }
+    const lacks = (shown: string) =>
+      invalid(`settings has no ${shown}; this plugin's settings are defaultRegion and defaultZone`)
+    expect(await configured(8)).toEqual(lacks(names.slice(0, 8).join(", ")))
+    expect(await configured(9)).toEqual(lacks(`${names.slice(0, 8).join(", ")} and 1 more`))
+  })
+
+  it("shows a key file's path with what a terminal acts on escaped and its quotes left, cut to 1024 characters", async () => {
+    const { session } = await openFake(GOOGLE_FAKE)
+    const missing = (path: string) => refused(session.signIn("service_account", { keyFile: path }))
+    const notThere = (shown: string) => ({
+      kind: "notSignedIn",
+      message: `keyFile ${shown}: the file does not exist`,
+    })
+    expect(await missing("/a\u001bb \"c\" 'd' \\e")).toEqual(notThere("/a\\u{1b}b \"c\" 'd' \\e"))
+    const whole = `/${"k".repeat(1023)}`
+    expect(await missing(whole)).toEqual(notThere(whole))
+    expect(await missing(`${whole}k`)).toEqual(notThere(`${whole}…`))
+  })
+
+  it("shows the path the same way for a folder and for a file that is too large", async () => {
+    const { session } = await openFake(GOOGLE_FAKE, {
+      files: { "/big\u001b": "x".repeat(65537) },
+      folders: ["/keys\u001b"],
+    })
+    const read = (path: string) => refused(session.signIn("service_account", { keyFile: path }))
+    expect(await read("/keys\u001b")).toEqual(
+      invalid(
+        "keyFile /keys\\u{1b}: the file is a directory, FIFO, socket or device, not a regular file",
+      ),
+    )
+    expect(await read("/big\u001b")).toEqual(
+      invalid("keyFile /big\\u{1b}: the file is larger than 65536 bytes"),
+    )
+  })
+
+  it("quotes the account and the project of one it can't read, each cut to 256 characters", () => {
+    const fits = "a".repeat(256)
+    for (const [text, shown] of [
+      [fits, `"${fits}"`],
+      [`${fits}a`, `"${fits}…"`],
+    ] as const) {
+      const refusedRead = { principal: text, level: "project", id: text }
+      expect(GOOGLE_FAKE.refusedRead?.warning(refusedRead)).toBe(
+        `${shown} can't read project ${shown}: commands that use it may be refused.`,
+      )
+      expect(GOOGLE_FAKE.refusedRead?.pinned(refusedRead)).toBe(
+        `The block uses project ${shown}, which ${shown} can't read. Sign in as an identity with access to it.`,
+      )
+    }
+  })
+
+  it("quotes both accounts of a configuration set up for another, each cut to 256 characters", async () => {
+    const fits = "a".repeat(256)
+    const refusedFor = async (account: string, user: string) => {
+      const { session } = await openFake(
+        googleFake({
+          configurations: [{ name: "dev", account }],
+          adc: { kind: "user", account: user },
+        }),
+      )
+      return refused(session.signIn("gcloud", { configuration: "dev" }))
+    }
+    const another = (account: string, user: string) => ({
+      kind: "notSignedIn",
+      message: `gcloud configuration dev is set up for ${account}, but the Application Default Credentials sign in as ${user}. Choose a configuration set up for ${user}, or sign in without one.`,
+    })
+    expect(await refusedFor(fits, "o'hara")).toEqual(another(`"${fits}"`, `"o'hara"`))
+    expect(await refusedFor(`${fits}a`, "me")).toEqual(another(`"${fits}…"`, '"me"'))
+    expect(await refusedFor("me", fits)).toEqual(another('"me"', `"${fits}"`))
+    expect(await refusedFor("me", `${fits}a`)).toEqual(another('"me"', `"${fits}…"`))
+  })
+})
+
+describe("the Google fake's warning of an active configuration it can't use", () => {
+  const fallback = "so this sign-in uses the Application Default Credentials with no configuration."
+  const gone = (name: string) =>
+    `gcloud's active configuration "${name}" doesn't exist, ${fallback}`
+  const notAName = (folder: string) =>
+    `gcloud's active configuration, from CLOUDSDK_ACTIVE_CONFIG_NAME or ${folder}/active_config, isn't a gcloud configuration name: up to 248 lower case letters, digits and hyphens, starting with a letter, ${fallback}`
+  const warned = async (environment: { readonly [name: string]: string }) => {
+    const { session } = await openFake(GOOGLE_FAKE, { environment })
+    const answered = (await session.signIn("gcloud", {})) as {
+      result: { warnings?: ReadonlyArray<{ message: string }> }
+    }
+    return answered.result.warnings?.map(({ message }) => message)
+  }
+
+  it("names one gcloud would accept, of up to 248 characters, and not one past them or off its rule", async () => {
+    const fits = "n".repeat(248)
+    const named = (name: string) => warned({ HOME: "/home/me", CLOUDSDK_ACTIVE_CONFIG_NAME: name })
+    expect(await named(fits)).toEqual([gone(fits)])
+    for (const name of [`${fits}n`, "Dev", "1dev", "dev_2", 'd"v'])
+      expect(await named(name)).toEqual([notAName("/home/me/.config/gcloud")])
+  })
+
+  it("names the file in gcloud's folder, CLOUDSDK_CONFIG or else under HOME, as a path is shown", async () => {
+    const bad = { CLOUDSDK_ACTIVE_CONFIG_NAME: "Dev", HOME: "/home/me" }
+    expect(await warned({ ...bad, CLOUDSDK_CONFIG: "/etc/g\u001b/" })).toEqual([
+      notAName("/etc/g\\u{1b}"),
+    ])
+    expect(await warned({ ...bad, CLOUDSDK_CONFIG: " " })).toEqual([
+      notAName("/home/me/.config/gcloud"),
+    ])
+  })
+})
+
+describe("the Google fake's OAuth client file", () => {
+  const signIn = async (
+    fields: { readonly [name: string]: string },
+    environment: { readonly [name: string]: string },
+  ) => {
+    const { session } = await openFake(GOOGLE_FAKE, { environment })
+    return session.signIn("oauth", fields)
+  }
+  const signedIn = { result: { principal: "fake-user@example.com" } }
+  const VARIABLE = "GOOGLE_OAUTH_CLIENT_CREDENTIALS"
+
+  it("refuses one whose path isn't absolute, in the field or else the variable", async () => {
+    const home = { HOME: "/home/me" }
+    for (const path of ["client.json", "./client.json", "~someone/client.json"]) {
+      expect(await refused(signIn({ clientFile: path }, home))).toEqual(
+        invalid("clientFile must be an absolute path"),
+      )
+      expect(await refused(signIn({}, { ...home, [VARIABLE]: path }))).toEqual(
+        invalid(`${VARIABLE} must be an absolute path`),
+      )
+    }
+  })
+
+  it("takes an absolute path and one in the home folder, and reads no path a client's ID and secret stand in for", async () => {
+    const home = { HOME: "/home/me" }
+    for (const path of ["/c.json", "~", "~/c.json"]) {
+      expect(await signIn({ clientFile: path }, home)).toMatchObject(signedIn)
+      expect(await signIn({}, { ...home, [VARIABLE]: ` ${path} ` })).toMatchObject(signedIn)
+    }
+    expect(
+      await signIn({ clientId: "i", clientSecret: "s" }, { [VARIABLE]: "c.json" }),
+    ).toMatchObject(signedIn)
+    expect(await signIn({ clientFile: "/c.json" }, { [VARIABLE]: "c.json" })).toMatchObject(
+      signedIn,
+    )
+  })
+
+  it("refuses a ~ with no home to expand, and leaves the tab available for a path it will refuse", async () => {
+    expect(await refused(signIn({ clientFile: "~/c.json" }, {}))).toEqual(
+      invalid("clientFile starts with ~, but no home directory is set to expand it"),
+    )
+    const { configured } = await openFake(GOOGLE_FAKE, {
+      environment: { [VARIABLE]: "c.json" },
+    })
+    const methods = (configured as { result: { methods: ReadonlyArray<object> } }).result.methods
+    expect(methods.filter((method) => "unavailable" in method)).toEqual([])
   })
 })
 
@@ -399,6 +598,9 @@ describe("the Google fake's project, region and zone from a source", () => {
     expect(
       zones((await foundIn(held, { settings: { defaultZone: "us-central1-a" } })).values),
     ).toEqual(Array(2).fill("us-central1-a"))
+    expect(zones((await foundIn(held, { settings: { defaultZone: "\u0085" } })).values)).toEqual(
+      Array(2).fill("europe-west1-b"),
+    )
   })
 })
 
@@ -509,7 +711,7 @@ describe("the Google fake's refusal of a pin to a project the login can't read",
     ).toEqual({
       kind: "pinMismatch",
       message:
-        "The block uses project fake-project-dev, which fake-deployer@fake-project-prod.iam.gserviceaccount.com can't read. Sign in as an identity with access to it.",
+        'The block uses project "fake-project-dev", which "fake-deployer@fake-project-prod.iam.gserviceaccount.com" can\'t read. Sign in as an identity with access to it.',
     })
   })
 })

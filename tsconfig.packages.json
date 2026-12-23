@@ -63,6 +63,9 @@
       "@runbooks/cli/testRun": ["./packages/cli/src/testRun.ts"],
 
       // platform-node: packages/platform-node
+      "@runbooks/platform-node/credential/offline": [
+        "./packages/platform-node/src/integration/credential/offline.ts"
+      ],
       "@runbooks/platform-node/layers/*": ["./packages/platform-node/src/layers/*.ts"],
       "@runbooks/platform-node/mcp/contract": ["./packages/platform-node/src/mcp/contract.ts"],
       "@runbooks/platform-node/mcp/forward": ["./packages/platform-node/src/mcp/forward.ts"],

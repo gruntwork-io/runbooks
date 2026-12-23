@@ -270,6 +270,7 @@ Preview the changes with a plan, then apply.
   env={{
     INSTANCE_NAME: "{{ .inputs.InstanceName }}",
     AWS_REGION: "{{ .inputs.AwsRegion }}",
+    AWS_DEFAULT_REGION: "{{ .inputs.AwsRegion }}",
     ACCOUNT_NAME: "{{ .inputs.AccountName }}",
     MODULE_NAME: "{{ .inputs.ModuleName }}",
   }}
@@ -287,6 +288,7 @@ Preview the changes with a plan, then apply.
   env={{
     INSTANCE_NAME: "{{ .inputs.InstanceName }}",
     AWS_REGION: "{{ .inputs.AwsRegion }}",
+    AWS_DEFAULT_REGION: "{{ .inputs.AwsRegion }}",
     ACCOUNT_NAME: "{{ .inputs.AccountName }}",
     MODULE_NAME: "{{ .inputs.ModuleName }}",
   }}
@@ -311,6 +313,7 @@ OpenClaw is accessed via **SSM port forwarding**, which securely tunnels the Ope
     GATEWAY_PORT: "{{ .inputs.GatewayPort }}",
     ACCOUNT_NAME: "{{ .inputs.AccountName }}",
     AWS_REGION: "{{ .inputs.AwsRegion }}",
+    AWS_DEFAULT_REGION: "{{ .inputs.AwsRegion }}",
     MODULE_NAME: "{{ .inputs.ModuleName }}",
   }}
   title="Get Connection Info"
@@ -392,6 +395,7 @@ tail -f /var/log/cloud-init-output.log
   env={{
     INSTANCE_NAME: "{{ .inputs.InstanceName }}",
     AWS_REGION: "{{ .inputs.AwsRegion }}",
+    AWS_DEFAULT_REGION: "{{ .inputs.AwsRegion }}",
     GATEWAY_PORT: "{{ .inputs.GatewayPort }}",
   }}
   title="Verify OpenClaw Deployment"
@@ -412,6 +416,7 @@ When you're done with OpenClaw, you can tear down all the infrastructure created
   env={{
     INSTANCE_NAME: "{{ .inputs.InstanceName }}",
     AWS_REGION: "{{ .inputs.AwsRegion }}",
+    AWS_DEFAULT_REGION: "{{ .inputs.AwsRegion }}",
     ACCOUNT_NAME: "{{ .inputs.AccountName }}",
     MODULE_NAME: "{{ .inputs.ModuleName }}",
   }}

@@ -212,6 +212,8 @@ test.describe("GoogleAuth in the window", () => {
     await expect(projects.getByRole("button")).toHaveText([
       "Fake Development (fake-project-dev)",
       "Fake Production (fake-project-prod)",
+      "None",
+      "Other project…",
     ])
     await projects.getByRole("button", { name: "Fake Development (fake-project-dev)" }).click()
     await expect(browser.getByText("Signed in.")).toBeVisible()
@@ -224,7 +226,7 @@ test.describe("GoogleAuth in the window", () => {
 
     const gcloud = blockOf(page, "gcloud")
     await expect(gcloud.getByRole("tab", { selected: true })).toHaveText("gcloud Config")
-    await expect(gcloud.getByLabel(/^gcloud configuration/)).toHaveValue("dev")
+    await expect(gcloud.getByLabel(/^gcloud configuration/)).toHaveText("dev")
     await gcloud.getByRole("button", { name: "Continue" }).click()
     await expect(gcloud.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "gcloud")).toHaveText([
@@ -248,21 +250,27 @@ test.describe("GoogleAuth in the window", () => {
     const field = (id: string) => blockOf(page, id).getByLabel(/^gcloud configuration/)
     const signIn = (id: string) => blockOf(page, id).getByRole("button", { name: "Continue" })
 
-    await expect(field("active").locator("option")).toHaveText([
+    const rows = page.getByRole("option")
+    const checked = page.locator('[role="option"][aria-checked="true"]')
+    await expect(field("active")).toHaveText("default (active)")
+    await field("active").click()
+    await expect(rows).toHaveText([
       "default (active)",
       "No configuration",
       "dev",
-      'production (another account: "ops@example.com")',
+      'productionProject fake-production · europe-west1Set up for another account: "ops@example.com"',
     ])
-    await expect(field("active").locator("option:checked")).toHaveText("default (active)")
+    await expect(checked).toHaveText("default (active)")
+    await page.keyboard.press("Escape")
     await signIn("active").click()
     await expect(blockOf(page, "active").getByText("Signed in.")).toBeVisible()
 
-    await field("none").selectOption({ label: "No configuration" })
+    await field("none").click()
+    await page.getByRole("option", { name: "No configuration" }).click()
     await signIn("none").click()
     await expect(blockOf(page, "none").getByText("Signed in.")).toBeVisible()
 
-    await expect(field("missing").locator("option:checked")).toHaveText("prod")
+    await expect(field("missing")).toHaveText("prod")
     await signIn("missing").click()
     await expect(blockOf(page, "missing").getByRole("alert")).toContainText(
       "gcloud has no configuration prod; its configurations are default, dev, production",
@@ -281,13 +289,15 @@ test.describe("GoogleAuth in the window", () => {
     const active = blockOf(page, "active")
     const field = active.getByLabel(/^gcloud configuration/)
 
-    await expect(field.locator("option")).toHaveText([
+    await expect(field).toHaveText("No configuration")
+    await field.click()
+    await expect(page.getByRole("option")).toHaveText([
       "No configuration",
       "default",
       "dev",
-      'production (another account: "ops@example.com")',
+      'productionProject fake-production · europe-west1Set up for another account: "ops@example.com"',
     ])
-    await expect(field.locator("option:checked")).toHaveText("No configuration")
+    await page.keyboard.press("Escape")
     await active.getByRole("button", { name: "Continue" }).click()
     await expect(active.getByText(/active configuration "gone" doesn't exist/)).toBeVisible()
     await active.getByText("Fake Development (fake-project-dev)").click()

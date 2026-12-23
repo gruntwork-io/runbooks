@@ -33,7 +33,8 @@ import {
   fakeCredentialProviders,
 } from "./fake.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
-import { CREDENTIAL_LIMITS } from "./plugin.ts"
+import { ANSWER_BEFORE_LIMIT_MILLIS, CREDENTIAL_LIMITS } from "./plugin.ts"
+import { OWNER_ONLY_FILE_MODE } from "./stateDir.ts"
 import {
   type Constraints,
   type CredentialProvider,
@@ -172,7 +173,7 @@ describe("the fake credential plugin", () => {
       ["FAKE_ACCOUNT", "111111111111", false, false],
       ["FAKE_CREDENTIALSFILE", `${STATE}/credentials.json`, false, true],
     ])
-    expect(result.mode).toBe(0o600)
+    expect(result.mode).toBe(OWNER_ONLY_FILE_MODE)
   })
 
   it("refuses a bad method, field, choice, pin or requirement with invalidParams, before anything else", async () => {
@@ -239,7 +240,7 @@ describe("the fake credential plugin", () => {
       Effect.gen(function* () {
         const browser = yield* signIn(provider, "browser", {})
         const device = yield* Effect.forkChild(Effect.flip(signIn(provider, "device", {})))
-        yield* TestClock.adjust(CREDENTIAL_LIMITS.signIn - 1_001)
+        yield* TestClock.adjust(CREDENTIAL_LIMITS.signIn - ANSWER_BEFORE_LIMIT_MILLIS - 1)
         const early = device.pollUnsafe()
         yield* TestClock.adjust(1)
         const error = yield* Fiber.join(device)
@@ -344,6 +345,52 @@ describe("the fake credential plugin", () => {
       targets: { account: { id: "111111111111", name: "Production" }, role: null },
       refused: "invalidParams",
     })
+  })
+
+  it("answers typed text with the one target it names under the parent, named by its ID where the read can't say, and refuses any other in the script's words or its own", async () => {
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      levels: FAKE_SCRIPT.levels.map((level) =>
+        level.name === "role"
+          ? { ...level, typed: { label: "Other role…", placeholder: "Admin" } }
+          : level,
+      ),
+      targets: {
+        ...FAKE_SCRIPT.targets,
+        role: [
+          { id: "Hidden", name: "Hidden role", parent: "111111111111", unlisted: true },
+          { id: "Flaky", name: "Flaky role", parent: "111111111111", read: "unavailable" },
+        ],
+      },
+    }
+    const answers = (on: FakeScript) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            yield* signIn(provider, "browser", {})
+            const typed = (parent: string, text: string) =>
+              provider.targets("role", Option.some(parent), Option.some(text)).pipe(
+                Effect.match({
+                  onFailure: (error) => error.message,
+                  onSuccess: (targets) => targets,
+                }),
+              )
+            return [
+              yield* typed("111111111111", " Hidden "),
+              yield* typed("111111111111", "Flaky"),
+              yield* typed("222222222222", "Hidden"),
+            ]
+          }),
+        { script: on },
+      )
+    const found = [[{ id: "Hidden", name: "Hidden role" }], [{ id: "Flaky", name: "Flaky" }]]
+    expect(await answers(script)).toEqual([...found, "The login can read no such Role."])
+    expect(
+      await answers({
+        ...script,
+        typedRefusal: ({ level, principal }) => `No ${level} of that ID for ${principal}.`,
+      }),
+    ).toEqual([...found, "No role of that ID for fake-browser@example.com."])
   })
 
   it("expires by the clock: env refreshes a credential that can be, and answers expired for another", async () => {
@@ -1397,7 +1444,7 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
         { script: OWNED },
       )
       expect(error.message).toBe(
-        "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication.",
+        'az account get-access-token failed: "AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication".',
       )
     })
 
@@ -1511,6 +1558,7 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       expect(await answer("billing.example", "Billing.Example")).toBe("signed in")
       expect(await answer(BILLING, BILLING.toUpperCase())).toBe("signed in")
       expect(await answer("billing.example", " ")).toBe("signed in")
+      expect(await answer("billing.example", "\u0085")).toBe("signed in")
     })
   })
 
@@ -1528,11 +1576,11 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
   })
 
   it.each([
-    ["fails", "internal"],
-    ["succeeds", undefined],
+    ["internal", 'az account set failed: "The subscription could not be set".'],
+    ["timedOut", "az account set did not finish within 60 seconds"],
   ] as const)(
-    "can end a signInTo that %s with the chosen target no longer the default: env waits for a choice",
-    async (dropsDefault, failure) => {
+    "can end a signInTo with the chosen target not put back: env fails, %s, until a choice",
+    async (kind, message) => {
       const result = await withFake(
         (provider) =>
           Effect.gen(function* () {
@@ -1542,23 +1590,15 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
               { token: TOKEN },
               { pins: { tenant: HOME }, requirements: [] },
             )
-            const ended = yield* Effect.result(Stream.runCollect(signInTo(provider, BILLING)))
+            yield* Stream.runCollect(signInTo(provider, BILLING))
             const env = yield* Effect.flip(provider.env)
             yield* provider.select({ tenant: HOME })
             const after = yield* revealedEnv(provider)
-            return {
-              failed: Result.isFailure(ended) ? ended.failure.kind : undefined,
-              env,
-              tenant: after.find((v) => v.name === "FAKE_TENANT")?.value,
-            }
+            return { env, tenant: after.find((v) => v.name === "FAKE_TENANT")?.value }
           }),
-        { script: tenantsScript({ dropsDefault }) },
+        { script: tenantsScript({ putBackFails: kind }) },
       )
-      expect(result.failed).toBe(failure)
-      expect(result.env).toMatchObject({
-        kind: "notSignedIn",
-        message: "Choose a tenant and subscription first.",
-      })
+      expect(result.env).toMatchObject({ kind, message })
       expect(result.tenant).toBe(HOME)
     },
   )

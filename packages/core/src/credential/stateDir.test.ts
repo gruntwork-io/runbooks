@@ -4,7 +4,7 @@ import { Effect, Layer, Option, Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
-import { isOwnerOnly, prepareStateDir, stateDirOf } from "./stateDir.ts"
+import { isOwnerOnly, OWNER_ONLY_FILE_MODE, prepareStateDir, stateDirOf } from "./stateDir.ts"
 
 const DIR = "/state/s1/cloud"
 
@@ -76,11 +76,9 @@ describe("a credential block's state folder", () => {
   })
 
   it("counts as owner-only only with no bits for the group or others, or no bits at all (Windows)", () => {
-    expect([0o700, 0o600, 0o500].map((mode) => isOwnerOnly(Option.some(mode)))).toEqual([
-      true,
-      true,
-      true,
-    ])
+    expect(
+      [0o700, OWNER_ONLY_FILE_MODE, 0o500].map((mode) => isOwnerOnly(Option.some(mode))),
+    ).toEqual([true, true, true])
     expect([0o710, 0o701, 0o755, 0o640].map((mode) => isOwnerOnly(Option.some(mode)))).toEqual([
       false,
       false,

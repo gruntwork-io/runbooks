@@ -38,7 +38,7 @@ Each tab also has a **Default Region**, which `defaultRegion` fills in. The user
 
 Each tab's button, **Authenticate** on **Static Credentials**, **Sign in with SSO** on **AWS SSO** and **Use Selected Profile** on **Local Profile**, stays off until each field the tab needs holds a value. **Local Profile**'s list opens on its first profile, which the button signs in with until the user picks another.
 
-Each tab has an icon, and **AWS SSO** opens with a line saying what it does. Each field shows an example of what it takes, and **Default Region** says that it sets `AWS_REGION`.
+Each tab has an icon, and **AWS SSO** opens with a line saying what it does. Each field shows an example of what it takes, and **Default Region** says that it sets `AWS_REGION` and `AWS_DEFAULT_REGION`.
 
 ### Choosing which methods to offer
 
@@ -126,7 +126,11 @@ A Command block gets an AwsAuth block's credentials only when it names the block
 <Command id="deploy" envFrom={["aws"]} command="tofu apply" />
 ```
 
-Its run gets the AWS variables the signed-in credentials hold, of these: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` and `AWS_CREDENTIAL_EXPIRATION`. Its run button waits until the AwsAuth block is signed in. A block that doesn't name it gets none of these, nor `AWS_SECURITY_TOKEN`, which the AWS SDKs for Python read ahead of `AWS_SESSION_TOKEN`, nor `AWS_PROFILE` or `AWS_DEFAULT_PROFILE`, which name a login of your own, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `aws` in a script still reads `~/.aws`, its default profile included.
+Its run gets the AWS variables the signed-in credentials hold, of these: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ACCOUNT_ID` and `AWS_CREDENTIAL_EXPIRATION`. Its run button waits until the AwsAuth block is signed in. A block that doesn't name it gets none of these, nor `AWS_SECURITY_TOKEN`, which the AWS SDKs for Python read ahead of `AWS_SESSION_TOKEN`, nor `AWS_PROFILE` or `AWS_DEFAULT_PROFILE`, which name a login of your own, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `aws` in a script still reads `~/.aws`, its default profile included.
+
+To run one Command in another region, set both region variables in its `env`, as in `env={{ AWS_REGION: "us-west-2", AWS_DEFAULT_REGION: "us-west-2" }}`. With only `AWS_REGION` set, a tool that reads only `AWS_DEFAULT_REGION`, such as the AWS SDK for Python, works in the sign-in's region.
+
+When `envFrom` names other blocks too, this block's variables take the place of those a block before it wrote to `$RUNBOOK_ENV`. With `envFrom={["target", "aws"]}`, the run gets `AWS_ACCOUNT_ID` and both region variables from the AwsAuth block, not from `target`, and no `AWS_PROFILE` or `AWS_DEFAULT_PROFILE`. To keep what `target` wrote, name it last, or set the variables in the Command's `env`.
 
 `awsAuthId="aws"` still works, with a warning: it is `envFrom={["aws"]}`.
 
@@ -140,10 +144,15 @@ The block publishes identity, not keys. Its outputs are the values the signed-in
 
 | Output | Value |
 |--------|-------|
-| `AWS_REGION` | The region a run gets |
+| `AWS_REGION`, `AWS_DEFAULT_REGION` | The region a run gets |
 | `AWS_CREDENTIAL_EXPIRATION` | When the credentials expire, if they do |
+| `AWS_ACCOUNT_ID` | The account the credentials are for |
+| `AWS_ACCOUNT_NAME` | The account's name in AWS IAM Identity Center (AWS SSO), else its IAM alias, else empty: never its ID. A session that resumes, and an AWS SSO sign-in that pins both the account and the role, give the alias or empty |
+| `AWS_PRINCIPAL_ARN` | Who signed in: the ARN AWS gives the credentials |
+| `AWS_ROLE_NAME` | The AWS SSO role, or the name of the role the credentials assume. Empty for an IAM user's keys and for root keys |
+| `AWS_AUTH_TYPE` | How the block signed in: `credentials` for keys, typed in or found, and for a session that resumes; `sso`; `profile`; or `web_identity` for a web identity found, as EKS sets it |
 
-Reference them with `{{ .outputs.aws.AWS_REGION }}`. The block shows who signed in, and the account and the role, on its own card. Keys that have no role, an IAM user's, show no role.
+Reference them with `{{ .outputs.aws.AWS_ACCOUNT_ID }}`. A run gets `AWS_DEFAULT_REGION` and `AWS_ACCOUNT_ID` too, and none of the other identity outputs: the account's name, the principal, the role and the auth type are outputs only. An output is empty when the credentials give none, except `AWS_CREDENTIAL_EXPIRATION`: keys that don't expire, such as an IAM user's, don't give it at all, and a Command that reads it then fails before its script starts. The block shows who signed in, and the account and the role, on its own card. Keys that have no role, an IAM user's, show no role.
 
 ## Pre-selecting the account and role
 
@@ -191,7 +200,7 @@ Each of these is a configuration error, which shows in the block's place:
 A `{ block }` source names a block that runs a script, such as a Command, and the block looks for keys in that run's outputs. A block that runs nothing can't be a source:
 
 - **An Inputs form** holds the values the user types, not a login. Keys typed into a form would be among its values, which other blocks read. Let the user type them into the block's **Static Credentials** tab instead: the block keeps them out of its outputs, and only the runs of the blocks that name it in `envFrom` get them.
-- **A sign-in block**, such as another AwsAuth, publishes identity, not keys: its outputs are its region and expiry (see [Block outputs](#block-outputs)), so they hold no login to find. Its keys reach only the runs of the blocks that name it in `envFrom`. To build on another AwsAuth block's login, name it in the `envFrom` of a Command that assumes a role and writes the new keys to its outputs, the secret ones as [sensitive](/authoring/inputs-and-outputs/#sensitive-outputs), and name that Command as the source:
+- **A sign-in block**, such as another AwsAuth, publishes identity, not keys: its outputs are its identity (account, principal, role and auth type), region and expiry (see [Block outputs](#block-outputs)), so they hold no login to find. Its keys reach only the runs of the blocks that name it in `envFrom`. To build on another AwsAuth block's login, name it in the `envFrom` of a Command that assumes a role and writes the new keys to its outputs, the secret ones as [sensitive](/authoring/inputs-and-outputs/#sensitive-outputs), and name that Command as the source:
 
 ```mdx
 <AwsAuth title="Sign in to AWS" id="aws" />
@@ -230,7 +239,7 @@ tests:
 
 A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
 
-Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AwsAuth blocks in against a fake AWS provider instead, which never contacts AWS. Its secret key is `fake-aws-secret-0001`, an IAM user's, which has no role: set it in a test's `env` as `AWS_SECRET_ACCESS_KEY`, with any `AWS_ACCESS_KEY_ID` beside it, as the plugin needs both, or under the prefix the block reads, and the block finds it. `fake-aws-role-0001` is a role session's in the same account, as `Admin`: use it for a block that pins a role. As the plugin does, a source whose `AWS_REGION` or `AWS_DEFAULT_REGION` is no region name is refused. A run gets the access key id and session token the source holds, or a sign-in typed, `AWS_SECRET_ACCESS_KEY` and the keys to the outputs too, an empty `AWS_SESSION_TOKEN` output when the keys have no token, `AWS_CREDENTIAL_EXPIRATION` if the source holds an RFC 3339 date and time (with a `T` or a space, its offset and fraction kept, as the plugin reads it), and the block's `defaultRegion` as `AWS_REGION`, or `us-east-1` when it sets none. When a source's login is refused, the fake goes on to the next source, and answers the first refusal if none finds a login. The fake differs from the plugin where a test could see it. It refuses with its own words a pin the keys do not match (the plugin names both accounts), `targets` and `select` on keys, an expired login, and an unknown method or level. A login an env source finds under a prefix has the method `env`, where the plugin's is `env:` and the prefix, and an `AWS_CREDENTIAL_EXPIRATION` at a leap second (23:59:60) is ignored, where the plugin takes it. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
+Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AwsAuth blocks in against a fake AWS provider instead, which never contacts AWS. Its secret key is `fake-aws-secret-0001`, an IAM user's, which has no role: set it in a test's `env` as `AWS_SECRET_ACCESS_KEY`, with any `AWS_ACCESS_KEY_ID` beside it, as the plugin needs both, or under the prefix the block reads, and the block finds it. `fake-aws-role-0001` is a role session's in the same account, as `Admin`: use it for a block that pins a role. `fake-aws-sso-0001` is an AWS SSO role session's, for account `111111111111` and role `Admin`: a source that holds it finds a login for that account and role, a pin on another account or role is refused, as the plugin's check of who the keys belong to refuses it, and the login expires only when `AWS_CREDENTIAL_EXPIRATION` says. As the plugin does, a source whose `AWS_REGION` or `AWS_DEFAULT_REGION` is no region name is refused. A run gets the access key id and session token the source holds, or a sign-in typed, `AWS_SECRET_ACCESS_KEY` and the keys to the outputs too, an empty `AWS_SESSION_TOKEN` output when the keys have no token, `AWS_CREDENTIAL_EXPIRATION` if the source holds an RFC 3339 date and time (with a `T` or a space, its offset and fraction kept, as the plugin reads it), and the block's `defaultRegion` as `AWS_REGION` and `AWS_DEFAULT_REGION`, or `us-east-1` when it sets none. It gives each login's identity outputs: the account, the ARN, the role (`Admin` for the role session, empty for the user's) and how it signed in, `credentials` for keys found or typed in, `sso` or `profile`. `AWS_ACCOUNT_NAME` is `fake-alias-production` for account `111111111111`, empty for `222222222222`, and `fake-production` or `fake-staging` after an AWS SSO sign-in that chose the account from the list. The identity card names the account as `AWS_ACCOUNT_NAME` does, with its id where that is empty, and its kind is `role` once a role is chosen. When a source's login is refused, the fake goes on to the next source, and answers the first refusal if none finds a login. The fake differs from the plugin where a test could see it. It refuses with its own words a pin the keys do not match (the plugin names both accounts), `targets` and `select` on an IAM user's keys, a role session's keys or SSO keys found in a source, and an expired login. A login an env source finds under a prefix has the method `env`, where the plugin's is `env:` and the prefix, and an `AWS_CREDENTIAL_EXPIRATION` at a leap second (23:59:60) is ignored, where the plugin takes it. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
 
 ## Security
 

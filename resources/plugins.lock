@@ -3,37 +3,37 @@
     {
       "name": "aws",
       "kind": "credential",
-      "version": "0.3.4",
+      "version": "0.4.0",
       "sha256": {
-        "darwin-arm64": "e6e9e44310d3f2843b0c13f5d6baf50bc06a39ce67a74538b4309677a9ae1ef6",
-        "darwin-amd64": "fd453780928fc1f0e153ceae6fbf53752637e27d9458ada1f42bfab0a41b7e9d",
-        "linux-arm64": "3b14d899669b634075a2274cf4caf35d2dab16e30d0fe5ed01ecdd7eef70355b",
-        "linux-amd64": "db8f46f9901b7f05ae878de2c472759fe77879ff8ab429bdc3b60929d52dbe0e",
-        "windows-amd64": "4064c90a7ba998b0dabe6749e308b2cd7e88fbecd630969bbd98d8bfb6da54f2"
+        "darwin-arm64": "78b008102385df9b309f0627a5e7553ba203bfa1e94aee6e6e98ec20ca371589",
+        "darwin-amd64": "569a723dfe27a2110aa16f045d4c4233c8390a520185293879fff7ed8d655d17",
+        "linux-arm64": "2c0d4955a836b517db61ce81db84d80165299e74099ac94b2b0748a9bcc274cc",
+        "linux-amd64": "c7c876f00cab363182a29ea04f150fab6bbf6adce4551d68c40aed46bac0429b",
+        "windows-amd64": "f804da626481cc0e9ffef1eccb41733891051c70ddc95526bb072cccc6bac886"
       }
     },
     {
       "name": "azure",
       "kind": "credential",
-      "version": "0.3.4",
+      "version": "0.4.0",
       "sha256": {
-        "darwin-arm64": "ff61f464abba8fb7ef69644128faba10bdf9d7ec655295fb066cf903fdea3faa",
-        "darwin-amd64": "ad932f9c51e2772921fa6e1717a6cd037503a00bf30eba4fca27b6b27fb62d5a",
-        "linux-arm64": "74187871c0df0a945c6cf8ce069bc9c722a102cc7fa445aed7f3c8213a5b39f6",
-        "linux-amd64": "e403918882949b7d20d3fadb65ceed9446c0fc9cdd0d6552b64927a6aed7b40f",
-        "windows-amd64": "cc9785cbe77a8a1c9efdd207cd1abb8fb42c7f4998aaef21adb35f9f6d020a8e"
+        "darwin-arm64": "6bf1f688260a60789f55cc38e7d86f1c29876e50541a777ed0648a016ff27511",
+        "darwin-amd64": "5faedb20b35b3287131379896383c3d72838fbfdbb19f60b7020dba491f29b35",
+        "linux-arm64": "aaad9644f6d3169bda9440534e42fce17c59c7696488b10c8478dc3e6cbd2b55",
+        "linux-amd64": "65c5a7614aa06ef9316f83aa730d0d5dfeae932a03ae79a243c70656e43d1a4b",
+        "windows-amd64": "ff74a403ecd2ece44d9fca21695cd75f1af21a424f4b3a7ffaa028f2d12638c1"
       }
     },
     {
       "name": "google",
       "kind": "credential",
-      "version": "0.3.4",
+      "version": "0.4.0",
       "sha256": {
-        "darwin-arm64": "5a3b74b86d87bbceeb6fdfc2fab7fa90d9656bd41e2cde4b18c0bf99f1453ab2",
-        "darwin-amd64": "573aa16f8dd4cc50e8e6e8cd9fb553ab2765c0c20a80ae44cb9dd9095a0a02dd",
-        "linux-arm64": "6626633582aea70ef2f7933e88e4e10242d63126349aa3dd15908120f3d5aa8f",
-        "linux-amd64": "7279a04162d2bca9dfb6ec0c1be5f192b4dfb7b0d5739e654a97bcc6eb08cf26",
-        "windows-amd64": "dc0be7edee411872e0fd65679b083f869da65b6ab94c9336e27551ce5679e4f5"
+        "darwin-arm64": "0f818caa937b74a6aa5a42bc1a2ba12bde0cbab5b8e6d050682b3545dff374aa",
+        "darwin-amd64": "9bbe333c393c8890a2538c1473883416c9365d77174e3c28a2c88863156a38f8",
+        "linux-arm64": "a4e7fb953977bd99aea133ed5645112384ea360cd32c5ab1219d1131fe75aac6",
+        "linux-amd64": "d6fd1b52836aaac61e0219267891d62b931426a79e252f8d559f79e6bd91f9da",
+        "windows-amd64": "4662514038ac923f942c3c96af6df5bcbf17b8be8b149d086df824cd0f507002"
       }
     }
   ]

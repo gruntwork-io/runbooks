@@ -1,0 +1,21 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: keys found
+    env:
+      AWS_ACCESS_KEY_ID: AKIAFAKE0001
+      AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
+      ROLE_AWS_ACCESS_KEY_ID: ASIAFAKE0001
+      ROLE_AWS_SECRET_ACCESS_KEY: fake-aws-role-0001
+      ROLE_AWS_SESSION_TOKEN: fake-aws-session-0001
+    steps:
+      - block: user
+        expect: success
+      - block: role
+        expect: success
+      - block: who
+        expect: success
+      - block: deploy
+        expect: success

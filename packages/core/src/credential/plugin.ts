@@ -42,7 +42,6 @@ import { holdsInvisibleCharacter } from "../document/invisible.ts"
 import { shownTargetName } from "./lifecycle.ts"
 import { isOwnerOnly, modeText } from "./stateDir.ts"
 
-/** Each plugin answers `timedOut` at least a second before its method's limit here. */
 export const CREDENTIAL_LIMITS = {
   configure: 30_000,
   detect: 120_000,
@@ -54,6 +53,9 @@ export const CREDENTIAL_LIMITS = {
   signIn: 15 * 60_000,
   signInTo: 15 * 60_000,
 } as const
+
+/** How long before its method's limit a plugin answers `timedOut`. */
+export const ANSWER_BEFORE_LIMIT_MILLIS = 1_000
 
 export const CREDENTIAL_CALL_BOUNDS = {
   call:
@@ -359,7 +361,14 @@ export const openPluginProvider = (
             secret,
             ...(choices === undefined
               ? {}
-              : { choices: choices.map(({ value, label: text }) => ({ value, label: text })) }),
+              : {
+                  choices: choices.map(({ value, label: text, detail, unavailable }) => ({
+                    value,
+                    label: text,
+                    ...(detail === undefined ? {} : { detail }),
+                    ...(unavailable === undefined ? {} : { unavailable }),
+                  })),
+                }),
           })),
           ...(offered.oneOf === undefined ? {} : { oneOf: offered.oneOf }),
           ...(offered.unavailable === undefined

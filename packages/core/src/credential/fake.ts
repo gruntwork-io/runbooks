@@ -10,8 +10,10 @@ import {
 import { PROTOCOL_VERSION } from "../plugin/transport.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
-import { pluginCredentialProviders } from "./plugin.ts"
+import { ANSWER_BEFORE_LIMIT_MILLIS, pluginCredentialProviders } from "./plugin.ts"
 import { CredentialProviders, type ReachStatus } from "./provider.ts"
+import { listed as listedUpTo } from "./rustDebug.ts"
+import { OWNER_ONLY_FILE_MODE } from "./stateDir.ts"
 import { trimLikeRust } from "@runbooks/blocks-core/given"
 
 export interface FakeLogin {
@@ -28,6 +30,7 @@ export interface FakeLogin {
   readonly fixedTargets?: true
   readonly authType?: string
   readonly values?: { readonly [part: string]: string }
+  readonly foundTargets?: { readonly [level: string]: string | null }
   readonly bearer?: true
 }
 
@@ -77,13 +80,15 @@ export interface FakeMethod {
     fields: { readonly [name: string]: string },
     environment: { readonly [name: string]: string },
   ) => string | undefined
-  readonly unavailableWithoutEnvironment?: true
+  readonly unavailableWithoutEnvironment?: (environment: {
+    readonly [name: string]: string
+  }) => string | undefined
   readonly staleSetting?: {
     readonly variable: string
     readonly field: string
     readonly exists: ReadonlyArray<string>
     readonly signsInAs: string
-    readonly warning: (stale: string) => string
+    readonly warning: (stale: string, environment: { readonly [name: string]: string }) => string
   }
   readonly chooses?: (
     fields: { readonly [name: string]: string },
@@ -130,6 +135,19 @@ const notSignedInWords = (script: FakeScript): string => script.notSignedInWords
 
 const MAX_REACH_IDS = 100
 
+export interface FakeIdentityInput {
+  readonly via: { readonly kind: "signIn"; readonly method: string } | { readonly kind: "detected" }
+  readonly login: FakeLogin
+  readonly targets: { readonly [level: string]: Wire.Target | null }
+  readonly pinned: ReadonlyArray<string>
+}
+
+export interface FakeIdentityValue {
+  readonly name: string
+  readonly value: string
+  readonly to: ReadonlyArray<"env" | "output">
+}
+
 export type FakeFault =
   | "undeclaredName"
   | "secretNotSensitive"
@@ -138,6 +156,11 @@ export type FakeFault =
   | "secretInIdentity"
   | "fileOutsideStateDir"
   | "fileReadableByOthers"
+
+const PUT_BACK_FAILURES = {
+  internal: 'az account set failed: "The subscription could not be set".',
+  timedOut: "az account set did not finish within 60 seconds",
+} as const
 
 export interface FakeScript {
   readonly prefix: string
@@ -150,6 +173,7 @@ export interface FakeScript {
   readonly sourceTargets?: { readonly [level: string]: ReadonlyArray<string> }
   readonly sourceRegion?: FakeSourceRegion
   readonly settings?: { readonly [setting: string]: ReadonlyArray<string> }
+  readonly settingDefaults?: { readonly [setting: string]: string }
   readonly trimmedFields?: true
   readonly fieldNames?: { readonly [field: string]: string | ReadonlyArray<string> }
   readonly fieldDefaults?: { readonly [field: string]: FakeFieldDefault }
@@ -159,8 +183,6 @@ export interface FakeScript {
   readonly fieldProblems?: (found: {
     readonly method: string
     readonly fields: { readonly [name: string]: string }
-    readonly unknown: ReadonlyArray<string>
-    readonly known: ReadonlyArray<string>
     readonly missing: ReadonlyArray<string>
   }) => string | undefined
   readonly notAChoice?: (found: {
@@ -175,6 +197,9 @@ export interface FakeScript {
     pins: Wire.Pins,
     requirements: ReadonlyArray<Wire.Requirement>,
   ) => string | undefined
+  readonly identity?: (input: FakeIdentityInput) => ReadonlyArray<FakeIdentityValue>
+  readonly card?: (input: FakeIdentityInput) => Pick<Wire.Identity, "kind" | "targets">
+  readonly principalOf?: (input: Pick<FakeIdentityInput, "login" | "targets">) => string
   readonly detectFailure?: (failures: ReadonlyArray<DetectFailure>) => PluginRefusal
   readonly notSignedInWords?: string
   readonly sourcesCheck?: (sources: ReadonlyArray<Wire.Source>) => string | undefined
@@ -199,6 +224,7 @@ export interface FakeScript {
     readonly warning: (refused: RefusedRead) => string
     readonly pinned: (refused: RefusedRead) => string
   }
+  readonly typedRefusal?: (input: { readonly level: string; readonly principal: string }) => string
   readonly requirements: ReadonlyArray<Wire.RequirementKind>
   readonly splitsScopes?: true
   readonly logins: ReadonlyArray<FakeLogin>
@@ -207,7 +233,7 @@ export interface FakeScript {
     readonly level: string
     readonly refused: { readonly [id: string]: Exclude<ReachStatus, "reachable"> }
     readonly waits?: true
-    readonly dropsDefault?: "succeeds" | "fails"
+    readonly putBackFails?: keyof typeof PUT_BACK_FAILURES
     readonly silent?: ReadonlyArray<string>
     readonly idPattern?: string
     readonly badId?: string
@@ -336,10 +362,6 @@ export const fakeNames = (
 ]
 
 const CREDENTIALS_FILE = "credentials.json"
-/** Owner only, as the credential client requires of a plugin's credential file. */
-const FILE_MODE = 0o600
-/** The margin before a method's limit that the plugin contract asks of every plugin. */
-const ANSWER_BEFORE_LIMIT_MILLIS = 1_000
 
 interface SignedIn {
   readonly login: FakeLogin
@@ -356,7 +378,7 @@ interface SignedIn {
   readonly chosen?: { readonly [part: string]: string }
   readonly pins: Wire.Pins
   issuedAt: number
-  lost: boolean
+  lost: keyof typeof PUT_BACK_FAILURES | undefined
 }
 
 interface Configured {
@@ -370,8 +392,7 @@ interface Configured {
 
 const unavailabilityOf = (method: FakeMethod, environment: { readonly [name: string]: string }) => {
   if (method.unavailable !== undefined) return { unavailable: method.unavailable }
-  const why =
-    method.unavailableWithoutEnvironment === true ? method.refusal?.({}, environment) : undefined
+  const why = method.unavailableWithoutEnvironment?.(environment)
   return why === undefined
     ? {}
     : { unavailable: { kind: "notConfigured", message: why } satisfies FakeMethod["unavailable"] }
@@ -381,6 +402,55 @@ const refusal = (kind: Wire.ErrorKind, message: string, data?: PluginRefusal["da
   Effect.fail<PluginRefusal>(data === undefined ? { kind, message } : { kind, message, data })
 
 const invalid = (message: string) => refusal("invalidParams", message)
+
+const PROTOCOL_METHODS = [
+  "configure",
+  "detect",
+  "signIn",
+  "targets",
+  "select",
+  "reach",
+  "signInTo",
+  "choices",
+  "env",
+  "signOut",
+]
+
+const MAX_SHOWN_FIELDS = 8
+
+const declaredLevel = (script: FakeScript, method: string, name: string) => {
+  const level = script.levels.find((declared) => declared.name === name)
+  return level === undefined
+    ? invalid(`${method}: this plugin has no level ${shownName(name)}`)
+    : Effect.succeed(level)
+}
+
+const declaredLevels = (script: FakeScript, method: string, names: ReadonlyArray<string>) =>
+  Effect.forEach([...names].sort(), (name) => declaredLevel(script, method, name), {
+    discard: true,
+  })
+
+const declaredSignIn = (
+  script: FakeScript,
+  name: string,
+  fields: { readonly [name: string]: string },
+) => {
+  const method = script.methods.find((offered) => offered.name === name)
+  if (method === undefined)
+    return invalid(`signIn: this plugin has no sign-in method ${shownName(name)}`)
+  const unknown = [
+    ...new Set(
+      Object.keys(fields)
+        .filter((given) => !method.fields.some((field) => field.name === given))
+        .map(shownName),
+    ),
+  ].sort()
+  return unknown.length === 0
+    ? Effect.succeed(method)
+    : invalid(
+        `signIn: method ${method.name} has no field ${listedUpTo(unknown, ", ", MAX_SHOWN_FIELDS)}`,
+      )
+}
 
 const decodeParams = <T>(schema: Schema.Codec<T, unknown>, params: unknown, method: string) =>
   Effect.mapError(Schema.decodeUnknownEffect(schema)(params), () => ({
@@ -406,7 +476,7 @@ export const fakeCredentialPlugin =
           if (wire.protocolVersion !== PROTOCOL_VERSION)
             return yield* refusal(
               "unsupportedProtocolVersion",
-              `The fake speaks protocol ${PROTOCOL_VERSION} only.`,
+              `this plugin speaks only protocol version ${JSON.stringify(PROTOCOL_VERSION)}`,
             )
           if (!path.isAbsolute(wire.stateDir))
             return yield* invalid("stateDir is not an absolute path.")
@@ -415,7 +485,7 @@ export const fakeCredentialPlugin =
           const unaccepted = script.settingChecks?.(wire.settings ?? {})
           if (unaccepted !== undefined) return yield* invalid(unaccepted)
           const takes = script.settings ?? {}
-          const settings = Object.entries(wire.settings ?? {}).filter(
+          const settings = Object.entries({ ...script.settingDefaults, ...wire.settings }).filter(
             ([setting]) =>
               Object.hasOwn(takes, setting) ||
               (script.names !== undefined && Object.hasOwn(script.names, setting)),
@@ -467,9 +537,6 @@ export const fakeCredentialPlugin =
             if (refused !== undefined) return yield* invalid(refused)
             return
           }
-          for (const level of Object.keys(pins))
-            if (!script.levels.some((declared) => declared.name === level))
-              return yield* invalid(`The fake has no level ${level}.`)
           for (const requirement of requirements)
             if (!script.requirements.includes(requirement.kind))
               return yield* invalid(`The fake checks no ${requirement.kind}.`)
@@ -531,7 +598,7 @@ export const fakeCredentialPlugin =
         login: FakeLogin,
         pins: Wire.Pins,
         requirements: ReadonlyArray<Wire.Requirement>,
-        held: { readonly [level: string]: string } = {},
+        held: { readonly [level: string]: string | null } = {},
       ) =>
         Effect.gen(function* () {
           if (login.expired === true)
@@ -619,7 +686,7 @@ export const fakeCredentialPlugin =
             pins,
             notes,
             issuedAt: now,
-            lost: false,
+            lost: undefined,
             ...(read === undefined ? {} : { read }),
             ...(chosen === undefined ? {} : { chosen }),
           }
@@ -651,12 +718,15 @@ export const fakeCredentialPlugin =
 
       const identityOf = (state: SignedIn) => {
         const warnings = warningsOf(state)
+        const card = configured?.script.card?.(identityInputOf(state))
         return {
-          principal: faulty("secretInIdentity") ? state.login.token : state.login.principal,
-          kind: state.login.kind,
+          principal: faulty("secretInIdentity")
+            ? state.login.token
+            : principalOf(configured?.script, state),
+          kind: card?.kind ?? state.login.kind,
           method: state.method,
-          targets: Object.fromEntries(state.selected),
-          ...Option.match(expiryOf(state), {
+          targets: card?.targets ?? Object.fromEntries(state.selected),
+          ...Option.match(expiryOf(configured?.script, state), {
             onNone: () => ({}),
             onSome: (expiresAt) => ({ expiresAt: expiryTextOf(state, expiresAt) }),
           }),
@@ -715,6 +785,7 @@ export const fakeCredentialPlugin =
       const detect = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.DetectParams, params, "detect")
+          yield* declaredLevels(script, "detect", Object.keys(wire.pins))
           yield* checkConstraints(script, "detect", wire.pins, wire.requirements)
           const unreadable = script.sourcesCheck?.(wire.sources)
           if (unreadable !== undefined) return yield* invalid(unreadable)
@@ -794,10 +865,13 @@ export const fakeCredentialPlugin =
               continue
             }
             const accepted = yield* Effect.result(
-              accept(script, login, wire.pins, wire.requirements, {
-                ...read.targets,
-                ...targetsOf(script, chosen),
-              }),
+              accept(
+                script,
+                { ...login, targets: { ...login.foundTargets, ...login.targets } },
+                wire.pins,
+                wire.requirements,
+                { ...read.targets, ...targetsOf(script, chosen) },
+              ),
             )
             if (Result.isFailure(accepted)) {
               failures.push({ refusal: accepted.failure, variable: found.variable })
@@ -839,30 +913,21 @@ export const fakeCredentialPlugin =
       ) =>
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.SignInParams, params, "signIn")
-          const method = script.methods.find((offered) => offered.name === wire.method)
-          if (method === undefined) return yield* invalid(`The fake has no method ${wire.method}.`)
+          const method = yield* declaredSignIn(script, wire.method, wire.fields)
+          yield* declaredLevels(script, "signIn", Object.keys(wire.pins))
           yield* checkConstraints(script, "signIn", wire.pins, wire.requirements)
           if (method.unavailable !== undefined)
             return yield* refusal(method.unavailable.kind, method.unavailable.message)
-          const known = method.fields.map((field) => field.name)
           const fields = script.trimmedFields === true ? trimmedFieldsOf(wire.fields) : wire.fields
-          const unknown = Object.keys(wire.fields)
-            .filter((name) => !known.includes(name))
-            .map(shownName)
-            .sort()
           const missing = method.fields
             .filter((field) => field.required && (fields[field.name] ?? "") === "")
             .map((field) => field.name)
           const problems = script.fieldProblems?.({
             method: method.name,
             fields,
-            unknown,
-            known,
             missing,
           })
           if (problems !== undefined) return yield* invalid(problems)
-          const lacked = Object.keys(wire.fields).find((name) => !known.includes(name))
-          if (lacked !== undefined) return yield* invalid(`${method.name} has no field ${lacked}.`)
           const machineRefusal = machine?.refuses?.(method.name, fields)
           if (machineRefusal !== undefined) return yield* Effect.fail(machineRefusal)
           for (const field of listedFields(method, machine)) {
@@ -983,12 +1048,13 @@ export const fakeCredentialPlugin =
       const targets = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.TargetsParams, params, "targets")
-          const level = script.levels.find((declared) => declared.name === wire.level)
-          if (level === undefined) return yield* invalid(`The fake has no level ${wire.level}.`)
+          const level = yield* declaredLevel(script, "targets", wire.level)
+          if (wire.typed !== undefined && level.typed === undefined)
+            return yield* invalid(`targets: level ${level.name} takes no typed target`)
           if (level.chosen === "afterSignIn" && signedIn === undefined)
             return yield* refusal("notSignedIn", notSignedInWords(script))
           const login = signedIn?.login
-          if (login?.fixedTargets === true)
+          if (signedIn !== undefined && hasFixedTargets(signedIn))
             return yield* invalid(
               `There is no ${level.label} to choose for these credentials: their targets are fixed.`,
             )
@@ -999,6 +1065,8 @@ export const fakeCredentialPlugin =
               : script.targets[above.name]?.find((listed) => listed.id === wire.parent)
           if (login !== undefined && above !== undefined && parent !== undefined)
             yield* needsInteraction(script, login, above.name, { id: parent.id, name: parent.name })
+          if (wire.typed !== undefined)
+            return yield* typedTargets(script, signedIn, level, wire.parent, wire.typed)
           return {
             targets: (script.targets[level.name] ?? [])
               .filter((target) => target.unlisted !== true)
@@ -1013,18 +1081,26 @@ export const fakeCredentialPlugin =
       const select = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.SelectParams, params, "select")
+          const named = Object.keys(wire.targets)
+          if (named.length === 0) return yield* invalid("select: targets names no level")
+          yield* declaredLevels(script, "select", named)
+          const required = script.levels.find(
+            (level) => level.optional !== true && wire.targets[level.name] === null,
+          )
+          if (required !== undefined)
+            return yield* invalid(
+              `select: targets.${required.name} is null, but level ${required.name} is not optional`,
+            )
           const state = signedIn
           if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
-          if (state.login.fixedTargets === true)
+          if (hasFixedTargets(state))
             return yield* invalid(
               "There is nothing to select for these credentials: their targets are fixed.",
             )
           for (const [name, id] of Object.entries(wire.targets)) {
-            const level = script.levels.find((declared) => declared.name === name)
-            if (level === undefined) return yield* invalid(`The fake has no level ${name}.`)
+            const level = yield* declaredLevel(script, "select", name)
             const pin = state.pins[name]
             if (id === null) {
-              if (level.optional !== true) return yield* invalid(`Choose a ${level.label}.`)
               if (pin !== undefined)
                 return yield* refusal("pinMismatch", `The block pins ${name} ${pin}: choose it.`)
               state.selected.set(name, null)
@@ -1041,18 +1117,16 @@ export const fakeCredentialPlugin =
             yield* needsInteraction(script, state.login, name, target)
             state.selected.set(name, target)
           }
-          state.lost = false
+          state.lost = undefined
           return identityOf(state)
         })
 
       const reachLevel = (script: FakeScript, method: string, level: string) =>
-        script.reach !== undefined && script.reach.level === level
-          ? Effect.succeed(script.reach)
-          : invalid(
-              script.reach === undefined
-                ? `${method}: the fake checks no level.`
-                : `${method}: level ${shownName(level)} does not offer reach: only ${script.reach.level} does`,
-            )
+        Effect.flatMap(declaredLevel(script, method, level), () =>
+          script.reach !== undefined && script.reach.level === level
+            ? Effect.succeed(script.reach)
+            : invalid(`${method}: level ${level} does not offer reach`),
+        )
 
       const reach = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
@@ -1126,14 +1200,7 @@ export const fakeCredentialPlugin =
           for (const kind of method?.prompts ?? []) yield* prompt(notify, kind, "FAKE-CODE")
           if (checks.waits === true) return yield* Effect.never
           signedInTo.add(lowerCase(target.id))
-          if (checks.dropsDefault !== undefined) {
-            state.lost = true
-            if (checks.dropsDefault === "fails")
-              return yield* refusal(
-                "internal",
-                "The sign-in worked, and putting the chosen account back as the default did not.",
-              )
-          }
+          state.lost = checks.putBackFails
           return {}
         })
 
@@ -1142,10 +1209,10 @@ export const fakeCredentialPlugin =
           const { script, stateDir } = config
           const state = signedIn
           if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
-          if (state.lost)
-            return yield* refusal("notSignedIn", "Choose a tenant and subscription first.")
+          if (state.lost !== undefined)
+            return yield* refusal(state.lost, PUT_BACK_FAILURES[state.lost])
           const now = yield* Clock.currentTimeMillis
-          const expiry = expiryOf(state)
+          const expiry = expiryOf(script, state)
           if (Option.isSome(expiry) && expiry.value - now <= EXPIRY_WARNING_MILLIS) {
             if (state.login.refreshable === true) state.issuedAt = now
             else if (now >= expiry.value)
@@ -1186,7 +1253,7 @@ export const fakeCredentialPlugin =
             for (const name of fakeName(script, "principal"))
               values.push({
                 name,
-                value: state.login.principal,
+                value: principalOf(script, state),
                 sensitive: false,
                 to: ["env", "output"],
                 file: false,
@@ -1232,7 +1299,7 @@ export const fakeCredentialPlugin =
                     : undefined)
               const setting = Object.hasOwn(config.given, part) ? config.given[part] : undefined
               const given =
-                spec.settingWins === true && setting !== undefined && setting.trim() !== ""
+                spec.settingWins === true && setting !== undefined && trimLikeRust(setting) !== ""
                   ? undefined
                   : (value ?? (spec.emptyTo === undefined ? undefined : ""))
               if (given !== undefined)
@@ -1249,7 +1316,7 @@ export const fakeCredentialPlugin =
                     file: false,
                   })
             }
-            const expiresAt = expiryOf(state)
+            const expiresAt = expiryOf(script, state)
             if (Option.isSome(expiresAt))
               for (const name of fakeName(script, "expiresAt"))
                 values.push({
@@ -1269,7 +1336,7 @@ export const fakeCredentialPlugin =
             yield* files.rm(file, { force: true }).pipe(
               Effect.andThen(
                 files.writeFile(file, JSON.stringify({ token: state.login.token }), {
-                  mode: faulty("fileReadableByOthers") ? 0o644 : FILE_MODE,
+                  mode: faulty("fileReadableByOthers") ? 0o644 : OWNER_ONLY_FILE_MODE,
                 }),
               ),
               Effect.mapError(() => ({
@@ -1280,6 +1347,8 @@ export const fakeCredentialPlugin =
             for (const name of fileNames)
               values.push({ name, value: file, sensitive: false, to: ["env"], file: true })
           }
+          for (const { name, value, to } of script.identity?.(identityInputOf(state)) ?? [])
+            values.push({ name, value, sensitive: false, to, file: false })
           if (faulty("undeclaredName"))
             values.push({
               name: `${script.prefix}_UNDECLARED`,
@@ -1290,7 +1359,7 @@ export const fakeCredentialPlugin =
             })
           return {
             values,
-            ...Option.match(expiryOf(state), {
+            ...Option.match(expiryOf(script, state), {
               onNone: () => ({}),
               onSome: (expiresAt) => ({ expiresAt: expiryTextOf(state, expiresAt) }),
             }),
@@ -1315,6 +1384,8 @@ export const fakeCredentialPlugin =
           Effect.gen(function* () {
             const refused = configured?.script.refuse?.[method]
             if (refused !== undefined) return yield* Effect.fail(refused)
+            if (!PROTOCOL_METHODS.includes(method))
+              return yield* invalid(`a credential plugin has no method ${shownName(method)}`)
             if (method === "configure") return yield* configure(params)
             const config = configured
             if (config === undefined)
@@ -1345,7 +1416,7 @@ export const fakeCredentialPlugin =
 
 const WHITE_SPACE_RUN = /\p{White_Space}+/u
 
-const expandHome = (
+export const expandHome = (
   named: string,
   environment: { readonly [name: string]: string },
 ): string | undefined => {
@@ -1513,7 +1584,7 @@ const staleOf = (
     (fields[stale.field] ?? "") !== "" ||
     stale.exists.includes(named)
     ? undefined
-    : { signsInAs: stale.signsInAs, warning: stale.warning(named) }
+    : { signsInAs: stale.signsInAs, warning: stale.warning(named, environment) }
 }
 
 const listedFields = (
@@ -1546,11 +1617,8 @@ const fieldUnlikePin = (
 ): PluginRefusal | undefined => {
   const { field, level } = script.reach ?? {}
   const pin = level === undefined ? undefined : wire.pins[level]
-  const typed = field === undefined ? undefined : wire.fields[field]?.trim()
-  return pin === undefined ||
-    typed === undefined ||
-    typed === "" ||
-    lowerCase(typed) === lowerCase(pin)
+  const typed = field === undefined ? "" : trimLikeRust(wire.fields[field] ?? "")
+  return pin === undefined || typed === "" || lowerCase(typed) === lowerCase(pin)
     ? undefined
     : {
         kind: "pinMismatch",
@@ -1558,8 +1626,12 @@ const fieldUnlikePin = (
       }
 }
 
-const expiryOf = (state: SignedIn): Option.Option<number> =>
-  state.read?.expiresAt !== undefined ? Option.some(state.read.expiresAt) : lifetimeExpiryOf(state)
+const expiryOf = (script: FakeScript | undefined, state: SignedIn): Option.Option<number> =>
+  state.read?.expiresAt !== undefined
+    ? Option.some(state.read.expiresAt)
+    : state.read !== undefined && script?.readsExpiry === true
+      ? Option.none()
+      : lifetimeExpiryOf(state)
 
 const expiryTextOf = (state: SignedIn, millis: number): string =>
   state.read?.expiresText ?? new Date(millis).toISOString()
@@ -1583,6 +1655,48 @@ const isRefused = (script: FakeScript, level: string, id: string): boolean =>
 const mayReach = (script: FakeScript, login: FakeLogin, level: string, id: string) =>
   targetOf(script, level, id) !== undefined && (login.access?.[level]?.includes(id) ?? true)
 
+const typedTargets = (
+  script: FakeScript,
+  state: SignedIn | undefined,
+  level: Wire.Level,
+  parent: string | undefined,
+  typed: string,
+) => {
+  const id = trimLikeRust(typed)
+  const found = script.targets[level.name]?.find(
+    (target) => target.id === id && (parent === undefined || target.parent === parent),
+  )
+  if (
+    found === undefined ||
+    found.read === "refused" ||
+    (state !== undefined && !mayReach(script, state.login, level.name, id))
+  )
+    return invalid(
+      script.typedRefusal?.({
+        level: level.name,
+        principal: state === undefined ? "" : principalOf(script, state),
+      }) ?? `The login can read no such ${level.label}.`,
+    )
+  return Effect.succeed({
+    targets: [{ id, name: found.read === "unavailable" ? id : optionName(found) }],
+  })
+}
+
+const hasFixedTargets = (state: SignedIn): boolean =>
+  state.login.fixedTargets === true ||
+  (state.read !== undefined && state.login.foundTargets !== undefined)
+
+const identityInputOf = (state: SignedIn): FakeIdentityInput => ({
+  via: state.read === undefined ? { kind: "signIn", method: state.method } : { kind: "detected" },
+  login: state.login,
+  targets: Object.fromEntries(state.selected),
+  pinned: Object.keys(state.pins),
+})
+
+const principalOf = (script: FakeScript | undefined, state: SignedIn): string =>
+  script?.principalOf?.({ login: state.login, targets: Object.fromEntries(state.selected) }) ??
+  state.login.principal
+
 const lowerCase = (id: string): string => id.toLowerCase()
 
 const namedTarget = (script: FakeScript, level: string, text: string): FakeTarget | undefined =>
@@ -1597,7 +1711,7 @@ const holdsOnly = (login: FakeLogin, level: string): boolean =>
   (login.access?.[level]?.length ?? Number.POSITIVE_INFINITY) <= 1
 
 const OWN_TENANT_WANTS_MFA =
-  "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication."
+  'az account get-access-token failed: "AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication".'
 
 const REFUSED_WORDS: { readonly [status in Exclude<ReachStatus, "reachable">]: string } = {
   needsMfa: "The tenant wants multi-factor authentication: sign in to it.",

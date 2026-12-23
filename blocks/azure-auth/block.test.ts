@@ -2231,6 +2231,65 @@ const shown = (outputs: { readonly [key: string]: string }) =>
     Object.entries(outputs).map(([key, value]) => [key, { _tag: "Shown", value }] as const),
   )
 
+const signedInAs = (principal: string, objectId: string, type: string, authType: string) => ({
+  AZURE_PRINCIPAL_NAME: principal,
+  AZURE_PRINCIPAL_OBJECT_ID: objectId,
+  AZURE_PRINCIPAL_TYPE: type,
+  AZURE_AUTH_TYPE: authType,
+  ARM_ENVIRONMENT: "public",
+  ...(type === "servicePrincipal" ? { ARM_CLIENT_ID: principal, AZURE_CLIENT_ID: principal } : {}),
+})
+const AS_SECRET_SP = {
+  ...signedInAs(
+    CLIENT_ID,
+    "00000000-0000-0000-0000-0000000e9901",
+    "servicePrincipal",
+    "service_principal",
+  ),
+  ARM_TENANT_ID: CONTOSO,
+}
+const AS_CI_SP = signedInAs(
+  CI_CLIENT_ID,
+  "00000000-0000-0000-0000-0000000e9902",
+  "servicePrincipal",
+  "service_principal",
+)
+const AS_USER = signedInAs(
+  "fake-user@contoso.example",
+  "00000000-0000-0000-0000-0000000e0001",
+  "user",
+  "cli",
+)
+const AS_GUEST = signedInAs(
+  "fake-guest@contoso.example",
+  "00000000-0000-0000-0000-0000000e0002",
+  "guest",
+  "device_code",
+)
+const IN_CONTOSO = { AZURE_TENANT_ID: CONTOSO, AZURE_TENANT_NAME: "Fake Contoso" }
+const IN_FABRIKAM = { AZURE_TENANT_ID: FABRIKAM, AZURE_TENANT_NAME: "Fake Fabrikam" }
+const inSubscription = (id: string, name: string) => ({
+  AZURE_SUBSCRIPTION_ID: id,
+  ARM_SUBSCRIPTION_ID: id,
+  AZURE_SUBSCRIPTION_NAME: name,
+})
+const IN_WORKLOAD = inSubscription(WORKLOAD, "Fake Workload")
+const IN_FABRIKAM_PROD = inSubscription(FABRIKAM_PROD, "Fake Fabrikam Production")
+const SECRET_SP_RUN_NAMES = [
+  "ARM_CLIENT_ID",
+  "ARM_CLIENT_SECRET",
+  "ARM_ENVIRONMENT",
+  "ARM_SUBSCRIPTION_ID",
+  "ARM_TENANT_ID",
+  "AZURE_AUTH_TYPE",
+  "AZURE_CLIENT_ID",
+  "AZURE_PRINCIPAL_NAME",
+  "AZURE_PRINCIPAL_OBJECT_ID",
+  "AZURE_PRINCIPAL_TYPE",
+  "AZURE_SUBSCRIPTION_ID",
+  "AZURE_TENANT_ID",
+]
+
 const WAITING_FOR_CREATE_SP: BlockStatus = {
   _tag: "Blocked",
   by: [{ _tag: "WaitingFor", block: blockId("create_sp"), capability: "run" }],
@@ -2457,9 +2516,7 @@ describe("AzureAuth against the fake", () => {
       },
     })
     expect(ready.status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(ready.outputs).toEqual(
-      shown({ AZURE_TENANT_ID: CONTOSO, AZURE_SUBSCRIPTION_ID: WORKLOAD }),
-    )
+    expect(ready.outputs).toEqual(shown({ ...AS_SECRET_SP, ...IN_CONTOSO, ...IN_WORKLOAD }))
     expect(document.blocks[0]).toMatchObject({
       _tag: "Configured",
       class: "credential",
@@ -2506,7 +2563,7 @@ describe("AzureAuth against the fake", () => {
         targets: { tenant: { id: CONTOSO } },
       },
     })
-    expect(ready.outputs).toEqual(shown({ AZURE_TENANT_ID: CONTOSO }))
+    expect(ready.outputs).toEqual(shown({ ...AS_CI_SP, ...IN_CONTOSO }))
     expect(signIn?.params).toMatchObject({
       method: "service_principal",
       fields: { clientId: CI_CLIENT_ID, tenantId: CONTOSO, federatedToken: FEDERATED_TOKEN },
@@ -2599,7 +2656,7 @@ describe("AzureAuth against the fake", () => {
     )
     expect(given.outputs).toEqual(
       shown({
-        NAMES: "ARM_CLIENT_SECRET AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID",
+        NAMES: SECRET_SP_RUN_NAMES.join(" "),
         TENANT: CONTOSO,
         SUBSCRIPTION: MANAGEMENT,
         THE_FAKE_SECRET: "true",
@@ -2900,7 +2957,7 @@ describe("AzureAuth against the fake", () => {
     expect(seen.ready.outputs["ARM_ENVIRONMENT"]).toEqual({ _tag: "Shown", value: "usgovernment" })
     expect(seen.run.outputs["NAMES"]).toEqual({
       _tag: "Shown",
-      value: "ARM_CLIENT_SECRET ARM_ENVIRONMENT AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID",
+      value: SECRET_SP_RUN_NAMES.join(" "),
     })
   })
 
@@ -2933,9 +2990,7 @@ describe("AzureAuth against the fake", () => {
       ],
       chosen: { tenant: { id: CONTOSO } },
     })
-    expect(chosen.ready.outputs).toEqual(
-      shown({ AZURE_TENANT_ID: CONTOSO, AZURE_SUBSCRIPTION_ID: WORKLOAD }),
-    )
+    expect(chosen.ready.outputs).toEqual(shown({ ...AS_USER, ...IN_CONTOSO, ...IN_WORKLOAD }))
     expect(chosen.signIn?.params).toMatchObject({
       method: "cli",
       requirements: [{ kind: "roles", roles: [{ role: "User Access Administrator", scope: "/" }] }],
@@ -2974,7 +3029,7 @@ describe("AzureAuth against the fake", () => {
         targets: { tenant: { id: FABRIKAM } },
       },
     })
-    expect(seen.ready.outputs).toEqual(shown({ AZURE_TENANT_ID: FABRIKAM }))
+    expect(seen.ready.outputs).toEqual(shown({ ...AS_GUEST, ...IN_FABRIKAM }))
   })
 })
 
@@ -3124,9 +3179,7 @@ describe("AzureAuth's Change tenant, against the fake", () => {
     expect(seen.after.credential).toMatchObject({
       identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: WORKLOAD } } },
     })
-    expect(seen.after.outputs).toEqual(
-      shown({ AZURE_TENANT_ID: CONTOSO, AZURE_SUBSCRIPTION_ID: WORKLOAD }),
-    )
+    expect(seen.after.outputs).toEqual(shown({ ...AS_USER, ...IN_CONTOSO, ...IN_WORKLOAD }))
   })
 
   it("marks the subscription it has, or none for a tenant-level sign-in, and changes between them", async () => {
@@ -3145,11 +3198,9 @@ describe("AzureAuth's Change tenant, against the fake", () => {
       }),
     )
     expect(seen.named.credential).toMatchObject({ current: MANAGEMENT })
-    expect(seen.tenantLevel.outputs).toEqual(shown({ AZURE_TENANT_ID: CONTOSO }))
+    expect(seen.tenantLevel.outputs).toEqual(shown({ ...AS_USER, ...IN_CONTOSO }))
     expect(seen.none.credential).toMatchObject({ current: null })
-    expect(seen.after.outputs).toEqual(
-      shown({ AZURE_TENANT_ID: CONTOSO, AZURE_SUBSCRIPTION_ID: WORKLOAD }),
-    )
+    expect(seen.after.outputs).toEqual(shown({ ...AS_USER, ...IN_CONTOSO, ...IN_WORKLOAD }))
   })
 
   it("refuses the tenant it pins, which it keeps, and takes no change at a level it has not", async () => {
@@ -3186,7 +3237,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
       lastError: {
         kind: "interactionRequired",
         message:
-          "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication.",
+          'az account get-access-token failed: "AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication".',
         interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
       },
     })
@@ -3451,9 +3502,7 @@ describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals",
         _tag: "Ready",
         identity: { targets: { tenant: { id: FABRIKAM }, subscription: { id: FABRIKAM_PROD } } },
       })
-      expect(seen.outputs).toEqual(
-        shown({ AZURE_TENANT_ID: FABRIKAM, AZURE_SUBSCRIPTION_ID: FABRIKAM_PROD }),
-      )
+      expect(seen.outputs).toEqual(shown({ ...AS_USER, ...IN_FABRIKAM, ...IN_FABRIKAM_PROD }))
     }
   })
 
@@ -3532,9 +3581,7 @@ describe("AzureAuth, pinned to a subscription by its name", () => {
         _tag: "Ready",
         identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: WORKLOAD } } },
       })
-      expect(seen.outputs).toEqual(
-        shown({ AZURE_TENANT_ID: CONTOSO, AZURE_SUBSCRIPTION_ID: WORKLOAD }),
-      )
+      expect(seen.outputs).toEqual(shown({ ...AS_SECRET_SP, ...IN_CONTOSO, ...IN_WORKLOAD }))
     }
   })
 
@@ -3898,9 +3945,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       level: { name: "tenant" },
       needsSignIn: { id: FABRIKAM, name: FABRIKAM_NAME },
     })
-    expect(seen.ready.outputs).toEqual(
-      shown({ AZURE_TENANT_ID: FABRIKAM, AZURE_SUBSCRIPTION_ID: FABRIKAM_PROD }),
-    )
+    expect(seen.ready.outputs).toEqual(shown({ ...AS_USER, ...IN_FABRIKAM, ...IN_FABRIKAM_PROD }))
     expect(seen.selects).toHaveLength(2)
   })
 
@@ -3932,9 +3977,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(seen.ready.credential).toMatchObject({
       identity: { targets: { tenant: { id: FABRIKAM }, subscription: { id: FABRIKAM_PROD } } },
     })
-    expect(seen.ready.outputs).toEqual(
-      shown({ AZURE_TENANT_ID: FABRIKAM, AZURE_SUBSCRIPTION_ID: FABRIKAM_PROD }),
-    )
+    expect(seen.ready.outputs).toEqual(shown({ ...AS_USER, ...IN_FABRIKAM, ...IN_FABRIKAM_PROD }))
     expect(
       seen.calls.filter((call) => call.method === "signInTo").map((call) => call.params),
     ).toEqual([{ level: "tenant", id: FABRIKAM }])
@@ -4098,95 +4141,101 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(change.after.outputs).toEqual(change.before.outputs)
   })
 
-  it("finds the login and its choice again when a sign-in to a tenant ends with no default, and says the sign-in did not finish", async () => {
-    const dropping: FakeScript = {
-      ...AZURE_FAKE,
-      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, dropsDefault: "fails" },
-    }
-    const seen = await trusted(
-      ROWS_NEEDING_BILLING,
-      (s) =>
-        Effect.gen(function* () {
-          yield* once(s, "azure", "SignedOut")
-          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
-          yield* choose(s, "azure", "tenant", CONTOSO)
-          yield* choose(s, "azure", "subscription", null)
-          const before = yield* once(s, "azure", "Ready")
-          yield* ran(s, "pick")
-          yield* viewWhen(
-            s,
-            "azure",
-            asCredential,
-            (view) =>
-              view.credential?._tag === "Ready" &&
-              view.credential.reach?.[1]?.status === "needsMfa",
-          )
-          yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
-          const after = yield* viewWhen(
-            s,
-            "azure",
-            asCredential,
-            (view) =>
-              view.credential?._tag === "Ready" &&
-              view.credential.reach?.[1]?.message?.includes("did not finish") === true,
-          )
-          return { before, after }
-        }),
-      {},
-      undefined,
-      dropping,
-    )
-    expect(seen.after.outputs).toEqual(seen.before.outputs)
-    expect(seen.after.credential).toMatchObject({
-      _tag: "Ready",
-      identity: { targets: { tenant: { id: CONTOSO } } },
-    })
-  })
+  it.each(["internal", "timedOut"] as const)(
+    "stays signed in, and shows the tenant as reachable, when the default can't be put back after a sign-in to it: %s",
+    async (putBackFails) => {
+      const dropping: FakeScript = {
+        ...AZURE_FAKE,
+        reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, putBackFails },
+      }
+      const seen = await trusted(
+        ROWS_NEEDING_BILLING,
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "azure", "SignedOut")
+            yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+            yield* choose(s, "azure", "tenant", CONTOSO)
+            yield* choose(s, "azure", "subscription", MANAGEMENT)
+            const before = yield* once(s, "azure", "Ready")
+            yield* ran(s, "pick")
+            yield* viewWhen(
+              s,
+              "azure",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "Ready" &&
+                view.credential.reach?.[1]?.status === "needsMfa",
+            )
+            yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+            const after = yield* viewWhen(
+              s,
+              "azure",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "Ready" &&
+                view.credential.reach?.[1]?.status === "reachable",
+            )
+            return { before, after }
+          }),
+        {},
+        undefined,
+        dropping,
+      )
+      expect(seen.after.outputs).toEqual(seen.before.outputs)
+      expect(seen.after.credential).toMatchObject({
+        _tag: "Ready",
+        identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: MANAGEMENT } } },
+      })
+    },
+  )
 
-  it("asks for the choice again when a sign-in to a tenant ends with no default and the login can't be found again", async () => {
-    const dropping: FakeScript = {
-      ...AZURE_FAKE,
-      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, dropsDefault: "succeeds" },
-      refuse: { detect: { kind: "accessDenied", message: "No login in those values." } },
-    }
-    const seen = await trusted(
-      ROWS_NEEDING_BILLING,
-      (s) =>
-        Effect.gen(function* () {
-          yield* once(s, "azure", "SignedOut")
-          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
-          yield* choose(s, "azure", "tenant", CONTOSO)
-          yield* choose(s, "azure", "subscription", null)
-          yield* once(s, "azure", "Ready")
-          yield* ran(s, "pick")
-          yield* viewWhen(
-            s,
-            "azure",
-            asCredential,
-            (view) =>
-              view.credential?._tag === "Ready" &&
-              view.credential.reach?.[1]?.status === "needsMfa",
-          )
-          yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
-          const asked = yield* once(s, "azure", "ChoosingTarget")
-          const again = yield* choose(s, "azure", "tenant", CONTOSO)
-          yield* choose(s, "azure", "subscription", null)
-          const ready = yield* once(s, "azure", "Ready")
-          return { asked, again, ready }
-        }),
-      {},
-      undefined,
-      dropping,
-    )
-    expect(seen.asked.credential).toMatchObject({
-      _tag: "ChoosingTarget",
-      level: { name: "tenant" },
-      chosen: {},
-    })
-    expect(seen.asked.credential).not.toHaveProperty("needsSignIn")
-    expect(seen.asked.credential).toMatchObject({ note: expect.stringContaining("choose again") })
-    expect(seen.ready.outputs).toEqual(shown({ AZURE_TENANT_ID: CONTOSO }))
-  })
+  it.each(["internal", "timedOut"] as const)(
+    "asks for the choice again when the default can't be put back after a sign-in to a tenant and the login can't be found again: %s",
+    async (putBackFails) => {
+      const dropping: FakeScript = {
+        ...AZURE_FAKE,
+        reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, putBackFails },
+        refuse: { detect: { kind: "accessDenied", message: "No login in those values." } },
+      }
+      const seen = await trusted(
+        ROWS_NEEDING_BILLING,
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "azure", "SignedOut")
+            yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+            yield* choose(s, "azure", "tenant", CONTOSO)
+            yield* choose(s, "azure", "subscription", null)
+            yield* once(s, "azure", "Ready")
+            yield* ran(s, "pick")
+            yield* viewWhen(
+              s,
+              "azure",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "Ready" &&
+                view.credential.reach?.[1]?.status === "needsMfa",
+            )
+            yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+            const asked = yield* once(s, "azure", "ChoosingTarget")
+            const again = yield* choose(s, "azure", "tenant", CONTOSO)
+            yield* choose(s, "azure", "subscription", null)
+            const ready = yield* once(s, "azure", "Ready")
+            return { asked, again, ready }
+          }),
+        {},
+        undefined,
+        dropping,
+      )
+      expect(seen.asked.credential).toMatchObject({
+        _tag: "ChoosingTarget",
+        level: { name: "tenant" },
+        chosen: {},
+      })
+      expect(seen.asked.credential).not.toHaveProperty("needsSignIn")
+      expect(seen.asked.credential).toMatchObject({ note: expect.stringContaining("choose again") })
+      expect(seen.ready.outputs).toEqual(shown({ ...AS_USER, ...IN_CONTOSO }))
+    },
+  )
 })
 
 describe("AzureAuth's methods, against the fake", () => {

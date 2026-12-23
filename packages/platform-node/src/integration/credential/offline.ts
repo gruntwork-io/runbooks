@@ -8,6 +8,8 @@ import { binaryName } from "../../layers/NodePluginProcess.ts"
 import { readPluginsLock } from "../../layers/PluginsLock.ts"
 import { PLATFORM } from "./pluginBin.ts"
 
+export { PLATFORM }
+
 export const PINNED = process.env["RUNBOOKS_PINNED_PLUGINS"] === "1"
 
 const RESOURCES = path.join(import.meta.dirname, "..", "..", "..", "..", "..", "resources")

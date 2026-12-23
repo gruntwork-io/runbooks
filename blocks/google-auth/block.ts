@@ -185,8 +185,7 @@ const NAMED_SOURCES = ["adc", "gcloud"] as const
 
 const DEFAULT_SOURCES = ["env", "adc"] as const
 
-/** The scopes the plugin asks for when a block requires none, copied, as fake.ts's are. */
-const DEFAULT_SCOPES = [
+export const DEFAULT_SCOPES = [
   "https://www.googleapis.com/auth/cloud-platform",
   "https://www.googleapis.com/auth/userinfo.email",
   "openid",
@@ -304,7 +303,7 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
     methodLooks: looksOf(scopes.length === 0 ? DEFAULT_SCOPES : scopes),
     levelHints: {
       project:
-        "The project is the default project of the runbook's commands: GOOGLE_CLOUD_PROJECT, CLOUDSDK_CORE_PROJECT and GOOGLE_PROJECT are set to it.",
+        "The project is the default project of the runbook's commands: GOOGLE_CLOUD_PROJECT, CLOUDSDK_CORE_PROJECT and GOOGLE_PROJECT are set to it. With None they aren't set. gcloud then uses the project of your own active configuration, if it has one, and a tool that reads only these variables has no project.",
     },
   }
 }

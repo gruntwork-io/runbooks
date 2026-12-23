@@ -30,9 +30,25 @@ const AWS_NAMES = [
   "AWS_SESSION_TOKEN",
   "AWS_SECURITY_TOKEN",
   "AWS_REGION",
+  "AWS_DEFAULT_REGION",
   "AWS_CREDENTIAL_EXPIRATION",
+  "AWS_ACCOUNT_ID",
   "AWS_PROFILE",
   "AWS_DEFAULT_PROFILE",
+] as const
+
+const IDENTITY_OUTPUTS = [
+  "AWS_REGION",
+  "AWS_DEFAULT_REGION",
+  "AWS_CREDENTIAL_EXPIRATION",
+  "AWS_ACCOUNT_ID",
+] as const satisfies ReadonlyArray<(typeof AWS_NAMES)[number]>
+
+const OUTPUT_ONLY = [
+  "AWS_ACCOUNT_NAME",
+  "AWS_PRINCIPAL_ARN",
+  "AWS_ROLE_NAME",
+  "AWS_AUTH_TYPE",
 ] as const
 
 const METHODS = ["credentials", "sso", "profile"] as const
@@ -50,7 +66,7 @@ const LABELS = {
 const REGION_LOOK = {
   defaultRegion: {
     placeholder: "Select region...",
-    help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` environment variable.",
+    help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` and `AWS_DEFAULT_REGION` environment variables.",
     picker: { choices: AWS_REGIONS, search: "Search regions...", noMatch: "No region found." },
   },
 }
@@ -77,10 +93,12 @@ const LOOKS = {
 
 const US_EAST_1 = "us-east-1"
 
+export const isAccountId = (text: string): boolean => /^[0-9]{12}$/.test(text)
+
 const AccountId = Schema.String.check(
   Schema.makeFilter((id: string) => {
     const named = given(id)
-    return named === undefined || isTemplateString(id) || /^[0-9]{12}$/.test(named)
+    return named === undefined || isTemplateString(id) || isAccountId(named)
       ? undefined
       : "an AWS account ID is 12 digits, such as 111122223333"
   }),
@@ -185,10 +203,10 @@ export const awsAuth = defineCredential({
   provider: "aws",
   taskProp: { name: "awsAuthId" },
   envNames: AWS_NAMES,
-  outputs: () => ({
-    AWS_REGION: { sensitive: false },
-    AWS_CREDENTIAL_EXPIRATION: { sensitive: false },
-  }),
+  outputs: () =>
+    Object.fromEntries(
+      [...IDENTITY_OUTPUTS, ...OUTPUT_ONLY].map((name) => [name, { sensitive: false }] as const),
+    ),
   suggests: () => ({
     lists: {
       account: { from: "targets" },

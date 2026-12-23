@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { debugQuoted, escapeDebug } from "./rustDebug.ts"
+import { debugQuoted, listed, quotedWithin, shownPath } from "./rustDebug.ts"
 
 // The expected text is what Rust 1.100 (Unicode 18) prints for `{:?}`, the toolchain the plugins use.
 
@@ -48,17 +48,43 @@ describe("debugQuoted", () => {
   })
 })
 
-describe("escapeDebug", () => {
-  it("escapes a mark in the middle of a text as well as at its start, as Rust 1.100 does", () => {
-    const mark = String.fromCodePoint(0x09be)
-    const filler = String.fromCodePoint(0x115f)
-    expect(escapeDebug(`${mark}dev${filler}x${mark}`)).toBe(String.raw`\u{9be}dev\u{115f}x\u{9be}`)
-    expect(escapeDebug(`dev${mark}foo`)).toBe(String.raw`dev\u{9be}foo`)
+describe("quotedWithin", () => {
+  it("writes what debugQuoted writes while the escaped text fits", () => {
+    const text = `it's a "b"\n`
+    expect(quotedWithin(text, 14)).toBe(debugQuoted(text))
+    expect(quotedWithin("a".repeat(256), 256)).toBe(`"${"a".repeat(256)}"`)
   })
 
-  it("writes what debugQuoted writes, with no quotes around it, and escapes a single quote", () => {
-    const text = `it's a "b"\\c${String.fromCodePoint(0x09be, 0x3164)}\n`
-    expect(escapeDebug(text)).toBe(String.raw`it\'s a \"b\"\\c\u{9be}\u{3164}\n`)
-    expect(debugQuoted(text)).toBe(String.raw`"it's a \"b\"\\c\u{9be}\u{3164}\n"`)
+  it("cuts the escaped text to the limit, even in the middle of an escape, and marks only a cut", () => {
+    expect(quotedWithin("a".repeat(257), 256)).toBe(`"${"a".repeat(256)}…"`)
+    expect(quotedWithin("ab\u202e", 5)).toBe('"ab\\u{…"')
+  })
+
+  it("counts an emoji as one character", () => {
+    const emoji = String.fromCodePoint(0x1f600)
+    expect(quotedWithin(emoji.repeat(3), 2)).toBe(`"${emoji.repeat(2)}…"`)
+  })
+})
+
+describe("listed", () => {
+  it("joins up to its limit of items, and counts the ones past it", () => {
+    expect(listed([], ", ", 2)).toBe("")
+    expect(listed(["a", "b"], ", ", 2)).toBe("a, b")
+    expect(listed(["a", "b", "c"], "; ", 2)).toBe("a; b and 1 more")
+  })
+})
+
+describe("shownPath", () => {
+  it("escapes a control or hidden character as Rust does, and leaves a backslash and quotes", () => {
+    expect(shownPath(`C:\\a "b" 'c'\u001b[2J\n\u202e`)).toBe(
+      String.raw`C:\a "b" 'c'\u{1b}[2J\n\u{202e}`,
+    )
+  })
+
+  it("cuts a path past 1024 characters, counted before they are escaped, and marks only a cut", () => {
+    const whole = `/${"é".repeat(1023)}`
+    expect(shownPath(whole)).toBe(whole)
+    expect(shownPath(`${whole}é`)).toBe(`${whole}…`)
+    expect(shownPath(`/${"\u001b".repeat(1023)}`)).toBe(`/${String.raw`\u{1b}`.repeat(1023)}`)
   })
 })

@@ -24,6 +24,8 @@ const ROLE_KEY_ID = "ASIAFAKE0001"
 const WRONG_SECRET = "fake-aws-wrong-secret-7c3a"
 
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
+const STAGING_ADMIN_ARN =
+  "arn:aws:sts::222222222222:assumed-role/AWSReservedSSO_Admin_fake/fake-sso@example.com"
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
@@ -98,7 +100,7 @@ test.describe("AwsAuth in the window", () => {
       "signed in as",
       "arn:aws:iam::111111111111:user/fake-dev",
       "account",
-      "fake-production (111111111111)",
+      "fake-alias-production (111111111111)",
     ])
 
     await deploy.getByRole("button", { name: "Run" }).click()
@@ -204,7 +206,7 @@ test.describe("AwsAuth in the window", () => {
     await expect(sso.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "sso")).toHaveText([
       "signed in as",
-      "fake-sso@example.com",
+      STAGING_ADMIN_ARN,
       "account",
       "fake-staging (222222222222)",
       "role",
@@ -274,9 +276,9 @@ test.describe("AwsAuth in the window", () => {
     await expect(aws.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "aws")).toHaveText([
       "signed in as",
-      "fake-sso@example.com",
+      STAGING_ADMIN_ARN,
       "account",
-      "fake-staging (222222222222)",
+      "222222222222",
       "role",
       "Admin",
       "expires",

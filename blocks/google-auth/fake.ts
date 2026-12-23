@@ -1,25 +1,26 @@
-/** The google plugin's describe, copied: its methods, fields, level and named sources. */
 import { Order } from "effect"
 import {
   type DetectFailure,
+  expandHome,
   type FakeMachine,
   type FakeScript,
+  type FakeTarget,
   shownName,
 } from "@runbooks/core/credential/fake"
 import type { PluginRefusal } from "@runbooks/core/plugin/memory"
-import { debugQuoted, escapeDebug } from "@runbooks/core/credential/rustDebug"
-import { trimLikeRust } from "@runbooks/blocks-core/given"
-
-/** A copy of block.ts's DEFAULT_SCOPES. */
-const DEFAULT_SCOPES = [
-  "https://www.googleapis.com/auth/cloud-platform",
-  "https://www.googleapis.com/auth/userinfo.email",
-  "openid",
-]
+import { listed as listedUpTo, quotedWithin, shownPath } from "@runbooks/core/credential/rustDebug"
+import { EnvPrefix, trimLikeRust } from "@runbooks/blocks-core/given"
+import { Schema } from "effect"
+import { DEFAULT_SCOPES } from "./block.ts"
 
 export const ADMIN_SCOPE = "https://www.googleapis.com/auth/admin.directory.user.readonly"
 
 const EVERY_SCOPE = [...DEFAULT_SCOPES, ADMIN_SCOPE]
+
+const MAX_LISTED_ITEMS = 8
+const MAX_QUOTED_CHARS = 256
+
+const quoted = (value: string): string => quotedWithin(value, MAX_QUOTED_CHARS)
 
 const field = (name: string, label: string, secret = false) => ({
   name,
@@ -28,7 +29,6 @@ const field = (name: string, label: string, secret = false) => ({
   secret,
 })
 
-/** The plugin's rule for a region or zone name, Compute Engine's, copied. */
 const NAME_RULE =
   "up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit"
 
@@ -50,7 +50,7 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
     ...(unknown.length === 0
       ? []
       : [
-          `settings has no ${unknown.join(", ")}; this plugin's settings are defaultRegion and defaultZone`,
+          `settings has no ${listedUpTo(unknown, ", ", MAX_LISTED_ITEMS)}; this plugin's settings are defaultRegion and defaultZone`,
         ]),
     ...bad("defaultRegion", "region, such as us-central1"),
     ...bad("defaultZone", "zone, such as us-central1-a"),
@@ -58,18 +58,18 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
+const isProjectId = (id: string): boolean => /^[!-~]{1,256}$/.test(id) && id !== "." && id !== ".."
+
 const constraintsCheck = (
   _call: "detect" | "signIn",
   pins: { readonly [level: string]: string },
   requirements: ReadonlyArray<{ readonly kind: string }>,
 ): string | undefined => {
+  const project = trimLikeRust(pins["project"] ?? "")
   const problems = [
-    ...Object.keys(pins)
-      .filter((level) => level !== "project")
-      .sort()
-      .map(
-        (level) => `pins has level ${debugQuoted(level)}; this plugin's only level is "project"`,
-      ),
+    ...(project === "" || isProjectId(project)
+      ? []
+      : ["pins.project must be a Google Cloud project ID, such as my-project-123456"]),
     ...requirements
       .filter(({ kind }) => kind === "roles")
       .map(() => `requirements has kind "roles"; this plugin checks only "scopes"`),
@@ -77,7 +77,8 @@ const constraintsCheck = (
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
-/** The plugin's check, copied: an env prefix off its rule and a named source but adc and gcloud, refused together, in the order given. */
+const isEnvPrefix = Schema.is(EnvPrefix)
+
 const sourcesCheck = (
   sources: ReadonlyArray<{
     readonly kind: string
@@ -90,14 +91,14 @@ const sourcesCheck = (
       return source.name === "adc" || source.name === "gcloud"
         ? []
         : [
-            `this plugin has no detection source named ${debugQuoted(source.name ?? "")}; its named sources are adc and gcloud`,
+            `this plugin has no detection source named ${shownName(source.name ?? "")}; its named sources are adc and gcloud`,
           ]
     const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
-    return prefix === "" || /^[A-Z][A-Z0-9_]*_$/.test(prefix)
+    return prefix === "" || isEnvPrefix(prefix)
       ? []
-      : [`env prefix ${debugQuoted(prefix)} must match ^[A-Z][A-Z0-9_]*_$`]
+      : [`env prefix ${shownName(prefix)} must match ^[A-Z][A-Z0-9_]*_$`]
   })
-  return problems.length === 0 ? undefined : problems.join("; ")
+  return problems.length === 0 ? undefined : listedUpTo(problems, "; ", MAX_LISTED_ITEMS)
 }
 
 const regionCheck = (value: string): string | undefined => {
@@ -105,6 +106,24 @@ const regionCheck = (value: string): string | undefined => {
   return trimmed === "" || isName(trimmed)
     ? undefined
     : `The defaultRegion field must be empty or a Google Cloud region, such as us-central1: ${NAME_RULE}`
+}
+
+/** The plugin reads a service account's region, then its project, ahead of its key. */
+const serviceAccountProblems = ({
+  method,
+  fields,
+}: {
+  readonly method: string
+  readonly fields: { readonly [name: string]: string }
+}): string | undefined => {
+  if (method !== "service_account") return undefined
+  const project = fields["project"] ?? ""
+  return (
+    regionCheck(fields["defaultRegion"] ?? "") ??
+    (project === "" || isProjectId(project)
+      ? undefined
+      : "The project field must be a Google Cloud project ID, such as my-project-123456.")
+  )
 }
 
 const NO_CLIENT =
@@ -131,6 +150,25 @@ const clientRefusal = (
   return NO_CLIENT
 }
 
+const CLIENT_FILE_VARIABLE = "GOOGLE_OAUTH_CLIENT_CREDENTIALS"
+
+const clientPathRefusal = (
+  fields: { readonly [name: string]: string },
+  environment: { readonly [name: string]: string },
+): string | undefined => {
+  if ((fields["clientId"] ?? "") !== "") return undefined
+  const given = fields["clientFile"] ?? ""
+  const [what, named] =
+    given === ""
+      ? [CLIENT_FILE_VARIABLE, trimLikeRust(environment[CLIENT_FILE_VARIABLE] ?? "")]
+      : ["clientFile", given]
+  if (named === "") return undefined
+  const expanded = expandHome(named, environment)
+  if (expanded === undefined)
+    return `${what} starts with ~, but no home directory is set to expand it`
+  return expanded.startsWith("/") ? undefined : `${what} must be an absolute path`
+}
+
 export type GcloudAdc =
   | { readonly kind: "user"; readonly account: string }
   | { readonly kind: "tokeninfoFails" }
@@ -151,21 +189,44 @@ const DEFAULT_MACHINE: GcloudMachine = {
   configurations: [
     { name: "default", account: "fake-gcloud@example.com" },
     { name: "dev", account: "fake-gcloud@example.com" },
-    { name: "production", account: "ops@example.com" },
+    {
+      name: "production",
+      account: "ops@example.com",
+      project: "fake-production",
+      region: "europe-west1",
+    },
   ],
   adc: { kind: "user", account: "fake-gcloud@example.com" },
 }
 
-/** How much of a name the plugin's warning holds before its ellipsis, copied. */
-const MAX_WARNED_NAME = 256
-
-const quotedName = (name: string): string => {
-  const chars = Array.from(escapeDebug(name))
-  const head = chars.slice(0, MAX_WARNED_NAME).join("")
-  return `"${head}${chars.length > MAX_WARNED_NAME ? "…" : ""}"`
-}
-
 const byName = Order.mapInput(Order.String, (entry: { readonly name: string }) => entry.name)
+
+/** The plugin's limits on a choice's two texts, copied: its detail in bytes, its account in characters. */
+const MAX_DETAIL_BYTES = 96
+const MAX_UNAVAILABLE_ACCOUNT_CHARS = 64
+
+const bytesOf = (text: string): number => new TextEncoder().encode(text).length
+
+/** A setting as the plugin shows it, with no control character. Empty is one it doesn't show. */
+const shownSetting = (setting: string | undefined): string =>
+  (setting ?? "").replace(/\p{Cc}/gu, "")
+
+const detailOf = ({
+  project,
+  region,
+  zone,
+}: GcloudMachine["configurations"][number]): string | undefined => {
+  const id = shownSetting(project)
+  const parts = [id === "" ? "" : `Project ${id}`, shownSetting(region), shownSetting(zone)]
+  const detail = parts.filter((part) => part !== "").join(" · ")
+  if (bytesOf(detail) <= MAX_DETAIL_BYTES) return detail === "" ? undefined : detail
+  let kept = ""
+  for (const char of detail) {
+    if (bytesOf(`${kept}${char}…`) > MAX_DETAIL_BYTES) break
+    kept += char
+  }
+  return `${kept}…`
+}
 
 const configurationChoices = (
   machine: GcloudMachine,
@@ -175,14 +236,20 @@ const configurationChoices = (
   const active = named === "" ? "default" : named
   const held = machine.configurations.some(({ name }) => name === active) ? active : undefined
   const user = machine.adc.kind === "user" ? machine.adc.account.toLowerCase() : undefined
-  const listed = [...machine.configurations].sort(byName).map(({ name, account }) => {
-    const notes = [
-      ...(name === held ? ["active"] : []),
-      ...(user !== undefined && account !== undefined && account.toLowerCase() !== user
-        ? [`another account: ${quotedName(account)}`]
-        : []),
-    ]
-    return { value: name, label: notes.length === 0 ? name : `${name} (${notes.join(", ")})` }
+  const listed = [...machine.configurations].sort(byName).map((configuration) => {
+    const { name, account } = configuration
+    const detail = detailOf(configuration)
+    const other = user !== undefined && account !== undefined && account.toLowerCase() !== user
+    return {
+      value: name,
+      label: name === held ? `${name} (active)` : name,
+      ...(detail === undefined ? {} : { detail }),
+      ...(other
+        ? {
+            unavailable: `Set up for another account: ${quotedWithin(account, MAX_UNAVAILABLE_ACCOUNT_CHARS)}`,
+          }
+        : {}),
+    }
   })
   return [
     ...listed.filter(({ value }) => value === held),
@@ -191,8 +258,23 @@ const configurationChoices = (
   ]
 }
 
-const staleConfigurationWarning = (name: string): string =>
-  `gcloud's active configuration ${quotedName(name)} doesn't exist, so this sign-in uses the Application Default Credentials with no configuration.`
+const activeConfigFile = (environment: { readonly [name: string]: string }): string => {
+  const set = trimLikeRust(environment["CLOUDSDK_CONFIG"] ?? "")
+  const home = trimLikeRust(environment["HOME"] ?? "")
+  const folder = set === "" ? `${home}/.config/gcloud` : set
+  return `${folder.replace(/\/$/, "")}/active_config`
+}
+
+const NO_CONFIGURATION_USED =
+  "so this sign-in uses the Application Default Credentials with no configuration"
+
+const staleConfigurationWarning = (
+  name: string,
+  environment: { readonly [name: string]: string },
+): string =>
+  isConfigurationName(name)
+    ? `gcloud's active configuration ${quoted(name)} doesn't exist, ${NO_CONFIGURATION_USED}.`
+    : `gcloud's active configuration, from CLOUDSDK_ACTIVE_CONFIG_NAME or ${shownPath(activeConfigFile(environment))}, isn't ${CONFIGURATION_NAME_RULE}, ${NO_CONFIGURATION_USED}.`
 
 /** These names, and CLOUDSDK_ACTIVE_CONFIG_NAME below, are the ones the plugin reads, copied. */
 const ACCESS_TOKEN_NAMES = ["GOOGLE_OAUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN"]
@@ -234,7 +316,7 @@ const anotherAccount = (
     ? undefined
     : {
         kind: "notSignedIn",
-        message: `gcloud configuration ${name} is set up for ${quotedName(account)}, but the Application Default Credentials sign in as ${quotedName(user)}. Choose a configuration set up for ${quotedName(user)}, or sign in without one.`,
+        message: `gcloud configuration ${name} is set up for ${quoted(account)}, but the Application Default Credentials sign in as ${quoted(user)}. Choose a configuration set up for ${quoted(user)}, or sign in without one.`,
       }
 }
 
@@ -269,6 +351,15 @@ const gcloudMachine =
     }
   }
 
+const PROJECT_NAME = "GOOGLE_CLOUD_PROJECT_NAME"
+
+const PROJECTS: ReadonlyArray<FakeTarget> = [
+  { id: "fake-project-dev", name: "Fake Development" },
+  { id: "fake-project-prod", name: "Fake Production" },
+  { id: "locked-9999", name: "locked-9999", unlisted: true, read: "refused" },
+  { id: "flaky-9999", name: "flaky-9999", unlisted: true, read: "unavailable" },
+]
+
 export const googleFake = (machine: GcloudMachine): FakeScript => ({
   prefix: "GOOGLE",
   tokenVariable: "GOOGLE_CREDENTIALS",
@@ -280,6 +371,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
     defaultZone: ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"],
     accessToken: ACCESS_TOKEN_NAMES,
     configuration: CONFIGURATION_VARIABLE,
+    projectName: PROJECT_NAME,
   },
   moreTokenVariables: ACCESS_TOKEN_NAMES,
   parts: { configuration: { to: ["env"] }, defaultZone: { settingWins: true } },
@@ -297,6 +389,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   fieldNames: { defaultRegion: REGION_NAMES },
   fieldDefaults: { defaultRegion: { emptyAsksForNone: true } },
   fieldChecks: { defaultRegion: regionCheck },
+  fieldProblems: serviceAccountProblems,
   settingChecks,
   constraintsCheck,
   sourcesCheck,
@@ -312,10 +405,6 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
           message: `Credentials were found but can't be used: ${failures.map((failure) => led(failure).message).join("; ")}`,
         }
   },
-  fieldProblems: ({ method, unknown, known }) =>
-    unknown.length === 0
-      ? undefined
-      : `${method} has no field ${unknown.join(", ")}; its fields are ${known.join(", ")}`,
   machine: gcloudMachine(machine),
   methods: [
     {
@@ -343,22 +432,22 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
               case "relative":
                 return {
                   kind: "invalidParams",
-                  message: `keyFile must be an absolute path, not ${path}`,
+                  message: "keyFile must be an absolute path",
                 }
               case "missing":
                 return {
                   kind: "notSignedIn",
-                  message: `keyFile ${path}: the file does not exist`,
+                  message: `keyFile ${shownPath(path)}: the file does not exist`,
                 }
               case "notAFile":
                 return {
                   kind: "invalidParams",
-                  message: `keyFile ${path}: the file is a directory, FIFO, socket or device, not a regular file`,
+                  message: `keyFile ${shownPath(path)}: the file is a directory, FIFO, socket or device, not a regular file`,
                 }
               case "tooLarge":
                 return {
                   kind: "invalidParams",
-                  message: `keyFile ${path}: the file is larger than ${64 * 1024} bytes`,
+                  message: `keyFile ${shownPath(path)}: the file is larger than ${64 * 1024} bytes`,
                 }
               default: {
                 const unhandled: never = problem
@@ -382,8 +471,9 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
         field("clientFile", "OAuth client file"),
         field("defaultRegion", "Default Region"),
       ],
-      refusal: clientRefusal,
-      unavailableWithoutEnvironment: true,
+      refusal: (fields, environment) =>
+        clientRefusal(fields, environment) ?? clientPathRefusal(fields, environment),
+      unavailableWithoutEnvironment: (environment) => clientRefusal({}, environment),
       prompts: ["openUrl", "waiting"],
       signsInAs: "fake-google-user-0001",
     },
@@ -412,20 +502,32 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
       },
     },
   ],
-  levels: [{ name: "project", label: "Project", chosen: "afterSignIn" }],
-  targets: {
-    project: [
-      { id: "fake-project-dev", name: "Fake Development" },
-      { id: "fake-project-prod", name: "Fake Production" },
-      { id: "locked-9999", name: "locked-9999", unlisted: true, read: "refused" },
-      { id: "flaky-9999", name: "flaky-9999", unlisted: true, read: "unavailable" },
-    ],
-  },
+  levels: [
+    {
+      name: "project",
+      label: "Project",
+      chosen: "afterSignIn",
+      optional: true,
+      typed: { label: "Other project…", placeholder: "my-project-123456" },
+    },
+  ],
+  targets: { project: PROJECTS },
+  typedRefusal: ({ principal }) =>
+    `Type the ID of a project ${quoted(principal)} can read, such as my-project-123456.`,
+  identity: ({ targets }) => [
+    {
+      name: PROJECT_NAME,
+      value:
+        PROJECTS.find(({ id, unlisted }) => unlisted !== true && id === targets["project"]?.id)
+          ?.name ?? "",
+      to: ["output"],
+    },
+  ],
   refusedRead: {
     warning: ({ principal, id }) =>
-      `${principal} can't read project "${id}": commands that use it may be refused.`,
+      `${quoted(principal)} can't read project ${quoted(id)}: commands that use it may be refused.`,
     pinned: ({ principal, id }) =>
-      `The block uses project ${id}, which ${principal} can't read. Sign in as an identity with access to it.`,
+      `The block uses project ${quoted(id)}, which ${quoted(principal)} can't read. Sign in as an identity with access to it.`,
   },
   named: { adc: "fake-google-adc-0001", gcloud: "fake-google-gcloud-0001" },
   namedChooses: {

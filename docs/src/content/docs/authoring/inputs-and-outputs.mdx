@@ -401,7 +401,7 @@ A script passes environment variables to later scripts by writing `NAME=value` l
 
 - **Only the blocks that name it get them.** A block that names `set-initial-env` only in `dependsOn` gets nothing from it. A block passes on only what its own script wrote, not what it got through its own `envFrom`.
 - **The block waits for each one.** It can run once every block its `envFrom` names is done: a script that exited 0 or 2, or a sign-in block that is signed in. If one of them fails later, it waits again.
-- **`envFrom` takes an ID or a list of IDs,** such as `envFrom={["login", "aws"]}`, read in that order. When two of them set the same variable, the later one's value wins, and Runbooks shows a warning that names both. Naming a block twice is a configuration error.
+- **`envFrom` takes an ID or a list of IDs,** such as `envFrom={["login", "aws"]}`, read in that order. When two of them set the same variable, the later one's value wins, and Runbooks shows a warning that names both. A sign-in block also removes each variable of its own that it gives no value, such as `AWS_PROFILE` for an AwsAuth, when a block before it set one, with no warning. Naming a block twice is a configuration error.
 - **The format is that of `$RUNBOOK_OUTPUT`.** See [Producing outputs](#producing-outputs), and its warning about a value with a line break. A line that sets a name Runbooks keeps for itself, such as `RUNBOOK_OUTPUT`, fails the run. Runbooks treats every value in `$RUNBOOK_ENV` as sensitive.
 - **Runbooks reads it when the script exits 0 or 2.** See [Exit codes](#exit-codes).
 - **Any interpreter can write it.** A Python script appends to the file at `os.environ["RUNBOOK_ENV"]`.

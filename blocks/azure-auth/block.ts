@@ -88,7 +88,7 @@ const OWN_TENANT_KEYS = AZURE_NAMES.flatMap((name) =>
 
 const TENANT_LEVEL = "tenant"
 
-const TENANT_EXPECTED = "a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com"
+export const TENANT_EXPECTED = "a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com"
 
 export const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 
@@ -162,7 +162,7 @@ const RequiredRole = Schema.Struct({
 })
 
 /** The cloud names the plugin's cloud setting takes, each with az's own spelling, copied. */
-const CLOUDS = { public: "AzureCloud", usgovernment: "AzureUSGovernment" } as const
+export const CLOUDS = { public: "AzureCloud", usgovernment: "AzureUSGovernment" } as const
 
 type AzureCloud = keyof typeof CLOUDS
 

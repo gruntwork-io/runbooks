@@ -3,7 +3,7 @@ import {
   providerWords,
   shownTargetName,
 } from "@runbooks/core/credential/lifecycle"
-import type { Identity, Target } from "@runbooks/core/credential/provider"
+import { type Identity, mapChoiceTexts, type Target } from "@runbooks/core/credential/provider"
 import { markedOneLine } from "@runbooks/core/document/invisible"
 import { bugInRunbooksError } from "@runbooks/core/errors/bug"
 import type { Approval, ApprovalTarget, CredentialApproval } from "@runbooks/core/protocol"
@@ -56,10 +56,7 @@ const methodForAgent = (method: SignedOut["methods"][number]): SignedOut["method
       ? field
       : {
           ...field,
-          choices: field.choices.map(({ value, label }) => ({
-            value,
-            label: shownTargetName(label),
-          })),
+          choices: field.choices.map((choice) => mapChoiceTexts(choice, shownTargetName)),
         },
   ),
 })

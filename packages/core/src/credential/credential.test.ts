@@ -181,6 +181,74 @@ describe("credential wire schema", () => {
       expect(decode(schema)(field).choices?.map((choice) => choice.value)).toEqual(["", "default"])
   })
 
+  it("decodes a choice's detail and why it can't be used, on a field and in a choices result", () => {
+    const choice = {
+      value: "prod",
+      label: "prod",
+      detail: "project acme-prod, region us-central1",
+      unavailable: "set up for fake-other@example.com, not the account signed in",
+    }
+    const field = { name: "configuration", label: "Configuration", required: false, secret: false }
+    expect(decode(Wire.Field)({ ...field, choices: [choice] }).choices).toEqual([choice])
+    expect(
+      decode(Wire.ChoicesResult)({ choices: [choice, { value: "dev", label: "dev" }] }),
+    ).toEqual({ choices: [choice, { value: "dev", label: "dev" }] })
+    expect(() => decode(Wire.Choice)({ ...choice, detail: 1 })).toThrow()
+    expect(() => decode(Wire.Choice)({ ...choice, unavailable: false })).toThrow()
+    expect(() => decode(Wire.Choice)({ label: "prod" })).toThrow()
+  })
+
+  it("decodes at most 1,000 choices in a choices result, asked for by a list of at most 64 code points under a parent of at most 256", () => {
+    const choices = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({ value: `z${i}`, label: `Zone ${i}` }))
+    expect(decode(Wire.ChoicesResult)({ choices: choices(1000) }).choices).toHaveLength(1000)
+    expect(() => decode(Wire.ChoicesResult)({ choices: choices(1001) })).toThrow()
+    expect(() => decode(Wire.ChoicesResult)({})).toThrow()
+    expect(decode(Wire.ChoicesParams)({ list: "zone", parent: "us-central1" })).toEqual({
+      list: "zone",
+      parent: "us-central1",
+    })
+    expect(decode(Wire.ChoicesParams)({ list: "region" })).toEqual({ list: "region" })
+    expect(
+      decode(Wire.ChoicesParams)({ list: String.fromCodePoint(0x1f600).repeat(64) }).list,
+    ).toHaveLength(128)
+    expect(() => decode(Wire.ChoicesParams)({ list: "x".repeat(65) })).toThrow()
+    expect(() => decode(Wire.ChoicesParams)({ list: "zone", parent: "x".repeat(257) })).toThrow()
+    expect(() => decode(Wire.ChoicesParams)({ parent: "us-central1" })).toThrow()
+  })
+
+  it("decodes the choice lists configure names, none when it names none, each of at most 64 code points", () => {
+    const configured = {
+      protocolVersion: "1",
+      driverVersion: "0.4.0",
+      cloud: "gcp",
+      methods: [],
+      levels: [],
+      sources: [],
+      requirements: [],
+      names: [],
+    }
+    expect(
+      decode(Wire.ConfigureResult)({ ...configured, choiceLists: ["region", "zone"] }).choiceLists,
+    ).toEqual(["region", "zone"])
+    expect(decode(Wire.ConfigureResult)(configured).choiceLists).toBeUndefined()
+    expect(
+      decode(Wire.ConfigureResult)({ ...configured, choiceLists: ["x".repeat(64)] }).choiceLists,
+    ).toEqual(["x".repeat(64)])
+    expect(() =>
+      decode(Wire.ConfigureResult)({ ...configured, choiceLists: ["x".repeat(65)] }),
+    ).toThrow()
+    expect(() => decode(Wire.ConfigureResult)({ ...configured, choiceLists: "region" })).toThrow()
+  })
+
+  it("decodes a targets result the plugin cut short, and one it didn't", () => {
+    const targets = [{ id: "111111111111", name: "fake-production" }]
+    expect(decode(Wire.TargetsResult)({ targets, more: true }).more).toBe(true)
+    expect(decode(Wire.TargetsResult)({ targets, more: false }).more).toBe(false)
+    expect(decode(Wire.TargetsResult)({ targets }).more).toBeUndefined()
+    expect(() => decode(Wire.TargetsResult)({ targets, more: "yes" })).toThrow()
+  })
+
   it("carries a field's picker in a method's look to the view whole, at most 1,000 choices of it", () => {
     const picker = (count: number) => ({
       choices: Array.from({ length: count }, (_, i) => ({ value: `r${i}`, label: `Region ${i}` })),

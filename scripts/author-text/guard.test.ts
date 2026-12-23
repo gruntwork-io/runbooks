@@ -364,6 +364,18 @@ function drawn(
         yield* Effect.promise(() => user.click(first))
         yield* settle
         scan(`the tab ${tab}`)
+        const lists = "[role='tabpanel'] [role='combobox']"
+        for (const list of body.querySelectorAll<HTMLElement>(lists)) {
+          yield* Effect.promise(() => user.click(list))
+          yield* settle
+          scan(`a list on the tab ${tab}`)
+          const last = [...body.querySelectorAll("[role='option']")].at(-1)
+          yield* Effect.promise(() =>
+            last === undefined ? user.keyboard("{Escape}") : user.click(last),
+          )
+          yield* settle
+          scan(`a row picked on the tab ${tab}`)
+        }
       }
       const [opening] = tabs
       if (opening !== undefined) {
@@ -679,6 +691,11 @@ describe("a sign-in block whose provider's text hides characters", () => {
         ]),
       ),
     )
+  })
+
+  it("drew each kind of the provider's text for one sign-in block or another, or looked at nothing", () => {
+    const kinds = new Set([...drewProviderText.values()].flat())
+    expect(PROVIDER_LABELS.filter((label) => !kinds.has(label))).toEqual([])
   })
 })
 

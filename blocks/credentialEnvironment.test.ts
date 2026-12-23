@@ -75,10 +75,10 @@ const ready = (rb: EnvSession) =>
     return yield* Effect.die("the block was never Ready")
   })
 
-const runEnvironment = (
+const withRunbook = <A>(
   runbook: string,
   processEnvironment: Readonly<Record<string, string>>,
-  signIn: (rb: EnvSession) => Effect.Effect<void, unknown, Caller>,
+  use: (rb: EnvSession) => Effect.Effect<A, unknown, Caller>,
 ) =>
   withEnvSession(
     {
@@ -93,13 +93,21 @@ const runEnvironment = (
       ),
       blocks: registry,
     },
-    (rb) =>
-      Effect.gen(function* () {
-        yield* signIn(rb)
-        expect(yield* rb.run("run")).toEqual({ _tag: "Done", outcome: "success" })
-        return rb.envOf("run")
-      }),
+    use,
   )
+
+const envOfRun = (rb: EnvSession, block: string) =>
+  Effect.gen(function* () {
+    expect(yield* rb.run(block)).toEqual({ _tag: "Done", outcome: "success" })
+    return rb.envOf(block)
+  })
+
+const runEnvironment = (
+  runbook: string,
+  processEnvironment: Readonly<Record<string, string>>,
+  signIn: (rb: EnvSession) => Effect.Effect<void, unknown, Caller>,
+) =>
+  withRunbook(runbook, processEnvironment, (rb) => Effect.andThen(signIn(rb), envOfRun(rb, "run")))
 
 describe("the person's own environment and the sign-in blocks", () => {
   it("has a credential block to hold to it", () => {
@@ -122,52 +130,86 @@ describe("the person's own environment and the sign-in blocks", () => {
     })
 
     const script = Object.hasOwn(scripts, block.provider) ? scripts[block.provider] : undefined
+    const firstLogin = script?.logins[0]
+    const signInBlock =
+      script === undefined
+        ? `<${tag} id="login" title="Sign in" detectCredentials={false} />`
+        : `<${tag} id="login" title="Sign in" detectCredentials={[{ env: { prefix: "${PREFIX}" } }]} />`
+    const prefixed =
+      script === undefined || firstLogin === undefined
+        ? {}
+        : loginEnvironment(script, firstLogin, PREFIX)
+    const signIn = (rb: EnvSession) =>
+      Effect.gen(function* () {
+        if (script !== undefined) {
+          yield* rb.until("login", "Found")
+          yield* rb.act("login", { _tag: "Confirm" })
+        } else {
+          const signedOut = yield* rb.until("login", "SignedOut")
+          const methods = signedOut._tag === "SignedOut" ? signedOut.methods : []
+          const method = methods.find(
+            ({ fields, unavailable }) =>
+              unavailable === undefined &&
+              fields.some(({ secret }) => secret) &&
+              fields.every(({ required, secret }) => secret || !required),
+          )
+          if (method === undefined) return yield* Effect.die(`${tag} takes no typed secret`)
+          yield* rb.act("login", {
+            _tag: "SignIn",
+            method: method.name,
+            fields: Object.fromEntries(
+              method.fields.flatMap(({ name, secret }) =>
+                secret ? [[name, Redacted.make(TYPED_SECRET)] as const] : [],
+              ),
+            ),
+          })
+        }
+        yield* ready(rb)
+      })
+
     it(`${tag}: a run that takes its environment from it gets each name it declares from it alone, never the person's own`, async () => {
-      const login = script?.logins[0]
       const env = await runEnvironment(
-        [
-          script === undefined
-            ? `<${tag} id="login" title="Sign in" detectCredentials={false} />`
-            : `<${tag} id="login" title="Sign in" detectCredentials={[{ env: { prefix: "${PREFIX}" } }]} />`,
-          '<Run id="run" command="run" envFrom={["login"]} />',
-        ].join("\n\n"),
-        {
-          ...BASE,
-          ...ownValues(block),
-          ...(script === undefined || login === undefined
-            ? {}
-            : loginEnvironment(script, login, PREFIX)),
-        },
-        (rb) =>
-          Effect.gen(function* () {
-            if (script !== undefined) {
-              yield* rb.until("login", "Found")
-              yield* rb.act("login", { _tag: "Confirm" })
-            } else {
-              const signedOut = yield* rb.until("login", "SignedOut")
-              const methods = signedOut._tag === "SignedOut" ? signedOut.methods : []
-              const method = methods.find(
-                ({ fields, unavailable }) =>
-                  unavailable === undefined &&
-                  fields.some(({ secret }) => secret) &&
-                  fields.every(({ required, secret }) => secret || !required),
-              )
-              if (method === undefined) return yield* Effect.die(`${tag} takes no typed secret`)
-              yield* rb.act("login", {
-                _tag: "SignIn",
-                method: method.name,
-                fields: Object.fromEntries(
-                  method.fields.flatMap(({ name, secret }) =>
-                    secret ? [[name, Redacted.make(TYPED_SECRET)] as const] : [],
-                  ),
-                ),
-              })
-            }
-            yield* ready(rb)
-          }),
+        `${signInBlock}\n\n<Run id="run" command="run" envFrom={["login"]} />`,
+        { ...BASE, ...ownValues(block), ...prefixed },
+        signIn,
       )
       expect(block.envNames.filter((name) => env[name] !== undefined)).not.toEqual([])
       expect(block.envNames.filter((name) => env[name] === `own-${name}`)).toEqual([])
+    })
+
+    it(`${tag}: a run gets each name it declares from the last block envFrom names, it or one that wrote them all, and from the run's own env before either`, async () => {
+      const all = (value: string) =>
+        Object.fromEntries(block.envNames.map((name) => [name, value] as const))
+      const lines = JSON.stringify(block.envNames.map((name) => `${name}=written`))
+      const own = JSON.stringify(all("set"))
+      const seen = await withRunbook(
+        [
+          signInBlock,
+          `<Run id="writer" command="writer" args={${lines}} />`,
+          '<Run id="alone" command="alone" envFrom={["login"]} />',
+          '<Run id="loginLast" command="loginLast" envFrom={["writer", "login"]} />',
+          '<Run id="writerLast" command="writerLast" envFrom={["login", "writer"]} />',
+          `<Run id="ownEnv" command="ownEnv" envFrom={["writer", "login"]} env={${own}} />`,
+          `<Run id="ownEnvToo" command="ownEnvToo" envFrom={["login", "writer"]} env={${own}} />`,
+        ].join("\n\n"),
+        { ...BASE, ...prefixed },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* signIn(rb)
+            yield* envOfRun(rb, "writer")
+            return {
+              alone: yield* envOfRun(rb, "alone"),
+              loginLast: yield* envOfRun(rb, "loginLast"),
+              writerLast: yield* envOfRun(rb, "writerLast"),
+              ownEnv: yield* envOfRun(rb, "ownEnv"),
+              ownEnvToo: yield* envOfRun(rb, "ownEnvToo"),
+            }
+          }),
+      )
+      expect(seen.loginLast).toEqual(seen.alone)
+      expect(seen.writerLast).toEqual({ ...seen.alone, ...all("written") })
+      expect(seen.ownEnv).toEqual({ ...seen.alone, ...all("set") })
+      expect(seen.ownEnvToo).toEqual({ ...seen.alone, ...all("set") })
     })
 
     it(`${tag}: finds a login in the person's own variables, which a run on the same page that doesn't name it gets none of`, async () => {

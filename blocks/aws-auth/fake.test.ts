@@ -6,38 +6,36 @@ import { AWS_REGIONS } from "./regions.ts"
 // What the AWS fake answers to a call a block never sends, in the words of
 // the AWS plugin's refusals.
 // The refusal texts that are the plugin's are copied from its source at
-// runbooks-plugins 6cb860a: crates/credential-aws/src/{detect,identity,methods,plugin,profile,region,settings}.rs.
+// runbooks-plugins v0.4.0: crates/credential-aws/src/{detect,identity,methods,plugin,profile,region,settings}.rs
+// and crates/transport/src/{declared,untrusted}.rs.
 
 const invalid = (message: string) => ({ kind: "invalidParams", message })
 const refused = async (answer: Promise<FakeAnswer>) => refusalOf(await answer)
 const KEYS = { accessKeyId: "AKIAFAKE0001", secretAccessKey: "fake-aws-secret-0001" }
 
 describe("the AWS fake's refusal of a call's pins and requirements", () => {
-  it("names a pin level AWS lacks, by its account and role levels, in detect and signIn", async () => {
+  it("names a pin level AWS lacks, in detect and signIn, only as an identifier", async () => {
     const { session } = await openFake(AWS_FAKE)
-    const unknown = (level: string) =>
-      invalid(`pins has level ${level}, but AWS's levels are account and role`)
+    const unknown = (call: string, level: string) =>
+      invalid(`${call}: this plugin has no level ${level}`)
     expect(await refused(session.detect([{ kind: "env" }], { pins: { zone: "x" } }))).toEqual(
-      unknown('"zone"'),
+      unknown("detect", "zone"),
     )
     expect(await refused(session.signIn("credentials", KEYS, { pins: { zone: "x" } }))).toEqual(
-      unknown('"zone"'),
+      unknown("signIn", "zone"),
     )
-    // The level is shown as Rust's {:?} writes its first 64 characters.
-    expect(await refused(session.detect([], { pins: { 'a"b': "x" } }))).toEqual(unknown('"a\\"b"'))
-    expect(await refused(session.detect([], { pins: { ["z".repeat(70)]: "x" } }))).toEqual(
-      unknown(`"${"z".repeat(64)}"`),
+    expect(await refused(session.detect([], { pins: { 'a"b': "x" } }))).toEqual(
+      unknown("detect", "(a name that is not an identifier)"),
     )
   })
 
-  // The plugin reads its pins from a map, so the one it names first varies; the fake takes them by name.
-  it("stops at the first pin it refuses, taking them by name", async () => {
+  it("refuses a level it lacks ahead of an account pin it can't read", async () => {
     const { session } = await openFake(AWS_FAKE)
     expect(await refused(session.detect([], { pins: { account: "1", zone: "x" } }))).toEqual(
-      invalid('the account pin is invalid: "1" is not an AWS account id: it should be 12 digits'),
+      invalid("detect: this plugin has no level zone"),
     )
-    expect(await refused(session.detect([], { pins: { account: "1", aaa: "x" } }))).toEqual(
-      invalid(`pins has level "aaa", but AWS's levels are account and role`),
+    expect(await refused(session.detect([], { pins: { account: "1" } }))).toEqual(
+      invalid('the account pin is invalid: "1" is not an AWS account id: it should be 12 digits'),
     )
   })
 
@@ -82,7 +80,7 @@ describe("the AWS fake's refusal of a call's pins and requirements", () => {
   it("checks the pins, then the requirements, before the sources and the fields", async () => {
     const { session } = await openFake(AWS_FAKE)
     const scopes = [{ kind: "scopes", scopes: ["a"] }]
-    const unknownZone = invalid(`pins has level "zone", but AWS's levels are account and role`)
+    const unknownZone = (call: string) => invalid(`${call}: this plugin has no level zone`)
     const noRequirements = invalid(
       "AWS sign-in takes no requirements: remove them from the request",
     )
@@ -93,12 +91,12 @@ describe("the AWS fake's refusal of a call's pins and requirements", () => {
           requirements: scopes,
         }),
       ),
-    ).toEqual(unknownZone)
+    ).toEqual(unknownZone("detect"))
     expect(
       await refused(session.detect([{ kind: "env", prefix: "x" }], { requirements: scopes })),
     ).toEqual(noRequirements)
     expect(await refused(session.signIn("credentials", {}, { pins: { zone: "x" } }))).toEqual(
-      unknownZone,
+      unknownZone("signIn"),
     )
     expect(await refused(session.signIn("credentials", {}, { requirements: scopes }))).toEqual(
       noRequirements,
@@ -172,44 +170,28 @@ describe("the AWS fake's refusal of detection sources", () => {
 })
 
 describe("the AWS fake's refusal of a sign-in's fields", () => {
-  const fields = (method: string, names: string) =>
-    `the ${method} method has no field ${names}: its fields are ${
-      {
-        credentials: "accessKeyId, secretAccessKey, sessionToken, defaultRegion",
-        sso: "ssoStartUrl, ssoRegion, defaultRegion",
-        profile: "profile, defaultRegion",
-      }[method]
-    }`
+  const fields = (method: string, names: string) => `signIn: method ${method} has no field ${names}`
 
-  it("names every field its method lacks, sorted and shown only as an identifier, with the method's own", async () => {
+  it("names every field its method lacks, sorted, each once, and only as an identifier", async () => {
     const { session } = await openFake(AWS_FAKE)
     expect(await refused(session.signIn("credentials", { ...KEYS, zzz: "1", aaa: "2" }))).toEqual(
       invalid(fields("credentials", "aaa, zzz")),
     )
     expect(
       await refused(session.signIn("credentials", { ...KEYS, "a b": "1", "c d": "2" })),
-    ).toEqual(
-      invalid(
-        fields(
-          "credentials",
-          "(a name that is not an identifier), (a name that is not an identifier)",
-        ),
-      ),
-    )
+    ).toEqual(invalid(fields("credentials", "(a name that is not an identifier)")))
     expect(await refused(session.signIn("profile", { profile: "fake-dev", x: "1" }))).toEqual(
       invalid(fields("profile", "x")),
     )
   })
 
-  it("names the fields it lacks with the ones it needs, the needed first, joined by a semicolon", async () => {
+  it("names a field its method lacks ahead of the ones it needs, and then all of those", async () => {
     const { session } = await openFake(AWS_FAKE)
     expect(await refused(session.signIn("sso", { zzz: "1", ssoStartUrl: "" }))).toEqual(
-      invalid(`the sso method needs ssoStartUrl; ${fields("sso", "zzz")}`),
+      invalid(fields("sso", "zzz")),
     )
-    expect(await refused(session.signIn("credentials", { zzz: "1", aaa: "2" }))).toEqual(
-      invalid(
-        `the credentials method needs accessKeyId, secretAccessKey; ${fields("credentials", "aaa, zzz")}`,
-      ),
+    expect(await refused(session.signIn("credentials", {}))).toEqual(
+      invalid("the credentials method needs accessKeyId, secretAccessKey"),
     )
   })
 
@@ -217,7 +199,7 @@ describe("the AWS fake's refusal of a sign-in's fields", () => {
     const { session } = await openFake(AWS_FAKE)
     const none = (shown: string) =>
       invalid(
-        `there is no AWS profile ${shown} in ~/.aws/config or ~/.aws/credentials: the profiles are fake-dev`,
+        `there is no AWS profile ${shown} in ~/.aws/config or ~/.aws/credentials: the profiles are "fake-dev"`,
       )
     expect(await refused(session.signIn("profile", { profile: "nope" }))).toEqual(none('"nope"'))
     expect(await refused(session.signIn("profile", { profile: 'n"o\n' }))).toEqual(
@@ -228,6 +210,37 @@ describe("the AWS fake's refusal of a sign-in's fields", () => {
     ).toEqual(
       invalid('the defaultRegion field is invalid: "bad" is not an AWS region name like us-east-1'),
     )
+  })
+})
+
+describe("the AWS fake's refusal of a profile it doesn't have", () => {
+  const refusal = async (profiles: ReadonlyArray<string>, asked: string) => {
+    const choices = profiles.map((value) => ({ value, label: value }))
+    const { session } = await openFake({
+      ...AWS_FAKE,
+      machine: () => ({ choices: { profile: { profile: choices } } }),
+    })
+    return refused(session.signIn("profile", { profile: asked }))
+  }
+  const none = (asked: string, listed: string) =>
+    invalid(
+      `there is no AWS profile ${asked} in ~/.aws/config or ~/.aws/credentials: the profiles are ${listed}`,
+    )
+
+  it("quotes each name, cut to 64 characters", async () => {
+    const fits = "p".repeat(64)
+    expect(await refusal([fits], `q${fits.slice(1)}`)).toEqual(
+      none(`"q${fits.slice(1)}"`, `"${fits}"`),
+    )
+    expect(await refusal([`${fits}x`], `${fits}y`)).toEqual(none(`"${fits}…"`, `"${fits}…"`))
+    expect(await refusal(['a"b'], "nope")).toEqual(none('"nope"', '"a\\"b"'))
+  })
+
+  it("lists 10 profiles, and counts the ones past them", async () => {
+    const names = Array.from({ length: 11 }, (_, at) => `p${at + 10}`)
+    const quoted = names.slice(0, 10).map((name) => `"${name}"`)
+    expect(await refusal(names.slice(0, 10), "nope")).toEqual(none('"nope"', quoted.join(", ")))
+    expect(await refusal(names, "nope")).toEqual(none('"nope"', `${quoted.join(", ")} and 1 more`))
   })
 })
 
@@ -247,14 +260,21 @@ describe("the AWS fake's values for a run", () => {
   const BOTH = ["env", "output"]
   const SECRET = "fake-aws-secret-0001"
 
-  it("gives the keys a sign-in typed, as typed, with no session token for keys that have none", async () => {
+  it("gives the keys a sign-in typed, as typed, with no session token for keys that have none, and who signed in, how and where, an IAM user's role empty", async () => {
     const { session } = await openFake(AWS_FAKE)
     await session.signIn("credentials", { accessKeyId: "AKIATYPED", secretAccessKey: SECRET })
+    const shown = (value: string) => ({ value, sensitive: false, to: ["output"] })
     expect(await runOf(session.call("env", {}))).toEqual({
       AWS_ACCESS_KEY_ID: { value: "AKIATYPED", sensitive: false, to: BOTH },
       AWS_SECRET_ACCESS_KEY: { value: SECRET, sensitive: true, to: BOTH },
       AWS_SESSION_TOKEN: { value: "", sensitive: true, to: ["output"] },
       AWS_REGION: { value: "us-east-1", sensitive: false, to: BOTH },
+      AWS_DEFAULT_REGION: { value: "us-east-1", sensitive: false, to: BOTH },
+      AWS_ACCOUNT_ID: { value: "111111111111", sensitive: false, to: BOTH },
+      AWS_ACCOUNT_NAME: shown("fake-alias-production"),
+      AWS_PRINCIPAL_ARN: shown("arn:aws:iam::111111111111:user/fake-dev"),
+      AWS_ROLE_NAME: shown(""),
+      AWS_AUTH_TYPE: shown("credentials"),
     })
   })
 
