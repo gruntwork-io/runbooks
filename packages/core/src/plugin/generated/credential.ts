@@ -6,10 +6,20 @@ export const ConfigureParams = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     stateDir: Schema.String.annotate({
       description:
-        "A private directory for this block. Files the plugin writes go here, and signOut deletes them. A resumed session opens the block with the same directory after the app restarts, so a file env named before is still there.",
+        "A private directory for this block, as an absolute path; a relative one fails configure with invalidParams. Files the plugin writes go here, and signOut deletes them. A resumed session opens the block with the same directory after the app restarts, so a file env named before is still there.",
     }),
-    caBundleFile: Schema.optionalKey(Schema.String),
-    proxy: Schema.optionalKey(Schema.String),
+    caBundleFile: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "The path of a PEM file of CA certificates for the plugin's HTTPS connections. configure fails with invalidParams when it is missing, is not a regular file, is larger than 1 MiB, or has no line that is exactly -----BEGIN CERTIFICATE-----, apart from ASCII whitespace at its end.",
+      }),
+    ),
+    proxy: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "An http or https proxy URL with a host. Any other value fails configure with invalidParams.",
+      }),
+    ),
     settings: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.String).annotate({
         description:
@@ -33,8 +43,36 @@ export const ConfigureParams = /* @__PURE__ */ Schema.StructWithRest(
     }),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "configureParams" })
+).annotate({
+  description:
+    "Once a configure has succeeded, a later one in the same process must bring the same params. One with another protocolVersion fails with unsupportedProtocolVersion; one with any other difference fails with invalidParams.",
+  identifier: "configureParams",
+})
 export type ConfigureParams = typeof ConfigureParams.Type
+
+export const Choice = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({
+    value: Schema.String,
+    label: Schema.String,
+    detail: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "More about the choice, such as a gcloud configuration's project, region and zone. It is cut when long, holds no control characters, and escapes no other character, format characters such as U+202E included.",
+      }),
+    ),
+    unavailable: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "Why the choice can't be used. On a field's choice: why signing in with it would fail, such as a gcloud configuration set up for another account. The plugin still refuses that sign-in.",
+      }),
+    ),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({
+  description: "An item to pick: one of a field's choices, or of a choices result.",
+  identifier: "choice",
+})
+export type Choice = typeof Choice.Type
 
 export const Field = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
@@ -43,11 +81,7 @@ export const Field = /* @__PURE__ */ Schema.StructWithRest(
     required: Schema.Boolean,
     secret: Schema.Boolean,
     choices: Schema.optionalKey(
-      Schema.Array(
-        Schema.StructWithRest(Schema.Struct({ value: Schema.String, label: Schema.String }), [
-          Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
-        ]),
-      )
+      Schema.Array(Choice)
         .annotate({
           description:
             "The values the view offers to pick from, such as AWS profiles or gcloud configurations. Never on a secret field. When the field is optional, the first choice is what the plugin uses if the field is absent. A value that names nothing the plugin has fails with invalidParams.",
@@ -161,8 +195,18 @@ export const ConfigureResult = /* @__PURE__ */ Schema.StructWithRest(
     requirements: Schema.Array(RequirementKind),
     names: Schema.Array(Schema.String).annotate({
       description:
-        "Every env and output name the plugin may set. The base environment strips the env names.",
+        "Every env and output name the plugin may set, and every env name it never sets but keeps out of a run that takes its environment from the block. Such a run gets these env names from the block alone. What any other run gets is the app's to decide.",
     }),
+    choiceLists: Schema.optionalKey(
+      Schema.Array(
+        Schema.String.check(
+          Schema.isMaxCodePoints(64).annotate({ expected: "a string with at most 64 code points" }),
+        ),
+      ).annotate({
+        description:
+          "The lists the plugin answers choices for, by name. Absent means none. Each name is non-empty, unique, and no level's name.",
+      }),
+    ),
     protocolVersion: Schema.String,
     driverVersion: Schema.String.annotate({
       description: "The plugin's own version. RFC-188's name, kept for every kind.",
@@ -300,7 +344,11 @@ export const DetectResult = /* @__PURE__ */ Schema.Union(
     ]),
   ],
   { mode: "oneOf" },
-).annotate({ identifier: "detectResult" })
+).annotate({
+  description:
+    "A credential the pins rule out, or one that fails the requirements, is passed over for the next credential. When none matches, detect fails: with requirementNotMet if any credential failed the requirements, else with the error of the first credential that failed, such as pinMismatch for one the pins ruled out. With no credential to try, such as when the person is signed out, it answers found: false.",
+  identifier: "detectResult",
+})
 export type DetectResult = typeof DetectResult.Type
 
 export const SignInParams = /* @__PURE__ */ Schema.StructWithRest(
@@ -385,7 +433,14 @@ export const TargetsParams = /* @__PURE__ */ Schema.StructWithRest(
 export type TargetsParams = typeof TargetsParams.Type
 
 export const TargetsResult = /* @__PURE__ */ Schema.StructWithRest(
-  Schema.Struct({ targets: Schema.Array(Target) }),
+  Schema.Struct({
+    targets: Schema.Array(Target),
+    more: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "True when the plugin cut the list. Absent means false.",
+      }),
+    ),
+  }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "targetsResult" })
 export type TargetsResult = typeof TargetsResult.Type
@@ -495,6 +550,36 @@ export const SignInToResult = /* @__PURE__ */ Schema.Record(
   Schema.Json.annotate({ expected: "JSON value" }),
 ).annotate({ identifier: "signInToResult" })
 export type SignInToResult = typeof SignInToResult.Type
+
+export const ChoicesParams = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({
+    list: Schema.String.annotate({
+      description: "A name from configure's choiceLists. Any other fails with invalidParams.",
+    }).check(
+      Schema.isMaxCodePoints(64).annotate({ expected: "a string with at most 64 code points" }),
+    ),
+    parent: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "The value of the choice, in another of the plugin's lists, that this list is read under: a region, for a list of zones.",
+      }).check(
+        Schema.isMaxCodePoints(256).annotate({ expected: "a string with at most 256 code points" }),
+      ),
+    ),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "choicesParams" })
+export type ChoicesParams = typeof ChoicesParams.Type
+
+export const ChoicesResult = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({
+    choices: Schema.Array(Choice).check(
+      Schema.isMaxLength(1000).annotate({ expected: "a value with a length of at most 1000" }),
+    ),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ description: "Ordered by label.", identifier: "choicesResult" })
+export type ChoicesResult = typeof ChoicesResult.Type
 
 export const EnvValue = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
