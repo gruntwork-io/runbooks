@@ -167,7 +167,7 @@ export const validateVariableValue = (
 function stringForm(value: unknown): string {
   if (value === undefined || value === null) return ""
   if (Array.isArray(value)) return value.join(",")
-  if (typeof value === "object") return JSON.stringify(value)
+  if (Predicate.isObject(value)) return JSON.stringify(value)
   if (typeof value === "string") return value
   if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
     return String(value)

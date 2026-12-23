@@ -42,6 +42,7 @@ const RULES = [
   "temporary-folder-outside-owner",
   "shell-quote-outside-owner",
   "import-outside-package-reads",
+  "object-guard-outside-predicate",
 ]
 
 interface Finding {
@@ -1567,6 +1568,37 @@ describe("import-outside-package-reads", () => {
       'cli lists no @runbooks/core/zz among what it reads. Import an export it reads already, or add "zz" under core in the reads of cli in scripts/packages.ts, where a reviewer sees what the package now depends on.',
       'cli lists no @runbooks/core among what it reads. Import an export it reads already, or add "." under core in the reads of cli in scripts/packages.ts, where a reviewer sees what the package now depends on.',
     ])
+  })
+})
+
+describe("object-guard-outside-predicate", () => {
+  it('reports typeof compared with "object", either way round, and not another type, the sandboxed preload\'s file or a test', () => {
+    const code = [
+      'export const a = (x: unknown) => typeof x === "object" && x !== null',
+      'export const b = (x: unknown) => x !== null && "object" == typeof x',
+      "export const c = (x: unknown) => typeof x !== `object`",
+      'export const d = (x: unknown) => typeof x === "string"',
+      'export const e = (x: { kind: string }) => x.kind === "object"',
+      "export const f = (x: unknown) => Predicate.isObject(x)",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.ts": code,
+      "packages/app-renderer/src/a.tsx": code,
+      "blocks/iframe/messages.ts": code,
+      "packages/core/src/document/embedMessages.ts": code,
+      "packages/core/src/a.test.ts": code,
+      "packages/core/src/test-utils/a.ts": code,
+      "scripts/a.ts": code,
+    }).filter((f) => f.rule === "object-guard-outside-predicate")
+    expect(brief(found)).toEqual(
+      [
+        "blocks/iframe/messages.ts",
+        "packages/app-renderer/src/a.tsx",
+        "packages/core/src/a.ts",
+      ].flatMap((file) =>
+        [1, 2, 3].map((line) => `object-guard-outside-predicate ${file}:${line}`),
+      ),
+    )
   })
 })
 

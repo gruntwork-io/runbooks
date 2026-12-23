@@ -2539,7 +2539,9 @@ class Parse {
     const yaml = this.yamlRead.get(index)
     for (const { message: words, path = [] } of formatIssue(issue).issues) {
       const message = markedOneLine(words)
-      const keys = path.map((segment) => (typeof segment === "object" ? segment.key : segment))
+      const keys = path.map((segment) =>
+        Predicate.hasProperty(segment, "key") ? segment.key : segment,
+      )
       const [head, ...rest] = keys.map(String)
       const prop = head ?? ""
       const at = rest.length > 0 ? ` (at ${rest.map(said).join(".")})` : ""
@@ -2704,7 +2706,7 @@ function withoutWrongProps(
 ): ReadableProps | undefined {
   const wrong = new Set(
     formatIssue(issue).issues.map(({ path: [head] = [] }) =>
-      String(typeof head === "object" ? head.key : (head ?? "")),
+      String(Predicate.hasProperty(head, "key") ? head.key : (head ?? "")),
     ),
   )
   const kept = Object.fromEntries(Object.entries(input).filter(([prop]) => !wrong.has(prop)))
@@ -3095,7 +3097,7 @@ function kindOf(value: unknown): string {
   if (typeof value === "number") return "a number"
   if (typeof value === "boolean" || value === null) return String(value)
   if (Array.isArray(value)) return "a list"
-  return typeof value === "object" ? "an object" : typeof value
+  return Predicate.isObject(value) ? "an object" : typeof value
 }
 
 type BadFileFact =

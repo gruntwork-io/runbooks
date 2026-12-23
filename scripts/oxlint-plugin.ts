@@ -79,6 +79,7 @@ interface Node {
   readonly init?: Node | null
   readonly left?: Node
   readonly right?: Node
+  readonly operator?: string
   readonly arguments?: ReadonlyArray<Node>
   readonly elements?: ReadonlyArray<Node | null>
   readonly expressions?: ReadonlyArray<Node>
@@ -1375,6 +1376,37 @@ const importOutsidePackageReads = {
   },
 }
 
+const EQUALITY: ReadonlySet<string> = new Set(["===", "!==", "==", "!="])
+
+const SANDBOXED_GUARD = "packages/core/src/document/embedMessages.ts"
+
+const objectGuardOutsidePredicate = {
+  meta: {
+    type: "problem",
+    docs: { description: "An object is told from other values by Effect's Predicate" },
+    messages: {
+      guard:
+        'typeof is "object" for null and for an array too. Ask Predicate.isObject (an object that is no array), Predicate.isObjectOrArray, Predicate.hasProperty(value, "key") or a schema.',
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    if (production(context) === undefined || fileOf(context).file === SANDBOXED_GUARD) return {}
+    const isTypeof = (node: Node | undefined) =>
+      node?.type === "UnaryExpression" && node.operator === "typeof"
+    return {
+      BinaryExpression: (node: Node) => {
+        if (!EQUALITY.has(node.operator ?? "")) return
+        if (
+          (isTypeof(node.left) && plainText(node.right) === "object") ||
+          (isTypeof(node.right) && plainText(node.left) === "object")
+        )
+          context.report({ node, messageId: "guard" })
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: "runbooks" },
   rules: {
@@ -1403,5 +1435,6 @@ export default {
     "temporary-folder-outside-owner": temporaryFolderOutsideOwner,
     "shell-quote-outside-owner": shellQuoteOutsideOwner,
     "import-outside-package-reads": importOutsidePackageReads,
+    "object-guard-outside-predicate": objectGuardOutsidePredicate,
   },
 }

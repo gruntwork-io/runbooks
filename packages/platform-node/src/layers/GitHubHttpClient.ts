@@ -1,4 +1,4 @@
-import { Effect, Layer, Option, Redacted, Result, Schema, SchemaIssue } from "effect"
+import { Effect, Layer, Option, Predicate, Redacted, Result, Schema, SchemaIssue } from "effect"
 import { DEVICE_CODE_SECONDS, GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitHubClientShape, GitHubRepo } from "@runbooks/core/services/GitHubClient"
 import type { ForgeRef, TokenValidation } from "@runbooks/core/services/ForgeClient"
@@ -75,7 +75,9 @@ const deviceFlowAnswer = <A>(
     if (Result.isSuccess(decoded)) return Effect.succeed(decoded.success)
     const fields = formatIssue(decoded.failure.issue).issues.map(({ path = [] }) => {
       const [first] = path
-      return first === undefined ? "answer" : String(typeof first === "object" ? first.key : first)
+      return first === undefined
+        ? "answer"
+        : String(Predicate.hasProperty(first, "key") ? first.key : first)
     })
     return Effect.fail(
       new GitHubApiError({

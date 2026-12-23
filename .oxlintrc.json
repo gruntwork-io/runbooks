@@ -94,7 +94,8 @@
     "runbooks/template-action-outside-owner": "error",
     "runbooks/temporary-folder-outside-owner": "error",
     "runbooks/shell-quote-outside-owner": "error",
-    "runbooks/import-outside-package-reads": "error"
+    "runbooks/import-outside-package-reads": "error",
+    "runbooks/object-guard-outside-predicate": "error"
   },
   "overrides": [
     {

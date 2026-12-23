@@ -7967,7 +7967,7 @@ const openSession = Effect.fnUntraced(function* (
           for (const node of document.blocks) {
             const was = node.id === undefined ? unnamed.get(node.index) : undefined
             const now = was === undefined ? undefined : viewDataAskOf(node)
-            if (was === undefined || typeof now !== "object") continue
+            if (was === undefined || now === undefined || now === "rendering") continue
             if (now._tag !== "Ask" || now.key !== was.asked.key) continue
             const blockRecord = recordAt(node.index)
             blockRecord.viewData = { shown: was.shown, asked: was.asked }

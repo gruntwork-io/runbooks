@@ -323,7 +323,7 @@ function diffLeaves(
             ? typeof key === "number"
               ? side[key]
               : undefined
-            : typeof key === "string" && typeof side === "object"
+            : typeof key === "string" && isObject(side)
               ? side[key]
               : undefined
       diffLeaves(child(before), child(after), masks, [...path, key], out, replacePaths)

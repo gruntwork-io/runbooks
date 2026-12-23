@@ -1,4 +1,4 @@
-import { Effect, Option, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
+import { Effect, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
 import { isMap, isScalar, isSeq, type LineCounter, type Node } from "yaml"
 import { BlockId, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
@@ -528,7 +528,7 @@ function located(
   lines: LineCounter,
 ): string[] {
   const issues = formatIssue(issue).issues.map(({ path, message }) => ({
-    keys: (path ?? []).map((key) => (typeof key === "object" ? key.key : key)),
+    keys: (path ?? []).map((key) => (Predicate.hasProperty(key, "key") ? key.key : key)),
     message,
   }))
   const isUnder = (keys: ReadonlyArray<PropertyKey>, prefix: ReadonlyArray<PropertyKey>) =>
