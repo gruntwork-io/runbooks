@@ -8252,46 +8252,134 @@ describe("what a list of saved sessions shows of each", () => {
     const on = machine(TITLED)
     const written = nextStepsWritten(on)
     await start(on, opened)
-    const beforeAndAfterTrust = [undefined, "form"]
-    expect(written).toEqual(beforeAndAfterTrust)
+    expect(written).toEqual(["form"])
     await start(
       on,
       Effect.gen(function* () {
         const rb = yield* opened
         yield* rb.set("form", { region: "eu-west-1" })
         yield* settle
-        expect(written).toEqual(beforeAndAfterTrust)
+        expect(written).toEqual(["form"])
         yield* rb.run("form")
         yield* settle
-        expect(written).toEqual([...beforeAndAfterTrust, "Deploy the service"])
+        expect(written).toEqual(["form", "Deploy the service"])
       }),
     )
   })
 
-  it("keeps the count it had while the session waits for trust again", async () => {
-    const on = machine(TITLED)
-    await start(on, fillAndDeploy)
-    const kept = [{ title: "Launch a new service", progress: progressOf(2, 3, "Tell the team") }]
-    expect(await closedList(on)).toEqual(kept)
-
-    const written = nextStepsWritten(on)
-    on.files[RUNBOOK] = `${TITLED}\n\nMore words.`
-    const untrusted = await start(
+  const CHECKED = `${FORM}\n\n<Run id="deploy" command="deploy" path="deploy.sh" />\n\n<Run id="check" command="deploy" />\n\n<Run id="other" command="deploy" />`
+  const twoRunsDone = async () => {
+    const on = machine(CHECKED, { "/rb/deploy.sh": "echo 1" })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("form", { region: "eu-west-1" })
+        for (const block of ["form", "deploy", "check"]) yield* rb.run(block)
+        yield* settle
+      }),
+    )
+    expect(await closedList(on)).toEqual([{ progress: progressOf(3, 4, "other") }])
+    return on
+  }
+  const untrusted = (on: Machine, ...resets: ReadonlyArray<string>) =>
+    start(
       on,
       Effect.gen(function* () {
         const rb = yield* open
+        expect(rb.view.trust.trusted).toBe(false)
+        for (const block of resets) yield* rb.reset(block)
         yield* settle
-        return { trusted: rb.view.trust.trusted, live: yield* listed(false) }
+        return (yield* listed(false))[0]?.progress
       }),
     )
-    expect(untrusted.trusted).toBe(false)
-    expect(untrusted.live[0]?.progress?.done).toBeLessThan(2)
-    expect(written).toEqual([])
+
+  it("keeps its whole count, a sign-in's too, while the session only waits for trust again", async () => {
+    const on = machine(
+      `${FORM}\n\n${PINNED}\n\n<Run id="deploy" command="deploy" />\n\n<Run id="other" command="deploy" path="other.sh" />`,
+      { "/rb/other.sh": "echo 1" },
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.run("form")
+        yield* rb.until("cloud", "Ready")
+        yield* rb.run("deploy")
+        yield* settle
+      }),
+      { providers: { cloud: inEnvironment } },
+    )
+    const kept = [{ progress: progressOf(3, 4, "other") }]
     expect(await closedList(on)).toEqual(kept)
 
-    const trusted = await start(on, Effect.andThen(opened, listed(false)))
-    expect(written).toEqual(["form"])
-    expect(await closedList(on)).toEqual(trusted)
+    const written = nextStepsWritten(on)
+    on.files["/rb/other.sh"] = "echo 2"
+    expect(await untrusted(on)).toEqual(progressOf(1, 4))
+    expect(await closedList(on)).toEqual(kept)
+    expect(written).toEqual([])
+  })
+
+  it("counts only the runs that still stand while the session waits for trust again", async () => {
+    const on = await twoRunsDone()
+    const written = nextStepsWritten(on)
+    on.files["/rb/deploy.sh"] = "echo 2"
+    expect(await untrusted(on)).toEqual(progressOf(1, 4))
+    const left = [{ progress: progressOf(2, 4, "deploy") }]
+    expect(await closedList(on)).toEqual(left)
+    expect(written).toEqual(["deploy"])
+
+    await start(on, opened)
+    expect(await closedList(on)).toEqual(left)
+    expect(written).toEqual(["deploy"])
+  })
+
+  it("has the new title and the count without the runs that are gone, of a changed runbook that nobody trusted", async () => {
+    const on = machine(TITLED)
+    await start(on, fillAndDeploy)
+    expect(await closedList(on)).toEqual([
+      { title: "Launch a new service", progress: progressOf(2, 3, "Tell the team") },
+    ])
+    on.files[RUNBOOK] = `${entitled("Launch two services", STEPS)}\n\nMore words.`
+    await untrusted(on)
+    const saved = await closedList(on)
+    expect(saved).toEqual([{ title: "Launch two services", progress: progressOf(0, 3, "form") }])
+    await start(on, opened)
+    expect(await closedList(on)).toEqual(saved)
+  })
+
+  it("has the same for a session new to the app that a reload left waiting for trust", async () => {
+    const on = machine(TITLED)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const session = yield* fillAndDeploy
+        on.files[RUNBOOK] = `${entitled("Launch two services", STEPS)}\n\nMore words.`
+        expect(yield* engine.reloadRunbook(session, "read", "reread")).toEqual({ _tag: "Reloaded" })
+        yield* settle
+        expect((yield* engine.getSession({ session })).trust.trusted).toBe(false)
+      }),
+    )
+    const saved = await closedList(on)
+    expect(saved[0]?.title).toBe("Launch two services")
+    await start(on, opened)
+    expect(await closedList(on)).toEqual(saved)
+  })
+
+  it("takes a step reset while the session waits for trust off its count", async () => {
+    const on = await twoRunsDone()
+    on.files["/rb/deploy.sh"] = "echo 2"
+    await untrusted(on, "deploy", "other")
+    expect(await closedList(on)).toEqual([{ progress: progressOf(2, 4, "deploy") }])
+    await untrusted(on, "check", "check")
+    expect(await closedList(on)).toEqual([{ progress: progressOf(1, 4, "deploy") }])
+    await untrusted(on, "form")
+    const none = [{ progress: progressOf(0, 4, "form") }]
+    expect(await closedList(on)).toEqual(none)
+    await start(on, opened)
+    expect(await closedList(on)).toEqual(none)
   })
 
   it("counts a step marked done in instruction mode", async () => {

@@ -1130,6 +1130,8 @@ export interface Credentials {
   readonly stateOf: (index: number) => CredentialState | undefined
   readonly shown: (index: number, state: CredentialState | undefined) => ShownState | undefined
   readonly waitingFor: (index: number) => BlockId | undefined
+  /** Whether it holds a saved login, which it signs in with again once trusted. */
+  readonly comesBack: (index: number) => boolean
   readonly enter: (
     startWith: (index: number) => HeldRequest | undefined,
     emit: (event: EngineEvent) => void,
@@ -3642,6 +3644,10 @@ export function makeCredentials(
   return {
     stateOf: (index) => at(index).state,
     shown: shownFor,
+    comesBack: (index) => {
+      const { id, block } = at(index).slot
+      return resuming.get(id)?.provider === block.provider
+    },
 
     refusal: (index, action, origin) => {
       const credential = at(index)
