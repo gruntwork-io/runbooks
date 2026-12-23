@@ -423,6 +423,53 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       },
     )
 
+    it("refuses a template-url outside, of a dependency whose for_each list is empty", async () => {
+      const files = fromUrl("{{ .Folder }}")
+      files["boilerplate.yml"] += "\n    for_each: []"
+      const elsewhere = mkdtempSync(path.join(os.tmpdir(), "elsewhere-"))
+      roots.push(elsewhere)
+      writeFileSync(path.join(elsewhere, "boilerplate.yml"), "variables: []\n")
+      writeFileSync(path.join(elsewhere, "e.txt"), "e\n")
+      const { out, result } = await render(files, { Folder: elsewhere })
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        'renders "{{ .Folder }}"',
+      )
+      expect(existsSync(out)).toBe(false)
+    })
+
+    it.each([
+      ["an empty for_each", "for_each: []"],
+      ["an empty for_each_reference", 'for_each_reference: ""'],
+      ["an empty list its for_each_reference names", "for_each_reference: Items"],
+    ])(
+      "fills in {{ .__each__ }} from the dependency around it, for one with %s",
+      async (_name, repeats) => {
+        const { files } = forEach("for_each_reference", [])
+        files["boilerplate.yml"] = files["boilerplate.yml"]
+          .replace('"{{ .__each__ }}"', "./sub")
+          .replace("for_each_reference: Items", "for_each: [outer]")
+        files["parts/dep/boilerplate.yml"] = [
+          "variables: []",
+          "dependencies:",
+          "  - name: deeper",
+          '    template-url: "{{ templateFolder }}/../deeper"',
+          '    output-folder: "{{ .__each__ }}"',
+          `    ${repeats}`,
+        ].join("\n")
+        const more = {
+          "parts/deeper/boilerplate.yml": "variables: []\n",
+          "parts/deeper/e.txt": "e\n",
+        }
+        const { out, result } = await render({ ...files, ...more }, { Items: [] })
+        if (Result.isFailure(result)) throw new Error(result.failure.message)
+        expect(filesIn(out)).toEqual({
+          "a.txt": "a\n",
+          "sub/d.txt": "d\n",
+          "sub/outer/e.txt": "e\n",
+        })
+      },
+    )
+
     it("checks the items of for_each_reference when a dependency has both, as Boilerplate renders them", async () => {
       const { files, variables } = forEach("for_each_reference", ["../escaped"])
       files["boilerplate.yml"] += '\n    for_each: ["inside"]'

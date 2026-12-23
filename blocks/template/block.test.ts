@@ -2210,13 +2210,14 @@ describe("Template's patterns compile once for the document", () => {
 
 describe("a name Template writes that reads a sensitive value", () => {
   const TOKEN = ["  - name: Token", "    type: string", "    sensitive: true"]
+  const KEYS = ["  - name: Keys", "    type: list", "    sensitive: true"]
   const configOf = (
     variables: ReadonlyArray<string>,
     depends?: {
       readonly folder: string
       readonly url?: string
       readonly each?: string
-      readonly eachNull?: true
+      readonly items?: string
       readonly inherit?: false
     },
   ) =>
@@ -2230,7 +2231,7 @@ describe("a name Template writes that reads a sensitive value", () => {
             `    template-url: "{{ templateFolder }}/../${depends.url ?? "dep"}"`,
             `    output-folder: "${depends.folder}"`,
             ...(depends.each === undefined ? [] : [`    for_each_reference: ${depends.each}`]),
-            ...(depends.eachNull === true ? ["    for_each: null"] : []),
+            ...(depends.items === undefined ? [] : [`    for_each: ${depends.items}`]),
             ...(depends.inherit === false ? ["    dont-inherit-variables: true"] : []),
           ]),
       "",
@@ -2320,14 +2321,33 @@ describe("a name Template writes that reads a sensitive value", () => {
       says: { written: "{{ .Token }}", lookup: ".Token" },
     },
     own_each: {
-      variables: ["  - name: Keys", "    type: list", "    sensitive: true"],
+      variables: KEYS,
       depends: { folder: "{{ .__each__ }}", each: "Keys" },
       says: { written: "{{ .__each__ }}", lookup: "Keys" },
     },
     own_each_null: {
-      variables: ["  - name: Keys", "    type: list", "    sensitive: true"],
-      depends: { folder: "{{ .__each__ }}", each: "Keys", eachNull: true },
+      variables: KEYS,
+      depends: { folder: "{{ .__each__ }}", each: "Keys", items: "null" },
       says: { written: "{{ .__each__ }}", lookup: "Keys" },
+    },
+    own_each_and_items: {
+      variables: KEYS,
+      depends: { folder: "{{ .__each__ }}", each: "Keys", items: "[a]" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys" },
+    },
+    outer_each_no_items: {
+      variables: KEYS,
+      depends: { folder: "outer", url: "dep_no_items", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys", folder: "templates/dep_no_items" },
+    },
+    outer_each_no_reference: {
+      variables: KEYS,
+      depends: { folder: "outer", url: "dep_no_reference", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys", folder: "templates/dep_no_reference" },
+    },
+    outer_each_own_items: {
+      variables: KEYS,
+      depends: { folder: "outer", url: "dep_own_items", each: "Keys" },
     },
     inherited: {
       variables: TOKEN,
@@ -2367,6 +2387,19 @@ describe("a name Template writes that reads a sensitive value", () => {
       "templates/dep_plain/boilerplate.yml":
         "variables:\n  - name: Name\n    type: string\n    default: plain\n",
       "templates/dep_plain/{{ .Name }}.txt": "named\n",
+      "templates/dep_no_items/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        items: "[]",
+      }),
+      "templates/dep_no_reference/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: '""',
+      }),
+      "templates/dep_own_items/boilerplate.yml": configOf([], {
+        folder: "{{ .__each__ }}",
+        each: '""',
+        items: "[a]",
+      }),
       "templates/dep_deep/boilerplate.yml": "variables: []\n",
       "templates/dep_deep/d.txt": "d\n",
       "templates/dep_deep/inner/most/boilerplate.yml": "variables: []\n",
@@ -2809,6 +2842,12 @@ describe("a Template that takes files from a repository the page clones", () => 
     ["the template's own dependency", "templates/t", `${AT}/shared`, ""],
     ["one its skip skips", "templates/t", `${AT}/shared`, '    skip: "true"\n'],
     ["one from {{ templateFolder }}", "templates/t", `{{ templateFolder }}/${AT}`, ""],
+    [
+      "one that reads another output first",
+      "templates/t",
+      `./{{ .outputs.clone_catalog.repo_name }}/${AT}`,
+      "",
+    ],
     ["a dependency of a dependency", "templates/shared", `${AT}/shared`, ""],
   ])("refuses, at its template-url, %s", async (_name, folder, url, more) => {
     const errors = await errorsOn('<Template id="live" path="templates/t" />', {
@@ -2863,11 +2902,56 @@ describe("a Template that takes files from a repository the page clones", () => 
     ["a form's value", "./{{ .Name }}"],
     ["the repository's name", "../{{ .outputs.clone_catalog.repo_name }}"],
     ["a Command's output", "{{ .outputs.where.dir }}"],
+    ["a Command's output of the same name", "{{ .outputs.where.clone_path }}"],
   ])("loads a template-url with %s, which may name a folder of the runbook", async (_name, url) => {
     const errors = await errorsOn(
-      '<Run id="where" command="pwd" outputs={["dir"]} />\n\n<Template id="live" path="templates/t" />',
+      '<Run id="where" command="pwd" outputs={["dir", "clone_path"]} />\n\n<Template id="live" path="templates/t" />',
       { "templates/t/boilerplate.yml": dependency(url) },
     )
     expect(errors).toEqual([])
+  })
+
+  it.each([
+    [
+      "a flow map",
+      `dependencies: [{ name: s, template-url: "${AT}/x", output-folder: d }]\n`,
+      { line: 1, column: 27 },
+    ],
+    [
+      "an alias, at the key that names it",
+      `at: &at "${AT}/x"\ndependencies:\n  - name: s\n    template-url: *at\n    output-folder: d\n`,
+      { line: 4, column: 5 },
+    ],
+    [
+      "a second entry, with CRLF line ends after a byte order mark",
+      `${String.fromCodePoint(0xfeff)}dependencies:\r\n  - name: r\r\n    template-url: ../shared\r\n    output-folder: r\r\n  - name: s\r\n    output-folder: d\r\n    template-url: "${AT}/x"\r\n`,
+      { line: 7, column: 5 },
+    ],
+  ])("says where the template-url is, in %s", async (_name, config, start) => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": config,
+      "templates/shared/boilerplate.yml": "variables: []\n",
+    })
+    expect(errors.map((e) => [e.message, e.location.span.start])).toEqual([
+      [refused(`${AT}/x`), start],
+    ])
+  })
+
+  it("names the clone each template-url reads, when the page has two", async () => {
+    const errors = await errorsOn(
+      '<Cloner id="other_repo" />\n\n<Template id="live" path="templates/t" />',
+      {
+        "templates/t/boilerplate.yml": dependingOn(
+          `${AT}/x`,
+          "{{ .outputs.other_repo.clone_path }}/y",
+        ),
+      },
+    )
+    expect(
+      errors.map((e) => [e.location.span.start.line, /<Cloner id="[^"]*">/.exec(e.message)?.[0]]),
+    ).toEqual([
+      [4, '<Cloner id="clone-catalog">'],
+      [7, '<Cloner id="other_repo">'],
+    ])
   })
 })

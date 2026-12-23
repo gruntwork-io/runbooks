@@ -331,6 +331,27 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
   })
 })
 
+describe("a path in a cloned repository", () => {
+  const at = "{{ .outputs.g.clone_path }}/x"
+  const missing = new Map([[Schema.decodeSync(RunbookPath)(at), { _tag: "Missing" as const }]])
+
+  it.each(["Check", "Command", "Finish", "Inputs", "Template"])(
+    "says to copy what %s names into the runbook's folder",
+    (tag) => {
+      const result = parseRunbook(
+        runbook('<GitClone id="g" title="t" />', `<${tag} id="b" title="t" path="${at}" />`),
+        registry,
+        { file: "/rb/runbook.mdx", appVersion: "9.9.9" },
+        missing,
+      )
+      const errors = problemsOf(result).filter(({ code }) => code === "badFile")
+      expect(errors.map(({ message }) => message)).toEqual([
+        `\`path\` on <${tag} id="b"> names ${at}, which is in the repository <GitClone id="g"> makes. A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and set \`path\` to its path there.`,
+      ])
+    },
+  )
+})
+
 describe("cases that list no message", () => {
   it(`are no more than ${DROPPED_LIST} lists: an entry leaves with its case, and none joins`, () => {
     shrinkOnly(LISTED_DROPPED, 296)
