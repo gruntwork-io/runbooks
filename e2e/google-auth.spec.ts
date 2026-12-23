@@ -301,7 +301,13 @@ test.describe("GoogleAuth in the window", () => {
       args: [testdata("detect")],
       env: { ...DEV_MODE, GOOGLE_CREDENTIALS: KEY, PROD_GOOGLE_CREDENTIALS: KEY },
     })
-    await expectCleanRunbook(page)
+    await expectCleanRunbook(page, {
+      warnings: [
+        /^No block names <GoogleAuth id="google">/,
+        /^No block names <GoogleAuth id="admin">/,
+        /^No block names <GoogleAuth id="minted">/,
+      ],
+    })
     await trust(page)
     const google = blockOf(page, "google")
 

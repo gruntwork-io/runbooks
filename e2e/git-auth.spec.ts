@@ -114,7 +114,9 @@ test.describe("GitAuth in the window", () => {
       },
     })
     const { app, page, output } = launched
-    await expectCleanRunbook(page)
+    await expectCleanRunbook(page, {
+      warnings: [/^No block names <GitAuth id="minted">/, /^No block names <GitLabAuth id="lab">/],
+    })
     const read = await recordReceivedByPage(launched, testInfo.outputPath())
     await trust(page)
 

@@ -20,7 +20,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 - [A script runs as written](#a-script-runs-as-written): an earlier version's escape in a script, such as ``{{`{{.Names}}`}}``, reaches the shell as written.
 - [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env): an `export` or `unset` no longer reaches a later script.
 - [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script): a later script starts in the working folder.
-- [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them): a script runs without the credentials of an auth block it doesn't name.
+- [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them): a script runs without the credentials of an auth block it doesn't name, in a page where another block names the auth block.
 - [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it): `$REPO_FILES` is unset in a block that names no repository.
 - [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate): the file isn't there until the user clicks **Generate**.
 - [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing).
@@ -42,9 +42,9 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [Some test file settings aren't built yet](#some-test-file-settings-arent-built-yet) | Nothing: `runbooks test` fails each test case that uses one |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
+| [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | A warning on the auth block, when no block names it |
 | [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env) | Nothing |
 | [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script) | Nothing |
-| [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | Nothing |
 | [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate) | Nothing |
 | [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing) | Nothing |
 | [Exit code 2 is a warning](#exit-code-2-is-a-warning) | Nothing |
@@ -256,6 +256,28 @@ A `{{ }}` meant for another tool now reaches it as written. Earlier versions nee
 grep -rn '{{`' .
 ```
 
+## Credentials reach only the blocks that name them
+
+Earlier versions loaded credentials into every script: those in the environment Runbooks started with, and those of the auth block that signed in last, which every later block got without naming it. Now a script gets credential variables only from an auth block it names in `envFrom`, or in one of the `*AuthId` props.
+
+- Runbooks removes every variable an auth block sets from the environment it starts scripts with, such as `AWS_ACCESS_KEY_ID`, `GOOGLE_APPLICATION_CREDENTIALS`, `ARM_CLIENT_SECRET`, `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN`.
+- A sign-in reaches only the runs of the blocks that name its block. A block that names none gets none of an auth block's variables, whichever block signed in.
+- Runbooks removes only those variables, and no files. For AWS they are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`, `AWS_REGION` and `AWS_CREDENTIAL_EXPIRATION`, so an `AWS_PROFILE` in the environment Runbooks started with stays, and `aws` still reads `~/.aws`. `gh` and `az` still find their own logins too.
+
+`runbooks validate` and the app warn at an auth block no block names, when a script after it names no auth block, and say which script runs with your own logins. A script that forgot to name an auth block another block names gets no warning.
+
+To update, name the auth block in each block that needs its credentials:
+
+```mdx
+<AwsAuth id="aws" title="Sign in to AWS" />
+
+{/* Earlier */}
+<Command id="list" command="aws s3 ls" />
+
+{/* Now */}
+<Command id="list" envFrom="aws" command="aws s3 ls" />
+```
+
 ## Variables pass through `$RUNBOOK_ENV`
 
 Earlier versions ran every script in one environment for the session, so a variable one script set with `export`, or removed with `unset`, reached every later script. Now each run starts fresh. A script passes variables on by writing `NAME=value` lines to the file `$RUNBOOK_ENV` names, and only a block that names it in `envFrom` gets them:
@@ -293,26 +315,6 @@ To update, `cd` in the script that needs it, or name the repository:
 
 {/* Now */}
 <Command id="plan" command="cd infra/live && tofu plan" />
-```
-
-## Credentials reach only the blocks that name them
-
-Earlier versions loaded credentials into every script: those in the environment Runbooks started with, and those of the auth block that signed in last, which every later block got without naming it. Now a script gets credential variables only from an auth block it names in `envFrom`, or in one of the `*AuthId` props.
-
-- Runbooks removes every variable an auth block sets from the environment it starts scripts with, such as `AWS_ACCESS_KEY_ID`, `GOOGLE_APPLICATION_CREDENTIALS`, `ARM_CLIENT_SECRET`, `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN`.
-- A sign-in reaches only the runs of the blocks that name its block. A block that names none gets none of an auth block's variables, whichever block signed in.
-- Runbooks removes only those variables, and no files. For AWS they are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`, `AWS_REGION` and `AWS_CREDENTIAL_EXPIRATION`, so an `AWS_PROFILE` in the environment Runbooks started with stays, and `aws` still reads `~/.aws`. `gh` and `az` still find their own logins too.
-
-To update, name the auth block in each block that needs its credentials:
-
-```mdx
-<AwsAuth id="aws" title="Sign in to AWS" />
-
-{/* Earlier */}
-<Command id="list" command="aws s3 ls" />
-
-{/* Now */}
-<Command id="list" envFrom="aws" command="aws s3 ls" />
 ```
 
 ## TemplateInline writes its file on Generate

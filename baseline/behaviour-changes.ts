@@ -97,7 +97,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   ambientCredentials: {
     before: "Ambient credential variables are loaded into every script",
-    after: "Stripped unless a credential block is named",
+    after: "Stripped unless a credential block is named, and a warning says so at load",
     unpinned:
       "The fixtures' tests already blank the credential variables they care about, and the runs that read credentials without naming a block use gh or az, which read their own config files, and are skipped in tests. The per-run environment builder (packages/core/src/engine/env.test.ts) tests the stripping.",
   },

@@ -308,6 +308,7 @@ class Parse {
   private readonly rolesAt = new Map<number, Span>()
   private readonly envAt = new Map<number, Span>()
   private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
+  private readonly envFromIds = new Map<number, ReadonlyArray<BlockId>>()
   private readonly yamlRead = new Map<
     number,
     { readonly doc: Document.Parsed; readonly lines: LineCounter; readonly start: Span["start"] }
@@ -471,6 +472,7 @@ class Parse {
     if (this.found.refuses()) return this.invalid()
     this.envNameConflicts(blocks, edges)
     this.unnamedGitCredentials(blocks, edges)
+    this.unusedSignIns(blocks)
     this.repositorySources(blocks, texts)
     this.roleSources(blocks, edges)
     this.unknownFields(blocks, texts)
@@ -575,6 +577,43 @@ class Parse {
       if (from !== undefined && repositoryOutputOf(from.block) === key) return from
     }
     return undefined
+  }
+
+  private unusedSignIns(blocks: ReadonlyArray<Walked>): void {
+    const named = new Set([...this.envFromIds.values()].flat())
+    const others = new Set(
+      blocks.flatMap(({ block, id }) =>
+        block.class !== "credential" && id !== undefined ? [id] : [],
+      ),
+    )
+    const scripts = blocks.filter(
+      ({ block, props, index }) =>
+        block.class === "task" &&
+        block.scripts !== undefined &&
+        (props === undefined || block.scripts(props).length > 0) &&
+        (this.envFromIds.get(index) ?? []).every((id) => others.has(id)),
+    )
+    for (const signIn of blocks) {
+      if (
+        signIn.block.class !== "credential" ||
+        (signIn.id !== undefined && named.has(signIn.id)) ||
+        this.found.hasErrorIn(signIn.index)
+      )
+        continue
+      const [first, ...more] = scripts.filter(({ index }) => index > signIn.index)
+      if (first === undefined) continue
+      const after =
+        more.length === 0
+          ? `${blockName(first)} runs`
+          : `${blockName(first)} and ${more.length} more after it run`
+      this.warn(
+        "unusedSignIn",
+        `No block names ${blockName(signIn)}, so its credentials reach no script: ${after} with your own logins. To run a script with these credentials, add envFrom={["${said(signIn.idAsWritten ?? "")}"]} to its block.`,
+        signIn.span,
+        whereOf(signIn),
+        undefined,
+      )
+    }
   }
 
   private unnamedGitCredentials(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
@@ -1241,6 +1280,11 @@ class Parse {
     let credentialAlias: Written | undefined
     for (const [key, prop] of written) {
       if (key === "id") continue
+      if (key === "envFrom" || key === credentialProp || ENV_FROM_ALIASES.has(key))
+        this.envFromIds.set(index, [
+          ...(this.envFromIds.get(index) ?? []),
+          ...idsAsWritten(prop).keys(),
+        ])
       const ownsKey = key !== childrenProp && (own === undefined ? !isShared(key) : own.has(key))
       if (isShared(key) && (ownsKey || takes(block, key))) shared[key] = prop.value
       else if (

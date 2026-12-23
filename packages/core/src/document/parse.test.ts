@@ -3991,3 +3991,97 @@ describe("an author's name in a configuration error", () => {
     expect(message).not.toMatch(/\u202E/u)
   })
 })
+
+describe("a sign-in no block names", () => {
+  const unused = (source: string) => {
+    const result = parse(source)
+    const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+    return warnings.filter(({ code }) => code === "unusedSignIn")
+  }
+  const SIGN_IN = '<CloudLogin id="aws" />'
+  const script = (name: string, props = "") => `<Script id="${name}" command="ls" ${props} />`
+
+  it("warns at the sign-in, naming the script that runs without it", () => {
+    const [warning, ...others] = unused(`${SIGN_IN}\n\n${script("a")}`)
+    expect(others).toEqual([])
+    expect(warning?.location.span.start.line).toBe(1)
+    expect(warning?.location.block).toEqual({ tag: "CloudLogin", id: "aws" })
+    expect(warning?.location.prop).toBeUndefined()
+    expect(warning?.suggestion).toBeUndefined()
+    expect(warning?.message).toBe(
+      'No block names <CloudLogin id="aws">, so its credentials reach no script: <Script id="a"> runs with your own logins. To run a script with these credentials, add envFrom={["aws"]} to its block.',
+    )
+  })
+
+  it("warns once for a sign-in, whatever number of scripts run after it", () => {
+    const [warning, ...others] = unused(`${SIGN_IN}\n\n${script("a")}\n\n${script("b")}`)
+    expect(others).toEqual([])
+    expect(warning?.message).toContain('<Script id="a"> and 1 more after it run with your own')
+  })
+
+  it("warns at each sign-in no block names, an alias among them", () => {
+    expect(
+      unused(`${SIGN_IN}\n\n<GitHubLogin id="gh" />\n\n${script("a")}`).map(
+        ({ location }) => location.block,
+      ),
+    ).toEqual([
+      { tag: "CloudLogin", id: "aws" },
+      { tag: "GitHubLogin", id: "gh" },
+    ])
+  })
+
+  it.each([
+    ["envFrom", script("a", 'envFrom="aws"')],
+    ["an envFrom list", script("a", 'envFrom={["aws"]}')],
+    ["awsAuthId", script("a", 'awsAuthId="aws"')],
+    ["googleAuthId", script("a", 'googleAuthId="aws"')],
+    ["azureAuthId", script("a", 'azureAuthId="aws"')],
+    ["githubAuthId", script("a", 'githubAuthId="aws"')],
+    ["gitAuthId", script("a", 'gitAuthId="aws"')],
+    ["a clone's gitAuthId", `<Clone id="c" url="u" gitAuthId="aws" />\n\n${script("a")}`],
+    ["a clone's githubAuthId", `<Clone id="c" url="u" githubAuthId="aws" />\n\n${script("a")}`],
+    [
+      "a block whose other props have an error",
+      `<Clone id="c" gitAuthId="aws" />\n\n${script("a")}`,
+    ],
+    [
+      "a later script, when an earlier one names none",
+      `${script("a")}\n\n${script("b", 'envFrom="aws"')}`,
+    ],
+  ])("is silent when a block names it in %s", (_, blocks) => {
+    expect(unused(`${SIGN_IN}\n\n${blocks}`)).toEqual([])
+  })
+
+  it("counts a script whose envFrom names only a block that is no sign-in", () => {
+    const [warning] = unused(`${script("pick")}\n\n${SIGN_IN}\n\n${script("a", 'envFrom="pick"')}`)
+    expect(warning?.message).toContain('<Script id="a"> runs with your own logins')
+  })
+
+  it.each([
+    ["a task that runs no script", '<Script id="a" />'],
+    ["a script that names an id no block has", script("a", 'envFrom="awz"')],
+    ["no script", '<Clone id="c" url="u" />'],
+  ])("is silent after %s", (_, blocks) => {
+    expect(unused(`${SIGN_IN}\n\n${blocks}`)).toEqual([])
+  })
+
+  it("is silent about a sign-in every script is in front of", () => {
+    expect(unused(`${script("a")}\n\n${SIGN_IN}`)).toEqual([])
+  })
+
+  it("is silent about a sign-in that has an error of its own", () => {
+    expect(unused(`<CloudLogin id="aws" region="" />\n\n${script("a")}`)).toEqual([])
+  })
+
+  it("lists the first warnings and counts the rest in one line", () => {
+    const signIns = Array.from(
+      { length: MAX_WARNINGS + 1 },
+      (_, at) => `<CloudLogin id="s${at}" />`,
+    )
+    const warnings = unused([...signIns, script("a")].join("\n\n"))
+    expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+    expect(warnings.at(-1)?.message).toBe(
+      "And 1 more sign-in blocks no block names from here on, not listed one by one.",
+    )
+  })
+})

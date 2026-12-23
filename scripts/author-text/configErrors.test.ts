@@ -290,6 +290,20 @@ describe("a dependency in a cloned repository", () => {
   })
 })
 
+describe("a sign-in no block names", () => {
+  it("cuts the long ids of the sign-in and the script", () => {
+    const source = runbook(
+      `<AwsAuth id="${long("a")}" title="t" />`,
+      `<Command id="${long("c")}" command="ls" />`,
+    )
+    const problems = problemsOf(
+      parseRunbook(source, registry, { file: "/rb/runbook.mdx", appVersion: "9.9.9" }),
+    )
+    expect(problems.map((problem) => problem.code)).toContain("unusedSignIn")
+    check("AwsAuth", { name: "unnamed sign-in", problems })
+  })
+})
+
 describe("cases that list no message", () => {
   it(`are no more than ${DROPPED_LIST} lists: an entry leaves with its case, and none joins`, () => {
     shrinkOnly(LISTED_DROPPED, 296)
