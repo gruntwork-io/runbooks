@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test"
 import { Effect } from "effect"
 import { type EngineBridge, makeEngineClient } from "./engine.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -77,7 +78,7 @@ describe("what the window shows", () => {
     expect(shown).toEqual({
       _tag: "Failed",
       message:
-        "The engine failed, so the window can't show the runbook: Maximum call stack size exceeded",
+        "Something in Runbooks failed, so the window can't show the runbook. Quit and open it again; if it happens again, report an issue. Details: Maximum call stack size exceeded",
     })
   })
 
@@ -116,19 +117,7 @@ describe("what the window shows", () => {
             exit: {
               _tag: "Success",
               value: {
-                settings: {
-                  theme: "system",
-                  instructionMode: true,
-                  runbookWidth: null,
-                  askAboutGeneratedFiles: true,
-                  autoAccept: true,
-                  editedFiles: "template",
-                  caBundleFile: null,
-                  proxy: null,
-                  agentAccess: false,
-                  confirmAgentRuns: true,
-                  hiddenInRunbooks: [],
-                },
+                settings: { ...SETTINGS, instructionMode: true },
                 file: "/data/settings.json",
                 problems: [],
               },
@@ -185,19 +174,7 @@ describe("what the window shows", () => {
             exit: {
               _tag: "Success",
               value: {
-                settings: {
-                  theme: "system",
-                  instructionMode: false,
-                  runbookWidth: null,
-                  askAboutGeneratedFiles: true,
-                  autoAccept: true,
-                  editedFiles: "template",
-                  caBundleFile: null,
-                  proxy: null,
-                  agentAccess: true,
-                  confirmAgentRuns: true,
-                  hiddenInRunbooks: [],
-                },
+                settings: { ...SETTINGS, agentAccess: true },
                 file: "/data/settings.json",
                 problems: [],
               },

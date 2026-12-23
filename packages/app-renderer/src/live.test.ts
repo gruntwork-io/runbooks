@@ -13,6 +13,7 @@ import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain, streamBuffer } from "./fakeMain.ts"
 import { EVENTS_AHEAD, follow, type Live } from "./live.ts"
 import { makeSettingsStore, type SettingsStore } from "./settings.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const HASH = `sha256:${"0".repeat(64)}`
@@ -115,17 +116,8 @@ const event = (value: Record<string, unknown>) => ({
 
 const settingsWith = (on: boolean, fields: Record<string, unknown> = {}) =>
   Schema.decodeUnknownSync(Settings)({
-    theme: "system",
+    ...SETTINGS,
     instructionMode: on,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
     ...fields,
   })
 
@@ -1028,13 +1020,13 @@ describe("the window following a session", () => {
             yield* next
             main.stream("Events", [event({ _tag: "SessionClosed" })])
             expect((yield* next).ended).toBe(
-              "This runbook's session closed, so the window shows it as it was left.",
+              "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
             )
             settings.set(settingsWith(true))
             const on = yield* next
             expect(on.instructionMode).toBe(true)
             expect(on.ended).toBe(
-              "This runbook's session closed, so the window shows it as it was left.",
+              "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
             )
           }),
         { settings },
@@ -1216,6 +1208,21 @@ describe("the window following a session", () => {
         expect((yield* next).reloadHeld).toBeUndefined()
       }),
     )
+  })
+
+  it("says that a save of the runbook reloads the session, as its view does", async () => {
+    for (const reloadsOnSave of [true, undefined] as const) {
+      const main = fakeMain(
+        answering({ greet: task("greet") }, reloadsOnSave === true ? { reloadsOnSave } : {}),
+      )
+      await following(main, (next) =>
+        Effect.gen(function* () {
+          expect((yield* next).reloadsOnSave).toBe(reloadsOnSave)
+          main.stream("Events", [event({ _tag: "ReloadHeldChanged" })])
+          expect((yield* next).reloadsOnSave).toBe(reloadsOnSave)
+        }),
+      )
+    }
   })
 
   it("shows that the session stopped watching, as its view or an Unwatched says", async () => {
@@ -1408,7 +1415,7 @@ describe("the window following a session", () => {
         expect((yield* next).ended).toBeUndefined()
         main.stream("Events", [event({ _tag: "SessionClosed" })])
         expect((yield* next).ended).toBe(
-          "This runbook's session closed, so the window shows it as it was left.",
+          "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
         )
       }),
     )
@@ -1421,7 +1428,7 @@ describe("the window following a session", () => {
         expect((yield* next).ended).toBeUndefined()
         main.end("Events")
         expect((yield* next).ended).toBe(
-          "This runbook's session closed, so the window shows it as it was left.",
+          "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
         )
       }),
     )
@@ -1436,7 +1443,7 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         expect((yield* next).ended).toBe(
-          "The engine failed, so the window stopped following this runbook: Maximum call stack size exceeded",
+          "Something in Runbooks failed, so the window stopped following this runbook. Quit and open it again; if it happens again, report an issue. Details: Maximum call stack size exceeded",
         )
       }),
     )
@@ -1480,7 +1487,7 @@ describe("the window following a session", () => {
         expect((yield* next).ended).toBeUndefined()
         main.end("Events", fails({ _tag: "UnknownSequence", session: SESSION, after: 4, next: 2 }))
         expect((yield* next).ended).toBe(
-          "The engine has logged no event 4 in this runbook's session, so the window stopped following it.",
+          "Something in Runbooks failed, so the window stopped following this runbook. Quit and open it again; if it happens again, report an issue. Details: The session's log has no event 4.",
         )
       }),
     )
@@ -1501,7 +1508,7 @@ describe("the window following a session", () => {
     await following(refusing, (next) =>
       Effect.gen(function* () {
         expect((yield* next).ended).toBe(
-          "The engine did not answer, so the window stopped following this runbook: The engine bridge refused the message.",
+          "Runbooks stopped responding, so the window stopped following this runbook. Quit and open it again. Details: The window couldn't send its request.",
         )
       }),
     )
@@ -1514,7 +1521,7 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         expect((yield* next).ended).toBe(
-          "This runbook's session closed, so the window shows it as it was left.",
+          "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
         )
       }),
     )

@@ -97,6 +97,7 @@ const barOf = async (
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
@@ -151,7 +152,7 @@ describe("the title bar", () => {
       screen
         .getByRole("banner")
         .querySelectorAll(
-          "[role='img'], button, [data-testid='runbook-name'], span:not([aria-hidden])",
+          "[role='img'], button, [data-testid='runbook-name'], span:not([aria-hidden], button *)",
         ),
       (each) => each.getAttribute("aria-label") ?? each.textContent,
     )
@@ -168,6 +169,7 @@ describe("the title bar", () => {
       "Open session directory",
       "Menu",
     ])
+    expect(screen.getByRole("button", { name: "Rename session brave-badger" })).toBe(nameButton())
   })
 
   it("names the runbook by its folder, which a name cut short shows whole in its tooltip, on Windows too", async () => {
@@ -403,7 +405,10 @@ describe("the session's name", () => {
     for (const [name, said] of [
       ["prod-deploy", "Another session is already named prod-deploy."],
       ["x-y", "The engine's own reason."],
-      ["gone", "This runbook's session closed, so the session keeps its name."],
+      [
+        "gone",
+        "This session is closed, so the session keeps its name. Open it again with Switch Session.",
+      ],
     ] as const) {
       await user.clear(field())
       await user.keyboard(`${name}{Enter}`)
@@ -562,7 +567,9 @@ describe("the copy buttons", () => {
     await user.click(button("Open session directory"))
     await waitFor(() =>
       expect(
-        screen.getByText("This runbook's session closed, so the folder was not opened."),
+        screen.getByText(
+          "This session is closed, so the folder was not opened. Open it again with Switch Session.",
+        ),
       ).toBeDefined(),
     )
   })

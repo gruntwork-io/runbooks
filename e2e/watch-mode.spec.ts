@@ -109,6 +109,31 @@ test.describe("Watch mode", () => {
     await expect(block.getByRole("region", { name: "Script changed" })).toHaveCount(0)
   })
 
+  test("with --watch, a saved runbook with errors says it reloads once fixed, with no button, and then does", async ({
+    launch,
+  }, testInfo) => {
+    const folder = runbookFolder(testInfo, {
+      "runbook.mdx": runbook("Before edit", "watch-before"),
+    })
+    const { page } = await launchOn(launch, ["--watch"], folder)
+    const file = path.join(folder, "runbook.mdx")
+    const notice = page.getByRole("region", { name: "This runbook changed on disk" })
+
+    // Edit again if the first edit landed before the watch began.
+    await expect(async () => {
+      fs.writeFileSync(file, runbook("Broken", "watch-broken").replace(" />", ""))
+      await expect(notice).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout: 15_000 })
+    await expect(notice.locator("p")).toHaveText(
+      "This runbook changed on disk, but the new version has an error. You're still seeing the earlier version. It reloads once this is fixed:",
+    )
+    await expect(notice.getByRole("button")).toHaveCount(0)
+
+    fs.writeFileSync(file, runbook("After edit", "watch-after"))
+    await expect(runbookHeading(page, "After edit")).toBeVisible()
+    await expect(notice).toHaveCount(0)
+  })
+
   for (const flags of [[], ["--watch", "--disable-live-file-reload"]]) {
     test(`a script edited on disk runs as loaded until it is reloaded from its block (flags: ${flags.join(" ") || "none"})`, async ({
       launch,

@@ -3,7 +3,7 @@ import { Deferred, Effect, Schema } from "effect"
 import { useEffect, useEffectEvent, useState } from "react"
 import type { View } from "@runbooks/blocks/viewMap"
 import type { LookedUp } from "@runbooks/ui/lookup"
-import { BlockView, DocumentBlock, Settings } from "@runbooks/core/protocol"
+import { BlockView, DocumentBlock } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 import { makeLiveStore } from "./live.ts"
@@ -13,6 +13,7 @@ import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 
 const uninstall = installDom()
@@ -79,21 +80,7 @@ function drawn(
   live.set({ blocks: new Map([[shown.block, shown]]) })
   const following: Following = {
     live,
-    settings: makeSettingsStore(
-      Schema.decodeUnknownSync(Settings)({
-        theme: "system",
-        instructionMode: false,
-        runbookWidth: null,
-        askAboutGeneratedFiles: true,
-        autoAccept: true,
-        editedFiles: "template",
-        caBundleFile: null,
-        proxy: null,
-        agentAccess: false,
-        confirmAgentRuns: true,
-        hiddenInRunbooks: [],
-      }),
-    ),
+    settings: makeSettingsStore(SETTINGS),
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
@@ -109,6 +96,7 @@ function drawn(
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),

@@ -157,11 +157,11 @@ describe("one read of the session's repositories", () => {
     ],
     [
       { _tag: "Forbidden", command: "GetRepositoryInfo", origin: "person", reason: "personOnly" },
-      "The engine doesn't take a read of a repository's checkout from this window, so the panel can't show what the repository has checked out.",
+      "Runbooks can't do that from this window, so the panel can't show what the repository has checked out. This is a fault in Runbooks: please report it. Details: GetRepositoryInfo",
     ],
     [
       { _tag: "UnknownSession", session: SESSION },
-      "This runbook's session closed, so the panel can't show what the repository has checked out.",
+      "This session is closed, so the panel can't show what the repository has checked out. Open it again with Switch Session.",
     ],
   ])(
     "keeps the changes and says why it has no checkout when the engine refuses it: %o",
@@ -188,11 +188,11 @@ describe("one read of the session's repositories", () => {
   it.each([
     [
       { _tag: "UnknownSession", session: SESSION },
-      "This runbook's session closed, so the panel can't show the repositories.",
+      "This session is closed, so the panel can't show the repositories. Open it again with Switch Session.",
     ],
     [
       { _tag: "Forbidden", command: "GetRepositories", origin: "person", reason: "personOnly" },
-      "The engine doesn't take a read of the repositories from this window, so the panel can't show the repositories.",
+      "Runbooks can't do that from this window, so the panel can't show the repositories. This is a fault in Runbooks: please report it. Details: GetRepositories",
     ],
   ])("says why it has no list when the engine refuses: %o", async (error, message) => {
     expect(await once(() => fails(error))).toEqual({ _tag: "Failed", message })
@@ -214,11 +214,11 @@ describe("one read of the session's repositories", () => {
         origin: "person",
         reason: "personOnly",
       },
-      "The engine doesn't take a read of a repository's changes from this window, so the panel can't show what changed in the repository.",
+      "Runbooks can't do that from this window, so the panel can't show what changed in the repository. This is a fault in Runbooks: please report it. Details: GetRepositoryChanges",
     ],
     [
       { _tag: "UnknownSession", session: SESSION },
-      "This runbook's session closed, so the panel can't show what changed in the repository.",
+      "This session is closed, so the panel can't show what changed in the repository. Open it again with Switch Session.",
     ],
   ])(
     "keeps the list and says why it has no changes when the engine refuses them: %o",
@@ -243,7 +243,7 @@ describe("one read of the session's repositories", () => {
     const shown = await once(() => dies({ name: "Error", message: "boom" }))
     expect(shown._tag).toBe("Failed")
     expect(shown._tag === "Failed" ? shown.message : "").toStartWith(
-      "The engine failed, so the panel can't show the repositories:",
+      "Something in Runbooks failed, so the panel can't show the repositories.",
     )
   })
 })

@@ -169,7 +169,7 @@ test.describe("the start screen", () => {
       undefined,
     )
     const notOpened = page.getByRole("alert")
-    const pathNotRead = page.getByRole("status", { name: "PATH wasn't read again" })
+    const pathNotRead = page.getByRole("status", { name: "Newly installed tools may not be found" })
     for (const [width, height] of [
       [1280, 900],
       [1024, 600],

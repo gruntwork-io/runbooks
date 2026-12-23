@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
-import { DocumentView, SessionSummary, Settings } from "@runbooks/core/protocol"
+import { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
@@ -13,12 +13,15 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
+import type { WindowCommands } from "./palette/windowCommands.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
-const { cleanup, render, screen } = await import("@testing-library/react")
+const { WindowCommandsContext } = await import("./palette/windowCommands.ts")
+const { act, cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -49,20 +52,7 @@ const paragraph = (value: string) => ({ type: "paragraph", children: [{ type: "t
 const page = (fields: Record<string, unknown> = {}) =>
   renderToStaticMarkup(<Runbook session={session} document={document(fields)} />)
 
-const settingsWith = (on: boolean) =>
-  Schema.decodeUnknownSync(Settings)({
-    theme: "system",
-    instructionMode: on,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
-  })
+const settingsWith = (on: boolean) => ({ ...SETTINGS, instructionMode: on })
 
 const taskAt = (index: number, id: string) => ({
   _tag: "Configured",
@@ -96,6 +86,7 @@ const followingWith = (live: Live): Following => {
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
@@ -161,7 +152,9 @@ describe("the runbook page", () => {
     expect(bar?.closest("article.runbook")).not.toBeNull()
     expect(bar?.compareDocumentPosition(body!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(screen.getByRole("list", { name: "Warnings" })).toBeDefined()
-    await userEvent.setup().click(screen.getByRole("button", { name: "Hide errors and warnings" }))
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Hide until the runbook changes" }))
     expect(screen.queryByRole("list", { name: "Warnings" })).toBeNull()
   })
 
@@ -363,6 +356,7 @@ describe("the runbook page", () => {
             trust: () => Effect.void,
             forgetTrust: () => Effect.void,
             reload: () => Effect.void,
+            reloadRunbook: () => {},
             hide: () => Effect.void,
             notKept: makeNotKeptStore(),
             keepWidth: () => Effect.void,
@@ -379,10 +373,82 @@ describe("the runbook page", () => {
         </FollowingContext>,
       )
     const banner =
-      "Instruction mode: nothing here runs automatically. Each step shows the exact command to copy and run yourself."
+      "Instruction mode is on, so Runbooks runs nothing. Each step shows the command for you to copy and run."
     const shown = inMode(true)
     expect(shown).toContain(banner)
     expect(shown.indexOf(banner)).toBeLessThan(shown.indexOf('class="runbook-body"'))
     expect(inMode(false)).not.toContain(banner)
+  })
+})
+
+describe("Turn off in Instruction mode's banner", () => {
+  const inInstructionMode = (trusted: boolean) => {
+    const shownDocument = document({ blocks: [taskAt(0, "deploy")] })
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(),
+      instructionMode: true,
+      trust: { trusted, hash: shownDocument.hash },
+    })
+    const asked: unknown[] = []
+    const commands = {
+      publish: () => {},
+      now: () => ({ changeSettings: (changes: unknown) => asked.push(changes) }),
+    } as unknown as WindowCommands
+    render(
+      <WindowCommandsContext value={commands}>
+        <FollowingContext value={{ ...followingWith(live.get()), live }}>
+          <Runbook session={session} document={shownDocument} />
+        </FollowingContext>
+      </WindowCommandsContext>,
+    )
+    const button = screen.getByRole("button", { name: "Turn off Instruction mode" })
+    const saved = () => act(() => live.set({ ...live.get(), instructionMode: false }))
+    return { asked, button, saved, user: userEvent.setup() }
+  }
+  const heldEnterGoesThrough = () =>
+    fireEvent.keyDown(globalThis.document.activeElement!, { key: "Enter", repeat: true })
+  const focusOn = (selector: string) =>
+    waitFor(() =>
+      expect(
+        globalThis.document.activeElement === globalThis.document.querySelector(selector),
+      ).toBe(true),
+    )
+
+  it("turns the mode off and puts the focus on the trust notice, and a held Enter does nothing more", async () => {
+    const { asked, button, saved, user } = inInstructionMode(false)
+    button.focus()
+    await user.keyboard("{Enter>}")
+    expect(asked).toEqual([{ instructionMode: false }])
+    expect(heldEnterGoesThrough()).toBe(false)
+    saved()
+    expect(screen.queryByRole("button", { name: "Turn off Instruction mode" }) === null).toBe(true)
+    await focusOn(".runbook > .trust")
+    expect(heldEnterGoesThrough()).toBe(false)
+    await user.keyboard("{/Enter}")
+    expect(asked).toHaveLength(1)
+  })
+
+  it("puts the focus at the start of the body of a trusted runbook", async () => {
+    const { button, saved, user } = inInstructionMode(true)
+    button.focus()
+    await user.keyboard("{Enter}")
+    saved()
+    await focusOn(".runbook > .runbook-body")
+  })
+
+  it("keeps the banner and the focus while the setting is not saved", async () => {
+    const { button, user } = inInstructionMode(false)
+    await user.click(button)
+    await act(() => Bun.sleep(10))
+    expect(screen.getByRole("button", { name: "Turn off Instruction mode" }) === button).toBe(true)
+    expect(globalThis.document.activeElement === button).toBe(true)
+  })
+
+  it("leaves the focus alone when it is elsewhere as the mode goes off", async () => {
+    const { saved } = inInstructionMode(false)
+    saved()
+    await act(() => Bun.sleep(10))
+    expect(globalThis.document.activeElement === globalThis.document.body).toBe(true)
   })
 })

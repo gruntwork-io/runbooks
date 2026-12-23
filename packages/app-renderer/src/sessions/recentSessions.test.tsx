@@ -456,6 +456,7 @@ describe("the focus and what is said, around a deleted recent session", () => {
     await deleteFrom(n)
     await close()
     expect(document.activeElement).toBe(rowNamed(n))
+    fireEvent.keyDown(rowNamed(n), { key: "Enter" })
     await deleted()
     expect(document.activeElement).toBe(expected())
     expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false)

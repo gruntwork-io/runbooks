@@ -4,6 +4,7 @@ import { installClipboard, installDom } from "./test-utils/test-dom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
 const { CopyPath, PathCopyingContext } = await import("./copy-path.tsx")
 afterEach(cleanup)
 
@@ -47,7 +48,7 @@ describe("the kit's path copier", () => {
     await act(async () => void fireEvent.click(button()))
     expect(written).toEqual([])
     expect(screen.getByRole("status").textContent).toBe(
-      "Not copied: it holds U+202E, an invisible character. Right-click to copy it as written.",
+      "Not copied: it holds U+202E, an invisible character. Right-click and choose Copy path.",
     )
     expect(button().getAttribute("title")).toContain("Can't copy for a shell, as it holds U+202E")
   })
@@ -107,12 +108,46 @@ describe("the kit's path copier", () => {
     expect(focused()).toBe("Copy path quoted for a shell")
   })
 
+  it("leaves the keys their item under a pointer that moves over another", () => {
+    draw()
+    fireEvent.contextMenu(button())
+    const [first, second] = screen.getAllByRole("menuitem")
+    fireEvent.pointerMove(second!, { pointerType: "mouse" })
+    fireEvent.pointerEnter(second!, { pointerType: "mouse" })
+    expect(document.activeElement === first).toBe(true)
+  })
+
   it("closes the menu with Escape and gives the focus back to the button", () => {
     draw()
     fireEvent.contextMenu(button())
     fireEvent.keyDown(document, { key: "Escape" })
     expect(screen.queryByRole("menu")).toBeNull()
     expect(document.activeElement).toBe(button())
+  })
+
+  it("lets nothing around it hear the repeats of the Escape that closed the menu", () => {
+    const heard: boolean[] = []
+    render(
+      <div onKeyDown={(event) => void heard.push(event.repeat)}>
+        <CopyPath path="/work/x" shown="/work/x" />
+      </div>,
+    )
+    fireEvent.contextMenu(button())
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    expect(document.activeElement).toBe(button())
+    fireEvent.keyDown(document.activeElement!, { key: "Escape", repeat: true })
+    expect(heard).toEqual([false])
+  })
+
+  it("copies once for an Enter held on a row, whose repeats find no button", async () => {
+    const written = installClipboard()
+    draw()
+    fireEvent.contextMenu(button())
+    const user = userEvent.setup()
+    await user.keyboard("{Enter>}")
+    expect(document.activeElement).toBe(document.body)
+    await user.keyboard("{Enter>}")
+    expect(written).toEqual(["/work/deploy/runbook.mdx"])
   })
 
   it("closes the menu on a press outside it, on Tab, and when the window loses focus, copying nothing", () => {

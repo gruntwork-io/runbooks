@@ -48,6 +48,12 @@ describe("what a delete that stops halfway says", () => {
       "calm-cedar's files are in the Recycle Bin, but its folder ",
     )
   })
+
+  it("adds no second full stop after a reason that ends in one", async () => {
+    expect(await saidFor({ ...folderKept, message: "The disk is full." }, "darwin")).toContain(
+      "couldn't be deleted: The disk is full. The session is still listed.",
+    )
+  })
 })
 
 describe("where the focus goes after a delete", () => {

@@ -55,10 +55,10 @@ export const readGenerated = (
         Effect.succeed<GeneratedRead>({ _tag: "Failed", message: NOT_READ.unanswered(error) }),
       UnknownSession: () =>
         Effect.succeed<GeneratedRead>({ _tag: "Failed", message: NOT_READ.closed }),
-      Forbidden: () =>
+      Forbidden: (error) =>
         Effect.succeed<GeneratedRead>({
           _tag: "Failed",
-          message: NOT_READ.refused("a read of the generated files"),
+          message: NOT_READ.refused(error.command),
         }),
       GeneratedFolderUnreadable: (error) =>
         Effect.succeed<GeneratedRead>({ _tag: "Failed", message: error.message }),

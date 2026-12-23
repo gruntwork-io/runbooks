@@ -54,7 +54,7 @@ async function sendWindow(main: FakeMain, command: string) {
 
 const dialog = () => screen.queryByRole("dialog", { name: "Open from URL" })
 const field = () => screen.getByRole("textbox", { name: "Runbook URL" })
-const openButton = () => screen.getByRole("button", { name: /^(Open|Cloning\.\.\.)$/ })
+const openButton = () => screen.getByRole("button", { name: /^(Open|Downloading…)$/ })
 
 const sources = (main: FakeMain) =>
   main.asked.flatMap(({ tag, payload }) =>
@@ -73,10 +73,10 @@ describe("the Open from URL dialog", () => {
     const main = mainOpening()
     const user = await opened(main)
     const shown = within(dialog() as HTMLElement)
-    expect(
-      shown.getByText(/Paste a GitHub or GitLab link to a runbook directory or runbook\.mdx file/),
-    ).toBeDefined()
-    expect(shown.getByText("github.com/org/repo//path?ref=main")).toBeDefined()
+    const source = shown.getByText("github.com/org/repo//path?ref=main")
+    expect(source.parentElement?.textContent).toBe(
+      "Paste a link to a runbook on GitHub or GitLab: its folder, or its runbook.mdx file.A go-getter source works too, such as github.com/org/repo//path?ref=main.",
+    )
     await waitFor(() => expect(document.activeElement).toBe(field()))
     expect(field()).toHaveProperty("value", "")
     expect(field().getAttribute("placeholder")).toBe(
@@ -109,7 +109,7 @@ describe("the Open from URL dialog", () => {
     expect(screen.queryByRole("dialog", { name: "Command Palette" })).toBeNull()
   })
 
-  it("sends main the link without its spaces, on Open or Enter, says Cloning... until main answers, then closes", async () => {
+  it("sends main the link without its spaces, on Open or Enter, says Downloading… until main answers, then closes", async () => {
     let answer: (value: unknown) => void = () => {}
     const main = mainOpening(
       () =>
@@ -124,7 +124,7 @@ describe("the Open from URL dialog", () => {
     await user.type(field(), "github.com/org/repo//runbooks/vpc ")
     await user.click(openButton())
     await waitFor(() => expect(sources(main)).toEqual(["github.com/org/repo//runbooks/vpc"]))
-    expect(openButton().textContent).toBe("Cloning...")
+    expect(openButton().textContent).toBe("Downloading…")
     expect(openButton()).toHaveProperty("disabled", true)
     expect(field()).toHaveProperty("disabled", true)
     answer(null)
@@ -206,12 +206,12 @@ describe("the Open from URL dialog", () => {
     const user = await opened(main)
     await user.type(field(), "github.com/org/repo{Enter}")
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "The engine doesn't take OpenFromUrl from this window, so nothing was opened.",
+      "Runbooks can't do that from this window, so nothing was opened. This is a fault in Runbooks: please report it. Details: OpenFromUrl",
     )
     await user.click(openButton())
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toStartWith(
-        "The engine failed, so nothing was opened:",
+        "Something in Runbooks failed, so nothing was opened. Quit and open it again;",
       ),
     )
   })

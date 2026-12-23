@@ -238,6 +238,7 @@ function open({ document = THREE, place, live: fields = { trust: trusted } }: Op
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,

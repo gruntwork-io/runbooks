@@ -4,6 +4,7 @@ import type { CustomCaView } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -24,19 +25,7 @@ afterEach(async () => {
 })
 
 const settings = (caBundleFile: string | null) => ({
-  settings: {
-    theme: "system",
-    instructionMode: false,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
-  },
+  settings: { ...SETTINGS, caBundleFile },
   file: "/data/settings.json",
   problems: [],
 })

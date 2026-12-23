@@ -33,6 +33,7 @@
       "@runbooks/ui/lookup": ["../ui/src/lookup.ts"],
       "@runbooks/ui/markdown-children": ["../ui/src/markdown-children.tsx"],
       "@runbooks/ui/popover": ["../ui/src/popover.tsx"],
+      "@runbooks/ui/still-pointer": ["../ui/src/still-pointer.ts"],
       "@runbooks/ui/test-dom": ["../ui/src/test-utils/test-dom.ts"]
     }
   },

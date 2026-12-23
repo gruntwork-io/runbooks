@@ -3,6 +3,7 @@ import { Effect, Fiber } from "effect"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 
 const restore = installDom()
 afterAll(restore)
@@ -54,19 +55,7 @@ describe("a theme", () => {
 })
 
 const view = (theme: string) => ({
-  settings: {
-    theme,
-    instructionMode: false,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
-  },
+  settings: { ...SETTINGS, theme },
   file: "/data/settings.json",
   problems: [],
 })

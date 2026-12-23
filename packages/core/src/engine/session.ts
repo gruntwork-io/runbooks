@@ -596,7 +596,7 @@ interface Owning {
   readonly kept: Keeps
 }
 
-type Written = Owning | { readonly seeded: ReadonlyArray<string> }
+type Written = Owning | { readonly seeded: ReadonlyArray<string>; readonly cut?: true }
 
 const NOTHING_OWNED: Owned = new Map()
 
@@ -629,7 +629,8 @@ const keepsIn = (written: Written | undefined, output: string): Keeps =>
   writtenIn(written, output)?.kept ?? NOTHING_KEPT
 
 const wasCut = (written: Written | undefined, output: string): boolean =>
-  writtenIn(written, output)?.cut === true
+  (written !== undefined && "seeded" in written ? written : writtenIn(written, output))?.cut ===
+  true
 
 const cutIn = (written: Written | undefined, output: string): { readonly cut?: true } =>
   wasCut(written, output) ? { cut: true } : {}
@@ -714,6 +715,8 @@ interface BlockForm {
   now: Form
   readonly start: Form
   submit: Submit
+  /** A confirmation is somebody's change, though it changes nothing that is saved. */
+  confirmations?: number
 }
 
 interface FieldRenders {
@@ -1925,6 +1928,7 @@ type SubmitState = "never" | "submitted" | "reset"
 
 interface SavedBlock {
   readonly form: Form | undefined
+  readonly confirmations: number | undefined
   readonly submitted: SubmitState | undefined
   readonly run: RunState | null | undefined
   readonly wrote: Wrote | undefined
@@ -1949,6 +1953,7 @@ const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = [
 
 const NOTHING_SAVED: SavedBlock = {
   form: undefined,
+  confirmations: undefined,
   submitted: undefined,
   run: undefined,
   wrote: undefined,
@@ -1962,6 +1967,33 @@ const NOTHING_SAVED: SavedBlock = {
   markedDone: undefined,
 }
 
+const sameSavedValues = (a: Form, b: Form | undefined): boolean =>
+  a === b ||
+  (b !== undefined && JSON.stringify(savedValuesOf(a)) === JSON.stringify(savedValuesOf(b)))
+
+const sameOutputsEntered = (a: EnteredOutputs | undefined, b: EnteredOutputs | undefined) =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.size === b.size &&
+    Array.from(a).every(([block, keys]) => {
+      const other = b.get(block)
+      return (
+        other?.size === keys.size &&
+        Array.from(keys).every(([key, held]) => {
+          const had = other.get(key)
+          return (
+            had !== undefined && had.sensitive === held.sensitive && reveal(had) === reveal(held)
+          )
+        })
+      )
+    }))
+
+/** Another block's checkout gives a done run a new state that holds the same outputs. */
+const sameRun = (a: RunState | null | undefined, b: RunState | null | undefined): boolean =>
+  (a ?? null) === (b ?? null) ||
+  (a?._tag === "Done" && b?._tag === "Done" && a.outputs === b.outputs)
+
 /** A framed page fills its form as it loads, so only a reset of one is surely a person's. */
 const formChanged = (last: SavedBlock, now: SavedBlock): boolean => {
   const byView =
@@ -1970,16 +2002,17 @@ const formChanged = (last: SavedBlock, now: SavedBlock): boolean => {
     now.form.every(({ field }) => field.setBy === "view")
   if (byView) return now.submitted !== last.submitted && now.submitted === "reset"
   return (
-    (last.form !== undefined && now.form !== last.form) ||
+    (last.form !== undefined && !sameSavedValues(last.form, now.form)) ||
+    now.confirmations !== last.confirmations ||
     (now.submitted ?? "never") !== (last.submitted ?? "never")
   )
 }
 
 const somebodyChanged = (last: SavedBlock, now: SavedBlock): boolean =>
   formChanged(last, now) ||
-  (now.run ?? null) !== (last.run ?? null) ||
+  !sameRun(last.run, now.run) ||
   now.wrote?.run !== last.wrote?.run ||
-  now.entered !== last.entered ||
+  !sameOutputsEntered(last.entered, now.entered) ||
   (now.markedDone ?? false) !== (last.markedDone ?? false) ||
   now.actedAt !== last.actedAt
 
@@ -2142,21 +2175,27 @@ const savedWrittenOf = (written: Written | null, agentChange: boolean): SavedOwn
     const { output, files, cut, kept } = written
     return savedOwnedOf(output, files, cut === true, kept, agentChange)
   }
-  return agentChange ? savedOwnedOf("", NOTHING_OWNED, false, NOTHING_KEPT, agentChange) : undefined
+  const seeded = written?.seeded ?? []
+  return agentChange || seeded.length > 0
+    ? savedOwnedOf("", NOTHING_OWNED, written?.cut === true, NOTHING_KEPT, agentChange, seeded)
+    : undefined
 }
 
 const restoredWritten = (
   saved: SavedOwned | undefined,
   files: ReadonlyMap<string, FileChange["change"]>,
-): Written =>
-  saved === undefined || saved.output === ""
-    ? { seeded: Array.from(files, ([file, change]) => (change === "deleted" ? [] : [file])).flat() }
-    : {
-        output: saved.output,
-        files: new Map(saved.files),
-        kept: new Map((saved.kept ?? []).map(([at, rendered, disk]) => [at, { rendered, disk }])),
-        ...(saved.cut === true ? { cut: true as const } : {}),
-      }
+): Written => {
+  const cut = saved?.cut === true ? { cut: true as const } : {}
+  if (saved !== undefined && saved.output !== "")
+    return {
+      output: saved.output,
+      files: new Map(saved.files),
+      kept: new Map((saved.kept ?? []).map(([at, rendered, disk]) => [at, { rendered, disk }])),
+      ...cut,
+    }
+  const there = Array.from(files, ([file, change]) => (change === "deleted" ? [] : [file])).flat()
+  return { seeded: saved?.seeded ?? there, ...cut }
+}
 
 const savedResetOf = (wrote: Wrote): SavedRun => ({
   _tag: "Reset",
@@ -2168,15 +2207,16 @@ const savedResetOf = (wrote: Wrote): SavedRun => ({
 
 /** No hashes: an unsaved run may have written any of these, so no difference is known to be anyone's. */
 const wroteFromOwned = (owned: SavedOwned): Wrote | undefined => {
-  if (owned.output === "") return undefined
-  const paths = [...owned.files, ...(owned.kept ?? [])].map(([at]) =>
-    nodePath.join(owned.output, at),
-  )
+  if (owned.output === "" && owned.seeded === undefined) return undefined
+  const paths =
+    owned.output === ""
+      ? (owned.seeded ?? [])
+      : [...owned.files, ...(owned.kept ?? [])].map(([at]) => nodePath.join(owned.output, at))
   return {
     run: crypto.randomUUID(),
     files: new Map(paths.map((file) => [file, "created" as const])),
     filesTruncated: owned.cut === true,
-    written: { seeded: paths },
+    written: { seeded: paths, ...(owned.cut === true ? { cut: true as const } : {}) },
   }
 }
 
@@ -2663,6 +2703,7 @@ const openSession = Effect.fnUntraced(function* (
     readonly autoAccept: Effect.Effect<boolean>
     readonly instructionMode: Effect.Effect<boolean>
     readonly editedFiles: Effect.Effect<EditedFiles>
+    readonly reloadsOnSave: boolean
     readonly watch?: (
       session: Session,
       files: () => ReadonlyMap<RunbookPath, FileFact>,
@@ -3131,6 +3172,7 @@ const openSession = Effect.fnUntraced(function* (
     const login = credential ? credentials.stateOf(slot.index) : undefined
     return {
       form: blockRecord?.form?.now,
+      confirmations: blockRecord?.form?.confirmations,
       submitted: slot.node.class === "form" ? submitStateOf(slot.index) : undefined,
       run: task ? (run?.state ?? null) : undefined,
       wrote: task && run === undefined ? blockRecord?.wrote : undefined,
@@ -3259,11 +3301,11 @@ const openSession = Effect.fnUntraced(function* (
           })
         }
         const files = fileHashes.get(slot.id) ?? {}
-        const { form, submitted, run: state, wrote, written, agentChange } = now
+        const { form, confirmations, submitted, run: state, wrote, written, agentChange } = now
         if (form !== undefined && form !== last.form)
           writeState(
             saver.put(slot.id, { kind: "values", payload: savedValuesOf(form) }, files),
-            mark({ form }),
+            mark({ form, confirmations }),
           )
         if (submitted !== undefined && submitted !== last.submitted)
           writeState(
@@ -3289,7 +3331,9 @@ const openSession = Effect.fnUntraced(function* (
           agentChange !== undefined &&
           (written !== last.written || agentChange !== last.agentChange)
         ) {
-          const owned = savedWrittenOf(written, agentChange)
+          // A restored run of any task has a seed, and only one that renders reads it.
+          const rendersNone = Option.isSome(slot.runnable) && !declaresRender(slot.node)
+          const owned = savedWrittenOf(rendersNone ? null : written, agentChange)
           writeState(
             owned === undefined
               ? saver.drop(slot.id, "owned")
@@ -5301,6 +5345,7 @@ const openSession = Effect.fnUntraced(function* (
               output: read.success.output,
               files: read.success.owned,
               kept: NOTHING_KEPT,
+              ...cutIn(asked.written, read.success.output),
             })
             settleRead(index, render)
             now.kept = render
@@ -6423,7 +6468,13 @@ const openSession = Effect.fnUntraced(function* (
       }
       const output = yield* outputOf(paths)
       const owned = ownedIn(rendering.written, output)
-      turnSeed(run.slot.index, rendering.written, { output, files: owned, kept: NOTHING_KEPT })
+      const cut = cutIn(rendering.written, output)
+      turnSeed(run.slot.index, rendering.written, {
+        output,
+        files: owned,
+        kept: NOTHING_KEPT,
+        ...cut,
+      })
       const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
       yield* runner.renderOutput(block, props, reads, folder)
       const read = yield* runner.readNextFiles(
@@ -7154,6 +7205,7 @@ const openSession = Effect.fnUntraced(function* (
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
       ...(previousFinished === undefined ? {} : { previousFinished }),
       ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
+      ...(options.reloadsOnSave ? { reloadsOnSave: true as const } : {}),
       ...(unwatched === undefined ? {} : { unwatched }),
       ...(notSaved === undefined ? {} : { notSaved }),
       ...(finishedBy === undefined ? {} : { finished: finishedBy.finished }),
@@ -7744,7 +7796,8 @@ const openSession = Effect.fnUntraced(function* (
                   reason: "tooLarge" as const,
                 })),
               }
-            blockRecord.entered = next.size === 0 ? undefined : next
+            const entered = next.size === 0 ? undefined : next
+            if (!sameOutputsEntered(blockRecord.entered, entered)) blockRecord.entered = entered
             movePlace(slot.index)
             return { rejected }
           }, "person")
@@ -7793,6 +7846,8 @@ const openSession = Effect.fnUntraced(function* (
             const held = recordAt(slot.index).form
             if (held === undefined) return []
             const confirmed = confirmedBy(slot, held.now, origin)
+            if (confirmed.some((entry, i) => entry.reviewed !== held.now[i]!.reviewed))
+              held.confirmations = (held.confirmations ?? 0) + 1
             changeForm(slot, held, confirmed, emit)
             return fieldViews(confirmed, formSourcesOf(slot.index))
           })

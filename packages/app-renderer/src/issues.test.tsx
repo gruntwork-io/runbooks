@@ -206,7 +206,8 @@ describe("the issues bar", () => {
     const user = userEvent.setup()
     const first = documentWith({ blocks: TWO_ERRORS, warnings: [warning] })
     const { rerender } = render(<IssuesBar document={first} runbook={RUNBOOK} />)
-    const toggle = screen.getByRole("button", { name: "Hide errors and warnings" })
+    const toggle = screen.getByRole("button", { name: "Hide until the runbook changes" })
+    expect(toggle.getAttribute("title")).toBe("Hide until the runbook changes")
     expect(toggle.getAttribute("aria-expanded")).toBe("true")
     await user.click(toggle)
     expect(screen.queryByRole("list", { name: "Errors" })).toBeNull()
@@ -231,7 +232,7 @@ describe("the issues bar", () => {
   it("shows the lists again when the toggle is clicked a second time", async () => {
     const user = userEvent.setup()
     bar({ blocks: TWO_ERRORS })
-    await user.click(screen.getByRole("button", { name: "Hide errors and warnings" }))
+    await user.click(screen.getByRole("button", { name: "Hide until the runbook changes" }))
     await user.click(screen.getByRole("button", { name: "Show errors and warnings" }))
     expect(screen.getByRole("list", { name: "Errors" })).toBeDefined()
   })

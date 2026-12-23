@@ -487,6 +487,54 @@ test.describe("Command palette's highlighted row", () => {
     }
   })
 
+  test("stays on the row the keys chose, which Enter runs, when a window above closes over a still pointer", async () => {
+    test.skip(process.platform !== "linux", "a second window would take the person's focus")
+    const jump = await downToJump()
+    await page.evaluate(() => {
+      const selected: Array<string | null> = []
+      Object.assign(window, { selected })
+      document.addEventListener(
+        "pointermove",
+        ({ target, movementX, movementY }) => {
+          const row = target instanceof Element ? target.closest('[role="option"]') : null
+          if (row !== null && movementX === 0 && movementY === 0)
+            selected.push(row.getAttribute("aria-selected"))
+        },
+        true,
+      )
+    })
+
+    // The screen's own pointer, over the list: page.hover() doesn't move it. Another worker's window can cover this one, so try again.
+    await expect(async () => {
+      await runInMain(
+        app,
+        async ({ BrowserWindow }) => {
+          const [main] = BrowserWindow.getAllWindows()
+          const above = new BrowserWindow(main?.getBounds())
+          await above.loadURL("data:text/html,above")
+          main?.moveTop()
+          above.moveTop()
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 600)
+          })
+          above.destroy()
+        },
+        undefined,
+      )
+      await expect
+        .poll(() => page.evaluate(() => Reflect.get(window, "selected")), { timeout: 1000 })
+        .toContain("false")
+    }).toPass({ timeout: 30_000 })
+
+    await expectNamed(page, "the window above closed")
+    await expect(jump).toHaveAttribute("aria-selected", "true")
+    await page.keyboard.press("Enter")
+    await expect(palette(page).getByRole("combobox")).toHaveAttribute(
+      "placeholder",
+      "Jump to section…",
+    )
+  })
+
   test("is named by the field when the palette opens and after each letter typed or deleted", async () => {
     await expectNamed(page, "opened")
     for (const word of ["roll", "dark", "section"]) await typeAndDeleteNamed(page, word)
@@ -496,6 +544,8 @@ test.describe("Command palette's highlighted row", () => {
     for (let down = 1; down <= 3; down++) await pressNamed(page, "ArrowDown", `Down ${down}`)
     await pressNamed(page, "End")
     await pressNamed(page, "Home")
+    // macOS reports no movement for a window's first pointer move, which moves no highlight.
+    await palette(page).getByRole("option").nth(1).hover()
     const fourth = palette(page).getByRole("option").nth(3)
     await fourth.hover()
     await expect(fourth).toHaveAttribute("aria-selected", "true")
@@ -597,11 +647,15 @@ test.describe("Command palette's highlighted row", () => {
         input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0),
       )
 
-    await page.mouse.move(box.x + end.x, box.y + y)
-    await page.mouse.down()
-    await page.mouse.move(box.x + start.x, box.y + y, { steps: 5 })
-    await page.mouse.up()
-    expect(await selected(), "a drag").toBe(text)
+    // On Linux another worker's window that opens or closes ends the drag, so it starts over, with no text left selected to move.
+    await expect(async () => {
+      await field.fill(text)
+      await page.mouse.move(box.x + end.x, box.y + y)
+      await page.mouse.down()
+      await page.mouse.move(box.x + start.x, box.y + y, { steps: 5 })
+      await page.mouse.up()
+      expect(await selected(), "a drag").toBe(text)
+    }).toPass({ timeout: 10_000 })
 
     await page.keyboard.press("ArrowRight")
     expect(await selected()).toBe("")
@@ -750,7 +804,7 @@ test.describe("Command palette's field with no runbook open", () => {
     await openPalette(page)
     await expectNamed(page, "opened")
     const field = palette(page).getByRole("combobox")
-    for (const typed of ["z", "zz", "zzq", "zzqx"]) {
+    for (const typed of ["#", "##", "##q", "##qx"]) {
       await page.keyboard.press(typed.slice(-1))
       await expect(field).toHaveValue(typed)
       const { named, row } = await naming(page)
@@ -759,7 +813,7 @@ test.describe("Command palette's field with no runbook open", () => {
     await expect(palette(page).getByText("No matching commands.")).toBeVisible()
     expect(await naming(page)).toEqual({ named: "", row: "" })
     expect(await field.getAttribute("aria-activedescendant")).toBeNull()
-    for (const left of ["zzq", "zz", "z"]) {
+    for (const left of ["##q", "##", "#"]) {
       await page.keyboard.press("Backspace")
       await expect(field).toHaveValue(left)
       expect(await naming(page), left).toEqual({ named: "", row: "" })

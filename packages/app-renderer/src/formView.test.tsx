@@ -20,6 +20,7 @@ afterAll(uninstall)
 const {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -1231,7 +1232,8 @@ describe("FormView's Write and Preview", () => {
     expect(await screen.findByText(refused)).toBeDefined()
     expect(screen.queryByRole("heading")).toBeNull()
     await user.click(tab("Write"))
-    const failed = "Couldn't preview: The engine did not answer: the connection closed"
+    const failed =
+      "Couldn't preview: Runbooks stopped responding. Quit and open it again. Details: the connection closed"
     engine.previews({ _tag: "Failed", said: failed })
     await user.click(tab("Preview"))
     expect((await screen.findByRole("alert")).textContent).toBe(failed)
@@ -1422,6 +1424,11 @@ describe("FormView's lists and maps", () => {
       ["ap-south-1", "false"],
     ])
     expect(screen.getByRole("listbox", { name: "Allowed Regions" })).toBeTruthy()
+    const last = screen.getByRole("option", { name: "ap-south-1" })
+    const still = createEvent.pointerMove(last)
+    Object.defineProperties(still, { movementX: { value: 0 }, movementY: { value: 0 } })
+    fireEvent(last, still)
+    expect(last.getAttribute("aria-selected")).toBe("false")
     await user.type(search, "irel")
     expect(options()).toEqual([["✓Ireland", "true"]])
     await user.clear(search)

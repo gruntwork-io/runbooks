@@ -4,11 +4,19 @@ import { installDom } from "./test-utils/test-dom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { act, cleanup, createEvent, fireEvent, render, screen } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { createRef } = await import("react")
-const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } =
-  await import("./dropdown-menu.tsx")
+const {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} = await import("./dropdown-menu.tsx")
 afterEach(cleanup)
 
 // Radix keeps a closing menu on the page until its animation ends, which jsdom never runs.
@@ -137,5 +145,164 @@ describe("the kit's menu", () => {
     render(<Menu chosen={[]} contentRef={contentRef} />)
     await userEvent.setup().click(trigger())
     expect(contentRef.current).toBe(screen.getByRole("menu"))
+  })
+})
+
+function Rows({
+  chosen,
+  open,
+  heard = () => {},
+}: {
+  readonly chosen: string[]
+  readonly open?: boolean
+  readonly heard?: (from: string) => void
+}) {
+  return (
+    <DropdownMenu modal={false} {...(open === undefined ? {} : { open })}>
+      <DropdownMenuTrigger onKeyDown={() => heard("trigger")}>Download</DropdownMenuTrigger>
+      <DropdownMenuContent
+        onKeyDown={() => heard("content")}
+        onEscapeKeyDown={() => heard("escape")}
+        onCloseAutoFocus={() => heard("closed")}
+      >
+        <DropdownMenuItem onSelect={() => chosen.push("plain")}>Plain</DropdownMenuItem>
+        <DropdownMenuCheckboxItem checked={false} onCheckedChange={() => chosen.push("box")}>
+          Box
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuRadioGroup value="" onValueChange={() => chosen.push("radio")}>
+          <DropdownMenuRadioItem value="radio">Radio</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+const later = () =>
+  act(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 20)
+      }),
+  )
+const repeat = (key: string) => fireEvent.keyDown(document.activeElement!, { key, repeat: true })
+
+describe("a key held down on the kit's menu", () => {
+  // A new press ends the guard an earlier test left on the window.
+  beforeEach(() => void fireEvent.keyDown(document.body, { key: "a" }))
+
+  it.each(["Enter", " "])("chooses nothing in the menu it opens (%j)", async (key) => {
+    const chosen: string[] = []
+    render(<Rows chosen={chosen} />)
+    act(() => trigger().focus())
+    await userEvent.setup().keyboard(`{${key}>}`)
+    await later()
+    expect(repeat(key)).toBe(false)
+    expect(chosen).toEqual([])
+    expect(expanded()).toBe("true")
+  })
+
+  it.each([
+    ["menuitem", "Plain", "plain"],
+    ["menuitemcheckbox", "Box", "box"],
+    ["menuitemradio", "Radio", "radio"],
+  ])(
+    "chooses a %s once, while the menu fades and once the focus is back on its trigger",
+    async (role, name, choice) => {
+      const chosen: string[] = []
+      render(<Rows chosen={chosen} />)
+      const user = userEvent.setup()
+      await user.click(trigger())
+      act(() => screen.getByRole(role, { name }).focus())
+      await user.keyboard("{Enter>}")
+      const faded = fading()!
+      expect(repeat("Enter")).toBe(false)
+      expect(chosen).toEqual([choice])
+      fadeEnds(faded)
+      await later()
+      expect(document.activeElement).toBe(trigger())
+      expect(repeat("Enter")).toBe(false)
+      expect(expanded()).toBe("false")
+      expect(chosen).toEqual([choice])
+    },
+  )
+
+  it("moves on through the rows when it is an arrow", async () => {
+    render(<Rows chosen={[]} />)
+    act(() => trigger().focus())
+    await userEvent.setup().keyboard("{ArrowDown>}")
+    await later()
+    for (const name of ["Box", "Radio"]) {
+      repeat("ArrowDown")
+      await later()
+      expect(document.activeElement?.textContent).toBe(name)
+    }
+  })
+
+  it("is heard by nothing else once Escape has closed the menu", async () => {
+    const heard: string[] = []
+    render(<Rows chosen={[]} heard={(from) => heard.push(from)} />)
+    const user = userEvent.setup()
+    await user.click(trigger())
+    await user.keyboard("{Escape>}")
+    expect(expanded()).toBe("false")
+    const escapes = () => heard.filter((from) => from === "escape").length
+    expect(repeat("Escape")).toBe(false)
+    expect(escapes()).toBe(1)
+  })
+
+  it("does not reach the trigger of a menu that its caller closed", async () => {
+    const heard: string[] = []
+    const hear = (from: string) => heard.push(from)
+    const { rerender } = render(<Rows chosen={[]} heard={hear} open />)
+    rerender(<Rows chosen={[]} heard={hear} open={false} />)
+    fadeEnds(fading()!)
+    await later()
+    expect(document.activeElement).toBe(trigger())
+    repeat("Enter")
+    expect(heard).toEqual(["closed"])
+  })
+
+  it("leaves its caller's own handlers running", async () => {
+    const heard: string[] = []
+    render(<Rows chosen={[]} heard={(from) => heard.push(from)} />)
+    const user = userEvent.setup()
+    act(() => trigger().focus())
+    await user.keyboard("{Enter}")
+    await later()
+    await user.keyboard("{Escape}")
+    fadeEnds(fading()!)
+    await later()
+    expect(new Set(heard)).toEqual(new Set(["trigger", "content", "escape", "closed"]))
+  })
+})
+
+function pointerMove(element: Element, movementX: number) {
+  const event = createEvent.pointerMove(element, { pointerType: "mouse" })
+  Object.defineProperties(event, { movementX: { value: movementX }, movementY: { value: 0 } })
+  fireEvent(element, event)
+}
+
+describe("the kit's menu under a still pointer", () => {
+  it("leaves the keys their row until the pointer moves, and tells the caller of each event", async () => {
+    let told = 0
+    render(
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger>Download</DropdownMenuTrigger>
+        <DropdownMenuContent onPointerMoveCapture={() => told++}>
+          <DropdownMenuItem>Raw</DropdownMenuItem>
+          <DropdownMenuItem>Structured</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    )
+    const user = userEvent.setup()
+    screen.getByRole("button", { name: "Download" }).focus()
+    await user.keyboard("{Enter}")
+    const raw = screen.getByRole("menuitem", { name: "Raw" })
+    const structured = screen.getByRole("menuitem", { name: "Structured" })
+    act(() => raw.focus())
+    pointerMove(structured, 0)
+    expect([document.activeElement === raw, told]).toEqual([true, 1])
+    pointerMove(structured, 1)
+    expect([document.activeElement === structured, told]).toEqual([true, 2])
   })
 })

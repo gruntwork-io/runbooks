@@ -6,6 +6,7 @@ import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
+import { SETTINGS as DEFAULTS } from "../test-utils/settings.ts"
 import { DRAG_THRESHOLD, KEY_STEP, MIN_RUNBOOK_WIDTH, PANEL_ROOM } from "./width.ts"
 
 const uninstall = installDom()
@@ -36,19 +37,7 @@ const MOST_WAITS = 20
 const TURNS = 8
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: LAYOUT,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
+const SETTINGS = { ...DEFAULTS, runbookWidth: LAYOUT }
 const OPENED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,
   tree: { type: "root", children: [] },

@@ -45,11 +45,19 @@ const RUNBOOK = [
   words(14, "Afterwards"),
 ].join("\n\n")
 
-function written(testInfo: TestInfo): string {
+const TALL_CODE = [
+  "# Launch a service",
+  '<Command id="tools" title="Check the tools" command="echo ok" />',
+  words(6, "Getting ready"),
+  ["```text", ...sentences(90, "Line"), "```"].join("\n"),
+  words(14, "Afterwards"),
+].join("\n\n")
+
+function written(testInfo: TestInfo, runbook: string): string {
   const folder = testInfo.outputPath("service")
   const template = path.join(folder, "templates", "app")
   fs.mkdirSync(template, { recursive: true })
-  fs.writeFileSync(path.join(folder, "runbook.mdx"), RUNBOOK)
+  fs.writeFileSync(path.join(folder, "runbook.mdx"), runbook)
   fs.writeFileSync(
     path.join(template, "boilerplate.yml"),
     "variables:\n  - name: Name\n    type: string\n    default: alpha\n",
@@ -67,8 +75,9 @@ async function opened(
   launch: (options?: LaunchOptions) => Promise<Launched>,
   testInfo: TestInfo,
   width: number,
+  runbook = RUNBOOK,
 ): Promise<Launched> {
-  const launched = await launch({ args: [written(testInfo)] })
+  const launched = await launch({ args: [written(testInfo, runbook)] })
   const { app, page } = launched
   await resizeMainWindow(app, width, 900)
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width)
@@ -121,6 +130,21 @@ const textAtTop = (page: Page) =>
     }
     throw new Error("no text is in view")
   })
+
+const lineOfCode = (page: Page, start: string) =>
+  page.evaluateHandle((wanted) => {
+    const code = document.querySelector(".code-block pre")!
+    const texts = document.createTreeWalker(code, NodeFilter.SHOW_TEXT)
+    for (let text = texts.nextNode(); text !== null; text = texts.nextNode()) {
+      const at = text.textContent!.indexOf(wanted)
+      if (at < 0) continue
+      const range = document.createRange()
+      range.setStart(text, at)
+      range.setEnd(text, at + 1)
+      return range
+    }
+    throw new Error(`no line of code starts with ${wanted}`)
+  }, start)
 
 const textHeight = (text: JSHandle<Range>) =>
   text.evaluate(
@@ -201,7 +225,9 @@ async function answerLate(app: ElectronApplication, request: string): Promise<vo
       contents.send = (channel: string, message: string) => {
         const { requestId } = JSON.parse(message) as { requestId?: string }
         if (channel === "engine:to-page" && late.delete(String(requestId)))
-          setTimeout(() => send(channel, message), 3_000)
+          setTimeout(() => {
+            if (!contents.isDestroyed()) send(channel, message)
+          }, 3_000)
         else send(channel, message)
       }
     },
@@ -232,6 +258,7 @@ async function generate(page: Page) {
   await frameOf(page, "staging").getByRole("button", { name: "Generate", exact: true }).click()
   await expect(filesOf(page)).toBeVisible({ timeout: 30_000 })
   await expect(frameOf(page, "staging")).toHaveAttribute("data-status", "Done")
+  await expect(frameOf(page, "staging")).not.toContainText("Checking what the template")
 }
 
 for (const width of [1440, 1280]) {
@@ -334,6 +361,38 @@ for (const width of [1440, 1280]) {
         await press(page)
         await nextFrame(page)
         expect(await paneOf(page).evaluate((pane) => pane.scrollTop)).toBe(0)
+      }
+    })
+
+    test("in a code block taller than the view, the line at the top keeps its height", async ({
+      launch,
+    }, testInfo) => {
+      const { page } = await opened(launch, testInfo, width, TALL_CODE)
+      await showFiles(page)
+      const line = await lineOfCode(page, "Line 45 ")
+      await paneOf(page).evaluate(
+        (pane, by) => {
+          pane.scrollTop += by
+        },
+        (await textHeight(line)) - 4,
+      )
+      await nextFrame(page)
+      for (const [name, press] of [
+        ["hidden", hideFiles],
+        ["shown", showFiles],
+      ] as const) {
+        const before = await textHeight(line)
+        const drawn = await firstPicture(page, line)
+        await press(page)
+        const first = await drawn()
+        await nextFrame(page)
+        const settled = await textHeight(line)
+        testInfo.annotations.push({
+          type: "heights",
+          description: `${name}: ${before} ${first} ${settled}`,
+        })
+        expect.soft(Math.abs(first - before), `${name}, first picture`).toBeLessThanOrEqual(1)
+        expect.soft(Math.abs(settled - before), name).toBeLessThanOrEqual(1)
       }
     })
 

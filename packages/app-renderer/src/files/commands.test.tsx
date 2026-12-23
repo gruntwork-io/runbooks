@@ -4,6 +4,7 @@ import { Effect, Exit, Scope } from "effect"
 import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 
 // jsdom has no media queries: a test gives the window its width (`layout`).
 const uninstall = installDom()
@@ -31,19 +32,7 @@ const WIDE = `(width >= ${BREAKPOINT}px)`
 const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
 const HASH = `sha256:${"3".repeat(64)}`
 const VIEW = {
-  settings: {
-    theme: "system",
-    instructionMode: false,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
-  },
+  settings: { ...SETTINGS },
   file: "/home/settings.json",
   problems: [],
 }

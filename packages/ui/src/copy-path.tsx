@@ -10,6 +10,7 @@ import {
 } from "react"
 import { useCopyToClipboard } from "./clipboard.ts"
 import { cn } from "./cn.ts"
+import { ignoreHeldKey } from "./held-key.ts"
 
 export type ShellForm =
   | { readonly _tag: "Word"; readonly word: string }
@@ -51,7 +52,9 @@ function PathMenu({
         onClose(false)
     }
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") onClose(true)
+      if (event.key !== "Escape") return
+      if (!event.repeat) ignoreHeldKey()
+      onClose(true)
     }
     const away = () => onClose(false)
     document.addEventListener("pointerdown", outside, true)
@@ -127,7 +130,7 @@ export function CopyPath({
   const copyForShell = () => {
     setMenu(undefined)
     if (form._tag === "Word") void copy(form.word)
-    else notCopied(`${form.reason}. Right-click to copy it as written.`)
+    else notCopied(`${form.reason}. Right-click and choose Copy path.`)
   }
   const copyAsWritten = () => {
     setMenu(undefined)

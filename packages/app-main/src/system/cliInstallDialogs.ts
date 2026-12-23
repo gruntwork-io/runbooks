@@ -32,14 +32,18 @@ function failureOf(error: unknown): string | undefined {
 function showCliError(
   { dialog }: CliInstallDialogs,
   reason: string | undefined,
-  title: string,
   message: string,
 ): void {
-  if (reason !== undefined) dialog.showErrorBox(title, `${message}\n\n${reason}`)
+  if (reason !== undefined) dialog.showErrorBox(message, reason)
 }
 
-function showInfo({ dialog, log }: CliInstallDialogs, options: Omit<MessageBoxOptions, "type">) {
-  dialog.showMessageBox({ type: "info", ...options }).catch((error: unknown) => {
+function showInfo(
+  { dialog, log }: CliInstallDialogs,
+  { message, detail }: Pick<MessageBoxOptions, "message" | "detail">,
+) {
+  const options = { type: "info" as const, title: message, message }
+  const shown = detail === undefined ? options : { ...options, detail }
+  dialog.showMessageBox(shown).catch((error: unknown) => {
     log(`The CLI install's dialog could not be shown: ${errorMessage(error)}`)
   })
 }
@@ -50,16 +54,15 @@ async function installReporting(dialogs: CliInstallDialogs): Promise<string | un
     const status = await checkCliInstall(host)
     if (status.installed) {
       showInfo(dialogs, {
-        title: "CLI Already Installed",
-        message: `The 'runbooks' command is already installed at ${status.symlinkPath}.`,
+        message: "The runbooks command is already installed.",
+        detail: `Installed at: ${status.symlinkPath}`,
       })
       return undefined
     }
     const result = await installCli(host)
     showInfo(dialogs, {
-      title: "CLI Installed",
-      message: `The 'runbooks' command was installed successfully.`,
-      detail: `You can now run 'runbooks' from any new terminal.\nInstalled at: ${result.symlinkPath}`,
+      message: "The runbooks command is installed.",
+      detail: `You can now run runbooks from any new terminal.\nInstalled at: ${result.symlinkPath}`,
     })
     return undefined
   } catch (error: unknown) {
@@ -68,12 +71,7 @@ async function installReporting(dialogs: CliInstallDialogs): Promise<string | un
 }
 
 export async function installCliWithDialog(dialogs: CliInstallDialogs): Promise<void> {
-  showCliError(
-    dialogs,
-    await installReporting(dialogs),
-    "CLI Installation Failed",
-    "Could not install the 'runbooks' command:",
-  )
+  showCliError(dialogs, await installReporting(dialogs), "The runbooks command wasn't installed.")
 }
 
 async function confirmsUninstall({ window, dialog, log }: CliInstallDialogs): Promise<boolean> {
@@ -103,22 +101,13 @@ export async function uninstallCliWithDialog(dialogs: CliInstallDialogs): Promis
     const { removed } = await uninstallCli(host)
     if (!removed) {
       showInfo(dialogs, {
-        title: "CLI Not Installed",
-        message: "The 'runbooks' command is not currently installed.",
+        message: "The runbooks command isn't installed, so there is nothing to uninstall.",
       })
       return
     }
-    showInfo(dialogs, {
-      title: "CLI Uninstalled",
-      message: "The 'runbooks' command has been removed from your PATH.",
-    })
+    showInfo(dialogs, { message: "The runbooks command is uninstalled." })
   } catch (error: unknown) {
-    showCliError(
-      dialogs,
-      failureOf(error),
-      "CLI Uninstall Failed",
-      "Could not uninstall the 'runbooks' command:",
-    )
+    showCliError(dialogs, failureOf(error), "The runbooks command wasn't uninstalled.")
   }
 }
 
@@ -179,8 +168,8 @@ export function cliActions(dialogs: CliInstallDialogs): {
   }
 }
 
-export const INSTALL_CLI = "Install 'runbooks' command in PATH"
-export const UNINSTALL_CLI = "Uninstall 'runbooks' command from PATH…"
+export const INSTALL_CLI = "Install 'runbooks' Command in PATH"
+export const UNINSTALL_CLI = "Uninstall 'runbooks' Command from PATH…"
 
 export function cliMenu(platform: NodeJS.Platform, actions: CliActions): MenuEntry[] {
   const items = [

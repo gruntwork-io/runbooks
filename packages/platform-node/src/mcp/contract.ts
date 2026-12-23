@@ -76,7 +76,7 @@ const ACT_RESULTS =
 const MARKED_DONE =
   "A block the person marked done in instruction mode has `markedDone: true`: they did its step by hand, outside Runbooks, so its status and outputs are as they were. Only the person sets or clears `markedDone`, and a reset of the block clears it."
 const TICKS =
-  "`ticks` lists the task-list items (`- [ ]`) in the runbook's Markdown that the person ticked or unticked, each by the `tick` key of its list item, in get_document's tree and block trees or in a block's `markdown` and `descriptionTree` in `shown`, with whether it is ticked now. It lists only an item the runbook has or a shown block draws now: a tick whose item was edited or moved is saved, and listed again if the item returns. An item it doesn't list is as the runbook writes it. Only the person ticks. Ticks count toward no progress and finish nothing."
+  "`ticks` lists the task-list items (`- [ ]`) in the runbook's Markdown that the person ticked or unticked, each by the `tick` key of its list item, in get_document's tree and block trees or in a block's `markdown` and `descriptionTree` in `shown`, with whether it is ticked now. It lists only an item the runbook has or a shown block draws now: an edited or moved item's tick is saved, and listed again if the item returns. An unlisted item is as written. Only the person ticks; ticks count toward no progress and finish nothing."
 const QUESTION =
   "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly` with any `effects` it has beyond the block's."
 
@@ -162,13 +162,13 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_session",
       title: "Show a session",
       description:
-        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class and the `actions` you may take on it now, and, once a run or the person's mark finished the session, which block's and when (`finished`). Each block but a display block has its `status`, and a task or credential block has the `approval` its run or action awaits. " +
+        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class and the `actions` you may take now, and, once a run or the person's mark finished it, which block's and when (`finished`). Each block but a display one has its `status`; a task or credential block, the `approval` its run or action awaits. " +
         "Each action's tool: `run` run_block, `setValues` set_inputs, `confirmValues` confirm_inputs, `cancel` cancel_block, `reset` reset_block, `credential` act_on_block. " +
         `A \`hidden\` block ${HIDDEN_UNTIL} ` +
         MARKED_DONE +
         " " +
         TICKS +
-        " Present only while it holds: why the session is not being saved (`notSaved`), why it holds back a reload of its runbook (`reloadHeld`), and why it watches nothing, or not every file (`unwatched`). A task's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block. A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
+        " Present only while it holds: why it is not being saved (`notSaved`), why it holds back a reload (`reloadHeld`), and why it watches nothing, or not every file (`unwatched`). `reloadsOnSave` stays: saving runbook.mdx reloads it, unless `unwatched` says not. A task's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block. A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
       hints: READ,
     },
     GetDocument: {

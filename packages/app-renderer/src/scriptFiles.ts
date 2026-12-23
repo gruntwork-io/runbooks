@@ -141,7 +141,7 @@ const readScriptFiles = (
     Effect.catchTags({
       UnknownSession: () => failed(NOT_SHOWN.closed),
       UnknownBlock: () => failed(NOT_SHOWN.noBlock(block)),
-      Forbidden: () => failed(NOT_SHOWN.refused("that")),
+      Forbidden: (error) => failed(NOT_SHOWN.refused(error.command)),
       RpcClientError: (error) => failed(NOT_SHOWN.unanswered(error)),
     }),
     catchUnlessInterrupted((cause) => failed(NOT_SHOWN.failed(cause))),

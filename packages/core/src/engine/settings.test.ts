@@ -22,7 +22,7 @@ import {
   type SettingsStoreShape,
 } from "./settings.ts"
 
-const ADDED_TO_VERSION_1 = ["autoAccept", "editedFiles"] as const
+const ADDED_TO_VERSION_1 = ["autoAccept", "editedFiles", "zoom"] as const
 
 const fileOf = (settings: Record<string, unknown>, version = 1) =>
   JSON.stringify({ version, settings })

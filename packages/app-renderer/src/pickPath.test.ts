@@ -83,7 +83,7 @@ describe("a form's Browse…", () => {
       await said({ _tag: "Cancelled" }, fails({ _tag: "UnknownSession", session: SESSION })),
     ).toEqual({
       _tag: "Failed",
-      said: "This runbook's session closed, so no path was picked.",
+      said: "This session is closed, so no path was picked. Open it again with Switch Session.",
     })
     expect(
       await said(
@@ -91,11 +91,11 @@ describe("a form's Browse…", () => {
       ),
     ).toEqual({
       _tag: "Failed",
-      said: "The engine doesn't take PickPath from this window, so no path was picked.",
+      said: "Runbooks can't do that from this window, so no path was picked. This is a fault in Runbooks: please report it. Details: PickPath",
     })
     expect(await said(dies({ name: "Error", message: "main fell over" }))).toEqual({
       _tag: "Failed",
-      said: "The engine failed, so no path was picked: main fell over",
+      said: "Something in Runbooks failed, so no path was picked. Quit and open it again; if it happens again, report an issue. Details: main fell over",
     })
   })
 })

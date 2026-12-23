@@ -43,6 +43,7 @@ import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
+const PLAIN = "/rb/todo.txt"
 
 const HOSTILE_CHARACTERS = "\u202e\u200b\u{e0041}"
 const MARKED_CHARACTERS = "[U+202E][U+200B][U+E0041]"
@@ -524,6 +525,7 @@ const served = (
   settings: SettingsChange,
   fs: FileSystemShape,
   database = memorySessionDatabase(),
+  encrypts = true,
 ) =>
   serveEngine({
     registry: REGISTRY,
@@ -558,7 +560,7 @@ const served = (
         [],
       ),
     ),
-    Layer.provide(testSessionStore({ database })),
+    Layer.provide(testSessionStore({ database, cipher: { available: encrypts } })),
     Layer.provide(Layer.succeed(FileSystem, fs)),
   )
 
@@ -566,6 +568,7 @@ const FILES = () =>
   testFileSystem(
     {
       [RUNBOOK]: RUNBOOK_TEXT,
+      [PLAIN]: "# Todo",
       [FINISHING]: '<Wrap id="done" />',
       [LEGIT]: LEGIT_TEXT,
       [GAUGES]: GAUGES_TEXT,
@@ -620,6 +623,7 @@ const withTools = (
   use: (harness: Harness) => Promise<void>,
   where: ToolsServed = "window",
   database?: MemorySessionDatabase,
+  encrypts?: boolean,
 ) => {
   const fs = FILES()
   return Effect.runPromise(
@@ -636,7 +640,7 @@ const withTools = (
       yield* Effect.tryPromise(() =>
         use({ mcp, person: (command) => Effect.runPromise(command(person)), fs }),
       )
-    }).pipe(Effect.scoped, Effect.provide(served(settings, fs, database))),
+    }).pipe(Effect.scoped, Effect.provide(served(settings, fs, database, encrypts))),
   )
 }
 
@@ -1321,6 +1325,24 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("says through get_session's schema that a save reloads a session the person opened so, and gives an agent no way to reload it", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) =>
+        Effect.map(client.OpenSession({ path: RUNBOOK, watch: "runbook" }), (result) => {
+          if (result._tag !== "Opened") throw new Error("the runbook did not open")
+          return result.session.session
+        }),
+      )
+      const view = await call(mcp, "get_session", { session })
+      expect(view.isError).toBe(false)
+      expect(view.structured?.result.reloadsOnSave).toBe(true)
+      const { tools } = await mcp.listTools()
+      expect(
+        tools.map((tool) => tool.name).filter((name) => /reload|app_command/.test(name)),
+      ).toEqual([])
+    })
+  })
+
   it("says, through each tool's schema, which block finished the session: get_session's `finished` and read_events' SessionFinished", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, FINISHING))
@@ -1395,6 +1417,25 @@ describe("the MCP tools", () => {
     )
   })
 
+  it("says in get_session that an app that can't encrypt saves no progress", async () => {
+    await withTools(
+      AGENTS,
+      async ({ mcp, person }) => {
+        const session = await person(openTrusted)
+        const { isError, structured } = await call(mcp, "get_session", { session })
+        expect(isError).toBe(false)
+        expect(structured?.result.notSaved).toEqual({
+          message:
+            "Your progress isn't being saved. Runbooks will forget what you do here when you close this runbook, switch sessions or quit. The session's files are kept.",
+          unencrypted: true,
+        })
+      },
+      "window",
+      undefined,
+      false,
+    )
+  })
+
   it("says, through each tool's schema, what a block reads for its view: get_block's `viewData`, and get_session's `shown`", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
@@ -1445,6 +1486,14 @@ describe("the MCP tools", () => {
         "unless they chose to trust this runbook until it changes and it hasn't (its `trust` says `remembered`)",
       )
       expect(words).toContain("its `trust` names what `changed`")
+    })
+  })
+
+  it("opens for an agent a runbook in a file that isn't .mdx or .md, which the app refuses a person", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const opened = await call(mcp, "open_session", { path: PLAIN })
+      expect(opened.isError).toBe(false)
+      expect(opened.structured?.["result"]?.session?.path).toBe(PLAIN)
     })
   })
 

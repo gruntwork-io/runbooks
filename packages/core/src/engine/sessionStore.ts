@@ -156,6 +156,8 @@ export const SavedOwned = Schema.Struct({
   output: Schema.String,
   files: droppingBad(OwnedPair),
   kept: Schema.optionalKey(droppingBad(KeptTriple)),
+  /** The files of an ownership that has no hashes, and so no output folder. */
+  seeded: Schema.optionalKey(droppingBad(Schema.String)),
   cut: Schema.optionalKey(Schema.Literal(true)),
   /** An agent's change to what the block reads waits for the person. */
   agentChange: Schema.optionalKey(Schema.Literal(true)),
@@ -168,11 +170,19 @@ export function savedOwnedOf(
   cut: boolean,
   kept: ReadonlyMap<string, Sides>,
   agentChange = false,
+  seeded: ReadonlyArray<string> = [],
 ): SavedOwned {
   const mark = agentChange ? { agentChange: true as const } : {}
   const room =
     MAX_SAVED_PAYLOAD_CHARS -
-    JSON.stringify({ output, files: [], kept: [], cut: true, ...mark }).length
+    JSON.stringify({
+      output,
+      files: [],
+      kept: [],
+      ...(seeded.length === 0 ? {} : { seeded: [] }),
+      cut: true,
+      ...mark,
+    }).length
   const keeps: Array<[string, string, string]> = []
   let chars = 0
   for (const [at, { rendered, disk }] of kept) {
@@ -186,11 +196,20 @@ export function savedOwnedOf(
     if (chars > room) break
     owned.push(pair)
   }
+  const seeds: string[] = []
+  for (const file of seeded) {
+    chars += savedChars(file)
+    if (chars > room) break
+    seeds.push(file)
+  }
+  const short =
+    owned.length < files.size || keeps.length < kept.size || seeds.length < seeded.length
   return {
     output,
     files: owned,
     ...(keeps.length === 0 ? {} : { kept: keeps }),
-    ...(cut || owned.length < files.size || keeps.length < kept.size ? { cut: true as const } : {}),
+    ...(seeds.length === 0 ? {} : { seeded: seeds }),
+    ...(cut || short ? { cut: true as const } : {}),
     ...mark,
   }
 }

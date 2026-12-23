@@ -19,6 +19,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore, type Trusting } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
@@ -31,20 +32,6 @@ afterEach(cleanup)
 const RUNBOOK = "/work/demo/runbook.mdx"
 const HASH = `sha256:${"0".repeat(64)}`
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
-
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
 
 const session = Schema.decodeUnknownSync(SessionSummary)({
   session: "s-1",
@@ -161,6 +148,7 @@ const pageOf = (
     trust: onTrust,
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
@@ -732,7 +720,10 @@ describe("the trust prompt", () => {
     [
       "the window stopped following the session",
       [COMMAND],
-      { ended: "This runbook's session closed, so the window shows it as it was left." },
+      {
+        ended:
+          "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
+      },
     ],
     ["no block waits for trust", [NOTE, BROKEN], {}],
   ] as const)("is not shown when %s", (_, blocks, shown) => {
@@ -786,9 +777,9 @@ describe("the trust prompt", () => {
 
   it("says why nothing was trusted when the ask failed", () => {
     const line =
-      "The engine did not answer, so nothing was trusted: The engine bridge refused the message."
+      "Runbooks stopped responding, so nothing was trusted. Quit and open it again. Details: The window couldn't send its request."
     expect(page([COMMAND], { trusting: { failed: line } })).toContain(
-      `<p class="trust-failed">${line}</p>`,
+      `<p class="trust-failed">${line.replace("'", "&#x27;")}</p>`,
     )
   })
 })

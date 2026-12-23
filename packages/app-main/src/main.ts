@@ -86,6 +86,7 @@ import { chooseCustomCa } from "./system/customCaChoice.ts"
 import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
 import { followWindowColors, serveTheme, windowFrame } from "./system/theme.ts"
+import { makeZoom } from "./system/zoom.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
 import { keepEarlierSessions } from "./system/earlierSessions.ts"
 import { startUpdater } from "./system/updater.ts"
@@ -307,6 +308,7 @@ if (firstInstance)
       })
       openEmbedSessions()
       const appWindow = openWindow(devServer)
+      const zoom = makeZoom(appWindow, followWindowColors(appWindow, nativeTheme, process.platform))
       const shown = showWhenReady(appWindow)
       appWindow.on("focus", livePath.refresh)
       followDropped(appWindow.webContents, page, laterLaunches, (line) => console.error(line))
@@ -365,6 +367,7 @@ if (firstInstance)
                 }),
               ),
             ...cli.actions,
+            ...zoom.actions,
           },
           (line) => console.error(line),
         )
@@ -391,7 +394,7 @@ if (firstInstance)
                       ),
                       serveRunbookAssets,
                     ),
-                    serveTheme(nativeTheme),
+                    Effect.andThen(serveTheme(nativeTheme), zoom.serve),
                   ),
                   serveTrust,
                 ),
@@ -402,6 +405,7 @@ if (firstInstance)
                   log: (line) => console.error(line),
                   cli: cli.actions,
                   recents: recentChanges,
+                  zoom: zoom.actions,
                 }),
               ),
               serveAgentAccess({
@@ -566,7 +570,6 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     })
     if (template.length > 0) Menu.buildFromTemplate(template).popup({ window: appWindow })
   })
-  followWindowColors(appWindow, nativeTheme, process.platform)
   return appWindow
 }
 

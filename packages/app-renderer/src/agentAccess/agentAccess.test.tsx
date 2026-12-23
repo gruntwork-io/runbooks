@@ -4,6 +4,7 @@ import { AGENT_ACTIONS, AgentAction } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
 import { installClipboard, installDom } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 import { agentAccessOf } from "./control.ts"
 
 const uninstall = installDom()
@@ -16,20 +17,6 @@ const { pageSources } = await import("../pageSources.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { makeDialogOpener } = await import("../system/customCaDialog.tsx")
 const { findTextRanges } = await import("../find/matches.ts")
-
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
 
 type Access = Partial<Pick<typeof SETTINGS, "agentAccess" | "confirmAgentRuns">>
 
@@ -155,7 +142,7 @@ describe("the AI Agent Access dialog", () => {
     await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
     act(() => control.open())
     await streamed(main, "WatchAgentListener", quiet({ _tag: "NotListening" }))
-    expect(dialog().textContent).toContain("Starting to listen for agents.")
+    expect(dialog().textContent).toContain("Getting ready for agents to connect…")
 
     await streamed(
       main,
@@ -307,7 +294,7 @@ describe("the AI Agent Access dialog", () => {
       "A newer Runbooks wrote the settings file (settings version 2), so this one doesn't change it.",
       "The settings file can't be read, so Runbooks doesn't change it: EACCES: permission denied",
       "The setting could not be saved, so it is as it was: ENOSPC: no space left",
-      "The engine doesn't take ChangeSettings from this window, so the setting is as it was.",
+      "Runbooks can't do that from this window, so the setting is as it was. This is a fault in Runbooks: please report it. Details: ChangeSettings",
     ])
     await user.click(enabled())
     await waitFor(() => expect(enabled().disabled).toBe(true))
@@ -396,6 +383,7 @@ describe("the agent access indicator", () => {
       "Reset greet",
       "Acted on greet",
     ])
+    expect(actionWords(ofGreet({ command: "RunBlock", block: null }))).toBe("Asked to run a step")
   })
 
   it("is not page text to find in page, nor is the dialog it opens", async () => {

@@ -509,13 +509,15 @@ describe("the Sessions dialog", () => {
     await user.click(row("quiet-otter"))
     await says("quiet-otter is no longer saved, so it can't be opened.")
     await user.click(row("steady-heron"))
-    await says("This runbook's session closed, so the window shows the session it had.")
+    await says(
+      "This session is closed, so the window shows the session it had. Open it again with Switch Session.",
+    )
     await user.click(row("bold-falcon"))
     await says("An agent has bold-falcon open, so it can't be opened here.")
     expect(opened).toEqual([])
   })
 
-  it("says which session is being opened or closed elsewhere when a switch finds one busy, and keeps the shown one", async () => {
+  it("says which session is still opening or closing when a switch finds one busy, and keeps the shown one", async () => {
     const user = userEvent.setup()
     const answers: Record<string, unknown> = {
       [OLDER]: fails({ _tag: "SessionBusy", session: OLDER }),
@@ -528,9 +530,9 @@ describe("the Sessions dialog", () => {
     const says = (sentence: string) =>
       waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toBe(sentence))
     await user.click(row("quiet-otter"))
-    await says("quiet-otter is being opened or closed elsewhere. Try again.")
+    await says("quiet-otter is still opening or closing. Try again in a moment.")
     await user.click(row("calm-cedar"))
-    await says("brave-badger is being opened or closed elsewhere. Try again.")
+    await says("brave-badger is still opening or closing. Try again in a moment.")
     expect(opened).toEqual([])
   })
 
@@ -589,7 +591,7 @@ describe("the Sessions dialog", () => {
     })
     act(() => first.requests.switchSession())
     expect((await within(dialog()).findByRole("alert")).textContent).toBe(
-      "The engine doesn't take ListSavedSessions from this window, so the sessions can't be listed.",
+      "Runbooks can't do that from this window, so the sessions can't be listed. This is a fault in Runbooks: please report it. Details: ListSavedSessions",
     )
     cleanup()
     const none = await sessionsOf({ ListSavedSessions: () => ({ sessions: [], more: false }) })
@@ -741,6 +743,7 @@ describe("a row in the Sessions dialog", () => {
 
   it.each([
     ["on screen", SHOWN, { openedBy: "person" }, "On screen", false, false, ON_SCREEN],
+    ["closed while on screen", SHOWN, {}, "", true, true, "Delete session"],
     ["open behind", OTHER, { openedBy: "person" }, "", true, false, BEHIND],
     [
       "open behind with its runbook file gone",
@@ -1099,13 +1102,13 @@ describe("Reset Session", () => {
     )
   })
 
-  it("says the session is being opened or closed elsewhere when a reset finds it busy", async () => {
+  it("says the session is still opening or closing when a reset finds it busy", async () => {
     const { opened, requests } = await sessionsOf({
       ResetSession: () => fails({ _tag: "SessionBusy", session: SHOWN }),
     })
     act(() => requests.resetSession())
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "brave-badger is being opened or closed elsewhere. Try again.",
+      "brave-badger is still opening or closing. Try again in a moment.",
     )
     expect(opened).toEqual([])
   })

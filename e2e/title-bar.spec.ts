@@ -1,7 +1,14 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
-import { expect, expectCleanRunbook, type Launched, test, trust } from "./fixtures.ts"
+import {
+  clickMenuItem,
+  expect,
+  expectCleanRunbook,
+  type Launched,
+  test,
+  trust,
+} from "./fixtures.ts"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 
 const WALK = path.join(import.meta.dirname, "runbooks", "walk")
@@ -75,6 +82,21 @@ test.describe("the window's title bar", () => {
       expect(overlay?.height).toBe(64)
       const menu = await boxOf(menuOf(page))
       expect(menu.x + menu.width).toBeLessThanOrEqual(overlay?.right ?? 0)
+
+      for (const [item, times] of [
+        ["Zoom Out", 7],
+        ["Zoom In", 25],
+      ] as const) {
+        for (let i = 0; i < times; i++) await clickMenuItem(app, ["View", item])
+        if (item === "Zoom Out")
+          await expect.poll(async () => (await overlayOf(page))?.height).toBeCloseTo(64, -1)
+        await expect
+          .poll(async () => {
+            const box = await boxOf(menuOf(page))
+            return box.x + box.width - ((await overlayOf(page))?.right ?? 0)
+          })
+          .toBeLessThanOrEqual(0)
+      }
     }
   })
 
@@ -153,7 +175,7 @@ test.describe("the window's title bar", () => {
     await expect(name).toHaveAttribute("title", path.basename(folder))
   })
 
-  test("below 768px wide, as zoomed in at the least width, shows only the session's part: no runbook name and no Menu", async ({
+  test("below 768px wide, as zoomed in at the least width, shows the session's part and the Menu: no runbook name", async ({
     launch,
   }) => {
     const { app, page } = await launch({ args: [WALK] })
@@ -165,7 +187,7 @@ test.describe("the window's title bar", () => {
 
     await zoom(app, 1.6)
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThan(768)
-    await expect(menuOf(page)).toBeHidden()
+    await expect(menuOf(page)).toBeInViewport({ ratio: 1 })
     await expect(banner.getByTestId("runbook-name")).toBeHidden()
     await expect(banner.getByTestId("session-name")).toBeVisible()
     await expect(banner.getByRole("button", { name: "Open session directory" })).toBeVisible()

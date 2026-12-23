@@ -89,8 +89,9 @@ function OpenFromUrlForm({
       <DialogHeader className="min-w-0 pr-6">
         <DialogTitle>Open from URL</DialogTitle>
         <DialogDescription>
-          Paste a GitHub or GitLab link to a runbook directory or runbook.mdx file, or a go-getter
-          source such as <code className="text-xs">github.com/org/repo//path?ref=main</code>.
+          Paste a link to a runbook on GitHub or GitLab: its folder, or its runbook.mdx file.
+          <br />A go-getter source works too, such as{" "}
+          <code className="text-xs">github.com/org/repo//path?ref=main</code>.
         </DialogDescription>
       </DialogHeader>
 
@@ -113,7 +114,7 @@ function OpenFromUrlForm({
           disabled={cloning}
         />
         {said === undefined ? null : (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm wrap-anywhere text-destructive">
             {said}
           </p>
         )}
@@ -125,7 +126,7 @@ function OpenFromUrlForm({
         </Button>
         <Button type="button" disabled={url.trim() === "" || cloning} onClick={submit}>
           {cloning ? <Loader2 className="size-4 animate-spin" /> : null}
-          {cloning ? "Cloning..." : "Open"}
+          {cloning ? "Downloading…" : "Open"}
         </Button>
       </DialogFooter>
     </>

@@ -46,6 +46,9 @@ const noActions = {
   closeRunbook: () => {},
   reloadRunbook: () => {},
   openInBrowser: () => {},
+  zoomIn: () => {},
+  zoomOut: () => {},
+  actualSize: () => {},
 }
 const noSend = () => {}
 
@@ -157,6 +160,7 @@ describe("the system package's menu entries", () => {
     const asked: string[] = []
     const template = applicationMenu(
       systemMenu("linux", {
+        ...noActions,
         openRunbook: () => asked.push("open"),
         closeRunbook: () => asked.push("close"),
         reloadRunbook: (page) => asked.push(`reload ${page}`),
@@ -267,11 +271,38 @@ describe("the system package's menu entries", () => {
       "Force Reload",
       "role:toggleDevTools",
       "-",
-      "role:zoomIn",
-      "role:zoomOut",
-      "role:resetZoom",
+      "Zoom In",
+      "Zoom In",
+      "Zoom Out",
+      "Actual Size",
       "-",
       "role:togglefullscreen",
+    ])
+  })
+
+  it("zooms from View's items, with no role, and from a hidden Zoom In on Cmd or Ctrl and =", () => {
+    const zoomed: string[] = []
+    const template = applicationMenu(
+      systemMenu("linux", {
+        ...noActions,
+        zoomIn: () => zoomed.push("in"),
+        zoomOut: () => zoomed.push("out"),
+        actualSize: () => zoomed.push("actual"),
+      }),
+      "Runbooks",
+      noSend,
+    )
+    const view = named(template, "View")?.submenu as MenuItemConstructorOptions[]
+    const items = view.filter((item) => /^Zoom|^Actual/.test(item.label ?? ""))
+    for (const item of items) click(item)
+    expect(zoomed).toEqual(["in", "in", "out", "actual"])
+    expect(
+      items.map(({ label, accelerator, visible, role }) => [label, accelerator, visible, role]),
+    ).toEqual([
+      ["Zoom In", "CmdOrCtrl+Plus", undefined, undefined],
+      ["Zoom In", "CmdOrCtrl+=", false, undefined],
+      ["Zoom Out", "CmdOrCtrl+-", undefined, undefined],
+      ["Actual Size", "CmdOrCtrl+0", undefined, undefined],
     ])
   })
 
@@ -346,9 +377,10 @@ describe("the menu bar, from every package's entries", () => {
     "Force Reload Shift+CmdOrCtrl+R",
     "role:toggleDevTools",
     "-",
-    "role:zoomIn",
-    "role:zoomOut",
-    "role:resetZoom",
+    "Zoom In CmdOrCtrl+Plus",
+    "Zoom In CmdOrCtrl+=",
+    "Zoom Out CmdOrCtrl+-",
+    "Actual Size CmdOrCtrl+0",
     "-",
     "role:togglefullscreen",
   ]

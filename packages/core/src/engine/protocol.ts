@@ -1036,6 +1036,7 @@ export const SessionView = Schema.Struct({
   resumed: Schema.optionalKey(Resumed),
   previousFinished: Schema.optionalKey(PreviousFinished),
   reloadHeld: Schema.optionalKey(ReloadHeld),
+  reloadsOnSave: Schema.optionalKey(Schema.Literal(true)),
   unwatched: Schema.optionalKey(Unwatched),
   notSaved: Schema.optionalKey(NotSaved),
   finished: Schema.optionalKey(Finished),
@@ -1398,6 +1399,7 @@ export const Settings = Schema.Struct({
   agentAccess: Schema.Boolean,
   confirmAgentRuns: Schema.Boolean,
   hiddenInRunbooks: HiddenInRunbooks,
+  zoom: Schema.Finite,
 })
 export type Settings = typeof Settings.Type
 
@@ -2456,6 +2458,9 @@ export const APP_COMMANDS = [
   "chooseCustomCa",
   "closeRunbook",
   "reloadRunbook",
+  "zoomIn",
+  "zoomOut",
+  "actualSize",
 ] as const
 export const AppCommand = Schema.Literals(APP_COMMANDS)
 export type AppCommand = typeof AppCommand.Type

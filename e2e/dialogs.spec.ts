@@ -286,6 +286,55 @@ test.describe("a dialog taller than the window", () => {
   })
 })
 
+const UNBROKEN = "a".repeat(200)
+
+test("a long name without a space wraps inside Open from URL, Custom CA Certificate and Sessions", async ({
+  launch,
+  userDataDir,
+}, testInfo) => {
+  const { app, page } = await launch({ env: INSECURE_SESSION_KEY })
+  await saveSessions(page, testInfo, 1)
+  await page.reload()
+  await expectFirstDraw(page)
+  await sizeWindow(app, page, 1024, 600)
+
+  await clickMenuItem(app, ["File", "Open from URL…"])
+  const url = page.getByRole("dialog", { name: "Open from URL" })
+  await url.getByRole("textbox", { name: "Runbook URL" }).fill(`github.com/${UNBROKEN}`)
+  await page.keyboard.press("Enter")
+  await expect(url.getByRole("alert")).toContainText(UNBROKEN)
+  await settled(url)
+  expect.soft(await sideways(url)).toEqual({ inWindow: true, scrolled: [] })
+  await page.keyboard.press("Escape")
+
+  const bundle = path.join(userDataDir, `${UNBROKEN}.pem`)
+  fs.copyFileSync(path.join(TLS, "ca.pem"), bundle)
+  await dialogPicks(app, bundle)
+  await menuItem(page, "Custom CA Certificate…")
+  const ca = page.getByRole("dialog", { name: "Custom CA Certificate" })
+  await ca.getByRole("button", { name: "Choose File…" }).click()
+  await expect(ca.getByRole("listitem")).toHaveCount(1)
+  await page.keyboard.press("Escape")
+  await expect(ca).toBeHidden()
+  await app.close()
+  fs.chmodSync(bundle, 0o000)
+  const again = await launch({ env: INSECURE_SESSION_KEY })
+  await sizeWindow(again.app, again.page, 1024, 600)
+  await menuItem(again.page, "Custom CA Certificate…")
+  const broken = again.page.getByRole("dialog", { name: "Custom CA Certificate" })
+  await expect(broken.getByText("Not trusted:")).toContainText(UNBROKEN)
+  await settled(broken)
+  expect.soft(await sideways(broken)).toEqual({ inWindow: true, scrolled: [] })
+  await again.page.keyboard.press("Escape")
+
+  await clickMenuItem(again.app, ["File", "Switch Session…"])
+  const sessions = again.page.getByRole("dialog", { name: "Sessions" })
+  await sessions.getByRole("searchbox").fill(UNBROKEN)
+  await expect(sessions.getByText("No sessions match")).toContainText(UNBROKEN)
+  await settled(sessions)
+  expect.soft(await sideways(sessions)).toEqual({ inWindow: true, scrolled: [] })
+})
+
 test.describe("in a 1024x600 window at 200% zoom", () => {
   test("AI Agent Access, Open from URL with an error and Custom CA Certificate fit, and Tab brings each control into view", async ({
     launch,

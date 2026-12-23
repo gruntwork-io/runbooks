@@ -1047,7 +1047,7 @@ describe("the saved state's schemas", () => {
       entered: "5d894f8721d4677c",
       markedDone: "1ff7f89240b7ae65",
       run: "cfc8bf02994a13ea",
-      owned: "7569392b432bdb06",
+      owned: "5f578dc48c3ebbc2",
       credential: "135eab362c0ea5ee",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
@@ -1630,6 +1630,27 @@ describe("the files a task that renders its output owns, saved", () => {
       [[], ["k", "l"], true, true],
       [["a", "b", "c"], [], true, true],
     ])
+  })
+
+  it("hold as many seeded files as fit, saying cut when they leave one out", () => {
+    const seeds = ["a", "b", "c"].map((letter) => letter.repeat(MAX_SAVED_PAYLOAD_CHARS / 3 - 100))
+    const cases = [seeds.slice(0, 2), seeds, [...seeds, "d".repeat(500)]].map((seeded) =>
+      savedOwnedOf("", new Map(), false, new Map(), false, seeded),
+    )
+    expect(
+      cases.map((saved) => [
+        saved.seeded?.map((file) => file[0]),
+        saved.cut,
+        JSON.stringify(saved).length <= MAX_SAVED_PAYLOAD_CHARS,
+      ]),
+    ).toEqual([
+      [["a", "b"], undefined, true],
+      [["a", "b", "c"], undefined, true],
+      [["a", "b", "c"], true, true],
+    ])
+    expect(
+      Schema.decodeUnknownSync(SavedOwned)({ output: "", files: [], seeded: ["/a", 7] }),
+    ).toEqual({ output: "", files: [], seeded: ["/a"] })
   })
 })
 

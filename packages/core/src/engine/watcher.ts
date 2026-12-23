@@ -109,13 +109,16 @@ const restUnwatchedMessage = (
     : failed
 }
 
+export const reloadsRunbook = (mode: WatchMode): boolean =>
+  mode === "runbook" || mode === "runbookAndFiles"
+
 export const watchSession = (
   mode: Exclude<WatchMode, "off">,
   watched: Watched,
 ): Effect.Effect<void, never, FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
-    const reloads = mode === "runbook" || mode === "runbookAndFiles"
+    const reloads = reloadsRunbook(mode)
     const batch = { runbook: false, folder: false, paths: new Set<RunbookPath>() }
     let folderFailed = false
     const folderWatched = () =>

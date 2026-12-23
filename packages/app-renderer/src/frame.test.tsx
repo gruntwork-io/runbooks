@@ -33,6 +33,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installClipboard, installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
@@ -64,20 +65,6 @@ type TreeNode = DocumentView["tree"]
 const RUNBOOK = "/work/demo/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
-
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
 
 const OPENED_JSON = {
   hash: `sha256:${"0".repeat(64)}`,
@@ -746,6 +733,7 @@ const followingViews = (...views: BlockView[]): Following => {
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
@@ -4638,14 +4626,18 @@ describe("the window asking the engine for a block", () => {
           true,
         )
       ).said,
-    ).toBe("The engine doesn't take that from this window.")
+    ).toBe(
+      "Runbooks can't do that from this window. This is a fault in Runbooks: please report it. Details: ResolveApproval",
+    )
   })
 
   it("says the engine failed when the call dies, rather than saying nothing", async () => {
     const { said } = await asking(dies({ name: "Error", message: "the block's run threw" }), {
       _tag: "RunBlock",
     })
-    expect(said).toBe("The engine failed: the block's run threw")
+    expect(said).toBe(
+      "Something in Runbooks failed. Quit and open it again; if it happens again, report an issue. Details: the block's run threw",
+    )
   })
 
   it("says what failed when the engine refuses the call", async () => {
@@ -4980,6 +4972,7 @@ describe("a block's frame, following the engine", () => {
           trust: () => Effect.void,
           forgetTrust: () => Effect.void,
           reload: () => Effect.void,
+          reloadRunbook: () => {},
           hide: () => Effect.void,
           notKept: makeNotKeptStore(),
           keepWidth: () => Effect.void,

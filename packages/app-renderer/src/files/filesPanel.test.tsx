@@ -24,6 +24,7 @@ import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -47,20 +48,6 @@ const BUDGET = 32 * 1024
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const FOLDER = "/work/3fa85f64/generated"
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
-
 const text = (path: string, body: string) => ({
   path,
   size: body.length,
@@ -624,7 +611,7 @@ describe("the Files panel's repository", () => {
       repositories: fails({ _tag: "UnknownSession", session: SESSION }),
     })
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "This runbook's session closed, so the panel can't show the repositories.",
+      "This session is closed, so the panel can't show the repositories. Open it again with Switch Session.",
     )
     expect(screen.getByText("3 files generated")).toBeDefined()
   })
@@ -3720,6 +3707,17 @@ describe("what the person used last in the runbook, as the Files panel comes and
             </tr>
           </tbody>
         </table>,
+      ],
+      [
+        "a code block whose copy button, after the code, is above the view",
+        <div key="code" data-at="300" data-tall="900">
+          <pre data-at="300" data-tall="900">
+            {paragraph("found", 300)}
+          </pre>
+          <button type="button" data-at="300" data-tall="28">
+            Copy
+          </button>
+        </div>,
       ],
       [
         "a part that has no box of its own",

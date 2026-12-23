@@ -5,6 +5,7 @@ import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import type { CommandSource } from "../palette/commands.ts"
 import { installClipboard, installDom } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -39,19 +40,7 @@ const OPEN = {
   openedBy: "person",
 }
 const VIEW = {
-  settings: {
-    theme: "system",
-    instructionMode: false,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
-  },
+  settings: { ...SETTINGS },
   file: "/home/settings.json",
   problems: [],
 }
@@ -127,8 +116,8 @@ describe("the palette's commands that main runs", () => {
     const main = welcomeMain()
     const user = await paletteOver(main)
     expect(groupRows("Command line")).toEqual([
-      "Install 'runbooks' command in PATH",
-      "Uninstall 'runbooks' command from PATH…",
+      "Install 'runbooks' Command in PATH",
+      "Uninstall 'runbooks' Command from PATH…",
     ])
     await user.keyboard("install 'runbooks'{Enter}")
     await waitFor(() => expect(sent(main)).toEqual(["installCli"]))
@@ -308,7 +297,7 @@ describe("Close Runbook", () => {
         expect(
           logged.some((line) =>
             line.includes(
-              "The engine doesn't take SendAppCommand from this window, so nothing was asked of Runbooks.",
+              "Runbooks can't do that from this window, so nothing was asked of Runbooks. This is a fault in Runbooks: please report it. Details: SendAppCommand",
             ),
           ),
         ).toBe(true),

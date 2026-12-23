@@ -45,7 +45,7 @@ export function startUpdater({
       .showMessageBox({
         type: "info",
         title: "Update Available",
-        message: `A new version (${info.version}) is available. It will be downloaded in the background.`,
+        message: `Runbooks ${info.version} is available. It downloads in the background, and you'll be asked before the app restarts.`,
         buttons: ["OK"],
       })
       .then(() => updater.downloadUpdate())
@@ -61,7 +61,7 @@ export function startUpdater({
       .showMessageBox({
         type: "info",
         title: "Update Ready",
-        message: `Version ${info.version} has been downloaded. Restart now to apply the update?`,
+        message: `Runbooks ${info.version} is ready. Restart to use it now, or choose Later and it installs when you quit.`,
         buttons: ["Restart", "Later"],
         defaultId: 0,
       })

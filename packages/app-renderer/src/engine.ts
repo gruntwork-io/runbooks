@@ -54,7 +54,7 @@ export const makeEngineClient = Effect.fnUntraced(function* (
         catch: (cause) =>
           new RpcClientError.RpcClientError({
             reason: new RpcClientError.RpcClientDefect({
-              message: "The engine bridge refused the message.",
+              message: "The window couldn't send its request.",
               cause,
             }),
           }),

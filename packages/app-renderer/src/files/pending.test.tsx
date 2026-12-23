@@ -17,6 +17,7 @@ import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 import { makeTrustingStore } from "../trust.ts"
 import { PendingContext } from "./pendingStore.ts"
 import type { PendingGroup } from "./pendingText.ts"
@@ -33,20 +34,6 @@ const VPC = Schema.decodeSync(BlockId)("vpc")
 const FOLDER = "/work/s1/generated/vpc"
 const ROOT = "/work/s1/generated"
 const OVERRIDE = String.fromCodePoint(0x202e)
-
-const SETTINGS = Schema.decodeUnknownSync(Settings)({
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-})
 
 const lines = (
   ...given: ReadonlyArray<readonly ["deletion" | "addition" | "context", string]>
@@ -134,6 +121,7 @@ const following = (
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,

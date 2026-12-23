@@ -110,7 +110,8 @@ const headingOf = (page: Page, name: string) =>
   })
 const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 const trustPrompt = (page: Page) => page.getByRole("region", { name: "Trust this runbook" })
-const heldNotice = (page: Page) => page.getByRole("region", { name: "Reload held back" })
+const heldNotice = (page: Page) =>
+  page.getByRole("region", { name: "This runbook changed on disk" })
 
 const runningWait = async (page: Page) => {
   const wait = frameOf(page, "wait")
@@ -292,7 +293,9 @@ async function answerLate(app: ElectronApplication, request: string): Promise<vo
       contents.send = (channel: string, message: string) => {
         const { requestId } = JSON.parse(message) as { requestId?: string }
         if (channel === "engine:to-page" && late.delete(String(requestId)))
-          setTimeout(() => send(channel, message), 1_000)
+          setTimeout(() => {
+            if (!contents.isDestroyed()) send(channel, message)
+          }, 1_000)
         else send(channel, message)
       }
     },
@@ -825,9 +828,9 @@ test.describe("Reload keeps your place", () => {
     await expect(files).toBeVisible()
     const away = testInfo.outputPath("made.txt")
     fs.renameSync(path.join(generated, "made.txt"), away)
-    await expect(files).toBeHidden()
+    await expect(files).toContainText("will appear here")
     fs.renameSync(away, path.join(generated, "made.txt"))
-    await expect(files).toBeVisible()
+    await expect(files).toContainText("made.txt")
     await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
 
     await page.getByRole("button", { name: "I trust this runbook" }).focus()
@@ -946,5 +949,143 @@ test.describe("Reload keeps your place", () => {
       await expectJustUnderTheBar(page, renamed)
       await expect(renamed).toBeFocused()
     })
+  })
+})
+
+const releaseSteps = (note: string, ...steps: ReadonlyArray<string>) =>
+  ["# Release runbook", `The ${note} draft.`, ...steps].join("\n\n")
+
+const unclosed = (id: string) => step(id).replace(" />", "")
+
+test.describe("A held reload that waits to be asked for", () => {
+  const NEW_VERSION = "This runbook changed on disk, but the new version has"
+  const EARLIER = "You're still seeing the earlier version."
+
+  const reloadButton = (page: Page) =>
+    heldNotice(page).getByRole("button", { name: "Reload", exact: true })
+
+  const pressReload = async (page: Page) => {
+    const loaded = page.waitForEvent("domcontentloaded")
+    await reloadButton(page).click()
+    await loaded
+  }
+
+  test("says to fix the errors and reload, keeps saying it after a mending save, and reloads from its button", async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(
+      testInfo.outputPath("release"),
+      releaseSteps("first", step("tag"), step("publish")),
+    )
+    const { app, page } = await open(launch, folder, "Release runbook")
+
+    save(folder, releaseSteps("broken", unclosed("tag"), step("publish")))
+    await reload(app, page)
+    await expect(heldNotice(page).locator("p")).toHaveText(
+      `${NEW_VERSION} an error. ${EARLIER} Fix this, then reload:`,
+    )
+    await expect(heldNotice(page).getByRole("listitem")).toHaveText([/^Line \d+: /])
+    await expect(reloadButton(page)).toBeVisible()
+
+    save(folder, releaseSteps("mended", step("tag"), step("publish")))
+    await page.waitForTimeout(10_000)
+    await expect(heldNotice(page)).toBeVisible()
+    await expect(page.getByText("The first draft.")).toBeVisible()
+
+    await pressReload(page)
+    await expect(page.getByText("The mended draft.")).toBeVisible()
+    await expect(heldNotice(page)).toHaveCount(0)
+
+    await test.step("with one of two errors mended, the notice keeps the one left", async () => {
+      await trust(page)
+      save(folder, releaseSteps("twice broken", "<Nope />", "<Neither />"))
+      await reload(app, page)
+      await expect(heldNotice(page).locator("p")).toHaveText(
+        `${NEW_VERSION} errors. ${EARLIER} Fix these, then reload:`,
+      )
+      await expect(heldNotice(page).getByRole("listitem")).toHaveText([/Nope/, /Neither/])
+
+      save(folder, releaseSteps("once broken", step("tag"), "<Neither />"))
+      await pressReload(page)
+      await expect(heldNotice(page).getByRole("listitem")).toHaveText([/Neither/])
+      await expect(heldNotice(page).locator("p")).toHaveText(
+        `${NEW_VERSION} an error. ${EARLIER} Fix this, then reload:`,
+      )
+      await expect(page.getByText("The mended draft.")).toBeVisible()
+    })
+  })
+
+  test("Enter held down on its button reloads once, before the page is back and after", async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(testInfo.outputPath("release"), releaseSteps("first", step("tag")))
+    const { app, page } = await open(launch, folder, "Release runbook")
+    save(folder, releaseSteps("broken", unclosed("tag")))
+    await reload(app, page)
+
+    const holdEnterOnReload = async () => {
+      await page.evaluate(() => {
+        sessionStorage.setItem("pressed", "0")
+        document.addEventListener("click", () => {
+          sessionStorage.setItem("pressed", String(Number(sessionStorage.getItem("pressed")) + 1))
+        })
+      })
+      await reloadButton(page).focus()
+      const loaded = page.waitForEvent("domcontentloaded")
+      await page.keyboard.down("Enter")
+      for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
+      await loaded
+    }
+    const repeatThenRelease = async () => {
+      for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
+      await page.keyboard.up("Enter")
+      await nextFrame(page)
+      expect(await page.evaluate(() => sessionStorage.getItem("pressed"))).toBe("1")
+    }
+
+    await holdEnterOnReload()
+    await expect(heldNotice(page)).toBeVisible()
+    await repeatThenRelease()
+
+    save(folder, releaseSteps("mended", step("tag")))
+    await holdEnterOnReload()
+    await expect(trustPrompt(page)).toBeVisible()
+    await repeatThenRelease()
+    await expect(trustPrompt(page)).toBeVisible()
+  })
+
+  test("waits for a running step with no button, and shows the new version once the step ends", async ({
+    launch,
+  }, testInfo) => {
+    const go = testInfo.outputPath("go")
+    const slow = step("wait", 'path="wait.sh"')
+    const folder = written(testInfo.outputPath("release"), releaseSteps("first", slow), go)
+    const { app, page } = await open(launch, folder, "Release runbook")
+    await runningWait(page)
+
+    save(folder, releaseSteps("second", slow))
+    await reload(app, page)
+    await expect(heldNotice(page).locator("p")).toHaveText(
+      "This runbook changed on disk. It reloads once this step stops running:",
+    )
+    await expect(heldNotice(page).getByRole("listitem")).toHaveText(["wait"])
+    await expect(heldNotice(page).getByRole("button")).toHaveCount(0)
+
+    fs.writeFileSync(go, "")
+    await expect(page.getByText("The second draft.")).toBeVisible()
+    await expect(heldNotice(page)).toHaveCount(0)
+  })
+
+  test("a mistake inside one step holds nothing back: the runbook reloads and lists it", async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(testInfo.outputPath("release"), releaseSteps("first", step("tag")))
+    const { app, page } = await open(launch, folder, "Release runbook")
+
+    save(folder, releaseSteps("second", step("tag", "")))
+    await reload(app, page)
+    await expect(page.getByText("The second draft.")).toBeVisible()
+    await expect(heldNotice(page)).toHaveCount(0)
+    await expect(page.locator(".issues-errors")).toHaveText("1 error")
   })
 })

@@ -252,7 +252,7 @@ test.describe("Admonition in the window", () => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
     const lines = page.getByRole("list", { name: "Errors", exact: true })
     await expect(lines).toBeVisible()
-    await page.getByRole("button", { name: "Hide errors and warnings" }).click()
+    await page.getByRole("button", { name: "Hide until the runbook changes" }).click()
     await expect(lines).toBeHidden()
     await expect(page.locator(".issues-errors")).toHaveText("4 errors")
     await page.getByRole("button", { name: "Show errors and warnings" }).click()

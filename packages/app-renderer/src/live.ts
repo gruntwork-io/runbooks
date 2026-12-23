@@ -31,6 +31,7 @@ export interface Live {
   readonly shown?: ReadonlyMap<number, ShownView>
   readonly trust?: TrustState
   readonly reloadHeld?: ReloadHeld
+  readonly reloadsOnSave?: true
   readonly unwatched?: Unwatched
   readonly notSaved?: NotSaved
   readonly ticks?: ReadonlyMap<TickKey, boolean>
@@ -219,6 +220,7 @@ export const follow = (
   let trust: TrustState | undefined
   let document = opened
   let held: ReloadHeld | undefined
+  let reloadsOnSave: true | undefined
   let unwatched: Unwatched | undefined
   let notSaved: NotSaved | undefined
   let ticks: ReadonlyMap<TickKey, boolean> = new Map()
@@ -228,6 +230,7 @@ export const follow = (
     shown = shownOf(view)
     trust = view.trust
     held = view.reloadHeld
+    reloadsOnSave = view.reloadsOnSave
     unwatched = view.unwatched
     notSaved = view.notSaved
     ticks = new Map(
@@ -243,6 +246,7 @@ export const follow = (
       shown,
       ...(trust === undefined ? {} : { trust }),
       ...(held === undefined ? {} : { reloadHeld: held }),
+      ...(reloadsOnSave === undefined ? {} : { reloadsOnSave }),
       ...(unwatched === undefined ? {} : { unwatched }),
       ...(notSaved === undefined ? {} : { notSaved }),
       ...(ticks.size === 0 ? {} : { ticks }),
@@ -357,9 +361,7 @@ export const follow = (
       UnknownSession: () => Effect.sync(() => show(CLOSED)),
       UnknownSequence: (error) =>
         Effect.sync(() =>
-          show(
-            `The engine has logged no event ${error.after} in this runbook's session, so the window stopped following it.`,
-          ),
+          show(STOPPED.failedBecause(`The session's log has no event ${error.after}.`)),
         ),
       Forbidden: (error) => Effect.sync(() => show(STOPPED.refused(error.command))),
       RpcClientError: (error) => Effect.sync(() => show(STOPPED.unanswered(error))),

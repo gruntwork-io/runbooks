@@ -59,6 +59,42 @@ test.describe("the Menu and the palette's commands", () => {
     await expect(findField(page)).toBeFocused()
   })
 
+  test("each shortcut the Menu shows is the one its application menu item has", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch()
+    const ofApplicationMenu = await readFromMain(
+      app,
+      ({ Menu }) =>
+        (Menu.getApplicationMenu()?.items ?? []).flatMap(({ submenu }) =>
+          (submenu?.items ?? []).map(({ label, accelerator }) => [label, accelerator] as const),
+        ),
+      undefined,
+    )
+    const shown = (accelerator: string) => {
+      const keys = accelerator.split("+")
+      const [shift, key] = [keys.includes("Shift"), keys.at(-1)]
+      return process.platform === "darwin"
+        ? `${shift ? "⇧" : ""}⌘${key}`
+        : `Ctrl+${shift ? "Shift+" : ""}${key}`
+    }
+    const expected = (label: string) => {
+      const inApplicationMenu = label === "Find in page…" ? "Find…" : label
+      const accelerator = ofApplicationMenu.find(([each]) => each === inApplicationMenu)?.[1]
+      return [label, accelerator ? shown(accelerator) : `no shortcut for ${inApplicationMenu}`]
+    }
+
+    await menuButton(page).click()
+    const rows = await page.getByRole("menuitem").evaluateAll((items) =>
+      items.flatMap((item) => {
+        const shortcut = item.querySelector('[data-slot="dropdown-menu-shortcut"]')?.textContent
+        return shortcut ? [[item.textContent.slice(0, -shortcut.length).trim(), shortcut]] : []
+      }),
+    )
+    expect(rows).toHaveLength(6)
+    expect(rows).toEqual(rows.map(([label]) => expected(label!)))
+  })
+
   for (const theme of ["light", "dark", "system"] as const)
     test(`Preferences… puts the focus on the ${theme} theme, in view at 1024x600`, async ({
       launch,
@@ -98,16 +134,12 @@ test.describe("the Menu and the palette's commands", () => {
       ({ Menu }) => {
         const view = Menu.getApplicationMenu()?.items.find((each) => each.label === "View")
         const found = view?.submenu?.items.find((each) => each.label === "Actual Size")
-        const accelerated = found as unknown as { getDefaultRoleAccelerator: () => string }
-        return {
-          role: found?.role?.toLowerCase(),
-          accelerator: accelerated.getDefaultRoleAccelerator(),
-        }
+        return { role: found?.role, accelerator: found?.accelerator }
       },
       undefined,
     )
-    expect(item.role).toBe("resetzoom")
-    expect(item.accelerator).toBe("CommandOrControl+0")
+    expect(item.role).toBeFalsy()
+    expect(item.accelerator).toBe("CmdOrCtrl+0")
 
     await clickMenuItem(app, ["View", "Zoom In"])
     await expect.poll(zoom).toBeGreaterThan(0)

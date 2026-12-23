@@ -42,6 +42,10 @@ Runbooks can get long. Press **Cmd+F** on macOS, or **Ctrl+F** on Windows and Li
 Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu**, and more: open, reload or close a runbook, switch, rename or reset a session, show the generated files, download logs, switch the theme, [instruction mode](/intro/instruction-mode/), **Auto-accept** or what the block does with a file you changed, open the docs, and copy the app's version for a bug report. **Jump to section** lists the runbook's headings, so you can move to any part of a long runbook without scrolling, and typing a heading's name offers it directly. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to chapter** lists its chapters the same way. Whatever you type, the last row is **Find "…" in page**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
 :::
 
+:::tip[Zoom]
+Press **Cmd** and **+** or **-** on macOS, or **Ctrl** and **+** or **-** on Windows and Linux, to make everything in the window larger or smaller. **Cmd+0** or **Ctrl+0** goes back to the actual size. Runbooks keeps the zoom for the next time you start it.
+:::
+
 :::tip[Progress]
 The bar along the bottom of the title bar fills in as you work through the runbook, and the count next to the session name says how many of its steps are done. Each block you act on is a step, such as a Check that passed or an account you signed in to. See [Progress](/authoring/blocks/#progress) for when each block counts as done.
 :::

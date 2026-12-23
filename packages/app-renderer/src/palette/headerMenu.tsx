@@ -34,6 +34,7 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
   const themes = useRef<HTMLDivElement>(null)
   const themeAsked = useSyncExternalStore(commands.themeAsked.subscribe, commands.themeAsked.get)
   const theme = settings?.theme
+  const zoomPercent = useSyncExternalStore(commands.zoomPercent.subscribe, commands.zoomPercent.get)
   useEffect(() => {
     if (!open || !themeAsked || theme === undefined) return
     const afterMenuTakesFocus = requestAnimationFrame(() => {
@@ -46,12 +47,13 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
     })
     return () => cancelAnimationFrame(afterMenuTakesFocus)
   }, [commands, open, themeAsked, theme])
-  const now = { ...commands.now(), settings, ...published }
-  const actions = commands
+  const now = { ...commands.now(), settings, zoomPercent, ...published }
+  const all = commands
     .commands(now)
-    .filter(
-      (command): command is Action => command._tag === "Action" && command.headerMenu !== undefined,
-    )
+    .filter((command): command is Action => command._tag === "Action")
+  const actions = all.filter((action) => action.headerMenu !== undefined)
+  const actualSize =
+    zoomPercent === 100 ? undefined : all.find((action) => action.id === "actualSize")
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={commands.setMenu}>
       <DropdownMenuTrigger className="header-menu" ref={button}>
@@ -60,12 +62,12 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
+        className="max-w-[100vw] max-[15rem]:**:data-[slot=dropdown-menu-shortcut]:hidden"
         onCloseAutoFocus={(event) => {
           const then = afterClose.current
           if (then === undefined) return
           afterClose.current = undefined
           event.preventDefault()
-          ignoreHeldKey()
           button.current?.focus({ preventScroll: true })
           then()
         }}
@@ -79,6 +81,17 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
           Command Palette…
           <DropdownMenuShortcut>{shortcutOf("K")}</DropdownMenuShortcut>
         </DropdownMenuItem>
+        {actualSize === undefined ? null : (
+          <DropdownMenuItem
+            onSelect={() => {
+              afterClose.current = actualSize.run
+            }}
+          >
+            <actualSize.icon className="size-4 max-[15rem]:hidden" />
+            {actualSize.label}
+            <DropdownMenuShortcut>{actualSize.shortcut}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
         {HEADER_MENU_SECTIONS.flatMap((section) => {
           const inSection = actions.filter((action) => action.headerMenu === section)
           return inSection.length === 0

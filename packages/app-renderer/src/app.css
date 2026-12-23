@@ -45,6 +45,8 @@
   .app-header {
     @apply relative z-10 flex min-h-16 w-full flex-none border-b border-border bg-bg-default p-4 font-semibold text-muted-foreground select-none;
     -webkit-app-region: drag;
+    --window-buttons: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+    --menu-right: max(10rem, calc(var(--window-buttons) + 1rem));
   }
   .app-header :is(button, input, .title-bar-runbook-name),
   /* Electron's drag region ignores what is drawn over it: a popover over the header is no-drag. */
@@ -52,10 +54,19 @@
     -webkit-app-region: no-drag;
   }
   .app-logo {
-    @apply absolute top-1/2 left-20 h-8 w-auto -translate-y-1/2 text-[#160C56] dark:text-white;
+    @apply absolute top-1/2 left-20 h-8 w-8 -translate-y-1/2 text-[#160C56] max-[15rem]:hidden md:w-auto dark:text-white;
   }
   .title-bar-center {
-    @apply mr-4 ml-24 flex min-w-0 flex-1 items-center justify-end gap-1.5 md:mx-60 md:justify-center;
+    @apply mr-4 ml-24 flex min-w-0 flex-1 items-center justify-end gap-1.5 max-[15rem]:ml-0 md:mr-[calc(var(--menu-right)+5rem)] md:ml-60 md:justify-center;
+  }
+  .title-bar-center > :not([role="status"], .session-name-form) {
+    @apply max-[30rem]:hidden;
+  }
+  .app-header:has(.session-name-form) > .app-logo {
+    @apply max-[30rem]:hidden;
+  }
+  .title-bar-center:has(.session-name-form) {
+    @apply max-[30rem]:ml-0;
   }
   .title-bar-runbook {
     @apply hidden min-w-0 items-center gap-1.5 md:flex;
@@ -92,7 +103,7 @@
   }
   /* Clear of the window controls Electron's title bar overlay draws here on Windows and Linux. */
   .title-bar-menu {
-    @apply hidden font-normal md:absolute md:top-1/2 md:right-40 md:block md:-translate-y-1/2;
+    @apply mr-[max(0px,calc(var(--window-buttons)-0.5rem))] ml-auto flex-none self-center font-normal md:absolute md:top-1/2 md:right-(--menu-right) md:mr-0 md:-translate-y-1/2;
   }
   .title-bar-menu[data-mac] {
     @apply md:right-5;
@@ -209,6 +220,12 @@
   .ended {
     @apply mb-4 rounded-lg border border-border bg-muted px-4 py-3 text-sm text-foreground;
   }
+  .instruction-mode {
+    @apply flex items-center justify-between gap-3;
+  }
+  .instruction-mode > button {
+    @apply shrink-0;
+  }
   .unknown-parts,
   .not-saved,
   .unwatched,
@@ -228,6 +245,9 @@
     @apply font-semibold;
   }
 
+  .reload-held > button {
+    @apply mt-2 cursor-pointer;
+  }
   .trust,
   .unsaved {
     @apply flex items-start gap-2;
@@ -2076,19 +2096,19 @@
     @apply rounded-full border px-2 py-0.5 font-mono text-xs font-normal text-foreground;
   }
   .session-name {
-    @apply flex shrink-0 cursor-default items-center gap-1 border-border bg-muted transition-colors hover:cursor-text hover:border-ring focus-visible:border-ring;
+    @apply flex min-w-0 cursor-default items-center gap-1 border-border bg-muted transition-colors hover:cursor-text hover:border-ring focus-visible:border-ring md:shrink-0;
   }
   .session-name > svg {
-    @apply size-3 text-muted-foreground transition-colors;
+    @apply size-3 shrink-0 text-muted-foreground transition-colors;
   }
   .session-name:is(:hover, :focus-visible) > svg {
     @apply text-foreground;
   }
   .session-name-form {
-    @apply relative shrink-0;
+    @apply relative shrink-0 max-[30rem]:w-full;
   }
   .session-name-field {
-    @apply w-56 border-border bg-bg-default outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
+    @apply w-56 max-[30rem]:w-full border-border bg-bg-default outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
   }
   .session-copy {
     @apply shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
@@ -2106,7 +2126,7 @@
     @apply text-destructive;
   }
   .session-name-problem {
-    @apply absolute top-full left-1/2 z-10 mt-2 w-72 -translate-x-1/2 rounded-md border border-border bg-popover p-2 text-xs font-normal wrap-anywhere text-destructive shadow-md;
+    @apply absolute top-full left-1/2 z-10 mt-2 w-72 -translate-x-1/2 max-[30rem]:left-0 max-[30rem]:max-w-[calc(100vw-2rem)] max-[30rem]:max-h-[calc(100vh-4rem)] max-[30rem]:overflow-y-auto max-[30rem]:translate-x-0 rounded-md border border-border bg-popover p-2 text-xs font-normal wrap-anywhere text-destructive shadow-md;
   }
   .session-notice {
     @apply mb-3 flex items-start gap-3 rounded-md border border-info/40 bg-info-muted px-4 py-3 text-sm;

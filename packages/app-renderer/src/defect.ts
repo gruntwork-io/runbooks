@@ -9,15 +9,21 @@ export const defectText = (cause: Cause.Cause<unknown>): string => {
 export const clientErrorText = (error: RpcClientError.RpcClientError): string =>
   error.reason.message
 
-export const failureLines = (so: string) => ({
-  closed: `This runbook's session closed${so}.`,
-  noBlock: (block: string) => `The engine has no block ${block} in this runbook's session${so}.`,
-  refused: (what: string) => `The engine doesn't take ${what} from this window${so}.`,
-  instructionModeOn: `Instruction mode is on, which runs nothing${so}.`,
-  unanswered: (error: RpcClientError.RpcClientError) =>
-    `The engine did not answer${so}: ${clientErrorText(error)}`,
-  failed: (cause: Cause.Cause<unknown>) => `The engine failed${so}: ${defectText(cause)}`,
-})
+export const failureLines = (so: string) => {
+  const failedBecause = (reason: string) =>
+    `Something in Runbooks failed${so}. Quit and open it again; if it happens again, report an issue. Details: ${reason}`
+  return {
+    closed: `This session is closed${so}. Open it again with Switch Session.`,
+    noBlock: (block: string) => `The engine has no block ${block} in this runbook's session${so}.`,
+    refused: (command: string) =>
+      `Runbooks can't do that from this window${so}. This is a fault in Runbooks: please report it. Details: ${command}`,
+    instructionModeOn: `Instruction mode is on, which runs nothing${so}.`,
+    unanswered: (error: RpcClientError.RpcClientError) =>
+      `Runbooks stopped responding${so}. Quit and open it again. Details: ${clientErrorText(error)}`,
+    failedBecause,
+    failed: (cause: Cause.Cause<unknown>) => failedBecause(defectText(cause)),
+  }
+}
 
 export const catchUnlessInterrupted =
   <B>(onCause: (cause: Cause.Cause<unknown>) => Effect.Effect<B>) =>

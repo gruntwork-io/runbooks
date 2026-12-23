@@ -124,11 +124,22 @@ describe("every block's log as one zip", () => {
       {
         setup: SETUP,
         gone: { failure: fails({ _tag: "UnknownSession", session: SESSION }) },
+        refused: {
+          failure: fails({
+            _tag: "Forbidden",
+            command: "GetBlock",
+            origin: "person",
+            reason: "personOnly",
+          }),
+        },
       },
       (store, live) => logsZip(store, blocksWithLogs(live), "raw"),
     )
     expect(files).toBe(1)
-    expect(unread).toEqual(["gone: This runbook's session closed, so the whole log can't be read."])
+    expect(unread).toEqual([
+      "gone: This session is closed, so the whole log can't be read. Open it again with Switch Session.",
+      "refused: Runbooks can't do that from this window, so the whole log can't be read. This is a fault in Runbooks: please report it. Details: GetBlock",
+    ])
     expect(Object.keys(await filesOf(zip))).toEqual(["setup.log"])
   })
 
@@ -207,7 +218,9 @@ describe("downloading every block's log", () => {
         (store, live) => downloadLogs(store, live, "json"),
       ),
     )
-    expect(result).toEqual(["gone: This runbook's session closed, so the whole log can't be read."])
+    expect(result).toEqual([
+      "gone: This session is closed, so the whole log can't be read. Open it again with Switch Session.",
+    ])
     expect(saved).toEqual([])
   })
 })

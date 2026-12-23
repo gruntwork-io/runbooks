@@ -201,7 +201,7 @@ function OpenDialog({
             {view.error !== undefined && (
               <p className="flex items-start gap-2 text-destructive">
                 <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                <span>Not trusted: {view.error}</span>
+                <span className="min-w-0 wrap-anywhere">Not trusted: {view.error}</span>
               </p>
             )}
             {view.certificates.length > 0 && (
@@ -214,7 +214,7 @@ function OpenDialog({
           </>
         )}
         {problem !== undefined && (
-          <p role="alert" className="text-destructive">
+          <p role="alert" className="wrap-anywhere text-destructive">
             {problem}
           </p>
         )}
@@ -256,7 +256,7 @@ function CertificateRow({
       ) : (
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" />
       )}
-      <div className="min-w-0 space-y-0.5">
+      <div className="min-w-0 space-y-0.5 wrap-anywhere">
         <p className="font-medium text-foreground">{cert.subject}</p>
         <p className="text-xs text-muted-foreground">
           {cert.issuer === cert.subject ? "Self-signed" : `Issued by ${cert.issuer}`}

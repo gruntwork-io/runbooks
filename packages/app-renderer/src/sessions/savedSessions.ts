@@ -52,8 +52,8 @@ export type RowState = "onScreen" | "behind" | "agent" | "closed"
 const OPEN_AWAY: Readonly<Record<Origin, RowState>> = { person: "behind", agent: "agent" }
 
 export const rowState = ({ session, openedBy }: Row, onScreen: SessionId | undefined): RowState => {
-  if (session === onScreen) return "onScreen"
-  return openedBy === undefined ? "closed" : OPEN_AWAY[openedBy]
+  if (openedBy === undefined) return "closed"
+  return session === onScreen ? "onScreen" : OPEN_AWAY[openedBy]
 }
 
 export const canChoose = (state: RowState, runbookFound: boolean): boolean =>
@@ -133,7 +133,7 @@ const unreadable = (error: RunbookUnreadable, so: string) =>
 type Shown = Pick<SessionSummary, "session" | "name">
 
 /** A session's name holds only lowercase letters, digits and hyphens, so it is said unmarked. */
-const busy = (name: string) => said(`${name} is being opened or closed elsewhere. Try again.`)
+const busy = (name: string) => said(`${name} is still opening or closing. Try again in a moment.`)
 
 const NOT_SWITCHED = failureLines(", so the window shows the session it had")
 
@@ -213,10 +213,12 @@ export const deleting = (
           )
         case "NotTrashed":
           return said(markedInvisible(result.message))
-        case "FolderKept":
+        case "FolderKept": {
+          const why = markedOneLine(result.message)
           return said(
-            `${gone}, but its folder ${markedOneLine(result.path)}, which may hold sign-in files, couldn't be deleted: ${markedOneLine(result.message)}. The session is still listed. Delete it again.`,
+            `${gone}, but its folder ${markedOneLine(result.path)}, which may hold sign-in files, couldn't be deleted: ${why}${why.endsWith(".") ? "" : "."} The session is still listed. Delete it again.`,
           )
+        }
         case "RowKept":
           return said(
             `${gone}, but the session couldn't be deleted, so it is still listed. Delete it again.`,

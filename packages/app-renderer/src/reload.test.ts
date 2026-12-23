@@ -1,10 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import { BlockId, DocumentView, FilesOnDisk, SessionId, Settings } from "@runbooks/core/protocol"
+import { BlockId, DocumentView, FilesOnDisk, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
 import type { Reloading } from "./reload.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
@@ -15,20 +16,6 @@ const ON_DISK = Schema.decodeUnknownSync(FilesOnDisk)({
   hash: `sha256:${"5".repeat(64)}`,
   files: [{ _tag: "Unreadable", path: "greet.sh", reason: "greet.sh can't be read." }],
 }).hash
-
-const SETTINGS = Schema.decodeUnknownSync(Settings)({
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-})
 
 const OPENED_JSON = { hash: DRAWN, tree: { type: "root", children: [] }, blocks: [], warnings: [] }
 const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
@@ -117,7 +104,7 @@ describe("the window asking the engine to reload a block's files", () => {
     [
       "the session is gone",
       fails({ _tag: "UnknownSession", session: SESSION }),
-      "This runbook's session closed, so nothing was reloaded.",
+      "This session is closed, so nothing was reloaded. Open it again with Switch Session.",
     ],
     [
       "the engine has no such block",
@@ -127,12 +114,12 @@ describe("the window asking the engine to reload a block's files", () => {
     [
       "it takes this window for an agent",
       fails({ _tag: "Forbidden", command: "ReloadFiles", origin: "agent", reason: "personOnly" }),
-      "The engine doesn't take reloads from this window, so nothing was reloaded.",
+      "Runbooks can't do that from this window, so nothing was reloaded. This is a fault in Runbooks: please report it. Details: ReloadFiles",
     ],
     [
       "the call dies",
       dies({ name: "Error", message: "the files could not be parsed" }),
-      "The engine failed, so nothing was reloaded: the files could not be parsed",
+      "Something in Runbooks failed, so nothing was reloaded. Quit and open it again; if it happens again, report an issue. Details: the files could not be parsed",
     ],
   ])("says nothing was reloaded, and why, when %s", async (_, answer, line) => {
     const { kept } = await reloading(reloadingWith(answer))

@@ -12,6 +12,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
@@ -28,20 +29,6 @@ const HASH = `sha256:${"4".repeat(64)}`
 const DRAWN = `sha256:${"7".repeat(64)}`
 const blockId = Schema.decodeSync(BlockId)
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
-
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
 
 const placed = (fields: Record<string, unknown> = {}) =>
   Schema.decodeUnknownSync(DocumentBlock)({
@@ -138,6 +125,7 @@ const pageOf = (
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: onReload,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
@@ -356,7 +344,8 @@ describe("the notice's Reload script button", () => {
   })
 
   it("says why nothing was reloaded when the ask failed", () => {
-    const failed = "This runbook's session closed, so nothing was reloaded."
+    const failed =
+      "This session is closed, so nothing was reloaded. Open it again with Switch Session."
     expect(
       actionsOf(
         page({ files: [MODIFIED] }, placed(), {
@@ -365,7 +354,7 @@ describe("the notice's Reload script button", () => {
       ),
     ).toBe(
       `<div class="script-change-actions">${BUTTON}</div>` +
-        '<p class="script-change-said">This runbook&#x27;s session closed, so nothing was reloaded.</p></section>',
+        '<p class="script-change-said">This session is closed, so nothing was reloaded. Open it again with Switch Session.</p></section>',
     )
   })
 

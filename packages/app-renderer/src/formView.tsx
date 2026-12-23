@@ -30,6 +30,7 @@ import {
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import { EarlierRunHint } from "./earlierRun.tsx"
 import { OptionsWaiting } from "./optionsWaiting.tsx"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
@@ -1044,7 +1045,7 @@ function ChoicesControl({
                   value={search}
                   onValueChange={setSearch}
                 />
-                <CommandList label={name}>
+                <CommandList label={name} onPointerMoveCapture={ignoreStillPointer()}>
                   <CommandEmpty>No match found.</CommandEmpty>
                   {options.map((option) => (
                     <CommandItem

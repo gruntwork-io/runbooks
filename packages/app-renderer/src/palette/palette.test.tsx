@@ -21,6 +21,7 @@ import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
+import { SETTINGS } from "../test-utils/settings.ts"
 import type {
   CommandGroup,
   CommandSource,
@@ -48,19 +49,6 @@ const { makeWindowCommands, WindowCommandsContext } = await import("./windowComm
 const { customCaCommands, makeDialogOpener } = await import("../system/customCaDialog.tsx")
 afterEach(cleanup)
 
-const SETTINGS = {
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-}
 const VIEW = { settings: SETTINGS, file: "/home/settings.json", problems: [] }
 
 const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
@@ -291,8 +279,11 @@ describe("the palette's commands with no runbook open", () => {
       "For a file you changed: Always use the template's",
       "For a file you changed: Always use mine",
       "For a file you changed: Ask me",
-      "Install 'runbooks' command in PATH",
-      "Uninstall 'runbooks' command from PATH…",
+      "Zoom InCtrl++",
+      "Zoom OutCtrl+-",
+      "Actual SizeCtrl+0",
+      "Install 'runbooks' Command in PATH",
+      "Uninstall 'runbooks' Command from PATH…",
       "Open documentation",
       "Report an issue",
     ])
@@ -312,7 +303,7 @@ describe("the palette's commands with no runbook open", () => {
       "Type a command or search…",
     )
 
-    await user.keyboard("zzzz")
+    await user.keyboard("qqqq")
     expect(options()).toEqual([])
     expect(screen.getByText("No matching commands.")).toBeDefined()
   })
@@ -785,6 +776,7 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
@@ -1313,8 +1305,8 @@ const PUNCTUATED = Schema.decodeUnknownSync(DocumentView)({
   blocks: [],
   warnings: [],
 })
-const INSTALL = "Install 'runbooks' command in PATH"
-const UNINSTALL = "Uninstall 'runbooks' command from PATH…"
+const INSTALL = "Install 'runbooks' Command in PATH"
+const UNINSTALL = "Uninstall 'runbooks' Command from PATH…"
 
 describe("a row that has every typed word, however low it scores", () => {
   it.each([

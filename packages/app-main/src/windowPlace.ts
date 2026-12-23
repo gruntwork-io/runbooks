@@ -14,14 +14,28 @@ export function withinArea(bounds: Rectangle, area: Rectangle, minimum: Size): R
 const same = (a: Rectangle, b: Rectangle): boolean =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 
-function shrinkSoThatMaximizeIsReportedAndSavingResumes(
-  appWindow: BrowserWindow,
-  height: number,
-): void {
-  const bounds = appWindow.getBounds()
-  appWindow.setBounds({ ...bounds, height })
-  appWindow.once("show", () => {
-    if (!appWindow.isMaximized()) appWindow.setBounds(bounds)
+// macOS reads a window within 10 px of the screen's height as maximized.
+const NOT_MAXIMIZED_BY = 20
+
+function keepSavedPlaceUntilShown(appWindow: BrowserWindow): void {
+  // A save before show() would lose the saved "maximized", and Electron saves no window without a size.
+  const saveNothing = (): void => {
+    appWindow.setMinimumSize(0, 0)
+    appWindow.setSize(0, 0)
+  }
+  appWindow.on("close", saveNothing)
+  // Runs before the listener that calls show().
+  appWindow.once("ready-to-show", () => {
+    const bounds = appWindow.getBounds()
+    const filled = appWindow.isMaximized()
+    // Else show() doesn't maximize it and no later size is saved; shrunk earlier, a delayed save can keep this height.
+    if (filled) appWindow.setBounds({ ...bounds, height: bounds.height - NOT_MAXIMIZED_BY })
+    // After show(): macOS emits "show" only once the window is uncovered.
+    setImmediate(() => {
+      if (appWindow.isDestroyed()) return
+      appWindow.off("close", saveNothing)
+      if (filled && !appWindow.isMaximized()) appWindow.setBounds(bounds)
+    })
   })
 }
 
@@ -36,7 +50,7 @@ export function placeBeforeShow(
     const area = screen.getDisplayMatching(bounds).workArea
     const fit = withinArea(bounds, area, { width, height })
     if (!same(fit, bounds)) appWindow.setBounds(fit)
-  } else if (appWindow.isMaximized()) {
-    shrinkSoThatMaximizeIsReportedAndSavingResumes(appWindow, height)
+  } else {
+    keepSavedPlaceUntilShown(appWindow)
   }
 }

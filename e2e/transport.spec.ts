@@ -171,7 +171,7 @@ test.describe("the engine over IPC", () => {
     await expectFirstDraw(other)
     const heard = await exchange(other, [request("other", "GetSettings")], { waitMillis: 1500 })
     expect(heard).toEqual([])
-    await expect(other.getByText("Asking the engine.")).toBeVisible()
+    await expect(other.getByText("Opening…")).toBeVisible()
 
     const answered = await exchange(page, [request("app", "GetSettings")], {
       waitMillis: 10_000,

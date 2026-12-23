@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS: Settings = {
   agentAccess: false,
   confirmAgentRuns: true,
   hiddenInRunbooks: [],
+  zoom: 0,
 }
 
 export interface SettingsStoreShape {

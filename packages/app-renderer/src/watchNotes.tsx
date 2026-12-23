@@ -1,5 +1,5 @@
 import { AlertTriangle } from "lucide-react"
-import { useId } from "react"
+import { useContext, useId } from "react"
 import {
   DOCS_URL,
   type DocumentView,
@@ -8,9 +8,18 @@ import {
   type ReloadHeld,
   type ShellPlatform,
 } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
 import { Announced } from "./announced.tsx"
 import { BlockLink } from "./blockLink.tsx"
-import { useEnded, useNotSaved, useReloadHeld, useUnwatched } from "./following.ts"
+import {
+  FollowingContext,
+  useEnded,
+  useNotSaved,
+  useReloadHeld,
+  useReloadsOnSave,
+  useUnwatched,
+} from "./following.ts"
+import { ignoreHeldKey } from "./heldKey.ts"
 import { useShownFrames } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
 import { hostPlatform } from "./system/pathCopying.ts"
@@ -75,7 +84,7 @@ export function WatchNotes({
         </p>
       )}
       {held === undefined ? null : (
-        <section className="reload-held" aria-label="Reload held back">
+        <section className="reload-held" aria-label="This runbook changed on disk">
           <Held held={held} document={document} runbook={runbook} />
         </section>
       )}
@@ -93,11 +102,18 @@ function Held({
   readonly runbook: string
 }) {
   const onPage = useShownFrames(document)
+  const reloadsOnSave = useReloadsOnSave()
+  const watching = useUnwatched() === undefined
+  const reloadsItself = reloadsOnSave && watching
   switch (held._tag) {
     case "Running": {
       return (
         <>
-          <p>This runbook changed on disk. It reloads once these blocks stop running:</p>
+          <p>
+            {held.blocks.length === 1
+              ? "This runbook changed on disk. It reloads once this step stops running:"
+              : "This runbook changed on disk. It reloads once these steps stop running:"}
+          </p>
           <ul>
             {held.blocks.map((block) => (
               <li key={block}>
@@ -108,12 +124,15 @@ function Held({
         </>
       )
     }
-    case "Invalid":
+    case "Invalid": {
+      const one = held.errors.length === 1
+      const then = reloadsItself
+        ? `It reloads once ${one ? "this is" : "these are"} fixed:`
+        : `Fix ${one ? "this" : "these"}, then reload:`
       return (
         <>
           <p>
-            This runbook changed on disk, but the saved runbook has errors, so this is still the
-            runbook as it was. It reloads once they are fixed:
+            {`This runbook changed on disk, but the new version has ${one ? "an error" : "errors"}. You're still seeing the earlier version. ${then}`}
           </p>
           <ul>
             {held.errors.map((error, index) => (
@@ -124,20 +143,41 @@ function Held({
               </li>
             ))}
           </ul>
+          {reloadsItself ? null : <Reload />}
         </>
       )
+    }
     case "Unreadable":
       return (
-        <p>
-          {
-            "This runbook changed on disk, but the saved runbook could not be read, so this is still the runbook as it was: "
-          }
-          <ScriptText text={held.message} />
-        </p>
+        <>
+          <p>
+            {"This runbook changed on disk, but it can't be read: "}
+            <ScriptText text={held.message} />
+            {`${held.message.endsWith(".") ? "" : "."} You're still seeing the earlier version.`}
+          </p>
+          {reloadsItself ? null : <Reload />}
+        </>
       )
     default: {
       const unhandled: never = held
       throw new Error(`The page has no words for the held reload ${JSON.stringify(unhandled)}.`)
     }
   }
+}
+
+function Reload() {
+  const { reloadRunbook } = useContext(FollowingContext)
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={() => {
+        ignoreHeldKey()
+        reloadRunbook()
+      }}
+    >
+      Reload
+    </Button>
+  )
 }

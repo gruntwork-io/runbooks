@@ -61,11 +61,11 @@ describe("one read of the generated folder", () => {
   it.each([
     [
       { _tag: "UnknownSession", session: SESSION },
-      "This runbook's session closed, so the panel can't show the generated files.",
+      "This session is closed, so the panel can't show the generated files. Open it again with Switch Session.",
     ],
     [
       { _tag: "Forbidden", command: "GetGeneratedFiles", origin: "person", reason: "personOnly" },
-      "The engine doesn't take a read of the generated files from this window, so the panel can't show the generated files.",
+      "Runbooks can't do that from this window, so the panel can't show the generated files. This is a fault in Runbooks: please report it. Details: GetGeneratedFiles",
     ],
     [
       {
@@ -83,7 +83,7 @@ describe("one read of the generated folder", () => {
     const shown = await once(dies({ name: "Error", message: "boom" }))
     expect(shown._tag).toBe("Failed")
     expect(shown._tag === "Failed" ? shown.message : "").toStartWith(
-      "The engine failed, so the panel can't show the generated files:",
+      "Something in Runbooks failed, so the panel can't show the generated files.",
     )
   })
 })

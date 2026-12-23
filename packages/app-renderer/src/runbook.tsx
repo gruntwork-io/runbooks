@@ -1,16 +1,59 @@
+import { useContext, useLayoutEffect, useRef } from "react"
 import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
 import { PagesContext } from "./blockLink.tsx"
 import { useDocument, useEnded, useInstructionMode } from "./following.ts"
+import { ignoreHeldKey } from "./heldKey.ts"
 import { IssuesBar } from "./issues.tsx"
+import { lendFocus } from "./lendFocus.ts"
 import { Markdown, unknownParts } from "./markdown.tsx"
 import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
 import { sectionsOf } from "./palette/sections.ts"
-import { usePublished } from "./palette/windowCommands.ts"
+import { usePublished, WindowCommandsContext } from "./palette/windowCommands.ts"
 import type { Place } from "./place.ts"
 import { useReturning } from "./returning.ts"
 import { TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
+
+function InstructionModeBanner() {
+  const commands = useContext(WindowCommandsContext)
+  const turnOff = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const button = turnOff.current
+    return () => {
+      if (button === null || button.ownerDocument.activeElement !== button) return
+      const article = button.closest("article")
+      queueMicrotask(() => {
+        const next =
+          article?.querySelector<HTMLElement>(":scope > .trust") ??
+          article?.querySelector<HTMLElement>(":scope > .runbook-body")
+        if (next) lendFocus(next)
+      })
+    }
+  }, [])
+  return (
+    <div className="instruction-mode">
+      <span>
+        Instruction mode is on, so Runbooks runs nothing. Each step shows the command for you to
+        copy and run.
+      </span>
+      <Button
+        ref={turnOff}
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label="Turn off Instruction mode"
+        onClick={() => {
+          ignoreHeldKey()
+          commands?.now().changeSettings({ instructionMode: false })
+        }}
+      >
+        Turn off
+      </Button>
+    </div>
+  )
+}
 
 export function Runbook({
   session,
@@ -41,12 +84,7 @@ export function Runbook({
     <PagesContext value={pages.pages}>
       <article className="runbook markdown-body" ref={article}>
         {ended === undefined ? null : <p className="ended">{ended}</p>}
-        {instructionMode ? (
-          <p className="instruction-mode">
-            Instruction mode: nothing here runs automatically. Each step shows the exact command to
-            copy and run yourself.
-          </p>
-        ) : null}
+        {instructionMode ? <InstructionModeBanner /> : null}
         <WatchNotes document={document} runbook={session.path} />
         <TrustPrompt document={document} remote={session.remote === true} />
         <IssuesBar document={document} runbook={session.path} />

@@ -66,15 +66,17 @@ export function PathNotice({ control }: { readonly control: PathNoticeControl })
       <AlertTriangle aria-hidden />
       <div className="session-notice-text">
         <p id={title} className="session-notice-title">
-          PATH wasn't read again
+          Newly installed tools may not be found
         </p>
         <p>{reads.message}</p>
         <p>
-          Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since.
-          To read PATH again, SHELL must name a login shell that is installed, and in a terminal{" "}
-          <code>$SHELL -ilc env</code> must finish soon and print your environment, PATH among it,
-          without much else: the reason above says which of these failed. Runbooks reads PATH again
-          each time its window comes to the front, and before each Prerequisites check.
+          Until this works, scripts and checks use the PATH from before. Runbooks tries again each
+          time you come back to this window.
+        </p>
+        <p>
+          Runbooks uses the shell that SHELL names, so SHELL must be set and that shell installed.
+          To test it, run <code>$SHELL -ilc env</code> in a terminal. It should finish quickly and
+          print your environment.
         </p>
       </div>
       <Dismiss onDismiss={() => control.dismiss(reads.failure)} />

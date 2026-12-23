@@ -25,6 +25,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -147,6 +148,7 @@ const following = (
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
+    reloadRunbook: () => {},
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
@@ -480,7 +482,8 @@ describe("what a task's block says of its files, above its buttons", () => {
       expect(buttonNames()).toEqual([["Update", true]])
       cleanup()
     }
-    const line = "This runbook's session closed, so what the template would write can't be shown."
+    const line =
+      "This session is closed, so what the template would write can't be shown. Open it again with Switch Session."
     draw(following({ _tag: "Rendered", version: V1 }, storeShowing({ _tag: "Failed", line })))
     expect(frame().querySelector(".next-files-note")?.textContent).toBe(line)
     expect(buttonNames()).toEqual([["Update", true]])
@@ -572,20 +575,6 @@ describe("what Update offers", () => {
   })
 })
 
-const SETTINGS = Schema.decodeUnknownSync(Settings)({
-  theme: "system",
-  instructionMode: false,
-  runbookWidth: null,
-  askAboutGeneratedFiles: true,
-  autoAccept: true,
-  editedFiles: "template",
-  caBundleFile: null,
-  proxy: null,
-  agentAccess: false,
-  confirmAgentRuns: true,
-  hiddenInRunbooks: [],
-})
-
 const OPENED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,
   tree: { type: "root", children: [] },
@@ -655,16 +644,23 @@ describe("the window reading a task's next files", () => {
         expect(Queue.sizeUnsafe(changes)).toBeGreaterThan(0)
       }),
     )
-    await reading(fails({ _tag: "UnknownSession", session: SESSION }), (follower, changes) =>
-      Effect.gen(function* () {
-        follower.nextFiles.open(VPC, V1)
-        while (follower.nextFiles.get(VPC, V1)?._tag !== "Failed") yield* Queue.take(changes)
-        expect(follower.nextFiles.get(VPC, V1)).toEqual({
-          _tag: "Failed",
-          line: "This runbook's session closed, so what the template would write can't be shown.",
-        })
-      }),
-    )
+    for (const [failure, line] of [
+      [
+        { _tag: "UnknownSession", session: SESSION },
+        "This session is closed, so what the template would write can't be shown. Open it again with Switch Session.",
+      ],
+      [
+        { _tag: "Forbidden", command: "GetNextFiles", origin: "person", reason: "personOnly" },
+        "Runbooks can't do that from this window, so what the template would write can't be shown. This is a fault in Runbooks: please report it. Details: GetNextFiles",
+      ],
+    ] as const)
+      await reading(fails(failure), (follower, changes) =>
+        Effect.gen(function* () {
+          follower.nextFiles.open(VPC, V1)
+          while (follower.nextFiles.get(VPC, V1)?._tag !== "Failed") yield* Queue.take(changes)
+          expect(follower.nextFiles.get(VPC, V1)).toEqual({ _tag: "Failed", line })
+        }),
+      )
   })
 
   it("sends Update's version with its run", async () => {

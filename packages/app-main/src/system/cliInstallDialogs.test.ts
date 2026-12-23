@@ -59,7 +59,7 @@ describe("installing the runbooks command", () => {
     const { shown, dialogs } = showing({ host: UNPACKAGED })
     await installCliWithDialog(dialogs)
     expect(shown).toEqual([
-      "error: CLI Installation Failed\nCould not install the 'runbooks' command:\n\nThe 'runbooks' command can only be installed from an installed copy of Runbooks, not a development build.",
+      "error: The runbooks command wasn't installed.\nThe 'runbooks' command can only be installed from an installed copy of Runbooks, not a development build.",
     ])
   })
 
@@ -75,7 +75,7 @@ describe("installing the runbooks command", () => {
     await installCliWithDialog(dialogs)
     expect(asked).toBe(false)
     expect(shown).toEqual([
-      "info: CLI Already Installed\nThe 'runbooks' command is already installed at /usr/local/bin/runbooks.\n",
+      "info: The runbooks command is already installed.\nThe runbooks command is already installed.\nInstalled at: /usr/local/bin/runbooks",
     ])
   })
 
@@ -86,7 +86,7 @@ describe("installing the runbooks command", () => {
     })
     await installCliWithDialog(dialogs)
     expect(shown).toEqual([
-      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
+      "info: The runbooks command is installed.\nThe runbooks command is installed.\nYou can now run runbooks from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
     ])
   })
 
@@ -107,12 +107,12 @@ describe("uninstalling the runbooks command", () => {
     const absent = showing({ uninstallCli: () => Promise.resolve({ ok: true, removed: false }) })
     await uninstallCliWithDialog(absent.dialogs)
     expect(absent.shown).toEqual([
-      "info: CLI Not Installed\nThe 'runbooks' command is not currently installed.\n",
+      "info: The runbooks command isn't installed, so there is nothing to uninstall.\nThe runbooks command isn't installed, so there is nothing to uninstall.\n",
     ])
     const removed = showing({ uninstallCli: () => Promise.resolve({ ok: true, removed: true }) })
     await uninstallCliWithDialog(removed.dialogs)
     expect(removed.shown).toEqual([
-      "info: CLI Uninstalled\nThe 'runbooks' command has been removed from your PATH.\n",
+      "info: The runbooks command is uninstalled.\nThe runbooks command is uninstalled.\n",
     ])
   })
 
@@ -121,9 +121,7 @@ describe("uninstalling the runbooks command", () => {
       uninstallCli: () => Promise.reject(new Error("left in place")),
     })
     await uninstallCliWithDialog(dialogs)
-    expect(shown).toEqual([
-      "error: CLI Uninstall Failed\nCould not uninstall the 'runbooks' command:\n\nleft in place",
-    ])
+    expect(shown).toEqual(["error: The runbooks command wasn't uninstalled.\nleft in place"])
   })
 })
 
@@ -182,8 +180,8 @@ describe("the question before the runbooks command is uninstalled", () => {
       [
         {
           type: "info",
-          title: "CLI Uninstalled",
-          message: "The 'runbooks' command has been removed from your PATH.",
+          title: "The runbooks command is uninstalled.",
+          message: "The runbooks command is uninstalled.",
         },
       ],
     ])
@@ -285,7 +283,7 @@ describe("the CLI actions", () => {
     finish()
     await Bun.sleep(0)
     expect(shown).toEqual([
-      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
+      "info: The runbooks command is installed.\nThe runbooks command is installed.\nYou can now run runbooks from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
     ])
     actions.uninstallCli()
     await Bun.sleep(0)
@@ -306,9 +304,7 @@ describe("the welcome screen's install (InstallCli)", () => {
     expect(shown).toEqual([])
     actions.installCli()
     await Bun.sleep(0)
-    expect(shown).toEqual([
-      `error: CLI Installation Failed\nCould not install the 'runbooks' command:\n\n${DEVELOPMENT_BUILD}`,
-    ])
+    expect(shown).toEqual([`error: The runbooks command wasn't installed.\n${DEVELOPMENT_BUILD}`])
   })
 
   it("installs it, or finds it installed, and says so in main's dialog, as the menu's item does", async () => {
@@ -318,12 +314,12 @@ describe("the welcome screen's install (InstallCli)", () => {
     })
     await Effect.runPromise(cliActions(fresh.dialogs).installer.install)
     expect(fresh.shown).toEqual([
-      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
+      "info: The runbooks command is installed.\nThe runbooks command is installed.\nYou can now run runbooks from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
     ])
     const already = showing({ checkCliInstall: installed() })
     await Effect.runPromise(cliActions(already.dialogs).installer.install)
     expect(already.shown).toEqual([
-      "info: CLI Already Installed\nThe 'runbooks' command is already installed at /usr/local/bin/runbooks.\n",
+      "info: The runbooks command is already installed.\nThe runbooks command is already installed.\nInstalled at: /usr/local/bin/runbooks",
     ])
   })
 
@@ -376,8 +372,8 @@ describe("the welcome screen's install (InstallCli)", () => {
     settle.shift()?.()
     await Bun.sleep(0)
     expect(shown).toEqual([
-      "info: CLI Uninstalled\nThe 'runbooks' command has been removed from your PATH.\n",
-      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
+      "info: The runbooks command is uninstalled.\nThe runbooks command is uninstalled.\n",
+      "info: The runbooks command is installed.\nThe runbooks command is installed.\nYou can now run runbooks from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
     ])
     actions.uninstallCli()
     expect(uninstalls).toBe(2)
@@ -388,8 +384,8 @@ describe("the CLI menu items", () => {
   it.each(["darwin", "linux", "win32"] as const)("are named for what they do on %s", (platform) => {
     const actions = { installCli: () => {}, uninstallCli: () => {} }
     expect(cliMenu(platform, actions).map(({ item }) => item.label)).toEqual([
-      "Install 'runbooks' command in PATH",
-      "Uninstall 'runbooks' command from PATH…",
+      "Install 'runbooks' Command in PATH",
+      "Uninstall 'runbooks' Command from PATH…",
     ])
   })
 

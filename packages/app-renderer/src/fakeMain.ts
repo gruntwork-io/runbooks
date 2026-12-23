@@ -1,5 +1,6 @@
 import { Effect, Stream } from "effect"
 import { type EngineBridge, makeEngineClient } from "./engine.ts"
+import { SETTINGS } from "./test-utils/settings.ts"
 
 export interface Asked {
   readonly tag: string
@@ -126,19 +127,7 @@ export function fakeMain(
 }
 
 export const SETTINGS_VIEW = {
-  settings: {
-    theme: "system",
-    instructionMode: false,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    autoAccept: true,
-    editedFiles: "template",
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
-  },
+  settings: { ...SETTINGS },
   file: "/user data/settings.json",
   problems: [],
 }

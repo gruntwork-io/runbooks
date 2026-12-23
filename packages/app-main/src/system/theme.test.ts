@@ -141,6 +141,28 @@ describe("the window's colors", () => {
     expect(asked).toEqual([["background", WINDOW_COLORS.dark.color]])
   })
 
+  it("keep the controls as high as the header at a zoom below 100%, through a change of theme", () => {
+    const { asked, nativeTheme, window, change } = standIns()
+    const resized = followWindowColors(window, nativeTheme, "win32")
+    resized(2)
+    resized(1)
+    expect(asked).toEqual([])
+    const heights = () =>
+      asked.flatMap(([what, options]) =>
+        what === "overlay" ? [(options as { height: number }).height] : [],
+      )
+    resized(1.2 ** -3.5)
+    change(true)
+    resized(1)
+    expect(heights()).toEqual([34, 34, 64])
+  })
+
+  it("leave macOS, which has no controls to size, alone at a zoom", () => {
+    const { asked, nativeTheme, window } = standIns()
+    followWindowColors(window, nativeTheme, "darwin")(0.5)
+    expect(asked).toEqual([])
+  })
+
   it("stop following once the window closes", () => {
     const { asked, nativeTheme, window, change, close, listening } = standIns()
     followWindowColors(window, nativeTheme, "linux")

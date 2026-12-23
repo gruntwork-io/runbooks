@@ -75,17 +75,24 @@ test.describe("a block's frame", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("walk")], settings: { instructionMode: true } })
-    await expect(
-      page.getByText(
-        "Instruction mode: nothing here runs automatically. Each step shows the exact command to copy and run yourself.",
-      ),
-    ).toBeVisible()
+    const banner = page.getByText(
+      "Instruction mode is on, so Runbooks runs nothing. Each step shows the command for you to copy and run.",
+    )
+    await expect(banner).toBeVisible()
     const block = page.getByRole("region", { name: "<Command> block" })
     await expect(block.getByText("Run this command:")).toBeVisible()
     await expect(block.locator(".block-command code")).toHaveText("touch ran-on-open")
     await expect(block.locator(".block-command")).toHaveCSS("user-select", "all")
     await expect(block.getByText("Waiting for you to trust this runbook.")).toHaveCount(0)
     await expect(block.getByRole("button", { name: "Run" })).toHaveCount(0)
+
+    await page.getByRole("button", { name: "Turn off Instruction mode" }).focus()
+    await page.keyboard.down("Enter")
+    await expect(banner).toHaveCount(0)
+    await expect(page.locator(".runbook > .trust")).toBeFocused()
+    await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+    await expect(block.getByText("Waiting for you to trust this runbook.")).toBeVisible()
   })
 
   test("shows a Command's env in instruction mode as exports to copy before its command, quoted, with a value a terminal can't take left out and the reason under them", async ({
@@ -129,7 +136,7 @@ test.describe("a block's frame", () => {
     await expectCleanRunbook(page)
     await trust(page)
     const banner = page.getByText(
-      "Instruction mode: nothing here runs automatically. Each step shows the exact command to copy and run yourself.",
+      "Instruction mode is on, so Runbooks runs nothing. Each step shows the command for you to copy and run.",
     )
     const block = page.getByRole("region", { name: "<Command> block" })
     const run = block.getByRole("button", { name: "Run", exact: true })
