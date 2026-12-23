@@ -758,25 +758,64 @@ const runningApp = (cloud: World, page: string) =>
     return { app, ...(yield* Deferred.await(up)) }
   })
 
+/** An agent's action, and the person's approval of it, to send. */
+const askedByAgent = (rb: Rig, action: CredentialAction) =>
+  Effect.gen(function* () {
+    const asked = yield* rb.agent.ActOnCredential({ ...rb.target, action })
+    if (asked._tag !== "AwaitingApproval")
+      return yield* Effect.die(new Error(JSON.stringify(asked)))
+    return rb.person.ResolveApproval({
+      session: rb.session,
+      approval: asked.approval,
+      approve: true,
+    })
+  })
+
 const SIGN_OUTS: ReadonlyArray<
   readonly [whose: string, send: (rb: Rig) => Effect.Effect<unknown, unknown>]
 > = [
   ["a person's sign-out", (rb) => rb.send(SIGN_OUT)],
   [
     "an agent's sign-out that a person approved",
+    (rb) => Effect.flatten(askedByAgent(rb, SIGN_OUT)),
+  ],
+  [
+    "an agent's sign-out that a person approved during their own",
     (rb) =>
       Effect.gen(function* () {
-        const asked = yield* rb.agent.ActOnCredential({ ...rb.target, action: SIGN_OUT })
-        if (asked._tag !== "AwaitingApproval")
-          return yield* Effect.die(new Error(JSON.stringify(asked)))
-        return yield* rb.person.ResolveApproval({
-          session: rb.session,
-          approval: asked.approval,
-          approve: true,
-        })
+        const approve = yield* askedByAgent(rb, SIGN_OUT)
+        yield* rb.under(rb.send(SIGN_OUT))
+        return yield* approve
       }),
   ],
 ]
+
+describe("an agent's action whose approval is given up while the provider answers", () => {
+  const done: ReadonlyArray<readonly [CredentialAction, Script, unknown]> = [
+    [{ _tag: "Switch", level: "account" }, { levels: "before" }, { _tag: "Switching" }],
+    [
+      { _tag: "ChangeTarget", level: "role" },
+      {},
+      { _tag: "ChoosingTarget", level: { name: "role" } },
+    ],
+    [CHOOSE, {}, { _tag: "Ready", identity: { targets: { role: { id: "ReadOnly" } } } }],
+  ]
+  for (const [action, script, credential] of done)
+    it(`is done all the same: ${action._tag}`, () => {
+      const cloud = world(script)
+      return withRig(cloud, (rb) =>
+        Effect.gen(function* () {
+          yield* script.levels === "before" ? signInAtAccount(rb) : rb.ready
+          yield* cloud.hold("targets")
+          const approving = yield* rb.under(yield* askedByAgent(rb, action))
+          const givingUp = yield* rb.under(Fiber.interrupt(approving))
+          yield* cloud.open("targets")
+          yield* Fiber.join(givingUp)
+          expect(yield* rb.view).toMatchObject({ credential } as never)
+        }),
+      )
+    })
+})
 
 describe("a sign-out whose provider never answers, with a script running in another step", () => {
   const signingOutBesideAScript = (cloud: World, send: (typeof SIGN_OUTS)[number][1]) =>
