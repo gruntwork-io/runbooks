@@ -1705,6 +1705,37 @@ test.describe("Saved sessions", () => {
     }
   })
 
+  test("a step that was running when the app quit is the next step on the next launch, and doesn't run by itself", async ({
+    launch,
+  }) => {
+    const launchApp = launcher(launch)
+    const first = await launchApp(terminalDir("project"), [runbookDir])
+    try {
+      await expectRunbook(first.page)
+      await run(first.page, "save")
+      await run(first.page, "show")
+      const wait = blockOf(first.page, "wait")
+      await wait.getByRole("button", { name: "Run", exact: true }).click()
+      await expect(wait).toHaveAttribute("data-status", "Running")
+    } finally {
+      await first.app.close()
+    }
+
+    const second = await launchApp(terminalDir("project"))
+    try {
+      const wait = blockOf(second.page, "wait")
+      await expect(titleOf(second.page)).toHaveText("Resumed at your next step", {
+        timeout: 60_000,
+      })
+      await expect(noticeOf(second.page)).toContainText("2 of 3 steps done.")
+      await expect(wait).toBeFocused()
+      await expect(wait.locator(".block-status")).toHaveText("Cancelled")
+      await expect(wait.getByRole("button", { name: "Run", exact: true })).toBeEnabled()
+    } finally {
+      await second.app.close()
+    }
+  })
+
   test("the notice goes with a run, and the step doesn't move under the pointer", async ({
     launch,
   }) => {

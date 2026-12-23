@@ -140,6 +140,25 @@ test.describe("a runbook that can't be opened", () => {
     await expect(page.getByRole("button", { name: /^Open Runbook/ })).toBeVisible()
   })
 
+  test("goes once its runbook, mended, is opened from outside the dialog, and says nothing of the launches that failed under it", async ({
+    launch,
+    launchAgain,
+  }, testInfo) => {
+    const file = write(testInfo, "mended-outside/runbook.mdx", BROKEN)
+    const { page } = await launch({ args: [file], env: INSECURE_SESSION_KEY })
+    await expect(dialog(page, "Can't open mended-outside")).toBeVisible()
+    const failing = await launchAgain([file])
+    expect(failing.code, failing.output).toBe(0)
+    await expect(dialog(page, "Can't open mended-outside")).toBeVisible()
+
+    fs.writeFileSync(file, MENDED)
+    const mended = await launchAgain([file])
+    expect(mended.code, mended.output).toBe(0)
+
+    await expect(runbookHeading(page, "Mended")).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+  })
+
   test("scrolls its errors alone in a small window, and tries once for a held Enter", async ({
     launch,
   }, testInfo) => {
