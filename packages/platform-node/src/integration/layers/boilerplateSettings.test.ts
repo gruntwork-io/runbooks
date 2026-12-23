@@ -448,6 +448,17 @@ const withDependency = (
 const DEPENDENCIES: ReadonlyArray<ConfigCase> = [
   { label: "a dependency as written", config: withDependency({}), valid: true },
   {
+    label: "a }] at the first column",
+    config: [
+      "variables: []",
+      "dependencies: [{",
+      "  name: dep, template-url: ./dep, output-folder: ./dep-out",
+      "}]",
+    ],
+    valid: true,
+  },
+  { label: "a bare --- at the end", config: [...withDependency({}), "---"], valid: true },
+  {
     label: "a dependency with no name",
     config: withDependency({ name: undefined }),
     valid: false,
@@ -943,4 +954,39 @@ describe("an unquoted default, as the form starts with it", () => {
       expect([printed(read), printed(read, ['Value="8"'])]).toEqual([undefined, "8"])
     })
   }
+})
+
+const AS_GO_YAML_READS = [
+  [
+    "a ] at the first column",
+    ["- name: Value", "  type: list", "  default: [", "    a, b", "]"],
+    "[a b]",
+  ],
+  ["a --- at the end", ["- name: Value", "  default: a", "---"], "a"],
+] as const
+
+describe("a boilerplate.yml that go-yaml reads and yaml alone doesn't", () => {
+  const LABELLED = [
+    "  - name: L",
+    "    type: enum",
+    "    options: [{value: a, label: A}]",
+    "    default: a",
+  ]
+
+  for (const [label, lines, text] of AS_GO_YAML_READS)
+    for (const rewritten of [false, true])
+      it(`${label}${rewritten ? ", in a file Runbooks rewrites" : ""}: the CLI renders what the form shows`, () => {
+        const config = [
+          "variables:",
+          ...(rewritten ? LABELLED : []),
+          ...lines.map((line) => (line === "]" || line === "---" ? line : `  ${line}`)),
+          "",
+        ].join("\n")
+        const fields = Result.getOrThrow(readBoilerplateFile("boilerplate.yml", config)).spec.fields
+        const start = fields.find((field) => field.name === "Value")?.default
+        expect([
+          asGoPrints(start),
+          printed(rewritten ? (boilerplateOptionsConfig(config) ?? "") : config),
+        ]).toEqual([text, text])
+      })
 })

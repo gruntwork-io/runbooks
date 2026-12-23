@@ -16,6 +16,22 @@ const NOT_TEXT =
   "A list or a map is used as a key, which Boilerplate refuses: write the key as text."
 
 describe("a list or a map used as a key in a boilerplate.yml", () => {
+  it("is quoted whole, at its place, after a bracket at the first column", () => {
+    expect(
+      problemsOf(
+        "variables:",
+        "  - name: Zones",
+        "    default: [",
+        "      a",
+        "]",
+        "  - name: Region",
+        "    default: {{ .N }}",
+      ),
+    ).toEqual([
+      [7, 14, `The \`default\` of the field "Region" is \`{{ .N }}\` ${as('default: "{{ .N }}"')}`],
+    ])
+  })
+
   it("is named at each place it is written, with its setting and its variable or dependency", () => {
     expect(
       problemsOf(

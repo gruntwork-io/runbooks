@@ -1,6 +1,6 @@
 import { Result } from "effect"
-import { type Document, isMap, isScalar, isSeq } from "yaml"
-import type { YamlDataProblem } from "../../document/yamlData.ts"
+import { type Document, isCollection, isMap, isScalar, isSeq, visit } from "yaml"
+import { parseYaml, type YamlDataProblem } from "../../document/yamlData.ts"
 import { writeOutAliases } from "./goAliases.ts"
 import { collectionKeys } from "./goKeys.ts"
 
@@ -181,4 +181,54 @@ export const readAsGoYaml = (doc: Document, text: string): ReadonlyArray<YamlDat
     return [{ message: "Its lists and maps are nested too deep to read.", offset: 0 }]
   if (read.success.length === 0) readSettings(doc)
   return read.success
+}
+
+const MARKER_LINE = /(?<![^\r\u2028\u2029])---(?:[ \t]+(?:#.*)?)?\r?$/
+const TAIL_LINE = /^(?:(?:---|\.\.\.)(?:[ \t]+(?:#.*)?)?| *(?:#.*)?)\r?$/
+
+const REFUSED_BY_GO_YAML = /[^\t\r\n\P{Cc}]|[\ufffe\uffff]/u
+
+const withoutEmptyDocuments = (text: string): string => {
+  const lines = text.split("\n")
+  let from = lines.length - 1
+  while (from > 0 && TAIL_LINE.test(lines[from] ?? "")) from--
+  let at = lines.slice(0, from).reduce((length, line) => length + line.length + 1, 0)
+  for (const line of lines.slice(from)) {
+    const marker = MARKER_LINE.exec(line)
+    if (marker !== null) {
+      const cut = at + marker.index
+      return REFUSED_BY_GO_YAML.test(text.slice(cut)) ? text : text.slice(0, cut)
+    }
+    at += line.length + 1
+  }
+  return text
+}
+
+const CLOSING_LINE = /^[\]}](?:[ \t]*[\]},])*(?:[ \t]+(?:#.*)?)?$/gm
+
+const INDENT = " ".repeat(200)
+
+function closeCollections(doc: Document, lines: ReadonlyMap<number, string>): boolean {
+  const ends = new Set<number>()
+  visit(doc, (_, node) => {
+    if (isCollection(node) && node.flow === true && node.range) ends.add(node.range[1] - 1)
+  })
+  return [...lines].every(([start, line]) =>
+    [...line.replace(/#.*/, "").matchAll(/[\]}]/g)].every(({ index }) => ends.has(start + index)),
+  )
+}
+
+export function parseForGoYaml(text: string) {
+  const first = withoutEmptyDocuments(text)
+  const parsed = parseYaml(first)
+  if (parsed.problems.length === 0) return { ...parsed, text: first }
+  const closing = new Map<number, string>()
+  const indented = first.replace(CLOSING_LINE, (line: string, at: number) => {
+    closing.set(at + (closing.size + 1) * INDENT.length, line)
+    return INDENT + line
+  })
+  const again = parseYaml(indented)
+  return again.problems.length === 0 && closeCollections(again.doc, closing)
+    ? { ...again, text: indented }
+    : { ...parsed, text: first }
 }

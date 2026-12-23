@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test"
 import { Result } from "effect"
 import { boilerplateOptionsConfig } from "./boilerplateOptions.ts"
 import { readBoilerplateConfig, readConfigFile } from "./config.ts"
+import { readBoilerplateFile } from "./formSpec.ts"
+import { parseForGoYaml } from "./goYaml.ts"
 
 const listed = (data: unknown, of: "template" | "dependency") => {
   const read = readBoilerplateConfig(data, of)
@@ -176,5 +178,171 @@ describe("a default as Boilerplate reads it", () => {
     expect(config.dependencies?.[0]?.variables?.[0]).toHaveProperty("default", {
       10: [8, "2001-12-14"],
     })
+  })
+})
+
+const valuesOf = (text: string) => {
+  const read = readConfigFile(text)
+  if (Result.isFailure(read)) return read.failure.map(({ line, message }) => `${line}: ${message}`)
+  const { variables = [], dependencies = [] } = read.success
+  return [
+    ...(variables ?? []).map((entry) => [entry.name, entry.default]),
+    ...(dependencies ?? []).map((entry) => [entry.name, entry["output-folder"]]),
+  ]
+}
+
+const VARIABLE = "variables:\n  - name: V\n    default: a\n"
+const LIST = "variables:\n  - name: V\n    type: list\n    default: "
+const MAP = "variables:\n  - name: V\n    type: map\n    default: "
+const PARTS = "template-url: ./parts, output-folder:"
+const A = [["V", "a"]]
+
+describe("a bracket at the first column of a boilerplate.yml", () => {
+  it.each([
+    ["}] after dependencies", `dependencies: [{\n  name: d, ${PARTS} ./o\n}]\n`, [["d", "./o"]]],
+    [
+      "} and ] on lines of their own",
+      `dependencies: [\n  {\n    name: d, ${PARTS} ./o\n}\n]\n`,
+      [["d", "./o"]],
+    ],
+    [
+      "}, between two entries",
+      `dependencies: [{\n  name: d, ${PARTS} ./o\n},\n  {name: e, ${PARTS} ./p}]\n`,
+      [
+        ["d", "./o"],
+        ["e", "./p"],
+      ],
+    ],
+    ["}] after variables", "variables: [{\n  name: V,\n  default: a\n}]\n", A],
+    ["a comment after }]", "variables: [{\n  name: V, default: a\n}] # ]\n", A],
+    ["a tab between } and ]", "variables: [{\n  name: V, default: a\n}\t]\n", A],
+    ["CRLF line ends", `dependencies: [{\r\n  name: d, ${PARTS} ./o\r\n}]\r\n`, [["d", "./o"]]],
+    ["a list in a block map", `${LIST}[\n      a, b\n]\n`, [["V", ["a", "b"]]]],
+    ["a map in a block map", `${MAP}{\n      k: v\n}\n`, [["V", { k: "v" }]]],
+    [
+      "a list three maps deep",
+      `${MAP}\n      x:\n        y: [\n          a\n]\n`,
+      [["V", { x: { y: ["a"] } }]],
+    ],
+    ["lists in a list", `${LIST}[[\n      a\n]\n]\n`, [["V", [["a"]]]]],
+    ["}}] of maps in a list", `${LIST}[{a: {\n      b: c\n}}]\n`, [["V", [{ a: { b: "c" } }]]]],
+    ["a list as an item of a block list", `${LIST}\n      - [\n          a\n]\n`, [["V", [["a"]]]]],
+    ["a text over two lines before ]", `${LIST}[a\n      b\n]\n`, [["V", ["a b"]]]],
+    [
+      "beside a block text that holds brackets",
+      "variables: [{name: V, default: a\n}]\nx: |\n  {\n  }\n",
+      A,
+    ],
+  ])("is read: %s", (_, text, values) => {
+    expect(valuesOf(text)).toEqual(values)
+  })
+
+  it.each([
+    ["a ] that closes nothing", `${VARIABLE}]\n`],
+    ["a ] under a text", "variables:\n  - name: V\n    default: a\n]\n"],
+    ["a ] too many", "variables: [\n  {name: V}\n]\n]\n"],
+    ["a } for a [", "variables: [\n  {name: V}\n}\n"],
+    ["a list left open", "variables: [{\n  name: V\n}\n"],
+    ["a ] under a block text", "variables:\n  - name: V\n    default: |\n      a\n]\n"],
+    ["a ] in a quoted text over two lines", `${VARIABLE.replace("a\n", '"a\n]\n      b"\n')}`],
+    ["a ] that makes the list a key", `${LIST}[\n      a\n]: b\n`],
+    ["a text at the first column", "variables: [\n{name: V}\n]\n"],
+    ["a ] under a text, beside a list closed at the first column", `x: [\n  a\n]\ny: b\n]\n`],
+  ])("is refused: %s", (_, text) => {
+    expect(Result.isFailure(readConfigFile(text))).toBe(true)
+  })
+})
+
+describe("text beside a bracket at the first column", () => {
+  it("keeps a ] in a block text", () => {
+    const text = `${VARIABLE.replace("a\n", "|\n      a\n      ]\n")}x: [\n  y\n]\n`
+    expect(valuesOf(text)).toEqual([["V", "a\n]\n"]])
+  })
+
+  it.each([
+    ["a byte order mark in a comment", "variables: [{name: V\n}]\n# \uFEFF\n", [3, 3]],
+    ["U+2028 after a last ---", `${VARIABLE}---\n# \u2028\n`, [5, 3]],
+  ])("places %s where it is written", (_, text, place) => {
+    const read = readConfigFile(text)
+    expect(Result.isFailure(read) && [read.failure[0].line, read.failure[0].column]).toEqual(place)
+  })
+
+  it("places the warning of a number default where it is written", () => {
+    const text = `${LIST}[\n      x\n]\n  - name: W\n    default: 1_000\n`
+    const { warnings } = Result.getOrThrow(readBoilerplateFile("boilerplate.yml", text))
+    expect(warnings).toMatchObject([{ line: 8, column: 5, code: "numberDefault" }])
+    expect(warnings[0]?.message).toContain("is written `1_000`")
+  })
+})
+
+describe("the markers cut from the end of a boilerplate.yml", () => {
+  const many = "---\n".repeat(80_000)
+
+  it.each([
+    ["", ""],
+    ["a\n", "a\n"],
+    ["a\n---", "a\n"],
+    ["a\n---\n\n# c\n  \n", "a\n"],
+    ["a\n# c\n---\n", "a\n# c\n"],
+    ["---\na\n---\n...\n", "---\na\n"],
+    ["a\n...\n", "a\n...\n"],
+    ["a\n---x\n", "a\n---x\n"],
+    ["a\n--- #\r\n", "a\n"],
+    ["a\r---\n", "a\r"],
+    ["a\u2028---\u2028---\n", "a\u2028---\u2028"],
+    ["a --- \n---\n", "a --- \n"],
+    ["a\n---\nb\n---\n", "a\n---\nb\n"],
+    ["a\n---\n\t\n", "a\n---\n\t\n"],
+    ["a\n---\n...x\n", "a\n---\n...x\n"],
+    ["a\n---\n# \u0001\n", "a\n---\n# \u0001\n"],
+    [`${many}a`, `${many}a`],
+    [`a\n${many}`, "a\n"],
+  ])("leaves %#", (text, left) => {
+    expect(parseForGoYaml(text).text).toBe(left)
+  })
+})
+
+describe("a --- that ends a boilerplate.yml", () => {
+  it.each([
+    ["bare", "---\n"],
+    ["with no line end", "---"],
+    ["with spaces and a tab", "--- \t\n"],
+    ["with a comment", "--- # c\n"],
+    ["with empty lines after it", "---\n\n   \n"],
+    ["with CRLF line ends", "---\r\n"],
+    ["with a comment in the next line", "---\n  # c"],
+    ["twice", "---\n---\n"],
+    ["before ...", "---\n... # c\n"],
+    ["after ...", "...\n---\n"],
+  ])("is read: %s", (_, end) => {
+    expect(valuesOf(VARIABLE + end)).toEqual(A)
+  })
+
+  it.each([
+    [
+      "a block text",
+      "variables:\n  - name: V\n    default: |+\n      a\n\n---\n",
+      [["V", "a\n\n"]],
+    ],
+    ["a list in [ ]", "variables: [{name: V, default: a}]\n---\n", A],
+    ["a --- that starts the file", `---\n${VARIABLE}---\n`, A],
+    ["nothing but another ---", "---\n---\n", []],
+  ])("is read after %s", (_, text, values) => {
+    expect(valuesOf(text)).toEqual(values)
+  })
+
+  it.each([
+    ["a second document", `${VARIABLE}---\nvariables: []\n`],
+    ["a second document of null", `${VARIABLE}---\nnull\n`],
+    ["a value after ---", `${VARIABLE}--- x\n`],
+    ["an empty first document", `---\n---\n${VARIABLE}`],
+    ["a text after ...", `${VARIABLE}...\nx: 1\n`],
+    ["a line a tab indents", `${VARIABLE}---\n\t# c\n`],
+    ["a control character in a comment", `${VARIABLE}--- # \u0001\n`],
+    ["U+FFFF in a comment", `${VARIABLE}---\n# \uffff\n`],
+    ["a quote left open before it", 'variables:\n  - name: V\n    default: "a\n---\n'],
+    ["a list left open before it", "variables: [{name: V}\n---\n"],
+  ])("is refused with %s", (_, text) => {
+    expect(Result.isFailure(readConfigFile(text))).toBe(true)
   })
 })
