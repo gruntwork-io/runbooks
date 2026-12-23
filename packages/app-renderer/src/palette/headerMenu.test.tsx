@@ -60,13 +60,16 @@ const DOCUMENT = {
   warnings: [],
 }
 
-async function app({ runbook = false }: { readonly runbook?: boolean } = {}) {
+async function app({
+  runbook = false,
+  trusted = true,
+}: { readonly runbook?: boolean; readonly trusted?: boolean } = {}) {
   const main = fakeMain(
     (tag) => {
       if (tag === "ListSessions") return runbook ? [SUMMARY] : []
       if (tag === "ListSavedSessions") return { sessions: [], more: false }
       if (tag === "GetDocument") return DOCUMENT
-      if (tag === "GetSession") return SESSION
+      if (tag === "GetSession") return { ...SESSION, trust: { trusted, hash: HASH } }
       if (tag === "GetSettings") return SETTINGS_VIEW
       if (tag === "SendAppCommand") return null
       return undefined
@@ -112,11 +115,11 @@ async function windowCommand(main: FakeMain, command: WindowCommand) {
   })
 }
 
-async function streamSettings(main: FakeMain, theme: string) {
+async function streamSettings(main: FakeMain, theme: string, others: object = {}) {
   await waitFor(() => expect(main.asked.some(({ tag }) => tag === "WatchSettings")).toBe(true))
   await act(async () => {
     main.stream("WatchSettings", [
-      { ...SETTINGS_VIEW, settings: { ...SETTINGS_VIEW.settings, theme } },
+      { ...SETTINGS_VIEW, settings: { ...SETTINGS_VIEW.settings, ...others, theme } },
     ])
     await new Promise((resolve) => {
       setTimeout(resolve, 10)
@@ -191,26 +194,24 @@ describe("the Header menu", () => {
       "ReloadCtrl+R (disabled)",
       "Close RunbookCtrl+Shift+W (disabled)",
       "separator",
-      "Download logs (Raw) (disabled)",
-      "Download logs (JSON) (disabled)",
-      "separator",
       "Switch Session…",
       "Rename Session (disabled)",
       "Start New Session (disabled)",
-      "separator",
-      "Custom CA Certificate…",
-      "AI Agent Access…",
-      "separator",
-      "Light",
-      "Dark",
-      "System",
-      "separator",
-      "Instruction mode (disabled)",
       "separator",
       "Auto-accept (disabled)",
       "Always use the template'sdefault (disabled)",
       "Always use mine (disabled)",
       "Ask me (disabled)",
+      "separator",
+      "Light",
+      "Dark",
+      "System",
+      "Instruction mode (disabled)",
+      "Custom CA Certificate…",
+      "AI Agent Access…",
+      "separator",
+      "Download All Logs (Text) (disabled)",
+      "Download All Logs (JSON) (disabled)",
     ])
   })
 
@@ -228,10 +229,72 @@ describe("the Header menu", () => {
       "Close RunbookCtrl+Shift+W",
       "separator",
     ])
-    expect(items().slice(11, 14)).toEqual([
-      "Switch Session…",
-      "Rename Session",
-      "Start New Session",
+    expect(items().slice(8, 11)).toEqual(["Switch Session…", "Rename Session", "Start New Session"])
+  })
+
+  it("has the theme as a group named Theme, and says under Instruction mode, as its description only, what it does", async () => {
+    const user = userEvent.setup()
+    await app()
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    const theme = screen.getByRole("group", { name: "Theme" })
+    expect(
+      [...theme.querySelectorAll('[role="menuitemradio"]')].map((each) => each.textContent),
+    ).toEqual(["Light", "Dark", "System"])
+    const instruction = screen.getByRole("menuitemcheckbox", { name: "Instruction mode" })
+    const line = globalThis.document.getElementById(instruction.getAttribute("aria-describedby")!)!
+    expect(line.textContent).toBe("Show commands to run yourself. Runbooks runs nothing.")
+    expect(line.getAttribute("aria-hidden")).toBe("true")
+    expect(line.getAttribute("role")).toBeNull()
+  })
+
+  it("ticks Instruction mode while it is on", async () => {
+    const user = userEvent.setup()
+    const main = await app()
+    await streamSettings(main, "light", { instructionMode: true })
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    const instruction = screen.getByRole("menuitemcheckbox", { name: "Instruction mode" })
+    expect(instruction.getAttribute("aria-checked")).toBe("true")
+  })
+
+  it("goes down through the themes like rows, past the line, and Left and Right stop at Light and System", async () => {
+    const user = userEvent.setup()
+    const main = await app()
+    await streamSettings(main, "light")
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    act(() => screen.getByRole("menuitemradio", { name: "Light" }).focus())
+    const after = async (keys: string) => {
+      await user.keyboard(keys)
+      await settle()
+      return focusedText()
+    }
+    expect(await after("{ArrowLeft}")).toBe("Light")
+    expect(await after("{ArrowRight}")).toBe("Dark")
+    expect(await after("{ArrowRight}")).toBe("System")
+    expect(await after("{ArrowRight}")).toBe("System")
+    expect(await after("{ArrowLeft}")).toBe("Dark")
+    expect(await after("{ArrowDown}")).toBe("System")
+    expect(await after("{ArrowDown}")).toBe("Instruction mode")
+    expect(await after("{ArrowDown}")).toBe("Custom CA Certificate…")
+    expect(await after("{ArrowUp}{ArrowUp}{ArrowUp}")).toBe("Dark")
+    fireEvent.keyDown(globalThis.document.activeElement!, { key: "ArrowRight", repeat: true })
+    expect(focusedText()).toBe("System")
+  })
+
+  it.each([
+    ["before trust", false],
+    ["with trust", true],
+  ])("offers every item of a runbook's %s", async (_, trusted) => {
+    const user = userEvent.setup()
+    await app({ runbook: true, trusted })
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    expect(items().filter((item) => item.endsWith("(disabled)"))).toEqual([
+      "Auto-accept (disabled)",
+      "Always use the template'sdefault (disabled)",
+      "Always use mine (disabled)",
+      "Ask me (disabled)",
+      "Instruction mode (disabled)",
+      "Download All Logs (Text) (disabled)",
+      "Download All Logs (JSON) (disabled)",
     ])
   })
 

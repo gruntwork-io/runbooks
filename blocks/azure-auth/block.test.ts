@@ -932,10 +932,44 @@ describe("the tenants a task names in envFrom, checked against the block that li
         "envFrom names a block twice",
         'envFrom={["az-one", { id: "az_one", tenants: ["landing zone"] }]} azureTenants={["billing"]}',
       ],
+      ["an entry of envFrom is an expression", 'envFrom={["pick", X]} azureTenants={["billing"]}'],
+      ["envFrom is an expression", 'envFrom={X} azureTenants={["billing"]}'],
+      [
+        "envFrom holds a template string with a value",
+        'envFrom={["pick", `${X}`]} azureTenants={["billing"]}',
+      ],
+      ["envFrom holds a spread", 'envFrom={["pick", ...X]} azureTenants={["billing"]}'],
+      ["envFrom is a regular expression", 'envFrom={/pick/} azureTenants={["billing"]}'],
+      ["another older prop is an expression", 'githubAuthId={X} azureTenants={["billing"]}'],
     ])("prints no envFrom that would lose a source, as when %s", (_, written) => {
       const errors = errorsIn(CLOUD, PICK, `<Needy id="a" ${written} />`)
       expect(errors.filter(({ prop }) => prop === "azureTenants").map((e) => e.message)).toEqual([
         NAME_IT,
+      ])
+    })
+
+    it.each([
+      ["in the wrong case", "AZ-ONE"],
+      ["that isn't on the page", "nothing"],
+    ])("leaves an azureAuthId %s out of the envFrom to write", (_, id) => {
+      const errors = errorsIn(CLOUD, `<Needy id="a" azureAuthId="${id}" azureTenants="billing" />`)
+      expect(errors.filter(({ prop }) => prop === "azureTenants").map((e) => e.message)).toEqual([
+        '`azureTenants` is part of `envFrom` now. In place of `azureAuthId` and `azureTenants`, write envFrom={[{ id: "az-one", tenants: ["billing"] }]}.',
+      ])
+    })
+
+    it.each([
+      ["envFrom", 'envFrom={["nothing"]}', "`envFrom` and `azureTenants`"],
+      ["another older prop", 'githubAuthId="nothing"', "`githubAuthId` and `azureTenants`"],
+      [
+        "envFrom and azureAuthId",
+        'envFrom="nothing" azureAuthId="nothing"',
+        "`envFrom`, `azureAuthId` and `azureTenants`",
+      ],
+    ])("keeps an id no block has that %s names", (_, written, replaced) => {
+      const errors = errorsIn(CLOUD, `<Needy id="a" ${written} azureTenants="billing" />`)
+      expect(errors.filter(({ prop }) => prop === "azureTenants").map((e) => e.message)).toEqual([
+        `\`azureTenants\` is part of \`envFrom\` now. In place of ${replaced}, write envFrom={["nothing", { id: "az-one", tenants: ["billing"] }]}.`,
       ])
     })
 

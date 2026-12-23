@@ -1123,8 +1123,13 @@ test("in a narrow window, new files put a blue number on the Files button, which
   await expect(badgeOf(page)).toHaveText("3", { timeout: 30_000 })
   await expect(badgeOf(page)).toHaveAttribute("data-tone", "unreviewed")
   await says(page, "Show files. 3 of 3 not reviewed")
-  await filesButton(page).hover()
-  await expect(page.getByRole("tooltip")).toHaveText("Show files. 3 of 3 not reviewed")
+  // Under X another worker's window can take the pointer, and the tooltip with it.
+  await expect(async () => {
+    await filesButton(page).hover()
+    await expect(page.getByRole("tooltip")).toHaveText("Show files. 3 of 3 not reviewed", {
+      timeout: 2000,
+    })
+  }).toPass({ timeout: 30_000 })
   await expect(runbookPane(page)).toBeVisible()
   await expect(filesPanel(page)).toBeHidden()
   const before = await scrolledTop(page)

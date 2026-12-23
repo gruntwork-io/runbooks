@@ -170,17 +170,19 @@ test.describe("the trust notice", () => {
 
     const palette = first.page.getByRole("dialog", { name: "Command Palette" })
     const forget = palette.getByRole("option", {
-      name: /Forget trust in this runbook and its saved sessions/,
+      name: /Stop Trusting This Runbook/,
     })
     await first.page.keyboard.press("ControlOrMeta+k")
     await expect(palette.getByRole("combobox")).toBeFocused()
+    await first.page.keyboard.type("forget trust in this runbook and its saved sessions")
+    await expect(forget).toContainText("This session stays trusted")
     await forget.click()
     await expect(palette).toHaveCount(0)
     const block = first.page.getByRole("region", { name: "<Command> block" })
     await expect(block.getByRole("button", { name: "Run" })).toBeVisible()
     await first.page.keyboard.press("ControlOrMeta+k")
     await expect(palette.getByRole("combobox")).toBeFocused()
-    await first.page.keyboard.type("Forget trust")
+    await first.page.keyboard.type("forget trust")
     await expect(forget).toHaveCount(0)
     await first.app.close()
 

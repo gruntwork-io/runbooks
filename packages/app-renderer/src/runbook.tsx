@@ -3,7 +3,7 @@ import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { PagesContext } from "./blockLink.tsx"
 import { useHere } from "./contents/here.ts"
-import { contentsRowsOf } from "./contents/rows.ts"
+import { allRowsOf, contentsRowsOf } from "./contents/rows.ts"
 import {
   useBlockViews,
   useDocument,
@@ -96,13 +96,10 @@ export function Runbook({
   })
   const shownViews = useShownViews()
   const listed = shownSections(sections.list, shownViews, instructionMode)
-  usePublished(
-    "navigation",
-    navigationOf(listed, pages.moves, pages.pages, document, sections.blocks),
-  )
+  usePublished("navigation", navigationOf(pages.moves, pages.pages, document, sections.blocks))
   const progress = useProgress(opened)
   const next = useNext(document, progress)
-  const rows = contentsRowsOf({
+  const rowsSource = {
     document,
     sections,
     listed,
@@ -111,7 +108,9 @@ export function Runbook({
     shownViews,
     chapter: pages.moves?.current ?? 0,
     next: next?._tag === "Step" ? next.step.index : undefined,
-  })
+  }
+  const rows = contentsRowsOf(rowsSource)
+  usePublished("allRows", () => allRowsOf(rowsSource))
   const here = useHere(article, rows)
   usePublished("contents", rows === undefined ? undefined : { rows, here })
   return (

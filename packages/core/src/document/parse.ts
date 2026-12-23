@@ -14,6 +14,7 @@ import {
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
+import { keepWholeNumbers } from "../domain/boilerplate/goYaml.ts"
 import { nodeAt, parseYaml, writtenIn, yamlData } from "./yamlData.ts"
 import {
   BlockId,
@@ -190,6 +191,8 @@ interface TargetList {
   readonly tag: string
   readonly list: string
   readonly before: string | undefined
+  /** The older prop that names the sign-in block with this list. */
+  readonly signInProp: string | undefined
 }
 
 function targetListsOf(registry: Registry): ReadonlyArray<TargetList> {
@@ -198,7 +201,14 @@ function targetListsOf(registry: Registry): ReadonlyArray<TargetList> {
     const reach = reachOf(block)
     return reach === undefined
       ? []
-      : [{ tag: block.name, list: reach.prop, before: reach.taskPropBefore }]
+      : [
+          {
+            tag: block.name,
+            list: reach.prop,
+            before: reach.taskPropBefore,
+            signInProp: block.class === "credential" ? block.taskProp?.name : undefined,
+          },
+        ]
   })
 }
 
@@ -385,6 +395,8 @@ class Parse {
   private readonly pastInputs = new Set<number>()
   private inputsRead = 0
   private readonly refused = new Set<MdxNode>()
+  /** The names of each block's props whose values it couldn't take, so they aren't written. */
+  private readonly leftOut = new Map<number, ReadonlySet<string>>()
   private topLevel: ReadonlySet<MdxNode> = new Set()
   private readonly named: NamedFile[] = []
   private readonly further = new Map<number, Further>()
@@ -884,6 +896,9 @@ class Parse {
     const unread =
       this.wrongShared.get(index)?.has("envFrom") === true ||
       new Set(ids).size < ids.length ||
+      [...(this.leftOut.get(index) ?? [])].some(
+        (prop) => prop === "envFrom" || this.taskProps.has(prop),
+      ) ||
       aliases.some(
         ({ at: { value } }) => typeof value !== "string" || Option.isNone(blockIdOf(value)),
       )
@@ -895,7 +910,15 @@ class Parse {
       return message.length < MAX_MOVED_MESSAGE ? message : nameIt(["<name>"])
     }
     if (only === undefined || others.length > 0 || unread) return inGeneral()
-    const all = named.length > 0 ? (entries ?? []) : [...(entries ?? []), { id: only }]
+    const kept = new Set(
+      [
+        written.get("envFrom"),
+        ...aliases.filter(({ prop }) => prop.name !== moved.signInProp).map((alias) => alias.at),
+      ].flatMap((from) => [...idsAsWritten(from).keys()]),
+    )
+    // An id the sign-in's older prop names that is no block's would sit beside the real one.
+    const sources = (entries ?? []).filter(({ id }) => kept.has(id) || at(id) !== undefined)
+    const all = named.length > 0 ? sources : [...sources, { id: only }]
     // A list `said` would cut or mark can't be printed to be pasted.
     if (all.some(({ needs }) => needs !== undefined && said(needs.list) !== needs.list))
       return inGeneral()
@@ -2047,9 +2070,12 @@ class Parse {
     const written = new Map<string, Written>()
     for (const attribute of node.attributes ?? []) {
       if (attribute.type !== "mdxJsxAttribute" || !attribute.name) continue
-      if (this.refused.has(attribute)) continue
       const value = attributeValue(attribute.value)
       const span = spanOf(attribute)
+      if (this.refused.has(attribute) || value === undefined) {
+        this.leftOut.set(index, new Set([...(this.leftOut.get(index) ?? []), attribute.name]))
+      }
+      if (this.refused.has(attribute)) continue
       if (value === undefined) {
         this.error(
           "badProp",
@@ -2133,7 +2159,7 @@ class Parse {
       )
       return false
     }
-    const data = yamlData(doc)
+    const data = Result.flatMap(keepWholeNumbers(doc), () => yamlData(doc))
     if (Result.isFailure(data)) {
       this.error(
         "badChildren",

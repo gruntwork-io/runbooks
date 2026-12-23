@@ -489,7 +489,7 @@ test.describe("Chapter in the window", () => {
     await goToFromPalette(page, "go to chapter", "operate")
     await opened("Chapter 3 of 4 · Operate")
 
-    await goToFromPalette(page, "jump to section", "rollback")
+    await goToFromPalette(page, "jump to section or step", "rollback")
     const heading = page.getByRole("heading", { name: "Rollback plan" })
     await expect.poll(() => belowBar(page, heading)).toBe(8)
 
@@ -551,6 +551,37 @@ test.describe("Chapter in the window", () => {
       await expect(page.getByText("Line 30 about what follows the chapters.")).toBeInViewport()
       expect((await boxOf(bar)).y - (await boxOf(paneOf(page))).y).toBeCloseTo(0, 0)
     })
+  })
+
+  test("a chapter opened while the page still scrolls to a step stops below the bar", async ({
+    launch,
+  }, testInfo) => {
+    const FAR = [
+      "# Far steps",
+      lines("the introduction", 6),
+      chapterOf("Near", lines("near", 40), step("far"), lines("after it", 40)),
+      chapterOf("Next", lines("next", 40)),
+    ].join("\n\n")
+    const { app, page } = await launch({ args: [writtenIn(testInfo.outputPath("far"), FAR)] })
+    await resizeMainWindow(app, 1280, 900)
+    await expectCleanRunbook(page)
+    await trust(page)
+    const next = barOf(page).getByRole("button", { name: /^Next chapter/ })
+    await goToChapter(page, "Next")
+    await introButton(page).click()
+    await goToChapter(page, "Near")
+    for (const after of [100, 200, 300, 400]) {
+      await page
+        .getByRole("banner")
+        .getByRole("button", { name: /next step/i })
+        .click()
+      await page.waitForTimeout(after)
+      await next.evaluate((button) => button.focus({ preventScroll: true }))
+      await page.keyboard.press("Enter")
+      await expect(shownChapter(page)).toBeFocused()
+      await page.waitForTimeout(500)
+      expect(await belowBar(page, shownChapter(page)), `${after} ms after the jump`).toBe(8)
+    }
   })
 
   test("the page doesn't move when a button in the chapter bar gets the focus, and Enter held on › goes one chapter on", async ({
@@ -808,7 +839,7 @@ test.describe("Chapter in the window", () => {
     await onTo(page, "Build")
     await introButton(page).click()
     await expect(heading).toBeHidden()
-    await goToFromPalette(page, "Jump to section", "Who to ask")
+    await goToFromPalette(page, "Jump to Section or Step", "Who to ask")
     await expect(introButton(page)).toHaveAttribute("aria-expanded", "true")
     await expect.poll(() => belowBar(page, heading)).toBe(8)
   })

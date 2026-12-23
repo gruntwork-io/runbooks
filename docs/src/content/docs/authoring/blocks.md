@@ -69,7 +69,7 @@ A block's `description` is inline markdown, as is each text prop that says so in
 
 ## Progress
 
-The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count beside the runbook's name, such as "2 of 5 steps done", says how many steps are done. The count shows at every width, and a narrower title bar writes it "2/5". While a step is running, the count has a spinner. After a jump, by **Next step**, **Jump to section**, a chapter's bar, Contents or links, or a link to a block, a screen reader hears where the user is among the steps, with the step's title, such as "At step 3 of 5: Publish the new key", "Before step 3 of 5" or "After step 5 of 5".
+The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count beside the runbook's name, such as "2 of 5 steps done", says how many steps are done. The count shows at every width, and a narrower title bar writes it "2/5". While a step is running, the count has a spinner. After a jump, by **Next step**, **Jump to Section or Step…**, a chapter's bar, Contents or links, or a link to a block, a screen reader hears where the user is among the steps, with the step's title, such as "At step 3 of 5: Publish the new key", "Before step 3 of 5" or "After step 5 of 5".
 
 Clicking the count, or pressing **Cmd+B** on macOS or **Ctrl+B** on Windows and Linux, opens **Contents**. It lists the runbook's chapters, headings and steps with how each step stands, marks the one **Next step** goes to, and goes to the one picked. A step that waits says why when the pointer is on it, and to a screen reader.
 

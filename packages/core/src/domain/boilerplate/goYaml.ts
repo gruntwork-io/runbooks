@@ -1,5 +1,5 @@
 import { Result } from "effect"
-import { type Document, isCollection, isMap, isScalar, isSeq, visit } from "yaml"
+import { type Document, isCollection, isMap, isScalar, isSeq, visit, type YAMLMap } from "yaml"
 import { parseYaml, type YamlDataProblem } from "../../document/yamlData.ts"
 import { writeOutAliases } from "./goAliases.ts"
 import { collectionKeys } from "./goKeys.ts"
@@ -89,27 +89,48 @@ const asText = (node: unknown): void => {
 const asInteger = (node: unknown): void =>
   reread(node, (source) => integerIn(source) ?? new Unquoted(source))
 
-const goValue = (source: string, value: unknown): unknown => {
+type Held = (whole: bigint) => number | string
+
+const heldWhole: Held = (whole) =>
+  String(Number(whole)) === String(whole) ? Number(whole) : String(whole)
+
+/** Text only where the variable holds text, or where a number too large to hold exactly is told to the person. */
+const heldIn = (variable: YAMLMap): Held => {
+  const type = variable.get("type")
+  const holdsNumbers =
+    type === "map" ||
+    type === "float" ||
+    (type === "list" && (variable.get("x-options") ?? null) === null)
+  return holdsNumbers ? Number : heldWhole
+}
+
+/** Reads each scalar under a node. A map's key is text, so it keeps its digits. */
+const walk = (node: unknown, held: Held, scalar: (node: unknown, held: Held) => void): void => {
+  if (isSeq(node)) return node.items.forEach((item) => walk(item, held, scalar))
+  if (isMap(node))
+    return node.items.forEach(({ key, value }) => {
+      walk(key, heldWhole, scalar)
+      walk(value, held, scalar)
+    })
+  scalar(node, held)
+}
+
+const goValue = (source: string, value: unknown, held: Held): unknown => {
   if (isDate(source)) return source
   const plain = source.replaceAll("_", "")
   const whole = wholeNumber(plain)
   if (whole === undefined) return FLOAT.test(plain) ? Number(plain) : value
-  return Number.isSafeInteger(Number(whole)) ? Number(whole) : String(whole)
+  return held(whole)
 }
 
-const asValue = (node: unknown): void => {
-  if (isSeq(node)) return node.items.forEach(asValue)
-  if (isMap(node))
-    return node.items.forEach(({ key, value }) => {
-      asValue(key)
-      asValue(value)
-    })
-  reread(node, goValue)
-}
+const inFile = (node: unknown, held: Held): void =>
+  reread(node, (source, value) => goValue(source, value, held))
+
+const asValue = (node: unknown): void => walk(node, heldWhole, inFile)
 
 const renumberText = (node: unknown): void => {
   if (isScalar(node) && typeof node.value === "string")
-    reread(node, (source, value) => String(goValue(source, value)))
+    reread(node, (source, value) => String(goValue(source, value, heldWhole)))
 }
 
 const choices =
@@ -126,27 +147,28 @@ const asConditions = (node: unknown): void => {
 }
 
 type Reading = (node: unknown) => void
+type Setting = (node: unknown, variable: YAMLMap) => void
 
-const VARIABLE: Readonly<Record<string, Reading>> = {
+const VARIABLE: Readonly<Record<string, Setting>> = {
   name: asText,
   description: asText,
   order: asInteger,
   options: choices(asValue),
-  default: asValue,
+  default: (node, variable) => walk(node, heldIn(variable), inFile),
   "x-options": choices(renumberText),
   "x-schema": asValue,
   "x-show-when": asConditions,
 }
 
 const eachOf =
-  (settings: Readonly<Record<string, Reading>>): Reading =>
+  (settings: Readonly<Record<string, Setting>>): Reading =>
   (list) => {
     if (!isSeq(list)) return
     for (const entry of list.items)
       if (isMap(entry))
         for (const { key, value } of entry.items)
           if (isScalar(key) && Object.hasOwn(settings, String(key.value)))
-            settings[String(key.value)]?.(value)
+            settings[String(key.value)]?.(value, entry)
   }
 
 const SETTINGS: Readonly<Record<string, Reading>> = {
@@ -164,12 +186,45 @@ const SETTINGS: Readonly<Record<string, Reading>> = {
   skip_files: eachOf({ path: asText, not_path: asText, if: asText }),
 }
 
-const readSettings = (doc: Document): void => {
+const readSettings = (doc: Document, settings: Readonly<Record<string, Reading>>): void => {
   if (!isMap(doc.contents)) return
   for (const { key, value } of doc.contents.items)
-    if (isScalar(key) && Object.hasOwn(SETTINGS, String(key.value)))
-      SETTINGS[String(key.value)]?.(value)
+    if (isScalar(key) && Object.hasOwn(settings, String(key.value)))
+      settings[String(key.value)]?.(value)
 }
+
+const TOO_DEEP: YamlDataProblem = {
+  message: "Its lists and maps are nested too deep to read.",
+  offset: 0,
+}
+
+const keepDigits = (node: unknown, held: Held): void => {
+  if (!isScalar(node)) return
+  const { type, value, source } = node
+  if (type !== "PLAIN" || typeof value !== "number" || source === undefined) return
+  const whole = wholeNumber(source)
+  if (whole !== undefined && Number(whole) === value) node.value = held(whole)
+}
+
+const withDigits = (node: unknown): void => walk(node, heldWhole, keepDigits)
+
+const BLOCK_SETTINGS: Readonly<Record<string, Reading>> = {
+  variables: eachOf({
+    default: (node, variable) => walk(node, heldIn(variable), keepDigits),
+    options: (node) => {
+      if (isSeq(node)) node.items.forEach((item) => keepDigits(item, heldWhole))
+    },
+    "x-schema": withDigits,
+    "x-show-when": withDigits,
+  }),
+}
+
+/** For YAML read as YAML 1.2: in a variable's values, a whole number a JavaScript number would change keeps its digits where text is held. */
+export const keepWholeNumbers = (doc: Document): Result.Result<void, YamlDataProblem> =>
+  Result.mapError(
+    Result.try(() => readSettings(doc, BLOCK_SETTINGS)),
+    () => TOO_DEEP,
+  )
 
 /** Makes the document hold what go-yaml reads in the text, or gives what go-yaml would refuse or read as different data. */
 export const readAsGoYaml = (doc: Document, text: string): ReadonlyArray<YamlDataProblem> => {
@@ -177,9 +232,8 @@ export const readAsGoYaml = (doc: Document, text: string): ReadonlyArray<YamlDat
     const unlike = writeOutAliases(doc, text)
     return unlike === undefined ? collectionKeys(doc, text) : [unlike]
   })
-  if (Result.isFailure(read))
-    return [{ message: "Its lists and maps are nested too deep to read.", offset: 0 }]
-  if (read.success.length === 0) readSettings(doc)
+  if (Result.isFailure(read)) return [TOO_DEEP]
+  if (read.success.length === 0) readSettings(doc, SETTINGS)
   return read.success
 }
 

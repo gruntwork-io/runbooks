@@ -230,6 +230,7 @@ interface Credential {
   switchChoices: ReadonlyArray<LevelChoice>
   spare: Array<Opened>
   looking: boolean
+  checkingSaved: boolean
   sourceSecrets: ReadonlySet<string>
   acting: boolean
   actedAt: number | undefined
@@ -1157,6 +1158,8 @@ export interface Credentials {
   readonly waitingFor: (index: number) => BlockId | undefined
   /** Whether it holds a saved login, which it signs in with again once trusted. */
   readonly comesBack: (index: number) => boolean
+  /** Whether the login it `comesBack` with is checked now. It isn't signed in yet. */
+  readonly checkingSavedLogin: (index: number) => boolean
   readonly enter: (
     startWith: (index: number) => HeldRequest | undefined,
     emit: (event: EngineEvent) => void,
@@ -1182,6 +1185,11 @@ export interface Credentials {
   readonly sourceSecrets: (index: number) => ReadonlySet<string>
   readonly actedAt: (index: number) => number | undefined
   readonly outputs: (index: number) => ReadonlyMap<string, Held<string>> | undefined
+  /** The outputs of the saved login it `comesBack` with, under the request it would start with. */
+  readonly savedOutputs: (
+    index: number,
+    request: HeldRequest | undefined,
+  ) => ReadonlyMap<string, Held<string>> | undefined
   readonly reload: (
     next: ReadonlyArray<CredentialSlot>,
     kept: ReadonlySet<BlockId>,
@@ -1251,6 +1259,7 @@ export function makeCredentials(
     switchChoices: [],
     spare: [],
     looking: false,
+    checkingSaved: false,
     sourceSecrets: new Set(),
     acting: false,
     actedAt: undefined,
@@ -1907,6 +1916,13 @@ export function makeCredentials(
             : Effect.sync(() => afterError(credential, errorOf(cause))),
         ),
         Effect.flatMap((next) => record(credential, turn, next)),
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            // A session closed midway keeps the login, and checks it when it is next open.
+            const closed = Exit.hasInterrupts(exit) && credential.turn === turn
+            if (!closed) credential.checkingSaved = false
+          }),
+        ),
         Effect.ensuring(closeSpare(credential)),
         Effect.ensuring(Effect.sync(() => settled.openUnsafe())),
         Effect.andThen(watch(credential, turn)),
@@ -2289,6 +2305,7 @@ export function makeCredentials(
     resuming.delete(id)
     if (saved === undefined || saved.provider !== block.provider)
       return Effect.succeed(Option.none())
+    credential.checkingSaved = true
     const values = Object.fromEntries(
       Object.entries(saved.values).map(([name, { value, secret }]) => [
         name,
@@ -2384,6 +2401,11 @@ export function makeCredentials(
           credential.choices = yield* listChoices(credential, yield* opening)
           return login.value
         }
+        if (credential.checkingSaved)
+          yield* host.update((emit) => {
+            credential.checkingSaved = false
+            emit({ _tag: "SavedLoginRefused", block: credential.slot.id })
+          })
         const found = yield* walk(credential, opening, turn).pipe(
           Effect.tapError((error) => relistAfter(credential, opening, error)),
         )
@@ -3657,12 +3679,18 @@ export function makeCredentials(
     )
   }
 
+  const comesBack = (index: number) => {
+    const { id, block } = at(index).slot
+    return resuming.get(id)?.provider === block.provider
+  }
+
   return {
     stateOf: (index) => at(index).state,
     shown: shownFor,
-    comesBack: (index) => {
-      const { id, block } = at(index).slot
-      return resuming.get(id)?.provider === block.provider
+    comesBack,
+    checkingSavedLogin: (index) => {
+      const { state, checkingSaved } = at(index)
+      return state?._tag === "Detecting" && (checkingSaved || comesBack(index))
     },
 
     refusal: (index, action, origin) => {
@@ -3795,6 +3823,16 @@ export function makeCredentials(
       return env === undefined
         ? undefined
         : outputsIn(credential.slot, env, heldValuesOf(credential))
+    },
+
+    savedOutputs: (index, request) => {
+      const credential = at(index)
+      const saved = resuming.get(credential.slot.id)
+      if (saved === undefined) return undefined
+      return outputsIn(credential.slot, savedReady(saved).env, [
+        ...heldValuesOf({ ...credential, request }),
+        ...(saved.sourceSecrets ?? []),
+      ])
     },
   }
 }

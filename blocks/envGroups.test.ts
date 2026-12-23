@@ -47,6 +47,7 @@ const signedIn = <A>(
   script: FakeScript,
   runs: string,
   use: (rb: EnvSession) => Effect.Effect<A, unknown, Caller>,
+  before: (rb: EnvSession) => Effect.Effect<void, unknown, Caller> = () => Effect.void,
 ) => {
   const login = script.logins[0]!
   const found = Object.fromEntries(
@@ -74,6 +75,7 @@ const signedIn = <A>(
     (rb) =>
       Effect.gen(function* () {
         yield* rb.until("login", "Found")
+        yield* before(rb)
         yield* rb.act("login", { _tag: "Confirm" })
         yield* ready(rb)
         return yield* use(rb)
@@ -123,6 +125,114 @@ describe("each group of names a sign-in gives one value under", () => {
         expect(seen.first).toEqual(expected(first, "set"))
         expect(seen.last).toEqual(expected(last, "set"))
         expect(seen.later).toEqual(expected(last, "written"))
+      })
+    }
+})
+
+const instructionOf = (rb: EnvSession, block: string) =>
+  Effect.map(rb.view(block), (view) => ("instruction" in view ? view.instruction : undefined))
+
+const printed = (rb: EnvSession, blocks: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const exported: Record<string, Record<string, string>> = {}
+    for (const block of blocks) {
+      const code = ((yield* instructionOf(rb, block)) ?? []).flatMap((step) =>
+        step.kind === "code" ? [step.code] : [],
+      )
+      exported[block] = Object.fromEntries(
+        Array.from(code.join("\n").matchAll(/^export (\w+)='(.*)'$/gm), ([, name, value]) => [
+          name!,
+          value!,
+        ]),
+      )
+    }
+    return exported
+  })
+
+const FORM = `<Form id="form">
+\`\`\`yaml
+- name: zone
+  type: string
+  default: typed
+\`\`\`
+</Form>`
+
+describe("the printed commands of a block whose env sets a name of a group", () => {
+  for (const { tag, block, groups } of grouped)
+    for (const group of groups) {
+      const [first, last] = [group[0]!, group.at(-1)!]
+      const written: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+        ...Object.fromEntries(group.map((name) => [`literal_${name}`, { [name]: "set" }])),
+        ...Object.fromEntries(
+          [first, last].flatMap((name) => [
+            [`field_${name}`, { [name]: "{{ .inputs.zone }}" }],
+            [`output_${name}`, { [name]: "{{ .outputs.pick.zone }}" }],
+          ]),
+        ),
+        both: { [first]: "one", [last]: "two" },
+      }
+      const ids = Object.keys(written)
+      const valuesOf = (id: string): ReadonlyArray<string> =>
+        id === "both"
+          ? ["one", "two"]
+          : [{ literal: "set", field: "typed", output: "picked" }[id.split("_")[0]!]!]
+
+      it(`${tag}: ${group.join(", ")} are set by what is printed as a run sets them, before a sign-in and after one`, async () => {
+        const runs = [
+          FORM,
+          '<Script id="pick" label="pick" writesOutput={["zone=picked"]} declares={["zone"]} />',
+          ...Object.entries(written).map(([id, env]) => {
+            const entries = Object.entries(env).map(
+              ([name, value]) => `${name}: ${JSON.stringify(value)}`,
+            )
+            return `<Run id="${id}" command="${id}" envFrom={["login"]} inputsId="form" env={{ ${entries.join(", ")} }} />`
+          }),
+          `<Run id="unsigned" command="unsigned" env={{ ${first}: "set" }} />`,
+          '<Run id="alone" command="alone" envFrom={["login"]} />',
+        ].join("\n\n")
+        let early: Record<string, Record<string, string>> = {}
+        const seen = await signedIn(
+          tag,
+          scripts[block.provider]!,
+          runs,
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.submit("form")
+              const ran: Record<string, Record<string, string>> = {}
+              for (const id of [...ids, "alone"]) ran[id] = yield* envOfRun(rb, id)
+              const late = yield* printed(rb, [...ids, "unsigned", "alone"])
+              const instructions: unknown[] = []
+              for (const id of ids) instructions.push(yield* instructionOf(rb, id))
+              return { ran, late, text: JSON.stringify(instructions) }
+            }),
+          (rb) =>
+            Effect.gen(function* () {
+              yield* envOfRun(rb, "pick")
+              early = yield* printed(rb, ids)
+            }),
+        )
+        for (const id of ids) {
+          const values = valuesOf(id)
+          const run = Object.entries(seen.ran[id]!).filter(([, value]) => values.includes(value))
+          expect([id, seen.late[id]]).toEqual([id, Object.fromEntries(run)])
+          const [lead] = values
+          expect([id, early[id]]).toEqual([
+            id,
+            {
+              ...Object.fromEntries(group.map((name) => [name, lead!])),
+              ...(id === "both" ? { [last]: "two" } : {}),
+            },
+          ])
+        }
+        expect(seen.late["unsigned"]).toEqual({ [first]: "set" })
+        expect(seen.late["alone"]).toEqual({})
+        const gave = Object.entries(seen.ran["alone"]!).filter(
+          ([name, value]) => name !== "PATH" && value.length >= 6,
+        )
+        expect(gave.length).toBeGreaterThan(0)
+        expect(gave.filter(([, value]) => seen.text.includes(value)).map(([name]) => name)).toEqual(
+          [],
+        )
       })
     }
 })

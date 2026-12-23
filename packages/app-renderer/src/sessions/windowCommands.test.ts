@@ -33,8 +33,6 @@ function windowCommands() {
 function withRunbook() {
   const commands = windowCommands()
   commands.publish("navigation", {
-    sections: () => [],
-    jump: () => undefined,
     pages: undefined,
     showHidden: () => false,
   })

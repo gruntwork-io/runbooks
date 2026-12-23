@@ -29,7 +29,11 @@ afterEach(async () => {
 
 const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
 
-const welcomeMain = () => fakeMain((tag) => (tag === "ListSessions" ? [] : undefined), STREAMS)
+const welcomeMain = () =>
+  fakeMain((tag) => {
+    if (tag === "ListSessions") return []
+    return tag === "ListSavedSessions" ? { sessions: [], more: false } : undefined
+  }, STREAMS)
 
 const HASH = `sha256:${"3".repeat(64)}`
 const OPEN = {
@@ -137,7 +141,7 @@ describe("the palette's version row", () => {
         version: "0.31.0",
       }),
     )
-    expect(groupRows("Help").at(-1)).toBe("Runbooks v0.31.0Copy")
+    expect(groupRows("Help").at(-1)).toBe("Copy Version (v0.31.0)")
     await user.keyboard("version{Enter}")
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(written).toEqual(["0.31.0"]))

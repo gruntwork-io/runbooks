@@ -148,14 +148,20 @@ export function readBoilerplateForm(
   return { spec: { fields, sections }, ...found }
 }
 
+const variableHoldsText = (raw: Raw): boolean => {
+  const type = typeOf(raw)
+  return type === "string" || type === "enum" || (type === "list" && !isAbsent(raw["x-options"]))
+}
+
 function numberNotes(raw: Raw, field: Field, at: Path, written: WrittenAt): ConfigRead["warnings"] {
   if (!isAbsent(raw["sensitive"]) && raw["sensitive"] !== false) return []
+  if (!variableHoldsText(raw)) return []
   const texts: ReadonlyArray<unknown> = [field.default].flat()
-  return [raw["default"]].flat().flatMap((number: unknown, index) => {
+  return [raw["default"]].flat().flatMap((_, index) => {
     const path = [...at, "default", ...(Array.isArray(raw["default"]) ? [index] : [])]
     const source = written(path)
     const text = texts[index]
-    if (typeof number !== "number" || typeof text !== "string") return []
+    if (typeof text !== "string") return []
     if (source === undefined || source === text) return []
     const shown = saidInCode(source)
     const quoted = shown === source ? `"${source}"` : "it in quotes"
@@ -183,13 +189,7 @@ function fieldOf(
   const type = typeOf(raw)
   const order = Result.isSuccess(typed) ? (typed.success.order ?? 0) : 0
   const description = Result.isSuccess(typed) ? typed.success.description : undefined
-  const value = defaultOf(
-    raw["default"],
-    of("default"),
-    shown,
-    type === "string" || type === "enum" || (type === "list" && !isAbsent(raw["x-options"])),
-    report,
-  )
+  const value = defaultOf(raw["default"], of("default"), shown, variableHoldsText(raw), report)
   const options =
     type === "enum"
       ? optionsOf(raw["options"], of("options"), shown, true, report)

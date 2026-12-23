@@ -26,6 +26,7 @@ const WELCOME = "Open a runbook to get started."
 const mainOpening = (opening: (source: string) => unknown = () => null) =>
   fakeMain((tag, payload) => {
     if (tag === "ListSessions") return []
+    if (tag === "ListSavedSessions") return { sessions: [], more: false }
     if (tag === "OpenFromUrl") return opening((payload as { readonly source: string }).source)
     return undefined
   }, STREAMS)

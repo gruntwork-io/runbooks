@@ -58,6 +58,7 @@ import type {
   ViewInput,
 } from "@runbooks/blocks-core/contract"
 import {
+  BLOCK_ENV,
   labelsOf,
   LookupFailed,
   nestedMarkdownKey,
@@ -188,6 +189,7 @@ import {
   type MarkdownTrees,
   type DocumentView,
   type EngineEvent,
+  type EnvVariable,
   EventEnvelope,
   type EventPage,
   FieldView,
@@ -295,9 +297,12 @@ import {
   credentialFailed,
   credentialSource,
   type EnvConflict,
+  type EnvLayer,
   type EnvSource,
+  layerEnv,
   ownEnv,
   type PathNotRead,
+  signInContribution,
   taskSource,
   withoutNames,
   withReserved,
@@ -701,6 +706,7 @@ interface Pass {
   readonly statuses: Map<number, BlockStatus>
   readonly holds: Map<number, ReadonlyArray<Hold>>
   readonly outputs: Map<number, FormOutputs | undefined>
+  readonly published: Map<number, ReadonlyMap<string, Held<string>> | undefined>
   running: ReadonlyArray<Run> | undefined
 }
 
@@ -1803,7 +1809,8 @@ function documentViewOf(
             class: "credential",
             step: true,
             effects: node.block.effects,
-            ...(node.block.request(node.props).detect.some(({ kind }) => kind !== "outputs")
+            ...(node.block.alwaysFindsSignIns === true ||
+            node.block.request(node.props).detect.some(({ kind }) => kind !== "outputs")
               ? { findsSignIns: true }
               : {}),
             ...content,
@@ -2450,6 +2457,8 @@ interface StopAsked {
 interface Pending {
   readonly approval: Approval
   readonly slot: Slot
+  /** The question a person met that this request stands in for. */
+  readonly replaced: Extract<PersonRequest, { readonly _tag: "Asking" }> | undefined
   readonly asked:
     | RunAsked
     | StopAsked
@@ -2512,6 +2521,15 @@ const askingIn = (request: PersonRequest): ReadonlyArray<Asking> => {
 }
 
 type ReadSource = Form | CredentialState | ReadonlyMap<string, Held<string>> | undefined
+
+type SameForm = (now: Form | undefined, then: Form | undefined) => boolean
+
+/** What an approval shows the person holds only while its forms are the very ones. */
+const sameForm: SameForm = (now, then) => now === then
+
+/** A question holds while what is entered in its forms stays. */
+const sameFormEntered: SameForm = (now, then) =>
+  now === then || (now !== undefined && then !== undefined && sameEntered(now, then))
 
 interface Upstream {
   readonly credential: CredentialState | undefined
@@ -2860,6 +2878,8 @@ const openSession = Effect.fnUntraced(function* (
         readonly by: ReloadBy
       }
     | undefined
+  let rereadsAsked = 0
+  let documentsTaken = 0
   let heldShown: ReloadHeld | undefined
   let unwatched: Unwatched | undefined
   let notSaved: NotSaved | undefined = saver.locked() ? UNENCRYPTED_NOT_SAVED : undefined
@@ -3317,16 +3337,37 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  /** Reads what the last update logged, so a save draws no view again. */
-  const overviewNow = (statusAt?: ReadonlyMap<number, BlockStatus | undefined>): SavedOverview => {
+  const titleNow = (index: number): ShownView | undefined => {
+    const node = document.blocks[index]
+    const title = node?.shared.title
+    return node === undefined || title === undefined || !holdsReference(title)
+      ? undefined
+      : { index, title: fill(title, fillSourcesOf(node)).value }
+  }
+
+  const checkingSavedLogin = (slot: Slot): boolean => {
+    if (!credentialSlotAt.has(slot.index)) return false
+    if (credentials.checkingSavedLogin(slot.index)) return true
+    const status = records.get(slot.index)?.status
+    if (status?._tag !== "Blocked" || !credentials.comesBack(slot.index)) return false
+    return status.by.every((blocker) => {
+      if (blocker._tag !== "WaitingFor") return false
+      const other = slots.find((candidate) => candidate.id === blocker.block)
+      return other !== undefined && checkingSavedLogin(other)
+    })
+  }
+
+  /** Reads what the last update logged, so a save draws no view again, unless it is `onceTrusted`. */
+  const overviewNow = (onceTrusted = false): SavedOverview => {
     const { title } = document.frontMatter
     const views = new Map(
       slots.map((slot) => {
         const blockRecord = records.get(slot.index)
         const view = {
           class: slot.node.class,
-          status: statusAt === undefined ? blockRecord?.status : statusAt.get(slot.index),
+          status: onceTrusted ? statusOf(slot) : blockRecord?.status,
           markedDone: blockRecord?.markedDone,
+          checkingSavedLogin: checkingSavedLogin(slot),
         }
         return [slot.id, view] as const
       }),
@@ -3335,11 +3376,17 @@ const openSession = Effect.fnUntraced(function* (
     const { done, total, cantRun, next } = countSteps(
       documentView,
       views,
-      (index) => shownAt(index)?.hidden === true,
+      (index) => (onceTrusted ? hiddenAt(index) : shownAt(index)?.hidden === true),
       instructionMode,
     )
     const following =
-      next === undefined ? {} : { next: listedTitle(stepNameOf(next.block, shownAt(next.index))) }
+      next === undefined
+        ? {}
+        : {
+            next: listedTitle(
+              stepNameOf(next.block, onceTrusted ? titleNow(next.index) : shownAt(next.index)),
+            ),
+          }
     return {
       ...(title?.trim() ? { title: listedTitle(title) } : {}),
       ...(total === 0 ? {} : { progress: { done, total, cantRun, ...following } }),
@@ -3348,7 +3395,7 @@ const openSession = Effect.fnUntraced(function* (
 
   /** Until trust, what the session shows once it is trusted: trust comes back after it opens. */
   const overviewToSave = () =>
-    overviewNow(trust._tag === "Trusted" ? undefined : statusesOnceTrusted())
+    trust._tag === "Trusted" ? overviewNow() : asOnceTrusted(() => overviewNow(true))
 
   const forsakeState = (kind: SavedKind) => {
     forsaken.set("", Array.from(new Set([...(forsaken.get("") ?? []), kind])))
@@ -3588,6 +3635,7 @@ const openSession = Effect.fnUntraced(function* (
       statuses: new Map(),
       holds: new Map(),
       outputs: new Map(),
+      published: new Map(),
       running: undefined,
     }
     currentPass = pass
@@ -3598,12 +3646,12 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const statusesOnceTrusted = (): ReadonlyMap<number, BlockStatus | undefined> => {
+  const asOnceTrusted = <A>(work: () => A): A => {
     const held = currentPass
     currentPass = undefined
     decidingAsTrusted = true
     try {
-      return inOnePass(() => new Map(slots.map((slot) => [slot.index, statusOf(slot)])))
+      return inOnePass(work)
     } finally {
       decidingAsTrusted = false
       currentPass = held
@@ -5989,7 +6037,7 @@ const openSession = Effect.fnUntraced(function* (
   const holds = ({ slot, asked }: Pending): boolean => {
     switch (asked._tag) {
       case "run":
-        return runHolds(slot, asked)
+        return runHolds(slot, asked, sameForm)
       case "act":
         return (
           credentials.stateOf(slot.index) === asked.state &&
@@ -6044,17 +6092,22 @@ const openSession = Effect.fnUntraced(function* (
       ? Effect.succeed({ _tag: "Refused", reason: { _tag: "Hidden" } } as const)
       : ask(slot, action, stopAsked(slot, action))
 
-  const runHolds = (slot: Slot, asked: RunAsked): boolean => {
+  const runHolds = (slot: Slot, asked: RunAsked, formsHold: SameForm): boolean => {
     const reads = readsOf(slot)
     return (
       runAt(slot.index) === asked.run &&
       copyFor(slot) === asked.copy &&
-      reads.every((read, i) => read === asked.reads[i]) &&
+      reads.every((read, i) => {
+        const then = asked.reads[i]
+        return (
+          read === then || (Array.isArray(read) && Array.isArray(then) && formsHold(read, then))
+        )
+      }) &&
       upstreamOf(slot).every((now, i) => {
         const then = asked.upstream[i]
         return (
           now.credential === then?.credential &&
-          now.form === then?.form &&
+          formsHold(now.form, then?.form) &&
           sameRecord(now.roleIds, then?.roleIds ?? {})
         )
       }) &&
@@ -6096,7 +6149,9 @@ const openSession = Effect.fnUntraced(function* (
     })
     return [
       ...dropped.map(unasked),
-      ...askingsAsked().flatMap((held) => (runHolds(held.slot, held.asked) ? [] : [unasked(held)])),
+      ...askingsAsked().flatMap((held) =>
+        runHolds(held.slot, held.asked, sameFormEntered) ? [] : [unasked(held)],
+      ),
     ]
   }
 
@@ -6107,12 +6162,19 @@ const openSession = Effect.fnUntraced(function* (
       return held !== undefined
     })
 
-  const withdrawAsked = (slot: Slot, subject: string): Effect.Effect<boolean> =>
+  const withdrawAsked = (slot: Slot, subject: string, asPerson: boolean): Effect.Effect<boolean> =>
     update((emit) => {
       const held = askingOf(slot.id)
-      const asked = held?.question.subject === subject
-      if (held !== undefined && asked) emit(unasked(held))
-      return asked
+      if (held?.question.subject === subject) {
+        emit(unasked(held))
+        return true
+      }
+      const request = requestOf(slot.id)
+      if (!asPerson || request?._tag !== "Approval") return false
+      if (request.pending.replaced?.asking.question.subject !== subject) return false
+      const pending = { ...request.pending, replaced: undefined }
+      recordAt(slot.index).request = { ...request, pending }
+      return true
     })
 
   const questionMet = (slot: Slot, runnable: Runnable, runner: Runner) =>
@@ -6148,7 +6210,8 @@ const openSession = Effect.fnUntraced(function* (
       let held: Extract<PersonRequest, { readonly _tag: "Asking" }> | undefined
       switch (request?._tag) {
         case "Approval":
-          emit(withdrawn(request.pending))
+          emit(dismissed(request.pending))
+          held = request.pending.replaced
           break
         case "Asking":
           held = request
@@ -6176,14 +6239,29 @@ const openSession = Effect.fnUntraced(function* (
           asked,
         },
       }
-      if (held === undefined || !sameQuestion(held.asking.question, shown))
+      // A request that took the question's place told clients it was gone.
+      if (request?._tag !== "Asking" || !sameQuestion(request.asking.question, shown))
         emit({ _tag: "QuestionChanged", block: slot.id, question: shown })
       return { _tag: "Asked", subject: question.subject }
     })
 
-  const withdrawn = (held: Pending): EngineEvent => {
+  const dismissed = (held: Pending): EngineEvent => {
     settle(held)
     return { _tag: "ApprovalResolved", approval: held.approval.approval, approved: false }
+  }
+
+  /** Ends a request that ran nothing: the question it stood in for is the person's to answer. */
+  const withdrawn = (held: Pending): ReadonlyArray<EngineEvent> => {
+    const resolved = dismissed(held)
+    const { replaced } = held
+    if (
+      replaced === undefined ||
+      !runHolds(replaced.asking.slot, replaced.asking.asked, sameFormEntered)
+    )
+      return [resolved]
+    const question: QuestionView = { ...replaced.asking.question, origin: "person" }
+    recordAt(held.slot.index).request = { ...replaced, asking: { ...replaced.asking, question } }
+    return [resolved, { _tag: "QuestionChanged", block: held.slot.id, question }]
   }
 
   const approvalChanges = (): ReadonlyArray<EngineEvent> => {
@@ -6197,8 +6275,8 @@ const openSession = Effect.fnUntraced(function* (
       }
     })
     return [
-      ...dropped.map(withdrawn),
-      ...approvalsAsked().flatMap((held) => (holds(held) ? [] : [withdrawn(held)])),
+      ...dropped.map(dismissed),
+      ...approvalsAsked().flatMap((held) => (holds(held) ? [] : withdrawn(held))),
     ]
   }
 
@@ -6210,19 +6288,28 @@ const openSession = Effect.fnUntraced(function* (
         (held.approval.nextFilesVersion === undefined ||
           keptVersion(held.slot) === held.approval.nextFilesVersion))
         ? []
-        : [withdrawn(held)],
+        : withdrawn(held),
     )
 
-  const withdraw = (slot: Slot): Effect.Effect<boolean> =>
+  const withdraw = (slot: Slot, keepsQuestion: boolean): Effect.Effect<boolean> =>
     update((emit) => {
       const held = approvalOf(slot.id)
-      if (held !== undefined) emit(withdrawn(held))
+      if (held !== undefined) (keepsQuestion ? withdrawn(held) : [dismissed(held)]).forEach(emit)
       return held !== undefined
     })
 
   const denyAll = (emit: (event: EngineEvent) => void) => {
-    for (const held of approvalsAsked()) emit(withdrawn(held))
-    for (const held of askingsAsked()) if (held.question.origin === "agent") emit(unasked(held))
+    for (const held of approvalsAsked()) withdrawn(held).forEach(emit)
+    for (const held of askingsAsked()) {
+      if (!held.metByPerson) emit(unasked(held))
+      else if (held.question.origin === "agent") {
+        const question: QuestionView = { ...held.question, origin: "person" }
+        const blockRecord = recordAt(held.slot.index)
+        if (blockRecord.request?._tag === "Asking")
+          blockRecord.request = { ...blockRecord.request, asking: { ...held, question } }
+        emit({ _tag: "QuestionChanged", block: held.slot.id, question })
+      }
+    }
   }
 
   const ask = (slot: Slot, action: Approval["action"], asked: Pending["asked"]) => {
@@ -6231,14 +6318,17 @@ const openSession = Effect.fnUntraced(function* (
       update((emit) => {
         const blockRecord = recordAt(slot.index)
         const request = blockRecord.request
+        let replaced: Pending["replaced"]
         switch (request?._tag) {
           case "Approval": {
             const held = request.pending
             if (sameAsked(held.asked, asked)) return held.approval.approval
-            emit(withdrawn(held))
+            replaced = held.replaced
+            emit(dismissed(held))
             break
           }
           case "Asking":
+            if (request.asking.metByPerson) replaced = request
             emit(unasked(request.asking))
             break
           case undefined:
@@ -6271,7 +6361,7 @@ const openSession = Effect.fnUntraced(function* (
         blockRecord.request = {
           _tag: "Approval",
           order: nextRequestOrder++,
-          pending: { approval, slot, asked },
+          pending: { approval, slot, replaced, asked },
         }
         emit({ _tag: "ApprovalRequested", approval })
         return approval.approval
@@ -6301,7 +6391,40 @@ const openSession = Effect.fnUntraced(function* (
         )
 
   const outputsPublished = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
+    decidingAsTrusted ? outputsOnceTrusted(slot) : outputsLogged(slot)
+
+  const outputsLogged = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
     outputsOfRun(runAt(slot.index)) ?? records.get(slot.index)?.published
+
+  const outputsOnceTrusted = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
+    inOnePass(({ published }) => {
+      if (!published.has(slot.index)) {
+        published.set(slot.index, undefined)
+        published.set(slot.index, derivedOnceTrusted(slot))
+      }
+      return published.get(slot.index)
+    })
+
+  const derivedOnceTrusted = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined => {
+    switch (slot.node.class) {
+      case "form":
+        return statusOf(slot)?._tag === "Done" || readsAsSubmitted(slot)
+          ? derivedOutputs(slot)
+          : undefined
+      case "credential": {
+        if (statusOf(slot)?._tag !== "Done" || !credentials.comesBack(slot.index))
+          return outputsLogged(slot)
+        const request = credentialRequestOf(slot)
+        return credentials.savedOutputs(
+          slot.index,
+          Result.isSuccess(request) ? request.success : undefined,
+        )
+      }
+      case "display":
+      case "task":
+        return outputsLogged(slot)
+    }
+  }
 
   const earlierRunOf = (slot: Slot): boolean => {
     const run = runAt(slot.index)
@@ -6918,7 +7041,12 @@ const openSession = Effect.fnUntraced(function* (
       if (reason !== undefined) return { _tag: "Refused", reason } as const
       yield* update(() => {
         const { form } = recordAt(slot.index)
-        if (form !== undefined) form.submit = { state: "submitted", last: form.now, by: origin }
+        if (form === undefined) return
+        const held = form.submit
+        // An agent's submit over a person's leaves the form theirs.
+        const by =
+          origin === "agent" && held.state === "submitted" && held.by !== "agent" ? held.by : origin
+        form.submit = { state: "submitted", last: form.now, by }
       }, origin)
       return { _tag: "Submitted" } as const
     })
@@ -7102,11 +7230,52 @@ const openSession = Effect.fnUntraced(function* (
     })
   }
 
+  /** Only the names each source in `envFrom` sets: no value of a sign-in is read. */
+  const envLayersNamed = (slot: Slot): ReadonlyArray<EnvLayer<string>> => {
+    const named = (names: Iterable<string>) => new Map(Array.from(names, (name) => [name, name]))
+    return (slot.node.shared.envFrom ?? []).flatMap(({ id: block }): EnvLayer<string>[] => {
+      const target = slots.find((candidate) => candidate.id === block)
+      if (target === undefined) return []
+      const credential = credentialSlotAt.get(target.index)?.block
+      if (credential === undefined) {
+        const state = runAt(target.index)?.state
+        return state?._tag === "Done"
+          ? [{ block, set: named(state.env.keys()), unset: new Set() }]
+          : []
+      }
+      const signedIn = store.get(block)
+      const gave =
+        signedIn === undefined
+          ? undefined
+          : signInContribution(credential.envNames, signedIn.values)
+      return [
+        {
+          block,
+          groups: credential.envGroups ?? [],
+          set: named(gave?.set.keys() ?? []),
+          unset: gave?.unset ?? new Set(),
+        },
+      ]
+    })
+  }
+
+  /** Each written variable, then the names that take its value in a run. */
+  const withFollowers = (slot: Slot, written: ReadonlyArray<EnvVariable>) => {
+    const own = new Map(written.map(({ name }) => [name, name]))
+    const { given } = layerEnv(new Map(), envLayersNamed(slot), own)
+    return written.flatMap((variable) => [
+      variable,
+      ...Array.from(given).flatMap(([name, { from, follows }]) =>
+        from === BLOCK_ENV && follows === variable.name ? [{ ...variable, name }] : [],
+      ),
+    ])
+  }
+
   const withEnvExports = (slot: Slot, written: Instruction): Instruction => {
     const env = slot.node.shared.env
     if (env === undefined || Option.isNone(slot.runnable)) return written
     const drafted = draftEnv(env, referenceReaderOf(slot))
-    const exported = drafted === undefined ? undefined : envExports(drafted)
+    const exported = drafted === undefined ? undefined : envExports(withFollowers(slot, drafted))
     if (exported === undefined) return written
     const steps: Instruction = [
       { kind: "code", language: "bash", code: exported.code },
@@ -7197,6 +7366,7 @@ const openSession = Effect.fnUntraced(function* (
           ...published,
           ...(credential === undefined ? {} : { credential }),
           ...(noun === undefined ? {} : { targetNoun: noun }),
+          ...(checkingSavedLogin(slot) ? { checkingSavedLogin: true as const } : {}),
           ...(Arr.isReadonlyArrayNonEmpty(taken) ? { credentialActions: taken } : {}),
         }
       case "task":
@@ -7347,6 +7517,9 @@ const openSession = Effect.fnUntraced(function* (
             return [node.index, made] as const
           })
           withdrawnByReload = requestsAsked()
+          documentsTaken += 1
+          // While a person's Reload waits, the watcher's read can hold the save it was asked for.
+          const takenFor = by === "watcher" && rereadsAsked > 0 ? "reread" : by
           for (const index of records.keys()) unkeep(index)
           records.clear()
           for (const [index, made] of nextRecords) records.set(index, made)
@@ -7354,11 +7527,11 @@ const openSession = Effect.fnUntraced(function* (
           for (const block of removed) removedSaved.add(block)
           if (trust._tag === "Trusted")
             trust =
-              by === "reread" && hashChanged
+              takenFor === "reread" && hashChanged
                 ? remembered?.combined === next.document.hash.combined
                   ? { ...trust, chosen: true }
                   : { _tag: "Untrusted" }
-                : { ...trust, chosen: trust.chosen && by !== "watcher" }
+                : { ...trust, chosen: trust.chosen && takenFor !== "watcher" }
           const stopped = credentials.reload(nextCredentialSlots, kept)
           store.useBlocks(nextCredentialSlots.map((slot) => slot.id))
           document = read.document
@@ -7483,6 +7656,23 @@ const openSession = Effect.fnUntraced(function* (
           ),
         ),
   )
+
+  const askedByPerson = <E>(
+    reread: Effect.Effect<RunbookReload, E>,
+  ): Effect.Effect<RunbookReload, E> =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        rereadsAsked += 1
+        return documentsTaken
+      }),
+      (takenWhenAsked) =>
+        Effect.map(reread, (answer) =>
+          answer._tag === "Unchanged" && documentsTaken > takenWhenAsked
+            ? ({ _tag: "Reloaded" } as const)
+            : answer,
+        ),
+      () => Effect.sync(() => (rereadsAsked -= 1)),
+    )
 
   const session: Session = {
     id,
@@ -7732,14 +7922,16 @@ const openSession = Effect.fnUntraced(function* (
     fromDisk: {
       lastRead: () => lastRead,
 
-      reload: (readDisk, files, by = "watcher") =>
-        readThenTake(readDisk, ({ text, parsed }) => {
+      reload: (readDisk, files, by = "watcher") => {
+        const reloaded = readThenTake(readDisk, ({ text, parsed }) => {
           lastRead = text
           if (parsed._tag === "Parsed")
             for (const [named, fact] of parsed.files)
               if (heldFiles.has(named)) disk.set(named, fact)
           return attempt(parsed, files, by)
-        }),
+        })
+        return by === "reread" ? askedByPerson(reloaded) : reloaded
+      },
 
       filesChanged: (readDisk) =>
         readThenTake(readDisk, (facts) =>
@@ -7953,7 +8145,8 @@ const openSession = Effect.fnUntraced(function* (
                 case "Unchecked":
                   return { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } } as const
                 case "Gone":
-                  yield* withdrawAsking(slot)
+                  // The person's own answer is what tells them that theirs is gone.
+                  if (!(asks && personAsked(slot))) yield* withdrawAsking(slot)
                   return { _tag: "Refused", reason: { _tag: "QuestionGone" } } as const
                 case "Clear":
                   break
@@ -8179,12 +8372,12 @@ const openSession = Effect.fnUntraced(function* (
           const slot = yield* taskSlot(block)
           if (asks && personAsked(slot, subject)) return QUESTION_OPEN
           if (subject !== undefined)
-            return (yield* withdrawAsked(slot, subject)) ? "cancelled" : "notAsked"
+            return (yield* withdrawAsked(slot, subject, !asks)) ? "cancelled" : "notAsked"
           const waited = stopWaiting(slot, asks ? "agent" : undefined)
           const run = runAt(slot.index)
           if (asks && run?.state._tag === "Running" && run.origin !== "agent")
             return yield* askToStop(slot, "cancel")
-          const withdrew = (yield* withdraw(slot)) || (yield* withdrawAsking(slot))
+          const withdrew = (yield* withdraw(slot, asks)) || (yield* withdrawAsking(slot))
           return (yield* stop(slot, "keep")) || withdrew || waited ? "cancelled" : "notRunning"
         }),
       ),
@@ -8196,10 +8389,11 @@ const openSession = Effect.fnUntraced(function* (
           yield* takenNow({ _tag: "ResetBlock" })
           const asks = yield* asksApproval(origin, "ResetBlock")
           const slot = yield* formOrTaskSlot(block)
-          if (asks && personAsked(slot)) return QUESTION_OPEN
+          if (asks && (personAsked(slot) || approvalOf(slot.id)?.replaced !== undefined))
+            return QUESTION_OPEN
           stopWaiting(slot, asks ? "agent" : undefined)
           if (asks && holdsPersons(slot)) return yield* askToStop(slot, "reset")
-          yield* withdraw(slot)
+          yield* withdraw(slot, asks)
           yield* withdrawAsking(slot)
           yield* reset(slot)
           return "reset"
@@ -8300,13 +8494,12 @@ const openSession = Effect.fnUntraced(function* (
                     (approve && asked._tag === "run" && asked.copy !== copyFor(slot)) ||
                     // Last: it takes the render, which only a run that starts may do.
                     (files?._tag === "Same" && !takeKept(slot.index, files.kept))
-                  if (stale) {
-                    emit(withdrawn(held))
+                  if (stale || !approve) {
+                    withdrawn(held).forEach(emit)
                     return undefined
                   }
                   settle(held)
-                  emit({ _tag: "ApprovalResolved", approval, approved: approve })
-                  if (!approve) return undefined
+                  emit({ _tag: "ApprovalResolved", approval, approved: true })
                   if (asked._tag !== "run") return asked
                   // Read in this step: saving the answer waits, and a render can start meanwhile.
                   const kept = files?._tag === "Same" ? files.kept : undefined

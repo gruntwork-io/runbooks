@@ -16,9 +16,10 @@ const DOWNLOADS: ReadonlyArray<{
   readonly id: string
   readonly format: LogFormat
   readonly name: string
+  readonly keywords: ReadonlyArray<string>
 }> = [
-  { id: "downloadLogsRaw", format: "raw", name: "Raw" },
-  { id: "downloadLogsJson", format: "json", name: "JSON" },
+  { id: "downloadLogsRaw", format: "raw", name: "Text", keywords: ["download logs (raw)"] },
+  { id: "downloadLogsJson", format: "json", name: "JSON", keywords: ["download logs (json)"] },
 ]
 
 const save = (logs: SessionLogs, format: LogFormat): Effect.Effect<void> =>
@@ -34,13 +35,13 @@ const save = (logs: SessionLogs, format: LogFormat): Effect.Effect<void> =>
   )
 
 export const logsCommands: CommandSource = ({ logs }) =>
-  DOWNLOADS.map(({ id, format, name }): Action => ({
+  DOWNLOADS.map(({ id, format, name, keywords }): Action => ({
     _tag: "Action",
     id,
     group: "Logs",
-    label: `Download logs (${name})`,
+    label: `Download All Logs (${name})`,
     icon: Download,
-    keywords: ["export", "zip"],
+    keywords: ["export", "zip", ...keywords],
     unlisted: logs === undefined,
     disabled: logs === undefined || blocksWithLogs(logs.live).length === 0,
     headerMenu: "Logs",

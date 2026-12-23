@@ -296,6 +296,11 @@
   .runbook-column-find {
     container: find / inline-size;
   }
+  .runbook-column[data-opening] > *,
+  .app-header[data-counting] [data-testid="runbook-progress-count"],
+  .app-header[data-counting] .progress-bar {
+    visibility: hidden;
+  }
   .runbook-column-notice:empty,
   .runbook-column-find:empty {
     @apply hidden;
@@ -315,6 +320,9 @@
 
   .welcome {
     @apply flex max-w-lg shrink-0 grow flex-col justify-center px-6 pb-36;
+  }
+  .welcome-returning {
+    @apply max-w-[34rem];
   }
   .welcome > h1 {
     @apply mb-10 text-center text-lg font-normal text-muted-foreground;
@@ -353,8 +361,12 @@
   button.welcome-way {
     @apply w-full cursor-pointer text-left transition-colors hover:border-info/40 hover:bg-info-muted;
   }
-  button.welcome-way:disabled {
-    @apply cursor-not-allowed opacity-60;
+  button.welcome-way[aria-disabled="true"] {
+    @apply cursor-not-allowed border-border bg-muted;
+  }
+  button.welcome-way[aria-disabled="true"] > *,
+  .welcome-recent li button[aria-disabled="true"] > * {
+    @apply opacity-60;
   }
   .welcome-way-title {
     @apply flex items-center gap-2 text-sm font-medium text-foreground;
@@ -363,34 +375,65 @@
     @apply size-3.5 text-primary;
   }
   .welcome-way kbd {
-    @apply rounded bg-accent px-1.5 py-0.5 font-mono text-[10px];
+    @apply rounded bg-accent px-1.5 py-0.5 font-mono text-xs leading-none;
   }
   .welcome-said {
     @apply mt-2 px-1 text-xs text-destructive;
   }
-  .welcome-recent {
-    @apply mt-8;
+  .welcome-recent-head {
+    @apply mb-2 flex items-baseline justify-between gap-4;
   }
-  .welcome-recent > h2 {
-    @apply mb-2 text-xs font-medium text-muted-foreground;
+  .welcome-recent-head > h2,
+  .welcome-open {
+    @apply text-base font-semibold text-foreground;
   }
-  .welcome-recent > ul {
-    @apply m-0 grid list-none grid-cols-1 gap-1 p-0;
+  .welcome-open {
+    @apply mt-8 mb-3;
   }
-  .welcome-recent button {
-    @apply flex w-full cursor-pointer items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:border-border hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60;
+  .welcome-link {
+    @apply cursor-pointer underline underline-offset-4 aria-disabled:cursor-not-allowed aria-disabled:text-muted-foreground/60;
   }
-  .welcome-recent button > svg {
-    @apply size-3.5 shrink-0 text-muted-foreground;
+  .welcome-all {
+    @apply shrink-0 text-[13px] text-muted-foreground;
   }
-  .welcome-recent-name {
-    @apply min-w-0 flex-1 truncate;
+  .welcome-recent ul {
+    @apply m-0 list-none divide-y divide-border rounded-lg border border-border bg-card p-0;
   }
-  .welcome-recent-name > span {
-    @apply text-muted-foreground;
+  .welcome-recent li:first-child button {
+    @apply rounded-t-lg;
   }
-  .welcome-recent-used {
-    @apply shrink-0 text-muted-foreground;
+  .welcome-recent li:last-child button {
+    @apply rounded-b-lg;
+  }
+  .welcome-recent li button {
+    @apply grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-x-4 px-4 py-3 text-left text-[13px] text-muted-foreground transition-colors hover:bg-accent;
+  }
+  .welcome-recent li button[aria-disabled="true"] {
+    @apply cursor-not-allowed bg-transparent;
+  }
+  .welcome-recent-title {
+    @apply truncate text-sm font-medium text-foreground;
+  }
+  .welcome-recent-line {
+    @apply col-span-2 flex min-w-0 whitespace-pre;
+  }
+  .welcome-recent-progress {
+    @apply shrink-0;
+  }
+  .welcome-recent-session {
+    @apply min-w-0 truncate;
+  }
+  .welcome-returning .welcome-ways {
+    @apply grid-cols-2 max-[480px]:grid-cols-1;
+  }
+  .welcome-line {
+    @apply mt-4 text-[13px] text-muted-foreground;
+  }
+  .welcome-line > svg {
+    @apply mr-2 inline size-3.5 align-[-2px];
+  }
+  .welcome-line code {
+    @apply font-mono text-xs;
   }
 
   .instruction-mode,
@@ -2430,14 +2473,6 @@
   .session-notice[data-tone="warning"] .session-notice-text {
     @apply text-warning-foreground;
   }
-  .session-notice[data-tone="error"] {
-    @apply border-destructive/30 bg-destructive-muted;
-  }
-  .session-notice[data-tone="error"] > svg,
-  .session-notice[data-tone="error"] .session-notice-text,
-  .session-notice[data-tone="error"] .session-notice-title {
-    @apply text-destructive;
-  }
   .session-notice-text {
     @apply min-w-0 flex-1 break-words text-info;
   }
@@ -2646,18 +2681,37 @@
 .contents-row > .contents-mark {
   @apply mx-px my-0.5 text-muted-foreground;
 }
-.contents-row > .contents-mark[data-mark="done"] {
+.palette-place > .contents-mark {
+  @apply text-muted-foreground;
+}
+.contents-row > .contents-mark[data-mark="done"],
+.palette-place > .contents-mark[data-mark="done"] {
   @apply text-success-muted-foreground;
 }
-.contents-row > .contents-mark[data-mark="warnings"] {
+.contents-row > .contents-mark[data-mark="warnings"],
+.palette-place > .contents-mark[data-mark="warnings"] {
   @apply text-warning-foreground;
 }
-.contents-row > .contents-mark[data-mark="running"] {
+.contents-row > .contents-mark[data-mark="running"],
+.palette-place > .contents-mark[data-mark="running"] {
   @apply animate-spin text-info motion-reduce:animate-none;
 }
 .contents-row > .contents-mark[data-mark="failed"],
-.contents-row > .contents-mark[data-mark="cantRun"] {
+.contents-row > .contents-mark[data-mark="cantRun"],
+.palette-place > .contents-mark[data-mark="failed"],
+.palette-place > .contents-mark[data-mark="cantRun"] {
   @apply text-destructive;
+}
+.palette-place-title {
+  @apply min-w-0 truncate;
+}
+.palette-place-again {
+  @apply flex-none;
+}
+.palette-place-where {
+  min-width: 4.5rem;
+  flex: 1 1 0%;
+  @apply truncate text-right text-[13px] text-muted-foreground;
 }
 .contents-tally {
   @apply flex-none text-xs font-normal text-muted-foreground tabular-nums;

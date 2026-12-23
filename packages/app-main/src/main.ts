@@ -51,7 +51,6 @@ import { appEngine, FAKE_CREDENTIALS, fakeCredentialsOn } from "./engine.ts"
 import { agentPort, serveAgentAccess } from "./agentAccess.ts"
 import { makeIpcServerProtocol } from "./ipcServer.ts"
 import {
-  firstLaunchNotice,
   launchOf,
   laterLaunch,
   followDropped,
@@ -63,6 +62,7 @@ import {
   waitToOpen,
   watchModeOf,
 } from "./launch.ts"
+import { makeLaunchNotices } from "./launchNotices.ts"
 import { allowLogDownloads, pageOrigin } from "./logs/downloads.ts"
 import { APP_PAGE, isPageUrl, pageFile } from "./pageScheme.ts"
 import { grants } from "./clipboardPermission.ts"
@@ -180,8 +180,6 @@ const fileLaunches = makeFileLaunches(
   laterLaunches,
   (line) => console.error(line),
 )
-
-const firstLaunch = firstLaunchNotice()
 
 const recentChanges = makeRecentChanges(
   (runbook) => app.addRecentDocument(runbook),
@@ -338,6 +336,11 @@ if (firstInstance)
             : dialog.showMessageBox(appWindow, box).then(({ response }) => response),
         (error) => console.error("The window could not show why a runbook did not open:", error),
       )
+      const notices = makeLaunchNotices({
+        later: laterLaunches,
+        log: (line) => console.error(line),
+        box: boxes.tell,
+      })
       const folderOpener = shellFolderOpener(
         (folder) => shell.openPath(folder),
         (file) => shell.showItemInFolder(file),
@@ -370,6 +373,8 @@ if (firstInstance)
                   log: (line) => console.error(line),
                 }),
               ),
+            closeLaunchNotice: notices.close,
+            retryLaunch: notices.retry,
             ...cli.actions,
             ...zoom.actions,
           },
@@ -384,6 +389,9 @@ if (firstInstance)
             log: (line) => console.warn(line),
           })
           const firstLoad = loadPage(appWindow.webContents, page.href, console.error)
+          void firstLoad.then((loaded) => {
+            if (!loaded) notices.noPage()
+          })
           yield* removeClonesFolder
           return yield* Effect.andThen(
             Effect.andThen(
@@ -429,8 +437,7 @@ if (firstInstance)
               show: () => {
                 if (!appWindow.isDestroyed()) appWindow.webContents.reload()
               },
-              keepFirst: firstLaunch.keep,
-              tell: boxes.tell,
+              notices,
             }),
           ).pipe(
             Effect.scoped,
@@ -469,7 +476,7 @@ if (firstInstance)
                   pathPicker: dialogPathPicker({ window: appWindow, dialog }),
                   folderOpener,
                   recentSessions: recentChanges.service,
-                  firstLaunch: firstLaunch.service,
+                  firstLaunch: notices.service,
                   remoteRunbooks: remoteRunbooksLayer({
                     later: laterLaunches,
                     clones,
