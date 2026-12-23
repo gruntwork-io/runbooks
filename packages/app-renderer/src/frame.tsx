@@ -97,6 +97,7 @@ import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
 import { ignoreHeldKey } from "./heldKey.ts"
+import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
 import { tellWaiting } from "./jumps.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { landOnTrust } from "./step.ts"
@@ -1693,19 +1694,6 @@ function TaskView({
 const orList = (labels: ReadonlyArray<string>) =>
   labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
 
-/** Leaves the focus in another block's field. Where it moves, a held Enter would press Cancel. */
-const focusOnAppear = (button: HTMLButtonElement | null) => {
-  if (button === null) return
-  const active = button.ownerDocument.activeElement
-  const typingElsewhere =
-    active?.matches(
-      "input, textarea, select, iframe, [contenteditable]:not([contenteditable=false])",
-    ) === true && button.closest("section[data-class]")?.contains(active) !== true
-  if (typingElsewhere) return
-  ignoreHeldKey()
-  button.focus()
-}
-
 function BlockQuestion({
   question: { subject, subjectLabel, heading, message, choices, origin },
   tell,
@@ -1773,7 +1761,7 @@ function BlockQuestion({
               variant="outline"
               size="sm"
               disabled={off}
-              ref={origin === "person" ? focusOnAppear : undefined}
+              ref={origin === "person" ? focusUnlessTypingElsewhere : undefined}
               onKeyDown={escape}
               onClick={cancel}
             >
