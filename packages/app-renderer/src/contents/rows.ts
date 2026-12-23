@@ -3,11 +3,11 @@ import {
   type CountedStep,
   type DocumentBlock,
   type DocumentView,
+  pageOf,
   type ShownView,
   statusOf,
   stepNameOf,
 } from "@runbooks/core/protocol"
-import { pageOf } from "../byClass.ts"
 import type { Section, Sections } from "../palette/sections.ts"
 
 export type Sign =

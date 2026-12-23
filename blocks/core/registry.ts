@@ -7,8 +7,10 @@ import type {
   CredentialBlock,
   DisplayBlock,
   FormBlock,
+  FormOutputDecls,
   Lookup,
   MachineEffect,
+  OutputDecls,
   ScriptSource,
   Suggests,
   TaskBlock,
@@ -212,6 +214,20 @@ export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
   }
 }
 
+export function outputDeclsOf(
+  block: AnyBlock,
+  props: unknown,
+): OutputDecls<string> | FormOutputDecls {
+  switch (block.class) {
+    case "display":
+      return {}
+    case "form":
+    case "task":
+    case "credential":
+      return block.outputs(props)
+  }
+}
+
 export function effectsOf(block: AnyBlock): ReadonlyArray<MachineEffect> {
   switch (block.class) {
     case "display":
@@ -280,14 +296,26 @@ export const staysDoneOf = (block: AnyBlock, props: unknown): boolean =>
 export const lookupOf = (block: AnyBlock): Lookup<any, any> | undefined =>
   block.class === "task" ? block.lookup : undefined
 
-export function viewPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown> | undefined {
-  if (block.class === "display") return block.props
+function shownPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown> | undefined {
   if (!isStruct(block.props)) return undefined
   const { fields } = block.props
   const shown = shownPropsOf(block).flatMap((name) =>
     Object.hasOwn(fields, name) ? [[name, fields[name]!] as const] : [],
   )
   return Schema.Struct(Object.fromEntries(shown))
+}
+
+export function viewPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown> | undefined {
+  switch (block.class) {
+    case "display":
+      return block.props
+    case "form":
+    case "task":
+    case "credential":
+      return shownPropsSchema(block)
+    default:
+      return Function.absurd(block)
+  }
 }
 
 function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {

@@ -1,5 +1,11 @@
 import type { BlockId, Capability } from "@runbooks/blocks-core/contract"
-import { type AnyBlock, blocksOf, providesOf, type Registry } from "@runbooks/blocks-core/registry"
+import {
+  type AnyBlock,
+  blocksOf,
+  outputDeclsOf,
+  providesOf,
+  type Registry,
+} from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
 import type { Edge, EdgeSource, NodeName, NodePlace } from "./document.ts"
 import { said, saidInCode, saidPath } from "../domain/boilerplate/said.ts"
@@ -198,7 +204,7 @@ function fits(
     return false
   }
   if (target.props === undefined) return true
-  const outputs = block.class === "display" ? {} : block.outputs(target.props)
+  const outputs = outputDeclsOf(block, target.props)
   const declared = Object.keys(outputs)
   if (declared.includes(source.key)) {
     const output = Object.entries(outputs).find(([key]) => key === source.key)?.[1]

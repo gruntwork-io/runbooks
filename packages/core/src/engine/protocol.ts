@@ -71,6 +71,20 @@ export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 export { emptyValueOf, PathKind } from "@runbooks/blocks-core/form"
 
 export {
+  approvalOf,
+  credentialOf,
+  drawsChildrenWithErrors,
+  fieldsOf,
+  holdsSections,
+  instructionOf,
+  logOf,
+  outputsOf,
+  pageOf,
+  runNeedsInputOf,
+  viewDataDoesOf,
+} from "./byClass.ts"
+
+export {
   type CountedStep,
   countSteps,
   framedBlocksIn,
