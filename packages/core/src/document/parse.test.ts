@@ -4085,3 +4085,122 @@ describe("a sign-in no block names", () => {
     )
   })
 })
+
+describe("a script that reads $REPO_FILES and names no repository", () => {
+  const unnamed = (source: string, files?: ReadonlyMap<RunbookPath, FileFact>) => {
+    const result = parseRunbook(
+      source,
+      SCOPED,
+      { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+      files,
+    )
+    const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+    return warnings.filter(({ code }) => code === "unnamedRepository")
+  }
+  const CLONE = '<Clone id="c" url="https://example.com/r.git" />'
+  const inProp = (text: string) => `<Script id="a" command={${JSON.stringify(text)}} />`
+  const fileOf = (text: string) =>
+    new Map<RunbookPath, FileFact>([
+      [
+        toPath("run.sh"),
+        {
+          _tag: "Found",
+          hash: toHash(`sha256:${"0".repeat(64)}`),
+          texts: [{ path: "run.sh", text, bytes: new TextEncoder().encode(text), mode: 0o755 }],
+        },
+      ],
+    ])
+  const reading = (text: string) => [
+    unnamed(`${CLONE}\n\n${inProp(text)}`).length,
+    unnamed(`${CLONE}\n\n<Script id="a" path="run.sh" />`, fileOf(text)).length,
+  ]
+
+  it.each([
+    'cd "$REPO_FILES"',
+    "ls ${REPO_FILES}/x",
+    "echo ${REPO_FILES%/}",
+    'echo "${#REPO_FILES}"',
+    'cd "${REPO_FILES:?not set}"',
+    '[ -z "${REPO_FILES:-}" ] && exit 1\ncd "$REPO_FILES"',
+    "[[ -z ${REPO_FILES-} ]] && exit 1",
+    '# REPO_FILES=here\ncd "$REPO_FILES"',
+  ])("warns for %j, in a prop and in a file", (text) => {
+    expect(reading(text)).toEqual([1, 1])
+  })
+
+  it.each([
+    'cd "${REPO_FILES:-.}"',
+    '[ -n "${REPO_FILES:-}" ] && cd "$REPO_FILES"',
+    'REPO_FILES=$(git rev-parse --show-toplevel)\ncd "$REPO_FILES"',
+    'cd "$REPO_FILES"\n: && REPO_FILES=.',
+    '# cd "$REPO_FILES"',
+    '  # cd "$REPO_FILES"\r\nls',
+    "echo $REPO_FILESYSTEM",
+  ])("is silent for %j, in a prop and in a file", (text) => {
+    expect(reading(text)).toEqual([0, 0])
+  })
+
+  const READS = inProp('cd "$REPO_FILES"')
+
+  it("warns at the block and its prop, with the page's one repository to write", () => {
+    const [warning, ...others] = unnamed(`${CLONE}\n\n${READS}`)
+    expect(others).toEqual([])
+    expect(warning?.location.span.start.line).toBe(3)
+    expect(warning?.location.block).toEqual({ tag: "Script", id: "a" })
+    expect(warning?.location.prop).toBe("repository")
+    expect(warning?.suggestion).toBeUndefined()
+    expect(warning?.message).toBe(
+      `<Script id="a"> reads $REPO_FILES, which is set only in a block that names a repository. This one names none, so it is unset. Add repository="c": the script then starts in that repository's folder, which $REPO_FILES names.`,
+    )
+  })
+
+  it("names the file that reads it", () => {
+    const [warning] = unnamed(
+      `${CLONE}\n\n<Script id="a" path="run.sh" />`,
+      fileOf('cd "$REPO_FILES"'),
+    )
+    expect(warning?.message).toContain("reads $REPO_FILES in run.sh, which is set only")
+  })
+
+  it("says to name a repository when the page has two", () => {
+    const [warning] = unnamed(
+      `${CLONE}\n\n<Clone id="d" url="https://example.com/s.git" />\n\n${READS}`,
+    )
+    expect(warning?.message).toContain(
+      "Add `repository`, with the id of the block that gives the repository: the script then",
+    )
+  })
+
+  it("is silent on a page where no block gives a repository", () => {
+    expect(unnamed(READS)).toEqual([])
+  })
+
+  it("is silent about a block that names one, and about one with an error", () => {
+    expect(
+      unnamed(`${CLONE}\n\n<Script id="a" repository="c" command="cd $REPO_FILES" />`),
+    ).toEqual([])
+    expect(
+      unnamed(`${CLONE}\n\n<Script id="a" repository="nope" command="cd $REPO_FILES" />`),
+    ).toEqual([])
+    expect(
+      unnamed(`${CLONE}\n\n<Script id="a" envFrom="nope" command="cd $REPO_FILES" />`),
+    ).toEqual([])
+  })
+
+  it("lists the first warnings and counts the rest in one line", () => {
+    const scripts = Array.from(
+      { length: MAX_WARNINGS + 1 },
+      (_, at) => `<Script id="s${at}" command="cd $REPO_FILES" />`,
+    )
+    const warnings = unnamed([CLONE, ...scripts].join("\n\n"))
+    expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+    expect(warnings.at(-1)?.message).toBe(
+      "And 1 more scripts that read `$REPO_FILES` and name no repository from here on, not listed one by one.",
+    )
+  })
+
+  it("reads a script of many blank lines and spaces in a moment", () => {
+    const text = `${"\n".repeat(200_000)}${" ".repeat(200_000)}cd "$REPO_FILES"`
+    expect(unnamed(`${CLONE}\n\n<Script id="a" path="run.sh" />`, fileOf(text))).toHaveLength(1)
+  })
+})

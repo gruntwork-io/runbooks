@@ -308,6 +308,7 @@ class Parse {
   private readonly rolesAt = new Map<number, Span>()
   private readonly envAt = new Map<number, Span>()
   private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
+  private readonly repoFilesIn = new Map<number, string>()
   private readonly envFromIds = new Map<number, ReadonlyArray<BlockId>>()
   private readonly yamlRead = new Map<
     number,
@@ -473,6 +474,7 @@ class Parse {
     this.envNameConflicts(blocks, edges)
     this.unnamedGitCredentials(blocks, edges)
     this.unusedSignIns(blocks)
+    this.unnamedRepositories(blocks, edges)
     this.repositorySources(blocks, texts)
     this.roleSources(blocks, edges)
     this.unknownFields(blocks, texts)
@@ -612,6 +614,33 @@ class Parse {
         signIn.span,
         whereOf(signIn),
         undefined,
+      )
+    }
+  }
+
+  private unnamedRepositories(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
+    if (!blocks.some(({ block }) => provides(block, "repository"))) return
+    const naming = new Set(
+      edges.flatMap(({ from, source }) =>
+        source._tag === "Prop" && source.capability === "repository" ? [from] : [],
+      ),
+    )
+    for (const reader of blocks) {
+      const within = this.repoFilesIn.get(reader.index)
+      const prop = referenceCapabilities(reader.block).find(
+        ([, gives]) => gives === "repository",
+      )?.[0]
+      if (within === undefined || prop === undefined || naming.has(reader.index)) continue
+      if (this.found.hasErrorIn(reader.index)) continue
+      const add = this.onlyProvider("repository", reader.index, prop)
+      this.warn(
+        "unnamedRepository",
+        `${blockName(reader)} reads $REPO_FILES${within}, which is set only in a block that names a repository. This one names none, so it is unset. Add ${
+          add ?? `\`${prop}\`, with the id of the block that gives the repository`
+        }: the script then starts in that repository's folder, which $REPO_FILES names.`,
+        reader.span,
+        whereOf(reader),
+        prop,
       )
     }
   }
@@ -993,6 +1022,8 @@ class Parse {
 
   private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     for (const { path: relative, text } of texts) {
+      if (readsRepoFiles(text) && !this.repoFilesIn.has(named.index))
+        this.repoFilesIn.set(named.index, ` in ${saidPath(relative)}`)
       const reads = this.scanned.get(relative) ?? firstReads(scriptReferences(text))
       const own = this.withinFilesLimit(reads)
       this.scanned.set(
@@ -1437,6 +1468,7 @@ class Parse {
       read.add(prop)
       const at = written.get(prop)?.span ?? (prop === childrenProp ? fence?.span : undefined)
       if (scriptProps.has(prop)) {
+        if (typeof value === "string" && readsRepoFiles(value)) this.repoFilesIn.set(index, "")
         this.warnEach(
           "referenceInScript",
           firstReads(typeof value === "string" ? distinctReferences(scriptReferences(value)) : []),
@@ -2411,3 +2443,14 @@ const whereOf = (walked: Walked): Where => ({
 
 const inRepository = (from: Walked, instead: string): string =>
   `which is in the repository ${blockName(from)} makes. A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and ${instead}.`
+
+// These run before trust on any script, so each takes linear time: no run of spaces or lines is
+// read again from each place in it.
+const COMMENT_LINES = /^[ \t]*#.*$/gm
+const REPO_FILES_READ = /\$(?:REPO_FILES\b|\{#?REPO_FILES\b)/
+const REPO_FILES_HANDLED = /\$(?<!-z[ \t]+"?\$)\{REPO_FILES:?[-=+]|(?:^|[\s;&|(])REPO_FILES=/m
+
+function readsRepoFiles(script: string): boolean {
+  const code = script.replace(COMMENT_LINES, "")
+  return REPO_FILES_READ.test(code) && !REPO_FILES_HANDLED.test(code)
+}

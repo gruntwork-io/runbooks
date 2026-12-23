@@ -91,6 +91,7 @@ export const ConfigWarningCode = Schema.Literals([
   "unknownField",
   "unnamedGitCredential",
   "unusedSignIn",
+  "unnamedRepository",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
 
@@ -112,6 +113,7 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   unknownField: "`env` values that read a field no form has",
   unnamedGitCredential: "blocks that name no git credential",
   unusedSignIn: "sign-in blocks no block names",
+  unnamedRepository: "scripts that read `$REPO_FILES` and name no repository",
 }
 
 export const MAX_BUILT_PER_SOURCE = MAX_WARNINGS + 1

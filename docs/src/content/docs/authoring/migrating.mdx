@@ -21,7 +21,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 - [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env): an `export` or `unset` no longer reaches a later script.
 - [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script): a later script starts in the working folder.
 - [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them): a script runs without the credentials of an auth block it doesn't name, in a page where another block names the auth block.
-- [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it): `$REPO_FILES` is unset in a block that names no repository.
+- [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it): `$REPO_FILES` in a file the script sources is unset in a block that names no repository.
 - [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate): the file isn't there until the user clicks **Generate**.
 - [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing).
 - [Exit code 2 is a warning](#exit-code-2-is-a-warning): the blocks after a script that exits 2 can run.
@@ -34,7 +34,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [`<style>`, `<link>`, `<meta>` and `<base>` are refused](#style-link-meta-and-base-are-refused) | An error, and the runbook doesn't open |
 | [Blocks that had a default title need one](#blocks-that-had-a-default-title-need-one) | An error on the block |
 | [Scripts declare their outputs](#scripts-declare-their-outputs) | An error on the block that reads an undeclared output |
-| [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block or a `target="worktree"` template. Nothing for `$REPO_FILES` |
+| [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block or a `target="worktree"` template. A warning on a block whose script reads `$REPO_FILES` |
 | [A template comes from the runbook's folder](#a-template-comes-from-the-runbooks-folder) | An error on the block |
 | [A mistyped block ID is an error](#a-mistyped-block-id-is-an-error) | An error on the block |
 | [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | An error on the block |
@@ -123,6 +123,8 @@ Earlier versions had an active repository: the first one a `<GitClone>` added, u
 - `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` need `repository`, on any page, even one with a single repository. Without it, the block has a configuration error. When the page leaves one choice, the error suggests it: the only block that gives a repository, or the only one whose files the window lists (its `showFileTree` isn't `false`). So does the warning for an unknown prop, such as `gitCloneId`, that holds its id.
 - A `<Template>` or `<TemplateInline>` with `target="worktree"` needs `repository`.
 - A `<Command>`, `<Check>` or `<Finish>` that names a repository starts in it, and gets its path in `$REPO_FILES`. In one that names none, `$REPO_FILES` is unset.
+
+`runbooks validate` and the app warn at a block whose script reads `$REPO_FILES` and names no repository, on a page with a block that gives one. They don't read a file the script sources, or another language's spelling, such as PowerShell's `$env:REPO_FILES`.
 
 To update, add `repository` with the ID of the `<GitClone>`:
 

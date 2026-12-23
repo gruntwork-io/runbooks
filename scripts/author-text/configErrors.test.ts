@@ -304,6 +304,33 @@ describe("a sign-in no block names", () => {
   })
 })
 
+describe("a script that reads $REPO_FILES and names no repository", () => {
+  it("quotes its id and its file's path marked and cut", () => {
+    const path = `${marked("s")}.sh`
+    const text = 'cd "$REPO_FILES"'
+    const bytes = new TextEncoder().encode(text)
+    const files = new Map([
+      [
+        Schema.decodeSync(RunbookPath)(path),
+        {
+          _tag: "Found" as const,
+          hash: Schema.decodeSync(ContentHash)(`sha256:${"0".repeat(64)}`),
+          texts: [{ path, text, bytes, mode: 0o755 }],
+        },
+      ],
+    ])
+    const source = runbook(
+      '<GitClone id="g" title="t" />',
+      `<Command id="${long("c")}" path={${JSON.stringify(path)}} />`,
+    )
+    const problems = problemsOf(
+      parseRunbook(source, registry, { file: "/rb/runbook.mdx", appVersion: "9.9.9" }, files),
+    )
+    expect(problems.map((problem) => problem.code)).toContain("unnamedRepository")
+    check("Command", { name: "unnamed repository", problems })
+  })
+})
+
 describe("cases that list no message", () => {
   it(`are no more than ${DROPPED_LIST} lists: an entry leaves with its case, and none joins`, () => {
     shrinkOnly(LISTED_DROPPED, 296)

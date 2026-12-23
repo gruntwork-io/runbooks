@@ -119,7 +119,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   repository: {
     before: 'A pull request block on a page with two repositories uses the "active" one',
-    after: "Must name its repository",
+    after: "Must name its repository, and a warning says so at load",
   },
   scriptTemplates: {
     before: "A script's {{ .inputs.X }} and {{ .outputs.B.K }} are filled in before it runs",
