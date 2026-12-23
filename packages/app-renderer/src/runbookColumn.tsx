@@ -37,8 +37,8 @@ export function RunbookColumn({
   const seen = useRef({ top: 0, below: 0 })
   const noticeBox = <div className="runbook-column-notice">{notice}</div>
 
-  const look = ({ scrollTop, scrollHeight }: HTMLElement) => {
-    seen.current = { top: scrollTop, below: scrollHeight - scrollTop }
+  const look = ({ scrollTop, scrollHeight, clientHeight }: HTMLElement) => {
+    if (clientHeight > 0) seen.current = { top: scrollTop, below: scrollHeight - scrollTop }
   }
 
   /**
@@ -66,11 +66,17 @@ export function RunbookColumn({
   }
 
   const followResize = useEffectEvent(follow)
+  const lookAgain = useEffectEvent(look)
   useLayoutEffect(() => followResize())
   useEffect(() => onRunbookShown(() => followResize()), [])
   useLayoutEffect(() => {
-    const sizes = new ResizeObserver(() => followResize())
-    sizes.observe(page.current!)
+    const main = page.current!
+    // What is in the page can get taller with no scroll.
+    const sizes = new ResizeObserver(() => {
+      followResize()
+      lookAgain(main)
+    })
+    for (const each of [main, ...main.children]) sizes.observe(each)
     return () => sizes.disconnect()
   }, [])
 
@@ -80,13 +86,7 @@ export function RunbookColumn({
       <div className="runbook-column-find">
         <FindBar words={findWords} onRow={follow} />
       </div>
-      <main
-        ref={page}
-        className="app-main"
-        onScroll={({ currentTarget }) => {
-          if (currentTarget.clientHeight > 0) look(currentTarget)
-        }}
-      >
+      <main ref={page} className="app-main" onScroll={({ currentTarget }) => look(currentTarget)}>
         {low ? noticeBox : null}
         {children}
       </main>

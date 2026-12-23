@@ -17,14 +17,14 @@ const VIEW = 500
 /** What the page holds at first, so a taller page can't be scrolled as far. */
 const CONTENT = 2000
 
-const observers = new Set<() => void>()
+const observers = new Map<() => void, Element[]>()
 class Observer {
   readonly notify: () => void
   constructor(notify: () => void) {
     this.notify = notify
   }
-  observe(): void {
-    observers.add(this.notify)
+  observe(element: Element): void {
+    observers.set(this.notify, [...(observers.get(this.notify) ?? []), element])
   }
   disconnect(): void {
     observers.delete(this.notify)
@@ -124,7 +124,8 @@ function setUp(noticeTall?: number) {
       page().scrollTop = to
       fireEvent.scroll(page())
     },
-    resized: () => act(() => observers.forEach((notify) => notify())),
+    resized: (which: (element: Element) => boolean = () => true) =>
+      act(() => observers.forEach((observed, notify) => observed.some(which) && notify())),
     draw: (is: boolean) => {
       drawn = is
     },
@@ -272,6 +273,16 @@ describe("the page's scroll as what stands above it gets taller or lower", () =>
     column.grow("below", by)
     column.show(undefined)
     expect(column.scrolled()).toBe(960)
+  })
+
+  it("goes by the page as it is once it got taller near its end, with no scroll since", () => {
+    const column = setUp(40)
+    column.resized()
+    column.scrollTo(LAST - 5)
+    column.grow("below", 20)
+    column.resized((element) => element.textContent === "alpha one" && element !== column.page())
+    column.show(undefined)
+    expect(column.scrolled()).toBe(LAST - 5 - 40)
   })
 
   it("is back at the page's end once a notice came and went, before the browser told of a scroll", () => {

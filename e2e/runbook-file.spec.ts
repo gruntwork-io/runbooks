@@ -513,6 +513,43 @@ test.describe("The notice about the runbook's file", () => {
     await expect(held.getByRole("button", { name: "Dismiss" })).toBeInViewport({ ratio: 1 })
   })
 
+  test("an undo moves nothing on a page whose last step made it taller after the last scroll", async ({
+    launch,
+  }, testInfo) => {
+    const folder = folderOf(testInfo)
+    const ending = (note: string) =>
+      fs.writeFileSync(
+        path.join(folder, "runbook.mdx"),
+        [
+          "# Launch runbook",
+          `The ${note} draft.`,
+          filler("the launch", 30),
+          '<Command id="last" title="The last step" command="echo launched" />',
+        ].join("\n\n"),
+      )
+    ending("first")
+    const { page } = await open(launch, folder)
+    const pane = paneOf(page)
+    const last = page.locator("#runbook-block-last")
+    ending("second")
+    await expect(changedIn(page)).toBeVisible()
+    const height = await pane.evaluate((each) => {
+      each.scrollTop = each.scrollHeight
+      return each.scrollHeight
+    })
+    await nextFrame(page)
+    await staysPut(page, last, async () => {
+      await last.getByRole("button", { name: "Run", exact: true }).click()
+      await expect(last).toHaveAttribute("data-status", "Done")
+    })
+    expect(await pane.evaluate((each) => each.scrollHeight)).toBeGreaterThan(height + 20)
+
+    await staysPut(page, last, async () => {
+      ending("first")
+      await expect(anyIn(page)).toHaveCount(0)
+    })
+  })
+
   test("a save shows nothing over another runbook's session, and shows once its own is on screen again", async ({
     launch,
     launchAgain,
