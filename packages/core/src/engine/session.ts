@@ -1876,6 +1876,7 @@ interface SavedBlock {
   readonly agentChange: boolean | undefined
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
+  readonly kept: string | undefined
   readonly entered: EnteredOutputs | undefined
   readonly markedDone: boolean | undefined
 }
@@ -1898,6 +1899,7 @@ const NOTHING_SAVED: SavedBlock = {
   agentChange: undefined,
   credential: undefined,
   env: undefined,
+  kept: undefined,
   entered: undefined,
   markedDone: undefined,
 }
@@ -3077,9 +3079,17 @@ const openSession = Effect.fnUntraced(function* (
           const credential = credentialSlotAt.get(slot.index)
           const login = credential === undefined ? undefined : credentials.stateOf(slot.index)
           const env = store.get(slot.id)
-          if (credential !== undefined && (login !== last.credential || env !== last.env)) {
+          // A value newly kept masked changes what a login saves, not its state.
+          const kept =
+            login?._tag === "Ready"
+              ? JSON.stringify(Array.from(credentials.sourceSecrets(slot.index)))
+              : undefined
+          if (
+            credential !== undefined &&
+            (login !== last.credential || env !== last.env || kept !== last.kept)
+          ) {
             const loginWrite = credentialWrite(credential, login, env, files)
-            const marked = mark({ credential: login, env })
+            const marked = mark({ credential: login, env, kept })
             if (loginWrite === undefined) marked()
             else write(loginWrite, marked)
           }
