@@ -10615,6 +10615,62 @@ describe("each block's own credential", () => {
     expect(JSON.stringify(log)).not.toContain("SECRET")
   })
 
+  it.each([
+    {
+      _case: "holds a secret of the login inside a longer text",
+      token: "tok-SECRET",
+      account: "acct tok-SECRET held",
+      output: { _tag: "Hidden" },
+      title: "Ship <redacted>",
+    },
+    {
+      _case: "holds no secret of the login",
+      token: "tok-SECRET",
+      account: "acct-111",
+      output: { _tag: "Shown", value: "acct-111" },
+      title: "Ship acct-111",
+    },
+    {
+      _case: "has the two letters of a short secret of the login in it",
+      token: "ac",
+      account: "acct-111",
+      output: { _tag: "Shown", value: "acct-111" },
+      title: "Ship acct-111",
+    },
+  ])(
+    "shows a person, an agent and a step's title an unmarked output that $_case as $title",
+    async ({ token, account, output, title }) => {
+      let views: ReadonlyArray<unknown> = []
+      await withCloud(
+        runbookOf(
+          pinned,
+          '<Run id="deploy" title="Ship {{ .outputs.cloud.account }}" command="deploy" />',
+        ),
+        {
+          cloud: cloud({
+            detect: () => found(who("111")),
+            env: Effect.succeed(cloudEnv(token, account)),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            const person = yield* rb.view("cloud")
+            const agent = yield* Effect.provideService(rb.view("cloud"), Caller, {
+              origin: "agent",
+            })
+            views = [person, agent]
+          }),
+        { settings: testSettingsStore({ agentAccess: true }) },
+      )
+      for (const view of views) expect(view).toMatchObject({ outputs: { account: output } })
+      const titles = log.flatMap(({ event }) =>
+        event._tag === "ShownChanged" && event.shown.index === 1 ? [event.shown.title] : [],
+      )
+      expect(titles.at(-1)).toBe(title)
+    },
+  )
+
   it("never shows a sign-in's secret fields, and gives them to its provider", async () => {
     await withCloud(
       '<CloudLogin id="cloud" detect={false} defaults={{ keys: { accessKey: "AKIAVISIBLE", secretKey: "default-SECRET" } }} />',
