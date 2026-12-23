@@ -1,6 +1,12 @@
 import { describe, it, expect } from "bun:test"
 import type { Field } from "@runbooks/blocks-core/form"
-import { parseShowWhen, showsOf, showWhenProblems, type ShowWhenVariable } from "./showWhen.ts"
+import {
+  parseShowWhen,
+  showsOf,
+  showWhenProblems,
+  type ShowWhenVariable,
+  UNDECIDED,
+} from "./showWhen.ts"
 
 type Variable = ShowWhenVariable & { readonly default?: unknown }
 
@@ -174,5 +180,26 @@ describe("showWhenProblems", () => {
           "the `x-show-when` conditions of these fields depend on each other in a cycle: A → B → A",
       },
     ])
+  })
+})
+
+describe("showsOf with a value not decided yet", () => {
+  const variables: ReadonlyArray<ShowWhenVariable> = [
+    { name: "Late" },
+    { name: "Set" },
+    { name: "LateFirst", showWhen: { Late: ["x"], Set: ["y"] } },
+    { name: "LateLast", showWhen: { Set: ["y"], Late: ["x"] } },
+  ]
+  const shows = (set: string) => {
+    const isShown = showsOf(variables, (variable) => (variable.name === "Late" ? UNDECIDED : set))
+    return variables.slice(2).map((variable) => isShown(variable))
+  }
+
+  it("is undefined when the other conditions hold, in either order", () => {
+    expect(shows("y")).toEqual([undefined, undefined])
+  })
+
+  it("is false when another condition fails, in either order", () => {
+    expect(shows("no")).toEqual([false, false])
   })
 })

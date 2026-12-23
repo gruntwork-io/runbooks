@@ -20,7 +20,7 @@ import { namesRead, outputsReadBy } from "../document/valueReads.ts"
 import { decidedRead, valueAt } from "../document/valueTemplate.ts"
 import type { ShownOptions } from "../domain/boilerplate/options.ts"
 import { said } from "../domain/boilerplate/said.ts"
-import { showsOf } from "../domain/boilerplate/showWhen.ts"
+import { showsOf, UNDECIDED } from "../domain/boilerplate/showWhen.ts"
 import { validateVariableValue } from "../domain/boilerplate/validators.ts"
 import { type Held, hold, reveal, visible } from "./held.ts"
 import { fieldLabel } from "./label.ts"
@@ -419,10 +419,18 @@ function checkOnce(
   )
   const inheritedBy = (entry: Entry): Linked<Held<FieldValue>> | undefined =>
     sources.inherits ? sources.field(entry.field.name) : undefined
-  const givenWhen = (
-    entry: Entry,
-    asked: boolean,
-  ): Pick<Checked, "gives" | "template" | "read"> => {
+  const linkedChoices = new Map<string, Linked<ShownOptions>>()
+  const optionsAt = (entry: Entry): Linked<ShownOptions> | undefined => {
+    const { name } = entry.field
+    const source = optionsOf(entry.field)
+    if (source === undefined) return undefined
+    if (source._tag === "Listed") return { _tag: "Ready", value: shownOf(source) }
+    if (inheritedBy(entry) !== undefined) return undefined
+    const linked = linkedChoices.get(name) ?? linkedOptions(source, sources.output)
+    linkedChoices.set(name, linked)
+    return linked
+  }
+  const readWhen = (entry: Entry, asked: boolean): Pick<Checked, "gives" | "template" | "read"> => {
     const inherited = inheritedBy(entry)
     if (inherited !== undefined) return { gives: inherited, template: undefined, read: undefined }
     const template = asked
@@ -439,10 +447,18 @@ function checkOnce(
     const read = templates(entry, template, asked)
     return { gives: read.value, template, read }
   }
+  const givenWhen = (entry: Entry, shown: boolean | undefined) => {
+    const given = readWhen(entry, shown === true)
+    const rendering =
+      inheritedBy(entry) === undefined &&
+      (shown === undefined || (shown && optionsAt(entry)?._tag === "Rendering"))
+    return rendering ? { ...given, gives: { _tag: "Rendering" as const } } : given
+  }
   const shows = showsOf(
     form.map((entry) => entry.field),
     (field, shown) => {
       const { gives } = givenWhen(entries.get(field.name)!, shown)
+      if (gives._tag === "Rendering") return UNDECIDED
       return gives._tag === "Ready" && gives.value !== undefined ? reveal(gives.value) : undefined
     },
   )
@@ -450,18 +466,19 @@ function checkOnce(
     const { field } = entry
     const known = checked.get(field.name)
     if (known !== undefined) return known
-    const asked = shows(field)
+    const show = shows(field)
+    const asked = show === true
     const inherited = inheritedBy(entry) !== undefined
-    const given = givenWhen(entry, asked)
+    const given = givenWhen(entry, show)
     const { gives } = given
     const source = optionsOf(field)
-    const options: Linked<ShownOptions> | undefined =
-      source === undefined || (inherited && source._tag !== "Listed")
-        ? undefined
-        : source._tag === "Listed"
-          ? { _tag: "Ready", value: shownOf(source) }
-          : linkedOptions(source, sources.output)
-    const optionsWaitFor = asked && options?._tag === "Waiting" ? [...options.outputs.keys()] : []
+    const options = optionsAt(entry)
+    const optionsWaitFor =
+      asked &&
+      source?._tag === "FromOutput" &&
+      (options?._tag === "Waiting" || options?._tag === "Rendering")
+        ? [toBlockId(source.block)]
+        : []
     const fromEarlierRun = asked ? earlierRunBlocks(source, given.read, sources) : []
     const waits = [
       ...(gives._tag === "Waiting" && !inherited
@@ -1033,18 +1050,24 @@ export const viewValuesOf = (
     }),
   )
 
+export type FormOutputs = ReadonlyMap<string, Held<string> | "rendering">
+
 export function outputsOf(
   form: Form,
   declared: FormOutputDecls,
   sources: FormSources,
-): ReadonlyMap<string, Held<string>> {
-  const values = heldValuesOf(form, sources)
+): FormOutputs {
+  const checked = checkedByName(form, sources)
   return new Map(
-    Object.entries(declared).flatMap(([output, { field: name }]): Array<[string, Held<string>]> => {
-      const value = values.get(name)
-      if (value === undefined) return []
-      return [[output, hold(value.sensitive, templateText(reveal(value)))]]
-    }),
+    Object.entries(declared).flatMap(
+      ([output, { field: name }]): Array<[string, Held<string> | "rendering"]> => {
+        const found = checked.get(name)
+        if (found === undefined) return []
+        if (found.gives._tag === "Rendering") return [[output, "rendering"]]
+        const value = givenOf(found)
+        return [[output, hold(value.sensitive, templateText(reveal(value)))]]
+      },
+    ),
   )
 }
 
