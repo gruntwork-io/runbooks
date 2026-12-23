@@ -1,7 +1,7 @@
 import path from "node:path"
 import { Data, Effect, Redacted, type Scope, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
-import { envNameProblem } from "../document/envName.ts"
+import { envNameProblem, IDENTIFIER } from "../document/envName.ts"
 import { saidPath } from "../domain/boilerplate/said.ts"
 import { gitFolderPartReal } from "../domain/git/git-folder.ts"
 import { FileSystem, type WalkEntry } from "../services/FileSystem.ts"
@@ -47,11 +47,10 @@ export interface ParsedRunFile {
 }
 
 const SENSITIVE_PREFIX = "sensitive:"
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const nameProblem = (file: RunFile, name: string): LineProblem | undefined => {
   if (name.length > RUN_FILE_LIMITS.nameLength) return { _tag: "NameTooLong" }
-  if (file === "RUNBOOK_OUTPUT") return NAME.test(name) ? undefined : { _tag: "NotAName" }
+  if (file === "RUNBOOK_OUTPUT") return IDENTIFIER.test(name) ? undefined : { _tag: "NotAName" }
   switch (envNameProblem(name)) {
     case "notExportable":
       return { _tag: "NotAName" }
