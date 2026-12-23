@@ -4515,12 +4515,24 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(change.after.outputs).toEqual(change.before.outputs)
   })
 
+  const NOT_PUT_BACK = {
+    internal: {
+      kind: "internal",
+      message: 'az account set failed: "The subscription could not be set".',
+    },
+    timedOut: { kind: "timedOut", message: "az account set did not finish within 60 seconds" },
+  } as const
+
   it.each(["internal", "timedOut"] as const)(
     "stays signed in, and shows the tenant as reachable, when the default can't be put back after a sign-in to it: %s",
-    async (putBackFails) => {
+    async (kind) => {
       const dropping: FakeScript = {
         ...AZURE_FAKE,
-        reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, putBackFails },
+        reach: {
+          level: "tenant",
+          refused: { [FABRIKAM]: "needsMfa" },
+          putBackFails: NOT_PUT_BACK[kind],
+        },
       }
       const seen = await trusted(
         ROWS_NEEDING_BILLING,
@@ -4565,10 +4577,14 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
 
   it.each(["internal", "timedOut"] as const)(
     "asks for the choice again when the default can't be put back after a sign-in to a tenant and the login can't be found again: %s",
-    async (putBackFails) => {
+    async (kind) => {
       const dropping: FakeScript = {
         ...AZURE_FAKE,
-        reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, putBackFails },
+        reach: {
+          level: "tenant",
+          refused: { [FABRIKAM]: "needsMfa" },
+          putBackFails: NOT_PUT_BACK[kind],
+        },
         refuse: { detect: { kind: "accessDenied", message: "No login in those values." } },
       }
       const seen = await trusted(
@@ -4612,10 +4628,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
   )
 
   const CLOSED = new CredentialError({ kind: "accessDenied", message: "The page was closed." })
-  const NOT_SET = new CredentialError({
-    kind: "internal",
-    message: 'az account set failed: "The subscription could not be set".',
-  })
+  const NOT_SET = new CredentialError(NOT_PUT_BACK.internal)
 
   const defaultMoved =
     (how: {
