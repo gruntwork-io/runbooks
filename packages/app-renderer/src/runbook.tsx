@@ -28,6 +28,7 @@ import {
 } from "./palette/windowCommands.ts"
 import type { Place } from "./place.ts"
 import { useProgress } from "./progress.tsx"
+import { ignoreRepeatedClicks } from "./repeatedClicks.ts"
 import { useReturning } from "./returning.ts"
 import { runbookNameOf } from "./titleBar.tsx"
 import { TrustAsked, TrustPrompt } from "./trustPrompt.tsx"
@@ -63,6 +64,7 @@ function InstructionModeBanner() {
         aria-label="Turn off Instruction mode"
         onClick={() => {
           ignoreHeldKey()
+          ignoreRepeatedClicks()
           commands?.now().changeSettings({ instructionMode: false })
         }}
       >

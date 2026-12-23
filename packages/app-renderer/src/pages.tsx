@@ -29,6 +29,7 @@ import { lendFocus } from "./lendFocus.ts"
 import { introductionOf } from "./markdown.tsx"
 import { requestsOf } from "./opening.ts"
 import type { Place } from "./place.ts"
+import { ignoreRepeatedClicks } from "./repeatedClicks.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { bringIntoView, placeAtOnce, scrollParent } from "./scrolling.ts"
 
@@ -402,12 +403,16 @@ function PageLinks({
   if (shown === undefined) return null
   const previous = entries[current - 1]
   const next = entries[current + 1]
+  const press = (page: number) => {
+    ignoreRepeatedClicks()
+    goTo(page)
+  }
   return (
     <nav className="page-links" aria-label={`Previous and next ${shown.noun}`} {...FIND_IGNORE}>
       {previous === undefined ? (
         <span />
       ) : (
-        <button type="button" className="page-link" onClick={() => goTo(current - 1)}>
+        <button type="button" className="page-link" onClick={() => press(current - 1)}>
           <span className="page-link-way">
             <ChevronLeft aria-hidden="true" />
             Previous
@@ -423,7 +428,7 @@ function PageLinks({
         <button
           type="button"
           className="page-link page-link-next"
-          onClick={() => goTo(current + 1)}
+          onClick={() => press(current + 1)}
         >
           <span className="page-link-way">
             Next

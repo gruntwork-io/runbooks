@@ -98,6 +98,7 @@ import { SourceView } from "./sourceView.tsx"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { tellWaiting } from "./jumps.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
+import { ignoreRepeatedClicks } from "./repeatedClicks.ts"
 import { landOnTrust } from "./step.ts"
 import { TrustAskedContext } from "./trustPrompt.tsx"
 import type { SuggestAsk } from "./suggest.ts"
@@ -994,6 +995,7 @@ function Blockers({
               className="trust-link"
               onClick={(event) => {
                 ignoreHeldKey()
+                ignoreRepeatedClicks()
                 tellWaiting(event.currentTarget)
                 landOnTrust({ files: commands?.published.get().files })
               }}

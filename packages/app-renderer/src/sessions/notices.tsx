@@ -26,7 +26,7 @@ import { useDocument, useNotSaved, useOpening, useShownViews } from "../followin
 import { ignoreHeldKey } from "../heldKey.ts"
 import { lendFocus } from "../lendFocus.ts"
 import { progressText, useProgress } from "../progress.tsx"
-import { isRepeatedClick } from "../repeatedClicks.ts"
+import { ignoreRepeatedClicks, isRepeatedClick } from "../repeatedClicks.ts"
 import { lastReached } from "../scrolling.ts"
 import { readPage, writePage } from "../system/pageStorage.ts"
 import { useOpened, useSessionName } from "./following.ts"
@@ -365,7 +365,9 @@ export function SessionNotice({
 
 /** The second click of a double click may be on the notice behind the one that the first took away. */
 function pressed(event: MouseEvent, run: () => void): void {
-  if (!isRepeatedClick(event)) run()
+  if (isRepeatedClick(event)) return
+  ignoreRepeatedClicks()
+  run()
 }
 
 function Action({ label, run, primary = false }: NoticeAction) {

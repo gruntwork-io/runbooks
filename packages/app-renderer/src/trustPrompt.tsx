@@ -20,7 +20,7 @@ import {
   useTrusting,
 } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
-import { isRepeatedClick } from "./repeatedClicks.ts"
+import { ignoreRepeatedClicks, isRepeatedClick } from "./repeatedClicks.ts"
 import { RunbookFileContext } from "./runbookFile.ts"
 import { trustAskedOf } from "./trust.ts"
 
@@ -229,6 +229,7 @@ export function TrustPrompt({
             onClick={(event) => {
               ignoreHeldKey()
               if (trusting.asking === true || isRepeatedClick(event)) return
+              ignoreRepeatedClicks()
               Effect.runFork(following.trust(remember && !remote))
             }}
           >

@@ -41,6 +41,7 @@ import {
   WindowCommandsContext,
 } from "../palette/windowCommands.ts"
 import { type FilesKept, keepFiles } from "../place.ts"
+import { ignoreRepeatedClicks } from "../repeatedClicks.ts"
 import { filesBadge } from "./badge.ts"
 import { focusFilesButton, makeOpener, useFocusAcross } from "./focus.ts"
 import { afterRead, type FilesPlace, shownBy } from "./opens.ts"
@@ -497,7 +498,15 @@ export function FilesPanel({
       >
         <header className="files-panel-header">
           {wide ? null : (
-            <button type="button" className="files-back" onClick={onHide} {...FIND_IGNORE}>
+            <button
+              type="button"
+              className="files-back"
+              onClick={() => {
+                ignoreRepeatedClicks()
+                onHide()
+              }}
+              {...FIND_IGNORE}
+            >
               <ArrowLeft aria-hidden />
               Back to runbook
             </button>

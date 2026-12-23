@@ -19,6 +19,7 @@ import { ignoreHeldKey } from "../heldKey.ts"
 import { savedProgressText } from "../progress.tsx"
 import { hostPlatform } from "../system/pathCopying.ts"
 import { ago } from "./ago.ts"
+import { Dismiss } from "./notices.tsx"
 import { focusRecentPlace, recentPlaceOf } from "./recentSessions.tsx"
 import type { SessionRequests } from "./requests.ts"
 import {
@@ -203,14 +204,7 @@ export function Sessions({
       {problem === undefined ? null : (
         <div role="alert" className="sessions-reset-problem">
           <p>{problem}</p>
-          <button
-            type="button"
-            className="session-notice-dismiss"
-            aria-label="Dismiss"
-            onClick={() => setProblem(undefined)}
-          >
-            <X aria-hidden />
-          </button>
+          <Dismiss onDismiss={() => setProblem(undefined)} />
         </div>
       )}
       {open ? (

@@ -23,6 +23,7 @@ import {
   WindowCommandsContext,
 } from "./palette/windowCommands.ts"
 import { type FilesKept, type Place, takeFiles, takePlace } from "./place.ts"
+import { ignoreRepeatedClicks } from "./repeatedClicks.ts"
 import { Runbook } from "./runbook.tsx"
 import { RunbookFileContext, showRunbookFile } from "./runbookFile.ts"
 import { RunbookColumn } from "./runbookColumn.tsx"
@@ -101,6 +102,7 @@ export function App({
           const session = next._tag === "Runbook" ? next.session.session : undefined
           const place = takePlace(session)
           const files = takeFiles(session)
+          ignoreRepeatedClicks()
           setShown(next._tag === "Runbook" ? { ...next, place, files, opening: asks } : next)
         }),
       ),
