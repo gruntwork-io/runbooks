@@ -68,6 +68,18 @@ afterAll(() => {
 })
 afterAll(uninstall)
 `
+const LEAVES_A_TIMER_DUE = `
+const uninstall = installDom()
+const inTurns = (turns, then) => setImmediate(() => turns === 1 ? then() : inTurns(turns - 1, then))
+afterAll(() => inTurns(95, () => setTimeout(() => console.log("page", typeof document), 0)))
+afterAll(uninstall)
+`
+const LEAVES_FAKE_TIMERS_ON = `
+import { jest } from "bun:test"
+const uninstall = installDom()
+afterAll(() => { jest.useFakeTimers() })
+afterAll(uninstall)
+`
 
 describe("installDom", () => {
   it("refuses a second test file's page in one global, and says to run with --isolate", () => {
@@ -101,6 +113,20 @@ describe("installDom", () => {
     expect({ exitCode, passed: output.match(/^ *(\d+) pass$/m)?.[1] }).toEqual({
       exitCode: 0,
       passed: "2",
+    })
+  })
+
+  it("keeps the page until a timer that is due has run", () => {
+    const { exitCode, output } = run(["--isolate"], { first: LEAVES_A_TIMER_DUE })
+    expect(output).toContain("page object")
+    expect(exitCode).toBe(0)
+  })
+
+  it("takes the page away though the file left fake timers on", () => {
+    const { exitCode, output } = run(["--isolate"], { first: LEAVES_FAKE_TIMERS_ON })
+    expect({ exitCode, passed: output.match(/^ *(\d+) pass$/m)?.[1] }).toEqual({
+      exitCode: 0,
+      passed: "1",
     })
   })
 })
