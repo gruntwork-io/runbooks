@@ -3301,11 +3301,11 @@ const openSession = Effect.fnUntraced(function* (
           })
         }
         const files = fileHashes.get(slot.id) ?? {}
-        const { form, submitted, run: state, wrote, written, agentChange } = now
+        const { form, confirmations, submitted, run: state, wrote, written, agentChange } = now
         if (form !== undefined && form !== last.form)
           writeState(
             saver.put(slot.id, { kind: "values", payload: savedValuesOf(form) }, files),
-            mark({ form }),
+            mark({ form, confirmations }),
           )
         if (submitted !== undefined && submitted !== last.submitted)
           writeState(

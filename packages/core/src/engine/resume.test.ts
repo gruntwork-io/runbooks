@@ -7670,10 +7670,11 @@ describe("what a session the app cannot encrypt deletes", () => {
     expect(found.after).toEqual(EVERY)
   })
 
-  /** Opens with encryption, so the saved state is read back, then loses it before anything is done. */
+  /** Opens with encryption, so the saved state is read back, then loses it before `act`. */
   const lockedMidway = async (
     on: Machine,
     act: (rb: Rb) => ReturnType<Parameters<typeof lockedly>[1]>,
+    before: typeof act = () => Effect.void,
   ) => {
     let available = true
     await start(
@@ -7681,6 +7682,7 @@ describe("what a session the app cannot encrypt deletes", () => {
       Effect.gen(function* () {
         const rb = yield* open
         yield* rb.trust
+        yield* before(rb)
         yield* settle
         available = false
         yield* act(rb)
@@ -7705,6 +7707,17 @@ describe("what a session the app cannot encrypt deletes", () => {
     const on = await saved()
     await lockedMidway(on, act)
     expect(rows(on)).toEqual(EVERY)
+  })
+
+  it("keeps a form an agent set and confirmed while the app could encrypt, once another block runs", async () => {
+    const on = await saved()
+    await lockedMidway(
+      on,
+      (rb) => rb.run("other"),
+      (rb) => Effect.andThen(asAgent(rb.set("form", { region: "us-east-2" })), confirmAsAgent(rb)),
+    )
+    expect(rows(on)).toContain("form:values")
+    expect(rows(on)).not.toContain("other:run")
   })
 
   it("forgets only the form whose value changes after one that did not", async () => {
