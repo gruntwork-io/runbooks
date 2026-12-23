@@ -166,7 +166,12 @@ import {
 import { maskOutput } from "../domain/exec/outputValues.ts"
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
 import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
-import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
+import {
+  type ConditionReads,
+  conditionHolds,
+  describeHidden,
+  enclosingConditions,
+} from "../document/showCondition.ts"
 import {
   type ActResult,
   type Approval,
@@ -4210,28 +4215,43 @@ const openSession = Effect.fnUntraced(function* (
   const conditionOf = (node: BlockNode) =>
     node._tag === "Misconfigured" ? undefined : node.showWhen
 
-  const showsByOwn = (index: number): boolean => {
+  const conditionReads: ConditionReads = {
+    status: ({ block }) => {
+      const target = slotAt.get(blockIndices.get(block) ?? -1)
+      return target === undefined ? undefined : statusOf(target)
+    },
+    output: ({ block, key }) => {
+      const target = slotAt.get(blockIndices.get(block) ?? -1)
+      if (target === undefined) return undefined
+      const value = outputsAsRead(target, readFormAt)?.get(key)
+      return value === "rendering" ? undefined : value?.value
+    },
+  }
+
+  const conditionMetAt = (index: number): boolean => {
     const node = document.blocks[index]
     const condition = node === undefined ? undefined : conditionOf(node)
-    if (condition === undefined) return true
-    const slot = slotAt.get(index)
-    if (slot?.node.class === "task" && statusOf(slot)?._tag === "Running") return true
-    return conditionHolds(condition, {
-      status: ({ block }) => {
-        const target = slotAt.get(blockIndices.get(block) ?? -1)
-        return target === undefined ? undefined : statusOf(target)
-      },
-      output: ({ block, key }) => {
-        const target = slotAt.get(blockIndices.get(block) ?? -1)
-        if (target === undefined) return undefined
-        const value = outputsAsRead(target, readFormAt)?.get(key)
-        return value === "rendering" ? undefined : value?.value
-      },
-    })
+    return condition === undefined || conditionHolds(condition, conditionReads)
   }
+
+  const runsTaskAt = (index: number): boolean => {
+    const slot = slotAt.get(index)
+    return slot?.node.class === "task" && statusOf(slot)?._tag === "Running"
+  }
+
+  const showsByOwn = (index: number): boolean => runsTaskAt(index) || conditionMetAt(index)
 
   const hiddenAt = (index: number): boolean =>
     !showsByOwn(index) || (enclosing.get(index) ?? []).some((outer) => !showsByOwn(outer))
+
+  const hiddenByAt = (index: number): string | undefined => {
+    const outer = (enclosing.get(index) ?? []).find((each) => !showsByOwn(each))
+    const node = document.blocks[outer ?? index]
+    const condition = node === undefined ? undefined : conditionOf(node)
+    return node === undefined || condition === undefined
+      ? undefined
+      : describeHidden(condition, conditionReads, outer === undefined ? undefined : blockName(node))
+  }
 
   const viewValuesFor = (node: BlockNode): Record<string, FieldValue> | undefined => {
     if (node._tag === "Misconfigured") return undefined
@@ -6990,7 +7010,12 @@ const openSession = Effect.fnUntraced(function* (
       keptAt(slot.index) !== undefined &&
       Option.exists(slot.runnable, ({ outputs: declared }) => Object.keys(declared).length > 0)
     const summary = summaryOf(slot)
-    const every = { ...lastLogged(), ...(shown === undefined ? {} : { filesOnDisk: shown }) }
+    const hiddenBy = summary.hidden === true ? hiddenByAt(slot.index) : undefined
+    const every = {
+      ...lastLogged(),
+      ...(hiddenBy === undefined ? {} : { hiddenBy }),
+      ...(shown === undefined ? {} : { filesOnDisk: shown }),
+    }
     const read = viewData === undefined ? {} : { viewData: viewData.shown }
     const published = { outputs: outputs === undefined ? {} : outputsView(outputs) }
     const fields = {
@@ -7016,6 +7041,9 @@ const openSession = Effect.fnUntraced(function* (
         return {
           ...summary,
           ...every,
+          ...(conditionMetAt(slot.index) || summary.hidden === true
+            ? {}
+            : { heldInView: true as const }),
           ...steps,
           ...(labels === undefined ? {} : { labels }),
           ...(run === undefined ? {} : { log: logPage(run, logOffset, logLimit) }),

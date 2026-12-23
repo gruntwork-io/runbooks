@@ -689,6 +689,8 @@ export type PlanView = typeof PlanView.Type
 
 const viewKeys = {
   sequence: Schema.optionalKey(Sequence.annotate({ identifier: "Sequence" })),
+  hiddenBy: Schema.optionalKey(Schema.String),
+  heldInView: Schema.optionalKey(Schema.Literal(true)),
   instruction: Schema.optionalKey(Instruction),
   labels: Schema.optionalKey(TaskLabels),
   log: Schema.optionalKey(LogPage),
@@ -726,12 +728,13 @@ export const BlockView = everyClass(
   Schema.Union([
     Schema.Struct({
       ...DisplaySummary.fields,
-      ...Struct.pick(viewKeys, ["sequence", "filesOnDisk", "viewData"]),
+      ...Struct.pick(viewKeys, ["sequence", "hiddenBy", "filesOnDisk", "viewData"]),
     }),
     Schema.Struct({
       ...FormSummary.fields,
       ...Struct.pick(viewKeys, [
         "sequence",
+        "hiddenBy",
         "outputs",
         "fields",
         "sections",
@@ -743,6 +746,8 @@ export const BlockView = everyClass(
       ...TaskSummary.fields,
       ...Struct.pick(viewKeys, [
         "sequence",
+        "hiddenBy",
+        "heldInView",
         "instruction",
         "labels",
         "log",
@@ -764,6 +769,7 @@ export const BlockView = everyClass(
       ...CredentialSummary.fields,
       ...Struct.pick(viewKeys, [
         "sequence",
+        "hiddenBy",
         "instruction",
         "outputs",
         "credential",
@@ -1221,8 +1227,14 @@ export const DocumentView = Schema.Struct({
   hash: ContentHash,
   title: Schema.optionalKey(Schema.String),
   tree: TreeNode,
-  /** blocks[i].index is i. */
-  blocks: Schema.Array(DocumentBlock),
+  blocks: Schema.Array(DocumentBlock).check(
+    Schema.makeFilter((blocks: ReadonlyArray<{ readonly index: number }>) => {
+      const misplaced = blocks.findIndex((block, i) => block.index !== i)
+      return misplaced === -1
+        ? undefined
+        : `Expected the index of blocks[${misplaced}] to be ${misplaced}.`
+    }),
+  ),
   warnings: Schema.Array(ConfigWarning),
 })
 export type DocumentView = typeof DocumentView.Type

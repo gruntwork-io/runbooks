@@ -1514,15 +1514,15 @@ describe("engine protocol", () => {
     type CredentialSummary = Extract<BlockSummary, { readonly class: "credential" }>
     expectTypeOf<NonNullable<TaskSummary["approval"]>["action"]>().toEqualTypeOf<"run">()
     expectTypeOf<"run">().not.toExtend<NonNullable<CredentialSummary["approval"]>["action"]>()
-    type Lifecycle = Head | "status" | "sequence" | "outputs" | "filesOnDisk"
-    expectTypeOf<Keys<BlockView, "display">>().toEqualTypeOf<
-      Head | "sequence" | "filesOnDisk" | "viewData"
-    >()
+    type Read = Head | "sequence" | "hiddenBy" | "filesOnDisk"
+    type Lifecycle = Read | "status" | "outputs"
+    expectTypeOf<Keys<BlockView, "display">>().toEqualTypeOf<Read | "viewData">()
     expectTypeOf<Keys<BlockView, "form">>().toEqualTypeOf<
       Lifecycle | "fields" | "sections" | "viewData" | "runNeedsInput"
     >()
     expectTypeOf<Keys<BlockView, "task">>().toEqualTypeOf<
       | Lifecycle
+      | "heldInView"
       | "approval"
       | "question"
       | "runNeedsInput"
@@ -2598,6 +2598,30 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(json)(wire)).toEqual(document)
     const { hash: _, ...unhashed } = wire
     expect(() => Schema.decodeUnknownSync(json)(unhashed)).toThrow(/at \["hash"\]/)
+  })
+
+  it("refuses a document whose blocks are not each at the place their index says", () => {
+    const start = { line: 1, column: 1 }
+    const block = (index: number): DocumentView["blocks"][number] => ({
+      _tag: "Configured",
+      index,
+      tag: "Probe",
+      block: "Probe",
+      class: "form",
+      step: true,
+      effects: [],
+      span: { start, end: start },
+    })
+    const document = (...indices: ReadonlyArray<number>) => ({
+      hash,
+      tree: { type: "root", children: [] },
+      blocks: indices.map(block),
+      warnings: [],
+    })
+    const decode = Schema.decodeUnknownSync(DocumentView)
+    expect(decode(document(0, 1)).blocks).toHaveLength(2)
+    expect(() => decode(document(0, 2))).toThrow("Expected the index of blocks[1] to be 1.")
+    expect(() => decode(document(1))).toThrow("Expected the index of blocks[0] to be 0.")
   })
 
   it("says the session reloaded its runbook, or why it holds a reload back, through JSON", () => {

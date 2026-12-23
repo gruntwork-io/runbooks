@@ -7408,6 +7408,74 @@ describe("show conditions", () => {
     )
   })
 
+  it("says in GetBlock why a block is hidden, by the outermost block that hides it, and nothing once it shows", async () => {
+    const pick = picking()
+    await withEngine(
+      `${NESTED}\n\n<Run id="last" command="ok" showWhenBlock={{ id: "pick", status: "fail" }} />`,
+      { pick: pick.script, inner: ok, ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const why = (block: string) => Effect.map(rb.block(block), ({ hiddenBy }) => hiddenBy)
+        expect(yield* why("inner")).toBe(
+          'It is inside <When>, which shows only when pick.P is "a" or "b", and pick has not output P.',
+        )
+        expect(yield* why("last")).toBe("It shows only when pick fails, and pick has not run.")
+        expect(yield* rb.block("pick")).not.toHaveProperty("hiddenBy")
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        expect(yield* why("inner")).toBe(
+          'It is inside <When>, which shows only when pick.P is "b", and it is "a".',
+        )
+        expect(yield* why("last")).toBe("It shows only when pick fails, and pick ended in success.")
+        pick.next.value = "c"
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        expect(yield* why("inner")).toBe(
+          'It is inside <When>, which shows only when pick.P is "a" or "b", and it is "c".',
+        )
+        pick.next.value = "b"
+        yield* rb.run("pick")
+        yield* rb.wait("pick")
+        expect(yield* rb.block("inner")).not.toHaveProperty("hiddenBy")
+        yield* rb.close
+      }),
+    )
+  })
+
+  it("says in GetBlock that a task shows only while it runs, once its condition no longer holds", async () => {
+    const check = checking()
+    const fixing = makeGate()
+    await withEngine(
+      AFTER_A_CHECK,
+      { check: check.script, fix: gated(fixing), ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        yield* rb.run("fix")
+        yield* Deferred.await(fixing.taken)
+        expect(yield* rb.block("fix")).not.toHaveProperty("heldInView")
+        check.next.ending = "success"
+        yield* rb.run("check-plan")
+        yield* rb.wait("check-plan")
+        const held = yield* rb.block("fix")
+        expect(held).toMatchObject({ heldInView: true })
+        expect(held).not.toHaveProperty("hiddenBy")
+        yield* Deferred.succeed(fixing.open, undefined)
+        yield* rb.wait("fix")
+        const ended = yield* rb.block("fix")
+        expect(ended).not.toHaveProperty("heldInView")
+        expect(ended).toMatchObject({
+          hidden: true,
+          hiddenBy: "It shows only when check_plan fails, and check_plan ended in success.",
+        })
+        yield* rb.close
+      }),
+    )
+  })
+
   it("counts a stopped run as no ending, and a time limit as a failure", async () => {
     const { script, started } = hanging()
     await withEngine(

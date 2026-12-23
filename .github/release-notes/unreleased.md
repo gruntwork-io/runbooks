@@ -131,6 +131,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - A link in a runbook's text to a place in it, such as `[Rollback plan](#rollback-plan)`, goes there: to a heading, a step, a chapter, a footnote or the top, in any chapter, with the keyboard focus. One that names nothing, or a part a condition hides, shows as text that says so. [Docs](https://runbooks.gruntwork.io/authoring/markdown/#links-inside-the-runbook)
 - The notice of a resumed session says how many of the runbook's steps are done, and names by their titles the steps that start over, where it named them by their ids. It shows once each time you come back to a session, and no longer again after **Reload**. [Docs](https://runbooks.gruntwork.io/commands/sessions/#resuming-a-session)
 - **Switch Session** lists each runbook by its title, over its path, and each session by how many steps are done and the next one, or how many can't run. **Recent sessions** and **File > Open Recent** name a runbook by its title too, and you can filter the dialog by it. A session saved before shows them once you open it again. [Docs](https://runbooks.gruntwork.io/commands/sessions/#switching-sessions)
+- An AI agent's `get_block` says why a block is hidden, in `hiddenBy`. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
 
 ## 🐛 Fixes
 

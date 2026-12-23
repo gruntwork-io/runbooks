@@ -18,24 +18,18 @@ import {
   SubscriptionRef,
 } from "effect"
 import type { Rpc } from "effect/rpc"
-import { BlockId, type ShowCondition } from "@runbooks/blocks-core/contract"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
-import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
-import { blockName } from "@runbooks/core/document/graph"
-import {
-  type ConditionReads,
-  conditionHolds,
-  describeShowCondition,
-  enclosingConditions,
-  endingOf,
-} from "@runbooks/core/document/showCondition"
+import { describeShowCondition, enclosingConditions } from "@runbooks/core/document/showCondition"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type BlockView,
+  type DocumentBlock,
+  type DocumentView,
   type EngineClient,
   type EngineCommand,
   type EventEnvelope,
@@ -43,7 +37,6 @@ import {
   LIMITS,
   type LogLine,
   type LogPage,
-  type OutputView,
   type RunId,
   type SessionId,
 } from "@runbooks/core/protocol"
@@ -85,6 +78,7 @@ import {
   DEFAULT_EXPECT,
   decodeBlockId,
   expandEnvValue,
+  externalBecause,
   isFuzzInput,
   millisOfDuration,
   type Step,
@@ -158,7 +152,6 @@ type OpenCase<E, R> = (
 export interface Loaded {
   readonly file: string
   readonly label: string
-  readonly document: RunbookDocument
   readonly targets: ReadonlyMap<BlockId, Target>
   readonly testFile: TestFile
 }
@@ -338,7 +331,7 @@ function withInvalidInputs(ended: Ended, block: BlockId, invalid: InvalidInputs)
 interface Session {
   readonly client: CaseClient
   readonly session: SessionId
-  readonly document: RunbookDocument
+  readonly document: DocumentView
   readonly configErrors: ReadonlyMap<number, ReadonlyArray<string>>
   readonly generated: string
   readonly timeout: number
@@ -422,13 +415,6 @@ function credentialEnded({ view, why }: Settled, errors: ReadonlyArray<string>):
   }
 }
 
-function fieldOfOutput(node: BlockNode | undefined): (output: string) => string {
-  const declared =
-    node?._tag === "Configured" && node.class === "form" ? node.block.outputs(node.props) : {}
-  const fields = new Map(Object.entries(declared).map(([output, { field }]) => [output, field]))
-  return (output) => fields.get(output) ?? output
-}
-
 type CredentialFailure = Extract<
   Extract<BlockStatus, { readonly _tag: "Failed" }>["error"],
   { readonly _tag: "CredentialError" }
@@ -462,17 +448,20 @@ function noLogin(view: BlockView): Ended {
   return { actual: "skip", message: `No login was found to sign in with.${why}`, view }
 }
 
+const isExternal = (node: DocumentBlock): boolean =>
+  node._tag === "Configured" && externalBecause(node.effects) !== undefined
+
 const runBlock = (
   s: Session,
   step: Step,
   target: Target | undefined,
-  node: BlockNode | undefined,
+  node: DocumentBlock,
 ): Effect.Effect<Ended, Undelivered> =>
   Effect.gen(function* () {
     const expect = step.expect ?? DEFAULT_EXPECT
     const block = toBlockId(step.block)
-    const errors = (node === undefined ? undefined : s.configErrors.get(node.index)) ?? []
-    if (node?.class === "credential") {
+    const errors = s.configErrors.get(node.index) ?? []
+    if (node.class === "credential") {
       const looked = yield* settleCredential(s, block)
       const state = credentialOf(looked.view)?._tag
       if (state === "Found") {
@@ -491,14 +480,14 @@ const runBlock = (
       return signedIn(credentialEnded(looked, errors), expect)
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
-    if (target?.kind === "display" || node?.class === "display")
+    if (node.class === "display")
       return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
-    if (target?.kind === "external") {
-      const shows = node?.class === "task" ? yield* showing(s, node, block, expect) : undefined
+    if (isExternal(node)) {
+      const shows = node.class === "task" ? yield* showing(s, node, block, expect) : undefined
       return shows ?? readiness(yield* s.client.GetBlock({ session: s.session, block }), errors)
     }
     if (step.set_outputs !== undefined) {
-      const fieldOf = fieldOfOutput(node)
+      const fieldOf = (output: string) => target?.outputFields.get(output) ?? output
       const given = Object.entries(step.set_outputs)
       const { rejected } = yield* s.client.SetValues({
         session: s.session,
@@ -515,7 +504,7 @@ const runBlock = (
           message: refused.map(([name, why]) => `set_outputs.${name}: ${why}`).join("; "),
         } satisfies Ended
     }
-    if (node?.class === "task") {
+    if (node.class === "task") {
       const shows = yield* showing(s, node, block, expect)
       if (shows !== undefined) return shows
     }
@@ -578,7 +567,7 @@ const runBlock = (
           case "AlreadyDone":
             return endedAs(view, errors)
           case "Hidden":
-            return { actual: "hidden", message: "The block is hidden.", view }
+            return hiddenEnd(view)
           case "NextRunChanged":
             return { actual: "fail", message: "The block's next run changed.", view }
           case "NextFilesChanged":
@@ -624,83 +613,27 @@ const runBlock = (
     }
   })
 
-const showing = (s: Session, node: BlockNode, block: BlockId, expect: ExpectedStatus) =>
+const hiddenEnd = (view: BlockView): Ended => ({
+  actual: "hidden",
+  message: view.hiddenBy ?? "The block is hidden.",
+  view,
+})
+
+const showing = (s: Session, node: DocumentBlock, block: BlockId, expect: ExpectedStatus) =>
   Effect.gen(function* () {
     const view = yield* s.client.GetBlock({ session: s.session, block, logLimit: 0 })
-    if (view.hidden !== true && expect !== "hidden") return undefined
-    const around = (enclosingConditions(s.document).get(node.index) ?? []).flatMap((index) => {
-      const outer = s.document.blocks[index]
-      return outer?.showWhen === undefined || outer._tag === "Misconfigured"
-        ? []
-        : [{ outer, condition: outer.showWhen }]
-    })
-    const own = node._tag === "Misconfigured" ? undefined : node.showWhen
-    const outputs = yield* s.client.GetOutputs({ session: s.session })
-    const statuses = new Map<BlockId, BlockStatus | undefined>()
-    for (const { _tag, block: named } of [
-      ...around.map(({ condition }) => condition),
-      ...(own === undefined ? [] : [own]),
-    ])
-      if (_tag === "Result" && !statuses.has(named)) {
-        const read = yield* s.client.GetBlock({ session: s.session, block: named, logLimit: 0 })
-        statuses.set(named, read.class === "display" ? undefined : read.status)
-      }
-    const now = (condition: ShowCondition) => conditionNow(condition, statuses, outputs)
-    const reads: ConditionReads = {
-      status: (condition) => statuses.get(condition.block),
-      output: (condition) => {
-        const value = outputs[condition.block]?.[condition.key]
-        return value === undefined ? undefined : value._tag === "Shown" ? value.value : "<redacted>"
-      },
-    }
-    const holding = (condition: ShowCondition) =>
-      `shows only when ${describeShowCondition(condition)}, and ${now(condition)}`
-    if (view.hidden === true) {
-      const hider = around.find(({ condition }) => !conditionHolds(condition, reads))
-      return {
-        actual: "hidden",
-        message:
-          hider !== undefined
-            ? `It is inside ${blockName(hider.outer)}, which ${holding(hider.condition)}.`
-            : own !== undefined
-              ? `It ${holding(own)}.`
-              : "It is hidden.",
-        view,
-      } satisfies Ended
-    }
-    return {
-      actual: "shown",
-      message:
-        own === undefined && around.length === 0
-          ? "It has no showWhenBlock and is inside no block that hides it."
-          : own !== undefined
-            ? `It ${holding(own)}.`
-            : "Every block around it shows it.",
-      view,
-    } satisfies Ended
+    if (view.hidden === true) return hiddenEnd(view)
+    if (expect !== "hidden") return undefined
+    return { actual: "shown", message: whyShown(s.document, node, view), view } satisfies Ended
   })
 
-function conditionNow(
-  condition: ShowCondition,
-  statuses: ReadonlyMap<BlockId, BlockStatus | undefined>,
-  outputs: Readonly<Record<string, Readonly<Record<string, OutputView>>>>,
-): string {
-  switch (condition._tag) {
-    case "Result": {
-      const status = statuses.get(condition.block)
-      const ending = endingOf(status)
-      if (ending !== undefined) return `${condition.block} ended in ${ending}`
-      if (status?._tag === "Running") return `${condition.block} is running`
-      return status?._tag === "Failed"
-        ? `${condition.block}'s run was stopped`
-        : `${condition.block} has not run`
-    }
-    case "Output": {
-      const value = outputs[condition.block]?.[condition.key]
-      if (value === undefined) return `${condition.block} has not output ${condition.key}`
-      return value._tag === "Hidden" ? "it is <redacted>" : `it is ${JSON.stringify(value.value)}`
-    }
-  }
+function whyShown(document: DocumentView, node: DocumentBlock, view: BlockView): string {
+  if (view.class === "task" && view.heldInView === true) return "It shows only while it runs."
+  if ("showWhen" in node && node.showWhen !== undefined)
+    return `It shows only when ${describeShowCondition(node.showWhen)}, and that holds now.`
+  return enclosingConditions(document).has(node.index)
+    ? "Every block around it shows it."
+    : "It has no showWhenBlock and is inside no block that hides it."
 }
 
 const MAX_INPUT_CHARS = 80
@@ -781,12 +714,12 @@ function verdict(
 
 const OUTPUT_REFERENCE = /^outputs\.([^.]+)\.(.+)$/u
 
-const nodeNamed = (document: RunbookDocument, written: string): BlockNode | undefined => {
+const nodeNamed = (document: DocumentView, written: string): DocumentBlock | undefined => {
   const id = decodeBlockId(written)
   return Option.isNone(id) ? undefined : document.blocks.find((b) => b.id === id.value)
 }
 
-const nodesNamed = (document: RunbookDocument, id: string): ReadonlyArray<BlockNode> => {
+const nodesNamed = (document: DocumentView, id: string): ReadonlyArray<DocumentBlock> => {
   const first = nodeNamed(document, id)
   return first === undefined ? [] : document.blocks.filter((b) => b.id === first.id)
 }
@@ -1014,15 +947,17 @@ function envPrefixesOf(test: TestCase): ReadonlyMap<BlockId, string> {
   )
 }
 
-function everyBlock(loaded: Loaded): ReadonlyArray<Step> {
-  return loaded.document.blocks.flatMap((node) => {
-    if (node.idAsWritten === undefined || node.id === undefined) return []
-    const target = loaded.targets.get(node.id)
-    return [
-      { block: node.idAsWritten, expect: target?.kind === "external" ? "skip" : DEFAULT_EXPECT },
-    ]
-  })
-}
+const everyBlock = (document: DocumentView): ReadonlyArray<Step> =>
+  document.blocks.flatMap((node) =>
+    node.id === undefined
+      ? []
+      : [
+          {
+            block: node.idAsWritten ?? node.id,
+            expect: isExternal(node) ? "skip" : DEFAULT_EXPECT,
+          },
+        ],
+  )
 
 const expandedEnv = (env: Readonly<Record<string, string>>, folder: string) =>
   Effect.gen(function* () {
@@ -1324,7 +1259,7 @@ interface SharedErrors {
 }
 
 function namedForErrors(
-  document: RunbookDocument,
+  document: DocumentView,
   steps: ReadonlyArray<Step>,
 ): { readonly named: ReadonlySet<number>; readonly missing: ReadonlyArray<string> } {
   const named = new Set<number>()
@@ -1377,12 +1312,13 @@ const runCaseFrom = <R extends Registry, E, Q>(
     const opened = yield* open(env.success, envPrefixesOf(test))
     if (Result.isFailure(opened)) return yield* failedCase(test.name, started, opened.failure)
     const { client, session, generated } = opened.success
-    const misconfigured = (yield* client.GetDocument({ session })).blocks.flatMap((block) =>
+    const document = yield* client.GetDocument({ session })
+    const misconfigured = document.blocks.flatMap((block) =>
       block._tag === "Misconfigured" ? [block] : [],
     )
     if (misconfigured.length > 0) {
       const errors = (shared.errors ??= documentErrors(misconfigured, loaded.file))
-      const { named, missing } = namedForErrors(loaded.document, test.steps ?? [])
+      const { named, missing } = namedForErrors(document, test.steps ?? [])
       const left = unexpectedBlocks(misconfigured, named)
       if (left.length > 0) {
         const unexpected = named.size === 0 ? errors : documentErrors(left, loaded.file)
@@ -1427,7 +1363,7 @@ const runCaseFrom = <R extends Registry, E, Q>(
     const s: Session = {
       client,
       session,
-      document: loaded.document,
+      document,
       configErrors,
       generated,
       timeout:
@@ -1442,7 +1378,7 @@ const runCaseFrom = <R extends Registry, E, Q>(
     }
 
     const implicit = test.steps === undefined || test.steps === null || test.steps.length === 0
-    const steps = implicit ? everyBlock(loaded) : test.steps
+    const steps = implicit ? everyBlock(document) : test.steps
     const reports: StepReport[] = []
     let failure: string | undefined
     for (const step of steps) {

@@ -34,16 +34,34 @@ const loadedOf = (mdx: string, yaml: string, bound = true) =>
       yaml,
       bound ? boundTestFile(targets) : undefined,
     )
-    const loaded: Loaded = { file: FILE, label: FILE, document: parsed.document, targets, testFile }
+    const loaded: Loaded = { file: FILE, label: FILE, targets, testFile }
     return loaded
   })
 
-const NO_MISCONFIGURED = Schema.decodeUnknownSync(DocumentView)({
-  hash: `sha256:${"0".repeat(64)}`,
-  tree: { type: "root", children: [] },
-  blocks: [],
-  warnings: [],
-})
+const START = { line: 1, column: 1, offset: 0 }
+
+const documentOf = (
+  id: string,
+  { tag = "Run", blockClass = "task", effects = [] as ReadonlyArray<string> } = {},
+) =>
+  Schema.decodeUnknownSync(DocumentView)({
+    hash: `sha256:${"0".repeat(64)}`,
+    tree: { type: "root", children: [] },
+    blocks: [
+      {
+        _tag: "Configured",
+        index: 0,
+        tag,
+        block: tag,
+        id,
+        class: blockClass,
+        step: true,
+        effects,
+        span: { start: START, end: START },
+      },
+    ],
+    warnings: [],
+  })
 
 const unsent = (command: string) => () => Effect.die(`${command} was sent`)
 
@@ -57,7 +75,7 @@ const reportOf = (block: string, shown: unknown, refusal: unknown, answer?: stri
     CancelBlock: unsent("CancelBlock"),
     GetOutputs: unsent("GetOutputs"),
     ActOnCredential: unsent("ActOnCredential"),
-    GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+    GetDocument: () => Effect.succeed(documentOf(block)),
   }
   return caseReport(
     `<Run id="${block}" command="${block}" />`,
@@ -91,11 +109,12 @@ const caseReport = (
   clock?: Clock.Clock,
   stop?: Deferred.Deferred<void>,
   answer?: string,
+  expects?: "hidden",
 ) => {
   const report = Effect.gen(function* () {
     const loaded = yield* loadedOf(
       mdx,
-      `version: 1\ntests:\n  - name: race\n    steps:\n      - block: ${block}\n${answer === undefined ? "" : `        answer: ${answer}\n`}`,
+      `version: 1\ntests:\n  - name: race\n    steps:\n      - block: ${block}\n${expects === undefined ? "" : `        expect: ${expects}\n`}${answer === undefined ? "" : `        answer: ${answer}\n`}`,
       answer === undefined,
     )
     return yield* runCase(
@@ -142,6 +161,67 @@ describe("a test case's step, as the engine answers", () => {
       ["fix", "hidden", "Expected success, got hidden: The block is hidden."],
     ])
     expect(report.message).toBe("fix: Expected success, got hidden: The block is hidden.")
+  })
+
+  it("runs nothing when the block pushes in the runbook its session opened, though not in the one the test file was checked against", async () => {
+    const report = await caseReport('<Run id="fix" command="fix" />', "fix", {
+      GetBlock: () =>
+        Effect.succeed(
+          Schema.decodeUnknownSync(BlockView)({
+            block: "fix",
+            tag: "Run",
+            class: "task",
+            status: { _tag: "Idle" },
+            actions: ["run"],
+            outputs: {},
+          }),
+        ),
+      RunBlock: unsent("RunBlock"),
+      SetValues: unsent("SetValues"),
+      WaitForBlock: unsent("WaitForBlock"),
+      CancelBlock: unsent("CancelBlock"),
+      GetOutputs: unsent("GetOutputs"),
+      ActOnCredential: unsent("ActOnCredential"),
+      GetDocument: () => Effect.succeed(documentOf("fix", { effects: ["push"] })),
+    })
+    expect(report.steps.map((step) => [step.actual, step.message])).toEqual([
+      ["ready", "Expected success, got ready"],
+    ])
+  })
+
+  it("says that a block a step expects hidden shows only while it runs", async () => {
+    const report = await caseReport(
+      '<Run id="fix" command="fix" />',
+      "fix",
+      {
+        GetBlock: () =>
+          Effect.succeed(
+            Schema.decodeUnknownSync(BlockView)({
+              block: "fix",
+              tag: "Run",
+              class: "task",
+              status: { _tag: "Running" },
+              actions: ["cancel"],
+              outputs: {},
+              heldInView: true,
+            }),
+          ),
+        RunBlock: unsent("RunBlock"),
+        SetValues: unsent("SetValues"),
+        WaitForBlock: unsent("WaitForBlock"),
+        CancelBlock: unsent("CancelBlock"),
+        GetOutputs: unsent("GetOutputs"),
+        ActOnCredential: unsent("ActOnCredential"),
+        GetDocument: () => Effect.succeed(documentOf("fix")),
+      },
+      undefined,
+      undefined,
+      undefined,
+      "hidden",
+    )
+    expect(report.steps.map((step) => [step.actual, step.message])).toEqual([
+      ["shown", "Expected hidden, got shown: It shows only while it runs."],
+    ])
   })
 
   it("passes as its task did when the task stays done and the engine refuses another run", async () => {
@@ -217,7 +297,7 @@ describe("a test case's step, as the engine answers", () => {
         CancelBlock: unsent("CancelBlock"),
         GetOutputs: unsent("GetOutputs"),
         ActOnCredential: unsent("ActOnCredential"),
-        GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+        GetDocument: () => Effect.succeed(documentOf("fix")),
       })
     const messages = []
     for (const reason of ["personOnlyChoice", "agentAccessOff"] as const)
@@ -318,7 +398,7 @@ describe("a test case's step, as the engine answers", () => {
         CancelBlock: unsent("CancelBlock"),
         GetOutputs: unsent("GetOutputs"),
         ActOnCredential: unsent("ActOnCredential"),
-        GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+        GetDocument: () => Effect.succeed(documentOf("clone")),
       })
     const seed = {
       key: "seed",
@@ -388,7 +468,7 @@ describe("a test case's inputs, read with no binding to the runbook", () => {
           CancelBlock: unsent("CancelBlock"),
           GetOutputs: unsent("GetOutputs"),
           ActOnCredential: unsent("ActOnCredential"),
-          GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+          GetDocument: () => Effect.succeed(documentOf("my-run")),
         }
         return yield* runCase(
           {
@@ -455,7 +535,8 @@ describe("a sign-in step, as the engine answers", () => {
     CancelBlock: unsent("CancelBlock"),
     GetOutputs: unsent("GetOutputs"),
     ActOnCredential: unsent("ActOnCredential"),
-    GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+    GetDocument: () =>
+      Effect.succeed(documentOf("cloud", { tag: "CloudLogin", blockClass: "credential" })),
   })
 
   const waitedOut = async (before: BlockView, confirmed: BlockView) => {
@@ -480,7 +561,8 @@ describe("a sign-in step, as the engine answers", () => {
       SetValues: unsent("SetValues"),
       CancelBlock: unsent("CancelBlock"),
       GetOutputs: unsent("GetOutputs"),
-      GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+      GetDocument: () =>
+        Effect.succeed(documentOf("cloud", { tag: "CloudLogin", blockClass: "credential" })),
     }
     const live = Effect.runSync(Clock.clockWith(Effect.succeed))
     const waiting = clockOf(
@@ -1028,7 +1110,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
 
 describe("a test case the engine's answer ends", () => {
   const clientOf = (commands: Partial<CaseClient>): CaseClient => ({
-    GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+    GetDocument: () => Effect.succeed(documentOf("fix")),
     GetBlock: unsent("GetBlock"),
     SetValues: unsent("SetValues"),
     RunBlock: unsent("RunBlock"),

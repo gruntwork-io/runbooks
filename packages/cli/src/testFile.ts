@@ -314,6 +314,7 @@ export interface Target {
   readonly kind: StepKind
   readonly external?: string
   readonly outputs: ReadonlyArray<string> | undefined
+  readonly outputFields: ReadonlyMap<string, string>
   readonly takesInputs: boolean
   readonly choices: ReadonlyArray<string>
   readonly externalChoices: ReadonlyMap<string, string>
@@ -341,11 +342,18 @@ export function targetsOf(document: RunbookDocument): Map<BlockId, Target> {
         ? undefined
         : Object.keys(node.block.outputs(node.props))
     const external = externalBecause(block.effects)
+    const outputFields =
+      node._tag === "Configured" && node.class === "form"
+        ? Object.entries(node.block.outputs(node.props)).map(
+            ([key, { field }]) => [key, field] as const,
+          )
+        : []
     const target: Target = {
       tag: node.tag,
       kind: kindOf(block),
       ...(external === undefined ? {} : { external }),
       outputs,
+      outputFields: new Map(outputFields),
       ...asksOf(block),
     }
     targets.set(node.id, target)
