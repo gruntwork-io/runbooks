@@ -9322,7 +9322,7 @@ describe("a run that names the block in envFrom", () => {
 
   it("never runs a block whose *AuthId names a credential block of another kind", async () => {
     await withCloud(
-      runbookOf(pinned, '<Run id="deploy" command="deploy" googleAuthId="cloud" />'),
+      runbookOf(pinned, '<Run id="deploy" command="deploy" gitAuthId="cloud" />'),
       { cloud: ready },
       (rb) =>
         Effect.gen(function* () {

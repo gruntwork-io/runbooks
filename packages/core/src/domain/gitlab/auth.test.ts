@@ -1,5 +1,6 @@
 import { describe, it, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
+import { TestClock } from "effect/testing"
 import {
   detectTokenType,
   GLAB_ENV_OVERRIDES,
@@ -19,7 +20,7 @@ import {
 } from "./auth.ts"
 import { envTokenHost } from "../git/gitlab-host.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
-import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
+import { makeControlledSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { COLLECTED_OUTPUT_BOUNDS, type OutputLine } from "../../services/ProcessSpawner.ts"
 
@@ -384,26 +385,47 @@ describe("detectCliCredentialsForHost — the three exit contracts", () => {
     expect(result).toEqual({ kind: "absent" })
   })
 
-  it("serializes concurrent reads for the same host through the per-host semaphore", async () => {
+  it("runs one glab at a time, whatever the host", async () => {
     const { layer, calls, maxConcurrent } = makeRecordingSpawner(
       () => ({ lines: [{ line: "glpat-x", source: "stdout" }], exitCode: 0 }),
       { delayMs: 15 },
     )
     const full = Layer.merge(layer, makeTestEnvironment())
-    // Use a host name unique to this test: the semaphore registry is keyed by host and shared module-wide.
-    const host = "serialize.example.com"
     await Effect.runPromise(
       Effect.all(
-        [
+        ["one.example.com", "two.example.com"].map((host) =>
           detectCliCredentialsForHost(host).pipe(Effect.provide(full)),
-          detectCliCredentialsForHost(host).pipe(Effect.provide(full)),
-        ],
+        ),
         { concurrency: "unbounded" },
       ),
     )
     expect(calls).toHaveLength(2)
-    // glab rewrites config.yml with no locking, so our spawns must never overlap.
     expect(maxConcurrent()).toBe(1)
+  })
+
+  it("gives the run back when a reader is interrupted, waiting or running", async () => {
+    const { layer, processes } = makeControlledSpawner()
+    const full = Layer.merge(layer, makeTestEnvironment())
+    const read = (host: string) =>
+      Effect.forkChild(detectCliCredentialsForHost(host).pipe(Effect.provide(full)), {
+        startImmediately: true,
+      })
+    const hosts = () => processes.map((process) => process.args.at(-1))
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const running = yield* read("running.example.com")
+        const waiting = yield* read("waiting.example.com")
+        const next = yield* read("next.example.com")
+        yield* Effect.yieldNow
+        expect(hosts()).toEqual(["running.example.com"])
+        yield* Fiber.interrupt(waiting)
+        yield* Fiber.interrupt(running)
+        yield* TestClock.adjust(1)
+        expect(hosts()).toEqual(["running.example.com", "next.example.com"])
+        processes[1]!.finish(0, [{ line: "glpat-next", source: "stdout" }])
+        expect(yield* Fiber.join(next)).toEqual({ kind: "token", token: "glpat-next" })
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
   })
 })
 
@@ -686,7 +708,7 @@ describe("readGlabHostMeta", () => {
     const meta = readGlabHostMeta(yaml, "gitlab.com")
     expect(meta.isOAuth2).toBe(true)
     expect(meta.oauth2ExpiryDate).toBeInstanceOf(Date)
-    expect(meta.oauth2ExpiryDate!.toISOString()).toBe("2030-01-02T22:04:05.000Z")
+    expect((meta.oauth2ExpiryDate as Date).toISOString()).toBe("2030-01-02T22:04:05.000Z")
     expect(meta.useKeyring).toBe(false)
   })
 
@@ -745,6 +767,37 @@ describe("parseGlabExpiry", () => {
 
   it("parses RFC3339", () => {
     expect(parseGlabExpiry("2024-08-09T00:22:11Z")!.toISOString()).toBe("2024-08-09T00:22:11.000Z")
+  })
+
+  it("reads RFC 822 in UTC or with a numeric offset as that instant", () => {
+    for (const [text, instant] of [
+      ["02 Jan 25 15:04 UTC", "2025-01-02T15:04:00.000Z"],
+      ["02 Jan 25 15:04 GMT", "2025-01-02T15:04:00.000Z"],
+      ["02 Jan 25 15:04 -03", "2025-01-02T18:04:00.000Z"],
+      ["02 Jan 25 15:04 +08", "2025-01-02T07:04:00.000Z"],
+      ["02 Jan 25 15:04 +0530", "2025-01-02T09:34:00.000Z"],
+      ["02 Jan 25 15:04 -0330", "2025-01-02T18:34:00.000Z"],
+    ] as const) {
+      expect(parseGlabExpiry(text)).toEqual(new Date(instant))
+    }
+  })
+
+  it("reads RFC 822 with any other named zone as local time", () => {
+    for (const zone of ["CET", "CEST", "BST", "IST", "JST", "EST", "CST", "PST", "ChST"]) {
+      expect(parseGlabExpiry(`02 Jul 25 15:04 ${zone}`)).toEqual(new Date(2025, 6, 2, 15, 4))
+    }
+  })
+
+  it("returns undefined for an RFC 822 date that doesn't exist", () => {
+    for (const text of [
+      "31 Feb 25 15:04 UTC",
+      "31 Feb 25 15:04 CET",
+      "02 Foo 25 15:04 CET",
+      "02 Jan 25 27:04 CET",
+      "02 Jan 25 15:61 +0530",
+    ]) {
+      expect(parseGlabExpiry(text)).toBeUndefined()
+    }
   })
 
   it("returns undefined for garbage", () => {
@@ -826,6 +879,65 @@ describe("readGlabTokenForHost — OAuth staleness (fake clock)", () => {
       ),
     )
     expect(result).toEqual({ kind: "oauth-stale" })
+  })
+
+  it("reads the token it renewed before another glab runs", async () => {
+    const { layer, calls } = makeRecordingSpawner(
+      () => ({ lines: [{ line: "oauth-refreshed-token", source: "stdout" }], exitCode: 0 }),
+      { delayMs: 5 },
+    )
+    const full = Layer.mergeAll(layer, envLayer, fsLayer("2030-06-01 00:00:00 +0000"))
+    const read = readGlabTokenForHost(HOST, () => new Date("2030-06-01T01:00:00Z")).pipe(
+      Effect.provide(full),
+    )
+    await Effect.runPromise(Effect.all([read, read], { concurrency: "unbounded" }))
+    expect(calls.map((c) => c.args[0])).toEqual(["auth", "config", "auth", "config"])
+  })
+
+  const verbsAt = async (expiry: string, now: Date) => {
+    const { layer, calls } = makeRecordingSpawner(() => ({
+      lines: [{ line: "oauth-token", source: "stdout" }],
+      exitCode: 0,
+    }))
+    await Effect.runPromise(
+      readGlabTokenForHost(HOST, () => now).pipe(
+        Effect.provide(Layer.mergeAll(layer, envLayer, fsLayer(expiry))),
+      ),
+    )
+    return calls.map((c) => c.args[0])
+  }
+  const hoursFrom = (date: Date, hours: number) => new Date(date.getTime() + hours * 3_600_000)
+  const rfc822 = (wallClockAsUtc: Date, zone: string) => {
+    const [, day, month, year, time] = wallClockAsUtc.toUTCString().split(" ")
+    return `${day} ${month} ${year!.slice(2)} ${time!.slice(0, 5)} ${zone}`
+  }
+  const local = new Date(2030, 5, 15, 12, 30)
+  const localWallClock = new Date(Date.UTC(2030, 5, 15, 12, 30))
+  const instant = new Date("2030-06-15T12:30:00Z")
+
+  for (const [zone, expiry, text] of [
+    ...["CET", "BST", "IST", "CST"].map(
+      (name) => [name, local, rfc822(localWallClock, name)] as const,
+    ),
+    ["-03", instant, rfc822(hoursFrom(instant, -3), "-03")] as const,
+    ["UTC", instant, rfc822(instant, "UTC")] as const,
+  ]) {
+    it(`an RFC 822 expiry in ${zone}: renews once past, and not before`, async () => {
+      expect(await verbsAt(text, hoursFrom(expiry, 1))).toEqual(["auth", "config"])
+      expect(await verbsAt(text, hoursFrom(expiry, -1))).toEqual(["config"])
+    })
+  }
+
+  it("an expiry that can't be read leaves it to glab auth status", async () => {
+    for (const text of ["soon", "31 Feb 30 12:30 CET"]) {
+      expect(await verbsAt(text, instant)).toEqual(["auth", "config"])
+    }
+  })
+
+  it("an empty or blank expiry is no expiry", async () => {
+    for (const text of ["", '""', '"  "']) {
+      expect(await verbsAt(text, instant)).toEqual(["config"])
+    }
   })
 
   it("non-OAuth host: never consults glab auth status regardless of clock", async () => {

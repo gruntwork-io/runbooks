@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import { GITHUB_ENTERPRISE_TOKEN_ENV_VARS, GITHUB_TOKEN_ENV_VARS } from "../git/github-host.ts"
 import { githubSessionEnv } from "../github/auth.ts"
-import { GITLAB_TOKEN_ENV_VARS } from "../gitlab/auth.ts"
+import { GITLAB_TOKEN_ENV_VARS } from "../git/gitlab-host.ts"
 import {
   cutHost,
   GITHUB_NAMES,

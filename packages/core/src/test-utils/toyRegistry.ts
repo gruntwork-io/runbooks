@@ -502,7 +502,7 @@ const gitLogin = defineCredential({
   effects: ["network"],
   scope: "git",
   provider: "git",
-  outsideState: true,
+  taskProp: { name: "gitAuthId", older: "githubAuthId" },
   envNames: ["GITHUB_TOKEN", "GITLAB_TOKEN"],
   outputs: () => ({ user: { sensitive: false } }),
   request: (p) => ({
@@ -638,6 +638,7 @@ const cloudLogin = defineCredential({
   effects: ["network", "browser"],
   scope: "aws",
   provider: "cloud",
+  taskProp: { name: "awsAuthId" },
   envNames: ["CLOUD_TOKEN", "CLOUD_ACCOUNT"],
   outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
   request: (p) => ({

@@ -321,7 +321,7 @@ const REGISTRY = {
       ),
     run: (p) => SCRIPTS[p.command ?? ""] ?? Stream.empty,
   }),
-  Outside: defineCredential({ ...TOY_REGISTRY.CloudLogin, name: "Outside", outsideState: true }),
+  Outside: defineCredential({ ...TOY_REGISTRY.CloudLogin, name: "Outside" }),
   Wrap: defineTask({ ...run, name: "Wrap", finishesSession: true }),
   Finds: defineTask({
     ...TOY_REGISTRY.Run,
@@ -6322,7 +6322,7 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
 
   const IN_ENVIRONMENT = { providers: { cloud: inEnvironment } }
 
-  it("marks the outputs a resumed script took back, when it read a sign-in that stands for something outside the session, and drops the mark once it runs again", async () => {
+  it("marks the outputs a resumed script took back, when it read a sign-in, and drops the mark once it runs again", async () => {
     const on = machine([LOGINS, READS_LOGIN].join("\n\n"))
     const first = await start(
       on,
@@ -6356,7 +6356,7 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
     expect(resumed.again.fromEarlierRun).toBeUndefined()
   })
 
-  it("marks the block that reads what stands outside, and not one that reads a plain sign-in, nothing, or only waits for the marked one", async () => {
+  it("marks each block that reads a sign-in, and not one that reads nothing, or only waits for the marked one", async () => {
     const on = machine(
       [
         LOGINS,
@@ -6386,7 +6386,7 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
     )
     expect(marks).toEqual({
       inspect: true,
-      "plain-reader": undefined,
+      "plain-reader": true,
       nothing: undefined,
       waits: undefined,
       "no-outputs": undefined,
@@ -6418,7 +6418,7 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
       }),
       IN_ENVIRONMENT,
     )
-    expect(marks).toEqual({ "old-prop": true, "plain-old-prop": undefined })
+    expect(marks).toEqual({ "old-prop": true, "plain-old-prop": true })
   })
 
   it("marks a script that reads the outputs of a marked script, and keeps the mark when the one it read runs again, until it runs itself", async () => {

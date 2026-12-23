@@ -10,7 +10,6 @@ import {
   parseGhCliScopes,
   parseGhHostsToken,
   resolveGhHostsPath,
-  ENV_PREFIX_PATTERN,
 } from "./auth.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeTestSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
@@ -142,16 +141,6 @@ describe("detectEnvCredentials — {env:{prefix}} variant", () => {
       detectEnvCredentials("github.com", "lower_").pipe(Effect.provide(layer)),
     )
     expect(result).toBeUndefined()
-  })
-
-  it("ENV_PREFIX_PATTERN allows uppercase snake prefixes ending in underscore only", () => {
-    expect(ENV_PREFIX_PATTERN.test("MYAPP_")).toBe(true)
-    expect(ENV_PREFIX_PATTERN.test("CI_BUILD2_")).toBe(true)
-    expect(ENV_PREFIX_PATTERN.test("MYAPP")).toBe(false)
-    expect(ENV_PREFIX_PATTERN.test("myapp_")).toBe(false)
-    expect(ENV_PREFIX_PATTERN.test("1APP_")).toBe(false)
-    expect(ENV_PREFIX_PATTERN.test("A B_")).toBe(false)
-    expect(ENV_PREFIX_PATTERN.test("")).toBe(false)
   })
 })
 
@@ -322,13 +311,33 @@ describe("gh hosts.yml fallback", () => {
     expect(
       resolveGhHostsPath({
         env: { GH_CONFIG_DIR: "/custom/gh", XDG_CONFIG_HOME: "/xdg", HOME: "/home/u" },
+        platform: "linux",
       }),
     ).toBe("/custom/gh/hosts.yml")
-    expect(resolveGhHostsPath({ env: { XDG_CONFIG_HOME: "/xdg", HOME: "/home/u" } })).toBe(
-      "/xdg/gh/hosts.yml",
+    expect(
+      resolveGhHostsPath({ env: { XDG_CONFIG_HOME: "/xdg", HOME: "/home/u" }, platform: "linux" }),
+    ).toBe("/xdg/gh/hosts.yml")
+    expect(resolveGhHostsPath({ env: { HOME: "/home/u" }, platform: "linux" })).toBe(
+      "/home/u/.config/gh/hosts.yml",
     )
-    expect(resolveGhHostsPath({ env: { HOME: "/home/u" } })).toBe("/home/u/.config/gh/hosts.yml")
-    expect(resolveGhHostsPath({ env: {} })).toBeUndefined()
+    expect(resolveGhHostsPath({ env: {}, platform: "linux" })).toBeUndefined()
+  })
+
+  it("finds hosts.yml under %APPDATA% on Windows, and in the home folder without APPDATA", () => {
+    const env = { APPDATA: "/users/u/AppData/Roaming", USERPROFILE: "/users/u" }
+    expect(resolveGhHostsPath({ env, platform: "win32" })).toBe(
+      "/users/u/AppData/Roaming/GitHub CLI/hosts.yml",
+    )
+    expect(resolveGhHostsPath({ env: { USERPROFILE: "/users/u" }, platform: "win32" })).toBe(
+      "/users/u/.config/gh/hosts.yml",
+    )
+    expect(
+      resolveGhHostsPath({ env: { ...env, XDG_CONFIG_HOME: "/xdg" }, platform: "win32" }),
+    ).toBe("/xdg/gh/hosts.yml")
+    expect(resolveGhHostsPath({ env: { ...env, GH_CONFIG_DIR: "/gh" }, platform: "win32" })).toBe(
+      "/gh/hosts.yml",
+    )
+    expect(resolveGhHostsPath({ env, platform: "linux" })).toBe("/users/u/.config/gh/hosts.yml")
   })
 
   it("never falls through past a set GH_CONFIG_DIR with no hosts.yml", async () => {

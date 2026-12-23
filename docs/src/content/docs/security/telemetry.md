@@ -24,7 +24,7 @@ The update check is in [`packages/app-main/src/system/updater.ts`](https://githu
 
 ## `gh` and `glab`
 
-When Runbooks itself runs `gh` or `glab`, to find a login for a sign-in block or to check which version you have, it turns off their update notices, and `glab`'s telemetry: it sets `GH_NO_UPDATE_NOTIFIER=1` for `gh`, and `GLAB_CHECK_UPDATE=false` and `GLAB_SEND_TELEMETRY=false` for `glab`. It doesn't set them for a runbook's scripts: set them in a block's [`env`](/authoring/blocks/command/#setting-variables-with-env) to turn them off there.
+When Runbooks itself runs `gh` or `glab`, to find a login for a sign-in block or for a runbook you open from a URL, it turns off their update notices, and `glab`'s telemetry: it sets `GH_NO_UPDATE_NOTIFIER=1` for `gh`, and `GLAB_CHECK_UPDATE=false` and `GLAB_SEND_TELEMETRY=false` for `glab`. It doesn't set them for a runbook's scripts: set them in a block's [`env`](/authoring/blocks/command/#setting-variables-with-env) to turn them off there.
 
 ## The `--no-telemetry` flag
 

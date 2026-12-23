@@ -150,16 +150,37 @@ export function startParse(
 
 const FURTHER_ROUNDS = 16
 
-const ENV_FROM_ALIASES: ReadonlyMap<string, string> = new Map([
-  ["awsAuthId", "aws"],
-  ["googleAuthId", "google"],
-  ["azureAuthId", "azure"],
-  ["githubAuthId", "git"],
-  ["gitAuthId", "git"],
-])
+interface TaskProp {
+  readonly name: string
+  readonly scope: string
+  readonly gitCredential: boolean
+  readonly newer?: string
+}
 
-const GIT_AUTH_ID_ALIAS = "githubAuthId"
-const GIT_AUTH_ID = "gitAuthId"
+function taskPropsOf(registry: Registry): ReadonlyMap<string, TaskProp> {
+  const declared = Object.keys(registry)
+    .flatMap((tag) => blocksOf(registry, tag))
+    .flatMap((block): ReadonlyArray<TaskProp> => {
+      if (block.class !== "credential" || block.taskProp === undefined) return []
+      const { name, older } = block.taskProp
+      const gitCredential = provides(block, "git-credential")
+      const prop = { name, scope: block.scope, gitCredential }
+      return [...(older === undefined ? [] : [{ ...prop, name: older, newer: name }]), prop]
+    })
+  return new Map(declared.map((prop) => [prop.name, prop]))
+}
+
+/** The prop a block reads an older name as: its own git credential prop, or else the newer name among its `envFrom` sources. */
+const readAsOf = (block: AnyBlock, prop: TaskProp): string | undefined =>
+  prop.newer === undefined
+    ? undefined
+    : ((prop.gitCredential ? credentialPropOf(block) : undefined) ??
+      (takes(block, "envFrom") ? prop.newer : undefined))
+
+interface WrittenTaskProp {
+  readonly prop: TaskProp
+  readonly at: Written
+}
 
 type SharedKey = keyof typeof SharedProps.fields
 const SHARED_KEYS: ReadonlySet<string> = new Set(Object.keys(SharedProps.fields))
@@ -235,14 +256,15 @@ export type WrittenProp =
   | { readonly kind: "shared"; readonly name: SharedKey }
   | { readonly kind: "deprecated"; readonly name: string; readonly readAs: string }
 
-export function writtenProps(block: AnyBlock): ReadonlyArray<WrittenProp> {
+export function writtenProps(registry: Registry, block: AnyBlock): ReadonlyArray<WrittenProp> {
   const own = propKeys(block.props) ?? new Set<string>()
   const childrenProp = childrenPropOf(block)
   const credentialProp = credentialPropOf(block)
   const deprecated: WrittenProp[] = []
-  for (const name of ENV_FROM_ALIASES.keys()) {
+  for (const prop of taskPropsOf(registry).values()) {
+    const { name } = prop
     if (own.has(name)) continue
-    if (name === GIT_AUTH_ID_ALIAS && credentialProp !== undefined)
+    if (prop.newer !== undefined && prop.gitCredential && credentialProp !== undefined)
       deprecated.push({ kind: "deprecated", name, readAs: credentialProp })
     else if (takes(block, "envFrom"))
       deprecated.push({ kind: "deprecated", name, readAs: "envFrom" })
@@ -352,10 +374,12 @@ class Parse {
   private readonly source: string
   private readonly registry: Registry
   private readonly options: ParseOptions
+  private readonly taskProps: ReadonlyMap<string, TaskProp>
 
   constructor(source: string, registry: Registry, options: ParseOptions) {
     this.source = source
     this.registry = registry
+    this.taskProps = taskPropsOf(registry)
     this.options = options
     this.found = new FoundErrors(options.file)
   }
@@ -493,7 +517,7 @@ class Parse {
       this.registry,
       this.options.file,
       (code, message, span, more) => {
-        if (more.prop !== undefined && ENV_FROM_ALIASES.has(more.prop))
+        if (more.prop !== undefined && this.taskProps.has(more.prop))
           refused.add(placeOf(more.prop, span))
         this.error(code, message, span, more)
       },
@@ -1566,37 +1590,38 @@ class Parse {
     const own = propKeys(block.props)
     const childrenProp = childrenPropOf(block)
     const credentialProp = credentialPropOf(block)
-    const gitAuthName = credentialProp ?? (takes(block, "envFrom") ? GIT_AUTH_ID : undefined)
 
     const shared: Record<string, PropValue> = {}
-    const aliases: Array<[string, Written]> = []
+    const aliases: WrittenTaskProp[] = []
     const input: Record<string, unknown> = {}
-    let credentialAlias: Written | undefined
+    let credentialAlias: WrittenTaskProp | undefined
     for (const [key, prop] of written) {
       if (key === "id") continue
-      if (key === "envFrom" || key === credentialProp || ENV_FROM_ALIASES.has(key))
+      const taskProp = this.taskProps.get(key)
+      const readAs = taskProp === undefined ? undefined : readAsOf(block, taskProp)
+      if (key === "envFrom" || key === credentialProp || taskProp !== undefined)
         this.envFromIds.set(index, [
           ...(this.envFromIds.get(index) ?? []),
           ...idsAsWritten(prop).keys(),
         ])
       const ownsKey = key !== childrenProp && (own === undefined ? !isShared(key) : own.has(key))
       if (isShared(key) && (ownsKey || takes(block, key))) shared[key] = prop.value
-      else if (
-        key === GIT_AUTH_ID_ALIAS &&
-        !ownsKey &&
-        gitAuthName !== undefined &&
-        written.has(gitAuthName)
-      ) {
+      else if (!ownsKey && readAs !== undefined && written.has(readAs)) {
         this.error(
           "badProp",
-          `\`${key}\` is the old name of \`${gitAuthName}\`, and the block has both. Write only \`${gitAuthName}\`.`,
+          `\`${key}\` is the old name of \`${readAs}\`, and the block has both. Write only \`${readAs}\`.`,
           prop.span,
-          { block: where, prop: key, index, expected: `only \`${gitAuthName}\`` },
+          { block: where, prop: key, index, expected: `only \`${readAs}\`` },
         )
-      } else if (key === GIT_AUTH_ID_ALIAS && !ownsKey && credentialProp !== undefined) {
-        credentialAlias = prop
-      } else if (ENV_FROM_ALIASES.has(key) && !ownsKey && takes(block, "envFrom")) {
-        aliases.push([key, prop])
+      } else if (
+        taskProp !== undefined &&
+        !ownsKey &&
+        readAs === credentialProp &&
+        readAs !== undefined
+      ) {
+        credentialAlias = { prop: taskProp, at: prop }
+      } else if (taskProp !== undefined && !ownsKey && takes(block, "envFrom")) {
+        aliases.push({ prop: taskProp, at: prop })
       } else if (key === childrenProp) {
         const from =
           block.children.kind === "yaml"
@@ -1610,7 +1635,7 @@ class Parse {
           key,
         )
       } else if (!ownsKey) {
-        const known = writtenProps(block).flatMap((p) =>
+        const known = writtenProps(this.registry, block).flatMap((p) =>
           p.kind === "own" || p.kind === "shared" ? [p.name] : [],
         )
         const near = nearest(key, known)
@@ -1705,8 +1730,8 @@ class Parse {
         const named = entry === undefined ? undefined : namedBy(entry, known[prop])
         if (named === undefined) continue
         const alias = prop === credentialProp && !written.has(prop) ? credentialAlias : undefined
-        const as = alias === undefined ? prop : GIT_AUTH_ID_ALIAS
-        this.refer(index, as, named.capability, alias ?? written.get(prop), named.ids, span)
+        const as = alias?.prop.name ?? prop
+        this.refer(index, as, named.capability, alias?.at ?? written.get(prop), named.ids, span)
       }
     }
     const showWhen = this.showWhen(index, block, props, decodedShared, written, span)
@@ -1992,7 +2017,7 @@ class Parse {
   }
 
   private credentialAlias(
-    alias: Written,
+    { prop: { name, scope }, at: alias }: WrittenTaskProp,
     prop: string,
     input: Record<string, unknown>,
     where: Where,
@@ -2001,11 +2026,11 @@ class Parse {
     if (typeof alias.value !== "string" || Option.isNone(blockIdOf(alias.value))) {
       this.error(
         "badProp",
-        `\`${GIT_AUTH_ID_ALIAS}\` must be a block id, such as ${prop}="git-auth".`,
+        `\`${name}\` must be a block id, such as ${prop}="${scope}".`,
         alias.span,
         {
           block: where,
-          prop: GIT_AUTH_ID_ALIAS,
+          prop: name,
           index,
           expected: "a block id",
           received: kindOf(alias.value),
@@ -2017,10 +2042,10 @@ class Parse {
     const shown = said(alias.value)
     this.warn(
       "deprecatedProp",
-      `\`${GIT_AUTH_ID_ALIAS}\` still works as \`${prop}\`, its generic name: ${prop}="${shown}" names the same block.`,
+      `\`${name}\` still works as \`${prop}\`, its generic name: ${prop}="${shown}" names the same block.`,
       alias.span,
       where,
-      GIT_AUTH_ID_ALIAS,
+      name,
     )
   }
 
@@ -2128,7 +2153,7 @@ class Parse {
   private decodeShared(
     index: number,
     shared: Record<string, PropValue>,
-    aliases: ReadonlyArray<[string, Written]>,
+    aliases: ReadonlyArray<WrittenTaskProp>,
     written: ReadonlyMap<string, Written>,
     span: Span,
     where: { readonly tag: string; readonly id?: string },
@@ -2155,12 +2180,14 @@ class Parse {
         { block: where, prop: "envFrom", index, expected: "each block id once" },
       )
     }
-    const read: Array<[string, Written]> = []
-    for (const [key, prop] of aliases) {
+    const read: WrittenTaskProp[] = []
+    for (const alias of aliases) {
+      const { name: key, newer, scope } = alias.prop
+      const prop = alias.at
       const named = prop.value
       const id = typeof named === "string" ? blockIdOf(named) : Option.none<BlockId>()
       if (typeof named !== "string" || Option.isNone(id)) {
-        const example = key === GIT_AUTH_ID_ALIAS ? `${GIT_AUTH_ID}="git-auth"` : `${key}="aws"`
+        const example = `${newer ?? key}="${scope}"`
         this.error("badProp", `\`${key}\` must be a block id, such as ${example}.`, prop.span, {
           block: where,
           prop: key,
@@ -2170,26 +2197,28 @@ class Parse {
         })
         continue
       }
-      read.push([key, prop])
+      read.push(alias)
       if (!asWritten.has(id.value)) asWritten.set(id.value, named)
       const already = envFrom.includes(id.value)
       if (!already) envFrom.push(id.value)
-      const scope = ENV_FROM_ALIASES.get(key)
       this.refer(index, key, "env", prop, id.value, span, {
-        ...(scope === undefined ? {} : { scope }),
+        scope,
         ...(already ? { shown: true } : {}),
       })
     }
     const replacement = `envFrom={[${envFrom.map((id) => `"${said(asWritten.get(id) ?? id)}"`).join(", ")}]}`
     const replaced = [
       ...(decoded.success.envFrom === undefined ? [] : ["envFrom"]),
-      ...read.map(([key]) => key),
+      ...read.map(({ prop }) => prop.name),
     ].map((key) => `\`${key}\``)
     const inPlaceOf = replaced.length > 1 ? `, in place of ${andList(replaced)},` : ""
-    for (const [key, prop] of read) {
+    for (const {
+      prop: { name: key, newer },
+      at: prop,
+    } of read) {
       const works =
-        key === GIT_AUTH_ID_ALIAS
-          ? `\`${key}\` still works as \`${GIT_AUTH_ID}\`, its generic name, and \`envFrom\` replaces both`
+        newer !== undefined
+          ? `\`${key}\` still works as \`${newer}\`, its generic name, and \`envFrom\` replaces both`
           : `\`${key}\` still works, and \`envFrom\` replaces it`
       this.warn(
         "deprecatedProp",

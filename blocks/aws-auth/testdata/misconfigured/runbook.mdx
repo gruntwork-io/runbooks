@@ -8,6 +8,10 @@ Each of these is a configuration error, which shows in the block's place.
 
 <AwsAuth title="Sign in to AWS" id="no_detection" detectCredentials={true} />
 
+<AwsAuth title="Sign in to AWS" id="bad_prefix" detectCredentials={[{ env: { prefix: "prod_" } }]} />
+
+<AwsAuth title="Sign in to AWS" id="bad_account" ssoAccountId="1111-2222-3333" ssoRoleName="Admin" />
+
 `no_methods` lists no sign-in method, `unknown_method` names one AwsAuth doesn't have, and `tab_left_out` opens on a tab its `methods` leaves out.
 
 <AwsAuth title="Sign in to AWS" id="no_methods" methods={[]} />

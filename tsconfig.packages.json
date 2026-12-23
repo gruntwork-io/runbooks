@@ -22,6 +22,7 @@
       // blocks-core: blocks/core
       "@runbooks/blocks-core/contract": ["./blocks/core/contract.ts"],
       "@runbooks/blocks-core/form": ["./blocks/core/form.ts"],
+      "@runbooks/blocks-core/given": ["./blocks/core/given.ts"],
       "@runbooks/blocks-core/registry": ["./blocks/core/registry.ts"],
       "@runbooks/blocks-core/status": ["./blocks/core/status.ts"],
       "@runbooks/blocks-core/template": ["./blocks/core/template.ts"],

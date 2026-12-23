@@ -953,6 +953,8 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly effects: ReadonlyArray<MachineEffect>
   readonly scope: string
   readonly provider: string
+  /** A task's prop that names one block of this scope: read as an `envFrom` source, with a warning. */
+  readonly taskProp?: { readonly name: string; readonly older?: string }
   readonly envNames: ReadonlyArray<string>
   readonly outputs: (p: P) => OutputDecls<string>
   readonly request: (p: P) => CredentialRequest
@@ -962,7 +964,6 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly gitCredential?: (
     values: ReadonlyMap<string, Redacted.Redacted<string>>,
   ) => Option.Option<Omit<GitCredentialRef, "block">>
-  readonly outsideState?: true
   /** What a form's fields may suggest from this block. Absent: nothing. */
   readonly suggests?: (p: P) => Suggests
 }

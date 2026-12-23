@@ -1,15 +1,20 @@
 import { Option, Schema } from "effect"
 import {
-  BlockId,
   type CredentialRequest,
   defineCredential,
-  type DetectSource,
   type MethodLook,
   type InstructionStep,
   ReachRole,
   reachRoleIssues,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { given, givenOf } from "@runbooks/blocks-core/given"
+import {
+  detectFrom,
+  detectSources,
+  sourceBlocks,
+  sourceIssues,
+} from "@runbooks/core/credential/detectSources"
 import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
 import { IdentityKind } from "@runbooks/core/credential/provider"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
@@ -21,7 +26,6 @@ import {
   openingMethod,
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
-import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
 const AZURE_NAMES = [
   "AZURE_CONFIG_DIR",
@@ -78,20 +82,28 @@ const IDENTITY_OUTPUTS = [
 
 const TENANT_ENV = "AZURE_TENANT_"
 
-/** Must be the suffixes of AZURE_TENANT_ID and AZURE_TENANT_NAME after TENANT_ENV. */
-const OWN_TENANT_KEYS = ["ID", "NAME"]
+const OWN_TENANT_KEYS = AZURE_NAMES.flatMap((name) =>
+  name.startsWith(TENANT_ENV) ? [name.slice(TENANT_ENV.length)] : [],
+)
 
 const TENANT_LEVEL = "tenant"
 
-const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+const TENANT_EXPECTED = "a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com"
 
-const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu
+export const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+
+const DOMAIN_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/u
+
+const MAX_DOMAIN = 253
+
+export const isTenantId = (text: string): boolean =>
+  TENANT_GUID.test(text) ||
+  (text.length <= MAX_DOMAIN &&
+    text.includes(".") &&
+    text.split(".").every((label) => DOMAIN_LABEL.test(label)))
 
 export const tenantIdProblem = (id: string): string | undefined =>
-  TENANT_GUID.test(id) ||
-  (id.includes(".") && id.split(".").every((label) => DOMAIN_LABEL.test(label)))
-    ? undefined
-    : "is not a tenant ID or a domain name"
+  isTenantId(id) ? undefined : "is not a tenant ID or a domain name"
 
 const METHODS = ["cli", "device_code", "service_principal"] as const
 
@@ -144,32 +156,10 @@ const TIES = { cli: "cli" } as const
 
 const DEFAULT_SOURCES = ["env", "cli"] as const
 
-/** The plugin's is_prefix, copied: upper-case letters, digits and underscores, a letter first and an underscore last. */
-const PREFIX = /^[A-Z][A-Z0-9_]*_$/
-
-const Prefix = Schema.String.check(
-  Schema.isPattern(PREFIX, {
-    message:
-      "a prefix is upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as CI_",
-  }),
-)
-
-const Source = Schema.Union([
-  Schema.Literals(["env", "cli"]),
-  Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Prefix) }) }),
-  Schema.Struct({ block: BlockId }),
-])
-
 const RequiredRole = Schema.Struct({
   role: Schema.String,
   scope: Schema.optionalKey(Schema.String),
 })
-
-/** Trims as Rust's trim does, as the plugin does; google-auth holds a copy, and git-auth one that trims as JavaScript does. */
-const given = (text: string | undefined): string | undefined => {
-  const trimmed = text === undefined ? undefined : trimLikeRust(text)
-  return trimmed === undefined || trimmed === "" ? undefined : trimmed
-}
 
 /** The cloud names the plugin's cloud setting takes, each with az's own spelling, copied. */
 const CLOUDS = { public: "AzureCloud", usgovernment: "AzureUSGovernment" } as const
@@ -187,6 +177,15 @@ const Cloud = Schema.String.check(
   }),
 )
 
+const TenantId = Schema.String.check(
+  Schema.makeFilter((id: string) => {
+    const named = given(id)
+    return named === undefined || isTemplateString(id) || isTenantId(named)
+      ? undefined
+      : `it is ${TENANT_EXPECTED}`
+  }),
+)
+
 const AzureAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to Azure"'),
   cloud: Schema.optionalKey(
@@ -196,7 +195,7 @@ const AzureAuthProps = Schema.Struct({
     }),
   ),
   tenantId: Schema.optionalKey(
-    Schema.String.annotate({
+    TenantId.annotate({
       description:
         "The tenant the block signs in to, by ID or domain, such as `contoso.onmicrosoft.com`: it refuses a sign-in in another tenant, and after an Azure CLI or Device Code sign-in it selects it without asking. It also fills in each tab's Tenant ID.",
     }),
@@ -222,7 +221,7 @@ const AzureAuthProps = Schema.Struct({
   defaultTab: Schema.optionalKey(methodTab(LABELS).annotate({ default: DEFAULT_TAB })),
   methods: Schema.optionalKey(methodList(LABELS)),
   detectCredentials: Schema.optionalKey(
-    Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
+    detectSources(["cli"]).annotate({
       description:
         'Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user\'s own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"cli"` needs `methods` to offer Azure CLI, and a block whose `methods` leaves it out looks in `["env"]` by default.',
       default: DEFAULT_SOURCES,
@@ -230,17 +229,7 @@ const AzureAuthProps = Schema.Struct({
   ),
 }).check(
   Schema.makeFilter((p) => [
-    ...(Array.isArray(p.detectCredentials) &&
-    p.detectCredentials.filter((source) => typeof source === "object" && "block" in source).length >
-      1
-      ? [
-          {
-            path: ["detectCredentials"],
-            issue:
-              "it names more than one block: an AzureAuth block reads one block's outputs at most",
-          },
-        ]
-      : []),
+    ...sourceIssues(p),
     ...methodsIssues(p, LABELS, TIES),
     ...reachRoleIssues(p.tenants ?? [], {
       env: TENANT_ENV,
@@ -250,13 +239,6 @@ const AzureAuthProps = Schema.Struct({
   ]),
 )
 export type AzureAuthProps = typeof AzureAuthProps.Type
-
-const sourceOf = (source: typeof Source.Type): DetectSource => {
-  if (source === "env") return { kind: "env", prefix: Option.none() }
-  if (source === "cli") return { kind: "named", name: source }
-  if ("block" in source) return { kind: "outputs", from: source.block }
-  return { kind: "env", prefix: Option.fromUndefinedOr(source.env.prefix) }
-}
 
 const rolesOf = (p: AzureAuthProps) =>
   (p.requiredRoles ?? []).flatMap(({ role, scope }) => {
@@ -276,18 +258,12 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
   const tenant = given(p.tenantId)
   const subscription = given(p.subscriptionId)
   const roles = rolesOf(p)
-  const tenantField = tenant === undefined ? {} : { tenantId: tenant }
+  const tenantField = givenOf({ tenantId: p.tenantId })
   return {
-    detect:
-      p.detectCredentials === false
-        ? []
-        : (p.detectCredentials ?? defaultSources(DEFAULT_SOURCES, p.methods, TIES)).map(sourceOf),
-    pins: {
-      ...(tenant === undefined ? {} : { tenant }),
-      ...(subscription === undefined ? {} : { subscription }),
-    },
+    detect: detectFrom(p.detectCredentials ?? defaultSources(DEFAULT_SOURCES, p.methods, TIES)),
+    pins: givenOf({ tenant: p.tenantId, subscription: p.subscriptionId }),
     requirements: roles.length === 0 ? [] : [{ kind: "roles", roles }],
-    settings: cloud === undefined ? {} : { cloud },
+    settings: givenOf({ cloud }),
     methods: requestMethods(p.methods),
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
@@ -339,23 +315,13 @@ export const azureAuth = defineCredential({
   class: "credential",
   props: AzureAuthProps,
   children: { kind: "none" },
-  references: {
-    detectCredentials: {
-      capability: "run",
-      ids: (sources) =>
-        sources === false
-          ? []
-          : sources.flatMap((source) =>
-              typeof source === "object" && "block" in source ? [source.block] : [],
-            ),
-    },
-  },
+  references: { detectCredentials: sourceBlocks },
   runbookFiles: () => [],
   provides: ["env"],
   effects: ["network", "browser"],
   scope: "azure",
   provider: "azure",
-  outsideState: true,
+  taskProp: { name: "azureAuthId" },
   envNames: AZURE_NAMES,
   outputs: () =>
     Object.fromEntries(IDENTITY_OUTPUTS.map((name) => [name, { sensitive: false }] as const)),

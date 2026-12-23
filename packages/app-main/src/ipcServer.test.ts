@@ -573,7 +573,6 @@ const NO_CREDENTIALS = {
   validateDirect: unused("validateDirect"),
   enumerateGitLabHosts: unused("enumerateGitLabHosts"),
   cliStatus: unused("cliStatus"),
-  invalidateCache: unused("invalidateCache"),
 }
 const noCredentials = Layer.succeed(VcsCredentials, NO_CREDENTIALS)
 

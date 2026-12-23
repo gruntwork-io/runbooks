@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { trimLikeRust } from "./trimLikeRust.ts"
+import { Schema } from "effect"
+import { EnvPrefix, trimLikeRust } from "./given.ts"
 
 const RUST_WHITE_SPACE = [
   0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004,
@@ -32,5 +33,16 @@ describe("trimLikeRust", () => {
   it("keeps white space inside the value", () => {
     const ideographicSpace = String.fromCodePoint(0x3000)
     expect(trimLikeRust(` \u0085a b${ideographicSpace}c\t`)).toBe(`a b${ideographicSpace}c`)
+  })
+})
+
+describe("EnvPrefix", () => {
+  it("takes upper-case letters, digits and _, from a letter to a _, and nothing else", () => {
+    const takes = Schema.is(EnvPrefix)
+    const tried = ["MYAPP_", "CI_BUILD2_", "MYAPP", "myapp_", "1APP_", "A B_", ""]
+    expect<ReadonlyArray<string>>(tried.filter((prefix) => takes(prefix))).toEqual([
+      "MYAPP_",
+      "CI_BUILD2_",
+    ])
   })
 })

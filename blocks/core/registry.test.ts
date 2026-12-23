@@ -306,6 +306,42 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("names a task's old prop that two sign-in blocks declare", () => {
+    const signIn = (name: string, taskProp: { readonly name: string; readonly older?: string }) =>
+      defineCredential({
+        name,
+        since: "0.31.0",
+        class: "credential",
+        props: Schema.Struct({ title: Schema.String }),
+        children: none,
+        references: {},
+        runbookFiles: () => [],
+        provides: ["env"],
+        effects: ["network"],
+        scope: name.toLowerCase(),
+        provider: name.toLowerCase(),
+        taskProp,
+        envNames: [`${name.toUpperCase()}_TOKEN`],
+        outputs: () => ({}),
+        request: () => ({
+          detect: [],
+          pins: {},
+          requirements: [],
+          settings: {},
+          methods: Option.none(),
+          defaultMethod: Option.none(),
+          methodDefaults: {},
+        }),
+        instruction: () => [],
+      })
+    const registry = {
+      North: signIn("North", { name: "northAuthId" }),
+      South: signIn("South", { name: "southAuthId", older: "northAuthId" }),
+      Southern: { name: "Southern", since: "0.31.0", of: "South", locked: {} },
+    }
+    expect(registryProblems(registry)).toEqual(["South: northAuthId is North's taskProp too"])
+  })
+
   it("checks each of a chooser's variants as a block", () => {
     const paged = { ...pickShown, page: { noun: "Page" }, children: { kind: "markdown" } as const }
     const broken = { Pick: { ...pick, variants: [paged, pickAsked] } } satisfies Registry

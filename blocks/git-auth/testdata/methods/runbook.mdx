@@ -14,7 +14,7 @@ GitLab signs in with a Personal Access Token only, so a GitLab block lists `pat`
 
 `methods` doesn't change detection: `found` offers Sign in with GitHub alone, and still takes the token in the environment.
 
-<GitHubAuth id="found" title="Sign in with GitHub" methods={["oauth"]} detectCredentials={["env"]} />
+<GitHubAuth id="found" title="Sign in with GitHub" methods={["oauth"]} oauthClientId="fake-app" detectCredentials={["env"]} />
 
 `deploy` gets `found`'s token through `envFrom`.
 

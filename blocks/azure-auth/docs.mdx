@@ -97,6 +97,7 @@ Each of these is a configuration error, shown at the prop:
 - A `detectCredentials` source the block doesn't know, such as `'adc'`.
 - An `{ env: { prefix } }` source whose prefix isn't upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as `CI_`.
 - Two `{ block }` sources, and the others in [Credential detection](#credential-detection).
+- A `tenantId` that is neither a tenant ID (a GUID) nor a domain name, such as `tenantId="Contoso Ltd"`. One that reads a value is checked once filled.
 
 ### Values in the props
 
@@ -298,7 +299,7 @@ Each role has:
 | Key | Meaning |
 |-----|---------|
 | `role` | What the tenant is for. A script reads the tenant's ID in `AZURE_TENANT_<ROLE>`, the role in capitals with `_` between its words: `AZURE_TENANT_LANDING_ZONE`. Two roles that make one name, such as `landing zone` and `Landing-Zone`, are a configuration error, and so are `id` and `name`, which `AZURE_TENANT_ID` and `AZURE_TENANT_NAME` already are. A role's name has at most 64 characters |
-| `id` | The tenant's ID or domain: a GUID, or a domain name such as `contoso.onmicrosoft.com`, at most 256 characters with no control character. It can read a value, as `{{ .outputs.pick_billing.BillingTenantId }}`. Without it, the role is the tenant the block signed in at |
+| `id` | The tenant's ID or domain: a GUID, or a domain name such as `contoso.onmicrosoft.com` of at most 253 characters. It can read a value, as `{{ .outputs.pick_billing.BillingTenantId }}`. Without it, the role is the tenant the block signed in at |
 | `label` | What the window calls the role, in place of `role`. At most 200 characters |
 | `optional` | An empty `id` then means the runbook doesn't need the tenant this time |
 | `when` | When the runbook needs it, in words: the window says "Needed when ...". At most 200 characters |
@@ -498,6 +499,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - `methods` chooses the tabs the block shows. Earlier versions showed all three.
 - A `defaultTab` that names no tab, such as `"browser"`, is a configuration error. The block opened **Azure CLI**. One that reads a value is checked once filled.
 - `title` is required. It was "Azure Authentication" by default.
+- A `tenantId` that is neither a tenant ID nor a domain name is a configuration error when the runbook opens. The sign-in failed. One that reads a value is checked once filled.
 - The sign-in reaches only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the sign-in](#giving-blocks-the-sign-in).
 - A `{ block }` source reads a service principal from an earlier block's outputs, as AwsAuth's and GoogleAuth's do. It was a configuration error.
 - `tenantId` fills in each tab's **Tenant ID**, which the user can still change; a sign-in to another tenant is then refused. It was locked.

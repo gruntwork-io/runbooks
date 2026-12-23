@@ -125,7 +125,7 @@ When you open a remote runbook, Runbooks clones the whole repository into a temp
 
 ### Authentication for private repos
 
-Public repositories need no authentication. For a private repository:
+Public repositories need no authentication. Runbooks asks `gh` or `glab` for its login each time you open a URL, so a login you have just made is used, and the tool must be installed: Runbooks takes no token from its files. For a private repository:
 
 - On GitHub, set the `GITHUB_TOKEN` or `GH_TOKEN` environment variable, or run `gh auth login`.
 - On GitLab, set the `GITLAB_TOKEN` environment variable, or run `glab auth login`.
@@ -171,4 +171,4 @@ Check that the path points to a `runbook.mdx` file or a directory containing one
 
 ### Authentication errors for remote runbooks
 
-If you see "authentication required", set the token for the git host as described in [Authentication for private repos](#authentication-for-private-repos). For GitHub and GitLab, the message names the variables to set and ends with the command that stores a token, after "run:", such as `glab auth login --hostname gitlab.example.com`. A host a shell would read as more than a name is quoted, and one that can't be pasted at all, such as one over 4,096 characters, gets no command.
+If you see "authentication required", set the token for the git host as described in [Authentication for private repos](#authentication-for-private-repos). For GitHub and GitLab, the message names the variables to set and, after "run:", the command that stores a token, such as `glab auth login --hostname gitlab.example.com`. When Runbooks found no token, a note follows the command: install that CLI first if you don't have it. A host a shell would read as more than a name is quoted, and one that can't be pasted at all, such as one over 4,096 characters, gets no command.

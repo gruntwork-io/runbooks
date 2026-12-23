@@ -165,6 +165,7 @@ A cell no fixture covers (often Reset, Reload or Trust) takes a test named in `b
 Skip this step for any other class.
 
 - Its `provider` is served one of two ways. A plugin from gruntwork-io/runbooks-plugins speaks the credential protocol (`plugin/credential.schema.json`, `plugin/base.schema.json`; the client is `packages/core/src/credential/plugin.ts`): its binary is pinned in `resources/plugins.lock` by `just bump-plugins <version>`, and the block adds `blocks/<name>/fake.ts` and its line in `blocks/fakes.ts`, which a run from source signs in against with `RUNBOOKS_FAKE_CREDENTIALS=1`. An in-process provider adds `blocks/<name>/inProcess.ts` (`InProcessForms` in `packages/core/src/credential/inProcess.ts`) and its line in `blocks/inProcess.ts`.
+- A sign-in block reads its text props with `given` or `givenOf` (`blocks/core/given.ts`) and its `detectCredentials` with `detectSources` (`packages/core/src/credential/detectSources.ts`): `blocks/index.test.ts` holds it to both.
 - The credential blocks stay consistent: AGENTS.md says a change to one is weighed for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/`. A new one is weighed against all of them: its methods, detection sources, pins, outputs and words match theirs unless the PR says why not. They share the auth view (`packages/app-renderer/src/authView.tsx`), the lifecycle (`packages/core/src/credential/lifecycle.ts`) and the engine's state machine for it (`packages/core/src/engine/credentialMachine.ts`).
 
 Check:

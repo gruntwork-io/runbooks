@@ -1,10 +1,11 @@
 import { Function } from "effect"
 import type { BlockNode, EdgeSource, RunbookDocument } from "../document/document.ts"
 
-const declaresOutsideState = (node: BlockNode): boolean => {
+const standsForOutsideState = (node: BlockNode): boolean => {
   switch (node.class) {
-    case "task":
     case "credential":
+      return true
+    case "task":
       return node.block.outsideState === true
     case "display":
     case "form":
@@ -49,7 +50,7 @@ export function readersOfOutsideState(document: RunbookDocument): ReadonlySet<nu
     const along = new Set(visiting).add(index)
     const result = (reads.get(index) ?? []).some((to) => {
       const target = document.blocks[to]
-      return target !== undefined && (declaresOutsideState(target) || readsOutside(to, along))
+      return target !== undefined && (standsForOutsideState(target) || readsOutside(to, along))
     })
     known.set(index, result)
     return result

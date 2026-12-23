@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "bun:test"
+import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { blocksOf } from "@runbooks/blocks-core/registry"
@@ -252,8 +252,7 @@ describe("a credential block that reads a sensitive input a provider also lists 
   }
 })
 
-describe("a credential block whose detection env prefix reads a sensitive input", () => {
-  const HELD_PREFIX = "SECRETPFX_"
+describe("a credential block that detects under an env prefix", () => {
   const PLAIN_PREFIX = "PLAINPFX_"
   const awsBlock = credentialBlocks.find((each) => each.provider === "aws")
   if (awsBlock === undefined) throw new Error("No credential block uses aws.")
@@ -262,17 +261,10 @@ describe("a credential block whose detection env prefix reads a sensitive input"
     AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
   }
   const environment = Object.fromEntries(
-    [HELD_PREFIX, PLAIN_PREFIX].flatMap((prefix) =>
-      Object.entries(KEYS).map(([name, value]) => [`${prefix}${name}`, value] as const),
-    ),
+    Object.entries(KEYS).map(([name, value]) => [`${PLAIN_PREFIX}${name}`, value] as const),
   )
-  const runbookWith = (prefix: string, reads: boolean) =>
-    [
-      `<Form id="cfg">\n\`\`\`yaml\n- name: c\n  type: string\n  sensitive: true\n  default: ${HELD_PREFIX}\n\`\`\`\n</Form>`,
-      `<${awsBlock.name} id="login" title="Sign in" detectCredentials={[{ env: { prefix: ${JSON.stringify(reads ? "{{ .inputs.c }}" : prefix)} } }]} inputsId="cfg" />`,
-    ].join("\n\n")
+  const runbook = `<${awsBlock.name} id="login" title="Sign in" detectCredentials={[{ env: { prefix: "${PLAIN_PREFIX}" } }]} />`
   const aws = { provider: "aws", script: fakes.aws }
-  const sought: Array<string> = []
   const namingItsPrefix = <R>(inner: Layer.Layer<CredentialProviders, never, R>) =>
     Layer.effect(
       CredentialProviders,
@@ -288,7 +280,6 @@ describe("a credential block whose detection env prefix reads a sensitive input"
                     ? [source.prefix.value]
                     : [],
                 )[0]
-                sought.push(prefix ?? "")
                 return Effect.map(
                   provider.detect(sources, constraints),
                   Option.map((found) => ({
@@ -317,44 +308,14 @@ describe("a credential block whose detection env prefix reads a sensitive input"
       })
       const ready = yield* settled(s, (each) => each._tag === "Ready")
       if (ready._tag === "Ready") methods.push(ready.identity.method)
-      return [methods, yield* everythingRead(s)] as const
+      return methods
     })
 
-  beforeEach(() => {
-    sought.length = 0
-  })
-
-  it("shows the identity's method with the prefix as <redacted> in each state that has an identity, and leaks the prefix nowhere", async () => {
-    const [methods, text] = await trusted(
-      awsBlock.name,
-      aws,
-      runbookWith(HELD_PREFIX, true),
-      identityMethods,
-      environment,
-      namingItsPrefix,
-    )
-    expect(methods).toEqual([`env:${MASK}`, `env:${MASK}`])
-    expect(firstLeak(text, [HELD_PREFIX])).toBeUndefined()
-  })
-
-  it("detects through the real prefix, which a login only the real prefix holds shows", async () => {
-    const [methods] = await trusted(
-      awsBlock.name,
-      aws,
-      runbookWith(HELD_PREFIX, true),
-      identityMethods,
-      Object.fromEntries(
-        Object.entries(environment).filter(([name]) => name.startsWith(HELD_PREFIX)),
-      ),
-    )
-    expect(methods).toHaveLength(2)
-  })
-
   it("shows the method of a prefix that is no held value as it is written", async () => {
-    const [methods] = await trusted(
+    const methods = await trusted(
       awsBlock.name,
       aws,
-      runbookWith(PLAIN_PREFIX, false),
+      runbook,
       identityMethods,
       environment,
       namingItsPrefix,
