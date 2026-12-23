@@ -87,13 +87,24 @@ export class PullRequestAlreadyOpen extends Data.TaggedError("PullRequestAlready
     | { readonly _tag: "Failed"; readonly error: GitHubApiError | GitLabApiError }
 }> {}
 
-export class GitError extends Data.TaggedError("GitError")<{
+interface GitErrorFields {
   readonly command: string
   readonly stderr: string
   readonly exitCode: number
-  /** Present only when Runbooks stopped git, and then `exitCode` is 1 and `stderr` is Runbooks' sentence. */
   readonly stoppedByRunbooks?: true
-}> {}
+}
+
+export class GitError extends Data.TaggedError("GitError")<GitErrorFields> {
+  constructor(
+    failure: Pick<GitErrorFields, "command" | "stderr"> &
+      (
+        | { readonly exitCode: number; readonly stoppedByRunbooks?: never }
+        | { readonly exitCode: 1; readonly stoppedByRunbooks: true }
+      ),
+  ) {
+    super(failure)
+  }
+}
 
 export class RenderError extends Data.TaggedError("RenderError")<{
   readonly message: string

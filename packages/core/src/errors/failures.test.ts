@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import {
+  GitError,
   GitHubApiError,
   GitLabApiError,
   MAX_RETRY_AFTER_MILLIS,
@@ -31,5 +32,14 @@ describe("a forge's failure", () => {
       false,
       false,
     ])
+  })
+})
+
+describe("a failure Runbooks makes itself", () => {
+  it("has exit code 1 when Runbooks stopped git", () => {
+    const git = { command: "git clone", stderr: "Runbooks stopped git." }
+    expect(new GitError({ ...git, exitCode: 1, stoppedByRunbooks: true }).exitCode).toBe(1)
+    // @ts-expect-error
+    expect(new GitError({ ...git, exitCode: 128, stoppedByRunbooks: true }).exitCode).toBe(128)
   })
 })
