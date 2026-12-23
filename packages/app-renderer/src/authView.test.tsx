@@ -790,6 +790,24 @@ describe("the common auth view", () => {
       expect(signedIn(sent)).toEqual([{}, { configuration: "dev" }, {}])
     })
 
+    it("shows two masked choices as two rows, and signs in with the one picked", async () => {
+      const user = userEvent.setup()
+      const rows = ["<redacted> (1)", "<redacted> (2)"]
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(rows.map((value) => ({ value, label: value })))],
+      })
+      expect(Array.from(select().options, (option) => option.textContent)).toEqual([
+        "None",
+        ...rows,
+      ])
+      for (const row of rows) {
+        await user.selectOptions(select(), row)
+        await click("Authenticate")
+      }
+      expect(signedIn(sent)).toEqual(rows.map((configuration) => ({ configuration })))
+    })
+
     it("signs in with the first choice of a required field, which the select shows, with one choice to pick", async () => {
       const profile = {
         name: "profile",

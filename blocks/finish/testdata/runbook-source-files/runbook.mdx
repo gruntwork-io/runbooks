@@ -1,0 +1,25 @@
+# Runbook source files
+
+A final check's script gets `$RUNBOOK_SOURCE_FILES` as a command's does: a copy of the runbook's folder, made for its run. A final check file runs from its own place in the copy.
+
+`inline` sources `checks/lib.sh`, which no block names.
+
+<Finish
+  id="inline"
+  title="Finish once the shared helper says so"
+  command={`set -euo pipefail
+source "$RUNBOOK_SOURCE_FILES/checks/lib.sh"
+finished`}
+>
+
+Next: tell your team.
+
+</Finish>
+
+`sibling` runs `checks/final.sh`, which finds the helper beside it.
+
+<Finish id="sibling" title="Finish once the check beside it says so" path="checks/final.sh">
+
+Next: open a pull request.
+
+</Finish>

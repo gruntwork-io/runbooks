@@ -6,7 +6,7 @@ import type { FileNotFoundError, FileReadError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { ConfigError } from "./configError.ts"
 import type { ParseResult } from "./document.ts"
-import { type FileFact, readRunbookFile } from "./files.ts"
+import { type FileFact, readRunbookFile, readRunbookFolder } from "./files.ts"
 import { startParse } from "./parse.ts"
 
 export const MAX_RUNBOOK_BYTES = 256 * 1024
@@ -27,7 +27,10 @@ const tooLarge = (file: string, size: number): ParseResult => ({
 export const loadRunbook = (
   file: string,
   registry: Registry,
-  options: { readonly appVersion: string },
+  options: {
+    readonly appVersion: string
+    readonly homeFolders?: ReadonlyArray<string> | undefined
+  },
 ): Effect.Effect<ParseResult, FileNotFoundError | FileReadError, FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -38,5 +41,8 @@ export const loadRunbook = (
     const facts = new Map<RunbookPath, FileFact>()
     for (let next = parse.files; next.length > 0; next = parse.more(facts))
       for (const named of next) facts.set(named, yield* readRunbookFile(folder, named))
-    return parse.finish(facts)
+    return parse.finish(
+      facts,
+      parse.readsFolder ? yield* readRunbookFolder(folder, options) : undefined,
+    )
   })

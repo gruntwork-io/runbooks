@@ -64,7 +64,11 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     opens: ["chapters", "misconfigured", "sign-in"],
     how: "chapter by chapter",
   },
-  check: { spec: "check.spec.ts", opens: ["end-to-end", "waits"], how: "with the Check button" },
+  check: {
+    spec: "check.spec.ts",
+    opens: ["end-to-end", "runbook-source-files", "waits"],
+    how: "with the Check button",
+  },
   "dir-picker": {
     spec: "dir-picker.spec.ts",
     opens: ["misconfigured", "root-dir"],
@@ -76,7 +80,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   finish: {
     spec: "finish.spec.ts",
-    opens: ["end-to-end", "waits"],
+    opens: ["end-to-end", "runbook-source-files", "waits"],
     how: "with the Finish button, and the session it finishes",
   },
   "git-auth": {
