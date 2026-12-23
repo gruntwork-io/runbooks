@@ -9,6 +9,7 @@ import {
   Fiber,
   Latch,
   Option,
+  Order,
   Record as Rec,
   Redacted,
   Result,
@@ -100,7 +101,7 @@ import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import { characterCount } from "../services/ProcessSpawner.ts"
 import { type Held, hold, redacted, reveal } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
-import type { Login } from "./suggestions.ts"
+import { keepTargets, type Login, type LoginLists } from "./suggestions.ts"
 
 const START_MARGIN_MILLIS = 10_000
 export const PROVIDER_CALL_TIMEOUT_MILLIS = CREDENTIAL_CALL_BOUNDS.call + START_MARGIN_MILLIS
@@ -234,6 +235,7 @@ interface Credential {
   sourceSecrets: ReadonlySet<string>
   acting: boolean
   actedAt: number | undefined
+  lists: LoginLists
 }
 
 const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<Method> =>
@@ -688,6 +690,20 @@ const sameState = (now: CredentialState | undefined, state: CredentialState): bo
     state._tag === "Ready" &&
     now.identity === state.identity &&
     now.source === state.source)
+
+const loginOf = ({ principal, kind, method, targets }: Identity): string =>
+  JSON.stringify([
+    principal,
+    kind,
+    method,
+    Arr.sortWith(
+      Object.entries(targets).flatMap(([level, target]) =>
+        target === null ? [] : [[level, target.id] as const],
+      ),
+      ([level]) => level,
+      Order.String,
+    ),
+  ])
 
 const KEEPS_ANSWERS: ReadonlyArray<CredentialStateTag> = ["Ready", "ChoosingTarget", "SigningInTo"]
 
@@ -1256,6 +1272,7 @@ export function makeCredentials(
     sourceSecrets: new Set(),
     acting: false,
     actedAt: undefined,
+    lists: new Map(),
   })
   let actions = 0
   const acted = (credential: Credential) => {
@@ -1600,6 +1617,7 @@ export function makeCredentials(
     credential.state = state
     if (state._tag === "Ready" && credential.acting) acted(credential)
     if (ENDS_UNACCEPTED.includes(state._tag)) credential.acting = false
+    keepLists(credential, from)
     const signedInAnew =
       from?._tag === "SigningIn" &&
       (next._tag === "Ready" || (next._tag === "ChoosingTarget" && next.identity !== undefined))
@@ -1609,6 +1627,23 @@ export function makeCredentials(
     if (!KEEPS_SOURCE_SECRETS[next._tag]) dropSourceSecrets(credential)
     credential.moved.openUnsafe()
     announce(credential, emit)
+  }
+
+  const keepLists = (credential: Credential, from: CredentialState | undefined) => {
+    const { state, opened } = credential
+    // A login found again after it was lost can be someone else's.
+    const goesOn =
+      (state?._tag === "Ready" &&
+        (from?._tag === "ChoosingTarget" ||
+          (from?._tag === "Ready" && loginOf(from.identity) === loginOf(state.identity)))) ||
+      (state?._tag === "ChoosingTarget" && from?._tag === "ChoosingTarget")
+    if (!goesOn) credential.lists = new Map()
+    if (state?._tag !== "ChoosingTarget" || state.identity === undefined || Option.isNone(opened))
+      return
+    const { level, chosen, options } = state
+    const { pins } = revealRequest(requestOf(credential))
+    const parent = parentOf(opened.value.info.levels, level, chosen, pins)
+    keepTargets(credential.lists, level.name, parent, options)
   }
 
   const dropAnswers = (credential: Credential) => {
@@ -3794,7 +3829,7 @@ export function makeCredentials(
     login: (index) => {
       const credential = credentials.get(index)
       if (credential?.state?._tag !== "Ready" || Option.isNone(credential.opened)) return undefined
-      const { state } = credential
+      const { lists, state } = credential
       const { info, provider } = credential.opened.value
       const { choices } = provider
       const scrub = scrubberOf(credential)
@@ -3803,6 +3838,7 @@ export function makeCredentials(
       return {
         info,
         identity: state.identity,
+        lists,
         targets: (level, parent) => called(provider.targets(level, parent, Option.none())),
         ...(choices === undefined
           ? {}

@@ -297,7 +297,7 @@ import {
 import { type RoleRead, roleIdOf } from "./roleIds.ts"
 import { statusOf as credentialStatus } from "./credentialMachine.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
-import { suggestionsIn } from "./suggestions.ts"
+import { makeSuggestions } from "./suggestions.ts"
 import {
   type BaseEnvironment,
   buildRunEnv,
@@ -2663,7 +2663,7 @@ export interface Session {
   readonly getScriptFiles: (block: BlockId) => Effect.Effect<ScriptFiles, UnknownBlock>
   readonly suggest: (
     block: BlockId,
-    ask: { readonly field: string; readonly query: string },
+    ask: { readonly field: string; readonly query: string; readonly refresh?: true },
   ) => Effect.Effect<SuggestReply, UnknownBlock | InstructionModeOn | SuggestRefused>
   readonly lookup: (
     block: BlockId,
@@ -5889,6 +5889,8 @@ const openSession = Effect.fnUntraced(function* (
     },
   })
 
+  const suggestions = makeSuggestions(scope)
+
   const isCurrent = (run: Run) => runAt(run.slot.index) === run
 
   const holderOf = (run: Run): Slot | undefined => {
@@ -7691,7 +7693,7 @@ const openSession = Effect.fnUntraced(function* (
       }),
 
     // Takes no lock, so a list never waits behind a command that holds it.
-    suggest: (block, { field: named, query }) =>
+    suggest: (block, { field: named, query, refresh }) =>
       Effect.gen(function* () {
         yield* takenNow({ _tag: "Suggest" })
         const slot = yield* byId(block)
@@ -7724,19 +7726,37 @@ const openSession = Effect.fnUntraced(function* (
           isReadOnly(form, formSourcesOf(slot.index), named)
         )
           return { _tag: "NotOffered" }
-        const login = credentials.login(signIn.index)
-        if (list === undefined || login === undefined) return { _tag: "SignIn", block: from }
+        const login = () => {
+          const at = blockIndices.get(from)
+          return at === undefined ? undefined : credentials.login(at)
+        }
+        if (list === undefined || login() === undefined) return { _tag: "SignIn", block: from }
         const parent = suggest.parent === undefined ? undefined : parentRead(slot, suggest.parent)
         if (parent !== undefined && "waitsFor" in parent)
           return { _tag: "Waiting", on: [parent.waitsFor] }
-        return yield* suggestionsIn(login, {
-          block: from,
-          name: suggest.list,
-          list,
-          parent: Option.fromUndefinedOr(parent),
-          value: suggest.value,
-          query,
-        })
+        const answer = yield* Effect.timeoutOption(
+          suggestions(login, {
+            block: from,
+            name: suggest.list,
+            list,
+            parent: Option.fromUndefinedOr(parent),
+            value: suggest.value,
+            query,
+            refresh: refresh === true,
+          }),
+          LIMITS.suggestWaitMillis,
+        )
+        if (Option.isNone(answer))
+          return yield* refuse(
+            "tookTooLong",
+            `${from} took over ${LIMITS.suggestWaitMillis / 1000} seconds to list the values. Try again: the list may be there by then.`,
+          )
+        if (answer.value === "busy")
+          return yield* refuse(
+            "busy",
+            `The sign-ins are reading ${LIMITS.maxSuggestReadsInFlight} lists already: wait for one.`,
+          )
+        return answer.value
       }),
 
     // Takes no lock, so a lookup never waits behind a command that holds it.

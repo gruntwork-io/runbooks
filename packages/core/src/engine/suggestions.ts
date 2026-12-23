@@ -1,14 +1,19 @@
-import { Effect, Function, Option, Result } from "effect"
+import { Cause, Clock, Deferred, Effect, Exit, Fiber, Function, Option, type Scope } from "effect"
 import {
   type BlockId,
-  type CredentialError,
+  CredentialError,
   type CredentialErrorKind,
   type SuggestList,
 } from "@runbooks/blocks-core/contract"
 import { targetText } from "../credential/lifecycle.ts"
 import type { Choice, Identity, ProviderInfo, Target } from "../credential/provider.ts"
+import { MAX_CHOICES } from "../credential/provider.ts"
 import { type Held, visible } from "./held.ts"
 import { LIMITS, type Suggestion, type SuggestReply } from "./protocol.ts"
+
+const MAX_HELD_TARGETS = 5_000
+const MAX_HELD_LISTS = 20
+const REFUSAL_KEPT_MILLIS = 30_000
 
 interface Item {
   readonly id: string
@@ -16,14 +21,27 @@ interface Item {
   readonly detail?: string
 }
 
-interface Listed {
-  readonly items: ReadonlyArray<Item>
-  readonly note?: string
+type ListRead =
+  | {
+      readonly _tag: "Listed"
+      readonly items: ReadonlyArray<Item>
+      readonly cut: boolean
+      readonly note?: string
+    }
+  | { readonly _tag: "Refused"; readonly error: CredentialError; readonly at: number }
+
+interface HeldRead {
+  readonly answer: Deferred.Deferred<ListRead>
+  read: ListRead | undefined
 }
+
+/** What one login's lists answered: a login that changes gets another one. */
+export type LoginLists = Map<string, HeldRead>
 
 export interface Login {
   readonly info: ProviderInfo
   readonly identity: Identity
+  readonly lists: LoginLists
   readonly targets: (
     level: string,
     parent: Option.Option<string>,
@@ -43,7 +61,22 @@ interface ListAsk {
   readonly parent: Option.Option<Held<string>>
   readonly value: "id" | "name"
   readonly query: string
+  readonly refresh: boolean
 }
+
+const keyOf = (list: string, parent: Option.Option<string>): string =>
+  JSON.stringify([list, Option.getOrNull(parent)])
+
+const listed = (
+  items: ReadonlyArray<Item>,
+  most: number,
+  note?: string,
+): Extract<ListRead, { readonly _tag: "Listed" }> => ({
+  _tag: "Listed",
+  items: items.slice(0, most),
+  cut: items.length > most,
+  ...(note === undefined ? {} : { note }),
+})
 
 const targetItem = ({ id, name }: Target): Item => ({
   id,
@@ -56,6 +89,23 @@ const choiceItem = ({ value, label, detail }: Choice): Item => ({
   name: label === "" ? value : label,
   ...(detail === undefined ? {} : { detail }),
 })
+
+const hold = (lists: LoginLists, key: string, held: HeldRead) => {
+  lists.delete(key)
+  lists.set(key, held)
+  const [oldest] = lists.keys()
+  if (lists.size > MAX_HELD_LISTS && oldest !== undefined) lists.delete(oldest)
+}
+
+export const keepTargets = (
+  lists: LoginLists,
+  level: string,
+  parent: Option.Option<string>,
+  targets: ReadonlyArray<Target>,
+) => {
+  const read = listed(targets.map(targetItem), MAX_HELD_TARGETS)
+  hold(lists, keyOf(level, parent), { answer: Deferred.makeUnsafe(), read })
+}
 
 function asksSignIn(kind: CredentialErrorKind): boolean {
   switch (kind) {
@@ -95,7 +145,7 @@ const suggestionOf = (
       }
 
 function matching(
-  { items, note }: Listed,
+  { items, cut, note }: Extract<ListRead, { readonly _tag: "Listed" }>,
   query: string,
   shown: (item: Item) => Suggestion | undefined,
 ): Extract<SuggestReply, { readonly _tag: "Items" }> {
@@ -108,7 +158,7 @@ function matching(
     else if (texts.some((text) => text.includes(wanted))) holding.push(item)
   }
   const found: Suggestion[] = []
-  let more = false
+  let more = cut
   for (const item of [...starting, ...holding]) {
     if (found.length === LIMITS.maxSuggestions) {
       more = true
@@ -121,7 +171,13 @@ function matching(
   return { _tag: "Items", items: found, more, ...(note === undefined ? {} : { note }) }
 }
 
-type Call = Effect.Effect<Listed, CredentialError>
+const refusalIn = (cause: Cause.Cause<CredentialError>): CredentialError =>
+  Option.getOrElse(
+    Cause.findErrorOption(cause),
+    () => new CredentialError({ kind: "cancelled", message: "The list was not read." }),
+  )
+
+type Call = Effect.Effect<Extract<ListRead, { readonly _tag: "Listed" }>, CredentialError>
 
 function callOf(
   { info, identity, targets, choices }: Login,
@@ -132,19 +188,19 @@ function callOf(
     case "choices":
       return choices === undefined || info.choiceLists?.includes(name) !== true
         ? undefined
-        : Effect.map(choices(name, parent), (found) => ({ items: found.map(choiceItem) }))
+        : Effect.map(choices(name, parent), (found) => listed(found.map(choiceItem), MAX_CHOICES))
     case "targets": {
       if (!info.levels.some((level) => level.name === name)) return undefined
       const current = identity.targets[name]
       const above = list.under === undefined ? undefined : identity.targets[list.under]?.id
       return targets(name, parent).pipe(
-        Effect.map((found): Listed => ({ items: found.map(targetItem) })),
+        Effect.map((found) => listed(found.map(targetItem), MAX_HELD_TARGETS)),
         Effect.catchIf(
           (error) => error.kind === "invalidParams",
           (error) =>
             current == null || Option.getOrUndefined(parent) !== above
               ? Effect.fail(error)
-              : Effect.succeed({ items: [targetItem(current)], note: error.message }),
+              : Effect.succeed(listed([targetItem(current)], 1, error.message)),
         ),
       )
     }
@@ -168,26 +224,77 @@ const parentOf = ({ identity }: Login, { list, parent }: ListAsk): Option.Option
 const isHidden = (held: Held<string>, { hides }: Login): boolean =>
   !Option.exists(visibleText(held), (text) => !hides(text))
 
-export const suggestionsIn = Effect.fnUntraced(function* (
-  login: Login,
-  ask: ListAsk,
-): Effect.fn.Return<SuggestReply> {
-  if (Option.exists(ask.parent, (held) => isHidden(held, login)))
-    return {
-      _tag: "Unavailable",
-      message: "The value this list is read under is hidden, so nothing is listed.",
+export function makeSuggestions(scope: Scope.Scope) {
+  let reading = 0
+
+  // Counts and holds the read before the effect runs, so no other ask can start the same one.
+  const readNow = (lists: LoginLists, key: string, call: Call) => {
+    const held: HeldRead = { answer: Deferred.makeUnsafe(), read: undefined }
+    hold(lists, key, held)
+    reading += 1
+    const done = (exit: Exit.Exit<ListRead, CredentialError>) =>
+      Effect.flatMap(Clock.currentTimeMillis, (at) => {
+        reading -= 1
+        held.read = Exit.match(exit, {
+          onSuccess: (read) => read,
+          onFailure: (cause) => ({ _tag: "Refused", error: refusalIn(cause), at }) as const,
+        })
+        return Deferred.succeed(held.answer, held.read)
+      })
+    // The read's own `onExit` never runs where the session's end stops it before it starts.
+    return Effect.forkIn(call, scope).pipe(
+      Effect.flatMap((fiber) => Effect.forkDetach(Effect.flatMap(Fiber.await(fiber), done))),
+      Effect.as(held),
+    )
+  }
+
+  const readOf = (
+    lists: LoginLists,
+    key: string,
+    call: Call,
+    refresh: boolean,
+    now: number,
+  ): Effect.Effect<HeldRead | "busy"> => {
+    const held = lists.get(key)
+    const stale =
+      held?.read !== undefined &&
+      (refresh || (held.read._tag === "Refused" && now - held.read.at >= REFUSAL_KEPT_MILLIS))
+    if (held !== undefined && !stale) return Effect.succeed(held)
+    if (reading >= LIMITS.maxSuggestReadsInFlight) return Effect.succeed("busy")
+    return readNow(lists, key, call)
+  }
+
+  return Effect.fnUntraced(function* (
+    login: () => Login | undefined,
+    ask: ListAsk,
+  ): Effect.fn.Return<SuggestReply | "busy"> {
+    for (let refresh = ask.refresh; ; refresh = false) {
+      const at = login()
+      if (at === undefined) return { _tag: "SignIn", block: ask.block }
+      if (Option.exists(ask.parent, (held) => isHidden(held, at)))
+        return {
+          _tag: "Unavailable",
+          message: "The value this list is read under is hidden, so nothing is listed.",
+        }
+      const parent = parentOf(at, ask)
+      const call = callOf(at, ask, parent)
+      if (call === undefined) return { _tag: "NotOffered" }
+      const now = yield* Clock.currentTimeMillis
+      const key = keyOf(ask.name, parent)
+      // An ask given up in between would leave a place taken with nobody reading.
+      const asked = yield* Effect.uninterruptible(
+        Effect.suspend(() => readOf(at.lists, key, call, refresh, now)),
+      )
+      if (asked === "busy") return "busy"
+      const read = asked.read ?? (yield* Deferred.await(asked.answer))
+      const after = login()
+      if (after?.lists !== at.lists) continue
+      if (read._tag === "Refused")
+        return asksSignIn(read.error.kind)
+          ? { _tag: "SignIn", block: ask.block }
+          : { _tag: "Unavailable", message: after.words(read.error.message) }
+      const note = read.note === undefined ? {} : { note: after.words(read.note) }
+      return matching({ ...read, ...note }, ask.query, (item) => suggestionOf(item, ask, after))
     }
-  const call = callOf(login, ask, parentOf(login, ask))
-  if (call === undefined) return { _tag: "NotOffered" }
-  const read = yield* Effect.result(call)
-  if (Result.isFailure(read))
-    return asksSignIn(read.failure.kind)
-      ? { _tag: "SignIn", block: ask.block }
-      : { _tag: "Unavailable", message: login.words(read.failure.message) }
-  const { items, note } = read.success
-  return matching(
-    { items, ...(note === undefined ? {} : { note: login.words(note) }) },
-    ask.query,
-    (item) => suggestionOf(item, ask, login),
-  )
-})
+  })
+}

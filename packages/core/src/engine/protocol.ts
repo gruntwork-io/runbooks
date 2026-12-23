@@ -193,6 +193,8 @@ export const LIMITS = {
   maxLookupsInFlight: 4,
   maxSuggestQueryChars: 256,
   maxSuggestions: 50,
+  suggestWaitMillis: 30_000,
+  maxSuggestReadsInFlight: 4,
   /** GitHub's limit on a pull request's body; counted here in UTF-16 code units, as a string's length counts them. */
   maxPreviewMarkdownChars: 65_536,
   previewTimeLimitMillis: 2_000,
@@ -2307,7 +2309,7 @@ export const SuggestReply = Schema.Union([
 ])
 export type SuggestReply = typeof SuggestReply.Type
 
-export const SuggestRefusal = Schema.Literals(["notTrusted", "noSuggest"])
+export const SuggestRefusal = Schema.Literals(["notTrusted", "noSuggest", "busy", "tookTooLong"])
 export type SuggestRefusal = typeof SuggestRefusal.Type
 
 export class SuggestRefused extends Schema.TaggedError<SuggestRefused>()("SuggestRefused", {
@@ -2321,6 +2323,7 @@ export class Suggest extends Rpc.make("Suggest", {
     ...block,
     field: Schema.String,
     query: Schema.String.check(Schema.isMaxLength(LIMITS.maxSuggestQueryChars)),
+    refresh: Schema.optionalKey(Schema.Literal(true)),
   },
   success: SuggestReply,
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, InstructionModeOn, SuggestRefused]),
