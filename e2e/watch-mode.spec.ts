@@ -313,6 +313,20 @@ test.describe("Watch mode", () => {
     await editRunbook(page, path.join(folder, "runbook.mdx"))
   })
 
+  test("with --watch, a runbook a second launch opens without the flag reloads after runbook.mdx changes", async ({
+    launch,
+    launchAgain,
+  }, testInfo) => {
+    const first = runbookFolder(testInfo, scriptRunbook("Other runbook"), "other")
+    const folder = runbookFolder(testInfo, {
+      "runbook.mdx": runbook("Before edit", "watch-before"),
+    })
+    const { page } = await launchOn(launch, ["--watch"], first, "Other runbook")
+    await launchAgain([folder])
+    await expect(runbookHeading(page, "Before edit")).toBeVisible()
+    await editRunbook(page, path.join(folder, "runbook.mdx"))
+  })
+
   test("a script edited after Reset Session on a session opened from Recent sessions shows as changed", async ({
     launch,
   }, testInfo) => {
