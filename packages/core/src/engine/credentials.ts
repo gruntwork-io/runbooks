@@ -64,6 +64,7 @@ import type {
   ResolvedSource,
   SourceValue,
   Target,
+  TargetList,
 } from "../credential/provider.ts"
 import { MASK, maskOutput, revealOutput } from "../domain/exec/outputValues.ts"
 import {
@@ -200,6 +201,7 @@ type Choosing =
   | {
       readonly _tag: "Accept"
       readonly source: string
+      readonly cut: boolean
       readonly from?: ToReady
     }
 
@@ -1643,7 +1645,11 @@ export function makeCredentials(
     const { level, chosen, options } = state
     const { pins } = revealRequest(requestOf(credential))
     const parent = parentOf(opened.value.info.levels, level, chosen, pins)
-    keepTargets(credential.lists, level.name, parent, options)
+    const cut = Option.exists(
+      credential.choosing,
+      (toward) => toward._tag === "Accept" && toward.cut,
+    )
+    keepTargets(credential.lists, level.name, parent, options, cut)
   }
 
   const dropAnswers = (credential: Credential) => {
@@ -2144,7 +2150,12 @@ export function makeCredentials(
           name: shownTargetName(named?.name ?? interaction.name ?? interaction.id),
           message: error.message,
         },
-        toward: { _tag: "Accept", source, ...(from === undefined ? {} : { from }) },
+        toward: {
+          _tag: "Accept",
+          source,
+          cut: options.more === true,
+          ...(from === undefined ? {} : { from }),
+        },
       } satisfies Move
     })
 
@@ -2204,7 +2215,12 @@ export function makeCredentials(
           chosen: picked,
           identity,
           ...(current === undefined ? {} : { current }),
-          toward: { _tag: "Accept", source, ...(from === undefined ? {} : { from }) },
+          toward: {
+            _tag: "Accept",
+            source,
+            cut: options.more === true,
+            ...(from === undefined ? {} : { from }),
+          },
         }
       }
       const changed = Object.entries(picked).some(
@@ -3228,7 +3244,7 @@ export function makeCredentials(
     scrub: Scrub,
   ): Effect.Effect<
     | { readonly refused: ActResult }
-    | { readonly options: ReadonlyArray<Target>; readonly option: Target | null | undefined }
+    | { readonly options: TargetList; readonly option: Target | null | undefined }
   > =>
     Effect.gen(function* () {
       const listed = yield* Effect.result(
@@ -3299,7 +3315,14 @@ export function makeCredentials(
       } satisfies ChoosingTarget
       yield* stop(credential)
       yield* host.update((emit) =>
-        move(credential, { ...picker, toward: { _tag: "Accept", source, from } }, emit),
+        move(
+          credential,
+          {
+            ...picker,
+            toward: { _tag: "Accept", source, cut: listed.options.more === true, from },
+          },
+          emit,
+        ),
       )
       if (listed.option === undefined) return accepted
       return yield* goOn(credential, opened, picker, level.name, listed.option)

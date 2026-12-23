@@ -337,8 +337,7 @@ describe("the fake credential plugin", () => {
     const result = await withFake(
       (provider) =>
         Effect.gen(function* () {
-          const { choices: list } = provider
-          if (list === undefined) throw new Error("the fake lists nothing")
+          const list = provider.choices ?? (() => Effect.die("the fake lists nothing"))
           const { choiceLists } = yield* provider.describe
           const before = yield* kindOf(list("region", Option.none()))
           yield* signIn(provider, "browser", {})
@@ -364,7 +363,7 @@ describe("the fake credential plugin", () => {
       zonesOfOne: [{ value: "us-a", label: "A" }],
       unknown: "invalidParams",
     })
-    expect(await withFake(({ choices: list }) => Effect.succeed(list))).toBeUndefined()
+    expect(await withFake(({ describe: info }) => info)).not.toHaveProperty("choiceLists")
   })
 
   it("lists the targets the login may reach at each level, under a parent, and selects one", async () => {
@@ -1797,6 +1796,7 @@ credentialProviderContract("the fake, in memory", { scenarios: FAKE_SCENARIOS, o
 const REACHING_SCRIPT: FakeScript = {
   ...FAKE_SCRIPT,
   reach: { level: "account", refused: { "222222222222": "needsMfa" }, idPattern: "^[0-9]{12}$" },
+  choices: { region: [{ value: "eu", label: "Europe" }] },
 }
 credentialProviderContract("the fake, in memory, with a level that checks targets", {
   scenarios: {

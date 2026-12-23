@@ -1,6 +1,5 @@
 import path from "node:path"
 import { Clock, Effect, Layer, Option, Result, Schema } from "effect"
-import { CredentialError } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   memoryPluginProcess,
@@ -12,12 +11,7 @@ import { PROTOCOL_VERSION } from "../plugin/transport.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
 import { ANSWER_BEFORE_LIMIT_MILLIS, pluginCredentialProviders } from "./plugin.ts"
-import {
-  type Choice,
-  type CredentialProvider,
-  CredentialProviders,
-  type ReachStatus,
-} from "./provider.ts"
+import { type Choice, CredentialProviders, type ReachStatus } from "./provider.ts"
 import { listed as listedUpTo } from "./rustDebug.ts"
 import { OWNER_ONLY_FILE_MODE } from "./stateDir.ts"
 import { trimLikeRust } from "@runbooks/blocks-core/given"
@@ -531,6 +525,7 @@ export const fakeCredentialPlugin =
             sources: Object.keys(script.named ?? {}),
             requirements: script.requirements,
             names: fakeNames(script),
+            ...(script.choices === undefined ? {} : { choiceLists: Object.keys(script.choices) }),
             protocolVersion: PROTOCOL_VERSION,
             driverVersion: "0.0.0-fake",
           } satisfies Wire.ConfigureResult
@@ -1215,6 +1210,25 @@ export const fakeCredentialPlugin =
           return {}
         })
 
+      const choices = (script: FakeScript, params: unknown) =>
+        Effect.gen(function* () {
+          const { list, parent } = yield* decodeParams(Wire.ChoicesParams, params, "choices")
+          const lists = script.choices ?? {}
+          const listed = Object.hasOwn(lists, list) ? lists[list] : undefined
+          if (listed === undefined)
+            return yield* invalid(`choices: this plugin has no list ${shownName(list)}`)
+          if (signedIn === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
+          return {
+            choices: listed
+              .filter((choice) => parent === undefined || choice.parent === parent)
+              .map(({ value, label, detail }) => ({
+                value,
+                label,
+                ...(detail === undefined ? {} : { detail }),
+              })),
+          } satisfies Wire.ChoicesResult
+        })
+
       const env = (config: Configured) =>
         Effect.gen(function* () {
           const { script, stateDir } = config
@@ -1414,6 +1428,8 @@ export const fakeCredentialPlugin =
                 return yield* reach(config.script, params)
               case "signInTo":
                 return yield* signInTo(config.script, params, notify)
+              case "choices":
+                return yield* choices(config.script, params)
               case "env":
                 return yield* env(config)
               case "signOut":
@@ -1731,50 +1747,7 @@ const REFUSED_WORDS: { readonly [status in Exclude<ReachStatus, "reachable">]: s
   unknown: "The fake could not tell.",
 }
 
-/** The plugin client has no call for a list beside the levels, so a fake's are added here, after it. */
-const withChoices = (
-  provider: CredentialProvider,
-  choices: NonNullable<FakeScript["choices"]>,
-): CredentialProvider => ({
-  ...provider,
-  describe: Effect.map(provider.describe, (info) => ({
-    ...info,
-    choiceLists: Object.keys(choices),
-  })),
-  choices: (list, parent) =>
-    Effect.flatMap(provider.env, () => {
-      const listed = Object.hasOwn(choices, list) ? choices[list] : undefined
-      return listed === undefined
-        ? new CredentialError({ kind: "invalidParams", message: `The fake has no list ${list}.` })
-        : Effect.succeed(
-            listed
-              .filter((choice) => Option.isNone(parent) || choice.parent === parent.value)
-              .map(({ value, label, detail }) => ({
-                value,
-                label,
-                ...(detail === undefined ? {} : { detail }),
-              })),
-          )
-    }),
-})
-
 export const fakeCredentialProviders = (scripts: {
-  readonly [provider: string]: FakeScript
-}): Layer.Layer<CredentialProviders, never, FileSystem> =>
-  Layer.effect(
-    CredentialProviders,
-    Effect.map(CredentialProviders, ({ open }) =>
-      CredentialProviders.of({
-        open: (provider, config) =>
-          Effect.map(open(provider, config), (opened) => {
-            const choices = scripts[provider]?.choices
-            return choices === undefined ? opened : withChoices(opened, choices)
-          }),
-      }),
-    ),
-  ).pipe(Layer.provide(pluginProviders(scripts)))
-
-const pluginProviders = (scripts: {
   readonly [provider: string]: FakeScript
 }): Layer.Layer<CredentialProviders, never, FileSystem> =>
   pluginCredentialProviders.pipe(

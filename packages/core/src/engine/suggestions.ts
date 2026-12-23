@@ -4,11 +4,13 @@ import {
   CredentialError,
   type CredentialErrorKind,
   type SuggestList,
+  type Suggests,
 } from "@runbooks/blocks-core/contract"
 import { targetText } from "../credential/lifecycle.ts"
-import type { Choice, Identity, ProviderInfo, Target } from "../credential/provider.ts"
-import { MAX_CHOICES } from "../credential/provider.ts"
+import type { Choice, Identity, ProviderInfo, Target, TargetList } from "../credential/provider.ts"
+import { CHOICE_PARENT_TOO_LONG, MAX_CHOICE_PARENT, MAX_CHOICES } from "../credential/provider.ts"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
+import { characterCount } from "../services/ProcessSpawner.ts"
 import { type Held, visible } from "./held.ts"
 import { LIMITS, type Suggestion, type SuggestReply } from "./protocol.ts"
 
@@ -46,7 +48,7 @@ export interface Login {
   readonly targets: (
     level: string,
     parent: Option.Option<string>,
-  ) => Effect.Effect<ReadonlyArray<Target>, CredentialError>
+  ) => Effect.Effect<TargetList, CredentialError>
   readonly choices?: (
     list: string,
     parent: Option.Option<string>,
@@ -59,6 +61,7 @@ interface ListAsk {
   readonly block: BlockId
   readonly name: string
   readonly list: SuggestList
+  readonly lists: Suggests["lists"]
   readonly parent: Option.Option<Held<string>>
   readonly value: "id" | "name"
   readonly query: string
@@ -71,11 +74,12 @@ const keyOf = (list: string, parent: Option.Option<string>): string =>
 const listed = (
   items: ReadonlyArray<Item>,
   most: number,
+  cut: boolean,
   note?: string,
 ): Extract<ListRead, { readonly _tag: "Listed" }> => ({
   _tag: "Listed",
   items: items.slice(0, most),
-  cut: items.length > most,
+  cut: cut || items.length > most,
   ...(note === undefined ? {} : { note }),
 })
 
@@ -103,8 +107,9 @@ export const keepTargets = (
   level: string,
   parent: Option.Option<string>,
   targets: ReadonlyArray<Target>,
+  cut: boolean,
 ) => {
-  const read = listed(targets.map(targetItem), MAX_HELD_TARGETS)
+  const read = listed(targets.map(targetItem), MAX_HELD_TARGETS, cut)
   hold(lists, keyOf(level, parent), { answer: Deferred.makeUnsafe(), read })
 }
 
@@ -191,19 +196,21 @@ function callOf(
     case "choices":
       return choices === undefined || info.choiceLists?.includes(name) !== true
         ? undefined
-        : Effect.map(choices(name, parent), (found) => listed(found.map(choiceItem), MAX_CHOICES))
+        : Effect.map(choices(name, parent), (found) =>
+            listed(found.map(choiceItem), MAX_CHOICES, false),
+          )
     case "targets": {
       if (!info.levels.some((level) => level.name === name)) return undefined
       const current = identity.targets[name]
       const above = list.under === undefined ? undefined : identity.targets[list.under]?.id
       return targets(name, parent).pipe(
-        Effect.map((found) => listed(found.map(targetItem), MAX_HELD_TARGETS)),
+        Effect.map((found) => listed(found.map(targetItem), MAX_HELD_TARGETS, found.more === true)),
         Effect.catchIf(
           (error) => error.kind === "invalidParams",
           (error) =>
             current == null || Option.getOrUndefined(parent) !== above
               ? Effect.fail(error)
-              : Effect.succeed(listed([targetItem(current)], 1, error.message)),
+              : Effect.succeed(listed([targetItem(current)], 1, false, error.message)),
         ),
       )
     }
@@ -223,6 +230,26 @@ const parentOf = ({ identity }: Login, { list, parent }: ListAsk): Option.Option
       ? Option.fromNullishOr(identity.targets[list.under]?.id)
       : Option.none(),
   )
+
+const levelAbove = (lists: ListAsk["lists"], { under }: SuggestList): string | undefined => {
+  const above = under === undefined ? undefined : lists[under]
+  if (above === undefined) return undefined
+  return above.from === "targets" ? under : levelAbove(lists, above)
+}
+
+/** The label of the level a provider's list is read under, where the login has none chosen at it. */
+const levelWithNone = ({ info, identity }: Login, { list, lists }: ListAsk): string | undefined => {
+  if (list.from !== "choices") return undefined
+  const level = levelAbove(lists, list)
+  return level !== undefined &&
+    (identity.targets[level] === null || identity.noTarget?.includes(level) === true)
+    ? (info.levels.find(({ name }) => name === level)?.label ?? level)
+    : undefined
+}
+
+// A longer one can outgrow a plugin's request, which ends its session.
+const tooLong = (held: Held<string>): boolean =>
+  Option.exists(visibleText(held), (text) => characterCount(text) > MAX_CHOICE_PARENT)
 
 const isHidden = (held: Held<string>, { hides }: Login): boolean =>
   !Option.exists(visibleText(held), (text) => !hides(text))
@@ -282,6 +309,14 @@ export function makeSuggestions(scope: Scope.Scope) {
       const parent = parentOf(at, ask)
       const call = callOf(at, ask, parent)
       if (call === undefined) return { _tag: "NotOffered" }
+      const unchosen = levelWithNone(at, ask)
+      if (unchosen !== undefined)
+        return {
+          _tag: "Unavailable",
+          message: at.words(`The sign-in's ${unchosen} is None, so nothing is listed.`),
+        }
+      if (Option.exists(ask.parent, tooLong))
+        return { _tag: "Unavailable", message: CHOICE_PARENT_TOO_LONG }
       const now = yield* Clock.currentTimeMillis
       const key = keyOf(ask.name, parent)
       // An ask given up in between would leave a place taken with nobody reading.

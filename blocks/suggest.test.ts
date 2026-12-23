@@ -183,32 +183,39 @@ describe("what a form suggests from the cloud its sign-in block is signed in to"
           yield* type({ Account: "222222222222" })
           expect(values(yield* asks("Role"))).toEqual(["Admin"])
           expect(values(yield* asks("Region", "west"))).toEqual(["eu-west-1", "us-west-2"])
-          yield* type({ Account: `${"9".repeat(100_000)}\u0000\n\u202E\uD800` })
+          const hostile = `\u0000\n\u202E\uD800`
+          yield* type({ Account: `${"9".repeat(200)}${hostile}` })
           expect(values(yield* asks("Role"))).toEqual([])
+          yield* type({ Account: `${"9".repeat(100_000)}${hostile}` })
+          expect(yield* asks("Role")).toMatchObject({ _tag: "Unavailable" })
           expect(values(yield* asks("Account", "stag", "files"))).toEqual(["222222222222"])
           expect(yield* asks("Account", "stag", "inherits")).toEqual({ _tag: "NotOffered" })
         }),
     ))
 
-  it("suggests only the account of AWS keys, whose account is fixed, and says why", () =>
-    withForm("aws", [field("Account", "aws/account")], ({ act, asks }) =>
-      Effect.gen(function* () {
-        yield* act(
-          signInWith("credentials", {
-            accessKeyId: "AKIAFAKE0001",
-            secretAccessKey: "fake-aws-secret-0001",
-          }),
-          "Ready",
-        )
-        expect(yield* asks("Account")).toEqual({
-          _tag: "Items",
-          items: [
-            { value: "111111111111", label: "fake-alias-production", detail: "111111111111" },
-          ],
-          more: false,
-          note: expect.stringContaining("targets are fixed"),
-        })
-      }),
+  it("suggests only the account of AWS keys, whose account is fixed, and says why, and that account's regions", () =>
+    withForm(
+      "aws",
+      [field("Account", "aws/account"), field("Region", "aws/region")],
+      ({ act, asks }) =>
+        Effect.gen(function* () {
+          yield* act(
+            signInWith("credentials", {
+              accessKeyId: "AKIAFAKE0001",
+              secretAccessKey: "fake-aws-secret-0001",
+            }),
+            "Ready",
+          )
+          expect(yield* asks("Account")).toEqual({
+            _tag: "Items",
+            items: [
+              { value: "111111111111", label: "fake-alias-production", detail: "111111111111" },
+            ],
+            more: false,
+            note: expect.stringContaining("targets are fixed"),
+          })
+          expect(values(yield* asks("Region", "us-east"))).toEqual(["us-east-1"])
+        }),
     ))
 
   it("suggests Google's projects, regions and a region's zones", () =>
@@ -255,6 +262,37 @@ describe("what a form suggests from the cloud its sign-in block is signed in to"
             _tag: "Unavailable",
             message: "Sign in to Fake Fabrikam to use it: this sign-in holds no account there.",
           })
+        }),
+    ))
+
+  it("suggests no location for an Azure sign-in with no subscription, and says why", () =>
+    withForm("azure", [field("Location", "azure/location")], ({ act, asks }) =>
+      Effect.gen(function* () {
+        yield* act(signInWith("cli"), "ChoosingTarget")
+        yield* act(choose("tenant", CONTOSO), "ChoosingTarget")
+        yield* act({ _tag: "ChooseTarget", level: "subscription", id: null }, "Ready")
+        expect(yield* asks("Location")).toEqual({
+          _tag: "Unavailable",
+          message: "The sign-in's Subscription is None, so nothing is listed.",
+        })
+      }),
+    ))
+
+  it("suggests no region or zone for a Google sign-in with no project, and says why", () =>
+    withForm(
+      "google",
+      [field("Region", "google/region"), field("Zone", "google/zone", ', parent: "{{ .Region }}"')],
+      ({ act, asks, type }) =>
+        Effect.gen(function* () {
+          yield* googleCli(act)
+          yield* act({ _tag: "ChangeTarget", level: "project" }, "ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "project", id: null }, "Ready")
+          yield* type({ Region: "us-central1" })
+          for (const name of ["Region", "Zone"])
+            expect(yield* asks(name)).toEqual({
+              _tag: "Unavailable",
+              message: "The sign-in's Project is None, so nothing is listed.",
+            })
         }),
     ))
 

@@ -22,7 +22,14 @@ import {
   type SuggestList,
 } from "@runbooks/blocks-core/contract"
 import { type CredentialAction, EXPIRY_WARNING_MILLIS } from "../credential/lifecycle.ts"
-import type { CredentialEnv, Identity, ProviderInfo, Target } from "../credential/provider.ts"
+import {
+  CHOICE_PARENT_TOO_LONG,
+  type CredentialEnv,
+  type Identity,
+  MAX_CHOICE_PARENT,
+  type ProviderInfo,
+  type Target,
+} from "../credential/provider.ts"
 import {
   type ProviderCall,
   type ScriptedProvider,
@@ -488,6 +495,156 @@ describe("what a field suggests from a sign-in", () => {
 })
 
 describe("a list that isn't there", () => {
+  it("says there are more where the provider left targets out, in a list it read and in the one the sign-in chose from", () =>
+    withPage(
+      {
+        ...signedInAt("111"),
+        targets: (level) =>
+          Effect.succeed(
+            level === "account"
+              ? Object.assign([...ACCOUNTS], { more: true as const })
+              : [{ id: "Admin", name: "Admin" }],
+          ),
+      },
+      ({ act, asks, calls, signIn, until }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          expect(yield* asks("Account")).toMatchObject({ _tag: "Items", more: true })
+          const chooses = { _tag: "ChooseTarget", level: "account", id: "222" } as const
+          yield* act({ _tag: "ChangeTarget", level: "account" })
+          yield* until("ChoosingTarget")
+          for (const account of [chooses, { ...chooses, id: "111" }]) {
+            yield* act(account)
+            yield* settle
+            yield* act({ _tag: "ChooseTarget", level: "role", id: "Admin" })
+            yield* until("Ready")
+            const before = listCalls(calls)
+            expect(yield* asks("Account")).toMatchObject({ _tag: "Items", more: true })
+            expect(yield* asks("Role")).toMatchObject({ _tag: "Items", more: false })
+            expect(listCalls(calls)).toEqual(before)
+          }
+        }),
+    ))
+
+  it("says there are more in the list a choice that wants its own sign-in is shown in", () => {
+    let listings = 0
+    return withPage(
+      {
+        ...signedInAt("111"),
+        info: {
+          ...INFO,
+          levels: INFO.levels.map((each) =>
+            each.name === "account" ? { ...each, reach: true } : each,
+          ),
+        },
+        signIn: () =>
+          Stream.make({
+            _tag: "SignedIn" as const,
+            identity: { ...identityAt("111"), targets: {} },
+          }),
+        targets: (level, parent) => {
+          if (level === "account") {
+            listings += 1
+            return Effect.succeed(
+              listings === 1 ? ACCOUNTS : Object.assign([...ACCOUNTS], { more: true as const }),
+            )
+          }
+          return Option.contains(parent, "222")
+            ? Effect.fail(
+                new CredentialError({
+                  kind: "interactionRequired",
+                  message: "Sign in to it.",
+                  interaction: { level: "account", id: "222" },
+                }),
+              )
+            : Effect.succeed([{ id: "Admin", name: "Admin" }])
+        },
+      },
+      ({ act, asks, trust, until }) =>
+        Effect.gen(function* () {
+          yield* trust
+          yield* until("SignedOut")
+          yield* act({ _tag: "SignIn", method: "sso", fields: {} })
+          yield* until("ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "account", id: "222" })
+          yield* settle
+          expect(listings).toBe(2)
+          yield* act({ _tag: "ChooseTarget", level: "account", id: "111" })
+          yield* settle
+          yield* act({ _tag: "ChooseTarget", level: "role", id: "Admin" })
+          yield* until("Ready")
+          expect(yield* asks("Account")).toMatchObject({ _tag: "Items", more: true })
+          expect(listings).toBe(2)
+        }),
+    )
+  })
+
+  it.each([
+    ["account", { account: null }, []],
+    ["account", {}, ["account"]],
+    ["role", { role: null }, []],
+    ["role", {}, ["role"]],
+  ] as const)(
+    "reads no provider's list, and says why, for a login with none chosen at the level it is read under: %s, %j, %j",
+    (level, none, noTarget) => {
+      const { [level]: _, ...targets } = identityAt("111").targets
+      return withPage(
+        {
+          ...signedInAt("111"),
+          info: { ...INFO, levels: INFO.levels.map((each) => ({ ...each, optional: true })) },
+          signIn: () =>
+            Stream.make({
+              _tag: "SignedIn" as const,
+              identity: { ...identityAt("111"), targets: { ...targets, ...none }, noTarget },
+            }),
+        },
+        ({ asks, calls, signIn, type }) =>
+          Effect.gen(function* () {
+            yield* signIn
+            yield* type({ Region: "eu", Account: "111" })
+            for (const field of ["Region", "Zone"])
+              expect(yield* asks(field)).toMatchObject(
+                level === "role"
+                  ? { _tag: "Items" }
+                  : {
+                      _tag: "Unavailable",
+                      message: "The sign-in's Account is None, so nothing is listed.",
+                    },
+              )
+            expect(listCalls(calls)).toHaveLength(level === "role" ? 2 : 0)
+            for (const field of ["Account", "RoleOf"])
+              expect(yield* asks(field)).toMatchObject({ _tag: "Items" })
+          }),
+      )
+    },
+  )
+
+  it("reads no level's or provider's list, and holds none, under a typed parent longer than a list takes", () =>
+    withPage(signedInAt("111"), ({ asks, calls, signIn, type }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        const under = (length: number) => "\u{1F600}".repeat(length)
+        const longest = under(MAX_CHOICE_PARENT)
+        yield* type({ Account: longest, Region: longest })
+        for (const field of ["RoleOf", "Zone"])
+          expect(yield* asks(field)).toMatchObject({ _tag: "Items" })
+        const sent = [
+          ["targets", "role", longest],
+          ["choices", "zone", longest],
+        ]
+        expect(listCalls(calls)).toEqual(sent)
+        const over = under(MAX_CHOICE_PARENT + 1)
+        yield* type({ Account: over, Region: over })
+        for (const field of ["RoleOf", "Zone"])
+          for (const more of [undefined, { refresh: true } as const])
+            expect(yield* asks(field, "", "form", more)).toEqual({
+              _tag: "Unavailable",
+              message: CHOICE_PARENT_TOO_LONG,
+            })
+        expect(listCalls(calls)).toEqual(sent)
+      }),
+    ))
+
   it("is not offered, with no call, where the provider has no such level, no such list, or no lists", async () => {
     await withPage(
       { ...signedInAt("111"), info: { ...INFO, choiceLists: ["zone"] } },
@@ -896,6 +1053,7 @@ describe("a read's place", () => {
       block: blockId("cloud"),
       name: "zone",
       list: { from: "choices" },
+      lists: {},
       parent: Option.some(hold(false, under)),
       value: "id",
       query: "",

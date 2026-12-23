@@ -7762,6 +7762,7 @@ const openSession = Effect.fnUntraced(function* (
             block: from,
             name: suggest.list,
             list,
+            lists: suggests?.lists ?? {},
             parent: Option.fromUndefinedOr(parent),
             value: suggest.value,
             query,

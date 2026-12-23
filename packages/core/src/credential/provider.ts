@@ -19,6 +19,9 @@ export const Target = Schema.Struct({
 })
 export type Target = typeof Target.Type
 
+/** `more` is there when the provider left targets out. */
+export type TargetList = ReadonlyArray<Target> & { readonly more?: true }
+
 export const IdentityKind = Wire.Identity.schema.fields.kind
 export type IdentityKind = typeof IdentityKind.Type
 
@@ -133,6 +136,10 @@ export type Reached = typeof Reached.Type
 
 export const MAX_TYPED_TARGET = 1024
 
+export const MAX_CHOICE_PARENT = 256
+
+export const CHOICE_PARENT_TOO_LONG = `Nothing is listed under a value of more than ${MAX_CHOICE_PARENT} characters.`
+
 export const MAX_SIGN_IN_FIELD = 32 * 1024
 
 export const ProviderInfo = Schema.Struct({
@@ -210,7 +217,7 @@ export interface CredentialProvider {
     level: string,
     parent: Option.Option<string>,
     typed: Option.Option<string>,
-  ) => Effect.Effect<ReadonlyArray<Target>, CredentialError>
+  ) => Effect.Effect<TargetList, CredentialError>
   readonly select: (targets: {
     readonly [level: string]: string | null
   }) => Effect.Effect<Identity, CredentialError>
