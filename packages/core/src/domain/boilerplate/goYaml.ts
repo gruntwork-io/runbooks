@@ -1,4 +1,7 @@
+import { Result } from "effect"
 import { type Document, isMap, isScalar, isSeq } from "yaml"
+import type { YamlDataProblem } from "../../document/yamlData.ts"
+import { writeOutAliases } from "./goAliases.ts"
 
 /** An unquoted value go-yaml reads as a number or a date, as it is written. */
 export class Unquoted {
@@ -120,9 +123,18 @@ const SETTINGS: Readonly<Record<string, Reading>> = {
   skip_files: eachOf({ path: asText, not_path: asText, if: asText }),
 }
 
-export const readAsGoYaml = (doc: Document): void => {
+const readSettings = (doc: Document): void => {
   if (!isMap(doc.contents)) return
   for (const { key, value } of doc.contents.items)
     if (isScalar(key) && Object.hasOwn(SETTINGS, String(key.value)))
       SETTINGS[String(key.value)]?.(value)
+}
+
+/** Makes the document hold what go-yaml reads in the text, or gives the first thing the two would read as different data. */
+export const readAsGoYaml = (doc: Document, text: string): YamlDataProblem | undefined => {
+  const read = Result.try(() => writeOutAliases(doc, text))
+  if (Result.isFailure(read))
+    return { message: "Its lists and maps are nested too deep to read.", offset: 0 }
+  if (read.success === undefined) readSettings(doc)
+  return read.success
 }

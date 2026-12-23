@@ -1,6 +1,8 @@
 import { Array as Arr, Effect, Option, Order, Predicate, Result, Schema, SchemaIssue } from "effect"
+import type { Document } from "yaml"
 import { FieldType } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
+import { codePointName, YAML_READ_OTHERWISE } from "../../document/invisible.ts"
 import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
 import { bugInRunbooksError } from "../../errors/bug.ts"
 import { readAsGoYaml, Unquoted } from "./goYaml.ts"
@@ -457,6 +459,7 @@ export const readShape = readerOf(ConfigShape)
 export const readVariable = readerOf(Variable)
 
 export interface ParsedConfig {
+  readonly doc: Document
   readonly data: unknown
   readonly at: (path: ReadonlyArray<PropertyKey>) => {
     readonly line: number
@@ -464,25 +467,52 @@ export interface ParsedConfig {
   }
 }
 
+const DIRECTIVE = /^(?:\s|#[^\n]*\n)*%/
+
+function readOtherwise(character: string): string {
+  const held = `It holds the character ${codePointName(character.charCodeAt(0))}`
+  if (character === "\0") return `${held}, which text doesn't hold: save the file as UTF-8.`
+  if (character === "\r")
+    return `${held} with no U+000A after it, which ends a line for Boilerplate and not for Runbooks: end each line with a line feed.`
+  const escape = `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`
+  if (character === "\uFEFF")
+    return `${held}, a byte order mark, past the start of the file: take it out.`
+  return `${held}, which ends a line for Boilerplate and not for Runbooks: take it out, or write it as \`${escape}\` in double quotes.`
+}
+
 export function parseConfigText(
   text: string,
 ): Result.Result<ParsedConfig, Arr.NonEmptyReadonlyArray<FileProblem>> {
   const { doc, lines, problems } = parseYaml(text)
+  const inText = (offset: number) => {
+    const { line, col } = lines.linePos(offset)
+    return { line, column: col }
+  }
+  const other = YAML_READ_OTHERWISE.exec(text)
+  if (other !== null)
+    return Result.fail([{ ...inText(other.index), message: readOtherwise(other[0]) }])
+  const directive = DIRECTIVE.exec(text)
+  if (directive !== null)
+    return Result.fail([
+      {
+        ...inText(directive[0].length - 1),
+        message: "It starts with a `%` directive, and Runbooks reads none: take it out.",
+      },
+    ])
   const unparsed = problems.map(({ line, column, reason }) => ({
     line,
     column,
     message: `${reason}.`,
   }))
   if (Arr.isReadonlyArrayNonEmpty(unparsed)) return Result.fail(unparsed)
-  const inText = (offset: number) => {
-    const { line, col } = lines.linePos(offset)
-    return { line, column: col }
-  }
-  readAsGoYaml(doc)
+  const unread = readAsGoYaml(doc, text)
+  if (unread !== undefined)
+    return Result.fail([{ ...inText(unread.offset), message: unread.message }])
   const data = yamlData(doc)
   if (Result.isFailure(data))
     return Result.fail([{ ...inText(data.failure.offset), message: data.failure.message }])
   return Result.succeed({
+    doc,
     data: data.success,
     at: (path) => inText(nodeAt(doc.contents, path)?.range?.[0] ?? 0),
   })
