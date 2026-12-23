@@ -10,6 +10,7 @@ import type {
   SavedSessions,
   ScriptCheck,
   SessionId,
+  SessionName,
   SessionsUnreadable,
   SessionSummary,
   ShellPlatform,
@@ -203,8 +204,8 @@ const unreadable = (error: RunbookUnreadable, so: string) =>
 
 type Shown = Pick<SessionSummary, "session" | "name">
 
-/** A session's name holds only lowercase letters, digits and hyphens, so it is said unmarked. */
-const busy = (name: string) => said(`${name} is still opening or closing. Try again in a moment.`)
+const busy = (name: SessionName) =>
+  said(`${name} is still opening or closing. Try again in a moment.`)
 
 const NOT_SWITCHED = failureLines(", so the window shows the session it had")
 

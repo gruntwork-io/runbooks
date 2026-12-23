@@ -37,7 +37,7 @@ const welcomeMain = () =>
 
 const HASH = `sha256:${"3".repeat(64)}`
 const OPEN = {
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "brave-badger",
   path: "/work/deploy/runbook.mdx",
   blocks: 0,
@@ -153,7 +153,7 @@ describe("Close Runbook", () => {
     main.asked.filter(({ tag }) => tag === "CloseSession").map(({ payload }) => payload)
 
   const SWITCHED = {
-    session: "s-2",
+    session: "00000000-0000-7000-8000-000000000002",
     name: "quiet-otter",
     path: "/work/verify/runbook.mdx",
     blocks: 0,
@@ -162,11 +162,12 @@ describe("Close Runbook", () => {
 
   const switchingMain = (sending: unknown = null) => {
     let open: ReadonlyArray<typeof OPEN> = [OPEN]
-    const heading = (session: unknown) => (session === "s-2" ? "Verify" : "Deploy")
+    const heading = (session: unknown) =>
+      session === "00000000-0000-7000-8000-000000000002" ? "Verify" : "Deploy"
     const view = (session: unknown) => ({
       session,
-      name: session === "s-2" ? SWITCHED.name : OPEN.name,
-      path: session === "s-2" ? SWITCHED.path : OPEN.path,
+      name: session === "00000000-0000-7000-8000-000000000002" ? SWITCHED.name : OPEN.name,
+      path: session === "00000000-0000-7000-8000-000000000002" ? SWITCHED.path : OPEN.path,
       trust: { trusted: true, hash: HASH },
       blocks: [],
       shown: [],

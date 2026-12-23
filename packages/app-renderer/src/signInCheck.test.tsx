@@ -98,7 +98,7 @@ const opened = async () => {
   const client = await Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
   const live = makeLiveStore()
   const following = {
-    ...followingOf(client, Schema.decodeSync(SessionId)("s-1"), {
+    ...followingOf(client, Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"), {
       document: DOCUMENT,
       settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
     }),

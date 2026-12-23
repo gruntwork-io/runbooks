@@ -16,6 +16,7 @@ import {
   FiberMap,
   Function,
   Option,
+  Order,
   Predicate,
   PubSub,
   Redacted,
@@ -136,6 +137,7 @@ import {
   fillJson,
   fillMarkdown,
   fillProps,
+  isJsonObject,
   jsonHoldsReference,
   NOT_DONE,
   type FilledMarkdown,
@@ -247,6 +249,7 @@ import {
   type RunbookOnDisk,
   type RunResult,
   type SessionId,
+  type SessionName,
   type SessionSummary,
   type NotSaved,
   type SessionView,
@@ -403,10 +406,6 @@ import {
 import { countSteps, stepNameOf } from "../stepCount.ts"
 import { makeWindow, type Window, type WindowBounds } from "./window.ts"
 
-export const MAX_RUN_LOG_LINES = 10_000
-
-export const MAX_RUN_LOG_CHARS = 2_097_152
-
 const cutNote = (cut: number): string =>
   ` … [Runbooks cut the rest of this line: ${cut} characters]`
 
@@ -518,8 +517,8 @@ const encodeEnvelope = Schema.encodeSync(Schema.toCodecJson(EventEnvelope))
 const envelopeChars = (envelope: EventEnvelope) => JSON.stringify(encodeEnvelope(envelope)).length
 
 const RUN_LOG: WindowBounds<LogLine> = {
-  items: MAX_RUN_LOG_LINES,
-  chars: MAX_RUN_LOG_CHARS,
+  items: LIMITS.maxRunLogLines,
+  chars: LIMITS.maxRunLogChars,
   charsOf: (line) => line.text.length,
 }
 
@@ -1508,9 +1507,7 @@ function withShownProps(document: RunbookDocument, read: BlockRead): BlockRead {
 type EncodedProps = { readonly [name: string]: Schema.Json }
 
 const propsIn = (props: Schema.Json): EncodedProps =>
-  props === null || typeof props !== "object" || Array.isArray(props)
-    ? {}
-    : Object.fromEntries(Object.entries(props))
+  isJsonObject(props) ? Object.fromEntries(Object.entries(props)) : {}
 
 const pickedProps = (props: Schema.Json, names: ReadonlyArray<string>): EncodedProps =>
   Object.fromEntries(Object.entries(propsIn(props)).filter(([name]) => names.includes(name)))
@@ -1624,7 +1621,7 @@ function nextRunScriptsOf(
 }
 
 const propsRecord = (props: unknown): Readonly<Record<string, unknown>> =>
-  props !== null && typeof props === "object" ? Object.fromEntries(Object.entries(props)) : {}
+  Predicate.isObjectOrArray(props) ? Object.fromEntries(Object.entries(props)) : {}
 
 function withNextRunShown(
   document: RunbookDocument,
@@ -1660,7 +1657,7 @@ function markdownOf(
   decoded: unknown,
   tree: (text: string) => TreeNode | undefined,
 ): MarkdownTrees | undefined {
-  if (props === null || typeof props !== "object") return undefined
+  if (!Predicate.isObjectOrArray(props)) return undefined
   const entries = new Map(Object.entries(props))
   const trees = markdownPropsOf(block).flatMap((name) => {
     const text = entries.get(name)
@@ -1689,7 +1686,7 @@ function nestedMarkdownOf(
       return []
   }
   const nested = block.shown?.nestedMarkdown
-  if (nested === undefined || decoded === null || typeof decoded !== "object") return []
+  if (nested === undefined || !Predicate.isObjectOrArray(decoded)) return []
   const values = new Map(Object.entries(decoded))
   return Object.entries(nested).flatMap(([prop, textsOf]) => {
     const value = values.get(prop)
@@ -2505,7 +2502,7 @@ function keepKeyOf(node: BlockNode): string | undefined {
   const shared = Object.entries(node.shared)
     // `suggestFrom` decides what prefilled fields start with, compared apart, and lists.
     .filter(([prop]) => !isShownShared(prop) && prop !== "suggestFrom")
-    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .sort(Order.mapInput(Order.String, ([prop]) => prop))
   const encoded = Result.flatMap(Schema.encodeUnknownResult(block.props)(node.props), (props) =>
     Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Json))(props),
   )
@@ -2753,8 +2750,8 @@ const movesReadyTarget = (action: CredentialAction, state: CredentialState | und
 
 export interface Session {
   readonly id: SessionId
-  readonly name: () => string
-  readonly rename: (name: string) => Effect.Effect<void, UnknownSession>
+  readonly name: () => SessionName
+  readonly rename: (name: SessionName) => Effect.Effect<void, UnknownSession>
   readonly summary: () => Omit<SessionSummary, "openedBy">
   /** The runbook's title and the count of its steps, as a list of sessions shows them. */
   readonly overview: () => SavedOverview
@@ -2924,7 +2921,7 @@ export const SessionWork = Context.Reference<SessionWork>("runbooks/engine/Sessi
 const openSession = Effect.fnUntraced(function* (
   options: {
     readonly id: SessionId
-    readonly name: string
+    readonly name: SessionName
     readonly opener: Origin
     readonly runbook: ParsedRunbook
     readonly appVersion: string
@@ -8898,7 +8895,7 @@ const openSession = Effect.fnUntraced(function* (
             }, origin)
             const form = formNowAt(slot.index)
             const set = [...Object.keys(values), ...Object.keys(parts)].filter(
-              (name) => !(name in result.rejected),
+              (name) => !Object.hasOwn(result.rejected, name),
             )
             const awaited =
               form === undefined ? new Set<string>() : fieldsReading(form, new Set(set))

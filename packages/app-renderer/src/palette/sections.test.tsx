@@ -226,7 +226,7 @@ describe("the runbook's sections", () => {
       <section>{children}</section>
     )
     const session = Schema.decodeUnknownSync(SessionSummary)({
-      session: "s-1",
+      session: "00000000-0000-7000-8000-000000000001",
       name: "demo",
       path: "/work/demo/runbook.mdx",
       blocks: 4,

@@ -1118,6 +1118,41 @@ describe("a call's wait for renders", () => {
     })
   })
 
+  it.each([
+    ["a person's", (command) => command],
+    ["an agent's", asAgent],
+  ] as ReadonlyArray<readonly [string, typeof asAgent]>)(
+    "of %s SetValues is for an entered field named as a member of every object too",
+    async (_, by) => {
+      const runbook = [
+        '<Form id="config">',
+        "```yaml",
+        "- name: constructor",
+        "  type: string",
+        "```",
+        "</Form>",
+      ].join("\n")
+      const seen = await withRenderer(
+        ({ open: let_ }) =>
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const session = yield* open
+            yield* let_
+            const { errors, rendering } = yield* by(
+              engine.setValues({
+                session,
+                block: CONFIG,
+                values: { constructor: "{{ took 4 c }}" },
+              }),
+            )
+            return { errors, rendering }
+          }),
+        { answer: slowUntil(Latch.makeUnsafe(true)), runbook },
+      )
+      expect(seen).toEqual({ errors: {}, rendering: undefined })
+    },
+  )
+
   it("of a SetValues ends after LIMITS.maxRenderWaitMillis, and what still renders comes after by FieldsChanged", async () => {
     const release = Latch.makeUnsafe(false)
     const seen = await withRenderer(

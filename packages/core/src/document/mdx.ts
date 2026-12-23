@@ -1,3 +1,4 @@
+import { Predicate } from "effect"
 import type { Node as EstreeNode, Program } from "estree"
 import remarkGfm from "remark-gfm"
 import remarkMdx from "remark-mdx"
@@ -201,7 +202,8 @@ function positionedIn(tree: MdxNode, breaks: ReadonlyArray<LineBreak>): MdxNode 
         },
       })
     pending.push(...(node.children ?? []), ...(node.attributes ?? []))
-    if (typeof node.value === "object" && node.value !== null) pending.push(node.value)
+    if (Predicate.isNotNullish(node.value) && typeof node.value !== "string")
+      pending.push(node.value)
   }
   return tree
 }

@@ -1,4 +1,4 @@
-import { Array as Arr, Function, Result, Schema } from "effect"
+import { Array as Arr, Function, Predicate, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls } from "@runbooks/blocks-core/contract"
 import {
   emptyValueOf,
@@ -232,9 +232,7 @@ function typeError(
     case "list":
       return Array.isArray(value) ? undefined : "Expected a list."
     case "map":
-      return typeof value === "object" && !Array.isArray(value)
-        ? undefined
-        : "Expected a map of names to values."
+      return Predicate.isObject(value) ? undefined : "Expected a map of names to values."
   }
 }
 

@@ -177,7 +177,7 @@ test.describe("a runbook's assets", () => {
     }, testInfo) => {
       const { app, page } = await openMedia(launch, testInfo)
       const own = new URL((await page.locator('img[alt="pixel"]').getAttribute("src")) ?? "").host
-      const other = "6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b"
+      const other = "6ec0bd7f-11c0-73da-975e-2a8ad9ebae0b"
       const urls = [
         `runbook-asset://${own}/pixel.png`,
         `runbook-asset://${other}/pixel.png`,

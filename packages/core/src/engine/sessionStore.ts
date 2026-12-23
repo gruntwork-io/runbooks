@@ -32,18 +32,22 @@ import {
   type ResumeProblem,
   type Resumed,
   SessionId,
+  SessionName,
   SessionsUnreadable,
   StepProgress,
 } from "./protocol.ts"
 
 export const SAVED_SESSION_VERSION = 2
 export const MAX_SAVED_PAYLOAD_CHARS = 1_048_576
+/** A saved run keeps its plan, log, files and findings in half of its payload. */
+const SAVED_RUN_CHARS = MAX_SAVED_PAYLOAD_CHARS / 2
 export const MAX_SAVED_LOG_LINES = 500
-export const MAX_SAVED_LOG_CHARS = 65_536
-export const MAX_SAVED_FILES_CHARS = 131_072
-export const MAX_SAVED_REVIEWED_CHARS = 262_144
-export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
-export const MAX_SAVED_PLAN_CHARS = 262_144
+export const MAX_SAVED_PLAN_CHARS = SAVED_RUN_CHARS / 2
+export const MAX_SAVED_FILES_CHARS = SAVED_RUN_CHARS / 4
+export const MAX_SAVED_LOG_CHARS =
+  SAVED_RUN_CHARS - MAX_SAVED_PLAN_CHARS - MAX_SAVED_FILES_CHARS - LIMITS.maxFindingsChars
+export const MAX_SAVED_REVIEWED_CHARS = MAX_SAVED_PAYLOAD_CHARS / 4
+export const MAX_SAVED_REVIEWED_TEXT_CHARS = MAX_SAVED_PAYLOAD_CHARS / 2
 /** One session logs fewer events than this: 4 billion, 50 days at 1,000 a second. */
 export const SEQUENCE_RESERVE = 2 ** 32
 export const MAX_SESSION_AGE_MILLIS = 90 * 24 * 60 * 60 * 1000
@@ -413,7 +417,7 @@ export interface SavedEvent {
 
 export interface SavedSession {
   readonly id: SessionId
-  readonly name: string
+  readonly name: SessionName
   readonly runbook: string
   readonly createdAt: number
   readonly usedAt: number
@@ -427,14 +431,15 @@ export interface SavedSession {
 
 export interface SavedRow extends Pick<
   SessionRow,
-  "name" | "runbook" | "createdAt" | "usedAt" | "finishedAt"
+  "runbook" | "createdAt" | "usedAt" | "finishedAt"
 > {
   readonly id: SessionId
+  readonly name: SessionName
 }
 
 export type LatestSession =
   | { readonly _tag: "Resumable"; readonly session: SavedSession }
-  | { readonly _tag: "Finished"; readonly at: number; readonly name: string }
+  | { readonly _tag: "Finished"; readonly at: number; readonly name: SessionName }
   | { readonly _tag: "None" }
 
 const SESSION_STATES = ""
@@ -658,14 +663,14 @@ export interface SessionSaver {
   readonly finish: (at: number) => Effect.Effect<void, SessionDatabaseError>
   readonly markUsed: (at: number, save: boolean) => Effect.Effect<void, SessionDatabaseError>
   readonly close: (nextSequence: number) => Effect.Effect<void, SessionDatabaseError>
-  readonly rename: (name: string) => Effect.Effect<void, SessionDatabaseError>
+  readonly rename: (name: SessionName) => Effect.Effect<void, SessionDatabaseError>
 }
 
 export interface SessionStoreShape {
   readonly latest: (runbook: string) => Effect.Effect<LatestSession>
   readonly keep: (session: {
     readonly id: SessionId
-    readonly name: string
+    readonly name: SessionName
     readonly runbook: string
     readonly runbookHash: ContentHash
     readonly createdAt: number
@@ -699,11 +704,10 @@ export interface SessionStoreShape {
   readonly forgetTrust: (runbook: string) => Effect.Effect<void, SessionDatabaseError>
 }
 
-/** A UUID, so it names a folder and nothing outside it. */
-const SAVED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const decodeSessionId = Schema.decodeUnknownOption(SessionId)
-const sessionIdOf = (id: string): Option.Option<SessionId> =>
-  SAVED_ID.test(id) ? decodeSessionId(id) : Option.none()
+const sessionIdOf = Schema.decodeUnknownOption(SessionId)
+const sessionNameIn = Schema.decodeUnknownOption(SessionName)
+const nameOf = (row: SessionRow): Option.Option<SessionName> =>
+  Option.orElse(sessionNameIn(row.name), () => sessionNameIn(row.id))
 const decodeContentHash = Schema.decodeUnknownOption(ContentHash)
 const hashesJson = jsonOf(DocumentHash)
 const encodeHashes = Schema.encodeSync(hashesJson)
@@ -771,7 +775,8 @@ const make = Effect.gen(function* () {
   const resume = (row: SessionRow) =>
     Effect.gen(function* () {
       const id = sessionIdOf(row.id)
-      if (Option.isNone(id)) return NONE
+      const name = nameOf(row)
+      if (Option.isNone(id) || Option.isNone(name)) return NONE
       const rows = yield* db.events(row.id)
       const isUnsaved = ({ block, kind }: EventRow) =>
         block === SESSION_STATES && kind === UNSAVED_KIND
@@ -782,7 +787,7 @@ const make = Effect.gen(function* () {
       const session: SavedSession = {
         ...(rows.some(isUnsaved) ? { unsaved: true as const } : {}),
         id: id.value,
-        name: row.name,
+        name: name.value,
         runbook: row.runbook,
         createdAt: row.createdAt,
         usedAt: row.usedAt,
@@ -802,10 +807,12 @@ const make = Effect.gen(function* () {
       if (Option.isNone(row.value.finishedAt)) return yield* resume(row.value)
       const since = yield* db.latestUnfinishedSinceFinish(runbook)
       if (Option.isSome(since)) return yield* resume(since.value)
+      const name = nameOf(row.value)
+      if (Option.isNone(name)) return NONE
       return {
         _tag: "Finished",
         at: row.value.finishedAt.value,
-        name: row.value.name,
+        name: name.value,
       } satisfies LatestSession
     }).pipe(Effect.catch((error) => Effect.as(logStoreError(error), NONE)))
 
@@ -992,9 +999,9 @@ const make = Effect.gen(function* () {
     db.namesTaken(names).pipe(Effect.catch((error) => Effect.as(logStoreError(error), [])))
 
   const rowOf = (row: SessionRow): Option.Option<SavedRow> =>
-    Option.map(sessionIdOf(row.id), (id) => ({
+    Option.map(Option.all({ id: sessionIdOf(row.id), name: nameOf(row) }), ({ id, name }) => ({
       id,
-      name: row.name,
+      name,
       runbook: row.runbook,
       createdAt: row.createdAt,
       usedAt: row.usedAt,

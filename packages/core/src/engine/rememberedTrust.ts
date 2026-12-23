@@ -23,8 +23,8 @@ export function trustChangesOf(file: string, then: DocumentHash, now: DocumentHa
     [...Object.keys(then.files), ...Object.keys(now.files)].map((key) => toPath(key)),
   )
   for (const named of Array.from(paths).sort()) {
-    const was = then.files[named]
-    const is = now.files[named]
+    const was = Object.hasOwn(then.files, named) ? then.files[named] : undefined
+    const is = Object.hasOwn(now.files, named) ? now.files[named] : undefined
     if (was === is) continue
     changes.push([named, was === undefined ? "added" : is === undefined ? "removed" : "changed"])
   }

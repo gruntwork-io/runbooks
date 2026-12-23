@@ -5,7 +5,7 @@ import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain, type FakeMain } from "./fakeMain.ts"
 import { showRunbookFile } from "./runbookFile.ts"
 
-const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+const SESSION = "3fa85f64-5717-7562-b3fc-2c963f66afa6"
 const OVERRIDE = String.fromCodePoint(0x202e)
 
 const asked = (main: FakeMain) =>

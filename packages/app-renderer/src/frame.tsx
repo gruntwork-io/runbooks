@@ -1,4 +1,4 @@
-import { Effect, Exit, Fiber, type Schema } from "effect"
+import { Effect, Exit, Fiber, Predicate, type Schema } from "effect"
 import {
   AlertTriangle,
   Check,
@@ -738,7 +738,7 @@ function messageOf(
   const messages = block.class === "task" ? block.messages : undefined
   const prop = messages === undefined ? undefined : messagePropFor(messages, status)
   const { props } = block
-  if (prop === undefined || typeof props !== "object" || props === null) return undefined
+  if (prop === undefined || !Predicate.isObjectOrArray(props)) return undefined
   const text = new Map(Object.entries(props)).get(prop)
   if (typeof text !== "string" || text.trim() === "") return undefined
   const tree = block.markdown?.[prop]

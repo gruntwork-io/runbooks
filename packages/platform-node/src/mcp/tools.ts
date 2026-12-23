@@ -47,7 +47,7 @@ const PARSE_OPTIONS = { errors: "all", onExcessProperty: "error" } as const
 /** Effect's JSON Schema leaves a struct open to keys it doesn't name, which the decoder refuses. */
 const closed = (document: unknown): unknown => {
   if (Array.isArray(document)) return document.map(closed)
-  if (typeof document !== "object" || document === null) return document
+  if (!Predicate.isObjectOrArray(document)) return document
   const entries = Object.entries(document).map(([key, value]) => [key, closed(value)] as const)
   const node = Object.fromEntries(entries)
   return node.type === "object" &&

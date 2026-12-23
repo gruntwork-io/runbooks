@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test"
 import { DateTime, Schema } from "effect"
-import { type SavedSessionSummary, SessionId } from "../../engine/protocol.ts"
+import { type SavedSessionSummary, SessionId, SessionName } from "../../engine/protocol.ts"
 import { MAX_RECENT_SESSIONS, recentSessionsOf, runbookNameOf } from "./recentSessions.ts"
+
+const sessionName = Schema.decodeSync(SessionName)
 
 describe("runbookNameOf", () => {
   it("is the folder of a runbook.mdx or runbook.md, whichever separator the path has", () => {
@@ -34,8 +36,8 @@ describe("runbookNameOf", () => {
 
 describe("recentSessionsOf", () => {
   const session = (n: number, runbookFound = true): SavedSessionSummary => ({
-    session: Schema.decodeSync(SessionId)(`s${n}`),
-    name: `session-${n}`,
+    session: Schema.decodeSync(SessionId)(`00000000-0000-7000-8000-${String(n).padStart(12, "0")}`),
+    name: sessionName(`session-${n}`),
     path: `/work/r${n}/runbook.mdx`,
     createdAt: DateTime.makeUnsafe("2026-12-01T09:00:00Z"),
     usedAt: DateTime.makeUnsafe("2026-12-01T10:00:00Z"),
@@ -44,9 +46,9 @@ describe("recentSessionsOf", () => {
 
   it("keeps the engine's order, which is last used first", () => {
     expect(recentSessionsOf([session(3), session(1), session(2)]).map(({ name }) => name)).toEqual([
-      "session-3",
-      "session-1",
-      "session-2",
+      sessionName("session-3"),
+      sessionName("session-1"),
+      sessionName("session-2"),
     ])
   })
 

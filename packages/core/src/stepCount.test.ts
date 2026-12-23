@@ -305,6 +305,7 @@ describe("countSteps", () => {
       description: { type: "root", children: [] },
       required: false,
       sensitive: false,
+      default: "{{ .outputs.cloud.account }}",
       linkedDefault: true,
       validations: [],
       reviewed: false,

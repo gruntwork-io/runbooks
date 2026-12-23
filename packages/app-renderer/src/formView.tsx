@@ -9,7 +9,7 @@ import {
   TooltipTrigger,
 } from "@radix-ui/react-tooltip"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
-import { Effect, Equal, Exit, Function } from "effect"
+import { Effect, Equal, Exit, Function, Predicate } from "effect"
 import {
   ChevronDown,
   ChevronRight,
@@ -50,8 +50,7 @@ type Entries = { readonly [key: string]: FieldValue }
 
 const isList = (value: FieldValue | undefined): value is ReadonlyArray<FieldValue> =>
   Array.isArray(value)
-const isEntries = (value: FieldValue | undefined): value is Entries =>
-  typeof value === "object" && !Array.isArray(value)
+const isEntries = (value: FieldValue | undefined): value is Entries => Predicate.isObject(value)
 function textOf(value: FieldValue | undefined): string {
   if (value === undefined) return ""
   if (typeof value === "string") return value
@@ -1264,6 +1263,9 @@ const schemaOf = (
   schema: ElementTypes | undefined,
 ): ReadonlyArray<readonly [string, ElementType]> => Object.entries(schema ?? {})
 
+const typedIn = (values: Readonly<Record<string, string>>, name: string) =>
+  Object.hasOwn(values, name) ? values[name] : undefined
+
 function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<ViewOf<"map">>) {
   const map = isEntries(value) ? value : {}
   const schema = schemaOf(field.schema)
@@ -1274,7 +1276,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
   const entries = Object.entries(map)
   const save = (key: string, values: Readonly<Record<string, string>>) => {
     const entry = schema.flatMap(([name, type]) => {
-      const set = values[name] ?? (type === "bool" ? "false" : undefined)
+      const set = typedIn(values, name) ?? (type === "bool" ? "false" : undefined)
       return set === undefined ? [] : [[name, set] as const]
     })
     onChange({ ...map, [key.trim()]: Object.fromEntries(entry) })
@@ -1305,7 +1307,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
             onChange={(event) => setAdding({ ...adding, key: event.target.value })}
           />
           {schema.map(([name, type], position) => {
-            const shown = adding.values[name] ?? ""
+            const shown = typedIn(adding.values, name) ?? ""
             const fieldId = `${id}-${position}`
             const set = (text: string) =>
               setAdding({ ...adding, values: { ...adding.values, [name]: text } })

@@ -133,7 +133,7 @@ function drawn(
             blocks: [written],
           }}
           runbook="/work/runbook.mdx"
-          session="s-1"
+          session="00000000-0000-7000-8000-000000000001"
         />
       </ViewsContext>
     </FollowingContext>,

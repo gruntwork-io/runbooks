@@ -503,7 +503,7 @@ describe("a task's lookup, asked by a person", () => {
     const payload = Schema.toCodecJson(Lookup.payloadSchema)
     const askOf = (text: string) => ({ ask: text })
     const request = (chars: number) => ({
-      session: "s1",
+      session: "00000000-0000-7000-8000-000000000001",
       block: "find",
       request: askOf("x".repeat(chars - jsonAround(askOf))),
     })

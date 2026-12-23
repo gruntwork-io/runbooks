@@ -28,7 +28,7 @@ afterEach(cleanup)
 const RUNBOOK = "/work/demo/runbook.mdx"
 
 const session = Schema.decodeUnknownSync(SessionSummary)({
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "brave-badger",
   path: RUNBOOK,
   blocks: 0,

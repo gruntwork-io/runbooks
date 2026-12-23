@@ -31,7 +31,7 @@ const VIEW = {
   problems: [],
 }
 const OPEN = {
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "brave-badger",
   path: "/work/deploy/runbook.mdx",
   blocks: 1,
@@ -55,7 +55,7 @@ const SETUP = {
   actions: ["run"],
 }
 const SESSION = {
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "brave-badger",
   path: "/work/deploy/runbook.mdx",
   trust: { trusted: true, hash: HASH },

@@ -1,4 +1,4 @@
-import { Result } from "effect"
+import { Predicate, Result } from "effect"
 import {
   type Alias,
   type Document,
@@ -156,7 +156,7 @@ function holdsItself(data: unknown): boolean {
   const open = new Set<object>()
   const path: Array<{ readonly node: object; readonly children: unknown[]; next: number }> = []
   const enter = (value: unknown): boolean => {
-    if (typeof value !== "object" || value === null || done.has(value)) return false
+    if (!Predicate.isObjectOrArray(value) || done.has(value)) return false
     if (open.has(value)) return true
     open.add(value)
     const children = value instanceof Map ? [...value.values()] : Object.values(value)

@@ -1,4 +1,4 @@
-import { type Array as Arr, Effect, Option, Redacted, Schema, Stream } from "effect"
+import { type Array as Arr, Effect, Option, Predicate, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   endWithExitCode,
@@ -121,7 +121,7 @@ const couldNot = (what: string) => (error: { readonly _tag: string; readonly cau
   new TaskFailed({ message: `Runbooks could not ${what}: ${codeOf(error.cause) ?? error._tag}.` })
 
 const codeOf = (cause: unknown): string | undefined =>
-  typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string"
+  Predicate.isObjectOrArray(cause) && "code" in cause && typeof cause.code === "string"
     ? cause.code
     : undefined
 

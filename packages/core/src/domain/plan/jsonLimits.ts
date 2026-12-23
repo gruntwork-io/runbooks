@@ -1,3 +1,5 @@
+import { Predicate } from "effect"
+
 const MAX_JSON_DEPTH = 100
 
 const MAX_JSON_CONTAINERS = 4_000_000
@@ -37,13 +39,13 @@ export function unreadablePlanText(text: string): string | undefined {
 }
 
 export function nestsTooDeeply(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false
+  if (!Predicate.isObjectOrArray(value)) return false
   const open = [Object.values(value)[Symbol.iterator]()]
   for (let level = open.at(-1); level !== undefined; level = open.at(-1)) {
     const next = level.next()
     if (next.done === true) {
       open.pop()
-    } else if (typeof next.value === "object" && next.value !== null) {
+    } else if (Predicate.isObjectOrArray(next.value)) {
       if (open.length >= MAX_JSON_DEPTH) return true
       open.push(Object.values(next.value)[Symbol.iterator]())
     }

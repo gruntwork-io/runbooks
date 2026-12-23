@@ -32,8 +32,14 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { shapeOf } from "../test-utils/schemaShape.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { TickKey } from "../document/tree.ts"
-import { GeneratedHash, LIMITS, type Origin, SessionId, SessionsUnreadable } from "./protocol.ts"
-import { MAX_RUN_LOG_CHARS } from "./session.ts"
+import {
+  GeneratedHash,
+  LIMITS,
+  type Origin,
+  SessionId,
+  SessionName,
+  SessionsUnreadable,
+} from "./protocol.ts"
 import {
   MAX_EXPIRED_PER_START,
   MAX_KEPT_SESSIONS,
@@ -79,11 +85,12 @@ import {
 
 const RUNBOOK = "/rb/runbook.mdx"
 const sessionId = Schema.decodeSync(SessionId)
+const sessionName = Schema.decodeSync(SessionName)
 const blockId = Schema.decodeSync(BlockId)
 const contentHash = Schema.decodeSync(ContentHash)
 const hashOf = (digit: string) => contentHash(`sha256:${digit.repeat(64)}`)
 
-const idOf = (n: number) => sessionId(`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`)
+const idOf = (n: number) => sessionId(`00000000-0000-7000-8000-${String(n).padStart(12, "0")}`)
 const ID = idOf(1)
 
 const withStore = async <A, E>(
@@ -112,7 +119,7 @@ const keep = (createdAt = 0, firstSequence = 0, opener: Origin = "person") =>
   Effect.flatMap(SessionStore, (store) =>
     store.keep({
       id: ID,
-      name: "brave-badger",
+      name: sessionName("brave-badger"),
       runbook: RUNBOOK,
       runbookHash: hashOf("a"),
       createdAt,
@@ -454,7 +461,7 @@ describe("saving a session", () => {
           Effect.flip(saver.review({ files: [] })),
           Effect.flip(saver.trust(hashOf("d"))),
           Effect.flip(saver.finish(1)),
-          Effect.flip(saver.rename("prod-deploy")),
+          Effect.flip(saver.rename(sessionName("prod-deploy"))),
           Effect.flip(saver.close(1)),
         ])
         return { failed, latest: yield* (yield* SessionStore).latest(RUNBOOK) }
@@ -676,14 +683,14 @@ describe("a session's name", () => {
     const { result } = await withStore(
       Effect.gen(function* () {
         const saver = yield* keep()
-        yield* saver.rename("prod-deploy")
+        yield* saver.rename(sessionName("prod-deploy"))
         yield* saver.close(3)
         return resumable(yield* (yield* SessionStore).latest(RUNBOOK))
       }),
       { database },
     )
     expect(database.sessions().map(({ name }) => name)).toEqual(["prod-deploy"])
-    expect(Option.map(result, ({ name }) => name)).toEqual(Option.some("prod-deploy"))
+    expect(Option.map(result, ({ name }) => name)).toEqual(Option.some(sessionName("prod-deploy")))
   })
 
   it("fails a new name the database refuses, keeping the saved one, so its later saves still go in", async () => {
@@ -693,7 +700,7 @@ describe("a session's name", () => {
         const store = yield* SessionStore
         yield* store.keep({
           id: idOf(2),
-          name: "prod-deploy",
+          name: sessionName("prod-deploy"),
           runbook: "/rb/other.mdx",
           runbookHash: hashOf("a"),
           createdAt: 0,
@@ -701,7 +708,7 @@ describe("a session's name", () => {
           opener: "person",
         })
         const saver = yield* keep()
-        const refused = yield* Effect.flip(saver.rename("prod-deploy"))
+        const refused = yield* Effect.flip(saver.rename(sessionName("prod-deploy")))
         yield* saver.trust(hashOf("d"))
         return { refused, latest: resumable(yield* store.latest(RUNBOOK)) }
       }),
@@ -710,7 +717,7 @@ describe("a session's name", () => {
     expect(result.refused).toBeInstanceOf(SessionDatabaseError)
     expect(warnings).toEqual([])
     expect(Option.map(result.latest, ({ name, trusted }) => ({ name, trusted }))).toEqual(
-      Option.some({ name: "brave-badger", trusted: Option.some(hashOf("d")) }),
+      Option.some({ name: sessionName("brave-badger"), trusted: Option.some(hashOf("d")) }),
     )
   })
 
@@ -724,7 +731,7 @@ describe("a session's name", () => {
         const trusting = yield* Effect.forkChild(saver.trust(hashOf("d")))
         yield* Deferred.await(saving.reached)
         database.holding.delete("putSession")
-        const renaming = yield* Effect.forkChild(saver.rename("prod-deploy"), {
+        const renaming = yield* Effect.forkChild(saver.rename(sessionName("prod-deploy")), {
           startImmediately: true,
         })
         yield* Deferred.succeed(saving.release, undefined)
@@ -760,7 +767,7 @@ describe("the saved sessions", () => {
     Effect.flatMap(SessionStore, (store) =>
       store.keep({
         id: idOf(n),
-        name: `session-${n}`,
+        name: sessionName(`session-${n}`),
         runbook,
         runbookHash: hashOf("a"),
         createdAt: n,
@@ -796,8 +803,8 @@ describe("the saved sessions", () => {
           read: Option.map(yield* store.saved(idOf(2)), ({ launchedFrom }) => launchedFrom),
         }
         yield* store.keep({
-          id: sessionId("../elsewhere"),
-          name: "elsewhere",
+          id: "../elsewhere" as SessionId,
+          name: sessionName("elsewhere"),
           runbook: RUNBOOK,
           runbookHash: hashOf("a"),
           createdAt: 0,
@@ -823,6 +830,51 @@ describe("the saved sessions", () => {
     ).toEqual(["/work/infra", "/work/infra", "/work/app", undefined, "/work/odd"])
   })
 
+  it.each([
+    ["v0.35.0", "01a2a397-4fff-7c46-872c-ab527aa3d50b"],
+    ["v0.36.0-beta.1", "01a25d3f-ec00-75bd-a93d-127a8275e60b"],
+  ])("lists and resumes one whose id is as %s makes them", async (_release, made) => {
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        yield* store.keep({
+          id: made as SessionId,
+          name: sessionName("brave-badger"),
+          runbook: RUNBOOK,
+          runbookHash: hashOf("a"),
+          createdAt: 0,
+          firstSequence: 0,
+          opener: "person",
+        })
+        const { rows } = yield* store.list(10)
+        return {
+          listed: rows.map(({ id }) => id),
+          resumed: resumable(yield* store.latest(RUNBOOK)),
+        }
+      }),
+    )
+    expect(result).toMatchObject({ listed: [made], resumed: Option.some({ id: made }) })
+  })
+
+  it("lists one whose name no session may have by its id", async () => {
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        yield* store.keep({
+          id: ID,
+          name: "Prod deploy" as SessionName,
+          runbook: RUNBOOK,
+          runbookHash: hashOf("a"),
+          createdAt: 0,
+          firstSequence: 0,
+          opener: "person",
+        })
+        return yield* store.list(10)
+      }),
+    )
+    expect(result.rows.map(({ name }) => name)).toEqual([sessionName(ID)])
+  })
+
   it("lists every runbook's, the most recently used first, up to a limit, saying whether there are more", async () => {
     const database = memorySessionDatabase()
     const { result } = await withStore(
@@ -836,8 +888,8 @@ describe("the saved sessions", () => {
         yield* keepAs(3)
         const page = yield* store.list(2)
         yield* store.keep({
-          id: sessionId("../elsewhere"),
-          name: "elsewhere",
+          id: "../elsewhere" as SessionId,
+          name: sessionName("elsewhere"),
           runbook: RUNBOOK,
           runbookHash: hashOf("a"),
           createdAt: 0,
@@ -852,7 +904,7 @@ describe("the saved sessions", () => {
       rows: [
         {
           id: idOf(3),
-          name: "session-3",
+          name: sessionName("session-3"),
           runbook: RUNBOOK,
           createdAt: 3,
           usedAt: 3_000,
@@ -860,7 +912,7 @@ describe("the saved sessions", () => {
         },
         {
           id: idOf(2),
-          name: "session-2",
+          name: sessionName("session-2"),
           runbook: "/rb/other.mdx",
           createdAt: 2,
           usedAt: 2_000,
@@ -868,7 +920,7 @@ describe("the saved sessions", () => {
         },
         {
           id: idOf(1),
-          name: "session-1",
+          name: sessionName("session-1"),
           runbook: RUNBOOK,
           createdAt: 1,
           usedAt: 1_000,
@@ -895,7 +947,7 @@ describe("the saved sessions", () => {
         const saved = yield* store.saved(idOf(1))
         yield* store.keep({
           id: idOf(1),
-          name: "session-1",
+          name: sessionName("session-1"),
           runbook: RUNBOOK,
           runbookHash: hashOf("a"),
           createdAt: 1,
@@ -913,7 +965,7 @@ describe("the saved sessions", () => {
       { database },
     )
     expect(Option.map(result.found, ({ name, finishedAt }) => ({ name, finishedAt }))).toEqual(
-      Option.some({ name: "session-1", finishedAt: Option.some(1_500) }),
+      Option.some({ name: sessionName("session-1"), finishedAt: Option.some(1_500) }),
     )
     expect(
       Option.map(result.saved, ({ id, finishedAt, events }) => ({
@@ -925,7 +977,7 @@ describe("the saved sessions", () => {
       Option.some({ id: idOf(1), finishedAt: Option.some(1_500), events: [blockId("form")] }),
     )
     expect(result.missing).toEqual({ find: Option.none(), saved: Option.none() })
-    expect(result.latest).toEqual({ _tag: "Finished", at: 1_500, name: "session-1" })
+    expect(result.latest).toEqual({ _tag: "Finished", at: 1_500, name: sessionName("session-1") })
   })
 
   it("fails to list, find or read one when the database can't say, rather than giving none", async () => {
@@ -968,7 +1020,7 @@ describe("a finished session", () => {
     Effect.flatMap(SessionStore, (store) =>
       store.keep({
         id: idOf(n),
-        name: `session-${n}`,
+        name: sessionName(`session-${n}`),
         runbook: RUNBOOK,
         runbookHash: hashOf("a"),
         createdAt: 0,
@@ -996,7 +1048,7 @@ describe("a finished session", () => {
     expect(database.sessions().map(({ usedAt, finishedAt }) => ({ usedAt, finishedAt }))).toEqual([
       { usedAt: 2_000, finishedAt: Option.some(1_500) },
     ])
-    expect(result).toEqual({ _tag: "Finished", at: 1_500, name: "brave-badger" })
+    expect(result).toEqual({ _tag: "Finished", at: 1_500, name: sessionName("brave-badger") })
   })
 
   it("leaves an unfinished session to resume, and only the most recently used one counts", async () => {
@@ -1014,7 +1066,11 @@ describe("a finished session", () => {
       }),
     )
     expect(Option.map(result.before, ({ id }) => id)).toEqual(Option.some(idOf(1)))
-    expect(result.afterFinish).toEqual({ _tag: "Finished", at: 2_500, name: "session-2" })
+    expect(result.afterFinish).toEqual({
+      _tag: "Finished",
+      at: 2_500,
+      name: sessionName("session-2"),
+    })
     expect(Option.map(result.afterUse, ({ id }) => id)).toEqual(Option.some(idOf(1)))
   })
 
@@ -1047,8 +1103,8 @@ describe("the saved-state budgets", () => {
   })
 
   it("keep a run's log in 128 lines of the longest a log line may be, and in no fewer characters than are saved", () => {
-    expect(MAX_RUN_LOG_CHARS).toBe(128 * LIMITS.maxLogLineLength)
-    expect(MAX_RUN_LOG_CHARS).toBeGreaterThanOrEqual(MAX_SAVED_LOG_CHARS)
+    expect<number>(LIMITS.maxRunLogChars).toBe(128 * LIMITS.maxLogLineLength)
+    expect(LIMITS.maxRunLogChars).toBeGreaterThanOrEqual(MAX_SAVED_LOG_CHARS)
   })
 })
 
@@ -1700,7 +1756,7 @@ describe("the task-list ticks of a session, saved", () => {
   const sessionOf = (events: ReadonlyArray<SavedEvent>): SavedSession => ({
     id: ID,
     runbook: RUNBOOK,
-    name: "brave-badger",
+    name: sessionName("brave-badger"),
     createdAt: 0,
     usedAt: 0,
     finishedAt: Option.none(),
@@ -1816,7 +1872,7 @@ describe("the generated files a person reviewed, saved", () => {
     const session = (events: ReadonlyArray<SavedEvent>): SavedSession => ({
       id: ID,
       runbook: RUNBOOK,
-      name: "brave-badger",
+      name: sessionName("brave-badger"),
       createdAt: 0,
       usedAt: 0,
       finishedAt: Option.none(),
@@ -2005,8 +2061,8 @@ describe("reading a saved session", () => {
       Effect.gen(function* () {
         const store = yield* SessionStore
         yield* store.keep({
-          id: sessionId("../../elsewhere"),
-          name: "elsewhere",
+          id: "../../elsewhere" as SessionId,
+          name: sessionName("elsewhere"),
           runbook: RUNBOOK,
           runbookHash: hashOf("a"),
           createdAt: 0,
@@ -2030,11 +2086,11 @@ describe("retention", () => {
     const { result } = await withStore(
       Effect.gen(function* () {
         const store = yield* SessionStore
-        for (const [id, usedAt] of used) {
+        for (const [n, [id, usedAt]] of used.entries()) {
           yield* TestClock.setTime(usedAt)
           yield* store.keep({
-            id: sessionId(id),
-            name: `named-${id}`,
+            id: id as SessionId,
+            name: sessionName(`session-${n}`),
             runbook: RUNBOOK,
             runbookHash: hashOf("a"),
             createdAt: 0,
@@ -2116,7 +2172,7 @@ const savedSession = (
   trusted: Option.Option<ContentHash> = Option.none(),
 ): SavedSession => ({
   id: ID,
-  name: "brave-badger",
+  name: sessionName("brave-badger"),
   runbook: RUNBOOK,
   createdAt: 0,
   usedAt: 86_400_000,

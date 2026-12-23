@@ -14,7 +14,7 @@ import { fails, fakeMain } from "./fakeMain.ts"
 import { type Following, followingOf } from "./following.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
+const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed")
 const blockId = Schema.decodeSync(BlockId)
 const APPROVAL = Schema.decodeSync(ApprovalId)("a-1")
 

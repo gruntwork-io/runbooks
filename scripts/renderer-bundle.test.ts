@@ -116,15 +116,20 @@ describe("the renderer bundle of the window's client of the engine and its event
         decodeEvent: (input: unknown) => { sequence: number; event: { _tag: string } }
       }
       const event = decodeEvent({
-        session: "s1",
+        session: "00000000-0000-7000-8000-000000000001",
         sequence: 7,
         at: "2026-11-24T12:00:00.000Z",
         event: { _tag: "OutputsWithdrawn", block: "greet" },
       })
       expect([event.sequence, event.event._tag]).toEqual([7, "OutputsWithdrawn"])
-      expect(() => decodeEvent({ session: "s1", sequence: -1, at: "x", event: {} })).toThrow(
-        /sequence/,
-      )
+      expect(() =>
+        decodeEvent({
+          session: "00000000-0000-7000-8000-000000000001",
+          sequence: -1,
+          at: "x",
+          event: {},
+        }),
+      ).toThrow(/sequence/)
     } finally {
       Reflect.set(globalThis, "eval", realEval)
       globalThis.Function = realFunction

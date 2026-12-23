@@ -13,8 +13,8 @@ import {
   WEB_EMBED_PARTITION,
 } from "./embeds.ts"
 
-const HOST = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
-const OTHER = "6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b"
+const HOST = "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"
+const OTHER = "6ec0bd7f-11c0-73da-975e-2a8ad9ebae0b"
 const LOCAL_PAGE = `runbook-asset://${HOST}/site/index.html`
 
 describe("embedPartitionFor", () => {

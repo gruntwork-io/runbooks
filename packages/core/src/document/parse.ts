@@ -5,6 +5,7 @@ import {
   Effect,
   Exit,
   Option,
+  Order,
   Predicate,
   Result,
   Schema,
@@ -1676,7 +1677,7 @@ class Parse {
       return {}
     }
     const fields = data.success
-    if (typeof fields !== "object" || fields === null) return {}
+    if (!Predicate.isObjectOrArray(fields)) return {}
     const record = fields as Record<string, unknown>
 
     const frontMatter: { runbooks?: string; title?: string } = {}
@@ -2987,7 +2988,7 @@ function namingProp(
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value]
   if (Array.isArray(value)) return value.flatMap(strings)
-  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(strings)
+  if (Predicate.isObjectOrArray(value)) return Object.values(value).flatMap(strings)
   return []
 }
 
@@ -3072,9 +3073,7 @@ function propKeys(schema: Schema.Top): ReadonlySet<string> | undefined {
 }
 
 const receivedOf = (value: unknown): { readonly received?: string } =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? {}
-    : { received: kindOf(value) }
+  Predicate.isObject(value) ? {} : { received: kindOf(value) }
 
 function kindOf(value: unknown): string {
   if (typeof value === "string") return "text"
@@ -3164,7 +3163,7 @@ export const runbookHash = (source: string): ContentHash => toHash(sha256(source
 
 function documentHash(source: string, files: ReadonlyMap<RunbookPath, ContentHash>): DocumentHash {
   const runbook = runbookHash(source)
-  const entries = [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const entries = [...files].sort(Order.mapInput(Order.String, ([file]) => file))
   return {
     runbook,
     files: Object.fromEntries(entries),
