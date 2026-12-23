@@ -30,9 +30,25 @@ const AWS_NAMES = [
   "AWS_SESSION_TOKEN",
   "AWS_SECURITY_TOKEN",
   "AWS_REGION",
+  "AWS_DEFAULT_REGION",
   "AWS_CREDENTIAL_EXPIRATION",
+  "AWS_ACCOUNT_ID",
   "AWS_PROFILE",
   "AWS_DEFAULT_PROFILE",
+] as const
+
+const IDENTITY_OUTPUTS = [
+  "AWS_REGION",
+  "AWS_DEFAULT_REGION",
+  "AWS_CREDENTIAL_EXPIRATION",
+  "AWS_ACCOUNT_ID",
+] as const satisfies ReadonlyArray<(typeof AWS_NAMES)[number]>
+
+const OUTPUT_ONLY = [
+  "AWS_ACCOUNT_NAME",
+  "AWS_PRINCIPAL_ARN",
+  "AWS_ROLE_NAME",
+  "AWS_AUTH_TYPE",
 ] as const
 
 const METHODS = ["credentials", "sso", "profile"] as const
@@ -185,10 +201,10 @@ export const awsAuth = defineCredential({
   provider: "aws",
   taskProp: { name: "awsAuthId" },
   envNames: AWS_NAMES,
-  outputs: () => ({
-    AWS_REGION: { sensitive: false },
-    AWS_CREDENTIAL_EXPIRATION: { sensitive: false },
-  }),
+  outputs: () =>
+    Object.fromEntries(
+      [...IDENTITY_OUTPUTS, ...OUTPUT_ONLY].map((name) => [name, { sensitive: false }] as const),
+    ),
   suggests: () => ({
     lists: {
       account: { from: "targets" },

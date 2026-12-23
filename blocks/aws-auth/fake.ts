@@ -1,6 +1,6 @@
 /** Refuses a bad value or a missing field as the aws plugin does, in its words, and answers describe as the plugin does. */
 import { Order } from "effect"
-import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
+import { type FakeIdentityInput, type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"
 
 /** The plugin's limit on a region name, copied. */
@@ -110,6 +110,37 @@ const startUrlCheck = (value: string): string | undefined =>
     ? undefined
     : "the ssoStartUrl field should be your AWS access portal's https:// URL, like https://my-org.awsapps.com/start"
 
+const IDENTITY_NAMES = {
+  accountId: "AWS_ACCOUNT_ID",
+  accountName: "AWS_ACCOUNT_NAME",
+  principalArn: "AWS_PRINCIPAL_ARN",
+  roleName: "AWS_ROLE_NAME",
+  authMethod: "AWS_AUTH_TYPE",
+} as const
+
+const ACCOUNT_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["111111111111", "fake-alias-production"],
+])
+
+const accountName = ({ via, targets, pinned }: FakeIdentityInput): string => {
+  const account = targets["account"]
+  if (account === undefined || account === null) return ""
+  const chosenInSso =
+    via.kind === "signIn" &&
+    via.method === "sso" &&
+    !(pinned.includes("account") && pinned.includes("role"))
+  return chosenInSso ? account.name : (ACCOUNT_ALIASES.get(account.id) ?? "")
+}
+
+const principalArn = ({ login, targets }: Pick<FakeIdentityInput, "login" | "targets">): string => {
+  if (login.principal.startsWith("arn:")) return login.principal
+  const account = targets["account"]?.id
+  const role = targets["role"]?.name
+  return account === undefined || role === undefined
+    ? ""
+    : `arn:aws:sts::${account}:assumed-role/AWSReservedSSO_${role}_fake/${login.principal}`
+}
+
 const DEFAULT_REGION = {
   name: "defaultRegion",
   label: "Default Region",
@@ -124,6 +155,10 @@ export const AWS_FAKE: FakeScript = {
     accessKeyId: "AWS_ACCESS_KEY_ID",
     sessionToken: "AWS_SESSION_TOKEN",
     expiresAt: "AWS_CREDENTIAL_EXPIRATION",
+    ...IDENTITY_NAMES,
+    securityToken: "AWS_SECURITY_TOKEN",
+    profile: "AWS_PROFILE",
+    defaultProfile: "AWS_DEFAULT_PROFILE",
   },
   tokenTo: ["env", "output"],
   parts: {
@@ -140,7 +175,7 @@ export const AWS_FAKE: FakeScript = {
       return why === undefined ? undefined : `${variable}: ${why}`
     },
   },
-  fieldNames: { defaultRegion: "AWS_REGION" },
+  fieldNames: { defaultRegion: ["AWS_REGION", "AWS_DEFAULT_REGION"] },
   fieldDefaults: { defaultRegion: { otherwise: "us-east-1" } },
   fieldChecks: {
     defaultRegion: regionCheck("defaultRegion"),
@@ -164,6 +199,32 @@ export const AWS_FAKE: FakeScript = {
   notAChoice: ({ value, choices }) =>
     `there is no AWS profile ${debugQuoted(value)} in ~/.aws/config or ~/.aws/credentials: ${choices.length === 0 ? "there are no profiles" : `the profiles are ${choices.join(", ")}`}`,
   constraintsCheck,
+  principalOf: (input) => principalArn(input) || input.login.principal,
+  card: (input) => {
+    const { account, role } = input.targets
+    return {
+      kind: role === undefined || role === null ? input.login.kind : "role",
+      targets:
+        account === undefined || account === null
+          ? input.targets
+          : { ...input.targets, account: { ...account, name: accountName(input) || account.id } },
+    }
+  },
+  identity: (input) => [
+    {
+      name: IDENTITY_NAMES.accountId,
+      value: input.targets["account"]?.id ?? "",
+      to: ["env", "output"],
+    },
+    { name: IDENTITY_NAMES.accountName, value: accountName(input), to: ["output"] },
+    { name: IDENTITY_NAMES.principalArn, value: principalArn(input), to: ["output"] },
+    { name: IDENTITY_NAMES.roleName, value: input.targets["role"]?.name ?? "", to: ["output"] },
+    {
+      name: IDENTITY_NAMES.authMethod,
+      value: input.via.kind === "signIn" ? input.via.method : "credentials",
+      to: ["output"],
+    },
+  ],
   methods: [
     {
       name: "credentials",
@@ -241,6 +302,7 @@ export const AWS_FAKE: FakeScript = {
       principal: "fake-sso@example.com",
       kind: "user",
       lifetimeMillis: 8 * 60 * 60_000,
+      foundTargets: { account: "111111111111", role: "Admin" },
       values: { accessKeyId: "ASIAFAKESSO0001", sessionToken: "fake-aws-sso-session-0001" },
     },
   ],

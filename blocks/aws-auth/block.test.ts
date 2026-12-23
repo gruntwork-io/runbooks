@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
-import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { DateTime, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
 import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -34,6 +34,28 @@ const KEY_ID = "AKIAFAKE0001"
 const ROLE_KEY_ID = "ASIAFAKE0001"
 const blockId = Schema.decodeSync(BlockId)
 const TITLE = { title: "Sign in to AWS" }
+const IDENTITY_NAMES = [
+  "AWS_ACCOUNT_ID",
+  "AWS_ACCOUNT_NAME",
+  "AWS_PRINCIPAL_ARN",
+  "AWS_ROLE_NAME",
+  "AWS_AUTH_TYPE",
+] as const
+const IDENTITY_UNSHOWN = Object.fromEntries(
+  IDENTITY_NAMES.map((name) => [name, { sensitive: false }]),
+)
+const typedUserOutputs = (region: string) =>
+  Object.fromEntries(
+    Object.entries({
+      AWS_REGION: region,
+      AWS_DEFAULT_REGION: region,
+      AWS_ACCOUNT_ID: "111111111111",
+      AWS_ACCOUNT_NAME: "fake-alias-production",
+      AWS_PRINCIPAL_ARN: "arn:aws:iam::111111111111:user/fake-dev",
+      AWS_ROLE_NAME: "",
+      AWS_AUTH_TYPE: "credentials",
+    }).map(([name, value]) => [name, { _tag: "Shown" as const, value }]),
+  )
 const props = (p: object) => Schema.decodeUnknownSync(awsAuth.props)({ ...TITLE, ...p })
 
 describe("AwsAuth's request", () => {
@@ -191,21 +213,25 @@ describe("AwsAuth's request", () => {
     expect(asked.defaultMethod).toEqual(Option.some("credentials"))
   })
 
-  it("declares every AWS name for a run, and publishes the region and expiry, no key", () => {
-    expect(awsAuth.envNames).toEqual([
+  it("declares every name the AWS plugin sets or keeps out of a run, and publishes the region, the expiry and who signed in, how and where, none of them sensitive and no key", () => {
+    expect([...awsAuth.envNames].sort()).toEqual([
       "AWS_ACCESS_KEY_ID",
-      "AWS_SECRET_ACCESS_KEY",
-      "AWS_SESSION_TOKEN",
-      "AWS_SECURITY_TOKEN",
-      "AWS_REGION",
+      "AWS_ACCOUNT_ID",
       "AWS_CREDENTIAL_EXPIRATION",
-      "AWS_PROFILE",
       "AWS_DEFAULT_PROFILE",
-    ])
-    expect(Object.keys(awsAuth.outputs(props({})))).toEqual([
+      "AWS_DEFAULT_REGION",
+      "AWS_PROFILE",
       "AWS_REGION",
-      "AWS_CREDENTIAL_EXPIRATION",
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_SECURITY_TOKEN",
+      "AWS_SESSION_TOKEN",
     ])
+    expect(awsAuth.outputs(props({}))).toEqual({
+      AWS_REGION: { sensitive: false },
+      AWS_DEFAULT_REGION: { sensitive: false },
+      AWS_CREDENTIAL_EXPIRATION: { sensitive: false },
+      ...IDENTITY_UNSHOWN,
+    })
   })
 
   it("pins an account ID that starts with zeros, digit for digit", () => {
@@ -374,10 +400,13 @@ const AWS_VARIABLES = [
   "AWS_SESSION_TOKEN",
   "AWS_SECURITY_TOKEN",
   "AWS_REGION",
+  "AWS_DEFAULT_REGION",
   "AWS_CREDENTIAL_EXPIRATION",
+  "AWS_ACCOUNT_ID",
   "AWS_PROFILE",
   "AWS_DEFAULT_PROFILE",
 ]
+const PUBLISHED_ONLY = ["AWS_ACCOUNT_NAME", "AWS_PRINCIPAL_ARN", "AWS_ROLE_NAME", "AWS_AUTH_TYPE"]
 
 const environmentProbe = defineTask({
   name: "EnvironmentProbe",
@@ -396,7 +425,7 @@ const environmentProbe = defineTask({
       key: "SEEN",
       value: JSON.stringify(
         Object.fromEntries(
-          [...AWS_VARIABLES, "KEPT"].flatMap((name) => {
+          [...AWS_VARIABLES, ...PUBLISHED_ONLY, "KEPT"].flatMap((name) => {
             const value = env[name]
             return value === undefined ? [] : [[name, Redacted.value(value)]]
           }),
@@ -482,8 +511,8 @@ describe("AwsAuth against the fake", () => {
     expect(await trusted(probe, seenBy, PERSON)).toEqual(PERSON)
   })
 
-  it("gives a script that names an AwsAuth signed in with keys no AWS_PROFILE and no AWS_DEFAULT_PROFILE of the person's", async () => {
-    const seen = await trusted(
+  const seenNamingIt = (person: Readonly<Record<string, string>>) =>
+    trusted(
       [
         '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />',
         '<EnvironmentProbe id="probe" envFrom={["aws"]} />',
@@ -506,12 +535,36 @@ describe("AwsAuth against the fake", () => {
           yield* once(s, "aws", "Ready")
           return yield* seenBy(s)
         }),
-      PERSON,
+      person,
     )
+
+  it("gives a script that names an AwsAuth signed in with keys no AWS_PROFILE and no AWS_DEFAULT_PROFILE of the person's", async () => {
+    const seen = await seenNamingIt(PERSON)
     expect(seen?.AWS_ACCESS_KEY_ID).toBe(KEY_ID)
     expect(seen?.KEPT).toBe("kept")
     expect(Object.keys(seen ?? {})).not.toContain("AWS_PROFILE")
     expect(Object.keys(seen ?? {})).not.toContain("AWS_DEFAULT_PROFILE")
+  })
+
+  it("gives a script that names it the account's id and the region under both names, and no name it only publishes", async () => {
+    expect(await seenNamingIt({ KEPT: "kept" })).toEqual({
+      KEPT: "kept",
+      AWS_ACCESS_KEY_ID: KEY_ID,
+      AWS_SECRET_ACCESS_KEY: SECRET,
+      AWS_REGION: "us-east-1",
+      AWS_DEFAULT_REGION: "us-east-1",
+      AWS_ACCOUNT_ID: "111111111111",
+    })
+  })
+
+  it("leaves a script that names no sign-in block the person's own AWS_ROLE_NAME, and each other name an AwsAuth on its page only publishes", async () => {
+    const own = Object.fromEntries(PUBLISHED_ONLY.map((name) => [name, `own-${name}`]))
+    const seen = await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />\n\n<EnvironmentProbe id="probe" />',
+      seenBy,
+      { ...PERSON, ...own },
+    )
+    expect(seen).toEqual({ KEPT: "kept", ...own })
   })
 
   it("signs in with a typed secret key, and no event, view or output holds the key", async () => {
@@ -540,14 +593,14 @@ describe("AwsAuth against the fake", () => {
       _tag: "Ready",
       identity: {
         principal: "arn:aws:iam::111111111111:user/fake-dev",
-        targets: { account: { id: "111111111111", name: "fake-production" } },
+        targets: { account: { id: "111111111111", name: "fake-alias-production" } },
       },
     })
     expect(
       ready.credential?._tag === "Ready" && Object.keys(ready.credential.identity.targets),
     ).toEqual(["account"])
     expect(ready.status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(ready.outputs).toEqual({ AWS_REGION: { _tag: "Shown", value: "us-east-1" } })
+    expect(ready.outputs).toEqual(typedUserOutputs("us-east-1"))
     expect(
       sent.filter((item) => JSON.stringify(item).includes('"CredentialChanged"')).length,
     ).toBeGreaterThan(1)
@@ -582,10 +635,8 @@ describe("AwsAuth against the fake", () => {
             return (yield* once(s, "aws", "Ready")).outputs
           }),
       )
-    expect(await regionOf({ defaultRegion: "us-west-2" })).toEqual({
-      AWS_REGION: { _tag: "Shown", value: "us-west-2" },
-    })
-    expect(await regionOf({})).toEqual({ AWS_REGION: { _tag: "Shown", value: "eu-west-1" } })
+    expect(await regionOf({ defaultRegion: "us-west-2" })).toEqual(typedUserOutputs("us-west-2"))
+    expect(await regionOf({})).toEqual(typedUserOutputs("eu-west-1"))
   })
 
   it("gives a run the region the block sets as AWS_REGION, to a login it finds and to a sign-in that gives it empty, and us-east-1 when the block sets none, as the plugin does", async () => {
@@ -1163,6 +1214,45 @@ describe("AwsAuth against the fake", () => {
     }
   })
 
+  it("keeps the login of an SSO session's keys it finds when an agent asks to change their account or role, which come with the keys, and says so", async () => {
+    const answers = await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" />',
+      (s) =>
+        Effect.gen(function* () {
+          const act = (action: Parameters<EngineClient["ActOnCredential"]>[0]["action"]) =>
+            s.client.ActOnCredential({ session: s.session, block: blockId("aws"), action })
+          yield* once(s, "aws", "Found")
+          yield* act({ _tag: "Confirm" })
+          yield* once(s, "aws", "Ready")
+          const role = yield* act({ _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+          const account = yield* act({
+            _tag: "ChooseTarget",
+            level: "account",
+            id: "222222222222",
+          })
+          return { role, account, after: yield* s.view("aws") }
+        }),
+      {
+        AWS_ACCESS_KEY_ID: "ASIAFAKESSO0001",
+        AWS_SECRET_ACCESS_KEY: "fake-aws-sso-0001",
+        AWS_SESSION_TOKEN: "fake-aws-sso-session-0001",
+      },
+    )
+    for (const [level, answer] of [
+      ["role", answers.role],
+      ["account", answers.account],
+    ] as const)
+      expect(answer).toMatchObject({
+        _tag: "ListingFailed",
+        level,
+        message: expect.stringContaining("their targets are fixed"),
+      })
+    expect(asCredential(answers.after).credential).toMatchObject({
+      _tag: "Ready",
+      identity: { targets: { account: { id: "111111111111" }, role: { id: "Admin" } } },
+    })
+  })
+
   it("keeps the login of keys when an agent asks to change their account or role, which are fixed, and says so", async () => {
     const answers = await trusted(
       '<AwsAuth title="Sign in to AWS" id="aws" />',
@@ -1524,7 +1614,7 @@ describe("AwsAuth against the fake", () => {
       _tag: "Ready",
       identity: {
         targets: {
-          account: { id: "222222222222", name: "fake-staging" },
+          account: { id: "222222222222", name: "222222222222" },
           role: { id: "Admin", name: "Admin" },
         },
       },
@@ -1554,9 +1644,10 @@ describe("AwsAuth against the fake", () => {
     )
     expect(ready.credential).toMatchObject({
       identity: {
-        principal: "fake-sso@example.com",
+        principal:
+          "arn:aws:sts::222222222222:assumed-role/AWSReservedSSO_Admin_fake/fake-sso@example.com",
         targets: {
-          account: { id: "222222222222", name: "fake-staging" },
+          account: { id: "222222222222", name: "222222222222" },
           role: { id: "Admin", name: "Admin" },
         },
       },
@@ -1608,6 +1699,345 @@ describe("AwsAuth against the fake", () => {
     expect(chosen.role.credential).toMatchObject({
       level: { name: "role" },
       options: [{ id: "Admin", name: "Admin" }],
+    })
+  })
+})
+
+type CredentialActionOf = Parameters<EngineClient["ActOnCredential"]>[0]["action"]
+
+describe("AwsAuth's identity outputs, against the fake", () => {
+  const AUTH_TYPES = ["credentials", "sso", "profile", "web_identity"]
+  const act = (s: Opened, block: string, action: CredentialActionOf) =>
+    s.client.ActOnCredential({ session: s.session, block: blockId(block), action })
+  const identityOf = (view: { readonly outputs?: Record<string, unknown> }) => {
+    const shown = Object.fromEntries(
+      IDENTITY_NAMES.map((name) => {
+        const output = view.outputs?.[name]
+        return [
+          name,
+          typeof output === "object" && output !== null && "value" in output
+            ? output.value
+            : output,
+        ]
+      }),
+    )
+    expect(AUTH_TYPES).toContain(String(shown["AWS_AUTH_TYPE"]))
+    expect(shown["AWS_ACCOUNT_NAME"]).not.toBe(shown["AWS_ACCOUNT_ID"])
+    return shown
+  }
+  const sso = (s: Opened, block: string) =>
+    act(s, block, {
+      _tag: "SignIn",
+      method: "sso",
+      fields: { ssoStartUrl: Redacted.make("https://example.awsapps.com/start") },
+    })
+
+  it("says, for keys it finds, the account, its alias, the user's or the role session's ARN, the role a user's keys lack, and credentials", async () => {
+    const found = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="user" />',
+        '<AwsAuth title="Sign in to AWS" id="role" detectCredentials={[{ env: { prefix: "ROLE_" } }]} ssoAccountId="111111111111" ssoRoleName="Admin" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "user", "Found")
+          yield* act(s, "user", { _tag: "Confirm" })
+          return { user: yield* once(s, "user", "Ready"), role: yield* once(s, "role", "Ready") }
+        }),
+      {
+        AWS_ACCESS_KEY_ID: KEY_ID,
+        AWS_SECRET_ACCESS_KEY: SECRET,
+        ROLE_AWS_ACCESS_KEY_ID: ROLE_KEY_ID,
+        ROLE_AWS_SECRET_ACCESS_KEY: ROLE_SESSION,
+        ROLE_AWS_SESSION_TOKEN: "fake-session-token-0001",
+      },
+    )
+    expect(identityOf(found.user)).toEqual({
+      AWS_ACCOUNT_ID: "111111111111",
+      AWS_ACCOUNT_NAME: "fake-alias-production",
+      AWS_PRINCIPAL_ARN: "arn:aws:iam::111111111111:user/fake-dev",
+      AWS_ROLE_NAME: "",
+      AWS_AUTH_TYPE: "credentials",
+    })
+    expect(identityOf(found.role)).toEqual({
+      AWS_ACCOUNT_ID: "111111111111",
+      AWS_ACCOUNT_NAME: "fake-alias-production",
+      AWS_PRINCIPAL_ARN: "arn:aws:sts::111111111111:assumed-role/Admin/fake-session",
+      AWS_ROLE_NAME: "Admin",
+      AWS_AUTH_TYPE: "credentials",
+    })
+  })
+
+  it("says, for an SSO session's keys it finds, the account, its alias, the role and its ARN the caller check gives, and credentials, the ARN its principal", async () => {
+    const ready = await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "aws", "Found")
+          yield* act(s, "aws", { _tag: "Confirm" })
+          return yield* once(s, "aws", "Ready")
+        }),
+      {
+        AWS_ACCESS_KEY_ID: "ASIAFAKESSO0001",
+        AWS_SECRET_ACCESS_KEY: "fake-aws-sso-0001",
+        AWS_SESSION_TOKEN: "fake-aws-sso-session-0001",
+      },
+    )
+    const arn =
+      "arn:aws:sts::111111111111:assumed-role/AWSReservedSSO_Admin_fake/fake-sso@example.com"
+    expect(identityOf(ready)).toEqual({
+      AWS_ACCOUNT_ID: "111111111111",
+      AWS_ACCOUNT_NAME: "fake-alias-production",
+      AWS_PRINCIPAL_ARN: arn,
+      AWS_ROLE_NAME: "Admin",
+      AWS_AUTH_TYPE: "credentials",
+    })
+    expect(ready.credential).toMatchObject({ identity: { principal: arn } })
+  })
+
+  const FOUND_SSO = {
+    AWS_ACCESS_KEY_ID: "ASIAFAKESSO0001",
+    AWS_SECRET_ACCESS_KEY: "fake-aws-sso-0001",
+    AWS_SESSION_TOKEN: "fake-aws-sso-session-0001",
+  }
+
+  it("refuses an SSO session's keys it finds under a pin to another account or role, saying what the login comes with, and takes them under a pin to theirs", async () => {
+    const states = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="other_account" ssoAccountId="222222222222" ssoRoleName="Admin" />',
+        '<AwsAuth title="Sign in to AWS" id="other_role" ssoAccountId="111111111111" ssoRoleName="ReadOnly" />',
+        '<AwsAuth title="Sign in to AWS" id="theirs" ssoAccountId="111111111111" ssoRoleName="Admin" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          return {
+            otherAccount: yield* once(s, "other_account", "SignedOut"),
+            otherRole: yield* once(s, "other_role", "SignedOut"),
+            theirs: yield* once(s, "theirs", "Ready"),
+          }
+        }),
+      FOUND_SSO,
+    )
+    expect(states.otherAccount.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: { kind: "pinMismatch", message: "The login comes with account 111111111111." },
+    })
+    expect(states.otherRole.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: { kind: "pinMismatch", message: "The login comes with role Admin." },
+    })
+    expect(states.theirs.credential).toMatchObject({
+      _tag: "Ready",
+      identity: { targets: { account: { id: "111111111111" }, role: { id: "Admin" } } },
+    })
+  })
+
+  it("dates an SSO session's keys it finds only by AWS_CREDENTIAL_EXPIRATION, on its card and in its output, where an SSO sign-in's session ends in 8 hours", async () => {
+    const seen = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="undated" />',
+        '<AwsAuth title="Sign in to AWS" id="dated" detectCredentials={[{ env: { prefix: "DATED_" } }]} />',
+        '<AwsAuth title="Sign in to AWS" id="signed_in" detectCredentials={false} ssoAccountId="111111111111" ssoRoleName="Admin" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          for (const block of ["undated", "dated"]) {
+            yield* once(s, block, "Found")
+            yield* act(s, block, { _tag: "Confirm" })
+          }
+          yield* once(s, "signed_in", "SignedOut")
+          yield* sso(s, "signed_in")
+          const expiryOf = (block: string) =>
+            Effect.map(once(s, block, "Ready"), (view) => {
+              const at =
+                view.credential?._tag === "Ready" ? view.credential.identity.expiresAt : undefined
+              return {
+                card: at === undefined ? undefined : DateTime.toEpochMillis(at),
+                output: view.outputs?.["AWS_CREDENTIAL_EXPIRATION"],
+              }
+            })
+          return {
+            undated: yield* expiryOf("undated"),
+            dated: yield* expiryOf("dated"),
+            signedIn: yield* expiryOf("signed_in"),
+          }
+        }),
+      {
+        ...FOUND_SSO,
+        ...Object.fromEntries(
+          Object.entries(FOUND_SSO).map(([name, value]) => [`DATED_${name}`, value]),
+        ),
+        DATED_AWS_CREDENTIAL_EXPIRATION: "2036-01-02T03:04:05Z",
+      },
+    )
+    expect(seen.undated).toEqual({ card: undefined, output: undefined })
+    expect(seen.dated).toEqual({
+      card: Date.parse("2036-01-02T03:04:05Z"),
+      output: { _tag: "Shown", value: "2036-01-02T03:04:05Z" },
+    })
+    const left = (seen.signedIn.card ?? 0) - Date.now()
+    expect(left).toBeGreaterThan(7 * 60 * 60_000)
+    expect(left).toBeLessThanOrEqual(8 * 60 * 60_000)
+  })
+
+  it("shows an SSO login on its card as a role, its account by the name it was picked by from the list, else its alias, else its id", async () => {
+    const cards = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="picked" detectCredentials={false} />',
+        '<AwsAuth title="Sign in to AWS" id="aliased" detectCredentials={false} ssoAccountId="111111111111" ssoRoleName="Admin" />',
+        '<AwsAuth title="Sign in to AWS" id="unaliased" detectCredentials={false} ssoAccountId="222222222222" ssoRoleName="Admin" />',
+        '<AwsAuth title="Sign in to AWS" id="found" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          for (const block of ["picked", "aliased", "unaliased"]) {
+            yield* once(s, block, "SignedOut")
+            yield* sso(s, block)
+          }
+          yield* once(s, "picked", "ChoosingTarget")
+          yield* act(s, "picked", { _tag: "ChooseTarget", level: "account", id: "222222222222" })
+          yield* once(s, "picked", "ChoosingTarget")
+          yield* act(s, "picked", { _tag: "ChooseTarget", level: "role", id: "Admin" })
+          yield* once(s, "found", "Found")
+          yield* act(s, "found", { _tag: "Confirm" })
+          const cardOf = (block: string) =>
+            Effect.map(once(s, block, "Ready"), (view) =>
+              view.credential?._tag === "Ready"
+                ? { kind: view.credential.identity.kind, targets: view.credential.identity.targets }
+                : view.credential?._tag,
+            )
+          return {
+            picked: yield* cardOf("picked"),
+            aliased: yield* cardOf("aliased"),
+            unaliased: yield* cardOf("unaliased"),
+            found: yield* cardOf("found"),
+          }
+        }),
+      FOUND_SSO,
+    )
+    const admin = { id: "Admin", name: "Admin" }
+    const asRole = (id: string, name: string) => ({
+      kind: "role" as const,
+      targets: { account: { id, name }, role: admin },
+    })
+    expect(cards).toEqual({
+      picked: asRole("222222222222", "fake-staging"),
+      aliased: asRole("111111111111", "fake-alias-production"),
+      unaliased: asRole("222222222222", "222222222222"),
+      found: asRole("111111111111", "fake-alias-production"),
+    })
+  })
+
+  it("says sso, the name of the account the person chose from the list, and the role they chose, after an SSO sign-in", async () => {
+    const ready = await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "aws", "SignedOut")
+          yield* sso(s, "aws")
+          yield* once(s, "aws", "ChoosingTarget")
+          yield* act(s, "aws", { _tag: "ChooseTarget", level: "account", id: "222222222222" })
+          yield* once(s, "aws", "ChoosingTarget")
+          yield* act(s, "aws", { _tag: "ChooseTarget", level: "role", id: "Admin" })
+          return yield* once(s, "aws", "Ready")
+        }),
+    )
+    expect(identityOf(ready)).toEqual({
+      AWS_ACCOUNT_ID: "222222222222",
+      AWS_ACCOUNT_NAME: "fake-staging",
+      AWS_PRINCIPAL_ARN:
+        "arn:aws:sts::222222222222:assumed-role/AWSReservedSSO_Admin_fake/fake-sso@example.com",
+      AWS_ROLE_NAME: "Admin",
+      AWS_AUTH_TYPE: "sso",
+    })
+  })
+
+  it("gives, for an SSO sign-in that pins its account and role, the account's alias, or none, never its id", async () => {
+    const pinned = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="aliased" detectCredentials={false} ssoAccountId="111111111111" ssoRoleName="Admin" />',
+        '<AwsAuth title="Sign in to AWS" id="unaliased" detectCredentials={false} ssoAccountId="222222222222" ssoRoleName="Admin" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          for (const block of ["aliased", "unaliased"]) {
+            yield* once(s, block, "SignedOut")
+            yield* sso(s, block)
+          }
+          return {
+            aliased: yield* once(s, "aliased", "Ready"),
+            unaliased: yield* once(s, "unaliased", "Ready"),
+          }
+        }),
+    )
+    expect(identityOf(pinned.aliased)).toMatchObject({
+      AWS_ACCOUNT_ID: "111111111111",
+      AWS_ACCOUNT_NAME: "fake-alias-production",
+      AWS_AUTH_TYPE: "sso",
+    })
+    expect(identityOf(pinned.unaliased)).toMatchObject({
+      AWS_ACCOUNT_ID: "222222222222",
+      AWS_ACCOUNT_NAME: "",
+      AWS_AUTH_TYPE: "sso",
+    })
+  })
+
+  it("says profile for a profile signed in, and credentials for keys typed in", async () => {
+    const signedIn = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="profile" detectCredentials={false} />',
+        '<AwsAuth title="Sign in to AWS" id="typed" detectCredentials={false} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "profile", "SignedOut")
+          yield* act(s, "profile", {
+            _tag: "SignIn",
+            method: "profile",
+            fields: { profile: Redacted.make("fake-dev") },
+          })
+          yield* once(s, "typed", "SignedOut")
+          yield* act(s, "typed", {
+            _tag: "SignIn",
+            method: "credentials",
+            fields: {
+              accessKeyId: Redacted.make(KEY_ID),
+              secretAccessKey: Redacted.make(SECRET),
+            },
+          })
+          return {
+            profile: yield* once(s, "profile", "Ready"),
+            typed: yield* once(s, "typed", "Ready"),
+          }
+        }),
+    )
+    const user = {
+      AWS_ACCOUNT_ID: "111111111111",
+      AWS_ACCOUNT_NAME: "fake-alias-production",
+      AWS_PRINCIPAL_ARN: "arn:aws:iam::111111111111:user/fake-dev",
+      AWS_ROLE_NAME: "",
+    }
+    expect(identityOf(signedIn.profile)).toEqual({ ...user, AWS_AUTH_TYPE: "profile" })
+    expect(identityOf(signedIn.typed)).toEqual({ ...user, AWS_AUTH_TYPE: "credentials" })
+  })
+
+  it("says credentials for keys it reads from a block's outputs", async () => {
+    const ready = await trusted(
+      [
+        '<AssumeRole id="assume_role" />',
+        '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={[{ block: "assume_role" }]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.client.RunBlock({ session: s.session, block: blockId("assume_role") })
+          yield* once(s, "aws", "Found")
+          yield* act(s, "aws", { _tag: "Confirm" })
+          return yield* once(s, "aws", "Ready")
+        }),
+    )
+    expect(identityOf(ready)).toMatchObject({
+      AWS_ACCOUNT_ID: "111111111111",
+      AWS_AUTH_TYPE: "credentials",
     })
   })
 })
@@ -1835,6 +2265,21 @@ describe("the AWS fake, marking what it gives a run", () => {
       AWS_SECRET_ACCESS_KEY: { sensitive: true },
       AWS_SESSION_TOKEN: { sensitive: true, to: ["env", "output"] },
       AWS_CREDENTIAL_EXPIRATION: { sensitive: false, to: ["env", "output"] },
+    })
+  })
+
+  it("marks who signed in, how and where not sensitive, and gives the run the account id and the default region, and the rest to outputs only", async () => {
+    const values = await valuesOf({ AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET })
+    const run = { sensitive: false, to: ["env", "output"] }
+    const shown = { sensitive: false, to: ["output"] }
+    expect(values).toMatchObject({
+      AWS_REGION: run,
+      AWS_DEFAULT_REGION: run,
+      AWS_ACCOUNT_ID: run,
+      AWS_ACCOUNT_NAME: shown,
+      AWS_PRINCIPAL_ARN: shown,
+      AWS_ROLE_NAME: shown,
+      AWS_AUTH_TYPE: shown,
     })
   })
 })

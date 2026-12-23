@@ -247,14 +247,21 @@ describe("the AWS fake's values for a run", () => {
   const BOTH = ["env", "output"]
   const SECRET = "fake-aws-secret-0001"
 
-  it("gives the keys a sign-in typed, as typed, with no session token for keys that have none", async () => {
+  it("gives the keys a sign-in typed, as typed, with no session token for keys that have none, and who signed in, how and where, an IAM user's role empty", async () => {
     const { session } = await openFake(AWS_FAKE)
     await session.signIn("credentials", { accessKeyId: "AKIATYPED", secretAccessKey: SECRET })
+    const shown = (value: string) => ({ value, sensitive: false, to: ["output"] })
     expect(await runOf(session.call("env", {}))).toEqual({
       AWS_ACCESS_KEY_ID: { value: "AKIATYPED", sensitive: false, to: BOTH },
       AWS_SECRET_ACCESS_KEY: { value: SECRET, sensitive: true, to: BOTH },
       AWS_SESSION_TOKEN: { value: "", sensitive: true, to: ["output"] },
       AWS_REGION: { value: "us-east-1", sensitive: false, to: BOTH },
+      AWS_DEFAULT_REGION: { value: "us-east-1", sensitive: false, to: BOTH },
+      AWS_ACCOUNT_ID: { value: "111111111111", sensitive: false, to: BOTH },
+      AWS_ACCOUNT_NAME: shown("fake-alias-production"),
+      AWS_PRINCIPAL_ARN: shown("arn:aws:iam::111111111111:user/fake-dev"),
+      AWS_ROLE_NAME: shown(""),
+      AWS_AUTH_TYPE: shown("credentials"),
     })
   })
 

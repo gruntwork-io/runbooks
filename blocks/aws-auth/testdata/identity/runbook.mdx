@@ -1,0 +1,44 @@
+# AwsAuth's identity outputs
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake AWS provider (`blocks/aws-auth/fake.ts`). It knows the secret key `fake-aws-secret-0001`, an IAM user with no role in account 111111111111, and the role session key `fake-aws-role-0001`, the role `Admin` in that account, whose IAM alias is `fake-alias-production`.
+
+`user` looks in the environment and pins nothing, so the person confirms the IAM user's keys it finds.
+
+<AwsAuth id="user" title="Sign in to AWS" />
+
+`role` reads only the `ROLE_` variables and pins its account and role, so the role session's keys need no confirmation.
+
+<AwsAuth
+  id="role"
+  title="Sign in to AWS as Admin"
+  detectCredentials={[{ env: { prefix: "ROLE_" } }]}
+  ssoAccountId="111111111111"
+  ssoRoleName="Admin"
+/>
+
+`who` runs with `user`'s environment and reads both blocks' outputs: the account, how the block signed in, the account's alias, the principal and the role, which an IAM user's keys don't have.
+
+<Command
+  id="who"
+  envFrom={["user"]}
+  env={{
+    USER_ACCOUNT: "{{ .outputs.user.AWS_ACCOUNT_ID }}",
+    USER_AUTH: "{{ .outputs.user.AWS_AUTH_TYPE }}",
+    USER_ALIAS: "{{ .outputs.user.AWS_ACCOUNT_NAME }}",
+    USER_PRINCIPAL: "{{ .outputs.user.AWS_PRINCIPAL_ARN }}",
+    USER_ROLE: "{{ .outputs.user.AWS_ROLE_NAME }}",
+    ROLE_ACCOUNT: "{{ .outputs.role.AWS_ACCOUNT_ID }}",
+    ROLE_AUTH: "{{ .outputs.role.AWS_AUTH_TYPE }}",
+    ROLE_PRINCIPAL: "{{ .outputs.role.AWS_PRINCIPAL_ARN }}",
+    ROLE_ROLE: "{{ .outputs.role.AWS_ROLE_NAME }}",
+  }}
+  command={`test "$USER_ACCOUNT" = 111111111111 && test "$USER_AUTH" = credentials && test "$USER_ALIAS" = fake-alias-production && test "$USER_PRINCIPAL" = arn:aws:iam::111111111111:user/fake-dev && test -z "$USER_ROLE" && test "$ROLE_ACCOUNT" = 111111111111 && test "$ROLE_AUTH" = credentials && test "$ROLE_PRINCIPAL" = arn:aws:sts::111111111111:assumed-role/Admin/fake-session && test "$ROLE_ROLE" = Admin || exit 7`}
+/>
+
+`deploy` gets `role`'s environment through `envFrom`: the account id and the default region beside the region, as the AWS CLI and SDKs read them.
+
+<Command
+  id="deploy"
+  envFrom={["role"]}
+  command={`test "$AWS_ACCOUNT_ID" = 111111111111 && test "$AWS_DEFAULT_REGION" = "$AWS_REGION" && test "$AWS_REGION" = us-east-1 || exit 7`}
+/>

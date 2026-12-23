@@ -28,6 +28,7 @@ export interface FakeLogin {
   readonly fixedTargets?: true
   readonly authType?: string
   readonly values?: { readonly [part: string]: string }
+  readonly foundTargets?: { readonly [level: string]: string | null }
   readonly bearer?: true
 }
 
@@ -130,6 +131,19 @@ const notSignedInWords = (script: FakeScript): string => script.notSignedInWords
 
 const MAX_REACH_IDS = 100
 
+export interface FakeIdentityInput {
+  readonly via: { readonly kind: "signIn"; readonly method: string } | { readonly kind: "detected" }
+  readonly login: FakeLogin
+  readonly targets: { readonly [level: string]: Wire.Target | null }
+  readonly pinned: ReadonlyArray<string>
+}
+
+export interface FakeIdentityValue {
+  readonly name: string
+  readonly value: string
+  readonly to: ReadonlyArray<"env" | "output">
+}
+
 export type FakeFault =
   | "undeclaredName"
   | "secretNotSensitive"
@@ -175,6 +189,9 @@ export interface FakeScript {
     pins: Wire.Pins,
     requirements: ReadonlyArray<Wire.Requirement>,
   ) => string | undefined
+  readonly identity?: (input: FakeIdentityInput) => ReadonlyArray<FakeIdentityValue>
+  readonly card?: (input: FakeIdentityInput) => Pick<Wire.Identity, "kind" | "targets">
+  readonly principalOf?: (input: Pick<FakeIdentityInput, "login" | "targets">) => string
   readonly detectFailure?: (failures: ReadonlyArray<DetectFailure>) => PluginRefusal
   readonly notSignedInWords?: string
   readonly sourcesCheck?: (sources: ReadonlyArray<Wire.Source>) => string | undefined
@@ -531,7 +548,7 @@ export const fakeCredentialPlugin =
         login: FakeLogin,
         pins: Wire.Pins,
         requirements: ReadonlyArray<Wire.Requirement>,
-        held: { readonly [level: string]: string } = {},
+        held: { readonly [level: string]: string | null } = {},
       ) =>
         Effect.gen(function* () {
           if (login.expired === true)
@@ -651,12 +668,15 @@ export const fakeCredentialPlugin =
 
       const identityOf = (state: SignedIn) => {
         const warnings = warningsOf(state)
+        const card = configured?.script.card?.(identityInputOf(state))
         return {
-          principal: faulty("secretInIdentity") ? state.login.token : state.login.principal,
-          kind: state.login.kind,
+          principal: faulty("secretInIdentity")
+            ? state.login.token
+            : principalOf(configured?.script, state),
+          kind: card?.kind ?? state.login.kind,
           method: state.method,
-          targets: Object.fromEntries(state.selected),
-          ...Option.match(expiryOf(state), {
+          targets: card?.targets ?? Object.fromEntries(state.selected),
+          ...Option.match(expiryOf(configured?.script, state), {
             onNone: () => ({}),
             onSome: (expiresAt) => ({ expiresAt: expiryTextOf(state, expiresAt) }),
           }),
@@ -794,10 +814,13 @@ export const fakeCredentialPlugin =
               continue
             }
             const accepted = yield* Effect.result(
-              accept(script, login, wire.pins, wire.requirements, {
-                ...read.targets,
-                ...targetsOf(script, chosen),
-              }),
+              accept(
+                script,
+                { ...login, targets: { ...login.foundTargets, ...login.targets } },
+                wire.pins,
+                wire.requirements,
+                { ...read.targets, ...targetsOf(script, chosen) },
+              ),
             )
             if (Result.isFailure(accepted)) {
               failures.push({ refusal: accepted.failure, variable: found.variable })
@@ -988,7 +1011,7 @@ export const fakeCredentialPlugin =
           if (level.chosen === "afterSignIn" && signedIn === undefined)
             return yield* refusal("notSignedIn", notSignedInWords(script))
           const login = signedIn?.login
-          if (login?.fixedTargets === true)
+          if (signedIn !== undefined && hasFixedTargets(signedIn))
             return yield* invalid(
               `There is no ${level.label} to choose for these credentials: their targets are fixed.`,
             )
@@ -1015,7 +1038,7 @@ export const fakeCredentialPlugin =
           const wire = yield* decodeParams(Wire.SelectParams, params, "select")
           const state = signedIn
           if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
-          if (state.login.fixedTargets === true)
+          if (hasFixedTargets(state))
             return yield* invalid(
               "There is nothing to select for these credentials: their targets are fixed.",
             )
@@ -1145,7 +1168,7 @@ export const fakeCredentialPlugin =
           if (state.lost)
             return yield* refusal("notSignedIn", "Choose a tenant and subscription first.")
           const now = yield* Clock.currentTimeMillis
-          const expiry = expiryOf(state)
+          const expiry = expiryOf(script, state)
           if (Option.isSome(expiry) && expiry.value - now <= EXPIRY_WARNING_MILLIS) {
             if (state.login.refreshable === true) state.issuedAt = now
             else if (now >= expiry.value)
@@ -1186,7 +1209,7 @@ export const fakeCredentialPlugin =
             for (const name of fakeName(script, "principal"))
               values.push({
                 name,
-                value: state.login.principal,
+                value: principalOf(script, state),
                 sensitive: false,
                 to: ["env", "output"],
                 file: false,
@@ -1249,7 +1272,7 @@ export const fakeCredentialPlugin =
                     file: false,
                   })
             }
-            const expiresAt = expiryOf(state)
+            const expiresAt = expiryOf(script, state)
             if (Option.isSome(expiresAt))
               for (const name of fakeName(script, "expiresAt"))
                 values.push({
@@ -1280,6 +1303,8 @@ export const fakeCredentialPlugin =
             for (const name of fileNames)
               values.push({ name, value: file, sensitive: false, to: ["env"], file: true })
           }
+          for (const { name, value, to } of script.identity?.(identityInputOf(state)) ?? [])
+            values.push({ name, value, sensitive: false, to, file: false })
           if (faulty("undeclaredName"))
             values.push({
               name: `${script.prefix}_UNDECLARED`,
@@ -1290,7 +1315,7 @@ export const fakeCredentialPlugin =
             })
           return {
             values,
-            ...Option.match(expiryOf(state), {
+            ...Option.match(expiryOf(script, state), {
               onNone: () => ({}),
               onSome: (expiresAt) => ({ expiresAt: expiryTextOf(state, expiresAt) }),
             }),
@@ -1558,8 +1583,12 @@ const fieldUnlikePin = (
       }
 }
 
-const expiryOf = (state: SignedIn): Option.Option<number> =>
-  state.read?.expiresAt !== undefined ? Option.some(state.read.expiresAt) : lifetimeExpiryOf(state)
+const expiryOf = (script: FakeScript | undefined, state: SignedIn): Option.Option<number> =>
+  state.read?.expiresAt !== undefined
+    ? Option.some(state.read.expiresAt)
+    : state.read !== undefined && script?.readsExpiry === true
+      ? Option.none()
+      : lifetimeExpiryOf(state)
 
 const expiryTextOf = (state: SignedIn, millis: number): string =>
   state.read?.expiresText ?? new Date(millis).toISOString()
@@ -1582,6 +1611,21 @@ const isRefused = (script: FakeScript, level: string, id: string): boolean =>
 
 const mayReach = (script: FakeScript, login: FakeLogin, level: string, id: string) =>
   targetOf(script, level, id) !== undefined && (login.access?.[level]?.includes(id) ?? true)
+
+const hasFixedTargets = (state: SignedIn): boolean =>
+  state.login.fixedTargets === true ||
+  (state.read !== undefined && state.login.foundTargets !== undefined)
+
+const identityInputOf = (state: SignedIn): FakeIdentityInput => ({
+  via: state.read === undefined ? { kind: "signIn", method: state.method } : { kind: "detected" },
+  login: state.login,
+  targets: Object.fromEntries(state.selected),
+  pinned: Object.keys(state.pins),
+})
+
+const principalOf = (script: FakeScript | undefined, state: SignedIn): string =>
+  script?.principalOf?.({ login: state.login, targets: Object.fromEntries(state.selected) }) ??
+  state.login.principal
 
 const lowerCase = (id: string): string => id.toLowerCase()
 
