@@ -2898,7 +2898,6 @@ export function makeCredentials(
           unmark()
           if (currentRecordOf(credential) !== credential)
             return failed === undefined ? accepted : notAllowedNow(credential)
-          if (why === undefined) acted(credential)
           move(credential, signedOut(credential, opened, failed ?? why), emit)
           return accepted
         })
@@ -2914,6 +2913,7 @@ export function makeCredentials(
       return host
         .update(() => {
           signingOut.set(id, done)
+          if (why === undefined) acted(credential)
         })
         .pipe(
           Effect.andThen(Effect.forkIn(work, host.scope, { startImmediately: true })),
