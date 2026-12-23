@@ -691,13 +691,16 @@ test.describe("Chapter in the window", () => {
         .toBe(true)
       await expect(contentsWords).toHaveCSS("position", "absolute")
       await expect(bar.getByRole("button", { name: "Contents" })).toBeVisible()
+      // The buttons ease into a new size, from none at all under 160px.
+      await expect
+        .poll(() => bar.evaluate((each) => each.getAnimations({ subtree: true }).length))
+        .toBe(0)
       expect(await unreachable(page)).toEqual([])
       expect(await bar.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true)
     }
     const sharing = async () => {
       await narrow(160)
       await expect(position).toBeHidden()
-      // The buttons ease into a new size.
       await expect
         .poll(async () => {
           const widths = await bar
