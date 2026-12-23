@@ -855,14 +855,11 @@ const NO_FILE_BYTES: RunbookFiles = new Map()
 export const runbookFolderOf = (
   read: RunbookFolderRead | undefined,
   path: string,
-): RunbookFolder | undefined =>
-  read === undefined
-    ? undefined
-    : {
-        path,
-        files: read._tag === "Read" ? Option.some(read.files) : Option.none(),
-        placeOf: (file) => placeIn(path, nodePath.resolve(path, file)),
-      }
+): RunbookFolder => ({
+  path,
+  files: read?._tag === "Read" ? Option.some(read.files) : Option.none(),
+  placeOf: (file) => placeIn(path, nodePath.resolve(path, file)),
+})
 
 const withEnvPrefix = (request: CredentialRequest, prefix: string | undefined): CredentialRequest =>
   prefix === undefined
@@ -4444,7 +4441,7 @@ const openSession = Effect.fnUntraced(function* (
       },
       files: texts.get(slot.index) ?? NO_FILES,
       fileBytes: fileBytes.get(slot.index) ?? NO_FILE_BYTES,
-      ...(runbookFolder === undefined ? {} : { runbookFolder }),
+      runbookFolder,
     }
   }
 
