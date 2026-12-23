@@ -817,7 +817,7 @@ test.describe("Chapter in the window", () => {
     await resizeMainWindow(app, 1024, 600)
     await expectCleanRunbook(page)
     await onTo(page, "Change")
-    await expect(introLine(page)).toHaveText("found›Introduction")
+    await expect(introLine(page)).toHaveText("Cases›Introduction")
     await expect(shownChapter(page)).toBeFocused()
     expect(await scrolled(page)).toBe(0)
     await onTo(page, "Going back")

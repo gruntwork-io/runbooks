@@ -143,7 +143,7 @@ function openPage(start: HTMLElement, section: HTMLElement, page: number): HTMLE
 }
 
 export function usePages(
-  document: Pick<DocumentView, "tree" | "blocks">,
+  document: Pick<DocumentView, "tree" | "blocks" | "title">,
   runbookName: string | undefined,
   place: Place | undefined,
 ) {
@@ -243,7 +243,7 @@ export function usePages(
     introduction &&
     ((parts: ReactNode[]) =>
       arrangeIntroduction(parts, introduction, {
-        name: runbookName,
+        name: document.title?.trim() ? runbookName : (introduction.title ?? runbookName),
         later: current > 0,
         open: unfolded,
         toggle: () => {

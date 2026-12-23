@@ -14,6 +14,7 @@ import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { findOpens } from "./find/matches.ts"
 import { BlockFrame } from "./frame.tsx"
 import { NO_TICKS, useInstructionMode, useShownViews, useTicking } from "./following.ts"
+import { textOf } from "./palette/sections.ts"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 
 type TreeNode = DocumentView["tree"]
@@ -166,6 +167,8 @@ export interface Introduction {
   /** Whether one first-level heading is all that folds. */
   readonly titleOnly: boolean
   readonly headed: boolean
+  /** The text of its first first-level heading that has any. */
+  readonly title: string | undefined
 }
 
 function isTitle(tree: TreeNode): boolean {
@@ -173,8 +176,8 @@ function isTitle(tree: TreeNode): boolean {
   return part.type === "heading" ? part.depth === 1 : isElement(tree, "h1")
 }
 
-const holdsTitle = (tree: TreeNode): boolean =>
-  isTitle(tree) || (tree.children ?? []).some(holdsTitle)
+const titlesIn = (tree: TreeNode): TreeNode[] =>
+  isTitle(tree) ? [tree] : (tree.children ?? []).flatMap(titlesIn)
 
 /** The text above the first chapter's block, which later chapters fold away. */
 export function introductionOf(tree: TreeNode, chapter: number): Introduction {
@@ -196,10 +199,12 @@ export function introductionOf(tree: TreeNode, chapter: number): Introduction {
     if (block && part.index === chapter) break
   }
   const only = drawn.length === 1 ? drawn[0] : undefined
+  const titles = drawn.flatMap(titlesIn)
   return {
     runs,
     titleOnly: only !== undefined && isTitle(only),
-    headed: drawn.some(holdsTitle),
+    headed: titles.length > 0,
+    title: titles.map((title) => textOf(title).trim()).find((text) => text !== ""),
   }
 }
 
