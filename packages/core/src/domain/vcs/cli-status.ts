@@ -18,11 +18,12 @@ const probed = <E, R>(
   pattern: RegExp,
 ): Effect.Effect<CliStatus, never, R> =>
   version.pipe(
-    Effect.map(({ exitCode, stdout, stderr }) =>
-      exitCode === 0
-        ? { installed: true, version: pattern.exec([...stdout, ...stderr].join("\n"))?.[1] }
-        : { installed: false },
-    ),
+    Effect.map(({ exitCode, stdout, stderr }) => {
+      const printed = [...stdout, ...stderr].join("\n")
+      return exitCode === 0
+        ? { installed: true, version: pattern.exec(printed)?.[1] }
+        : { installed: false }
+    }),
     Effect.orElseSucceed(() => ({ installed: false })),
   )
 

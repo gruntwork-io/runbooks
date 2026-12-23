@@ -20,7 +20,7 @@ import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cl
 import { labelInside } from "@runbooks/core/relative-path"
 import { GIT_VERSION_CHECK } from "@runbooks/core/domain/git/env"
 import { type AccessRefusal, accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
-import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
+import { ended, type GitFailure, gitFailureOf, lastLineOf } from "@runbooks/core/domain/git/failure"
 import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import {
@@ -170,12 +170,11 @@ const gitStep = (
           const code = yield* running.exitCode
           if (code === 0) return Stream.empty
           const seen = yield* Ref.get(recent)
-          const last = quoted(seen.at(-1) ?? "", undefined)
-          const said = last === "" ? "." : `: ${last}${/[.!?…]$/.test(last) ? "" : "."}`
-          const failure = gitFailureOf({ stderr: seen.join("\n") })
+          const stderr = seen.join("\n")
+          const failure = gitFailureOf({ stderr })
           return Stream.fail(
             withAccessRefusal(
-              `git could not ${what} (exit ${code})${said}`,
+              `git could not ${what} (exit ${code})${ended(quoted(lastLineOf({ stderr }), undefined))}`,
               code,
               failure,
               hint,
@@ -874,10 +873,10 @@ const promisorConfig = (folder: string, env: GitEnvironment) =>
           // git config exits 1 when no key matches.
           if (exitCode === 1) return Effect.succeed([])
           if (exitCode !== 0) {
-            const said = quoted(stderr.filter((line) => line !== "").at(-1) ?? "", undefined)
+            const said = quoted(lastLineOf({ stderr: stderr.join("\n") }), undefined)
             return Effect.fail(
               failed(
-                `git could not read the config of ${namedPath(folder)} (exit ${exitCode})${said ? `: ${said}` : ""}.`,
+                `git could not read the config of ${namedPath(folder)} (exit ${exitCode})${ended(said)}`,
               ),
             )
           }
@@ -963,15 +962,8 @@ const checkoutEnv = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
         if (error.command === GIT_VERSION_CHECK) return failed(error.stderr)
         if (isStoppedByRunbooks(gitFailureOf(error)))
           return failed(`Runbooks can't run git in ${namedPath(written)}: ${error.stderr}`)
-        const said = quoted(
-          error.stderr
-            .split("\n")
-            .filter((line) => line !== "")
-            .at(-1) ?? "",
-          undefined,
-        )
         return failed(
-          `Runbooks can't run git in ${namedPath(written)}: ${error.command} failed there (exit ${error.exitCode})${said ? `: ${said}` : ""}.`,
+          `Runbooks can't run git in ${namedPath(written)}: ${error.command} failed there (exit ${error.exitCode})${ended(quoted(lastLineOf(error), undefined))}`,
         )
       }),
     )
@@ -1346,15 +1338,9 @@ const seeded = (
         (error: GitError | SpawnError) => {
           if (error._tag === "SpawnError")
             return failed(`Runbooks could not start git to ${what}. Install Git and try again.`)
-          const last = quoted(
-            unsecret(error.stderr)
-              .split("\n")
-              .filter((line) => line.trim() !== "")
-              .at(-1) ?? "",
-            undefined,
-          )
+          const said = quoted(lastLineOf({ stderr: unsecret(error.stderr) }), undefined)
           return withAccessRefusal(
-            `git could not ${what} (exit ${error.exitCode})${last === "" ? "." : `: ${last}${/[.!?…]$/.test(last) ? "" : "."}`}`,
+            `git could not ${what} (exit ${error.exitCode})${ended(said)}`,
             error.exitCode,
             gitFailureOf(error),
             hint,

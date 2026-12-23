@@ -15,6 +15,16 @@ interface GitSaid {
   readonly stoppedByRunbooks?: true | undefined
 }
 
+export const lastLineOf = ({ stderr }: Pick<GitSaid, "stderr">): string =>
+  stderr
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .at(-1) ?? ""
+
+/** What git said, already quoted, as the end of a sentence. */
+export const ended = (said: string): string =>
+  said === "" ? "." : `: ${said}${/[.!?…]$/.test(said) ? "" : "."}`
+
 const curlReason = (line: string): string | undefined => {
   if (line.startsWith("fatal: unable to access '")) {
     const at = line.lastIndexOf("': ")

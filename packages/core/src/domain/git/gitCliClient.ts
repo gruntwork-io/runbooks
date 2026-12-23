@@ -73,6 +73,7 @@ import {
   stoppedReading,
   userValue,
 } from "./env.ts"
+import { ended, lastLineOf } from "./failure.ts"
 import { namedWord } from "../exec/blockEnv.ts"
 import { quoted } from "../vcs/forge-failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
@@ -1030,20 +1031,12 @@ const checkGitVersion = (
     const version = found === null ? null : parseVersion(found)
     const needs = `Runbooks needs Git ${MINIMUM_GIT_VERSION} or later`
     if (found === null || version === null) {
-      const said = quoted(
-        exitCode === 0
-          ? ""
-          : (stderr
-              .split("\n")
-              .filter((line) => line.trim() !== "")
-              .at(-1) ?? ""),
-        undefined,
-      )
+      const said = exitCode === 0 ? "" : quoted(lastLineOf({ stderr }), undefined)
       return yield* stopped(
         GIT_VERSION_CHECK,
         said === ""
           ? `${needs}, and could not read the version of the git it found.`
-          : `Runbooks could not read the version of the git it found: ${said}${/[.!?…]$/.test(said) ? "" : "."}`,
+          : `Runbooks could not read the version of the git it found${ended(said)}`,
       )
     }
     if (compareVersions(version, parseVersion(MINIMUM_GIT_VERSION) ?? []) < 0)
