@@ -557,10 +557,10 @@ class Parse {
     texts: ReadonlyMap<number, RunbookTexts>,
   ): void {
     for (const walked of blocks) {
-      const { block, props, index } = walked
-      if (block.class !== "task" || block.sourceFolders === undefined || props === undefined)
+      const { block, readable, index } = walked
+      if (block.class !== "task" || block.sourceFolders === undefined || readable === undefined)
         continue
-      for (const source of block.sourceFolders(props, texts.get(index) ?? new Map())) {
+      for (const source of block.sourceFolders(readable.props, texts.get(index) ?? new Map())) {
         const from = this.repositoryRead(source.folder)
         const why =
           from === undefined
