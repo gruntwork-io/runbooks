@@ -5,7 +5,7 @@ const CONTROLS =
   'a[href], button, input, select, textarea, summary, [contenteditable], [tabindex]:not([tabindex="-1"])'
 
 export interface Anchor {
-  readonly element: Element
+  readonly element: Pick<Element, "getBoundingClientRect">
   readonly edge: "top" | "bottom"
 }
 

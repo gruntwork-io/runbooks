@@ -1,8 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
+import type { ElectronApplication, JSHandle, Locator, Page, TestInfo } from "@playwright/test"
 import { resizeMainWindow, runInMain } from "./main-process.ts"
 import {
+  clickMenuItem,
   expect,
   type Launched,
   type LaunchOptions,
@@ -17,6 +18,12 @@ const words = (count: number, about: string) =>
     (_, at) => `${about} ${at + 1}. ${"words that wrap again in a narrower column ".repeat(8)}`,
   ).join("\n\n")
 
+const sentences = (count: number, about: string) =>
+  Array.from(
+    { length: count },
+    (_, at) => `${about} ${at + 1} has words that wrap elsewhere in a narrower column.`,
+  )
+
 const RUNBOOK = [
   "# Launch a service",
   words(6, "Getting ready"),
@@ -25,6 +32,16 @@ const RUNBOOK = [
   '<Inputs id="service">\n```yaml\nvariables:\n  - name: Owner\n    type: string\n```\n</Inputs>',
   words(2, "Writing"),
   '<Template id="staging" path="templates/app" />',
+  words(5, "Waiting"),
+  sentences(60, "Sentence").join(" "),
+  words(3, "Looking"),
+  '<Command id="far" title="A step far from the others" command="echo far" />',
+  words(3, "Listing"),
+  sentences(12, "- Item").join("\n"),
+  ["| Setting | What it does |", "|---|---|", ...sentences(12, "| Name | Row")].join("\n"),
+  ["```text", ...sentences(30, "Line"), "```"].join("\n"),
+  words(3, "Drawing"),
+  "![A wide drawing](./assets/wide.svg)",
   words(14, "Afterwards"),
 ].join("\n\n")
 
@@ -38,6 +55,11 @@ function written(testInfo: TestInfo): string {
     "variables:\n  - name: Name\n    type: string\n    default: alpha\n",
   )
   fs.writeFileSync(path.join(template, "app.yaml"), "name: {{ .Name }}\n")
+  fs.mkdirSync(path.join(folder, "assets"), { recursive: true })
+  fs.writeFileSync(
+    path.join(folder, "assets", "wide.svg"),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="500"><rect width="1600" height="500" fill="gray"/></svg>',
+  )
   return fs.realpathSync(folder)
 }
 
@@ -81,8 +103,34 @@ async function putAt(page: Page, target: Locator, height: number) {
   await nextFrame(page)
 }
 
-async function firstPicture(page: Page, target: Locator): Promise<() => Promise<number>> {
-  const element = await target.elementHandle()
+const textAtTop = (page: Page) =>
+  page.evaluateHandle(() => {
+    const pane = document.querySelector(".app-main")!
+    const view = pane.getBoundingClientRect()
+    const texts = document.createTreeWalker(pane, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    for (let text = texts.nextNode(); text !== null; text = texts.nextNode()) {
+      for (let at = 0; at < text.textContent!.length; at++) {
+        if (/\s/.test(text.textContent![at]!)) continue
+        range.setStart(text, at)
+        range.setEnd(text, at + 1)
+        const { top, bottom, height } = range.getBoundingClientRect()
+        const middle = (top + bottom) / 2
+        if (height > 0 && middle > view.top && top < view.bottom) return range
+      }
+    }
+    throw new Error("no text is in view")
+  })
+
+const textHeight = (text: JSHandle<Range>) =>
+  text.evaluate(
+    (range) =>
+      range.getBoundingClientRect().top -
+      document.querySelector(".app-main")!.getBoundingClientRect().top,
+  )
+
+async function firstPicture(page: Page, target: Locator | JSHandle<Range>) {
+  const element = "elementHandle" in target ? await target.elementHandle() : target
   await page.evaluate((watched) => {
     const pane = document.querySelector(".app-main")!
     const split = document.querySelector(".files-split")!
@@ -92,7 +140,10 @@ async function firstPicture(page: Page, target: Locator): Promise<() => Promise<
         if (split.getAttribute("data-files") === from) return
         changes.disconnect()
         requestAnimationFrame(() =>
-          done((watched as Element).getBoundingClientRect().top - pane.getBoundingClientRect().top),
+          done(
+            (watched as Element | Range).getBoundingClientRect().top -
+              pane.getBoundingClientRect().top,
+          ),
         )
       })
       changes.observe(split, { attributeFilter: ["data-files"] })
@@ -145,6 +196,7 @@ async function answerLate(app: ElectronApplication, request: string): Promise<vo
         const read = JSON.parse(message) as { _tag: string; id: string; tag: string }
         if (read._tag === "Request" && read.tag === tag) late.add(String(read.id))
       })
+      contents.on("did-navigate", () => late.clear())
       const send = contents.send.bind(contents)
       contents.send = (channel: string, message: string) => {
         const { requestId } = JSON.parse(message) as { requestId?: string }
@@ -239,29 +291,90 @@ for (const width of [1440, 1280]) {
       await staysPut(page, `${width}, reached with Tab`, page.locator("[data-reached]"))
     })
 
-    test("with what you used out of view, the scroll is left as it was", async ({
+    test("with what you used out of view, the text at the top keeps its height", async ({
       launch,
     }, testInfo) => {
       const { page } = await opened(launch, testInfo, width)
       await generate(page)
-      const tools = frameOf(page, "tools").getByRole("button", { name: "Run", exact: true })
-      await putAt(page, tools, 400)
-      await tools.click()
-      await expect(frameOf(page, "tools")).toHaveAttribute("data-status", "Done")
-      const top = page.getByText(/^Afterwards 1\./)
-      await putAt(page, top, 60)
-      const scrolled = () => paneOf(page).evaluate((pane) => pane.scrollTop)
-      const before = { scroll: await scrolled(), text: await heightOf(page, top) }
+      const body = page.locator(".runbook-body")
+      for (const [where, target, height] of [
+        ["a long paragraph from above the view", body.getByText(/^Sentence 1 has/), -110],
+        ["a step", frameOf(page, "far"), -4],
+        ["a list", body.locator("ul").filter({ hasText: "Item 1 has" }), -90],
+        ["a table", body.locator("table"), -130],
+        ["a code block", body.locator("pre").filter({ hasText: "Line 1 has" }), -100],
+        ["under a picture", body.getByRole("img", { name: "A wide drawing" }), -60],
+      ] as const) {
+        await putAt(page, target, height)
+        const text = await textAtTop(page)
+        for (const [name, press] of [
+          ["hidden", hideFiles],
+          ["shown", showFiles],
+        ] as const) {
+          const before = await textHeight(text)
+          const drawn = await firstPicture(page, text)
+          await press(page)
+          const first = await drawn()
+          await nextFrame(page)
+          const settled = await textHeight(text)
+          testInfo.annotations.push({
+            type: "heights",
+            description: `${where}, ${name}: ${before} ${first} ${settled}`,
+          })
+          expect.soft(Math.abs(first - before), `${where}: ${name}, first`).toBeLessThanOrEqual(1)
+          expect.soft(Math.abs(settled - before), `${where}: ${name}`).toBeLessThanOrEqual(1)
+        }
+      }
 
-      await hideFiles(page)
+      await paneOf(page).evaluate((pane) => {
+        pane.scrollTop = 0
+      })
       await nextFrame(page)
-      const hidden = { scroll: await scrolled(), text: await heightOf(page, top) }
-      expect(hidden.scroll).toBe(before.scroll)
-      await showFiles(page)
-      await nextFrame(page)
+      for (const press of [hideFiles, showFiles]) {
+        await press(page)
+        await nextFrame(page)
+        expect(await paneOf(page).evaluate((pane) => pane.scrollTop)).toBe(0)
+      }
+    })
 
-      expect(await scrolled()).toBe(before.scroll)
-      expect(Math.abs((await heightOf(page, top)) - before.text)).toBeLessThanOrEqual(1)
+    test("after a reload and scrolling on, the text keeps its height as Files opens", async ({
+      launch,
+    }, testInfo) => {
+      const { app, page } = await opened(launch, testInfo, width)
+      await generate(page)
+      await putAt(page, page.getByText(/^Getting ready 2\./), 8)
+      await answerLate(app, "GetGeneratedFiles")
+      const loaded = page.waitForEvent("domcontentloaded")
+      await clickMenuItem(app, ["View", "Reload"])
+      await loaded
+      const heading = runbookHeading(page, "Launch a service")
+      await expect(heading).toBeFocused()
+      await paneOf(page).hover()
+      await page.mouse.wheel(0, 2600)
+      let scrolled = -1
+      await expect
+        .poll(async () => {
+          const before = scrolled
+          scrolled = await paneOf(page).evaluate((pane) => pane.scrollTop)
+          return scrolled > 1000 && scrolled === before
+        })
+        .toBe(true)
+      const text = await textAtTop(page)
+      const before = await textHeight(text)
+      await expect(filesOf(page)).toBeHidden()
+      const drawn = await firstPicture(page, text)
+
+      await expect(filesOf(page)).toBeVisible({ timeout: 30_000 })
+      const first = await drawn()
+      await nextFrame(page)
+      const settled = await textHeight(text)
+
+      testInfo.annotations.push({
+        type: "heights",
+        description: `after a reload: ${before} ${first} ${settled}`,
+      })
+      expect(Math.abs(first - before)).toBeLessThanOrEqual(1)
+      expect(Math.abs(settled - before)).toBeLessThanOrEqual(1)
     })
   })
 }

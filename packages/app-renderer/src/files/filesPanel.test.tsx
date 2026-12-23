@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { type ReactNode, useContext } from "react"
+import { Fragment, type ReactNode, useContext } from "react"
 import { Effect, Exit, Schema, Scope } from "effect"
 import {
   BlockView,
@@ -3525,8 +3525,8 @@ describe("what the person used last in the runbook, as the Files panel comes and
     Reflect.set(globalThis, "ResizeObserver", observer)
   })
 
-  const opened = async (given: Main = {}, steps = 1) => {
-    const panel = await shown(Object.assign(given, { runbook: laidOutRunbook(steps) }))
+  const opened = async (given: Main = {}, steps = 1, content = laidOutRunbook(steps)) => {
+    const panel = await shown(Object.assign(given, { runbook: content }))
     const runbook = panel.split.querySelector<HTMLElement>(".app-main")!
     Object.defineProperty(runbook, "scrollTop", {
       configurable: true,
@@ -3620,13 +3620,156 @@ describe("what the person used last in the runbook, as the Files panel comes and
     expect(bottomOf(step())).toBeCloseTo(before)
   })
 
-  it("leaves the scroll alone where neither it nor its step is in view", async () => {
-    const { runbook } = await opened()
-    scrollTo(runbook, 400)
-    await userEvent.click(check())
-    scrollTo(runbook, 1100)
-    await show()
-    expect(scrollTop).toBe(1100)
+  describe("with neither it nor its step in view", () => {
+    const LONG = "abcdefghi ".repeat(60)
+    const range = window.Range.prototype
+    const rangeRect = range.getBoundingClientRect
+
+    beforeEach(() => {
+      const element = prototype.getBoundingClientRect
+      // A paragraph's lines hold half as many characters in the narrower column.
+      const perLine = () => (files() === "shown" ? 10 : 20)
+      prototype.getBoundingClientRect = function (this: Element) {
+        const laid = element.call(this)
+        if (!this.hasAttribute("data-lines")) return laid
+        const height = Math.ceil(this.textContent!.length / perLine()) * 20
+        return DOMRect.fromRect({ y: laid.top, height })
+      }
+      range.getBoundingClientRect = function (this: Range) {
+        const node = this.startContainer
+        if (node instanceof Element)
+          return node.firstElementChild?.getBoundingClientRect() ?? DOMRect.fromRect({})
+        const whole = node.parentElement!.getBoundingClientRect()
+        if (this.endOffset - this.startOffset !== 1) return whole
+        measured++
+        const line = Math.floor(this.startOffset / perLine())
+        return DOMRect.fromRect({ y: whole.top + line * 20, height: 20 })
+      }
+    })
+
+    afterEach(() => {
+      range.getBoundingClientRect = rangeRect
+    })
+
+    const textAt = (label: string, offset: number) => {
+      const found = document.createRange()
+      const written = screen.getByTestId(label).firstChild!
+      found.setStart(written, offset)
+      found.setEnd(written, offset + 1)
+      return found.getBoundingClientRect().top - VIEW_TOP
+    }
+
+    const paragraph = (label: string, at: number, content = LONG) => (
+      <p data-testid={label} data-at={at} data-lines="">
+        {content}
+      </p>
+    )
+
+    const page = (...parts: ReadonlyArray<ReactNode>) => (
+      <div data-runbook-page="1" data-at="0" data-tall="40000">
+        <nav className="page-bar">Chapter 1 of 2</nav>
+        {parts}
+      </div>
+    )
+
+    const kept = async (label: string, offset: number) => {
+      const before = textAt(label, offset)
+      await show()
+      expect(textAt(label, offset)).toBeCloseTo(before)
+      await hide()
+      expect(textAt(label, offset)).toBeCloseTo(before)
+    }
+
+    it("keeps the line under the chapter bar of a paragraph that starts above the view", async () => {
+      const { runbook } = await opened({}, 1, page(paragraph("long", 300)))
+      scrollTo(runbook, 400)
+      expect(textAt("long", 140)).toBe(BAR_HEIGHT)
+      await kept("long", 140)
+    })
+
+    it("keeps the same words through a hide and a show", async () => {
+      const { runbook } = await opened({}, 1, page(paragraph("long", 300)))
+      await show()
+      scrollTo(runbook, 620)
+      expect(textAt("long", 150)).toBe(BAR_HEIGHT)
+      await hide()
+      await show()
+      expect(textAt("long", 150)).toBe(BAR_HEIGHT)
+    })
+
+    it.each<[string, ReactNode]>([
+      [
+        "a list",
+        <ul key="list" data-at="300" data-tall="900">
+          <li data-at="300" data-tall="900">
+            {paragraph("found", 300)}
+          </li>
+        </ul>,
+      ],
+      [
+        "a table, past a cell that ends above the view",
+        <table key="table" data-at="300" data-tall="900">
+          <tbody data-at="300" data-tall="900">
+            <tr data-at="300" data-tall="900">
+              <td data-at="300" data-tall="900">
+                {paragraph("short", 300, "Name")}
+              </td>
+              <td data-at="300" data-tall="900">
+                {paragraph("found", 300)}
+              </td>
+            </tr>
+          </tbody>
+        </table>,
+      ],
+      [
+        "a part that has no box of its own",
+        <div key="contents" data-tall="0">
+          {paragraph("found", 300)}
+        </div>,
+      ],
+    ])("keeps the text in %s", async (_, part) => {
+      const { runbook } = await opened({}, 1, page(part))
+      scrollTo(runbook, 400)
+      await kept("found", 140)
+    })
+
+    it("keeps the first text in view under a picture", async () => {
+      const picture = <img alt="" data-at="300" data-tall="400" />
+      const { runbook } = await opened({}, 1, page(picture, paragraph("under", 700)))
+      scrollTo(runbook, 400)
+      await kept("under", 0)
+    })
+
+    it("leaves the scroll alone where no text is in view", async () => {
+      const picture = <img alt="" data-at="300" data-tall="2000" />
+      const { runbook } = await opened({}, 1, page(picture, paragraph("far", 2400)))
+      scrollTo(runbook, 400)
+      await show()
+      expect(scrollTop).toBe(400)
+    })
+
+    it("stays at the top of the page", async () => {
+      await opened({}, 1, page(paragraph("long", 100)))
+      await show()
+      expect(scrollTop).toBe(0)
+    })
+
+    it("measures few pieces of a long runbook", async () => {
+      const reads: number[] = []
+      for (const count of [10, 1000]) {
+        const parts = Array.from({ length: count }, (_, at) => (
+          <Fragment key={at}>{paragraph(`p${at}`, 300 + at * 1200)}</Fragment>
+        ))
+        const { runbook } = await opened({}, 1, page(...parts))
+        scrollTo(runbook, 400 + 1200 * (count / 2))
+        measured = 0
+        await show()
+        reads.push(measured)
+        cleanup()
+      }
+      expect(reads[1]! - reads[0]!).toBeLessThan(20)
+      expect(reads[1]).toBeLessThan(80)
+    })
   })
 
   it("comes as close as the end of the page lets it", async () => {

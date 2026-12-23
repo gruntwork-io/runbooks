@@ -1,6 +1,7 @@
 import { type RefObject, useLayoutEffect, useRef } from "react"
 import { isDrawn } from "./find/matches.ts"
-import { trackLastUsed } from "./lastUsed.ts"
+import { type Anchor, trackLastUsed } from "./lastUsed.ts"
+import { trackTopText } from "./topText.ts"
 
 const LIMIT_MILLIS = 10_000
 
@@ -48,6 +49,7 @@ export function useKeptAcross(split: RefObject<HTMLElement | null>, files: Colum
     const scroller = split.current?.querySelector<HTMLElement>(":scope > .app-main")
     if (!scroller) return
     const lastUsed = trackLastUsed(scroller)
+    const topText = trackTopText()
     // The browser may move the scroll as the column changes, before this can measure.
     let scrolledTo = scroller.scrollTop
     const scrolled = () => {
@@ -58,8 +60,12 @@ export function useKeptAcross(split: RefObject<HTMLElement | null>, files: Colum
       if (holds.get(scroller)?.() === true) return
       box.dataset.files = from
       scroller.scrollTop = scrolledTo
-      const anchor = lastUsed.anchor()
-      const heightOf = ({ element, edge }: NonNullable<typeof anchor>) =>
+      let anchor: Anchor | undefined = lastUsed.anchor()
+      if (anchor === undefined && scroller.scrollTop > 0) {
+        const text = topText(scroller)
+        anchor = text && { element: text, edge: "top" }
+      }
+      const heightOf = ({ element, edge }: Anchor) =>
         element.getBoundingClientRect()[edge] - scroller.getBoundingClientRect().top
       const before = anchor && heightOf(anchor)
       box.dataset.files = to
