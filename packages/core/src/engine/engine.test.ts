@@ -1464,6 +1464,63 @@ describe("Engine", () => {
     )
   })
 
+  it("answers agents that share sessions and open a runbook at once with one session", async () => {
+    const files = testFileSystem({ [RUNBOOK]: '<Run id="a" command="ok" />' })
+    await withEngine(
+      "",
+      { ok },
+      Effect.gen(function* () {
+        const views = yield* Effect.all([agentOpen, agentOpen, agentOpen], {
+          concurrency: "unbounded",
+        })
+        const listed = yield* listedIds
+        expect(listed).toHaveLength(1)
+        expect(views.map(({ session }) => session)).toEqual(Array(3).fill(listed[0]))
+      }),
+      "person",
+      undefined,
+      {},
+      undefined,
+      Layer.succeed(FileSystem, {
+        ...files,
+        readFileUpTo: (path, limit) => Effect.andThen(settle, files.readFileUpTo(path, limit)),
+      }),
+      "shared",
+    )
+  })
+
+  it("opens a runbook for an agent that shares sessions once the open before it, whose read never ends, is given up", async () => {
+    const reached = Effect.runSync(Deferred.make<void>())
+    let reads = 0
+    const files = testFileSystem({ [RUNBOOK]: '<Run id="a" command="ok" />' })
+    await withEngine(
+      "",
+      { ok },
+      Effect.gen(function* () {
+        const stuck = yield* Effect.forkChild(agentOpen)
+        yield* Deferred.await(reached)
+        const next = yield* Effect.forkChild(agentOpen)
+        yield* settle
+        expect(next.pollUnsafe()).toBeUndefined()
+        yield* Fiber.interrupt(stuck)
+        const { session } = yield* Fiber.join(next)
+        expect(yield* listedIds).toEqual([session])
+      }),
+      "person",
+      undefined,
+      {},
+      undefined,
+      Layer.succeed(FileSystem, {
+        ...files,
+        readFileUpTo: (path, limit) =>
+          path === RUNBOOK && reads++ === 0
+            ? Effect.andThen(Deferred.succeed(reached, undefined), Effect.never)
+            : files.readFileUpTo(path, limit),
+      }),
+      "shared",
+    )
+  })
+
   it("gives an agent an untrusted session of its own each time, unless told to share", async () => {
     await withAgentOpening(
       undefined,

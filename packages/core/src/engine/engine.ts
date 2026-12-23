@@ -580,6 +580,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             : Effect.succeed(found.review)
         }
 
+        const sharedOpens = yield* Semaphore.make(1)
         const claimed = new Set<string>()
         const naming = yield* Semaphore.make(1)
         const inUse = (name: string) =>
@@ -1070,11 +1071,15 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 origin,
                 reason: "watchReloads",
               })
-            if (origin === "agent" && options.agentOpens === "shared") {
-              const answer = yield* answeredBy(file, undefined, origin)
-              if (answer !== undefined) return { _tag: "Opened", session: answer.view() } as const
-            }
-            return yield* openRunbook(file, watch, origin, Option.none())
+            const opening = openRunbook(file, watch, origin, Option.none())
+            if (origin !== "agent" || options.agentOpens !== "shared") return yield* opening
+            return yield* sharedOpens.withPermit(
+              Effect.gen(function* () {
+                const answer = yield* answeredBy(file, undefined, origin)
+                if (answer === undefined) return yield* opening
+                return { _tag: "Opened", session: answer.view() } as const
+              }),
+            )
           }),
 
           closeSession: Effect.fn("Engine.closeSession")(function* ({ session }) {
