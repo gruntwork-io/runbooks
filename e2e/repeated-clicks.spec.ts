@@ -898,6 +898,9 @@ test("a press beside a dialog closes it, and its second click presses nothing be
   )
 })
 
+const isOutside = (box: Locator, { x, y }: Point) =>
+  box.evaluate((element, at) => !element.contains(document.elementFromPoint(at.x, at.y)), { x, y })
+
 test("a dialog that a double click opened stays through the next key that presses a button in it", async ({
   launch,
 }, testInfo) => {
@@ -912,6 +915,7 @@ test("a dialog that a double click opened stays through the next key that presse
   await press(page, 1)
   const dialog = page.getByRole("dialog", { name: "AI Agent Access" })
   await expect(dialog).toBeVisible()
+  expect(await isOutside(dialog, at)).toBe(true)
   await press(page, 2)
   const enabled = dialog.getByTestId("agent-access-enabled")
   await enabled.focus()
@@ -919,6 +923,10 @@ test("a dialog that a double click opened stays through the next key that presse
   await expect(enabled).toBeChecked()
   await page.waitForTimeout(300)
   await expect(dialog).toBeVisible()
+  const { x, y, height } = (await dialog.boundingBox())!
+  const beside = { x: x / 2, y: y + height / 2 }
+  expect(await isOutside(dialog, beside)).toBe(true)
+  await page.mouse.move(beside.x, beside.y)
   await press(page, 1)
   await expect(dialog).toHaveCount(0)
 })
