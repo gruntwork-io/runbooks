@@ -24,6 +24,9 @@ type Problem = ConfigError | ConfigWarning
 const severityOf = (problem: Problem): IssueGroup["severity"] =>
   problem._tag === "ConfigError" ? "error" : "warning"
 
+export const sameProblem = (problem: Problem): string =>
+  JSON.stringify([severityOf(problem), problem.code, problem.message, problem.location])
+
 export function groupIssues(
   problems: ReadonlyArray<Problem>,
   runbook: string,
@@ -43,7 +46,7 @@ export function groupIssues(
     const severity = severityOf(problem)
     const expected = problem._tag === "ConfigError" ? problem.expected : undefined
     const received = problem._tag === "ConfigError" ? problem.received : undefined
-    const same = JSON.stringify([severity, code, message, location])
+    const same = sameProblem(problem)
     if (seen.has(same)) continue
     seen.add(same)
     const count = problem._tag === "ConfigError" ? (problem.rest ?? 1) : 1
