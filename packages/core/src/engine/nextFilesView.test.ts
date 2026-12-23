@@ -5634,6 +5634,108 @@ describe("auto-accept", () => {
       },
     )
 
+    const opening = (
+      machine: Machine,
+      act: (rb: Commands) => ReturnType<typeof generate>,
+      available = true,
+    ) =>
+      withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* act(rb)
+          yield* rb.close
+        }),
+        { autoAccept: false },
+        machine,
+        { cipher: { available: () => available } },
+      )
+
+    /** What each file is marked as once the values change all three. */
+    const marksAfterChange = (machine: Machine) =>
+      withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.set({ main: "two", extra: "", token: "u" })
+          // A block that came back as new shows its next files only once it has run.
+          const was = yield* rb.state
+          if (was === undefined) yield* rb.start()
+          const next = yield* was === undefined ? rb.rendered() : settled(rb, was)
+          return next.files.map(({ path, edited }) => [path, edited])
+        }),
+        { autoAccept: true, editedFiles: "ask" },
+        machine,
+      )
+
+    const marked = (main: string, token = main) => [
+      ["main.txt", main],
+      ["token.txt", token],
+    ]
+
+    it("still knows its files after a session that can encrypt and another that cannot", async () => {
+      const machine = await forgotten()
+      // Closed before its files were read, so the ownership is saved as restored: with no hashes.
+      await withEngine(
+        RUNBOOK_TEXT,
+        heldOpenRead(() => Effect.void),
+        {},
+        machine,
+      )
+      await opening(machine, (rb) => Effect.andThen(rb.start(), Effect.asVoid(rb.wait)), false)
+      expect(genRows(machine, "run")).toEqual([])
+      expect<unknown>(await marksAfterChange(machine)).toEqual([
+        ["extra.txt", "untracked"],
+        ...marked("untracked"),
+      ])
+    })
+
+    const owning = async (fields: (output: string) => object) => {
+      const machine = await forgotten()
+      for (const row of machine.database.events()) {
+        if (row.block !== "gen" || row.kind !== "owned") continue
+        const { output } = JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))
+        const owned = { output: "", files: [], ...fields(output) }
+        machine.database.put({ ...row, payload: testCiphertext(JSON.stringify(owned)) })
+      }
+      return machine
+    }
+
+    it("comes back as new from a row with no output and no seed", async () => {
+      const machine = await owning(() => ({}))
+      const seen = await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.set({ extra: "" })
+          return [(yield* rb.wait).status._tag, yield* rb.state]
+        }),
+        { autoAccept: false },
+        machine,
+      )
+      expect<unknown>(seen).toEqual(["Idle", undefined])
+    })
+
+    it.each<[string, object, ReadonlyArray<ReadonlyArray<string>>]>([
+      ["", {}, marked("untracked", "wasThere")],
+      [" of a list that was cut", { cut: true }, marked("untracked")],
+    ])("knows the file a row seeds%s", async (_, cut, marks) => {
+      const machine = await owning((output) => ({ seeded: [`${output}/main.txt`], ...cut }))
+      expect<unknown>(await marksAfterChange(machine)).toEqual(marks)
+    })
+
+    it("takes a row's seed over the files of the run saved beside it, which may be cut", async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      await opening(machine, generate)
+      for (const row of machine.database.events()) {
+        if (row.block !== "gen" || row.kind !== "owned") continue
+        const { output } = JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))
+        const owned = { output: "", files: [], seeded: [`${output}/main.txt`] }
+        machine.database.put({ ...row, payload: testCiphertext(JSON.stringify(owned)) })
+      }
+      expect<unknown>(await marksAfterChange(machine)).toEqual(marked("untracked", "wasThere"))
+    })
+
     it.each([
       ["is of an older version", { version: 1 }],
       ["was saved before its script changed", { runbookHash: "another" }],
@@ -5888,14 +5990,17 @@ describe("auto-accept", () => {
 
     it("is kept for a block whose ownership is only seeded, which stays seeded", async () => {
       const machine = machineOf(RUNBOOK_TEXT)
-      await savedWithout(machine, () => Effect.void)
+      const output = await savedWithout(machine, () => Effect.void)
       await withEngine(
         RUNBOOK_TEXT,
         heldOpenRead((rb) => asAgent(rb.set({ main: "agent", extra: "" }))),
         AGENTS,
         machine,
       )
-      expect(genRows(machine, "owned")).toEqual([{ output: "", files: [], agentChange: true }])
+      const seeded = ["extra.txt", "main.txt"].map((file) => `${output}/${file}`)
+      expect(genRows(machine, "owned")).toEqual([
+        { output: "", files: [], seeded, agentChange: true },
+      ])
       await session(machine, (rb) =>
         Effect.gen(function* () {
           const next = yield* rb.rendered()

@@ -596,7 +596,7 @@ interface Owning {
   readonly kept: Keeps
 }
 
-type Written = Owning | { readonly seeded: ReadonlyArray<string> }
+type Written = Owning | { readonly seeded: ReadonlyArray<string>; readonly cut?: true }
 
 const NOTHING_OWNED: Owned = new Map()
 
@@ -629,7 +629,8 @@ const keepsIn = (written: Written | undefined, output: string): Keeps =>
   writtenIn(written, output)?.kept ?? NOTHING_KEPT
 
 const wasCut = (written: Written | undefined, output: string): boolean =>
-  writtenIn(written, output)?.cut === true
+  (written !== undefined && "seeded" in written ? written : writtenIn(written, output))?.cut ===
+  true
 
 const cutIn = (written: Written | undefined, output: string): { readonly cut?: true } =>
   wasCut(written, output) ? { cut: true } : {}
@@ -2174,21 +2175,27 @@ const savedWrittenOf = (written: Written | null, agentChange: boolean): SavedOwn
     const { output, files, cut, kept } = written
     return savedOwnedOf(output, files, cut === true, kept, agentChange)
   }
-  return agentChange ? savedOwnedOf("", NOTHING_OWNED, false, NOTHING_KEPT, agentChange) : undefined
+  const seeded = written?.seeded ?? []
+  return agentChange || seeded.length > 0
+    ? savedOwnedOf("", NOTHING_OWNED, written?.cut === true, NOTHING_KEPT, agentChange, seeded)
+    : undefined
 }
 
 const restoredWritten = (
   saved: SavedOwned | undefined,
   files: ReadonlyMap<string, FileChange["change"]>,
-): Written =>
-  saved === undefined || saved.output === ""
-    ? { seeded: Array.from(files, ([file, change]) => (change === "deleted" ? [] : [file])).flat() }
-    : {
-        output: saved.output,
-        files: new Map(saved.files),
-        kept: new Map((saved.kept ?? []).map(([at, rendered, disk]) => [at, { rendered, disk }])),
-        ...(saved.cut === true ? { cut: true as const } : {}),
-      }
+): Written => {
+  const cut = saved?.cut === true ? { cut: true as const } : {}
+  if (saved !== undefined && saved.output !== "")
+    return {
+      output: saved.output,
+      files: new Map(saved.files),
+      kept: new Map((saved.kept ?? []).map(([at, rendered, disk]) => [at, { rendered, disk }])),
+      ...cut,
+    }
+  const there = Array.from(files, ([file, change]) => (change === "deleted" ? [] : [file])).flat()
+  return { seeded: saved?.seeded ?? there, ...cut }
+}
 
 const savedResetOf = (wrote: Wrote): SavedRun => ({
   _tag: "Reset",
@@ -2200,15 +2207,16 @@ const savedResetOf = (wrote: Wrote): SavedRun => ({
 
 /** No hashes: an unsaved run may have written any of these, so no difference is known to be anyone's. */
 const wroteFromOwned = (owned: SavedOwned): Wrote | undefined => {
-  if (owned.output === "") return undefined
-  const paths = [...owned.files, ...(owned.kept ?? [])].map(([at]) =>
-    nodePath.join(owned.output, at),
-  )
+  if (owned.output === "" && owned.seeded === undefined) return undefined
+  const paths =
+    owned.output === ""
+      ? (owned.seeded ?? [])
+      : [...owned.files, ...(owned.kept ?? [])].map(([at]) => nodePath.join(owned.output, at))
   return {
     run: crypto.randomUUID(),
     files: new Map(paths.map((file) => [file, "created" as const])),
     filesTruncated: owned.cut === true,
-    written: { seeded: paths },
+    written: { seeded: paths, ...(owned.cut === true ? { cut: true as const } : {}) },
   }
 }
 
@@ -3323,7 +3331,9 @@ const openSession = Effect.fnUntraced(function* (
           agentChange !== undefined &&
           (written !== last.written || agentChange !== last.agentChange)
         ) {
-          const owned = savedWrittenOf(written, agentChange)
+          // A restored run of any task has a seed, and only one that renders reads it.
+          const rendersNone = Option.isSome(slot.runnable) && !declaresRender(slot.node)
+          const owned = savedWrittenOf(rendersNone ? null : written, agentChange)
           writeState(
             owned === undefined
               ? saver.drop(slot.id, "owned")
@@ -5335,6 +5345,7 @@ const openSession = Effect.fnUntraced(function* (
               output: read.success.output,
               files: read.success.owned,
               kept: NOTHING_KEPT,
+              ...cutIn(asked.written, read.success.output),
             })
             settleRead(index, render)
             now.kept = render
@@ -6457,7 +6468,13 @@ const openSession = Effect.fnUntraced(function* (
       }
       const output = yield* outputOf(paths)
       const owned = ownedIn(rendering.written, output)
-      turnSeed(run.slot.index, rendering.written, { output, files: owned, kept: NOTHING_KEPT })
+      const cut = cutIn(rendering.written, output)
+      turnSeed(run.slot.index, rendering.written, {
+        output,
+        files: owned,
+        kept: NOTHING_KEPT,
+        ...cut,
+      })
       const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
       yield* runner.renderOutput(block, props, reads, folder)
       const read = yield* runner.readNextFiles(

@@ -1228,6 +1228,21 @@ describe("resuming a session", () => {
     expect(many?.filesTruncated).toBe(true)
   })
 
+  it("saves no ownership for a run that renders nothing, though it lists the files it wrote", async () => {
+    const on = machine('<Run id="build" command="writes" />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("build")
+        yield* settle
+      }),
+    )
+    await start(on, Effect.andThen(open, settle))
+    expect(on.database.events().map(({ kind }) => kind)).toEqual(["run"])
+  })
+
   it("brings back which generated files the person reviewed, so one changed since shows its lines", async () => {
     const on = machine(DEPLOY)
     const generated = Effect.gen(function* () {
