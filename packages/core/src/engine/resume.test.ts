@@ -5264,6 +5264,98 @@ describe("resuming a credential", () => {
       expect(await start(on, Effect.flatMap(open, marked), { providers })).toBe(true)
     })
 
+    describe("with a second sign-in that reads the first one's outputs", () => {
+      const SECOND = `<CloudLogin id="second" account="{{ .outputs.cloud.account }}" role="Admin" />`
+      const RUNBOOK_OF_TWO = `${PINNED}\n\n${SECOND}\n\n<Run id="after" command="deploy" envFrom={["second"]} />`
+      const account = {
+        name: "account",
+        value: Redacted.make("111"),
+        sensitive: false,
+        to: ["output"],
+        file: false,
+      } as const
+      const env = Effect.succeed({ ...CLOUD_ENV, values: [...CLOUD_ENV.values, account] })
+      const givingAccount = ({ cloud: made }: { readonly cloud: () => ScriptedProvider }) => ({
+        cloud: (): ScriptedProvider => ({ ...made(), env }),
+      })
+      const both = async (upTo: "cloud" | "second" = "second") => {
+        const on = machine(RUNBOOK_OF_TWO)
+        let looks = 0
+        const detect: ScriptedProvider["detect"] = (sources, constraints) =>
+          upTo === "cloud" && looks++ > 0
+            ? Effect.never
+            : inEnvironment().detect!(sources, constraints)
+        await start(
+          on,
+          Effect.gen(function* () {
+            const rb = yield* open
+            yield* rb.trust
+            yield* rb.until(upTo, "Ready")
+            yield* settle
+          }),
+          { providers: givingAccount({ cloud: () => ({ ...inEnvironment(), detect }) }) },
+        )
+        return on
+      }
+      const checkedOf = (rb: Effect.Success<typeof open>) =>
+        Effect.map(rb.credential("second"), (view) => view.checkingSavedLogin === true)
+
+      it("counts both as done while the first is checked, and goes next to what waits for the second", async () => {
+        const on = await both()
+        const gate = Deferred.makeUnsafe<void>()
+        await start(
+          on,
+          Effect.gen(function* () {
+            const rb = yield* open
+            const { session } = rb.view
+            expect((yield* rb.credential("cloud")).credential).toEqual({ _tag: "Detecting" })
+            expect(yield* rb.status("second")).toMatchObject({ _tag: "Blocked" })
+            expect(yield* checkedOf(rb)).toBe(true)
+            const during = yield* countedIn(session)
+            expect(during).toEqual({ done: 2, next: blockId("after") })
+            expect(yield* listedNow).toMatchObject({ done: 2, next: "after" })
+            yield* Deferred.succeed(gate, undefined)
+            yield* rb.until("second", "Ready")
+            expect(yield* checkedOf(rb)).toBe(false)
+            expect(yield* countedIn(session)).toEqual(during)
+          }),
+          {
+            providers: givingAccount(held(gate, { saved: cloud(({ kind }) => kind === "values") })),
+          },
+        )
+      })
+
+      it("counts neither once the first one's saved login is refused", async () => {
+        const on = await both()
+        const gate = Deferred.makeUnsafe<void>()
+        await start(
+          on,
+          Effect.gen(function* () {
+            const rb = yield* open
+            expect(yield* checkedOf(rb)).toBe(true)
+            yield* Deferred.succeed(gate, undefined)
+            yield* eventually(marked(rb), (now) => !now)
+            expect(yield* checkedOf(rb)).toBe(false)
+            expect(yield* countedIn(rb.view.session)).toEqual({ done: 0, next: blockId("cloud") })
+          }),
+          { providers: givingAccount(held(gate, { saved: findsNothing })) },
+        )
+      })
+
+      it("goes next to the second when only the first was signed in", async () => {
+        const on = await both("cloud")
+        await start(
+          on,
+          Effect.gen(function* () {
+            const rb = yield* open
+            expect(yield* checkedOf(rb)).toBe(false)
+            expect(yield* countedIn(rb.view.session)).toEqual({ done: 1, next: blockId("second") })
+          }),
+          { providers: givingAccount(held(Deferred.makeUnsafe())) },
+        )
+      })
+    })
+
     it("counts no sign-in that wasn't done when the session was saved", async () => {
       const on = machine(PINNED)
       const looks = { cloud: () => ({ ...inEnvironment(), detect: () => Effect.never }) }
