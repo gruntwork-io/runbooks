@@ -61,10 +61,9 @@ export const versionCommands =
       _tag: "Action",
       id: "copyVersion",
       group: "Help",
-      label: `Runbooks v${version}`,
+      label: `Copy Version (v${version})`,
       icon: Info,
-      keywords: ["version", "about", "copy"],
-      hint: "Copy",
+      keywords: ["version", "about", "copy", `Runbooks v${version}`],
       run: () => {
         Effect.runFork(
           Effect.flatMap(

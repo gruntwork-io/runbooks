@@ -6,6 +6,7 @@ import {
   DocumentView,
   type EngineClient,
   SessionSummary,
+  TrustState,
   type WindowCommand,
   WINDOW_COMMANDS,
 } from "@runbooks/core/protocol"
@@ -49,6 +50,9 @@ const { CommandPalette } = await import("./palette.tsx")
 const { placesOf } = await import("./runbookRows.ts")
 const { makeWindowCommands, WindowCommandsContext } = await import("./windowCommands.ts")
 const { customCaCommands, makeDialogOpener } = await import("../system/customCaDialog.tsx")
+const { agentAccessOf } = await import("../agentAccess/control.ts")
+const { pageSources } = await import("../pageSources.ts")
+const { makeRunLogStore } = await import("../logs/runLog.ts")
 afterEach(cleanup)
 
 const VIEW = { settings: SETTINGS, file: "/home/settings.json", problems: [] }
@@ -270,12 +274,94 @@ describe("the palette's dialog", () => {
   })
 })
 
+describe("a command's old name, typed whole", () => {
+  it("finds the command by its new name", async () => {
+    const user = userEvent.setup()
+    const engine = engineOf(welcomeMain())
+    const commands = await windowOver(
+      welcomeMain(),
+      pageSources({
+        customCa: makeDialogOpener(),
+        agentAccess: agentAccessOf(engine),
+        version: "0.31.0",
+      }),
+    )
+    const sessionId = Schema.decodeUnknownSync(SessionSummary.fields.session)("s-1")
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(),
+      trust: Schema.decodeUnknownSync(TrustState)({
+        trusted: true,
+        remembered: true,
+        hash: `sha256:${"0".repeat(64)}`,
+      }),
+    })
+    const files = (shown: boolean) => ({
+      shown,
+      press: () => {},
+      badge: undefined,
+      revealRunbook: () => {},
+    })
+    act(() => {
+      commands.publish("navigation", {
+        pages: {
+          noun: "chapter",
+          names: ["One", "Two"],
+          current: 0,
+          shown: 0,
+          indices: [0, 1],
+          goTo: () => {},
+        },
+        showHidden: () => false,
+      })
+      commands.publish("allRows", () => [sectionRow(0, "Deploy")])
+      commands.publish("logs", { live, store: makeRunLogStore(engine, sessionId, live) })
+      commands.publish("files", files(false))
+      commands.publish("trust", { live, forget: () => Effect.void })
+    })
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    const finds = async (typed: string, name: string) => {
+      await user.clear(screen.getByRole("combobox"))
+      await user.type(screen.getByRole("combobox"), typed)
+      expect(
+        options().some((option) => option?.startsWith(name)),
+        `${typed}: ${options().join(", ")}`,
+      ).toBe(true)
+    }
+    for (const [typed, name] of [
+      ["go to chapter", "Go to Chapter…"],
+      ["jump to section", "Jump to Section or Step…"],
+      ["download logs (raw)", "Download All Logs (Text)"],
+      ["raw", "Download All Logs (Text)"],
+      ["download logs (json)", "Download All Logs (JSON)"],
+      ["forget trust in this runbook and its saved sessions", "Stop Trusting This Runbook"],
+      ["forget", "Stop Trusting This Runbook"],
+      ["runbooks v0.31.0", "Copy Version (v0.31.0)"],
+      ["open documentation", "Documentation"],
+      ["learn more", "Documentation"],
+      ["learn", "Documentation"],
+      ["report an issue", "Report an Issue"],
+      ["report issue", "Report an Issue"],
+      ["rename session", "Rename Session"],
+      ["reset session", "Start New Session"],
+      ["reset", "Start New Session"],
+      ["show generated files", "Show Files"],
+      ["generated", "Show Files"],
+      ["find in page", "Find in Runbook…"],
+    ] as const)
+      await finds(typed, name)
+    act(() => commands.publish("files", files(true)))
+    await finds("hide generated files", "Hide Files")
+  })
+})
+
 describe("the palette's commands with no runbook open", () => {
   it("are Open Runbook…, Open from URL…, Switch Session…, the theme, instruction mode, auto-accept, the choice for a file the person changed, the runbooks command and help, by group, and none that needs a runbook", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     await user.keyboard("{Control>}k{/Control}")
-    expect(groups()).toEqual(["Runbook", "Appearance", "Command line", "Help"])
+    expect(groups()).toEqual(["Runbook", "Preferences", "Command line", "Help"])
     expect(options()).toEqual([
       "Open Runbook…Ctrl+O",
       "Open from URL…Ctrl+Shift+O",
@@ -293,8 +379,8 @@ describe("the palette's commands with no runbook open", () => {
       "Actual SizeCtrl+0",
       "Install 'runbooks' Command in PATH",
       "Uninstall 'runbooks' Command from PATH…",
-      "Open documentation",
-      "Report an issue",
+      "Documentation",
+      "Report an Issue",
     ])
     expect(
       within(screen.getByRole("dialog", { name: "Command Palette" }))
@@ -345,7 +431,7 @@ describe("the palette's commands with no runbook open", () => {
     await streamSettings(main)
     await user.keyboard("{Control>}k{/Control}")
     expect(options()).toContain("Turn off Auto-accept")
-    expect(rowsOf("Appearance").filter((row) => row?.startsWith("For a file"))).toEqual([
+    expect(rowsOf("Preferences").filter((row) => row?.startsWith("For a file"))).toEqual([
       "For a file you changed: Always use the template'scurrent",
       "For a file you changed: Always use mine",
       "For a file you changed: Ask me",
@@ -636,28 +722,28 @@ describe("the Header menu", () => {
         ],
       )
     expect(checked()).toEqual([
-      ["Light", "false", false],
-      ["Dark", "false", false],
-      ["System", "false", false],
       ["Always use the template'sdefault", "false", true],
       ["Always use mine", "false", true],
       ["Ask me", "false", true],
-      ["Instruction mode", "false", true],
+      ["Light", "false", false],
+      ["Dark", "false", false],
+      ["System", "false", false],
       ["Auto-accept", "false", true],
+      ["Instruction mode", "false", true],
     ])
     await user.keyboard("{Escape}")
 
     await streamSettings(main)
     await user.click(screen.getByRole("button", { name: "Menu" }))
     expect(checked()).toEqual([
-      ["Light", "false", false],
-      ["Dark", "false", false],
-      ["System", "true", false],
       ["Always use the template'sdefault", "true", false],
       ["Always use mine", "false", false],
       ["Ask me", "false", false],
-      ["Instruction mode", "false", false],
+      ["Light", "false", false],
+      ["Dark", "false", false],
+      ["System", "true", false],
       ["Auto-accept", "true", false],
+      ["Instruction mode", "false", false],
     ])
     await user.click(screen.getByRole("menuitemradio", { name: "Dark" }))
     await user.click(screen.getByRole("button", { name: "Menu" }))
@@ -697,7 +783,7 @@ describe("a package's commands in the Header menu", () => {
     })
     const fake: CommandSource = () => [
       action("switchSession", "Runbook", "Session"),
-      action("customCa", "Runbook", "Connections"),
+      action("customCa", "Runbook", "Preferences"),
       action("downloadLogsRaw", "Help", "Logs"),
       action("openFromUrl", "Runbook", undefined),
     ]
@@ -711,14 +797,13 @@ describe("a package's commands in the Header menu", () => {
     ).toEqual([
       "Command Palette…Ctrl+K",
       "separator",
-      "downloadLogsRaw…",
       "separator",
       "switchSession…",
       "separator",
+      "separator",
       "customCa…",
       "separator",
-      "separator",
-      "separator",
+      "downloadLogsRaw…",
     ])
     await user.click(screen.getByRole("menuitem", { name: "switchSession…" }))
     await waitFor(() => expect(ran).toEqual(["switchSession with the menu closed"]))
@@ -1056,7 +1141,7 @@ describe("the palette in the window, over a runbook in chapters", () => {
     await focused()
     expect(options()).toContain("Jump to Section or Step…3 sections")
     expect(findTextRanges(globalThis.document.body, "Jump to Section")).toEqual([])
-    expect(findTextRanges(globalThis.document.body, "Find in page")).toEqual([])
+    expect(findTextRanges(globalThis.document.body, "Find in Runbook")).toEqual([])
     expect(palette()?.getAttribute("aria-describedby")).not.toBeNull()
     expect(findTextRanges(globalThis.document.body, "Command Palette").length).toBe(0)
     expect(findTextRanges(globalThis.document.body, "Search for a command").length).toBe(0)
@@ -1249,7 +1334,7 @@ describe("the palette's places in a runbook", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands)
     await openBy(commands)
-    expect(groups()).toEqual(["Runbook", "Navigate", "Appearance", "Command line", "Help"])
+    expect(groups()).toEqual(["Runbook", "Navigate", "Preferences", "Command line", "Help"])
     expect(rowsOf("Navigate").slice(0, 2)).toEqual([
       "Go to Part…2 parts",
       "Jump to Section or Step…4 sections",
@@ -1568,7 +1653,7 @@ describe("the rows the palette lists for what is typed", () => {
   })
 
   it.each([
-    ["repotr", "Report an issue"],
+    ["repotr", "Report an Issue"],
     ["opne", "Open Runbook…Ctrl+O"],
     ["chpater", "Go to Chapter…3 chapters"],
   ])("start with the command meant when two letters are swapped: %s", async (typed, first) => {

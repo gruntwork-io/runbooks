@@ -1092,3 +1092,99 @@ test.describe("Command palette finds every chapter, section and step", () => {
     )
   })
 })
+
+test.describe("Command palette and Menu, the names and groups", () => {
+  let page: Page
+  let app: ElectronApplication
+
+  test.beforeEach(async ({ launch }, testInfo) => {
+    ;({ app, page } = await launch({ args: [written(testInfo.outputPath("runbook"))] }))
+    await expect(runbookHeading(page, "Command palette")).toBeVisible({ timeout: 60_000 })
+  })
+
+  test("finds each renamed command by its old name, typed whole", async () => {
+    await openPalette(page)
+    for (const [typed, name] of [
+      ["reset session", "Start New Session"],
+      ["reset", "Start New Session"],
+      ["learn more", "Documentation"],
+      ["learn", "Documentation"],
+      ["open documentation", "Documentation"],
+      ["report issue", "Report an Issue"],
+      ["show generated files", "Show Files"],
+      ["generated", "Show Files"],
+      ["download logs (raw)", "Download All Logs (Text)"],
+      ["raw", "Download All Logs (Text)"],
+      ["download logs (json)", "Download All Logs (JSON)"],
+      ["find in page", "Find in Runbook…"],
+      ["runbooks v", "Copy Version"],
+    ] as const) {
+      await palette(page).getByRole("combobox").fill(typed)
+      await expect(
+        palette(page).getByRole("option").filter({ hasText: name, hasNotText: '"' }),
+        typed,
+      ).toBeVisible()
+    }
+  })
+
+  test("goes through the themes by the arrows, with the ring in view, at 1024x600", async () => {
+    await resizeMainWindow(app, 1024, 600)
+    await page.getByRole("button", { name: "Menu" }).focus()
+    await page.keyboard.press("Enter")
+    const theme = (name: string) => page.getByRole("menuitemradio", { name, exact: true })
+    const instruction = page.getByRole("menuitemcheckbox", { name: "Instruction mode" })
+    const row = (name: string) => page.getByRole("menuitem", { name })
+    const reached = async (item: Locator) => {
+      await expect(item).toBeFocused()
+      await expect(item).toBeInViewport({ ratio: 1 })
+    }
+    const ringed = async (name: string) => {
+      await reached(theme(name))
+      await expect(theme(name)).not.toHaveCSS("box-shadow", "none")
+    }
+    const focused = () => page.evaluate(() => document.activeElement?.textContent)
+    await reached(row("Command Palette…"))
+    for (let at = await focused(); at !== "Light"; at = await focused()) {
+      await page.keyboard.press("ArrowDown")
+      await expect.poll(focused).not.toBe(at)
+    }
+
+    await expect(page.getByRole("group", { name: "Theme" })).toBeVisible()
+    await expect(theme("System")).toHaveAttribute("aria-checked", "true")
+    await expect(instruction).toHaveAccessibleDescription(
+      "Show commands to run yourself. Runbooks runs nothing.",
+    )
+
+    await expect(theme("System")).toHaveCSS("font-weight", "700")
+    await expect(theme("Light")).toHaveCSS("font-weight", "400")
+    await expect(theme("Light")).toHaveCSS("border-top-width", "1px")
+    const line = page.getByText("Show commands to run yourself. Runbooks runs nothing.")
+    await expect(line).toHaveCSS("font-size", "12px")
+    const menuScrolls = () =>
+      page.getByRole("menu").evaluate((menu) => menu.scrollHeight > menu.clientHeight)
+    expect(await menuScrolls()).toBe(true)
+
+    await ringed("Light")
+    for (const name of ["Dark", "System"]) {
+      await page.keyboard.press("ArrowDown")
+      await ringed(name)
+    }
+    await page.keyboard.press("ArrowDown")
+    await reached(instruction)
+    await page.keyboard.press("ArrowDown")
+    await reached(row("Custom CA Certificate…"))
+    await page.keyboard.press("ArrowUp")
+    await reached(instruction)
+    for (const name of ["System", "Dark"]) {
+      await page.keyboard.press("ArrowUp")
+      await ringed(name)
+    }
+    for (let press = 0; press < 2; press++) await page.keyboard.press("ArrowRight")
+    await ringed("System")
+    for (let press = 0; press < 3; press++) await page.keyboard.press("ArrowLeft")
+    await ringed("Light")
+    for (let held = 0; held < 3; held++) await page.keyboard.down("ArrowRight")
+    await page.keyboard.up("ArrowRight")
+    await ringed("System")
+  })
+})

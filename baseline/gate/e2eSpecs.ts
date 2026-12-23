@@ -1620,7 +1620,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/system.spec.ts",
-        test: "File > Open from URL…, Switch Session… and Rename Session… open what they name",
+        test: "File > Open from URL…, Switch Session… and Rename Session open what they name",
         asserts: 'await expect(page.getByRole("textbox", { name: "Session name" })).toBeFocused()',
       },
       {

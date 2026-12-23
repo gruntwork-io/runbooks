@@ -16,9 +16,16 @@ export const trustCommands: CommandSource = ({ trust }) => {
       _tag: "Action",
       id: "forgetTrust",
       group: "Runbook",
-      label: "Forget trust in this runbook and its saved sessions",
+      label: "Stop Trusting This Runbook",
+      hint: "This session stays trusted",
       icon: ShieldOff,
-      keywords: ["trust until it changes", "remembered", "ask again"],
+      keywords: [
+        "trust until it changes",
+        "remembered",
+        "ask again",
+        "forget",
+        "forget trust in this runbook and its saved sessions",
+      ],
       unlisted: !remembered,
       disabled: !remembered,
       run: () => {

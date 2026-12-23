@@ -176,12 +176,12 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
     {
       menu: "Help",
       section: "links",
-      item: { label: "Learn More", click: () => actions.openInBrowser(DOCS_URL) },
+      item: { label: "Documentation", click: () => actions.openInBrowser(DOCS_URL) },
     },
     {
       menu: "Help",
       section: "links",
-      item: { label: "Report Issue", click: () => actions.openInBrowser(ISSUES_URL) },
+      item: { label: "Report an Issue", click: () => actions.openInBrowser(ISSUES_URL) },
     },
   ]
 }

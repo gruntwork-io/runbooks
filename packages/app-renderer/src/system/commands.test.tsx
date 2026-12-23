@@ -141,7 +141,7 @@ describe("the palette's version row", () => {
         version: "0.31.0",
       }),
     )
-    expect(groupRows("Help").at(-1)).toBe("Runbooks v0.31.0Copy")
+    expect(groupRows("Help").at(-1)).toBe("Copy Version (v0.31.0)")
     await user.keyboard("version{Enter}")
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(written).toEqual(["0.31.0"]))

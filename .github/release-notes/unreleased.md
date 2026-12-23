@@ -76,6 +76,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 ## ✨ New Features
 
 - The command palette finds every chapter, section and step of the runbook, whichever chapter you are on, and a chapter by its number, such as "chapter 5". **Jump to section** is now **Jump to Section or Step…** and lists every section and step, and **Go to chapter…** is now **Go to Chapter…**. [Docs](https://runbooks.gruntwork.io/intro/ui_tour/)
+- Some commands have new names: **Download All Logs (Text)** and **Download All Logs (JSON)** (before, **Download logs (Raw)** and **(JSON)**), **Stop Trusting This Runbook** (before, **Forget trust in this runbook and its saved sessions**), **Copy Version**, **Documentation** (before, **Open documentation**, and **Help > Learn More**), **Report an Issue** and **File > Rename Session**. The command palette still finds each by its old name. The **Menu** has one **Preferences** group, with the theme as three buttons, **Instruction mode** with a line that says what it does, **Custom CA Certificate…** and **AI Agent Access…**, and the palette has a group of the same name. [Docs](https://runbooks.gruntwork.io/intro/ui_tour/)
 
 ### Also new
 

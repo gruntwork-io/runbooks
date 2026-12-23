@@ -47,15 +47,13 @@ export const COMMAND_GROUPS = [
   "Runbook",
   "Navigate",
   "Logs",
-  "Appearance",
-  "Certificates",
+  "Preferences",
   "Command line",
   "Help",
 ] as const
 export type CommandGroup = (typeof COMMAND_GROUPS)[number]
 
-export const HEADER_MENU_SECTIONS = ["Runbook", "Logs", "Session", "Connections"] as const
-export type HeaderMenuSection = (typeof HEADER_MENU_SECTIONS)[number]
+export type HeaderMenuSection = "Runbook" | "Session" | "Preferences" | "Logs"
 
 interface Listed {
   readonly id: string
@@ -193,7 +191,7 @@ const windowCommands: CommandSource = (window) => [
   {
     _tag: "Action",
     id: "preferences",
-    group: "Appearance",
+    group: "Preferences",
     label: "Preferences…",
     icon: Settings2,
     unlisted: true,
@@ -307,7 +305,7 @@ const findCommands: CommandSource = ({ navigation }) => {
     group: "Navigate",
     label: "Find in Runbook…",
     icon: SearchIcon,
-    keywords: ["search"],
+    keywords: ["search", "find in page"],
     shortcut: shortcutOf("F"),
     headerMenu: "Runbook",
     disabled: !runbookOpen,
@@ -354,7 +352,7 @@ const zoomCommands: CommandSource = ({ engine, zoomPercent }) =>
   ZOOMS.map(({ command, label, icon, keywords, key }): Action => ({
     _tag: "Action",
     id: command,
-    group: "Appearance",
+    group: "Preferences",
     label:
       command === "actualSize" && zoomPercent !== 100 ? `${label} (now ${zoomPercent}%)` : label,
     icon,
@@ -367,7 +365,7 @@ const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
   ...THEMES.map(({ value, name, icon, keywords }): Action => ({
     _tag: "Action",
     id: `theme${name}`,
-    group: "Appearance",
+    group: "Preferences",
     label: `Theme: ${name}`,
     icon,
     keywords,
@@ -377,7 +375,7 @@ const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
   {
     _tag: "Action",
     id: "instructionMode",
-    group: "Appearance",
+    group: "Preferences",
     label: `${settings?.instructionMode === true ? "Turn off" : "Turn on"} ${INSTRUCTION_MODE_NAME}`,
     icon: ListChecks,
     keywords: ["mode", "interactive", "copy"],
@@ -387,7 +385,7 @@ const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
   {
     _tag: "Action",
     id: "autoAccept",
-    group: "Appearance",
+    group: "Preferences",
     label: `${settings?.autoAccept === true ? "Turn off" : "Turn on"} ${AUTO_ACCEPT_NAME}`,
     icon: Zap,
     keywords: ["template", "files", "write", "accept"],
@@ -397,7 +395,7 @@ const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
   ...EDITED_FILES.map(({ value, name, icon, keywords }): Action => ({
     _tag: "Action",
     id: `editedFiles${capitalized(value)}`,
-    group: "Appearance",
+    group: "Preferences",
     label: `${EDITED_FILES_NAME}: ${name}`,
     icon,
     keywords,
@@ -412,18 +410,18 @@ const helpCommands: CommandSource = ({ openInBrowser }) => [
     _tag: "Action",
     id: "documentation",
     group: "Help",
-    label: "Open documentation",
+    label: "Documentation",
     icon: BookOpen,
-    keywords: ["help", "learn", "guide"],
+    keywords: ["help", "learn", "guide", "open documentation", "learn more"],
     run: () => openInBrowser(DOCS_URL),
   },
   {
     _tag: "Action",
     id: "reportIssue",
     group: "Help",
-    label: "Report an issue",
+    label: "Report an Issue",
     icon: Bug,
-    keywords: ["bug", "feedback", "github"],
+    keywords: ["bug", "feedback", "github", "report issue"],
     run: () => openInBrowser(ISSUES_URL),
   },
 ]

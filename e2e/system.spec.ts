@@ -275,7 +275,7 @@ test.describe("the application menu", () => {
     )
   })
 
-  test("File > Open from URL…, Switch Session… and Rename Session… open what they name", async ({
+  test("File > Open from URL…, Switch Session… and Rename Session open what they name", async ({
     launch,
   }, testInfo) => {
     const dir = writeRunbook(testInfo, "menu", "# Menu runbook\n\nFor the File menu.\n")
@@ -298,25 +298,25 @@ test.describe("the application menu", () => {
     await page.keyboard.press("Escape")
     await expect(sessions).toBeHidden()
 
-    await clickMenuItem(app, ["File", "Rename Session…"])
+    await clickMenuItem(app, ["File", "Rename Session"])
     await expect(page.getByRole("textbox", { name: "Session name" })).toBeFocused()
   })
 
-  test("Help > Report Issue opens the issue tracker in the browser", async ({ launch }) => {
+  test("Help > Report an Issue opens the issue tracker in the browser", async ({ launch }) => {
     const { app, page } = await launch()
     await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
     const opened = await recordOpened(app)
 
-    await clickMenuItem(app, ["Help", "Report Issue"])
+    await clickMenuItem(app, ["Help", "Report an Issue"])
     await expect.poll(opened).toEqual([ISSUES_URL])
   })
 
-  test("Help > Learn More opens the docs in the browser", async ({ launch }) => {
+  test("Help > Documentation opens the docs in the browser", async ({ launch }) => {
     const { app, page } = await launch()
     await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
     const opened = await recordOpened(app)
 
-    await clickMenuItem(app, ["Help", "Learn More"])
+    await clickMenuItem(app, ["Help", "Documentation"])
     await expect.poll(opened).toEqual([DOCS_URL])
   })
 })

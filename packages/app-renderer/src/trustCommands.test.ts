@@ -37,13 +37,14 @@ function showing(trust: Record<string, unknown>) {
   return { commands, listed, forgets: () => forgets }
 }
 
-describe("Forget trust in this runbook and its saved sessions", () => {
-  it("says, in its label, that it forgets the trust the runbook's saved sessions keep too", () => {
+describe("Stop Trusting This Runbook", () => {
+  it("has that name, and says at its right that this session stays trusted", () => {
     const { commands } = showing({ trusted: true, remembered: true })
     const forget = commands.commands(commands.now()).find(({ id }) => id === "forgetTrust")
-    expect(forget?._tag === "Action" ? forget.label : undefined).toBe(
-      "Forget trust in this runbook and its saved sessions",
-    )
+    expect(forget?._tag === "Action" ? [forget.label, forget.hint] : undefined).toEqual([
+      "Stop Trusting This Runbook",
+      "This session stays trusted",
+    ])
   })
 
   it("is listed, and runs, while the shown session's trust is remembered: it asks to forget it", () => {
