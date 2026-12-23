@@ -17,7 +17,9 @@ test.describe("a runbook that would take seconds to read", () => {
     )
     const { page, mainOutput } = await launch({ args: [file] })
     await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    await expect(notice(page, file)).toContainText("Line 3Move the values of the")
+    await expect(notice(page, file)).toContainText(
+      `${path.basename(file)}, line 3Move the values of the`,
+    )
     await expect
       .poll(mainOutput)
       .toContain(
@@ -30,7 +32,9 @@ test.describe("a runbook that would take seconds to read", () => {
     fs.writeFileSync(file, `# Slow\n\n${"- x\n".repeat(6_000)}`)
     const { page, output } = await launch({ args: [file] })
     await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    await expect(notice(page, file)).toContainText("Line 5003Split the runbook:")
+    await expect(notice(page, file)).toContainText(
+      `${path.basename(file)}, line 5003Split the runbook:`,
+    )
     await expect
       .poll(output)
       .toContain(`${file}:5003:1: Split the runbook: it may hold at most 5,000 list items.`)
@@ -42,7 +46,9 @@ test.describe("a runbook that would take seconds to read", () => {
     fs.writeFileSync(file, `# Inventory\n\n${head}${"| a | b | c | d | e |\n".repeat(600)}`)
     const { page, output } = await launch({ args: [file] })
     await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    await expect(notice(page, file)).toContainText("Line 503Split the runbook:")
+    await expect(notice(page, file)).toContainText(
+      `${path.basename(file)}, line 503Split the runbook:`,
+    )
     await expect
       .poll(output)
       .toContain(

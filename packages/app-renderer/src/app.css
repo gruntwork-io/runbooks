@@ -1422,6 +1422,30 @@
     @apply mt-px size-3.5 shrink-0;
   }
 
+  .auth-contents {
+    @apply contents;
+  }
+  :where(.auth-contents > *) {
+    @apply mb-3;
+  }
+  .auth-holds {
+    @apply grid grid-cols-1;
+  }
+  .auth-holds > * {
+    grid-area: 1 / 1;
+  }
+  .auth-holds > .auth-leaving {
+    @apply self-start justify-self-start;
+  }
+  .block .auth-over {
+    @apply absolute m-0 flex h-8 items-center;
+  }
+  .auth-leaving {
+    @apply inline-flex items-center gap-2 text-sm font-semibold text-info;
+  }
+  .auth-leaving > svg {
+    @apply size-4 shrink-0;
+  }
   .auth-tabs {
     @apply mb-4 flex gap-1 border-b border-warning/30;
   }

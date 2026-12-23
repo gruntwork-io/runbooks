@@ -32,6 +32,7 @@ export interface FakeLogin {
   readonly values?: { readonly [part: string]: string }
   readonly foundTargets?: { readonly [level: string]: string | null }
   readonly bearer?: true
+  readonly signOutMillis?: number
 }
 
 export interface FakeFieldDefault {
@@ -1393,6 +1394,8 @@ export const fakeCredentialPlugin =
 
       const signOut = (config: Configured) =>
         Effect.gen(function* () {
+          const wait = signedIn?.login.signOutMillis
+          if (wait !== undefined) yield* Effect.sleep(wait)
           signedIn = undefined
           const files = yield* FileSystem
           yield* files.rm(path.join(config.stateDir, CREDENTIALS_FILE), { force: true }).pipe(

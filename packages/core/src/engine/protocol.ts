@@ -795,6 +795,7 @@ const viewKeys = {
   targetNoun: Schema.optionalKey(TargetNoun),
   /** The login saved with the session is checked again, or waits for the sign-ins it reads to be. The block isn't signed in yet, and what needs it still waits. */
   checkingSavedLogin: Schema.optionalKey(Schema.Literal(true)),
+  signingOut: Schema.optionalKey(Schema.Literal(true)),
   credentialActions: Schema.optionalKey(
     Schema.NonEmptyArray(
       Schema.Literals([...APPROVED_CREDENTIAL_ACTIONS, ...NEVER_WAITING_CREDENTIAL_ACTIONS]),
@@ -872,6 +873,7 @@ export const BlockView = everyClass(
         "credential",
         "targetNoun",
         "checkingSavedLogin",
+        "signingOut",
         "credentialActions",
         "filesOnDisk",
       ]),
@@ -1420,7 +1422,10 @@ const NotAllowedState = Schema.Literals([
 export const ActResult = Schema.Union([
   Schema.TaggedStruct("Accepted", {}),
   Schema.TaggedStruct("AwaitingApproval", { approval: ApprovalId }),
-  Schema.TaggedStruct("NotAllowed", { state: NotAllowedState }),
+  Schema.TaggedStruct("NotAllowed", {
+    state: NotAllowedState,
+    signingOut: Schema.optionalKey(Schema.Literal(true)),
+  }),
   Schema.TaggedStruct("NotOffered", {
     field: Schema.Literals(["method", "level", "id", "role"]),
     value: Schema.NullOr(Schema.String),
@@ -1537,6 +1542,7 @@ export const ReloadFilesResult = Schema.Union([
   Schema.TaggedStruct("Reloaded", {}),
   Schema.TaggedStruct("NotShown", {}),
   Schema.TaggedStruct("Running", { blocks: Schema.NonEmptyArray(BlockId) }),
+  Schema.TaggedStruct("Invalid", { errors: Schema.NonEmptyArray(ConfigError) }),
 ])
 export type ReloadFilesResult = typeof ReloadFilesResult.Type
 

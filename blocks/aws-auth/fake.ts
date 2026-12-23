@@ -285,6 +285,15 @@ export const AWS_FAKE: FakeScript = {
       values: { accessKeyId: "AKIAFAKE0001" },
     },
     {
+      token: "fake-aws-slow-secret-0001",
+      principal: "arn:aws:iam::111111111111:user/fake-slow",
+      kind: "user",
+      targets: { account: "111111111111", role: null },
+      fixedTargets: true,
+      values: { accessKeyId: "AKIAFAKESLOW0001" },
+      signOutMillis: 3000,
+    },
+    {
       token: "fake-aws-role-0001",
       principal: "arn:aws:sts::111111111111:assumed-role/Admin/fake-session",
       kind: "role",

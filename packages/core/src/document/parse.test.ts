@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
+import { posix } from "node:path"
 import { Effect, Result, Schema, Stream } from "effect"
 import {
   ONLY_MARKS_DONE,
@@ -15,7 +16,7 @@ import {
   PermissionBits,
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
-import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
+import { blocksOf, isAlias, isChooser, type Registry } from "@runbooks/blocks-core/registry"
 import * as saidModule from "../domain/boilerplate/said.ts"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
 import { LOG_CHANNELS } from "../domain/exec/logChannels.ts"
@@ -98,6 +99,12 @@ const parsed = (source: string): RunbookDocument => {
   const result = parse(source)
   if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
   return result.document
+}
+
+const refusedParse = (source: string) => {
+  const result = parse(source)
+  if (result._tag !== "Invalid") throw new Error("the runbook was not refused")
+  return result
 }
 
 const errors = (source: string): ReadonlyArray<ConfigError> => {
@@ -2400,15 +2407,11 @@ describe("parseRunbook", () => {
       const [error, ...rest] = errors(source(over))
       expect(rest).toEqual([])
       expect(error).toMatchObject({
-        code: "badProp",
+        code: "nameTooLong",
         message: `the id "${cut}" of <Run> is 101 characters long, and can have at most 100.`,
         location: { block: { tag: "Run", id: cut }, prop: "id", span: { start: { line: 2 } } },
       })
-      expect(parsed(source(over)).blocks.map((node) => node._tag)).toEqual([
-        "Misconfigured",
-        "Configured",
-        "Configured",
-      ])
+      expect(parse(source(over))._tag).toBe("Invalid")
     })
 
     it("refuses each output a block declares, and nothing that reads one has an error of its own", () => {
@@ -2421,17 +2424,135 @@ describe("parseRunbook", () => {
       const said = (name: string) =>
         `the name of the output "${name}" of <Run> is 101 characters long, and can have at most 100.`
       expect(brief(errors(source(over)))).toEqual([
-        ["badProp", 1, said(cut)],
-        ["badProp", 1, said(`x${cut.slice(1)}`)],
+        ["nameTooLong", 1, said(cut)],
+        ["nameTooLong", 1, said(`x${cut.slice(1)}`)],
       ])
     })
 
     it("refuses a long output's name beside another wrong prop of the block", () => {
       const source = `<Run id="a" command={5} outputs={["${over}"]} />`
-      expect(errors(source).map((error) => error.message)).toEqual([
-        `the name of the output "${cut}" of <Run> is 101 characters long, and can have at most 100.`,
-        "the `command` prop of <Run>: Expected string",
+      expect(brief(errors(source))).toEqual([
+        [
+          "nameTooLong",
+          1,
+          `the name of the output "${cut}" of <Run> is 101 characters long, and can have at most 100.`,
+        ],
+        ["badProp", 1, "the `command` prop of <Run>: Expected string"],
       ])
+    })
+
+    const Path = Schema.Struct({ path: RunbookPath })
+    const fileForm = defineForm({
+      name: "FileForm",
+      since: "0.1.0",
+      class: "form",
+      props: Path,
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: (p) => [p.path],
+      outputs: () => ({}),
+      fields: () => Effect.succeed(toyFormSpec([])),
+    })
+    const READING: Registry = {
+      ...TOY_REGISTRY,
+      FileForm: fileForm,
+      FolderForm: defineForm({ ...fileForm, name: "FolderForm" }),
+    }
+    const named = (tag: string, block: string, path: string) =>
+      `<${tag} id="${block}" path="${path}" />`
+    const config = (...names: ReadonlyArray<string>) =>
+      ["variables:", ...names.map((name) => `  - name: ${name}`)].join("\n")
+    const refusedWith = (
+      blocks: ReadonlyArray<string>,
+      files: Readonly<Record<string, readonly [string, string]>>,
+    ) =>
+      configErrors(
+        parseRunbook(
+          blocks.join("\n\n"),
+          READING,
+          { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+          new Map(
+            Object.entries(files).map(([namedAs, [path, text]]): [RunbookPath, FileFact] => [
+              toPath(namedAs),
+              {
+                _tag: "Found",
+                hash: toHash(`sha256:${"0".repeat(64)}`),
+                texts: [
+                  {
+                    path,
+                    text,
+                    bytes: new TextEncoder().encode(text),
+                    mode: PermissionBits.make(0o644),
+                  },
+                ],
+              },
+            ]),
+          ),
+        ),
+      ).map(({ code, location }) => [
+        code,
+        location.file,
+        location.span.start.line,
+        location.block?.id,
+        location.prop,
+      ])
+    const inFile = (file: string, block: string, line = 2) => [
+      "nameTooLong",
+      `demo/${file}`,
+      line,
+      block,
+      "path",
+    ]
+    const VPC = "templates/vpc/boilerplate.yml"
+
+    it.each([
+      ["the folder first", "templates/vpc", VPC],
+      ["the file first", VPC, "templates/vpc"],
+      ["the folder with ./ in front", "./templates/vpc", VPC],
+      ["the file with ./ in front", `./${VPC}`, "templates/vpc"],
+    ])(
+      "lists a file's long field name once, for the first block that names it: %s",
+      (_, first, then) => {
+        const files = Object.fromEntries(
+          [first, then].map((path) => {
+            const file = path.endsWith(".yml") ? path : posix.join(path, "boilerplate.yml")
+            return [path, [file, config(over)] as const]
+          }),
+        )
+        const blocks = [
+          named("FileForm", "a", first),
+          named("FolderForm", "b", then),
+          named("FileForm", "c", first),
+        ]
+        expect(refusedWith(blocks, files)).toEqual([inFile(VPC, "a")])
+      },
+    )
+
+    it("lists the long field names of two files of the same name, each under its own folder", () => {
+      const blocks = [named("FileForm", "a", "one"), named("FileForm", "b", "two")]
+      const files = {
+        one: ["one/boilerplate.yml", config(over)],
+        two: ["two/boilerplate.yml", config(over)],
+      } as const
+      expect(refusedWith(blocks, files)).toEqual([
+        inFile("one/boilerplate.yml", "a"),
+        inFile("two/boilerplate.yml", "b"),
+      ])
+    })
+
+    it("lists each of a file's long field names once", () => {
+      const blocks = [named("FileForm", "a", "vars.yml"), named("FileForm", "b", "vars.yml")]
+      const files = { "vars.yml": ["vars.yml", config(over, `x${over}`)] } as const
+      expect(refusedWith(blocks, files)).toEqual([
+        inFile("vars.yml", "a"),
+        inFile("vars.yml", "a", 3),
+      ])
+    })
+
+    it("checks a file's field names for a later block, when the first that names it only runs it", () => {
+      const blocks = [named("Script", "a", "vars.yml"), named("FileForm", "b", "vars.yml")]
+      const files = { "vars.yml": ["vars.yml", config(over)] } as const
+      expect(refusedWith(blocks, files)).toEqual([inFile("vars.yml", "b")])
     })
   })
 
@@ -3597,7 +3718,7 @@ describe("parseRunbook", () => {
     it("quotes an id as a message quotes a name, its first 60 characters, in the warning for githubAuthId and for each *AuthId, and suggests none it cut", () => {
       const long = "x".repeat(100_000)
       const cut = `${"x".repeat(60)}…`
-      const alias = parsed(
+      const alias = refusedParse(
         `<Clone id="g" url="https://example.com/r.git" githubAuthId="${long}" />\n\n<GitHubLogin id="${long}" />`,
       )
       const [aliased] = alias.warnings.filter(({ code }) => code === "deprecatedProp")
@@ -3605,7 +3726,7 @@ describe("parseRunbook", () => {
         `\`githubAuthId\` still works as \`gitAuthId\`, its generic name: gitAuthId="${cut}" names the same block.`,
       )
       expect(aliased?.suggestion).toBeUndefined()
-      const read = parsed(
+      const read = refusedParse(
         `<Run id="a" command="ls" awsAuthId="${long}" githubAuthId="gh" />\n\n<CloudLogin id="${long}" />\n\n<GitHubLogin id="gh" />`,
       )
       expect(read.warnings.map((w) => [w.message.length < 1_000, w.suggestion])).toEqual([
@@ -3758,7 +3879,7 @@ describe("parseRunbook", () => {
     })
 
     it("quotes a long id cut at 60 characters", () => {
-      const long = "x".repeat(100_000)
+      const long = "x".repeat(100)
       const [warning] = unnamed(`<GitLogin id="${long}" />\n\n${CLONE}`)
       expect(warning?.message.length).toBeLessThan(1_000)
       expect(warning?.message).toContain(`gitAuthId="${"x".repeat(60)}…"`)

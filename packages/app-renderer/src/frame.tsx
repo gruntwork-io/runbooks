@@ -110,6 +110,7 @@ import { tellWaiting } from "./jumps.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { landOnTrust } from "./step.ts"
 import { TrustAskedContext } from "./trustPrompt.tsx"
+import { UNSEEN } from "./unseen.ts"
 import type { SuggestAsk } from "./suggest.ts"
 import { useSlow } from "./useSlow.ts"
 
@@ -189,8 +190,6 @@ const FRAME_LAYER = {
 } as const
 
 const FRAME_STYLE = { ...FRAME_LAYER, ...FRAME_TEXT } as const
-
-const UNSEEN = { visibility: "hidden" } as const
 
 function holdsSize(block: Configured): boolean {
   return ifClass(block, "task")?.folds?.includes("log") === true
@@ -571,7 +570,12 @@ export function BlockFrame({
             </p>
           )}
           {view?.filesOnDisk === undefined ? null : (
-            <ScriptChange block={view.block} onDisk={view.filesOnDisk} onPage={onPage} />
+            <ScriptChange
+              block={view.block}
+              onDisk={view.filesOnDisk}
+              onPage={onPage}
+              runbook={runbook}
+            />
           )}
           {task?.notices?.map((notice, index) => (
             <BlockNotice key={index} notice={notice} />
@@ -638,6 +642,7 @@ export function BlockFrame({
                     block={block}
                     view={view}
                     act={act}
+                    ask={ask}
                     lookup={lookup}
                     answer={answer}
                     tell={tell}
@@ -1279,6 +1284,7 @@ function Body({
   block,
   view,
   act,
+  ask,
   lookup,
   answer,
   tell,
@@ -1300,6 +1306,7 @@ function Body({
   readonly block: Configured
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
+  readonly ask: (request: ViewRequest) => Effect.Effect<void>
   readonly lookup: ViewProps<Schema.Json>["lookup"]
   readonly answer: (request: ViewRequest) => Effect.Effect<string | undefined>
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
@@ -1451,7 +1458,8 @@ function Body({
             state={credential?.credential}
             takes={credential?.credentialActions ?? []}
             noun={credential?.targetNoun}
-            act={act}
+            signingOut={credential?.signingOut}
+            act={ask}
             ask={answer}
             pickPath={following.pickPath}
             block={block.id}

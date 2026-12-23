@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { readFileSync } from "node:fs"
 import { Effect, Redacted, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
@@ -138,7 +138,11 @@ const lived = (
     <AuthView
       state={state(next)}
       takes={takes}
-      act={(request) => sent.push(request)}
+      act={(request) =>
+        Effect.sync(() => {
+          sent.push(request)
+        })
+      }
       ask={(request) =>
         Effect.sync(() => {
           sent.push(request)
@@ -2689,7 +2693,7 @@ describe("the common auth view", () => {
       <AuthView
         state={undefined}
         takes={[]}
-        act={() => {}}
+        act={() => Effect.void}
         ask={() => Effect.succeed(undefined)}
         pickPath={() => Effect.succeed({ _tag: "Cancelled" })}
         block="aws"
@@ -4055,7 +4059,7 @@ describe("a sign-in that moves on while the person types in another block", () =
           <AuthView
             state={state(next)}
             takes={EVERY_ACTION}
-            act={() => {}}
+            act={() => Effect.void}
             ask={() => Effect.succeed(undefined)}
             pickPath={() => Effect.succeed({ _tag: "Cancelled" })}
             block="aws"
@@ -4107,5 +4111,306 @@ describe("a sign-in that moves on while the person types in another block", () =
     elsewhere.focus()
     move(TYPING)
     expect(document.activeElement).toBe(elsewhere)
+  })
+})
+
+describe("the auth view while the login signs out", () => {
+  const realImmediate = globalThis.setImmediate
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => {
+    cleanup()
+    jest.useRealTimers()
+  })
+
+  const SIGNING_OUT = "Signing out…"
+  const turn = () =>
+    new Promise<void>((done) => {
+      realImmediate(() => done())
+    })
+
+  const wait = (millis: number) =>
+    inReact(async () => {
+      jest.advanceTimersByTime(millis)
+      await turn()
+    })
+
+  const READY = {
+    _tag: "Ready",
+    identity: IDENTITY,
+    source: "env",
+    change: { level: "role", label: "Role" },
+    switch: { level: "account", label: "Account" },
+  }
+  const WAITING = {
+    method: "sso",
+    url: "https://device.sso.example.com/",
+    code: "ABCD-EFGH",
+    waiting: true,
+  }
+  const HELD: Readonly<Record<string, Record<string, unknown>>> = {
+    Ready: READY,
+    Expired: { _tag: "Expired", identity: IDENTITY },
+    RequirementNotMet: {
+      _tag: "RequirementNotMet",
+      unmet: [{ kind: "scopes", scopes: ["repo"] }],
+    },
+    ChoosingTarget: {
+      _tag: "ChoosingTarget",
+      level: { name: "role", label: "Role", chosen: "afterSignIn", optional: true },
+      options: [{ id: "Admin", name: "Admin" }],
+      chosen: {},
+    },
+    SigningIn: { _tag: "SigningIn", ...WAITING },
+    SigningInTo: {
+      _tag: "SigningInTo",
+      identity: IDENTITY,
+      source: "env",
+      purpose: { _tag: "Role", role: "billing" },
+      ...WAITING,
+    },
+  }
+  const WITH_A_LINE = {
+    Ready: "Signed in.",
+    SigningIn: "Signing in.",
+    SigningInTo: "Signing in to billing.",
+  }
+  const SIGNS_OUT_HERE = ["Ready", "Expired", "RequirementNotMet"]
+
+  const held = (name: string, signingOut = false) => {
+    const sent: string[] = []
+    const answers: Array<() => void> = []
+    const view = (json: Record<string, unknown> | undefined, leaving: boolean) => (
+      <section data-class="credential">
+        <input aria-label="elsewhere in the block" />
+        <AuthView
+          state={json === undefined ? undefined : state(json)}
+          takes={EVERY_ACTION}
+          signingOut={leaving}
+          act={(request) =>
+            Effect.suspend(() => {
+              sent.push(...actions([request]))
+              return Effect.callback<void>((resume) => {
+                answers.push(() => resume(Effect.void))
+              })
+            })
+          }
+          ask={(request) =>
+            Effect.sync(() => {
+              sent.push(...actions([request]))
+              return undefined
+            })
+          }
+          pickPath={() => Effect.succeed({ _tag: "Cancelled" })}
+          block="aws"
+          onPage={ON_PAGE}
+        />
+      </section>
+    )
+    const { rerender } = render(view(HELD[name], signingOut))
+    return {
+      sent,
+      move: (json: Record<string, unknown> | undefined, leaving = false) =>
+        inReact(async () => {
+          rerender(view(json, leaving))
+          await turn()
+        }),
+      answer: () =>
+        inReact(async () => {
+          for (const resume of answers.splice(0)) resume()
+          await turn()
+        }),
+    }
+  }
+
+  const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+  const signOut = () => buttons().find((button) => button.textContent === "Sign out")!
+  const line = () => document.querySelector<HTMLElement>(".auth-leaving")
+  const unseen = (element: Element) => {
+    const part = element.closest<HTMLElement>("[inert]")
+    return part !== null && part.style.visibility === "hidden"
+  }
+  const heard = () =>
+    screen.queryAllByRole("status").filter((region) => region.textContent === SIGNING_OUT)
+
+  const checkGone = (name: string, before: ReadonlyArray<HTMLButtonElement>) => {
+    expect(line()?.textContent).toBe(SIGNING_OUT)
+    expect(line()?.querySelector("svg.animate-spin")?.getAttribute("aria-hidden")).toBe("true")
+    expect(line()?.closest("[inert]")).toBeNull()
+    expect(buttons().map((button) => before.indexOf(button))).toEqual([...before.keys()])
+    expect(before.map(unseen)).toEqual(before.map(() => true))
+    expect(before.some((button) => button.closest("[aria-hidden]") !== null)).toBe(false)
+    const kept = WITH_A_LINE[name as keyof typeof WITH_A_LINE]
+    const inLine = line()?.parentElement
+    if (kept === undefined) {
+      expect(inLine?.className).toBe("auth-over")
+      expect(inLine?.nextElementSibling?.className).toBe("block-actions")
+    } else {
+      expect(inLine?.className).toBe("block-status auth-holds")
+      const old = inLine?.firstElementChild as HTMLElement
+      expect([old.textContent, old.style.visibility]).toEqual([kept, "hidden"])
+    }
+    const prompt = screen.queryByText("Code:", { exact: false })
+    if (prompt !== null) expect(unseen(prompt)).toBe(true)
+    const targets = document.querySelector(".auth-targets")
+    if (targets !== null) expect(unseen(targets)).toBe(true)
+  }
+
+  for (const name of Object.keys(HELD))
+    it(`says so after 0.3 seconds in place of the buttons, when another started it: ${name}`, async () => {
+      const { sent, move } = held(name)
+      const before = buttons()
+      await move(HELD[name], true)
+      for (const button of buttons()) fireEvent.click(button)
+      await wait(299)
+      expect(line()).toBeNull()
+      expect(before.some(unseen)).toBe(false)
+      await wait(1)
+      checkGone(name, before)
+      expect(sent).toEqual([])
+      await move(HELD[name])
+      expect(line()).toBeNull()
+      expect(before.some(unseen)).toBe(false)
+    })
+
+  for (const name of SIGNS_OUT_HERE)
+    it(`says so after 0.3 seconds in place of the buttons, for a Sign out pressed here: ${name}`, async () => {
+      const { sent, move } = held(name)
+      const before = buttons()
+      fireEvent.click(signOut())
+      for (const button of buttons()) fireEvent.click(button)
+      await wait(150)
+      await move(HELD[name], true)
+      for (const button of buttons()) fireEvent.click(button)
+      await wait(149)
+      expect(line()).toBeNull()
+      await wait(1)
+      checkGone(name, before)
+      expect(sent).toEqual(["SignOut"])
+    })
+
+  it("shows nothing of a sign-out that ends within 0.3 seconds, and says nothing", async () => {
+    const { move, answer } = held("Ready")
+    fireEvent.click(signOut())
+    await wait(299)
+    await move({ _tag: "SignedOut", methods: METHODS })
+    await answer()
+    await wait(1_000)
+    expect(line()).toBeNull()
+    expect(heard()).toHaveLength(0)
+  })
+
+  it("shows the line alone for a block that starts over and is blocked", async () => {
+    const { move } = held("Ready")
+    await move(undefined, true)
+    expect(document.body.textContent).toBe("")
+    await wait(300)
+    expect(line()?.textContent).toBe(SIGNING_OUT)
+    await move(undefined)
+    expect(line()).toBeNull()
+  })
+
+  for (const name of SIGNS_OUT_HERE)
+    it(`gives the line the focus and Sign out has it back when the request is refused: ${name}`, async () => {
+      const { answer } = held(name)
+      const button = signOut()
+      button.focus()
+      fireEvent.click(button)
+      await wait(300)
+      expect(document.activeElement).toBe(line())
+      await wait(100)
+      expect(heard()).toHaveLength(0)
+      await answer()
+      expect(line()).toBeNull()
+      expect(document.activeElement).toBe(button)
+      expect(unseen(button)).toBe(false)
+    })
+
+  it("gives the new line the focus when the state changes during the sign-out", async () => {
+    const { move } = held("Ready")
+    signOut().focus()
+    fireEvent.click(signOut())
+    await wait(300)
+    await move(HELD.Expired, true)
+    expect(document.activeElement).toBe(line())
+  })
+
+  for (const name of ["ChoosingTarget", "SigningIn", "SigningInTo"])
+    it(`gives the line the focus of a button that goes: ${name}`, async () => {
+      const { move } = held(name)
+      const cancel = buttons().find((button) => button.textContent === "Cancel")!
+      cancel.focus()
+      await move(HELD[name], true)
+      await wait(300)
+      expect(document.activeElement).toBe(line())
+      await move({ _tag: "SignedOut", methods: METHODS })
+      expect(line()).toBeNull()
+      expect(document.activeElement).toBe(document.body)
+    })
+
+  it("leaves the focus of a person who has moved on, before the line or after it", async () => {
+    for (const movedAt of [0, 300]) {
+      const { answer } = held("Ready")
+      signOut().focus()
+      fireEvent.click(signOut())
+      await wait(movedAt)
+      const elsewhere = screen.getByLabelText("elsewhere in the block")
+      elsewhere.focus()
+      await wait(300 - movedAt)
+      expect(document.activeElement).toBe(elsewhere)
+      await answer()
+      expect(document.activeElement).toBe(elsewhere)
+      cleanup()
+    }
+  })
+
+  it("sends no typed target while the login signs out", async () => {
+    const { sent, move } = held("ChoosingTarget")
+    const typed = {
+      ...HELD["ChoosingTarget"],
+      level: {
+        name: "role",
+        label: "Role",
+        chosen: "afterSignIn",
+        typed: { label: "Other role…", placeholder: "Admin" },
+      },
+    }
+    await move(typed)
+    fireEvent.click(screen.getByRole("button", { name: "Other role…" }))
+    fireEvent.change(screen.getByRole("textbox", { name: "Role" }), {
+      target: { value: "Auditor" },
+    })
+    const use = screen.getByRole("button", { name: "Use" })
+    await move(typed, true)
+    fireEvent.click(use)
+    await wait(0)
+    expect(sent).toEqual([])
+    await move(typed)
+    fireEvent.click(use)
+    await wait(0)
+    expect(sent).toEqual(["ChooseTarget role Auditor"])
+  })
+
+  it("has Signing out heard once where the line didn't take the focus", async () => {
+    const { move } = held("Ready")
+    await move(READY, true)
+    await wait(300)
+    expect(heard()).toHaveLength(0)
+    await wait(100)
+    expect(heard()).toHaveLength(1)
+    const [region] = heard()
+    await move({ _tag: "Detecting" }, true)
+    expect(heard().map((now) => now === region)).toEqual([true])
+    expect(line()?.textContent).toBe(SIGNING_OUT)
+  })
+
+  it("keeps the focus on the line, and says nothing more, when a block starts over", async () => {
+    const { move } = held("Ready")
+    signOut().focus()
+    fireEvent.click(signOut())
+    await wait(300)
+    await move({ _tag: "Detecting" }, true)
+    expect(document.activeElement).toBe(line())
+    await wait(100)
+    expect(heard()).toHaveLength(0)
   })
 })

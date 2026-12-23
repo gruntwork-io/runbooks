@@ -9367,7 +9367,7 @@ describe("signing out", () => {
           const signingOut = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
           yield* Deferred.await(asked)
           providerHoldsLogin = false
-          const refused = { _tag: "NotAllowed", state: "Ready" } as const
+          const refused = { _tag: "NotAllowed", state: "Ready", signingOut: true } as const
           expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual(refused)
           expect(yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })).toEqual(
             refused,

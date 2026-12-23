@@ -28,6 +28,7 @@ export const RunbookErrorCode = Schema.Literals([
   "tooDeep",
   "tooLarge",
   "tooSlow",
+  "nameTooLong",
 ])
 export type RunbookErrorCode = typeof RunbookErrorCode.Type
 

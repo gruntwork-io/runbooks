@@ -1275,6 +1275,14 @@ export function makeCredentials(
   const signingOut = new Map<BlockId, Deferred.Deferred<ActResult>>()
   const heldOff = ({ slot }: Credential, action: CredentialAction["_tag"]) =>
     signingOut.has(slot.id) && action !== "SignOut" && action !== "Cancel"
+  const notAllowed = (
+    { slot }: Credential,
+    state: Extract<ActResult, { _tag: "NotAllowed" }>["state"],
+  ): ActResult => ({
+    _tag: "NotAllowed",
+    state,
+    ...(signingOut.has(slot.id) ? { signingOut: true as const } : {}),
+  })
   const endOf = (signOut: Deferred.Deferred<ActResult>) =>
     Effect.asVoid(Effect.exit(Deferred.await(signOut)))
   // Kept for the session: a block that starts over must not give a shown text to another value.
@@ -2896,11 +2904,15 @@ export function makeCredentials(
         })
       }).pipe(
         Effect.onExit((exit) => {
+          const answer = Effect.suspend(() =>
+            Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+              ? Deferred.succeed(done, notAllowedNow(credential))
+              : Deferred.done(done, exit),
+          )
           // A closing session still saves, and saves no login of a marked block.
-          if (!host.closing()) unmark()
-          return Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
-            ? Deferred.succeed(done, notAllowedNow(credential))
-            : Deferred.done(done, exit)
+          const unmarked =
+            host.closing() || signingOut.get(id) !== done ? Effect.void : host.update(unmark)
+          return Effect.ensuring(unmarked, answer)
         }),
       )
       return host
@@ -2986,10 +2998,8 @@ export function makeCredentials(
       ),
     )
 
-  const notAllowedNow = (credential: Credential): ActResult => ({
-    _tag: "NotAllowed",
-    state: currentRecordOf(credential)?.state?._tag ?? "Blocked",
-  })
+  const notAllowedNow = (credential: Credential): ActResult =>
+    notAllowed(credential, currentRecordOf(credential)?.state?._tag ?? "Blocked")
 
   const stillAt = (credential: Credential) =>
     currentRecordOf(credential) === credential &&
@@ -3193,13 +3203,13 @@ export function makeCredentials(
     if (credential.waiting !== undefined)
       return action._tag === "CheckAgain" && pickedIn(action) === undefined
         ? undefined
-        : { _tag: "NotAllowed", state: "Blocked" }
+        : notAllowed(credential, "Blocked")
     if (
       state === undefined ||
       !takes(state, action._tag, requestOf(credential)) ||
       heldOff(credential, action._tag)
     )
-      return { _tag: "NotAllowed", state: state?._tag ?? "Blocked" }
+      return notAllowed(credential, state?._tag ?? "Blocked")
     if (Option.isNone(opened)) return undefined
     const refused = (checked: { readonly refused: ActResult } | object) =>
       "refused" in checked ? checked.refused : undefined
@@ -3234,13 +3244,13 @@ export function makeCredentials(
           : undefined
       case "SignInTo": {
         if ("role" in action) {
-          if (state._tag !== "Ready") return { _tag: "NotAllowed", state: state._tag }
+          if (state._tag !== "Ready") return notAllowed(credential, state._tag)
           const fixable = fixableRow(credential, state, action.role)
           return "offered" in fixable ? notOffered("role", action.role, fixable.offered) : undefined
         }
         const needs = state._tag === "ChoosingTarget" ? state.needsSignIn : undefined
         if (state._tag !== "ChoosingTarget" || needs === undefined)
-          return { _tag: "NotAllowed", state: state._tag }
+          return notAllowed(credential, state._tag)
         if (action.level !== state.level.name)
           return notOffered("level", action.level, [state.level.name])
         return action.id === needs.id ? undefined : notOffered("id", action.id, [needs.id])
@@ -3248,7 +3258,7 @@ export function makeCredentials(
       case "CheckAgain": {
         const picked = pickedIn(action)
         if (picked === undefined) return undefined
-        if (state._tag !== "SignedOut") return { _tag: "NotAllowed", state: state._tag }
+        if (state._tag !== "SignedOut") return notAllowed(credential, state._tag)
         return refused(lookedAt(credential, picked, origin))
       }
       case "Confirm":

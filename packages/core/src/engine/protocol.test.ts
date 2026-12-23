@@ -1647,6 +1647,7 @@ describe("engine protocol", () => {
       | "instruction"
       | "credential"
       | "checkingSavedLogin"
+      | "signingOut"
       | "targetNoun"
       | "credentialActions"
     >()
@@ -1674,6 +1675,7 @@ describe("engine protocol", () => {
       ["credential", "runNeedsInput", true],
       ["credential", "fields", []],
       ["credential", "viewData", { _tag: "Reading" }],
+      ["task", "signingOut", true],
       ["task", "credential", { _tag: "Ready" }],
     ]
     for (const [kind, key, value] of elsewhere) {
@@ -2487,6 +2489,10 @@ describe("engine protocol", () => {
       expect(decoded).toEqual({ _tag: "NotAllowed", state })
     }
     expect(() => Schema.decodeUnknownSync(json)({ _tag: "NotAllowed", state: "Asleep" })).toThrow()
+    const held = { _tag: "NotAllowed", state: "Ready", signingOut: true }
+    const heard: unknown = Schema.decodeUnknownSync(json)(held)
+    expect(heard).toEqual(held)
+    expect(() => Schema.decodeUnknownSync(json)({ ...held, signingOut: false })).toThrow()
     type State = Extract<ActResult, { _tag: "NotAllowed" }>["state"]
     expectTypeOf<State>().toEqualTypeOf<CredentialStateTag | "Blocked" | "Misconfigured">()
   })

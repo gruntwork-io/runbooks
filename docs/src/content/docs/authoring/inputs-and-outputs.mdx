@@ -169,7 +169,7 @@ echo 'users=["alice","bob","charlie"]' >> "$RUNBOOK_OUTPUT"
 
 Runbooks sets `$RUNBOOK_OUTPUT` before the script runs, and reads the file when the script exits with code 0 or 2 (see [Exit codes](#exit-codes)). Each line is one output:
 
-- The key starts with a letter or underscore, contains only letters, digits and underscores, and has at most 100 characters.
+- The key starts with a letter or underscore, contains only letters, digits and underscores, and has at most 100 characters. A name of more than 100 characters in a block's `outputs` stops the runbook from opening.
 - The value is everything after the first `=`, up to the end of the line.
 - For a value with line breaks, write `key<<EOF`, then the value's lines, then `EOF` on a line of its own. A value that comes from outside the script may hold a line break: see the warning below.
 - When a script writes the same key more than once, the last value wins.

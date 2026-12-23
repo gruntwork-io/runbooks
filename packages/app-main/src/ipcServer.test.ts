@@ -6,12 +6,15 @@ import os from "node:os"
 import path from "node:path"
 import { Deferred, Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect"
 import { type Rpc, RpcClient, type RpcMessage, RpcSerialization, type RpcServer } from "effect/rpc"
+import * as registry from "@runbooks/blocks"
+import { blocksOf } from "@runbooks/blocks-core/registry"
 import { ConfigError } from "@runbooks/core/document/configError"
 import { MAX_RUNBOOK_BYTES } from "@runbooks/core/document/load"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
   EngineProtocol,
+  fileIn,
   Forbidden,
   RunbookUnreadable,
   SessionBusy,
@@ -566,6 +569,12 @@ describe("the engine over IPC", () => {
   })
 })
 
+const FORM = Object.keys(registry).find((tag) =>
+  blocksOf(registry, tag).some(
+    (block) => block.class === "form" && block.ignoredSettings !== undefined,
+  ),
+)
+
 const launchEngine = (
   launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
   {
@@ -874,6 +883,34 @@ describe("a runbook the launch names", () => {
       },
     })
   })
+
+  it.each([
+    ["its file", "real/runbook.mdx"],
+    ["its folder", "real"],
+    ["a symbolic link to its folder", "linked"],
+    ["its file through a symbolic link to its folder", "linked/runbook.mdx"],
+  ])(
+    "tells the window one error for a file two blocks name, under the runbook's folder, opened by %s",
+    async (_, argument) => {
+      mkdirSync(path.join(folder, "real", "vars"), { recursive: true })
+      writeFileSync(
+        path.join(folder, "real", "runbook.mdx"),
+        `<${FORM} id="a" path="vars/boilerplate.yml" />\n\n<${FORM} id="b" path="./vars" />\n`,
+      )
+      writeFileSync(
+        path.join(folder, "real", "vars", "boilerplate.yml"),
+        `variables:\n  - name: ${"n".repeat(101)}\n`,
+      )
+      symlinkSync("real", path.join(folder, "linked"))
+      await listFirst(argument)
+      const notice = kept[0]!
+      if (notice.reason._tag !== "Invalid") throw new Error(notice.reason._tag)
+      expect(notice.reason.count).toBe(1)
+      expect(
+        notice.reason.errors.map(({ location }) => fileIn(location.file, notice.runbook!)),
+      ).toEqual(["vars/boilerplate.yml"])
+    },
+  )
 
   it("is not open when its path can't be read, and main says why", async () => {
     symlinkSync("loop", path.join(folder, "loop"))
