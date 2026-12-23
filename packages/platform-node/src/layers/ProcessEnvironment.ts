@@ -12,6 +12,16 @@ function filterStringValues(env: NodeJS.ProcessEnv): Record<string, string> {
   return result
 }
 
+export function scriptEnvironment(
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+): Record<string, string> {
+  const copy = filterStringValues(env)
+  // Windows looks for a program in the folder it starts in before PATH unless this is set; cmd obeys it too, so scripts don't get it.
+  if (platform === "win32") env["NoDefaultCurrentDirectoryInExePath"] = "1"
+  return copy
+}
+
 const impl: EnvironmentShape = {
   get: (key: string) => Effect.sync(() => process.env[key]),
 
