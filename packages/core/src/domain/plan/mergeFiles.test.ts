@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { LIMITS } from "../../engine/protocol.ts"
+import { HELD_PLAN_CHARS } from "./planDir.ts"
 import {
   fitPlan,
-  HELD_PLAN_CHARS,
   mergeFileSummaries,
   mergingFileSummaries,
   summarizeFile,

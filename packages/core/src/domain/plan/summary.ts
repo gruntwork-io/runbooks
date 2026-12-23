@@ -668,9 +668,6 @@ interface Sized {
 
 const sized = (unit: PlanUnit): Sized => ({ unit, size: JSON.stringify(unit).length })
 
-/** Four times `LIMITS.maxPlanChars`. */
-export const HELD_PLAN_CHARS = 4 * 1024 * 1024
-
 export interface FileMerge {
   readonly add: (part: FileSummary) => void
   readonly finish: () => PlanSummary | null
