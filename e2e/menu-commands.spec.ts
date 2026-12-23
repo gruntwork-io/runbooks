@@ -127,7 +127,8 @@ test.describe("the Menu and the palette's commands", () => {
       const appName = await readFromMain(app, ({ app: electron }) => electron.name, undefined)
 
       await clickMenuItem(app, [appName, "Preferences…"])
-      const inUse = page.getByRole("menuitemradio", { checked: true }).first()
+      const themeRow = page.getByRole("group", { name: "Theme" })
+      const inUse = themeRow.getByRole("menuitemradio", { checked: true })
       await expect(inUse).toHaveText(new RegExp(theme, "i"))
       await expect(inUse).toBeFocused()
       await expect(inUse).toBeInViewport({ ratio: 1 })

@@ -1,13 +1,15 @@
 import { ChevronDown, ListChecks, Menu, SquareTerminal, Zap } from "lucide-react"
-import { type RefObject, useEffect, useRef, useSyncExternalStore } from "react"
+import { type RefObject, useEffect, useId, useRef, useSyncExternalStore } from "react"
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioButton,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuRadioRow,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
@@ -18,7 +20,7 @@ import {
   AUTO_ACCEPT_NAME,
   EDITED_FILES,
   EDITED_FILES_NAME,
-  HEADER_MENU_SECTIONS,
+  type HeaderMenuSection,
   INSTRUCTION_MODE_NAME,
   THEMES,
 } from "./commands.ts"
@@ -53,6 +55,7 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
   const button = useRef<HTMLButtonElement>(null)
   const after = useAfterClose(button, open)
   const themes = useRef<HTMLDivElement>(null)
+  const instructionLine = useId()
   const themeAsked = useSyncExternalStore(commands.themeAsked.subscribe, commands.themeAsked.get)
   const theme = settings?.theme
   const zoomPercent = useSyncExternalStore(commands.zoomPercent.subscribe, commands.zoomPercent.get)
@@ -75,6 +78,16 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
   const actions = all.filter((action) => action.headerMenu !== undefined)
   const actualSize =
     zoomPercent === 100 ? undefined : all.find((action) => action.id === "actualSize")
+  const rowsOf = (section: HeaderMenuSection) =>
+    actions
+      .filter((action) => action.headerMenu === section)
+      .map(({ id, label, icon: Icon, shortcut, disabled, run }) => (
+        <DropdownMenuItem key={id} disabled={disabled === true} onSelect={() => after.later(run)}>
+          <Icon className="size-4" />
+          {label}
+          {shortcut === undefined ? null : <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
+        </DropdownMenuItem>
+      ))
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={commands.setMenu}>
       <DropdownMenuTrigger className="header-menu" ref={button} aria-label="Menu">
@@ -101,54 +114,10 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
             <DropdownMenuShortcut>{actualSize.shortcut}</DropdownMenuShortcut>
           </DropdownMenuItem>
         )}
-        {HEADER_MENU_SECTIONS.flatMap((section) => {
-          const inSection = actions.filter((action) => action.headerMenu === section)
-          return inSection.length === 0
-            ? []
-            : [
-                <DropdownMenuSeparator key={section} />,
-                ...inSection.map(({ id, label, icon: Icon, shortcut, disabled, run }) => (
-                  <DropdownMenuItem
-                    key={id}
-                    disabled={disabled === true}
-                    onSelect={() => after.later(run)}
-                  >
-                    <Icon className="size-4" />
-                    {label}
-                    {shortcut === undefined ? null : (
-                      <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>
-                    )}
-                  </DropdownMenuItem>
-                )),
-              ]
-        })}
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>Theme</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          ref={themes}
-          value={settings?.theme ?? ""}
-          onValueChange={(value) => {
-            const choice = THEMES.find((each) => each.value === value)
-            if (choice !== undefined) now.changeSettings({ theme: choice.value })
-          }}
-        >
-          {THEMES.map(({ value, name, icon: Icon }) => (
-            <DropdownMenuRadioItem key={value} value={value}>
-              <Icon className="size-4" />
-              {name}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+        {rowsOf("Runbook")}
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>Mode</DropdownMenuLabel>
-        <DropdownMenuCheckboxItem
-          checked={settings?.instructionMode === true}
-          disabled={settings === undefined}
-          onCheckedChange={(checked) => now.changeSettings({ instructionMode: checked })}
-        >
-          <ListChecks className="size-4" />
-          {INSTRUCTION_MODE_NAME}
-        </DropdownMenuCheckboxItem>
+        {rowsOf("Session")}
         <DropdownMenuSeparator />
         <DropdownMenuLabel>Template changes</DropdownMenuLabel>
         <DropdownMenuCheckboxItem
@@ -178,6 +147,43 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Preferences</DropdownMenuLabel>
+        <DropdownMenuRadioRow
+          ref={themes}
+          aria-label="Theme"
+          value={settings?.theme ?? ""}
+          onValueChange={(value) => {
+            const choice = THEMES.find((each) => each.value === value)
+            if (choice !== undefined) now.changeSettings({ theme: choice.value })
+          }}
+        >
+          {THEMES.map(({ value, name }) => (
+            <DropdownMenuRadioButton key={value} value={value}>
+              {name}
+            </DropdownMenuRadioButton>
+          ))}
+        </DropdownMenuRadioRow>
+        <DropdownMenuCheckboxItem
+          checked={settings?.instructionMode === true}
+          disabled={settings === undefined}
+          aria-describedby={instructionLine}
+          onCheckedChange={(checked) => now.changeSettings({ instructionMode: checked })}
+        >
+          <ListChecks className="size-4" />
+          {INSTRUCTION_MODE_NAME}
+        </DropdownMenuCheckboxItem>
+        {/* No wider than the rows make the menu; hidden so that it is read only as the description. */}
+        <p
+          id={instructionLine}
+          aria-hidden
+          className="text-muted-foreground w-0 min-w-full px-2 pb-1.5 text-xs"
+        >
+          Show commands to run yourself. Runbooks runs nothing.
+        </p>
+        {rowsOf("Preferences")}
+        <DropdownMenuSeparator />
+        {rowsOf("Logs")}
       </DropdownMenuContent>
     </DropdownMenu>
   )

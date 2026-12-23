@@ -224,7 +224,7 @@ test("has the Menu on the start screen at 144%, no zoom row at 100%, and three z
   await sizeWindow(app, page, 1024, 600)
   await view(app, "Zoom In", 4)
   await clickMenuItem(app, ["File", "Close Runbook"])
-  await expect(page.getByRole("heading", { name: "Open a runbook to get started." })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
   await expect.poll(() => menuUncovered(page)).toBe(true)
   await view(app, "Actual Size")
   await expectZoom(app, 0)

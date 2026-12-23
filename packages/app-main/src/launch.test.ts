@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { Effect, Layer, Queue, Result } from "effect"
 import { RemoteSourceError } from "@runbooks/core/errors"
-import type { LaunchNotice, WatchMode } from "@runbooks/core/protocol"
+import type { WatchMode } from "@runbooks/core/protocol"
 import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -12,8 +12,8 @@ import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildPro
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
   findLaunchRunbook,
-  firstLaunchNotice,
   type Launch,
+  type LaunchBox,
   launchArgument,
   type LaunchQuestion,
   launchOf,
@@ -339,7 +339,7 @@ describe("openFromUrl", () => {
     expect(lines).toEqual([])
   })
 
-  it("sends the source of a URL with credentials in it as remote, with its user name and password gone", async () => {
+  it("sends the source of a URL with credentials in it as remote, with its user name and password gone, and keeps it as given to download again", async () => {
     const onHttps = servicesOf({ ...credentials, tokenForHost: () => Effect.succeed(undefined) })
     // Built at runtime so secret scanners don't flag the fixture.
     const password = ["FAKE", "SECRET1234"].join("")
@@ -351,7 +351,9 @@ describe("openFromUrl", () => {
     expect(cloned).toEqual(["https://git.example.com/org/repo.git"])
     expect(waiting).toHaveLength(1)
     expect(waiting[0]?.remote).toBe("https://git.example.com/org/repo.git//runbooks/vpc")
-    expect(JSON.stringify(waiting)).not.toContain(password)
+    const { source, ...shown } = waiting[0]!
+    expect(source).toContain(password)
+    expect(JSON.stringify(shown)).not.toContain(password)
     expect(lines).toEqual([])
   })
 
@@ -487,37 +489,21 @@ describe("makeFileLaunches", () => {
   })
 })
 
-describe("firstLaunchNotice", () => {
-  const notice = (runbook: string): LaunchNotice => ({
-    type: "error",
-    message: `Runbooks could not open ${runbook}`,
-    detail: "There is no file or folder there.",
-  })
-
-  it("gives none before main keeps one, then what it kept once, then none again", () => {
-    const first = firstLaunchNotice()
-    expect(Effect.runSync(first.service.takeNotice)).toBeNull()
-    first.keep(notice("/work/missing"))
-    expect(Effect.runSync(first.service.takeNotice)).toEqual(notice("/work/missing"))
-    expect(Effect.runSync(first.service.takeNotice)).toBeNull()
-  })
-})
-
 describe("oneBoxAtATime", () => {
   const settle = () =>
     new Promise<void>((settled) => {
       setTimeout(settled, 0)
     })
-  const failed = (n: number): LaunchNotice => ({
+  const failed = (n: number): LaunchBox => ({
     type: "error",
     message: `Runbooks could not open /work/r${n}.mdx`,
     detail: "There is no file or folder there.",
   })
   const boxes = (
-    shows: (box: LaunchNotice | LaunchQuestion) => Promise<number | undefined> = () =>
+    shows: (box: LaunchBox | LaunchQuestion) => Promise<number | undefined> = () =>
       new Promise(() => {}),
   ) => {
-    const shown: Array<LaunchNotice | LaunchQuestion> = []
+    const shown: Array<LaunchBox | LaunchQuestion> = []
     const closes: Array<(answer: number | undefined) => void> = []
     const failures: unknown[] = []
     let open = 0
@@ -543,7 +529,7 @@ describe("oneBoxAtATime", () => {
     }
     return { shown, tell, ask, close, failures, most: () => most }
   }
-  const more = (count: number): LaunchNotice => ({
+  const more = (count: number): LaunchBox => ({
     type: "error",
     message: `${count} more ${count === 1 ? "runbook" : "runbooks"} could not open`,
     detail: "They came while the last box was up. Runbooks shows one box at a time.",

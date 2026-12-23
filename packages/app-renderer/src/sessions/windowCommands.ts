@@ -61,7 +61,7 @@ export const sessionCommands: CommandSource = ({ engine, sessions, navigation, s
       group: "Runbook",
       label: "Start New Session",
       icon: RotateCcw,
-      keywords: ["reset"],
+      keywords: ["reset", "reset session"],
       unlisted: noRunbook,
       headerMenu: "Session",
       disabled: noRunbook,

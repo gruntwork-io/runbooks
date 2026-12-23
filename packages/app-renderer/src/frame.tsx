@@ -21,6 +21,7 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
+  useEffect,
   useRef,
   useState,
 } from "react"
@@ -1641,6 +1642,10 @@ function BlockQuestion({
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
 }) {
   const [answering, setAnswering] = useState<"open" | "asking" | "taken">("open")
+  // A person's question takes the focus to Cancel, which a held Enter would press.
+  useEffect(() => {
+    if (origin === "person") ignoreHeldKey()
+  }, [origin])
   const off = answering !== "open"
   const send = (request: ViewRequest) => {
     setAnswering("asking")

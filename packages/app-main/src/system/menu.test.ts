@@ -60,7 +60,7 @@ const click = (item: MenuItemConstructorOptions | undefined) => {
 describe("the application menu", () => {
   it("shows each menu that has entries in the bar's order, the app menu by the app's name", () => {
     const entries: MenuEntry[] = [
-      { menu: "Help", section: "links", item: { label: "Report Issue" } },
+      { menu: "Help", section: "links", item: { label: "Report an Issue" } },
       { menu: "File", section: "open", item: { label: "Open Runbook…" } },
       { menu: "app", section: "quit", item: { role: "quit" } },
     ]
@@ -106,8 +106,8 @@ describe("the application menu", () => {
     click(itemOf(template, "Help", "Keyboard Shortcuts"))
     expect(sent).toEqual(["commandPalette"])
     expect(shown(named(template, "Help"))).toEqual([
-      "Learn More",
-      "Report Issue",
+      "Documentation",
+      "Report an Issue",
       "Keyboard Shortcuts",
     ])
   })
@@ -170,8 +170,8 @@ describe("the system package's menu entries", () => {
       noSend,
     )
     const choose = (menu: string, label: string) => click(itemOf(template, menu, label))
-    choose("Help", "Learn More")
-    choose("Help", "Report Issue")
+    choose("Help", "Documentation")
+    choose("Help", "Report an Issue")
     expect(opened).toEqual([DOCS_URL, ISSUES_URL])
     expect(DOCS_URL).toBe("https://runbooks.gruntwork.io/")
 
@@ -351,7 +351,7 @@ describe("the menu bar, from every package's entries", () => {
     "Open Recent",
     "-",
     "Switch Session…",
-    "Rename Session…",
+    "Rename Session",
     "Start New Session",
     "Close Runbook CmdOrCtrl+Shift+W",
     "-",
@@ -408,7 +408,7 @@ describe("the menu bar, from every package's entries", () => {
       Edit: EDIT,
       View: VIEW,
       Window: ["role:minimize", "role:zoom", "-", "role:front", "-", "role:window"],
-      Help: ["Learn More", "Report Issue"],
+      Help: ["Documentation", "Report an Issue"],
     })
   })
 
@@ -421,8 +421,8 @@ describe("the menu bar, from every package's entries", () => {
         View: VIEW,
         Window: ["role:minimize", "role:close"],
         Help: [
-          "Learn More",
-          "Report Issue",
+          "Documentation",
+          "Report an Issue",
           "-",
           "Custom CA Certificate…",
           "-",

@@ -3,7 +3,16 @@ import * as React from "react"
 
 import { Dialog, DialogContent, DialogPortal } from "./dialog.tsx"
 import { ignoreHeldKey } from "./held-key.ts"
-import { DIALOG, keepsFocus, onThePage, openerLeft, openersOf, setOpeners } from "./openers.ts"
+import {
+  DIALOG,
+  keepsFocus,
+  onThePage,
+  openerLeft,
+  openersOf,
+  OVER_OTHERS,
+  overOthers,
+  setOpeners,
+} from "./openers.ts"
 
 const inDialog = (element: Element | null): boolean => element?.closest(DIALOG) != null
 
@@ -18,12 +27,15 @@ function openerNow(): ReadonlyArray<Element> {
   return focused === null ? [] : openersOf(focused)
 }
 
+const keepFocusWhereItIs = (event: React.MouseEvent) => event.preventDefault()
+
 function AppModal({
   open = true,
   onClose,
   backdrop,
   onFocusBack,
   onClosed,
+  overOthers: onTop = false,
   children,
   ...props
 }: Omit<
@@ -36,10 +48,13 @@ function AppModal({
   readonly onFocusBack?: (opener: HTMLElement | null) => void
   /** Called once the dialog is gone and the focus is back where it goes. */
   readonly onClosed?: () => void
+  /** It opens over whatever is open, and only its own button, its × or Escape close it. */
+  readonly overOthers?: boolean
 }) {
   const opener = React.useRef<ReadonlyArray<Element>>([])
   const drawnOpen = React.useRef(open)
   const focusLeft = React.useRef(false)
+  const focusedIn = React.useRef<HTMLElement>(null)
   // A layout effect: Radix's focus scope moves focus in a render later, from its portal.
   React.useLayoutEffect(() => {
     drawnOpen.current = open
@@ -60,18 +75,35 @@ function AppModal({
       }}
     >
       <DialogPortal>
-        <div aria-hidden data-testid={backdrop} className="fixed inset-0 z-50 bg-black/50" />
+        <div
+          aria-hidden
+          data-testid={backdrop}
+          className="fixed inset-0 z-50 bg-black/50"
+          {...(onTop ? { ...OVER_OTHERS, onMouseDown: keepFocusWhereItIs } : {})}
+        />
       </DialogPortal>
       <DialogContent
         aria-modal="true"
         {...props}
+        {...(onTop ? OVER_OTHERS : {})}
         onFocus={(event) => {
+          focusedIn.current = event.target as HTMLElement
           const openers = opener.current
           setOpeners(event.currentTarget, () => openers)
         }}
         // Radix tells of focus leaving as it closes, too, while it fades out.
-        onFocusOutside={() => {
-          if (drawnOpen.current) focusLeft.current = true
+        onFocusOutside={(event) => {
+          const taker = event.target as Element | null
+          if (!onTop && !overOthers(taker)) {
+            if (drawnOpen.current) focusLeft.current = true
+            return
+          }
+          event.preventDefault()
+          // A menu that closed as this opened gives the focus back to its button.
+          if (onTop && drawnOpen.current && !inDialog(taker)) focusedIn.current?.focus()
+        }}
+        onInteractOutside={(event) => {
+          if (onTop || overOthers(event.target as Element | null)) event.preventDefault()
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()

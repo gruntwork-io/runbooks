@@ -159,7 +159,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         file: "e2e/command-palette.spec.ts",
         test: "the menu item opens and closes it, and Escape closes it",
         asserts:
-          'await expect(palette(page).getByRole("option", { name: /Jump to section/ })).toBeVisible()',
+          'await expect(palette(page).getByRole("option", { name: /Jump to Section/ })).toBeVisible()',
       },
       {
         file: "e2e/command-palette.spec.ts",
@@ -183,7 +183,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/command-palette.spec.ts",
-        test: "Jump to section scrolls the runbook to the chosen heading",
+        test: "Jump to Section or Step… scrolls the runbook to the chosen heading",
         asserts: "await expect(verify).toBeInViewport()",
       },
       {
@@ -205,8 +205,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/command-palette.spec.ts",
-        test: "Go to chapter… shows the chapter picked, and Jump to section lists the sections on screen",
-        asserts: 'await expect(options).toHaveText(["Chapters", "Check the deployment"])',
+        test: "Go to Chapter… shows the chapter picked, and Jump to Section or Step… lists every chapter's",
+        asserts: 'await expect(options, "from the third chapter").toHaveText(all)',
       },
     ],
   },
@@ -816,14 +816,13 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/sessions.spec.ts",
         test: "runs scripts in a directory of the session's own, and resumes it on the next launch",
-        asserts:
-          "await expect(second.page.getByText(`Resumed session ${name}`, { exact: true })).toBeVisible()",
+        asserts: 'await expect(resumedAs).toHaveText("Resumed at your next step")',
       },
       {
         file: "e2e/sessions.spec.ts",
         test: "with no arguments, resumes the session last launched from that directory",
         asserts:
-          'await expect(elsewhere.page.getByText("Open a runbook to get started.")).toBeVisible({',
+          'await expect(elsewhere.page.getByRole("region", { name: "Recent sessions" })).toBeVisible({',
       },
       {
         file: "e2e/sessions.spec.ts",
@@ -1621,7 +1620,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/system.spec.ts",
-        test: "File > Open from URL…, Switch Session… and Rename Session… open what they name",
+        test: "File > Open from URL…, Switch Session… and Rename Session open what they name",
         asserts: 'await expect(page.getByRole("textbox", { name: "Session name" })).toBeFocused()',
       },
       {

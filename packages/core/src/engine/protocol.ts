@@ -120,6 +120,7 @@ export { markedOneLineWithin } from "../document/invisible.ts"
 export { fileIn, place } from "../document/place.ts"
 
 export {
+  eachOnce,
   groupIssues,
   type IssueGroup,
   issueSpots,
@@ -709,6 +710,8 @@ const viewKeys = {
   fields: Schema.optionalKey(Schema.Array(FieldView)),
   sections: Schema.optionalKey(Schema.Array(Section).annotate({ identifier: "Sections" })),
   credential: Schema.optionalKey(CredentialState),
+  /** The login saved with the session is checked again, or waits for the sign-ins it reads to be. The block isn't signed in yet, and what needs it still waits. */
+  checkingSavedLogin: Schema.optionalKey(Schema.Literal(true)),
   credentialActions: Schema.optionalKey(
     Schema.NonEmptyArray(
       Schema.Literals([...APPROVED_CREDENTIAL_ACTIONS, ...NEVER_WAITING_CREDENTIAL_ACTIONS]),
@@ -782,6 +785,7 @@ export const BlockView = everyClass(
         "instruction",
         "outputs",
         "credential",
+        "checkingSavedLogin",
         "credentialActions",
         "filesOnDisk",
       ]),
@@ -1595,7 +1599,13 @@ export class InstructionModeOn extends Schema.TaggedError<InstructionModeOn>()(
 
 export class RunbookUnreadable extends Schema.TaggedError<RunbookUnreadable>()(
   "RunbookUnreadable",
-  { path: Schema.String, message: Schema.String },
+  {
+    path: Schema.String,
+    message: Schema.String,
+    missing: Schema.optionalKey(Schema.Literal(true)),
+    /** The system's own words for why the file can't be read. */
+    said: Schema.optionalKey(Schema.String),
+  },
 ) {}
 
 export class UnknownApproval extends Schema.TaggedError<UnknownApproval>()("UnknownApproval", {
@@ -1649,6 +1659,8 @@ export const EngineEvent = Schema.Union([
   Schema.TaggedStruct("NoticesChanged", { block: BlockId }),
   Schema.TaggedStruct("CredentialChanged", { block: BlockId, state: CredentialState }),
   Schema.TaggedStruct("CredentialStartedOver", { block: BlockId }),
+  /** `checkingSavedLogin` ends while the block goes on looking for another login. */
+  Schema.TaggedStruct("SavedLoginRefused", { block: BlockId }),
   Schema.TaggedStruct("ApprovalRequested", { approval: Approval }),
   Schema.TaggedStruct("ApprovalResolved", { approval: ApprovalId, approved: Schema.Boolean }),
   Schema.TaggedStruct("QuestionChanged", {
@@ -2521,6 +2533,7 @@ export const WINDOW_COMMANDS = [
   "resetSession",
   "preferences",
   "customCa",
+  "launchNotice",
 ] as const
 export const WindowCommand = Schema.Literals(WINDOW_COMMANDS)
 export type WindowCommand = typeof WindowCommand.Type
@@ -2551,6 +2564,8 @@ export const APP_COMMANDS = [
   "zoomIn",
   "zoomOut",
   "actualSize",
+  "closeLaunchNotice",
+  "retryLaunch",
 ] as const
 export const AppCommand = Schema.Literals(APP_COMMANDS)
 export type AppCommand = typeof AppCommand.Type
@@ -2594,14 +2609,61 @@ export class PickPath extends Rpc.make("PickPath", {
   error: Schema.Union([PickPathError, Forbidden]),
 }).middleware(PersonOnlyMiddleware) {}
 
-export const LaunchNotice = Schema.Struct({
-  type: Schema.Literals(["error", "info"]),
-  message: Schema.String,
-  detail: Schema.String,
-})
+export const NotOpenedReason = Schema.Union([
+  Schema.TaggedStruct("Invalid", {
+    /** At most MAX_ERRORS, in the file's order, then the one that counts the rest. */
+    errors: Schema.NonEmptyArray(ConfigError),
+    /** Every error, also those the list leaves out. */
+    count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  }),
+  Schema.TaggedStruct("Missing", {}),
+  Schema.TaggedStruct("NoRunbookInFolder", {}),
+  Schema.TaggedStruct("NotARunbook", {}),
+  Schema.TaggedStruct("Unreadable", { message: Schema.String }),
+  Schema.TaggedStruct("UnknownFolder", {}),
+  Schema.TaggedStruct("AgentHasIt", {}),
+  Schema.TaggedStruct("NotSaved", {}),
+  Schema.TaggedStruct("Busy", {}),
+  Schema.TaggedStruct("SessionsUnreadable", { message: Schema.String }),
+  Schema.TaggedStruct("Remote", { message: Schema.String }),
+  Schema.TaggedStruct("Failed", { message: Schema.String }),
+])
+export type NotOpenedReason = typeof NotOpenedReason.Type
+
+export const unreadableReason = ({
+  message,
+  missing,
+  said,
+}: RunbookUnreadable): Exclude<NotOpenedReason, { readonly _tag: "Invalid" }> => {
+  if (missing === true) return { _tag: "Missing" }
+  return said === undefined ? { _tag: "Failed", message } : { _tag: "Unreadable", message: said }
+}
+
+export const LaunchNotice = Schema.Union([
+  Schema.TaggedStruct("NotOpened", {
+    /** What the title calls it. None for a session that is no longer saved. */
+    name: Schema.optionalKey(Schema.String),
+    /** The path, or the URL without its secrets. */
+    from: Schema.optionalKey(Schema.String),
+    /** The file that was read, which an error's place is told against. */
+    runbook: Schema.optionalKey(Schema.String),
+    remote: Schema.optionalKey(Schema.Literal(true)),
+    reason: NotOpenedReason,
+    /** How many files were dropped, when it was more than one. */
+    dropped: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(2))),
+    retry: Schema.Literals(["none", "offered", "running"]),
+  }),
+  Schema.TaggedStruct("OthersNotOpened", {
+    count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  }),
+  Schema.TaggedStruct("OpenedFirst", {
+    files: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)),
+    runbook: Schema.String,
+  }),
+])
 export type LaunchNotice = typeof LaunchNotice.Type
 
-export class TakeLaunchNotice extends Rpc.make("TakeLaunchNotice", {
+export class GetLaunchNotice extends Rpc.make("GetLaunchNotice", {
   success: Schema.NullOr(LaunchNotice),
   error: Forbidden,
 }).middleware(PersonOnlyMiddleware) {}
@@ -2671,7 +2733,7 @@ export const EngineProtocol = RpcGroup.make(
   InstallCli,
   PickPath,
   GetCustomCa,
-  TakeLaunchNotice,
+  GetLaunchNotice,
 )
   .middleware(AgentAccessMiddleware)
   .middleware(CallerMiddleware)
@@ -2770,7 +2832,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "InstallCli":
     case "PickPath":
     case "GetCustomCa":
-    case "TakeLaunchNotice":
+    case "GetLaunchNotice":
       return true
   }
 }

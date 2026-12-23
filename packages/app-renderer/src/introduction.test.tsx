@@ -29,6 +29,7 @@ const { pageSources } = await import("./pageSources.ts")
 const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
 const { FindBar } = await import("./find/findBar.tsx")
 const { find } = await import("./find/commands.ts")
+const { landOnRow } = await import("./step.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
 
 const scopes: Scope.Closeable[] = []
@@ -363,16 +364,18 @@ describe("the introduction of a runbook with chapters", () => {
   it("lists its headings in a later chapter, and opens for a jump to one", async () => {
     const commands = await page()
     goOn()
-    const navigation = () => commands.now().navigation!
-    expect(
-      navigation()
-        .sections()
-        .map((section) => section.text),
-    ).toEqual(["Launch it", "Shut away", "Who to ask", "Build"])
+    const rows = () =>
+      commands.now().allRows!().flatMap((row) => (row.kind === "section" ? [row] : []))
+    expect(rows().map(({ section }) => section.text)).toEqual([
+      "Shut away",
+      "Who to ask",
+      "Plan",
+      "Build",
+    ])
 
     const asked = await scrolls(() =>
       act(() => {
-        navigation().jump(navigation().sections()[2]!)
+        landOnRow(commands.now(), rows()[1]!)
       }),
     )
     expect(folded()).toEqual([false, false])

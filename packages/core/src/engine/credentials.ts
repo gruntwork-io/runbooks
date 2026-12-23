@@ -230,6 +230,7 @@ interface Credential {
   switchChoices: ReadonlyArray<LevelChoice>
   spare: Array<Opened>
   looking: boolean
+  checkingSaved: boolean
   sourceSecrets: ReadonlySet<string>
   acting: boolean
   actedAt: number | undefined
@@ -1109,6 +1110,25 @@ const sensitiveSourceValues = (values: {
     secret && Redacted.value(value) !== "" ? [Redacted.value(value)] : [],
   )
 
+const outputsIn = (
+  slot: CredentialSlot,
+  env: CredentialEnv,
+  masked: (text: string) => string,
+): ReadonlyMap<string, Held<string>> =>
+  new Map(
+    env.values.flatMap((value) => {
+      const decl = Object.hasOwn(slot.outputs, value.name) ? slot.outputs[value.name] : undefined
+      if (decl === undefined || !value.to.includes("output")) return []
+      const real = Redacted.value(value.value)
+      return [
+        [
+          value.name,
+          hold(decl.sensitive || value.sensitive || masked(real) !== real, real),
+        ] as const,
+      ]
+    }),
+  )
+
 const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
 
 const SIGNED_IN_ALREADY = "The sign-in to it finished, and the plugin asks for it again."
@@ -1130,6 +1150,8 @@ export interface Credentials {
   readonly waitingFor: (index: number) => BlockId | undefined
   /** Whether it holds a saved login, which it signs in with again once trusted. */
   readonly comesBack: (index: number) => boolean
+  /** Whether the login it `comesBack` with is checked now. It isn't signed in yet. */
+  readonly checkingSavedLogin: (index: number) => boolean
   readonly enter: (
     startWith: (index: number) => HeldRequest | undefined,
     emit: (event: EngineEvent) => void,
@@ -1155,6 +1177,11 @@ export interface Credentials {
   readonly sourceSecrets: (index: number) => ReadonlySet<string>
   readonly actedAt: (index: number) => number | undefined
   readonly outputs: (index: number) => ReadonlyMap<string, Held<string>> | undefined
+  /** The outputs of the saved login it `comesBack` with, under the request it would start with. */
+  readonly savedOutputs: (
+    index: number,
+    request: HeldRequest | undefined,
+  ) => ReadonlyMap<string, Held<string>> | undefined
   readonly reload: (
     next: ReadonlyArray<CredentialSlot>,
     kept: ReadonlySet<BlockId>,
@@ -1224,6 +1251,7 @@ export function makeCredentials(
     switchChoices: [],
     spare: [],
     looking: false,
+    checkingSaved: false,
     sourceSecrets: new Set(),
     acting: false,
     actedAt: undefined,
@@ -1885,6 +1913,13 @@ export function makeCredentials(
             : Effect.sync(() => afterError(credential, errorOf(cause))),
         ),
         Effect.flatMap((next) => record(credential, turn, next)),
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            // A session closed midway keeps the login, and checks it when it is next open.
+            const closed = Exit.hasInterrupts(exit) && credential.turn === turn
+            if (!closed) credential.checkingSaved = false
+          }),
+        ),
         Effect.ensuring(closeSpare(credential)),
         Effect.ensuring(Effect.sync(() => settled.openUnsafe())),
         Effect.andThen(watch(credential, turn)),
@@ -2267,6 +2302,7 @@ export function makeCredentials(
     resuming.delete(id)
     if (saved === undefined || saved.provider !== block.provider)
       return Effect.succeed(Option.none())
+    credential.checkingSaved = true
     const values = Object.fromEntries(
       Object.entries(saved.values).map(([name, { value, secret }]) => [
         name,
@@ -2362,6 +2398,11 @@ export function makeCredentials(
           credential.choices = yield* listChoices(credential, yield* opening)
           return login.value
         }
+        if (credential.checkingSaved)
+          yield* host.update((emit) => {
+            credential.checkingSaved = false
+            emit({ _tag: "SavedLoginRefused", block: credential.slot.id })
+          })
         const found = yield* walk(credential, opening, turn).pipe(
           Effect.tapError((error) => relistAfter(credential, opening, error)),
         )
@@ -3636,12 +3677,18 @@ export function makeCredentials(
     )
   }
 
+  const comesBack = (index: number) => {
+    const { id, block } = at(index).slot
+    return resuming.get(id)?.provider === block.provider
+  }
+
   return {
     stateOf: (index) => at(index).state,
     shown: shownFor,
-    comesBack: (index) => {
-      const { id, block } = at(index).slot
-      return resuming.get(id)?.provider === block.provider
+    comesBack,
+    checkingSavedLogin: (index) => {
+      const { state, checkingSaved } = at(index)
+      return state?._tag === "Detecting" && (checkingSaved || comesBack(index))
     },
 
     refusal: (index, action, origin) => {
@@ -3770,25 +3817,26 @@ export function makeCredentials(
 
     outputs: (index) => {
       const credential = at(index)
-      const { slot } = credential
-      const env = host.store.get(slot.id)
-      if (env === undefined) return undefined
-      const masked = maskerOf(credential)
-      return new Map(
-        env.values.flatMap((value) => {
-          const decl = Object.hasOwn(slot.outputs, value.name)
-            ? slot.outputs[value.name]
-            : undefined
-          if (decl === undefined || !value.to.includes("output")) return []
-          const real = Redacted.value(value.value)
-          return [
-            [
-              value.name,
-              hold(decl.sensitive || value.sensitive || masked(real) !== real, real),
-            ] as const,
-          ]
-        }),
+      const env = host.store.get(credential.slot.id)
+      return env === undefined ? undefined : outputsIn(credential.slot, env, maskerOf(credential))
+    },
+
+    savedOutputs: (index, request) => {
+      const credential = at(index)
+      const saved = resuming.get(credential.slot.id)
+      if (saved === undefined) return undefined
+      const { env } = savedReady(saved)
+      const masked = redactor(
+        [
+          ...heldValuesOf({ ...credential, request }),
+          ...(saved.sourceSecrets ?? []),
+          ...env.values.flatMap(({ value, sensitive }) =>
+            sensitive ? [Redacted.value(value)] : [],
+          ),
+        ],
+        { mark: MASK },
       )
+      return outputsIn(credential.slot, env, masked)
     },
   }
 }
