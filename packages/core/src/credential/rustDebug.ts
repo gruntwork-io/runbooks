@@ -12,8 +12,7 @@ const NAMED: { readonly [char: string]: string } = {
 const WRITTEN_AS_CODE_POINT =
   /[\p{Cc}\p{Cs}\p{Co}\p{Cn}\p{Cf}\p{White_Space}\p{Grapheme_Extend}\p{Default_Ignorable_Code_Point}]/u
 
-const escapedChar = (char: string, escapeSingleQuote: boolean): string => {
-  if (char === "'") return escapeSingleQuote ? "\\'" : char
+const escapedChar = (char: string): string => {
   const named = NAMED[char]
   if (named !== undefined) return named
   const code = char.codePointAt(0) ?? 0
@@ -22,13 +21,27 @@ const escapedChar = (char: string, escapeSingleQuote: boolean): string => {
   return WRITTEN_AS_CODE_POINT.test(char) ? `\\u{${code.toString(16)}}` : char
 }
 
-export const debugQuoted = (text: string): string =>
-  `"${Array.from(text, (char) => escapedChar(char, false)).join("")}"`
+export const debugQuoted = (text: string): string => `"${Array.from(text, escapedChar).join("")}"`
 
 export const quotedWithin = (text: string, max: number): string => {
-  const escaped = Array.from(Array.from(text, (char) => escapedChar(char, false)).join(""))
+  const escaped = Array.from(Array.from(text, escapedChar).join(""))
   return `"${escaped.slice(0, max).join("")}${escaped.length > max ? "…" : ""}"`
 }
 
-export const escapeDebug = (text: string): string =>
-  Array.from(text, (char) => escapedChar(char, true)).join("")
+export const listed = (items: ReadonlyArray<string>, separator: string, max: number): string => {
+  const shown = items.slice(0, max).join(separator)
+  return items.length > max ? `${shown} and ${items.length - max} more` : shown
+}
+
+const MAX_PATH_CHARS = 1024
+
+const KEPT_IN_A_PATH = new Set(["\\", '"', "'"])
+
+export const shownPath = (path: string): string => {
+  const chars = Array.from(path)
+  const shown = chars
+    .slice(0, MAX_PATH_CHARS)
+    .map((char) => (KEPT_IN_A_PATH.has(char) ? char : escapedChar(char)))
+    .join("")
+  return chars.length > MAX_PATH_CHARS ? `${shown}…` : shown
+}

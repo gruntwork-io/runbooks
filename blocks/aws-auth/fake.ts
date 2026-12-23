@@ -1,7 +1,12 @@
 /** Refuses a bad value or a missing field as the aws plugin does, in its words, and answers describe as the plugin does. */
 import { Order } from "effect"
 import { type FakeIdentityInput, type FakeScript, shownName } from "@runbooks/core/credential/fake"
-import { debugQuoted } from "@runbooks/core/credential/rustDebug"
+import { debugQuoted, listed, quotedWithin } from "@runbooks/core/credential/rustDebug"
+
+const MAX_PROFILE_NAME_CHARS = 64
+const MAX_LISTED_PROFILES = 10
+
+const quotedProfile = (name: string): string => quotedWithin(name, MAX_PROFILE_NAME_CHARS)
 
 /** The plugin's limit on a region name, copied. */
 const MAX_REGION_LENGTH = 32
@@ -88,10 +93,7 @@ const constraintsCheck = (
     if (level === "account") {
       const refused = accountPinCheck(value)
       if (refused !== undefined) return refused
-    } else if (level === "role") {
-      if (value === "") return "the role pin is empty"
-    } else
-      return `pins has level ${debugQuoted(Array.from(level).slice(0, 64).join(""))}, but AWS's levels are account and role`
+    } else if (level === "role" && value === "") return "the role pin is empty"
   }
   return requirements.length === 0
     ? undefined
@@ -185,19 +187,10 @@ export const AWS_FAKE: FakeScript = {
   notSignedInWords: "not signed in to AWS: sign in first",
   settingChecks,
   sourcesCheck,
-  fieldProblems: ({ method, unknown, known, missing }) => {
-    const parts = [
-      ...(missing.length === 0 ? [] : [`the ${method} method needs ${missing.join(", ")}`]),
-      ...(unknown.length === 0
-        ? []
-        : [
-            `the ${method} method has no field ${unknown.join(", ")}: its fields are ${known.join(", ")}`,
-          ]),
-    ]
-    return parts.length === 0 ? undefined : parts.join("; ")
-  },
+  fieldProblems: ({ method, missing }) =>
+    missing.length === 0 ? undefined : `the ${method} method needs ${missing.join(", ")}`,
   notAChoice: ({ value, choices }) =>
-    `there is no AWS profile ${debugQuoted(value)} in ~/.aws/config or ~/.aws/credentials: ${choices.length === 0 ? "there are no profiles" : `the profiles are ${choices.join(", ")}`}`,
+    `there is no AWS profile ${quotedProfile(value)} in ~/.aws/config or ~/.aws/credentials: ${choices.length === 0 ? "there are no profiles" : `the profiles are ${listed(choices.map(quotedProfile), ", ", MAX_LISTED_PROFILES)}`}`,
   constraintsCheck,
   principalOf: (input) => principalArn(input) || input.login.principal,
   card: (input) => {

@@ -3237,7 +3237,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
       lastError: {
         kind: "interactionRequired",
         message:
-          "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication.",
+          'az account get-access-token failed: "AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication".',
         interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
       },
     })

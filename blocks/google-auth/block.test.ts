@@ -2278,7 +2278,7 @@ describe("a project Google won't let the account read", () => {
       warnings: [
         {
           message:
-            'fake-locked@example.com can\'t read project "locked-9999": commands that use it may be refused.',
+            '"fake-locked@example.com" can\'t read project "locked-9999": commands that use it may be refused.',
         },
       ],
     })
@@ -2292,7 +2292,7 @@ describe("a project Google won't let the account read", () => {
       lastError: {
         kind: "pinMismatch",
         message:
-          "Credentials were found but can't be used: GOOGLE_CREDENTIALS: The block uses project locked-9999, which fake-locked@example.com can't read. Sign in as an identity with access to it.",
+          'Credentials were found but can\'t be used: GOOGLE_CREDENTIALS: The block uses project "locked-9999", which "fake-locked@example.com" can\'t read. Sign in as an identity with access to it.',
       },
     })
   })
@@ -2379,28 +2379,24 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
   const named = async (active: string) =>
     (await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: active }))?.warnings
 
-  it("names the configuration as Rust's escape_debug shows it: a quote, an apostrophe, a backslash and a line break escaped, and an invisible character as \\u{hex}", async () => {
-    expect(await named("dev\nfoo")).toEqual([{ message: gone(String.raw`dev\nfoo`) }])
-    expect(await named('say "hi"')).toEqual([{ message: gone(String.raw`say \"hi\"`) }])
-    expect(await named("it's")).toEqual([{ message: gone(String.raw`it\'s`) }])
-    expect(await named("a\\b")).toEqual([{ message: gone(String.raw`a\\b`) }])
-    expect(await named("dev\u202efoo")).toEqual([{ message: gone(String.raw`dev\u{202e}foo`) }])
-  })
+  const NOT_A_NAME =
+    "gcloud's active configuration, from CLOUDSDK_ACTIVE_CONFIG_NAME or /home/someone/.config/gcloud/active_config, isn't a gcloud configuration name: up to 248 lower case letters, digits and hyphens, starting with a letter, so this sign-in uses the Application Default Credentials with no configuration."
 
-  it("escapes a mark that is a letter in some scripts, and a Hangul filler, as the AWS and Azure fakes do", async () => {
+  it("warns without showing a name gcloud wouldn't accept: a quote, a line break, a hidden character, or one past 248 characters", async () => {
     const mark = String.fromCodePoint(0x09be)
     const filler = String.fromCodePoint(0x3164)
-    expect(await named(`dev${mark}foo`)).toEqual([{ message: gone(String.raw`dev\u{9be}foo`) }])
-    expect(await named(`dev${filler}foo`)).toEqual([{ message: gone(String.raw`dev\u{3164}foo`) }])
-  })
-
-  it("cuts the escaped text to 256 characters, and ends it with an ellipsis only when more is left, even in the middle of an escape", async () => {
-    expect(await named("n".repeat(256))).toEqual([{ message: gone("n".repeat(256)) }])
-    expect(await named("n".repeat(257))).toEqual([{ message: gone(`${"n".repeat(256)}…`) }])
-    expect(await named("n".repeat(400))).toEqual([{ message: gone(`${"n".repeat(256)}…`) }])
-    expect(await named(`${"a".repeat(252)}\u202e`)).toEqual([
-      { message: gone(`${"a".repeat(252)}${String.raw`\u{2`}…`) },
+    for (const name of [
+      "dev\nfoo",
+      'say "hi"',
+      "it's",
+      "a\\b",
+      "dev\u202efoo",
+      `dev${mark}foo`,
+      `dev${filler}foo`,
+      "n".repeat(249),
     ])
+      expect(await named(name)).toEqual([{ message: NOT_A_NAME }])
+    expect(await named("n".repeat(248))).toEqual([{ message: gone("n".repeat(248)) }])
   })
 
   it("warns of nothing when the active name is only whitespace, as it names none", async () => {
@@ -2433,9 +2429,9 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
   })
 
   it("keeps U+FEFF in the active name, alone or at either end, as Rust's trim does", async () => {
-    expect(await named("\ufeffgone")).toEqual([{ message: gone(String.raw`\u{feff}gone`) }])
-    expect(await named("gone\ufeff")).toEqual([{ message: gone(String.raw`gone\u{feff}`) }])
-    expect(await named("\ufeff")).toEqual([{ message: gone(String.raw`\u{feff}`) }])
+    expect(await named("\ufeffgone")).toEqual([{ message: NOT_A_NAME }])
+    expect(await named("gone\ufeff")).toEqual([{ message: NOT_A_NAME }])
+    expect(await named("\ufeff")).toEqual([{ message: NOT_A_NAME }])
   })
 
   it("finds the active configuration under the name trimmed as Rust's trim does", async () => {
@@ -2446,7 +2442,7 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
     }
     const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "\ufeffdefault" })
     expect(identity?.principal).toBe("fake-adc@example.com")
-    expect(identity?.warnings).toEqual([{ message: gone(String.raw`\u{feff}default`) }])
+    expect(identity?.warnings).toEqual([{ message: NOT_A_NAME }])
   })
 
   it("signs in as gcloud's configuration, with no warning, when the active one exists, or none is named, or the person names one", async () => {

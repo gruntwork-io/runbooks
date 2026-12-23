@@ -6,7 +6,7 @@ import {
   type FakeScript,
   shownName,
 } from "@runbooks/core/credential/fake"
-import { debugQuoted } from "@runbooks/core/credential/rustDebug"
+import { debugQuoted, listed, quotedWithin } from "@runbooks/core/credential/rustDebug"
 import { trimLikeRust } from "@runbooks/blocks-core/given"
 
 export const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
@@ -40,6 +40,14 @@ const isDomain = (text: string): boolean => {
 
 const isTenantRef = (text: string): boolean => isGuid(text) || isDomain(text)
 
+const MAX_QUOTED_CHARS = 64
+const MAX_LISTED_ITEMS = 10
+
+const quoted = (value: string): string => quotedWithin(value, MAX_QUOTED_CHARS)
+
+const refusalOf = (call: string, problems: ReadonlyArray<string>): string | undefined =>
+  problems.length === 0 ? undefined : `${call}: ${listed(problems, "; ", MAX_LISTED_ITEMS)}`
+
 const constraintsCheck = (
   call: "detect" | "signIn",
   pins: { readonly [level: string]: string },
@@ -48,18 +56,11 @@ const constraintsCheck = (
     readonly roles?: ReadonlyArray<{ readonly role: string }>
   }>,
 ): string | undefined => {
-  const problems = [
-    ...Object.keys(pins)
-      .sort()
-      .flatMap((level) => {
-        const value = trimLikeRust(pins[level] ?? "")
-        if (level === "subscription") return []
-        if (level !== "tenant")
-          return [`pins.${level} is not a level: the levels are tenant and subscription`]
-        return value === "" || isTenantRef(value)
-          ? []
-          : [`pins.tenant must be ${TENANT_EXPECTED}, not ${debugQuoted(value)}`]
-      }),
+  const tenant = trimLikeRust(pins["tenant"] ?? "")
+  return refusalOf(call, [
+    ...(tenant === "" || isTenantRef(tenant)
+      ? []
+      : [`pins.tenant must be ${TENANT_EXPECTED}, not ${quoted(tenant)}`]),
     ...requirements.flatMap((requirement) =>
       requirement.kind === "roles"
         ? (requirement.roles ?? [])
@@ -67,8 +68,7 @@ const constraintsCheck = (
             .map(() => "a required role has no name")
         : [`requirements of kind ${requirement.kind} are not supported: Azure checks roles`],
     ),
-  ]
-  return problems.length === 0 ? undefined : `${call}: ${problems.join("; ")}`
+  ])
 }
 
 /** The plugin's check, copied: a named source but cli and an env prefix off its rule, refused together, in the order given. */
@@ -78,42 +78,35 @@ const sourcesCheck = (
     readonly prefix?: string
     readonly name?: string
   }>,
-): string | undefined => {
-  const problems = sources.flatMap((source) => {
-    if (source.kind === "named")
-      return source.name === "cli"
+): string | undefined =>
+  refusalOf(
+    "detect",
+    sources.flatMap((source) => {
+      if (source.kind === "named")
+        return source.name === "cli"
+          ? []
+          : [`source ${quoted(source.name ?? "")} is not one this plugin names: it names "cli"`]
+      const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
+      return prefix === "" || /^[A-Z][A-Z0-9_]*_$/.test(prefix)
         ? []
-        : [`source ${debugQuoted(source.name ?? "")} is not one this plugin names: it names "cli"`]
-    const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
-    return prefix === "" || /^[A-Z][A-Z0-9_]*_$/.test(prefix)
-      ? []
-      : [
-          `the env source's prefix must be capital letters, digits and underscores, starting with a letter and ending with _, such as CI_, not ${debugQuoted(prefix)}`,
-        ]
-  })
-  return problems.length === 0 ? undefined : `detect: ${problems.join("; ")}`
-}
+        : [
+            `the env source's prefix must be capital letters, digits and underscores, starting with a letter and ending with _, such as CI_, not ${quoted(prefix)}`,
+          ]
+    }),
+  )
 
 const badTenant = (value: string): string | undefined =>
-  value === "" || isTenantRef(value)
-    ? undefined
-    : `fields.tenantId must be ${TENANT_EXPECTED}, not ${debugQuoted(value)}`
+  value === "" || isTenantRef(value) ? undefined : `fields.tenantId must be ${TENANT_EXPECTED}`
 
 const isPkcs12 = (path: string): boolean => /[^/]\.(pfx|p12)$/i.test(path)
 
 const fieldProblems = ({
   method,
   fields,
-  unknown,
-  known,
 }: {
   readonly method: string
   readonly fields: { readonly [name: string]: string }
-  readonly unknown: ReadonlyArray<string>
-  readonly known: ReadonlyArray<string>
 }): string | undefined => {
-  if (unknown.length > 0)
-    return `signIn: the ${method} method has no field ${unknown.join(", ")}; its fields are ${known.join(", ")}`
   const tenant = trimLikeRust(fields["tenantId"] ?? "")
   const refusedTenant = badTenant(tenant)
   if (refusedTenant !== undefined) return `signIn: ${refusedTenant}`
@@ -130,19 +123,19 @@ const fieldProblems = ({
       ? "fields.clientId is required"
       : isGuid(clientId)
         ? undefined
-        : `fields.clientId must be the app's client ID, a GUID, not ${debugQuoted(clientId)}`,
+        : "fields.clientId must be the app's client ID, a GUID",
     tenant === "" ? "fields.tenantId is required for a service principal" : undefined,
     credentials.length === 0
       ? "a service principal needs fields.clientSecret, fields.clientCertificatePath or fields.federatedToken"
       : credentials.length > 1
         ? "fill in only one of fields.clientSecret, fields.clientCertificatePath and fields.federatedToken"
         : certificate !== "" && isPkcs12(certificate)
-          ? `fields.clientCertificatePath: The Azure CLI takes a PEM certificate, not ${certificate}. Convert it with openssl pkcs12 -in <file> -out <file>.pem -nodes.`
+          ? "fields.clientCertificatePath: The Azure CLI takes a PEM certificate, not a PKCS#12 file. Convert it with openssl pkcs12 -in <file> -out <file>.pem -nodes."
           : certificate !== "" && !certificate.startsWith("/")
-            ? `fields.clientCertificatePath must be an absolute path, not ${certificate}`
+            ? "fields.clientCertificatePath must be an absolute path to a PEM certificate"
             : undefined,
   ].filter((problem) => problem !== undefined)
-  return problems.length === 0 ? undefined : `signIn: ${problems.join("; ")}`
+  return refusalOf("signIn", problems)
 }
 
 /** Takes the keys of block.ts's CLOUDS, as written: the plugin's cloud setting. */
@@ -152,7 +145,7 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
     .map(shownName)
     .sort()
   if (unknown.length > 0)
-    return `configure: Azure has no setting ${unknown.join(", ")}: its only setting is cloud`
+    return `configure: Azure has no setting ${listed(unknown, ", ", MAX_LISTED_ITEMS)}: its only setting is cloud`
   const cloud = settings["cloud"]
   return cloud === undefined || cloud === "public" || cloud === "usgovernment"
     ? undefined

@@ -349,6 +349,11 @@ describe("the fake credential plugin", () => {
   it("answers typed text with the one target it names under the parent, named by its ID where the read can't say, and refuses any other in the script's words or its own", async () => {
     const script: FakeScript = {
       ...FAKE_SCRIPT,
+      levels: FAKE_SCRIPT.levels.map((level) =>
+        level.name === "role"
+          ? { ...level, typed: { label: "Other role…", placeholder: "Admin" } }
+          : level,
+      ),
       targets: {
         ...FAKE_SCRIPT.targets,
         role: [
@@ -1438,7 +1443,7 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
         { script: OWNED },
       )
       expect(error.message).toBe(
-        "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication.",
+        'az account get-access-token failed: "AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication".',
       )
     })
 
