@@ -3104,6 +3104,24 @@ describe("a task's default view", () => {
     expect(document.activeElement).toBe(answers()[2])
   })
 
+  it("lets a key held in another block's field go on repeating when the person's question appears", () => {
+    const typed = document.body.appendChild(document.createElement("input"))
+    typed.focus()
+    fireEvent.keyDown(typed, { key: "a" })
+    askingAbout("person")
+    const notPrevented = fireEvent.keyDown(typed, { key: "Backspace", repeat: true })
+    typed.remove()
+    expect(notPrevented).toBe(true)
+  })
+
+  it("holds back no key pressed after the question appeared when the question is drawn again", async () => {
+    const asked = askingAbout("person")
+    const [, , cancel] = answers()
+    fireEvent.keyDown(cancel, { key: "a" })
+    await asked.again("/work/s/infra")
+    expect(fireEvent.keyDown(cancel, { key: "Enter", repeat: true })).toBe(true)
+  })
+
   it("has Escape press Cancel from each of its buttons, and keeps the key from going further", () => {
     for (const at of [0, 1, 2] as const) {
       const asked = askingAbout("person")

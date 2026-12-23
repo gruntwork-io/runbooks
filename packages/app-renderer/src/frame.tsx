@@ -21,7 +21,6 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
-  useEffect,
   useRef,
   useState,
 } from "react"
@@ -1626,7 +1625,7 @@ function TaskView({
 const orList = (labels: ReadonlyArray<string>) =>
   labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
 
-/** A question can appear while the person types in another block, whose next key it must not take. */
+/** Leaves the focus in another block's field. Where it moves, a held Enter would press Cancel. */
 const focusOnAppear = (button: HTMLButtonElement | null) => {
   if (button === null) return
   const active = button.ownerDocument.activeElement
@@ -1634,7 +1633,9 @@ const focusOnAppear = (button: HTMLButtonElement | null) => {
     active?.matches(
       "input, textarea, select, iframe, [contenteditable]:not([contenteditable=false])",
     ) === true && button.closest("section[data-class]")?.contains(active) !== true
-  if (!typingElsewhere) button.focus()
+  if (typingElsewhere) return
+  ignoreHeldKey()
+  button.focus()
 }
 
 function BlockQuestion({
@@ -1645,10 +1646,6 @@ function BlockQuestion({
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
 }) {
   const [answering, setAnswering] = useState<"open" | "asking" | "taken">("open")
-  // A person's question takes the focus to Cancel, which a held Enter would press.
-  useEffect(() => {
-    if (origin === "person") ignoreHeldKey()
-  }, [origin])
   const off = answering !== "open"
   const send = (request: ViewRequest) => {
     setAnswering("asking")
