@@ -477,7 +477,7 @@ tests:
         expect: success
 ```
 
-`runbooks test` and `runbooks mcp` don't make a step wait for a service principal's tenants, as earlier versions didn't: the rows are checked and shown, and a step that needs a tenant the service principal can't reach runs, and fails in its own log if it must. The app does hold such a step. A user's `az` login is checked in all of them, and a step that needs a tenant it can't reach is blocked.
+`runbooks test` and `runbooks mcp` run a step for a tenant the service principal can't reach, and it fails in its own log if it must. The app holds such a step. A step whose tenant ID isn't known yet, or is no tenant ID or domain, waits in all three. A user's `az` login is checked in all of them, and a step that needs a tenant it can't reach is blocked.
 
 A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
 

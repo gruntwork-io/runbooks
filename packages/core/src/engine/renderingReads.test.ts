@@ -1040,8 +1040,13 @@ describe("a run that needs a role whose id renders", () => {
     )
   })
 
-  for (const optional of [false, true]) {
-    it(`waits, then starts, optional ${optional}`, async () => {
+  for (const [optional, kind] of [
+    [false, "user"],
+    [true, "user"],
+    [false, "servicePrincipal"],
+    [true, "servicePrincipal"],
+  ] as const) {
+    it(`waits, then starts, optional ${optional}, for a ${kind}`, async () => {
       await withEngine(
         needsRole(optional),
         Effect.gen(function* () {
@@ -1052,11 +1057,11 @@ describe("a run that needs a role whose id renders", () => {
           yield* open
           expect([(yield* Fiber.join(running))._tag, ran.length]).toEqual(["Started", 1])
         }),
-        { providers: { cloud: reaching("user") } },
+        { providers: { cloud: reaching(kind) }, servicePrincipalTenants: "ignore" },
       )
     })
 
-    it(`is refused past the wait, naming the field, optional ${optional}`, async () => {
+    it(`is refused past the wait, naming the field, optional ${optional}, for a ${kind}`, async () => {
       await withEngine(
         needsRole(optional),
         Effect.gen(function* () {
@@ -1069,7 +1074,7 @@ describe("a run that needs a role whose id renders", () => {
             [],
           ])
         }),
-        { providers: { cloud: reaching("user") } },
+        { providers: { cloud: reaching(kind) }, servicePrincipalTenants: "ignore" },
       )
     })
   }
@@ -1084,7 +1089,6 @@ describe("a run that needs a role whose id renders", () => {
       ),
       "user",
     ],
-    ["a service principal whose roles aren't checked", needsRole(false), "servicePrincipal"],
   ] as const)
     it(`starts at once: ${name}`, async () => {
       await withEngine(

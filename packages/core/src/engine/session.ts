@@ -2955,7 +2955,7 @@ const openSession = Effect.fnUntraced(function* (
     }
     const needed = rolesNeededBy(slot)
     const state = needed === undefined ? undefined : credentials.stateOf(needed.signIn.index)
-    if (needed !== undefined && state?._tag === "Ready" && !ignoresTenantsOf(state)) {
+    if (needed !== undefined && state?._tag === "Ready") {
       const wanted = new Set(needed.wanted.map(roleKey))
       for (const { role, id: roleId } of rolesOfCredential(needed.signIn)) {
         if (roleId._tag !== "Pending" || !wanted.has(roleKey(role.role))) continue
@@ -3816,7 +3816,6 @@ const openSession = Effect.fnUntraced(function* (
     const { signIn, wanted } = needed
     const state = credentials.stateOf(signIn.index)
     if (state?._tag !== "Ready") return []
-    if (ignoresTenantsOf(state)) return []
     const reads = rolesOfCredential(signIn)
     return wanted.flatMap((name): ReadonlyArray<Blocker> => {
       const read = reads.find(({ role }) => roleKey(role.role) === roleKey(name))
@@ -3847,6 +3846,7 @@ const openSession = Effect.fnUntraced(function* (
         }
         case "Own":
         case "Known": {
+          if (ignoresTenantsOf(state)) return []
           const row = (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(name))
           return row !== undefined && holdsRun(row.status) ? [unreachable] : []
         }
