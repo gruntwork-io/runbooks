@@ -52,6 +52,7 @@ just test
 
 # Unit tests (Bun test runner): every test file but docs/'s and the Playwright specs.
 # Fetches the boilerplate CLI first, which the template tests run.
+# Arguments go to `bun test`: CI runs the files in parts, such as `just test-unit --shard=1/3`.
 just test-unit
 
 # End-to-end tests (Playwright, e2e/). Builds the app first.
