@@ -4,7 +4,13 @@ import { cutText } from "../cut-text.ts"
 import { MASK } from "../domain/exec/outputValues.ts"
 import { redactor } from "../domain/vcs/redact.ts"
 import { type CredentialState, type LevelChoice, type ReachRow } from "./lifecycle.ts"
-import { type Identity, MAX_FOUND_IN_CHARS, type MethodField, type Target } from "./provider.ts"
+import {
+  type Identity,
+  mapChoiceTexts,
+  MAX_FOUND_IN_CHARS,
+  type MethodField,
+  type Target,
+} from "./provider.ts"
 
 declare const SHOWN: unique symbol
 
@@ -190,9 +196,10 @@ const fieldOf = (hide: Hide, places: Places, list: string, field: MethodField): 
   const values = shownIds(hide, places, list, choiceValuesOf(field))
   return {
     ...field,
-    choices: field.choices.map(({ value, label }, at) => {
+    choices: field.choices.map((choice, at) => {
       const shown = values[at] ?? MASK
-      return { value: shown, label: labelOf(hide(label), hide(value), shown) }
+      const hidden = mapChoiceTexts(choice, hide)
+      return { ...hidden, value: shown, label: labelOf(hidden.label, hide(choice.value), shown) }
     }),
   }
 }

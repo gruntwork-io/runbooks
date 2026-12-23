@@ -372,6 +372,38 @@ describe("shownState", () => {
       expect(firstLeak(textOf(result), [SECRET])).toBeUndefined()
     })
 
+    it("shows a held value in a choice's detail and why it can't be used as <redacted>", () => {
+      const described: MethodView = {
+        ...profiled(),
+        fields: [
+          {
+            name: "profile",
+            label: "Profile",
+            required: true,
+            secret: false,
+            choices: [
+              {
+                value: "plain-profile",
+                label: "plain profile",
+                detail: `Project ${SECRET}`,
+                unavailable: `Set up for another account: "${SECRET}"`,
+              },
+            ],
+          },
+        ],
+      }
+      const result = as(shown({ _tag: "SignedOut", methods: [described] }), "SignedOut")
+      expect(result.methods[0]?.fields[0]?.choices).toEqual([
+        {
+          value: "plain-profile",
+          label: "plain profile",
+          detail: `Project ${MASK}`,
+          unavailable: `Set up for another account: "${MASK}"`,
+        },
+      ])
+      expect(firstLeak(textOf(result), [SECRET])).toBeUndefined()
+    })
+
     it("does the same in a Switching state, and leaves a field without choices as it is", () => {
       const result = as(
         shown({

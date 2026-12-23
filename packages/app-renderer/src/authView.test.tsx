@@ -650,7 +650,12 @@ describe("the common auth view", () => {
 
   describe("a field that lists choices", () => {
     const gcloud = (
-      choices: ReadonlyArray<{ readonly value: string; readonly label: string }>,
+      choices: ReadonlyArray<{
+        readonly value: string
+        readonly label: string
+        readonly detail?: string
+        readonly unavailable?: string
+      }>,
       defaults: Record<string, string> = {},
     ) => ({
       name: "gcloud",
@@ -833,6 +838,222 @@ describe("the common auth view", () => {
       expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", false)
       await click("Authenticate")
       expect(signedIn(sent)).toEqual([{ profile: "dev" }])
+    })
+
+    const OPS = 'Set up for another account: "ops@example.com"'
+    const DETAILED = [
+      { value: "dev", label: "dev (active)", detail: "Project acme-dev · us-central1" },
+      { value: "", label: "No configuration" },
+      { value: "prod", label: "prod", detail: "Project acme-prod", unavailable: OPS },
+      { value: "stage", label: "stage", detail: "Project acme-staging-dev" },
+    ]
+    const list = () => screen.getByRole("combobox", { name: /^gcloud configuration/ })
+    const search = () =>
+      screen.getByRole("combobox", { name: "Search gcloud configuration" }) as HTMLInputElement
+    const names = () =>
+      screen.queryAllByRole("option").map((option) => option.getAttribute("aria-label"))
+    const described = () =>
+      (list().getAttribute("aria-describedby")?.split(" ") ?? []).map(
+        (id) => document.getElementById(id)?.textContent,
+      )
+    const lines = (option: Element) =>
+      Array.from(option.querySelectorAll(":scope > span > span"), (line) => line.textContent)
+
+    it.each(["detail", "unavailable"] as const)(
+      "draws one whose choices have a %s as a combobox that opens a list with a search",
+      async (text) => {
+        drawn({
+          _tag: "SignedOut",
+          methods: [
+            gcloud([
+              { value: "dev", label: "dev" },
+              { value: "prod", label: "prod", [text]: "more" },
+            ]),
+          ],
+          defaultMethod: "gcloud",
+        })
+        expect(list().tagName).toBe("BUTTON")
+        await userEvent.setup().click(list())
+        expect(search().getAttribute("placeholder")).toBe("Search…")
+        expect(names()).toEqual(["None", "dev", "prod, more"])
+      },
+    )
+
+    it("shows each row's label, detail and reason on lines of their own, after the rows a select would add, and the picked row's label and detail when closed", async () => {
+      const user = userEvent.setup()
+      drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(DETAILED.slice(2), { configuration: "gone" })],
+        defaultMethod: "gcloud",
+      })
+      expect(list().textContent).toBe("gone")
+      await user.click(list())
+      expect(names()).toEqual([
+        "gone",
+        "None",
+        `prod, Project acme-prod, ${OPS}`,
+        "stage, Project acme-staging-dev",
+      ])
+      expect(screen.getAllByRole("option").map(lines)).toEqual([
+        ["gone"],
+        ["None"],
+        ["prod", "Project acme-prod", OPS],
+        ["stage", "Project acme-staging-dev"],
+      ])
+      await user.click(screen.getByRole("option", { name: /^stage/ }))
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(list().textContent).toBe("stageProject acme-staging-dev")
+    })
+
+    it("leaves only the rows whose label, detail or reason holds what is typed, in their order, and says when none does", async () => {
+      const user = userEvent.setup()
+      drawn({ _tag: "SignedOut", methods: [gcloud(DETAILED)], defaultMethod: "gcloud" })
+      await user.click(list())
+      const found = async (typed: string) => {
+        await user.clear(search())
+        await user.type(search(), typed)
+        return screen.queryAllByRole("option").map((option) => lines(option)[0])
+      }
+      expect(await found("acme-de")).toEqual(["dev (active)"])
+      expect(await found("ACME-")).toEqual(["dev (active)", "prod", "stage"])
+      expect(await found("ops@ex")).toEqual(["prod"])
+      expect(await found(" (active) ")).toEqual(["dev (active)"])
+      expect(await found("configuration")).toEqual(["No configuration"])
+      expect(await found("nowhere")).toEqual([])
+      expect(screen.getByRole("dialog").textContent).toContain("Nothing matches.")
+    })
+
+    it("finds a row by its value where its label doesn't hold it", async () => {
+      const user = userEvent.setup()
+      drawn({
+        _tag: "SignedOut",
+        methods: [
+          gcloud([
+            { value: "a1", label: "Alpha", detail: "d" },
+            { value: "b2", label: "Beta" },
+          ]),
+        ],
+        defaultMethod: "gcloud",
+      })
+      await user.click(list())
+      await user.type(search(), "b2")
+      expect(names()).toEqual(["Beta"])
+    })
+
+    it("signs in without an untouched field whose first row is a configuration, and with it empty where the first is No configuration", async () => {
+      const [dev, none] = DETAILED as [(typeof DETAILED)[number], (typeof DETAILED)[number]]
+      for (const [choices, sends] of [
+        [[dev, none], {}],
+        [[none, dev], { configuration: "" }],
+      ] as const) {
+        const sent = drawn({
+          _tag: "SignedOut",
+          methods: [gcloud(choices)],
+          defaultMethod: "gcloud",
+        })
+        await click("Authenticate")
+        expect(signedIn(sent)).toEqual([sends])
+        cleanup()
+      }
+    })
+
+    it("picks No configuration with the arrow keys and Enter, after another row", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(DETAILED)],
+        defaultMethod: "gcloud",
+      })
+      await user.click(list())
+      await user.click(screen.getByRole("option", { name: /^stage/ }))
+      await user.click(list())
+      await user.keyboard("{ArrowDown}{Enter}")
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(list().textContent).toBe("No configuration")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "" }])
+    })
+
+    it("picks a row marked with a reason, shows the reason under the field and gives it, beside the field's help, as the field's description", async () => {
+      const user = userEvent.setup()
+      const method = {
+        ...gcloud(DETAILED),
+        look: {
+          help: [],
+          fields: {
+            configuration: {
+              help: { type: "root", children: [{ type: "text", value: "As gcloud lists them." }] },
+            },
+          },
+        },
+      }
+      const sent = drawn({ _tag: "SignedOut", methods: [method], defaultMethod: "gcloud" })
+      expect(described()).toEqual(["As gcloud lists them."])
+      await user.click(list())
+      await user.click(screen.getByRole("option", { name: /^prod/ }))
+      expect(described()).toEqual([OPS, "As gcloud lists them."])
+      expect(screen.getByText(OPS).tagName).toBe("P")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "prod" }])
+      await user.click(list())
+      await user.click(screen.getByRole("option", { name: /^dev/ }))
+      expect(described()).toEqual(["As gcloud lists them."])
+      expect(screen.queryByText(OPS)).toBeNull()
+    })
+
+    it("keeps a picked row picked over a change of tab", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(DETAILED), SSO],
+        defaultMethod: "gcloud",
+      })
+      await user.click(list())
+      await user.click(screen.getByRole("option", { name: /^stage/ }))
+      await user.click(screen.getByRole("tab", { name: "AWS SSO" }))
+      await user.click(screen.getByRole("tab", { name: "gcloud Config" }))
+      expect(list().textContent).toBe("stageProject acme-staging-dev")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "stage" }])
+    })
+
+    it("shows the first row, and signs in with it, once a new reading no longer holds the picked one", async () => {
+      const user = userEvent.setup()
+      const read = (choices: typeof DETAILED) => ({
+        _tag: "SignedOut",
+        methods: [gcloud(choices)],
+        defaultMethod: "gcloud",
+      })
+      const { sent, move } = lived(read(DETAILED))
+      await user.click(list())
+      await user.click(screen.getByRole("option", { name: /^stage/ }))
+      move(read(DETAILED.slice(0, 3)))
+      expect(list().textContent).toBe("dev (active)Project acme-dev · us-central1")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "dev" }])
+    })
+
+    it("writes each character a reader doesn't see in a label, a detail and a reason as its code point, in the list, the closed control and under it", async () => {
+      const user = userEvent.setup()
+      drawn({
+        _tag: "SignedOut",
+        methods: [
+          gcloud([{ value: "p", label: "L\u200B", detail: "D\u202E", unavailable: "R\u2066" }]),
+        ],
+        defaultMethod: "gcloud",
+      })
+      expect(list().textContent).toBe("None")
+      await user.click(list())
+      expect(screen.getAllByRole("option").map(lines).at(-1)).toEqual([
+        "LU+200B",
+        "DU+202E",
+        "RU+2066",
+      ])
+      expect(names().at(-1)).toBe("L[U+200B], D[U+202E], R[U+2066]")
+      await user.click(screen.getByRole("option", { name: /^L/ }))
+      expect(list().textContent).toBe("LU+200BDU+202E")
+      expect(described()).toEqual(["RU+2066"])
+      expect(document.body.textContent).not.toMatch(/[\u200B\u202E\u2066]/u)
     })
   })
 

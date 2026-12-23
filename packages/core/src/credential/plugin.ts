@@ -359,7 +359,14 @@ export const openPluginProvider = (
             secret,
             ...(choices === undefined
               ? {}
-              : { choices: choices.map(({ value, label: text }) => ({ value, label: text })) }),
+              : {
+                  choices: choices.map(({ value, label: text, detail, unavailable }) => ({
+                    value,
+                    label: text,
+                    ...(detail === undefined ? {} : { detail }),
+                    ...(unavailable === undefined ? {} : { unavailable }),
+                  })),
+                }),
           })),
           ...(offered.oneOf === undefined ? {} : { oneOf: offered.oneOf }),
           ...(offered.unavailable === undefined

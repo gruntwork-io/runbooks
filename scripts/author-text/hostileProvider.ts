@@ -13,6 +13,8 @@ export const PROVIDER_LABELS = [
   "provider.target",
   "provider.warning",
   "provider.choice",
+  "provider.detail",
+  "provider.unavailable",
   "provider.reach",
 ] as const
 
@@ -67,9 +69,13 @@ export function hostileProvider(
             ? field
             : {
                 ...field,
-                choices: field.choices.map(({ value, label }) => ({
+                choices: field.choices.map(({ value, label, detail, unavailable }) => ({
                   value,
                   label: hide(label, "provider.choice"),
+                  ...(detail === undefined ? {} : { detail: hide(detail, "provider.detail") }),
+                  ...(unavailable === undefined
+                    ? {}
+                    : { unavailable: hide(unavailable, "provider.unavailable") }),
                 })),
               },
         ),

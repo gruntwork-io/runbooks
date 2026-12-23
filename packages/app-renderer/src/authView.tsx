@@ -940,10 +940,12 @@ function MethodForm({
   )
 }
 
+type FieldRow = NonNullable<Method["fields"][number]["choices"]>[number]
+
 const selectRows = (
   field: Method["fields"][number],
   fallback: string | undefined,
-): ReadonlyArray<{ readonly value: string; readonly label: string }> => {
+): ReadonlyArray<FieldRow> => {
   const choices = field.choices ?? []
   const unlisted =
     fallback !== undefined &&
@@ -993,6 +995,9 @@ function Field({
     </label>
   )
   const rows = selectRows(field, fallback)
+  const detailed = field.choices?.some(
+    (choice) => choice.detail !== undefined || choice.unavailable !== undefined,
+  )
   const browse = look?.browse
   const browseFor = (asked: PathBrowse) => {
     setNotPicked(undefined)
@@ -1042,7 +1047,16 @@ function Field({
   return (
     <div className="form-field">
       {label}
-      {field.choices !== undefined ? (
+      {detailed ? (
+        <ChoiceList
+          id={id}
+          field={field}
+          rows={rows}
+          value={value}
+          describedBy={helpId}
+          keep={keep}
+        />
+      ) : field.choices !== undefined ? (
         <select
           id={id}
           name={field.name}
@@ -1122,97 +1136,237 @@ function Picker({
   readonly describedBy: string | undefined
   readonly keep: (text: string) => void
 }) {
-  const [open, setOpen] = useState(false)
-  const [search, setSearch] = useState("")
   const [picked, setPicked] = useState(value ?? "")
   const pick = (next: string) => {
     setPicked(next)
     keep(next)
-    setOpen(false)
-    setSearch("")
   }
   const named = picker.choices.find((choice) => choice.value === picked)
   return (
     <>
       <input type="hidden" name={field.name} value={picked} />
-      <Popover
-        open={open}
-        onOpenChange={(opened) => {
-          setOpen(opened)
-          if (!opened) setSearch("")
-        }}
-      >
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            id={id}
-            role="combobox"
-            aria-describedby={describedBy}
-            className="form-choices-picker"
-          >
-            {picked === "" ? (
-              <span className="auth-picker-empty">{placeholder}</span>
-            ) : (
-              <span className="auth-picker-picked">
-                <span className="auth-picker-value">
-                  <ScriptText text={picked} oneLine />
+      <SearchPopover
+        id={id}
+        label={field.label}
+        describedBy={describedBy}
+        search={picker.search}
+        noMatch={picker.noMatch}
+        closed={
+          picked === "" ? (
+            <span className="auth-picker-empty">{placeholder}</span>
+          ) : (
+            <span className="auth-picker-picked">
+              <span className="auth-picker-value">
+                <ScriptText text={picked} oneLine />
+              </span>
+              {named === undefined ? null : (
+                <span>
+                  <ScriptText text={named.label} oneLine />
                 </span>
-                {named === undefined ? null : (
-                  <span>
-                    <ScriptText text={named.label} oneLine />
+              )}
+            </span>
+          )
+        }
+        renderRows={(close) => (
+          <>
+            {picked === "" || picker.none === undefined ? null : (
+              <CommandItem
+                value={picker.none}
+                aria-checked={false}
+                onSelect={() => {
+                  pick("")
+                  close()
+                }}
+              >
+                <CheckIcon aria-hidden="true" className="auth-picker-check" />
+                <span className="auth-picker-none">{picker.none}</span>
+              </CommandItem>
+            )}
+            {picker.choices.map((choice) => (
+              <CommandItem
+                key={choice.value}
+                value={choice.value}
+                keywords={[choice.label]}
+                aria-label={markedOneLine(`${choice.value} ${choice.label}`)}
+                aria-checked={choice.value === picked}
+                onSelect={() => {
+                  pick(choice.value)
+                  close()
+                }}
+              >
+                <CheckIcon aria-hidden="true" className="auth-picker-check" />
+                <span className="auth-picker-value">
+                  <ScriptText text={choice.value} oneLine />
+                </span>
+                <span className="auth-picker-label">
+                  <ScriptText text={choice.label} oneLine />
+                </span>
+              </CommandItem>
+            ))}
+          </>
+        )}
+      />
+    </>
+  )
+}
+
+/** cmdk's own search matches letters spread over a text: this keeps only a row that holds what is typed. */
+const holdsTyped = (_value: string, search: string, keywords?: ReadonlyArray<string>): number => {
+  const typed = search.trim().toLowerCase()
+  return keywords?.some((text) => text.toLowerCase().includes(typed)) ? 1 : 0
+}
+
+function ChoiceList({
+  id,
+  field,
+  rows,
+  value,
+  describedBy,
+  keep,
+}: {
+  readonly id: string
+  readonly field: Method["fields"][number]
+  readonly rows: ReadonlyArray<FieldRow>
+  readonly value: string | undefined
+  readonly describedBy: string | undefined
+  readonly keep: (text: string) => void
+}) {
+  const [picked, setPicked] = useState(value)
+  const row = rows.find((each) => each.value === picked) ?? rows[0]
+  const reasonId = row?.unavailable === undefined ? undefined : `${id}-unavailable`
+  return (
+    <>
+      <input type="hidden" name={field.name} value={row?.value ?? ""} />
+      <SearchPopover
+        id={id}
+        label={field.label}
+        describedBy={[reasonId, describedBy].filter(Boolean).join(" ") || undefined}
+        search="Search…"
+        noMatch="Nothing matches."
+        filter={holdsTyped}
+        closed={
+          <span className="auth-picker-picked">
+            <span>
+              <ScriptText text={row?.label ?? ""} oneLine />
+            </span>
+            {row?.detail === undefined ? null : (
+              <span className="auth-picker-value truncate">
+                <ScriptText text={row.detail} oneLine />
+              </span>
+            )}
+          </span>
+        }
+        renderRows={(close) =>
+          rows.map((each) => (
+            <CommandItem
+              key={each.value}
+              // cmdk can't select a row whose value is empty with the keyboard.
+              value={JSON.stringify(each.value)}
+              keywords={[each.value, each.label, each.detail ?? "", each.unavailable ?? ""]}
+              aria-label={markedOneLine(
+                [each.label, each.detail, each.unavailable]
+                  .filter((text) => text !== undefined)
+                  .join(", "),
+              )}
+              aria-checked={each === row}
+              onSelect={() => {
+                setPicked(each.value)
+                keep(each.value)
+                close()
+              }}
+            >
+              <CheckIcon aria-hidden="true" className="auth-picker-check" />
+              <span className="flex min-w-0 flex-col wrap-anywhere">
+                <span className="text-foreground">
+                  <ScriptText text={each.label} oneLine />
+                </span>
+                {each.detail === undefined ? null : (
+                  <span className="text-xs text-muted-foreground">
+                    <ScriptText text={each.detail} oneLine />
+                  </span>
+                )}
+                {each.unavailable === undefined ? null : (
+                  <span className="text-xs text-warning-foreground">
+                    <ScriptText text={each.unavailable} oneLine />
                   </span>
                 )}
               </span>
-            )}
-            <ChevronsUpDown aria-hidden="true" />
-          </button>
-        </PopoverTrigger>
-        <PopoverPortal>
-          <PopoverContent
-            className="form-choices-popover auth-picker-popover"
-            align="start"
-            sideOffset={4}
-            aria-label={field.label}
-          >
-            <CommandRoot label={`Search ${field.label}`}>
-              <CommandInput placeholder={picker.search} value={search} onValueChange={setSearch} />
-              {/* Workaround: cmdk 1.1.1 sorts rows before new matches mount, so key the list (https://github.com/dip/cmdk/pull/425). */}
-              <CommandList
-                key={search}
-                label={field.label}
-                onPointerMoveCapture={ignoreStillPointer()}
-              >
-                <CommandEmpty>{picker.noMatch}</CommandEmpty>
-                {picked === "" || picker.none === undefined ? null : (
-                  <CommandItem value={picker.none} aria-checked={false} onSelect={() => pick("")}>
-                    <CheckIcon aria-hidden="true" className="auth-picker-check" />
-                    <span className="auth-picker-none">{picker.none}</span>
-                  </CommandItem>
-                )}
-                {picker.choices.map((choice) => (
-                  <CommandItem
-                    key={choice.value}
-                    value={choice.value}
-                    keywords={[choice.label]}
-                    aria-label={markedOneLine(`${choice.value} ${choice.label}`)}
-                    aria-checked={choice.value === picked}
-                    onSelect={() => pick(choice.value)}
-                  >
-                    <CheckIcon aria-hidden="true" className="auth-picker-check" />
-                    <span className="auth-picker-value">
-                      <ScriptText text={choice.value} oneLine />
-                    </span>
-                    <span className="auth-picker-label">
-                      <ScriptText text={choice.label} oneLine />
-                    </span>
-                  </CommandItem>
-                ))}
-              </CommandList>
-            </CommandRoot>
-          </PopoverContent>
-        </PopoverPortal>
-      </Popover>
+            </CommandItem>
+          ))
+        }
+      />
+      {row?.unavailable === undefined ? null : (
+        <p id={reasonId} className="auth-field-help text-warning-foreground">
+          <ScriptText text={row.unavailable} oneLine />
+        </p>
+      )}
     </>
+  )
+}
+
+function SearchPopover({
+  id,
+  label,
+  describedBy,
+  closed,
+  search: placeholder,
+  noMatch,
+  filter,
+  renderRows,
+}: {
+  readonly id: string
+  readonly label: string
+  readonly describedBy: string | undefined
+  readonly closed: ReactNode
+  readonly search: string
+  readonly noMatch: string
+  readonly filter?: typeof holdsTyped
+  readonly renderRows: (close: () => void) => ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState("")
+  const close = () => {
+    setOpen(false)
+    setSearch("")
+  }
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(opened) => {
+        setOpen(opened)
+        if (!opened) setSearch("")
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          id={id}
+          role="combobox"
+          aria-describedby={describedBy}
+          className="form-choices-picker"
+        >
+          {closed}
+          <ChevronsUpDown aria-hidden="true" />
+        </button>
+      </PopoverTrigger>
+      <PopoverPortal>
+        <PopoverContent
+          className="form-choices-popover auth-picker-popover"
+          align="start"
+          sideOffset={4}
+          aria-label={label}
+        >
+          <CommandRoot label={`Search ${label}`} {...(filter === undefined ? {} : { filter })}>
+            <CommandInput placeholder={placeholder} value={search} onValueChange={setSearch} />
+            {/* Workaround: cmdk 1.1.1 sorts rows before new matches mount, so key the list (https://github.com/dip/cmdk/pull/425). */}
+            <CommandList key={search} label={label} onPointerMoveCapture={ignoreStillPointer()}>
+              <CommandEmpty>{noMatch}</CommandEmpty>
+              {renderRows(close)}
+            </CommandList>
+          </CommandRoot>
+        </PopoverContent>
+      </PopoverPortal>
+    </Popover>
   )
 }
 

@@ -239,6 +239,42 @@ describe("a sign-in block's state, as an agent's tools give it", () => {
     }
   })
 
+  it("gives a choice's detail and why it can't be used as lines cut as its label is", () => {
+    for (const got of credentialGiven({
+      _tag: "SignedOut",
+      methods: [
+        {
+          name: "gcloud",
+          label: "gcloud Config",
+          fields: [
+            {
+              name: "configuration",
+              label: "gcloud configuration",
+              required: false,
+              secret: false,
+              choices: [
+                {
+                  value: "dev",
+                  label: HOSTILE_NAME,
+                  detail: HOSTILE_NAME,
+                  unavailable: HOSTILE_NAME,
+                },
+                { value: "", label: "No configuration" },
+              ],
+            },
+          ],
+          defaults: {},
+        },
+      ],
+    })) {
+      const [hostile, plain] = got.methods[0].fields[0].choices
+      expect(isGivenAsName(hostile.detail)).toBe(true)
+      expect(isGivenAsName(hostile.unavailable)).toBe(true)
+      expect([hostile.detail, hostile.unavailable]).toEqual([hostile.label, hostile.label])
+      expect(plain).toEqual({ value: "", label: "No configuration" })
+    }
+  })
+
   it("gives the name of each role's tenant a row lists, and of the tenant a sign-in to one more is for, as lines", () => {
     const [ready] = credentialGiven({
       _tag: "Ready",

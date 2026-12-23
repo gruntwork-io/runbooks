@@ -69,6 +69,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - **A sign-in block's prefix.** An `<AwsAuth>` `{ env: { prefix } }` that isn't upper-case letters, digits and `_`, starting with a letter and ending with `_`, is a configuration error at its line, as in the other sign-in blocks, and so is an empty one. So is such an `env_prefix` in a test file. A prefix can't read a form's value, as an `<AwsAuth>` one could in v0.36.0-beta.1.
 - **A sign-in block's account or tenant ID.** An `ssoAccountId` on `<AwsAuth>` that isn't 12 digits, with or without `ssoRoleName`, and a `tenantId` on `<AzureAuth>` that is neither a GUID nor a domain name, are configuration errors at their line. Earlier versions opened the runbook, and the sign-in failed. They ignored a wrong `ssoAccountId` without `ssoRoleName`, and in any login but an AWS SSO one.
 - **Google Sign-In's project.** After **Google Sign-In**, `<GoogleAuth>` offers **None**, which signs in without a project, and **Other project…**, which takes the ID of a project the list doesn't show. [Docs](https://runbooks.gruntwork.io/authoring/blocks/googleauth/#pinning-the-project)
+- **gcloud Config's list of configurations.** `<GoogleAuth>`'s **gcloud configuration** field shows each configuration's project, region and zone, has a search, and says under a configuration's name when it is set up for another account. [Docs](https://runbooks.gruntwork.io/authoring/blocks/googleauth/)
 
 ## ✨ New Features
 

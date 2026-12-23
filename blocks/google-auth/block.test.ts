@@ -2480,17 +2480,18 @@ describe("gcloud Config's list of configurations", () => {
       (view) =>
         offeredMethods(view)
           .find((method) => method.name === "gcloud")
-          ?.fields.find((field) => field.name === "configuration")
-          ?.choices?.map((choice) => [choice.value, choice.label]),
+          ?.fields.find((field) => field.name === "configuration")?.choices,
     )
-  const ANA = String.raw`(another account: "ana@example.com")`
+  const row = (value: string, label = value) => ({ value, label })
+  const NONE = row("", "No configuration")
+  const ANA = String.raw`Set up for another account: "ana@example.com"`
 
   it("lists the active configuration first, then No configuration, then the rest sorted by name, marking one set up for another account", async () => {
     expect(await choicesOn(machine())).toEqual([
-      ["default", "default (active)"],
-      ["", "No configuration"],
-      ["dev", "dev"],
-      ["other", `other ${ANA}`],
+      row("default", "default (active)"),
+      NONE,
+      row("dev"),
+      { ...row("other"), unavailable: ANA },
     ])
   })
 
@@ -2504,19 +2505,19 @@ describe("gcloud Config's list of configurations", () => {
     for (const active of ["default", "beta", "zeta", "gone"]) {
       const rest = sorted.filter((name) => name !== active)
       expect(await choicesOn(unsorted, { CLOUDSDK_ACTIVE_CONFIG_NAME: active })).toEqual([
-        ...(active === "gone" ? [] : [[active, `${active} (active)`]]),
-        ["", "No configuration"],
-        ...rest.map((name) => [name, name]),
+        ...(active === "gone" ? [] : [row(active, `${active} (active)`)]),
+        NONE,
+        ...rest.map((name) => row(name)),
       ])
     }
   })
 
   it("marks the active configuration too, when it is set up for another account", async () => {
     expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "other" })).toEqual([
-      ["other", String.raw`other (active, another account: "ana@example.com")`],
-      ["", "No configuration"],
-      ["default", "default"],
-      ["dev", "dev"],
+      { ...row("other", "other (active)"), unavailable: ANA },
+      NONE,
+      row("default"),
+      row("dev"),
     ])
   })
 
@@ -2524,25 +2525,25 @@ describe("gcloud Config's list of configurations", () => {
     expect(
       await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "\u0085other\u0085" }),
     ).toEqual([
-      ["other", String.raw`other (active, another account: "ana@example.com")`],
-      ["", "No configuration"],
-      ["default", "default"],
-      ["dev", "dev"],
+      { ...row("other", "other (active)"), unavailable: ANA },
+      NONE,
+      row("default"),
+      row("dev"),
     ])
     expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "\ufeffother" })).toEqual([
-      ["", "No configuration"],
-      ["default", "default"],
-      ["dev", "dev"],
-      ["other", `other ${ANA}`],
+      NONE,
+      row("default"),
+      row("dev"),
+      { ...row("other"), unavailable: ANA },
     ])
   })
 
   it("lists No configuration first when the active configuration is gone, and marks none active", async () => {
     expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" })).toEqual([
-      ["", "No configuration"],
-      ["default", "default"],
-      ["dev", "dev"],
-      ["other", `other ${ANA}`],
+      NONE,
+      row("default"),
+      row("dev"),
+      { ...row("other"), unavailable: ANA },
     ])
   })
 
@@ -2554,36 +2555,96 @@ describe("gcloud Config's list of configurations", () => {
       ],
     })
     expect(await choicesOn(same)).toEqual([
-      ["default", "default (active)"],
-      ["", "No configuration"],
-      ["dev", String.raw`dev (another account: "ana@example.com")`],
+      row("default", "default (active)"),
+      NONE,
+      { ...row("dev"), unavailable: ANA },
     ])
   })
 
   it("marks none when the credentials are a service account's, or tokeninfo can't say whose they are", async () => {
     for (const adc of [{ kind: "serviceAccount" }, { kind: "tokeninfoFails" }] as const)
       expect(await choicesOn(machine({ adc }))).toEqual([
-        ["default", "default (active)"],
-        ["", "No configuration"],
-        ["dev", "dev"],
-        ["other", "other"],
+        row("default", "default (active)"),
+        NONE,
+        row("dev"),
+        row("other"),
       ])
   })
 
-  it("writes the account as the refusal does: quoted, escaped as Rust's escape_debug does, cut to 256 characters", async () => {
-    const odd = machine({
+  it("gives each configuration's project, region and zone as its detail, cut to 96 bytes, and another account quoted, escaped and cut to 64 characters, as the plugin does", async () => {
+    const on = machine({
       configurations: [
-        { name: "default", account: ME },
-        { name: "q", account: 'a"b\u202e@example.com' },
-        { name: "long", account: `${"n".repeat(300)}@example.com` },
+        { name: "a-none" },
+        { name: "b-project", project: "acme" },
+        { name: "c-region", region: "europe-west1" },
+        { name: "d-zone", zone: "europe-west1-b" },
+        { name: "e-all", project: "acme", region: "europe-west1", zone: "europe-west1-b" },
+        { name: "f-fits", project: "p".repeat(88) },
+        { name: "g-cut", project: "p".repeat(89) },
+        { name: "h-dot", project: "p".repeat(84), region: "r" },
+        { name: "i-64", account: `${"n".repeat(52)}@example.com` },
+        { name: "j-65", account: `${"n".repeat(53)}@example.com` },
+        { name: "k-odd", account: 'a"b\u202e@example.com' },
+        { name: "l-control", region: "a\u001b\tb\u202e" },
       ],
     })
-    expect(await choicesOn(odd)).toEqual([
-      ["default", "default (active)"],
-      ["", "No configuration"],
-      ["long", `long (another account: "${"n".repeat(256)}…")`],
-      ["q", String.raw`q (another account: "a\"b\u{202e}@example.com")`],
+    const account = (quoted: string) => `Set up for another account: ${quoted}`
+    expect(await choicesOn(on)).toEqual([
+      NONE,
+      row("a-none"),
+      { ...row("b-project"), detail: "Project acme" },
+      { ...row("c-region"), detail: "europe-west1" },
+      { ...row("d-zone"), detail: "europe-west1-b" },
+      { ...row("e-all"), detail: "Project acme · europe-west1 · europe-west1-b" },
+      { ...row("f-fits"), detail: `Project ${"p".repeat(88)}` },
+      { ...row("g-cut"), detail: `Project ${"p".repeat(85)}…` },
+      { ...row("h-dot"), detail: `Project ${"p".repeat(84)} …` },
+      { ...row("i-64"), unavailable: account(`"${"n".repeat(52)}@example.com"`) },
+      { ...row("j-65"), unavailable: account(`"${"n".repeat(53)}@example.co…"`) },
+      { ...row("k-odd"), unavailable: account(String.raw`"a\"b\u{202e}@example.com"`) },
+      { ...row("l-control"), detail: "ab\u202e" },
     ])
+  })
+
+  it("gives the default machine's production all three texts, and refuses its sign-in naming both accounts", async () => {
+    const [listed, refused] = await trusted(BLOCK, (s) =>
+      Effect.gen(function* () {
+        const form = yield* once(s, "google", "SignedOut")
+        yield* act(s, "google", {
+          _tag: "SignIn",
+          method: "gcloud",
+          fields: { configuration: Redacted.make("production") },
+        })
+        const after = yield* viewWhen(
+          s,
+          "google",
+          asCredential,
+          (v) => v.credential?._tag === "SignedOut" && "lastError" in v.credential,
+        )
+        return [
+          offeredMethods(form).find((method) => method.name === "gcloud")?.fields[0],
+          after.credential,
+        ] as const
+      }),
+    )
+    expect(listed).toMatchObject({
+      choices: expect.arrayContaining([
+        {
+          value: "production",
+          label: "production",
+          detail: "Project fake-production · europe-west1",
+          unavailable: 'Set up for another account: "ops@example.com"',
+        },
+      ]),
+    })
+    expect(refused).toMatchObject({
+      lastError: {
+        kind: "notSignedIn",
+        message: expect.stringContaining(
+          'set up for "ops@example.com", but the Application Default Credentials sign in as "fake-gcloud@example.com"',
+        ),
+      },
+    })
   })
 })
 

@@ -152,7 +152,12 @@ const DEFAULT_MACHINE: GcloudMachine = {
   configurations: [
     { name: "default", account: "fake-gcloud@example.com" },
     { name: "dev", account: "fake-gcloud@example.com" },
-    { name: "production", account: "ops@example.com" },
+    {
+      name: "production",
+      account: "ops@example.com",
+      project: "fake-production",
+      region: "europe-west1",
+    },
   ],
   adc: { kind: "user", account: "fake-gcloud@example.com" },
 }
@@ -168,6 +173,33 @@ const quotedName = (name: string): string => {
 
 const byName = Order.mapInput(Order.String, (entry: { readonly name: string }) => entry.name)
 
+/** The plugin's limits on a choice's two texts, copied: its detail in bytes, its account in characters. */
+const MAX_DETAIL_BYTES = 96
+const MAX_UNAVAILABLE_ACCOUNT_CHARS = 64
+
+const bytesOf = (text: string): number => new TextEncoder().encode(text).length
+
+/** A setting as the plugin shows it, with no control character. Empty is one it doesn't show. */
+const shownSetting = (setting: string | undefined): string =>
+  (setting ?? "").replace(/\p{Cc}/gu, "")
+
+const detailOf = ({
+  project,
+  region,
+  zone,
+}: GcloudMachine["configurations"][number]): string | undefined => {
+  const id = shownSetting(project)
+  const parts = [id === "" ? "" : `Project ${id}`, shownSetting(region), shownSetting(zone)]
+  const detail = parts.filter((part) => part !== "").join(" · ")
+  if (bytesOf(detail) <= MAX_DETAIL_BYTES) return detail === "" ? undefined : detail
+  let kept = ""
+  for (const char of detail) {
+    if (bytesOf(`${kept}${char}…`) > MAX_DETAIL_BYTES) break
+    kept += char
+  }
+  return `${kept}…`
+}
+
 const configurationChoices = (
   machine: GcloudMachine,
   environment: { readonly [name: string]: string },
@@ -176,14 +208,20 @@ const configurationChoices = (
   const active = named === "" ? "default" : named
   const held = machine.configurations.some(({ name }) => name === active) ? active : undefined
   const user = machine.adc.kind === "user" ? machine.adc.account.toLowerCase() : undefined
-  const listed = [...machine.configurations].sort(byName).map(({ name, account }) => {
-    const notes = [
-      ...(name === held ? ["active"] : []),
-      ...(user !== undefined && account !== undefined && account.toLowerCase() !== user
-        ? [`another account: ${quotedName(account)}`]
-        : []),
-    ]
-    return { value: name, label: notes.length === 0 ? name : `${name} (${notes.join(", ")})` }
+  const listed = [...machine.configurations].sort(byName).map((configuration) => {
+    const { name, account } = configuration
+    const detail = detailOf(configuration)
+    const other = user !== undefined && account !== undefined && account.toLowerCase() !== user
+    return {
+      value: name,
+      label: name === held ? `${name} (active)` : name,
+      ...(detail === undefined ? {} : { detail }),
+      ...(other
+        ? {
+            unavailable: `Set up for another account: ${quotedWithin(account, MAX_UNAVAILABLE_ACCOUNT_CHARS)}`,
+          }
+        : {}),
+    }
   })
   return [
     ...listed.filter(({ value }) => value === held),

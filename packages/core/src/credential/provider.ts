@@ -43,9 +43,22 @@ export type Identity = typeof Identity.Type
 
 export const MAX_CHOICES = 1_000
 
-export const FieldChoices = Schema.Array(
-  Schema.Struct({ value: Schema.String, label: Schema.String }),
-).check(Schema.isMaxLength(MAX_CHOICES))
+const FieldChoice = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+  unavailable: Schema.optionalKey(Schema.String),
+})
+type FieldChoice = typeof FieldChoice.Type
+
+export const mapChoiceTexts = (choice: FieldChoice, to: (text: string) => string): FieldChoice => ({
+  value: choice.value,
+  label: to(choice.label),
+  ...(choice.detail === undefined ? {} : { detail: to(choice.detail) }),
+  ...(choice.unavailable === undefined ? {} : { unavailable: to(choice.unavailable) }),
+})
+
+export const FieldChoices = Schema.Array(FieldChoice).check(Schema.isMaxLength(MAX_CHOICES))
 
 const fieldParts = {
   name: Schema.String,
