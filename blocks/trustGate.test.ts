@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { blocksOf, isAlias } from "@runbooks/blocks-core/registry"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
@@ -210,6 +210,20 @@ describe("the sign-in blocks said to look for sign-ins on this computer (findsSi
   const TAGS = Object.keys(registry).filter((tag) =>
     blocksOf(registry, tag).some((block) => block.class === "credential"),
   )
+  const TAKES_SOURCES = TAGS.filter((tag) =>
+    blocksOf(registry, tag).some(
+      ({ props }: { props: object }) =>
+        "fields" in props && Object.hasOwn(Object(props.fields), "detectCredentials"),
+    ),
+  )
+  const looksByDefault = (tag: string, name: string) =>
+    blocksOf(registry, tag).some(
+      (block) =>
+        block.class === "credential" &&
+        block
+          .request(Schema.decodeUnknownSync(block.props)({ id: "auth", title: "Sign in" }))
+          .detect.some((source) => source.kind === "named" && source.name === name),
+    )
   const signInsFound = async (tag: string, detect: string) => {
     const opened = await openedUntrustedThenTrusted({
       files: {
@@ -221,14 +235,21 @@ describe("the sign-in blocks said to look for sign-ins on this computer (findsSi
     return found?.class === "credential" ? found.findsSignIns === true : undefined
   }
 
-  it("are all the credential blocks and their aliases", () => {
-    expect(TAGS).toHaveLength(6)
-    expect(TAGS.filter((tag) => isAlias(registry[tag as keyof typeof registry]))).toHaveLength(2)
+  it("are asked with each source of every tag whose frozen props list detectCredentials, not only of a toy", () => {
+    const frozen = JSON.parse(
+      readFileSync(path.join(REPO, "baseline/props.json"), "utf8"),
+    ) as Record<string, ReadonlyArray<string>>
+    const tags = Object.keys(frozen).filter((tag) => frozen[tag]?.includes("detectCredentials"))
+    expect(tags).not.toEqual([])
+    expect(tags.filter((tag) => !TAKES_SOURCES.includes(tag))).toEqual([])
   })
 
-  for (const tag of TAGS)
+  it.each(TAGS)("say so of <%s> with the sources it has by default", async (tag) => {
+    expect(await signInsFound(tag, "")).toBe(true)
+  })
+
+  for (const tag of TAKES_SOURCES)
     it.each([
-      ["with the sources it has by default", "", true],
       ["with the environment", 'detectCredentials={["env"]}', true],
       [
         "with a prefix in the environment",
@@ -246,14 +267,18 @@ describe("the sign-in blocks said to look for sign-ins on this computer (findsSi
       expect(await signInsFound(tag, detect)).toBe(finds)
     })
 
-  it("say so of each login a tool keeps on this computer", async () => {
-    const found = await Promise.all(
-      TAGS.flatMap((tag) =>
-        ["cli", "adc", "gcloud"].map((source) =>
-          signInsFound(tag, `detectCredentials={["${source}"]}`),
-        ),
-      ),
-    )
-    expect(found.filter((finds) => finds !== undefined)).toEqual(Array(6).fill(true))
-  })
+  it.each(["cli", "adc", "gcloud"])(
+    "say so of the login a tool keeps on this computer, in each block that takes it: %s",
+    async (source) => {
+      const found = await Promise.all(
+        TAKES_SOURCES.map((tag) => signInsFound(tag, `detectCredentials={["${source}"]}`)),
+      )
+      const saying = (finds: boolean) => TAKES_SOURCES.filter((_, at) => found[at] === finds)
+      expect(saying(true)).not.toEqual([])
+      expect(saying(false)).toEqual([])
+      expect(
+        TAKES_SOURCES.filter((tag) => looksByDefault(tag, source) && !saying(true).includes(tag)),
+      ).toEqual([])
+    },
+  )
 })
