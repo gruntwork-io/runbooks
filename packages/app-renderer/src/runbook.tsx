@@ -14,7 +14,7 @@ import { usePublished, WindowCommandsContext } from "./palette/windowCommands.ts
 import type { Place } from "./place.ts"
 import { useReturning } from "./returning.ts"
 import { runbookNameOf } from "./titleBar.tsx"
-import { TrustPrompt } from "./trustPrompt.tsx"
+import { TrustAsked, TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
 
 function InstructionModeBanner() {
@@ -102,14 +102,16 @@ export function Runbook({
           onClick={pages.onClick}
         >
           <div style={{ transform: "translate(0)" }}>
-            <Markdown
-              document={document}
-              runbook={session.path}
-              session={session.session}
-              page={pages.draw}
-              arrange={pages.arrange}
-              sections={sections.ids}
-            />
+            <TrustAsked document={document}>
+              <Markdown
+                document={document}
+                runbook={session.path}
+                session={session.session}
+                page={pages.draw}
+                arrange={pages.arrange}
+                sections={sections.ids}
+              />
+            </TrustAsked>
           </div>
         </div>
       </article>

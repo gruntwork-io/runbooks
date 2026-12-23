@@ -1964,8 +1964,8 @@ describe("the session's document", () => {
           ]),
         ).toEqual([
           ["Form", "Configured", undefined],
-          ["Snippet", "Configured", "render the file its template shows"],
-          ["Render", "Configured", "render the file its template shows"],
+          ["Snippet", "Configured", "fill in a template from the runbook and show the result"],
+          ["Render", "Configured", "fill in a template from the runbook and show the result"],
           ["Probe", "Configured", undefined],
           ["Snippet", "Misconfigured", undefined],
         ])

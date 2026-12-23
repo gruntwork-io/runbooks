@@ -51,9 +51,12 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
     const after = block("after")
 
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    await expect(prompt.getByRole("listitem").filter({ hasText: "<GitClone>" })).toHaveText(
-      "<GitClone> may run commands and scripts on this computer, clone and change git repositories, connect over the network and push changes to remote repositories if you choose Create default branch.",
-    )
+    await expect(prompt.getByRole("listitem")).toHaveText([
+      "run commands and scripts on this computer (3 steps)",
+      "clone and change git repositories (1 step)",
+      "connect over the network (1 step)",
+      "push changes to remote repositories if you choose Create default branch (1 step)",
+    ])
     await trust(page)
 
     await block("origin").getByRole("button", { name: "Run", exact: true }).click()

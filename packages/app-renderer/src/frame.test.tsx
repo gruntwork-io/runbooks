@@ -19,6 +19,7 @@ import {
   SessionId,
   Settings,
   type ShownView,
+  TrustState,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
@@ -41,6 +42,7 @@ afterAll(uninstall)
 const { buttonsFor, ViewsContext } = await import("./frame.tsx")
 const { buttonVariants } = await import("@runbooks/ui/button")
 const { Markdown, useShownFrames } = await import("./markdown.tsx")
+const { TrustAsked } = await import("./trustPrompt.tsx")
 const { act: inReact, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
@@ -74,6 +76,7 @@ const OPENED_JSON = {
 }
 const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
 const blockId = Schema.decodeSync(BlockId)
+const UNTRUSTED = Schema.decodeSync(TrustState)({ trusted: false, hash: OPENED_JSON.hash })
 
 const placed = (fields: Record<string, unknown>): DocumentBlock =>
   Schema.decodeUnknownSync(DocumentBlock)({
@@ -716,7 +719,7 @@ const appliedBy = (selector: string): string => {
 
 const followingViews = (...views: BlockView[]): Following => {
   const live = makeLiveStore()
-  live.set({ blocks: new Map(views.map((shown) => [shown.block, shown])) })
+  live.set({ blocks: new Map(views.map((shown) => [shown.block, shown])), trust: UNTRUSTED })
   return {
     live,
     settings: makeSettingsStore(undefined),
@@ -745,20 +748,22 @@ const followingViews = (...views: BlockView[]): Following => {
   }
 }
 
+const documentOf = (blocks: ReadonlyArray<DocumentBlock>): DocumentView => ({
+  hash: UNTRUSTED.hash,
+  tree: {
+    type: "root",
+    children: blocks.map((_, index) => ({ type: "block", index, children: [] })),
+  },
+  blocks: blocks.map((block, index) => ({ ...block, index })),
+  warnings: [],
+})
+
 const page = (following: Following, ...blocks: DocumentBlock[]) =>
   renderToStaticMarkup(
     <FollowingContext value={following}>
-      <Markdown
-        document={{
-          tree: {
-            type: "root",
-            children: blocks.map((_, index) => ({ type: "block", index, children: [] })),
-          },
-          blocks: blocks.map((block, index) => ({ ...block, index })),
-        }}
-        runbook={RUNBOOK}
-        session={SESSION}
-      />
+      <TrustAsked document={documentOf(blocks)}>
+        <Markdown document={documentOf(blocks)} runbook={RUNBOOK} session={SESSION} />
+      </TrustAsked>
     </FollowingContext>,
   )
 
@@ -1226,7 +1231,9 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "build" }),
       placed({ id: "config", class: "form" }),
     )
-    expect(shown).toContain("Waiting for you to trust this runbook.")
+    expect(shown).toContain(
+      '<p>Nothing runs until you trust this runbook. <button type="button" class="trust-link">Go to the trust notice</button></p>',
+    )
     expect(shown).toContain("Waiting for:")
     expect(shown).toContain(
       '<a href="#runbook-block-build" class="block-link">build</a> to run successfully',
@@ -5555,7 +5562,7 @@ describe("instruction mode", () => {
   })
 
   describe("what a block waits for", () => {
-    const TRUST_LINE = "Waiting for you to trust this runbook."
+    const TRUST_LINE = "Nothing runs until you trust this runbook. Go to the trust notice"
     const untrusted = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }
     const form = placed({ id: "config", class: "form" })
     const drawn = (following: Following, ...blocks: DocumentBlock[]) => {
@@ -5626,14 +5633,9 @@ describe("instruction mode", () => {
         <FollowingContext
           value={{ ...followingViews(view("config", untrusted, { class: "form" })), settings }}
         >
-          <Markdown
-            document={{
-              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-              blocks: [form],
-            }}
-            runbook={RUNBOOK}
-            session={SESSION}
-          />
+          <TrustAsked document={documentOf([form])}>
+            <Markdown document={documentOf([form])} runbook={RUNBOOK} session={SESSION} />
+          </TrustAsked>
         </FollowingContext>,
       )
       const block = screen.getByRole("region", { name: "<Example> block" })

@@ -278,7 +278,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   dirPickerAfterTrust: {
     before: "DirPicker's dropdowns list the folders under its root as the runbook opens",
     after:
-      "They list them once the runbook is trusted, and the trust prompt says the block may list the folders under its root folder; until then the block says so, with no dropdown, and the path can be typed",
+      "They list them once the runbook is trusted, and the trust notice says it can list folders in the runbook's folder, or in a repository it uses; until then the block says so, with no dropdown, and the path can be typed",
     unpinned:
       "No baseline fixture or old e2e spec reads DirPicker's dropdowns before trust: kitchen-sink.spec.ts checks only that its DirPicker shows its title and no error, which it still does. blocks/dir-picker/View.test.tsx, packages/core/src/engine/formViewData.test.ts and packages/app-renderer/src/trustPrompt.test.tsx test the new behaviour, and e2e/dir-picker.spec.ts drives it.",
   },

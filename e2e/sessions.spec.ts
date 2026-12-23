@@ -375,11 +375,11 @@ test.describe("Saved sessions", () => {
       await expect(second.page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
       await expect(greet).toHaveAttribute("data-status", "Blocked")
       await expect(greet.locator(".block-blockers")).toHaveText(
-        "Waiting for you to trust this runbook.",
+        "Nothing runs until you trust this runbook. Go to the trust notice",
       )
       await expect(replyAgain).toHaveAttribute("data-status", "Blocked")
       await expect(replyAgain.locator(".block-blockers")).toContainText(
-        "Waiting for you to trust this runbook.",
+        "Nothing runs until you trust this runbook.",
       )
       await expect(replyAgain.locator(".block-blockers li")).toHaveText([
         "greet to run successfully",

@@ -422,11 +422,95 @@
   .trust button {
     @apply mt-1 cursor-pointer rounded-md bg-destructive-fill px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-destructive-fill/90;
   }
-  .trust-remember {
-    @apply flex cursor-pointer items-center gap-2;
+  .markdown-body .trust > div {
+    display: block;
   }
-  .trust-remember input {
-    @apply cursor-pointer;
+  .markdown-body .trust h2 {
+    margin: 0 0 0.25rem;
+  }
+  .markdown-body .trust p,
+  .markdown-body .trust .trust-can {
+    margin: 0 0 0.5rem;
+  }
+  .markdown-body .trust .trust-can ul,
+  .markdown-body .trust .trust-can li {
+    display: inline;
+    margin: 0;
+    padding: 0;
+  }
+  .markdown-body .trust .trust-can li {
+    font-weight: 600;
+  }
+  /* The empty string is what a screen reader hears. */
+  .markdown-body .trust .trust-can li + li::before {
+    content: " · " / "";
+    font-weight: 400;
+  }
+  .trust-count {
+    white-space: nowrap;
+  }
+  .markdown-body .trust .trust-since {
+    margin-bottom: 0.5rem;
+  }
+  .markdown-body .trust .trust-since p {
+    margin-bottom: 0.25rem;
+  }
+  .trust-do {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-top: 0.75rem;
+  }
+  .trust .trust-yes {
+    margin-top: 0;
+  }
+  .trust-until {
+    flex: 1 1 20rem;
+    min-width: 0;
+  }
+  .trust-until label {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    cursor: pointer;
+  }
+  .trust-until input {
+    flex: none;
+    margin-top: 0.2rem;
+    cursor: pointer;
+  }
+  .markdown-body .trust .trust-until p {
+    margin: 0 0 0 1.3125rem;
+  }
+  .trust button.trust-link,
+  .block-blockers button.trust-link {
+    display: inline;
+    margin: 0;
+    padding: 0;
+    border-radius: 0.125rem;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .trust-after:focus {
+    outline: none;
+  }
+  /* The column, less the padding and edges around the page: a page narrower than 200px. */
+  @container column (width < 282px) {
+    .trust {
+      padding: 0.5rem;
+    }
+    .trust > svg {
+      display: none;
+    }
+    .trust .trust-yes {
+      padding-inline: 0.5rem;
+    }
   }
 
   .runbook-body {

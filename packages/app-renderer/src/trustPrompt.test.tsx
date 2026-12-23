@@ -30,6 +30,7 @@ const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
 const RUNBOOK = "/work/demo/runbook.mdx"
+const UNTIL = "Trust this runbook until it changes, in all its sessions, new ones too."
 const HASH = `sha256:${"0".repeat(64)}`
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 
@@ -67,13 +68,13 @@ const SHOWN_FILE = {
   tag: "Preview",
   class: "display",
   step: false,
-  viewDataDoes: "render the file its template shows",
+  viewDataDoes: "fill in a template from the runbook and show the result",
 }
 const GENERATE = {
   tag: "Generate",
   id: "config",
   effects: ["files"],
-  viewDataDoes: "render the file its template shows",
+  viewDataDoes: "fill in a template from the runbook and show the result",
 }
 const SEEDED_CLONE = {
   tag: "Clone",
@@ -85,7 +86,7 @@ const PICKER = {
   tag: "Picker",
   id: "target",
   class: "form",
-  viewDataDoes: "list the folders under its root folder",
+  viewDataDoes: "list folders in the runbook's folder, or in a repository it uses",
 }
 const BROKEN = {
   _tag: "Misconfigured",
@@ -107,6 +108,8 @@ interface Shown {
   readonly ended?: string
   readonly trusting?: Trusting
   readonly remote?: boolean
+  /** The indexes of the blocks the window hides. */
+  readonly hidden?: ReadonlyArray<number>
 }
 
 const pageOf = (
@@ -120,10 +123,14 @@ const pageOf = (
     ended,
     trusting = {},
     remote = false,
+    hidden,
   } = shown
   const live = makeLiveStore()
   live.set({
     blocks: new Map(),
+    ...(hidden === undefined
+      ? {}
+      : { shown: new Map(hidden.map((index) => [index, { index, hidden: true }])) }),
     trust: Schema.decodeUnknownSync(TrustState)({ ...trust, hash: HASH }),
     ...(ended === undefined ? {} : { ended }),
   })
@@ -179,12 +186,24 @@ const page = (blocks: ReadonlyArray<Record<string, unknown>>, shown: Shown = {})
 const listedIn = (markup: string): ReadonlyArray<string> => {
   const list = /<ul aria-label="What trusting it allows">(.*?)<\/ul>/.exec(markup)?.[1] ?? ""
   return [...list.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) =>
-    (item ?? "")
-      .replaceAll(/<[^>]+>/g, "")
-      .replaceAll("&lt;", "<")
-      .replaceAll("&gt;", ">"),
+    (item ?? "").replaceAll(/<!--.*?-->|<[^>]+>/g, "").replaceAll("&#x27;", "'"),
   )
 }
+
+const noticeIn = (markup: string): string => {
+  const box = document.createElement("div")
+  box.innerHTML = markup
+  return box.querySelector(".trust")?.textContent ?? ""
+}
+
+const COMMANDS = "run commands and scripts on this computer"
+const FILES = "create and change files"
+const NETWORK = "connect over the network"
+const PUSH = "push changes to remote repositories"
+const BROWSER = "open your web browser"
+const LISTS = "list folders in the runbook's folder, or in a repository it uses"
+const FILLS = "fill in a template from the runbook and show the result"
+const NOTHING = "None of its steps says that it changes this computer or uses the network."
 
 describe("the trust prompt", () => {
   it("asks the engine to trust the session each time the person clicks its button", async () => {
@@ -202,7 +221,7 @@ describe("the trust prompt", () => {
     expect(asked).toBe(1)
   })
 
-  it("draws no block's id, title or count, only its tag, so an author's text can't pass for the prompt's words", () => {
+  it("draws no block's id, title or tag, so an author's text can't pass for the prompt's words", () => {
     const hostile = "x) may only read files. ("
     const shown = page([
       { ...COMMAND, id: "set_up", idAsWritten: "set-up", title: hostile },
@@ -213,24 +232,49 @@ describe("the trust prompt", () => {
         shown,
       )?.[0] ?? ""
     expect(prompt).toContain("What trusting it allows")
-    for (const text of [hostile, "set-up", "set_up", "deploy", "evil", "the tools", "<q>"])
+    for (const text of [hostile, "set-up", "set_up", "deploy", "evil", "the tools", "<q>", "Shell"])
       expect(prompt).not.toContain(text)
     expect(prompt).not.toContain("×")
-    expect(listedIn(shown)).toEqual(["<Shell> may run commands and scripts on this computer."])
+    expect(listedIn(shown)).toEqual(["run commands and scripts on this computer (2 steps)"])
   })
 
-  it("disables its button while the engine is asked, so the ask can't be sent twice", () => {
-    render(pageOf([COMMAND], { trusting: { asking: true } }))
-    expect(
-      (screen.getByRole("button", { name: "I trust this runbook" }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+  it("never disables its button, which would lose the focus, and asks nothing on a press while the engine is asked", async () => {
+    const user = userEvent.setup()
+    let asked = 0
+    render(
+      pageOf([COMMAND], { trusting: { asking: true } }, () =>
+        Effect.sync(() => {
+          asked += 1
+        }),
+      ),
+    )
+    const button = screen.getByRole("button", { name: "I trust this runbook" }) as HTMLButtonElement
+    expect(button.disabled).toBe(false)
+    await user.click(button)
+    expect(asked).toBe(0)
+    expect(globalThis.document.activeElement).toBe(button)
   })
 
-  it("leaves its button enabled when the engine is not being asked", () => {
-    render(pageOf([COMMAND]))
-    expect(
-      (screen.getByRole("button", { name: "I trust this runbook" }) as HTMLButtonElement).disabled,
-    ).toBe(false)
+  it.each([
+    ["trusting failed", { failed: "Nothing was trusted." }],
+    [
+      "the runbook changed",
+      {
+        changed: {
+          shown: Schema.decodeSync(DocumentView.fields.hash)(HASH),
+          hash: Schema.decodeSync(DocumentView.fields.hash)(`sha256:${"2".repeat(64)}`),
+          blocks: [placed(COMMAND)],
+        },
+      },
+    ],
+  ])("leaves the focus on its button when %s", (_case, trusting) => {
+    const { rerender } = render(pageOf([COMMAND]))
+    const button = screen.getByRole("button", { name: "I trust this runbook" })
+    button.focus()
+
+    rerender(pageOf([COMMAND], { trusting }))
+    expect(screen.getByRole("alert").textContent).not.toBe("")
+    expect(globalThis.document.activeElement).toBe(button)
   })
 
   it("offers to trust the runbook until it changes, unchecked each time it shows: the button trusts it so only once checked", async () => {
@@ -243,7 +287,7 @@ describe("the trust prompt", () => {
         }),
       )
     const { unmount } = render(prompt())
-    const box = screen.getByRole("checkbox", { name: "Trust this runbook until it changes" })
+    const box = screen.getByRole("checkbox", { name: UNTIL })
     expect((box as HTMLInputElement).checked).toBe(false)
     const button = screen.getByRole("button", { name: "I trust this runbook" })
     await user.click(button)
@@ -253,13 +297,7 @@ describe("the trust prompt", () => {
     await user.click(button)
     unmount()
     render(prompt())
-    expect(
-      (
-        screen.getByRole("checkbox", {
-          name: "Trust this runbook until it changes",
-        }) as HTMLInputElement
-      ).checked,
-    ).toBe(false)
+    expect((screen.getByRole("checkbox", { name: UNTIL }) as HTMLInputElement).checked).toBe(false)
     expect(asked).toEqual([false, true, false])
   })
 
@@ -277,7 +315,7 @@ describe("the trust prompt", () => {
     cleanup()
 
     const { rerender } = render(pageOf([COMMAND], {}, onTrust))
-    await user.click(screen.getByRole("checkbox", { name: "Trust this runbook until it changes" }))
+    await user.click(screen.getByRole("checkbox", { name: UNTIL }))
     rerender(pageOf([COMMAND], { remote: true }, onTrust))
     await user.click(screen.getByRole("button", { name: "I trust this runbook" }))
     expect(asked).toEqual([false, false])
@@ -313,7 +351,7 @@ describe("the trust prompt", () => {
       "old.sh removed",
       "and 2 more files",
     ])
-    expect(listedIn(shown)).toEqual(["<Shell> may run commands and scripts on this computer."])
+    expect(listedIn(shown)).toEqual([`${COMMANDS} (1 step)`])
   })
 
   it(`draws each path the engine names as it names it, marks and all, and takes none longer than ${LIMITS.maxTrustChangePathChars} characters`, () => {
@@ -544,97 +582,70 @@ describe("the trust prompt", () => {
     expect(shown).toContain("Make sure you trust this runbook")
     expect(shown).toContain("Until you trust this one, nothing in it runs.")
     expect(listedIn(shown)).toEqual([
-      "<Shell> may run commands and scripts on this computer.",
-      "<CloudAuth> may connect over the network and open your web browser.",
+      `${COMMANDS} (1 step)`,
+      `${NETWORK} (1 step)`,
+      `${BROWSER} (1 step)`,
     ])
-    expect(shown).toContain('<button type="button">I trust this runbook</button>')
+    expect(shown).toContain('<button type="button" class="trust-yes">I trust this runbook</button>')
   })
 
-  it("lists each tag once, however many blocks of it the runbook holds, with no count", () => {
-    const shown = page([COMMAND, { ...COMMAND, id: "deploy" }, NOTE, { ...COMMAND, id: "check" }])
-    expect(listedIn(shown)).toEqual(["<Shell> may run commands and scripts on this computer."])
+  it("says its parts in their order: what a runbook is, what its steps can do, then the advice, the button and the box with its note", () => {
+    const text = noticeIn(page([COMMAND]))
+    expect(text).toBe(
+      "Make sure you trust this runbook" +
+        "A runbook can run any code on this computer, with your access. Until you trust this one, nothing in it runs." +
+        `If you trust it, its steps can: ${COMMANDS} (1 step)` +
+        "Trust it only if you trust its author and have reviewed its code. This window doesn't show everything a runbook can run or write, so read the runbook's own files too." +
+        "I trust this runbook" +
+        UNTIL +
+        "If not ticked, only this session stays trusted, even after you quit.",
+    )
   })
 
-  it("gives two tags that may do the same things one row, naming both", () => {
-    const shown = page([COMMAND, { tag: "Probe", id: "probe", effects: ["process"] }])
-    expect(listedIn(shown)).toEqual([
-      "<Shell> <Probe> may run commands and scripts on this computer.",
-    ])
+  it("says a runbook from a URL is a downloaded copy, and offers it no box", () => {
+    const shown = noticeIn(page([COMMAND], { remote: true }))
+    expect(shown).toContain(
+      "read the runbook's own files too. This is a downloaded copy. Runbooks deletes it when it quits.I trust this runbook",
+    )
+    expect(shown).not.toContain("If not ticked")
+    expect(noticeIn(page([COMMAND]))).not.toContain("downloaded copy")
   })
 
-  it("gives two tags one row when they list the same things in another order, and words them in the order the effects are defined", () => {
+  it("describes the box with the note under it", () => {
+    render(pageOf([COMMAND]))
+    const box = screen.getByRole("checkbox", { name: UNTIL })
+    const note = document.getElementById(box.getAttribute("aria-describedby") ?? "")
+    expect(note?.textContent).toBe(
+      "If not ticked, only this session stays trusted, even after you quit.",
+    )
+  })
+
+  it("lists each ability once, with the number of steps that have it, and names no tag", () => {
     const shown = page([
-      { tag: "Fetch", id: "fetch", effects: ["network", "process"] },
-      { tag: "Pull", id: "pull", effects: ["process", "network"] },
-    ])
-    expect(listedIn(shown)).toEqual([
-      "<Fetch> <Pull> may run commands and scripts on this computer and connect over the network.",
-    ])
-  })
-
-  it("orders the rows, and the tags in a row, by where each tag first appears", () => {
-    const shown = page([
-      SIGN_IN,
       COMMAND,
-      { tag: "Login", id: "login", class: "credential", effects: ["browser", "network"] },
-      PICKER,
-      { tag: "Probe", id: "probe", effects: ["process"] },
-      { ...SIGN_IN, id: "other" },
+      { ...COMMAND, id: "deploy" },
+      NOTE,
+      { tag: "Probe", id: "probe", effects: ["process", "process"] },
+      { tag: "Fetch", id: "fetch", effects: ["network", "process"] },
     ])
-    expect(listedIn(shown)).toEqual([
-      "<CloudAuth> <Login> may connect over the network and open your web browser.",
-      "<Shell> <Probe> may run commands and scripts on this computer.",
-      "<Picker> may list the folders under its root folder.",
-    ])
+    expect(listedIn(shown)).toEqual([`${COMMANDS} (4 steps)`, `${NETWORK} (1 step)`])
+    expect(noticeIn(shown)).not.toMatch(/Shell|Probe|Fetch/)
   })
 
-  // Each tag's first block may do something its last may not, so a set from its last block alone would miss it.
-  it("gives a tag whose blocks differ what any of them may do, each thing once, in that set's row and no other", () => {
+  it("orders the effects as they are defined, and then the other abilities by their words", () => {
     const shown = page([
-      {
-        tag: "Preview",
-        id: "written",
-        effects: ["files"],
-        viewDataDoes: "render the file its template shows",
-      },
-      { tag: "Shell", id: "b", effects: ["process"] },
+      { ...SEEDED_CLONE, effects: ["browser", "network", "process"] },
+      PICKER,
       { ...GENERATE, id: "generated" },
-      {
-        tag: "Preview",
-        class: "display",
-        step: false,
-        viewDataDoes: "render the file its template shows",
-      },
-      { tag: "Shell", id: "a", effects: ["network"] },
-      { tag: "Shell", id: "quiet", class: "form" },
     ])
     expect(listedIn(shown)).toEqual([
-      "<Preview> <Generate> may create and change files and render the file its template shows.",
-      "<Shell> may run commands and scripts on this computer and connect over the network.",
-    ])
-  })
-
-  it("places a tag by its first block in the runbook, though that block may do nothing or is misconfigured", () => {
-    const quiet = { tag: "Shell", id: "quiet", class: "form" }
-    expect(listedIn(page([quiet, SIGN_IN, COMMAND]))).toEqual([
-      "<Shell> may run commands and scripts on this computer.",
-      "<CloudAuth> may connect over the network and open your web browser.",
-    ])
-    expect(listedIn(page([BROKEN, SIGN_IN, COMMAND]))).toEqual([
-      "<Shell> may run commands and scripts on this computer.",
-      "<CloudAuth> may connect over the network and open your web browser.",
-    ])
-  })
-
-  it("gives two tags one row when their blocks read the same things in another order, the reads sorted", () => {
-    const reads = (tag: string, first: string, second: string) =>
-      [first, second].map((viewDataDoes) => ({ tag, class: "display", step: false, viewDataDoes }))
-    const renders = "render the file its template shows"
-    const list = "list the folders under its root folder"
-    expect(
-      listedIn(page([...reads("Preview", renders, list), ...reads("Browse", list, renders)])),
-    ).toEqual([
-      "<Preview> <Browse> may list the folders under its root folder and render the file its template shows.",
+      `${COMMANDS} (1 step)`,
+      `${FILES} (1 step)`,
+      `${NETWORK} (1 step)`,
+      `${BROWSER} (1 step)`,
+      `${FILLS} (1 step)`,
+      `${LISTS} (1 step)`,
+      `${PUSH} if you choose Create default branch (1 step)`,
     ])
   })
 
@@ -647,27 +658,75 @@ describe("the trust prompt", () => {
       },
     ])
     expect(listedIn(shown)).toEqual([
-      "<Shell> may run commands and scripts on this computer, create and change files, clone and change git repositories, connect over the network, push changes to remote repositories and open your web browser.",
+      `${COMMANDS} (1 step)`,
+      `${FILES} (1 step)`,
+      "clone and change git repositories (1 step)",
+      `${NETWORK} (1 step)`,
+      `${PUSH} (1 step)`,
+      `${BROWSER} (1 step)`,
     ])
   })
 
-  it("says no block declares an effect, when none does, and still offers trust for the forms", () => {
+  it("counts hidden steps too, and says how many are hidden for now", () => {
+    const commands = [COMMAND, { ...COMMAND, id: "deploy" }, { ...COMMAND, id: "check" }]
+    const blocks = [...commands, SIGN_IN]
+    expect(listedIn(page(blocks, { hidden: [1] }))).toEqual([
+      `${COMMANDS} (3 steps, 1 hidden for now)`,
+      `${NETWORK} (1 step)`,
+      `${BROWSER} (1 step)`,
+    ])
+    expect(listedIn(page(blocks, { hidden: [0, 1, 2, 3] }))).toEqual([
+      `${COMMANDS} (3 steps, all hidden for now)`,
+      `${NETWORK} (1 step, hidden for now)`,
+      `${BROWSER} (1 step, hidden for now)`,
+    ])
+    expect(listedIn(page(blocks))).toEqual([
+      `${COMMANDS} (3 steps)`,
+      `${NETWORK} (1 step)`,
+      `${BROWSER} (1 step)`,
+    ])
+  })
+
+  it("gives an ability no number when a block that isn't a step has it too, so no block is left out", () => {
+    expect(listedIn(page([GENERATE, SHOWN_FILE], { hidden: [0] }))).toEqual([
+      `${FILES} (1 step, hidden for now)`,
+      FILLS,
+    ])
+  })
+
+  it("counts a form that is part of a step as that step, and hidden as that step is", () => {
+    const task = { ...GENERATE, id: "generate" }
+    const own = {
+      tag: "Picker",
+      class: "form",
+      step: false,
+      nestedIn: 0,
+      viewDataDoes: "fill in a template from the runbook and show the result",
+    }
+    expect(listedIn(page([task, own]))).toEqual([`${FILES} (1 step)`, `${FILLS} (1 step)`])
+    expect(listedIn(page([task, own], { hidden: [0] }))).toEqual([
+      `${FILES} (1 step, hidden for now)`,
+      `${FILLS} (1 step, hidden for now)`,
+    ])
+  })
+
+  it("leaves a broken step out, as it can't run", () => {
+    expect(listedIn(page([BROKEN, COMMAND]))).toEqual([`${COMMANDS} (1 step)`])
+  })
+
+  it("says none of its steps changes anything, with no list, for a runbook of only forms", () => {
     const shown = page([FORM])
-    expect(shown).toContain(
-      "No block in it declares that it does anything to this computer or over the network.",
-    )
+    expect(shown).toContain(NOTHING)
     expect(shown).not.toContain("What trusting it allows")
+    expect(shown).not.toContain("If you trust it")
     expect(shown).toContain(">I trust this runbook</button>")
+    expect(page([COMMAND])).not.toContain("None of its steps says")
   })
 
   it.each([
-    ["task", COMMAND, ["<Shell> may run commands and scripts on this computer."]],
+    ["task", COMMAND, [`${COMMANDS} (1 step)`]],
     ["form", FORM, []],
-    [
-      "credential",
-      SIGN_IN,
-      ["<CloudAuth> may connect over the network and open your web browser."],
-    ],
+    ["credential", SIGN_IN, [`${NETWORK} (1 step)`, `${BROWSER} (1 step)`]],
   ] as const)(
     "is shown when the only block that waits for trust is a %s block",
     (_, block, listed) => {
@@ -680,31 +739,14 @@ describe("the trust prompt", () => {
   it("is shown when the only block that waits for trust is a display block that reads view data, and says what its read does", () => {
     const shown = page([NOTE, SHOWN_FILE])
     expect(shown).toContain('aria-label="Trust this runbook"')
-    expect(shown).toContain(
-      "No block in it declares that it does anything to this computer or over the network. Once you do:",
-    )
-    expect(listedIn(shown)).toEqual(["<Preview> may render the file its template shows."])
+    expect(noticeIn(shown)).toContain(`${NOTHING}If you trust it, its steps can: ${FILLS}`)
+    expect(listedIn(shown)).toEqual([FILLS])
   })
 
-  it("says what a block's read of view data does, after what its effects allow: a task's, or a form's with no effect", () => {
-    expect(listedIn(page([COMMAND, GENERATE, PICKER]))).toEqual([
-      "<Shell> may run commands and scripts on this computer.",
-      "<Generate> may create and change files and render the file its template shows.",
-      "<Picker> may list the folders under its root folder.",
-    ])
-  })
-
-  it("says what a choice of a task's question does beyond its block, naming the choice, after what the block's effects allow", () => {
-    expect(listedIn(page([COMMAND, SEEDED_CLONE]))).toEqual([
-      "<Shell> may run commands and scripts on this computer.",
-      "<Clone> may clone and change git repositories and push changes to remote repositories if you choose Create default branch.",
-    ])
+  it("says what a choice of a task's question does beyond its block, naming the choice", () => {
     const onlyChoice = page([NOTE, { ...SEEDED_CLONE, effects: [] }])
-    expect(listedIn(onlyChoice)).toEqual([
-      "<Clone> may push changes to remote repositories if you choose Create default branch.",
-    ])
-    expect(onlyChoice).toContain("Until you trust this one, nothing in it runs. Once you do:")
-    expect(onlyChoice).not.toContain("No block in it declares")
+    expect(listedIn(onlyChoice)).toEqual([`${PUSH} if you choose Create default branch (1 step)`])
+    expect(onlyChoice).not.toContain("None of its steps says")
   })
 
   it("sits above the runbook's box, so nothing the author styles covers it", () => {
@@ -758,7 +800,22 @@ describe("the trust prompt", () => {
     expect(shown).toContain(
       "This runbook changed since the window showed it, so nothing was trusted. This is what it holds now.",
     )
-    expect(listedIn(shown)).toEqual(["<Upload> may push changes to remote repositories."])
+    expect(listedIn(shown)).toEqual([`${PUSH} (1 step)`])
+  })
+
+  it("says a changed runbook's abilities with no step hidden, as the window hasn't drawn it", () => {
+    const shown = page([COMMAND], {
+      hidden: [0],
+      trusting: {
+        changed: {
+          shown: Schema.decodeSync(DocumentView.fields.hash)(HASH),
+          hash: Schema.decodeSync(DocumentView.fields.hash)(`sha256:${"2".repeat(64)}`),
+          blocks: [placed({ tag: "Upload", id: "upload", effects: ["push"] })],
+        },
+      },
+    })
+    expect(listedIn(shown)).toEqual([`${PUSH} (1 step)`])
+    expect(shown).toContain('<p class="trust-changed" role="alert">')
   })
 
   it("lists the page's blocks, and says nothing changed, once the page draws another runbook than the one it asked over", () => {
@@ -772,14 +829,27 @@ describe("the trust prompt", () => {
       },
     })
     expect(shown).not.toContain("This runbook changed since the window showed it")
-    expect(listedIn(shown)).toEqual(["<Shell> may run commands and scripts on this computer."])
+    expect(listedIn(shown)).toEqual([`${COMMANDS} (1 step)`])
   })
 
-  it("says why nothing was trusted when the ask failed", () => {
+  it("says why nothing was trusted when the ask failed, above the button, as an alert", () => {
     const line =
       "Runbooks stopped responding, so nothing was trusted. Quit and open it again. Details: The window couldn't send its request."
-    expect(page([COMMAND], { trusting: { failed: line } })).toContain(
-      `<p class="trust-failed">${line.replace("'", "&#x27;")}</p>`,
-    )
+    const shown = page([COMMAND], { trusting: { failed: line } })
+    const said = `<p class="trust-failed" role="alert">${line.replace("'", "&#x27;")}</p>`
+    expect(shown).toContain(`${said}<div class="trust-do">`)
+  })
+
+  it("empties its box whenever it stops showing, and keeps the tick through a try that failed", async () => {
+    const user = userEvent.setup()
+    const boxed = () => (screen.getByRole("checkbox", { name: UNTIL }) as HTMLInputElement).checked
+    const { rerender } = render(pageOf([COMMAND]))
+    await user.click(screen.getByRole("checkbox", { name: UNTIL }))
+    rerender(pageOf([COMMAND], { trusting: { failed: "Nothing was trusted." } }))
+    expect(boxed()).toBe(true)
+    rerender(pageOf([COMMAND], { instructionMode: true }))
+    expect(screen.queryByRole("checkbox")).toBeNull()
+    rerender(pageOf([COMMAND]))
+    expect(boxed()).toBe(false)
   })
 })

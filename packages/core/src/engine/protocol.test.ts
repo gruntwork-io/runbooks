@@ -1882,7 +1882,7 @@ describe("engine protocol", () => {
       span,
       step: false,
       effects: [],
-      viewDataDoes: "render the file its template shows",
+      viewDataDoes: "fill in a template from the runbook and show the result",
     }
     for (const kind of [
       {},
