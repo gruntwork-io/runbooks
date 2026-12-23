@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
+import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
@@ -128,12 +129,12 @@ describe("AwsAuth's request", () => {
     )
     expect(asked.detect).toEqual([
       { kind: "env", prefix: Option.none() },
-      { kind: "env", prefix: Option.some("PROD_") },
+      { kind: "env", prefix: Option.some(EnvPrefix.make("PROD_")) },
       { kind: "env", prefix: Option.none() },
       { kind: "outputs", from: blockId("keys") },
     ])
-    expect(asked.pins).toEqual({ account: "111111111111", role: "Admin" })
-    expect(asked.settings).toEqual({ defaultRegion: "us-gov-west-1" })
+    expect(asked.pins).toEqual(givenOf({ account: "111111111111", role: "Admin" }))
+    expect(asked.settings).toEqual(givenOf({ defaultRegion: "us-gov-west-1" }))
     expect(asked.defaultMethod).toEqual(Option.some("sso"))
     expect(asked.methodDefaults["sso"]).toEqual({
       ssoStartUrl: "https://example.awsapps.com/start",
@@ -205,15 +206,17 @@ describe("AwsAuth's request", () => {
     ])
   })
 
-  it("refuses two block sources, and takes any prefix", () => {
+  it("pins an account ID that starts with zeros, digit for digit", () => {
+    expect(request(props({ ssoAccountId: "000123456789", ssoRoleName: "Admin" })).pins).toEqual(
+      givenOf({ account: "000123456789", role: "Admin" }),
+    )
+  })
+
+  it("refuses two block sources", () => {
     const refused = (p: object) =>
       Schema.decodeUnknownResult(awsAuth.props)({ ...TITLE, ...p })._tag
     expect(refused({ detectCredentials: [{ block: "a" }, { block: "b" }] })).toBe("Failure")
     expect(refused({ detectCredentials: [{ block: "a" }, "env"] })).toBe("Success")
-    for (const prefix of ["prod_", "PROD", "my-app."])
-      expect(request(props({ detectCredentials: [{ env: { prefix } }] })).detect).toEqual([
-        { kind: "env", prefix: Option.some(prefix) },
-      ])
   })
 })
 
@@ -986,76 +989,43 @@ describe("AwsAuth against the fake", () => {
     expect((await stateOf('defaultRegion="eu-west-1"')).credential?._tag).toBe("SignedOut")
   })
 
-  it("refuses an env prefix the plugin can't read, in its words, and finds the login under one it reads", async () => {
-    const states = await trusted(
-      [
-        '<AwsAuth title="Sign in to AWS" id="lower" detectCredentials={[{ env: { prefix: "prod_" } }]} />',
-        '<AwsAuth title="Sign in to AWS" id="bare" detectCredentials={[{ env: { prefix: "PROD" } }]} />',
-        '<AwsAuth title="Sign in to AWS" id="good" detectCredentials={[{ env: { prefix: "PROD_" } }]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const lower = yield* once(s, "lower", "SignedOut")
-          const bare = yield* once(s, "bare", "SignedOut")
-          const good = yield* once(s, "good", "Found")
-          return { lower, bare, good }
-        }),
+  it("finds the login under the prefix it names", async () => {
+    const found = await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={[{ env: { prefix: "PROD_" } }]} />',
+      (s) => once(s, "aws", "Found"),
       { PROD_AWS_ACCESS_KEY_ID: KEY_ID, PROD_AWS_SECRET_ACCESS_KEY: SECRET },
     )
-    const rule =
-      "is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_"
-    expect(states.lower.credential).toMatchObject({
-      lastError: { kind: "invalidParams", message: `the env source's prefix "prod_" ${rule}` },
-    })
-    expect(states.bare.credential).toMatchObject({
-      lastError: { kind: "invalidParams", message: `the env source's prefix "PROD" ${rule}` },
-    })
-    expect(states.good.credential).toMatchObject({ _tag: "Found", source: "env" })
+    expect(found.credential).toMatchObject({ _tag: "Found", source: "env" })
   })
 
-  it("refuses an account pin that is not 12 digits, in the plugin's words, with keys and with an SSO sign-in", async () => {
-    const states = await trusted(
-      [
-        '<AwsAuth title="Sign in to AWS" id="keys" ssoAccountId="1234" ssoRoleName="Admin" />',
-        '<AwsAuth title="Sign in to AWS" id="sso" detectCredentials={false} ssoAccountId="not-an-account" ssoRoleName="Admin" />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const keys = yield* once(s, "keys", "SignedOut")
-          yield* once(s, "sso", "SignedOut")
-          yield* s.client.ActOnCredential({
-            session: s.session,
-            block: blockId("sso"),
-            action: {
-              _tag: "SignIn",
-              method: "sso",
-              fields: { ssoStartUrl: Redacted.make("https://fake.awsapps.example/start") },
-            },
-          })
-          const sso = yield* viewWhen(
+  it("refuses an account a form gives that isn't 12 digits, and pins nothing for a blank one", async () => {
+    const withAccount = (account: string) =>
+      trusted(
+        [
+          `<Form id="where">\n\`\`\`yaml\n- name: Account\n  type: string\n  default: "${account}"\n\`\`\`\n</Form>`,
+          '<AwsAuth title="Sign in to AWS" id="aws" inputsId="where" ssoAccountId="{{ .inputs.Account }}" ssoRoleName="Admin" />',
+        ].join("\n\n"),
+        (s) =>
+          viewWhen(
             s,
-            "sso",
+            "aws",
             asCredential,
-            (view) => view.credential?._tag === "SignedOut" && "lastError" in view.credential,
-          )
-          return { keys, sso }
-        }),
-      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
-    )
-    expect(states.keys.credential).toMatchObject({
-      lastError: {
-        kind: "invalidParams",
-        message:
-          'the account pin is invalid: "1234" is not an AWS account id: it should be 12 digits',
+            (view) =>
+              view.status._tag === "Failed" ||
+              view.credential?._tag === "Found" ||
+              (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+          ),
+        { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
+      )
+    expect((await withAccount("1234")).status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "PropError",
+        prop: "ssoAccountId",
+        message: "is refused once filled: an AWS account ID is 12 digits, such as 111122223333",
       },
     })
-    expect(states.sso.credential).toMatchObject({
-      lastError: {
-        kind: "invalidParams",
-        message:
-          'the account pin is invalid: "not-an-account" is not an AWS account id: it should be 12 digits',
-      },
-    })
+    expect((await withAccount("  ")).credential).toMatchObject({ _tag: "Found", source: "env" })
   })
 
   it("is Ready with keys that have no role: found in the environment and confirmed, and signed in as a profile", async () => {
@@ -1368,6 +1338,43 @@ describe("AwsAuth against the fake", () => {
         'the `title` prop of <AwsAuth>: it holds no text: name it, such as title="Sign in to AWS"',
       ],
     ])
+  })
+
+  it("refuses an ssoAccountId that isn't 12 digits, and takes a blank, padded or form-read one", async () => {
+    const account = (id: string, pin: string) =>
+      `<AwsAuth title="t" id="${id}" inputsId="where" detectCredentials={false} ${pin} />`
+    const errors = await trusted(
+      [
+        account("alone", 'ssoAccountId="1111-2222-3333"'),
+        account("pinned", 'ssoAccountId="1111-2222-3333" ssoRoleName="Admin"'),
+        account("blank", 'ssoAccountId="  "'),
+        account("padded", 'ssoAccountId=" 111122223333 "'),
+        account("filled", 'ssoAccountId="{{ .inputs.Account }}"'),
+        '<Form id="where">\n```yaml\n- name: Account\n  type: string\n```\n</Form>',
+      ].join("\n\n"),
+      (s) =>
+        Effect.map(s.document(), ({ blocks }) =>
+          blocks.flatMap((block) =>
+            block._tag === "Misconfigured"
+              ? block.errors.map(({ code, location, message }) => ({
+                  code,
+                  line: location.span.start.line,
+                  prop: location.prop,
+                  message,
+                }))
+              : [],
+          ),
+        ),
+    )
+    expect(errors).toEqual(
+      [1, 3].map((line) => ({
+        code: "badProp",
+        line,
+        prop: "ssoAccountId",
+        message:
+          "the `ssoAccountId` prop of <AwsAuth>: an AWS account ID is 12 digits, such as 111122223333",
+      })),
+    )
   })
 
   it("fills its sign-in props from the form it reads, as of its latest Submit: each tab's region, and the account and role it selects after an SSO sign-in", async () => {
@@ -1738,12 +1745,6 @@ describe("the AWS fake, marking what it gives a run", () => {
   })
 })
 
-describe("AwsAuth and the outputs of a resumed script", () => {
-  it("declares no outside state: a resumed script that read its sign-in is not marked as from an earlier run", () => {
-    expect(awsAuth.outsideState).toBeUndefined()
-  })
-})
-
 describe("AwsAuth's suggests", () => {
   it("offers its accounts, each account's roles and regions, the region current from AWS_REGION, and no current account, role or principal, which its plugin doesn't give yet", () => {
     expect(awsAuth.suggests?.(props({}))).toEqual({
@@ -1753,5 +1754,13 @@ describe("AwsAuth's suggests", () => {
         region: { from: "choices", under: "account", current: { id: "AWS_REGION" } },
       },
     })
+  })
+})
+
+describe("a source `detectCredentials` doesn't know", () => {
+  it.each(["nope", 5, null, { foo: 1 }])("is refused with every form it takes: %j", (source) => {
+    expect(() => props({ detectCredentials: [source] })).toThrow(
+      'Expected "env", { env: { prefix: "PROD_" } } or { block: "some-id" }',
+    )
   })
 })

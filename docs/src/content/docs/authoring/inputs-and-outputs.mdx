@@ -222,13 +222,13 @@ A [sensitive output](#sensitive-outputs) shows `••••••••` in pla
 
 ### Outputs from an earlier run
 
-A block's outputs come back with it when Runbooks [resumes a session](/commands/sessions/#resuming-a-session). Azure, a git host and a repository can change between sessions, so the outputs of a script that read one may describe it as it no longer is. Runbooks gives those outputs the badge **From an earlier run: run again to refresh**, on the block, under its status, and on its **View Outputs** bar. A [`<Command>`](/authoring/blocks/command/), [`<Check>`](/authoring/blocks/check/) or [`<Finish>`](/authoring/blocks/finish/) whose outputs came back from an earlier session gets the badge when it:
+A block's outputs come back with it when Runbooks [resumes a session](/commands/sessions/#resuming-a-session). A cloud account, a git host and a repository can change between sessions, so the outputs of a script that read one may describe it as it no longer is. Runbooks gives those outputs the badge **From an earlier run: run again to refresh**, on the block, under its status, and on its **View Outputs** bar. A [`<Command>`](/authoring/blocks/command/), [`<Check>`](/authoring/blocks/check/) or [`<Finish>`](/authoring/blocks/finish/) whose outputs came back from an earlier session gets the badge when it:
 
-- names an [`<AzureAuth>`](/authoring/blocks/azureauth/), [`<GitAuth>`](/authoring/blocks/gitauth/), [`<GitHubAuth>`](/authoring/blocks/githubauth/) or [`<GitLabAuth>`](/authoring/blocks/gitlabauth/) block in `envFrom`, or in the old `azureAuthId`, `gitAuthId` or `githubAuthId`;
+- names an [`<AwsAuth>`](/authoring/blocks/awsauth/), [`<AzureAuth>`](/authoring/blocks/azureauth/), [`<GoogleAuth>`](/authoring/blocks/googleauth/), [`<GitAuth>`](/authoring/blocks/gitauth/), [`<GitHubAuth>`](/authoring/blocks/githubauth/) or [`<GitLabAuth>`](/authoring/blocks/gitlabauth/) block in `envFrom`, or in the old `awsAuthId`, `azureAuthId`, `googleAuthId`, `gitAuthId` or `githubAuthId`;
 - names a [`<GitClone>`](/authoring/blocks/gitclone/) block in `repository`, so the script works in that repository;
 - reads an output of one of those blocks, or of a script that reads one, in `env`.
 
-An `<AwsAuth>` or `<GoogleAuth>` sign-in, `dependsOn` and an `inputsId` give a block no badge. A block with no outputs has nothing to mark.
+`dependsOn` and an `inputsId` give a block no badge. A block with no outputs has nothing to mark.
 
 A form field whose `default` or typed value reads such outputs, or whose options come from them, says so under its control: **From an earlier run of `<block>`. Run it again to refresh.** The name links to the block. A value you enter in place of a [chip](/authoring/boilerplate/#defaults-that-use-other-variables) no longer reads the block's outputs, so the line names only the blocks the field's other chips or its options still read, and goes when none does.
 

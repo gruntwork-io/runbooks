@@ -1,5 +1,6 @@
 import { Effect, Result, Stream } from "effect"
 import { GitError, OutputTooLarge } from "../../errors/index.ts"
+import type { GitEnvironment } from "../../services/GitClient.ts"
 import { MAX_WHOLE_LINE_CHARS, type OutputLine } from "../../services/ProcessSpawner.ts"
 import { namedWord, shellQuote } from "../exec/blockEnv.ts"
 import { absoluteEntry, isPathName, pathDelimiter } from "./pathEntries.ts"
@@ -83,11 +84,16 @@ const withAbsolutePath = (env: Record<string, string | undefined>, platform: Nod
   else delete env[name]
 }
 
+function gitEnvironment(env: Readonly<Record<string, string | undefined>>): GitEnvironment
+function gitEnvironment(env: Readonly<Record<string, string | undefined>>) {
+  return env
+}
+
 export const gitSpawnEnv = (
   inherited: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
   sshCommand?: string,
-): Record<string, string | undefined> => {
+): GitEnvironment => {
   const env: Record<string, string | undefined> = {
     ...inherited,
     GIT_TERMINAL_PROMPT: "0",
@@ -105,7 +111,7 @@ export const gitSpawnEnv = (
   if (command) env.GIT_SSH_COMMAND = withSshOptions(command)
   else delete env.GIT_SSH_COMMAND
   withEnglishMessages(env)
-  return withGitConfig(env, UNTRUSTED_REPO_CONFIG)
+  return gitEnvironment(withGitConfig(env, UNTRUSTED_REPO_CONFIG))
 }
 
 const OTHER_CATEGORIES = ["LC_CTYPE", "LC_COLLATE", "LC_NUMERIC", "LC_TIME", "LC_MONETARY"]

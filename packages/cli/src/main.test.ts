@@ -15,11 +15,14 @@ import { Schema } from "effect"
 import * as blocks from "@runbooks/blocks"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { STOP_GRACE_MS } from "@runbooks/core/services/ProcessSpawner"
+import { scriptEnvironment } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { EXIT, TestReport, ValidateReport } from "./contract.ts"
 import { tempFolder } from "./test-utils/runCliForTest.ts"
 
 const MAIN = path.join(import.meta.dirname, "main.ts")
 const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/end-to-end")
+
+const PROGRAMS_FIXTURE = path.resolve(import.meta.dirname, "../../../e2e/runbooks/windows-programs")
 
 let folder: ReturnType<typeof tempFolder>
 
@@ -63,6 +66,23 @@ describe("runbooks test", () => {
     expect(ran.stdout).toContain("fails")
     expect(ran.stdout).toContain("Results: 0 passed, 1 failed, 0 skipped")
     expect(ran.status).toBe(1)
+  })
+
+  it("gives a script no NoDefaultCurrentDirectoryInExePath from the environment made for Windows", () => {
+    cpSync(PROGRAMS_FIXTURE, folder.path, { recursive: true })
+    const env = scriptEnvironment("win32", {
+      PATH: process.env["PATH"],
+      HOME: folder.path,
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+      PLANTED_PROGRAM: MAIN,
+    })
+    const ran = spawnSync(process.execPath, [MAIN, "test", folder.path], {
+      env,
+      encoding: "utf8",
+      timeout: 60_000,
+    })
+    expect(ran.stdout).toContain("✓ planted")
+    expect(ran.status).toBe(0)
   })
 })
 

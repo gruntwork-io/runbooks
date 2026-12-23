@@ -54,7 +54,7 @@ Clicking **Finish** runs the check, and the block says **Running the final check
 
 | Exit code | Result | Outputs and `$RUNBOOK_ENV` | Blocks that name it in `dependsOn` or `envFrom` |
 |-----------|--------|----------------------------|--------------------------------------------------|
-| 0 | The runbook is finished: the block celebrates, shows `successMessage` and the next steps, and finishes the session | Kept | Can run |
+| 0 | The runbook is finished: the block shows `successMessage` and the next steps, with [confetti](#the-celebration) the first time in a session, and finishes the session | Kept | Can run |
 | 2 | A warning, with `warnMessage`. The runbook isn't finished, since something still needs attention | Kept | Can run |
 | Any other | The check failed, with `failMessage` and the logs. The user can fix the problem and click **Finish** again | Withdrawn | Keep waiting |
 
@@ -106,10 +106,10 @@ A runbook can have more than one `<Finish>`, for example one at the end of each 
 | `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean. A string can hold `{{ .inputs.<name> }}`, `{{ .outputs.<block>.<key> }}`, and `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}` whose condition is a value, or `eq` or `ne` of two values: no pipe or other function. The block waits for each value a condition reads and each value in the text a condition picks, and for none in the text left out. Variables `envFrom` gives are overridden. |
 | `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
 | `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
-| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
 | `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
 | `githubAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
 | `gitAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
 
 **Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 

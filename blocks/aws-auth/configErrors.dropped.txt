@@ -1,0 +1,42 @@
+AwsAuth own defaultRegion HTTPS titled
+AwsAuth own defaultRegion http titled
+AwsAuth own defaultRegion httpTemplateLong titled
+AwsAuth own defaultRegion httpTemplateMarked titled
+AwsAuth own defaultRegion long titled
+AwsAuth own defaultRegion text titled
+AwsAuth own defaultTab HTTPS titled
+AwsAuth own defaultTab httpTemplateLong titled
+AwsAuth own defaultTab httpTemplateMarked titled
+AwsAuth own ssoAccountId HTTPS titled
+AwsAuth own ssoAccountId httpTemplateLong titled
+AwsAuth own ssoAccountId httpTemplateMarked titled
+AwsAuth own ssoRegion HTTPS titled
+AwsAuth own ssoRegion http titled
+AwsAuth own ssoRegion httpTemplateLong titled
+AwsAuth own ssoRegion httpTemplateMarked titled
+AwsAuth own ssoRegion long titled
+AwsAuth own ssoRegion text titled
+AwsAuth own ssoRoleName HTTPS titled
+AwsAuth own ssoRoleName http titled
+AwsAuth own ssoRoleName httpTemplateLong titled
+AwsAuth own ssoRoleName httpTemplateMarked titled
+AwsAuth own ssoRoleName long titled
+AwsAuth own ssoRoleName text titled
+AwsAuth own ssoStartUrl HTTPS titled
+AwsAuth own ssoStartUrl http titled
+AwsAuth own ssoStartUrl httpTemplateLong titled
+AwsAuth own ssoStartUrl httpTemplateMarked titled
+AwsAuth own ssoStartUrl long titled
+AwsAuth own ssoStartUrl text titled
+AwsAuth own title HTTPS
+AwsAuth own title http
+AwsAuth own title httpTemplateLong
+AwsAuth own title httpTemplateMarked
+AwsAuth own title long
+AwsAuth own title text
+AwsAuth shared description HTTPS titled
+AwsAuth shared description http titled
+AwsAuth shared description httpTemplateLong titled
+AwsAuth shared description httpTemplateMarked titled
+AwsAuth shared description long titled
+AwsAuth shared description text titled

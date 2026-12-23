@@ -180,7 +180,7 @@ export const runCheck = (
       return Stream.concat(
         Stream.fromIterable([...log, found]),
         outcome === "fail"
-          ? Stream.fail(new TaskFailed({ message: summed }))
+          ? Stream.fail(new TaskFailed({ message: summed, verdict: true }))
           : Stream.fromIterable(
               outcome === "warn"
                 ? [...outputs, { _tag: "Warning", message: summed } as const]

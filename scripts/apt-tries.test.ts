@@ -42,6 +42,7 @@ const runTries = (
   exits: ReadonlyArray<number>,
   args: ReadonlyArray<string> = [],
   mirrors?: ReadonlyArray<string>,
+  variables: Readonly<Record<string, string>> = {},
 ) => {
   const bin = path.join(scratch, "bin")
   const log = path.join(scratch, "log")
@@ -72,6 +73,7 @@ const runTries = (
       PATH: `${bin}:${process.env["PATH"] ?? "/usr/bin:/bin"}`,
       HOME: scratch,
       APT_MIRRORS_FILE: list,
+      ...variables,
     },
   })
   const lines = (text: string) => text.split("\n").filter(Boolean)
@@ -94,6 +96,15 @@ describe("apt-tries.sh", () => {
       "timeout --kill-after=10 120",
       "install-packages [-y] [two words] [$HOME] [*]",
     ])
+  })
+
+  it("gives each try the seconds APT_TRY_SECONDS names, and says so", () => {
+    const { stderr, calls } = runTries([100, 0], [], undefined, { APT_TRY_SECONDS: "900" })
+    expect(calls.filter((call) => call.startsWith("timeout"))).toEqual([
+      "timeout --kill-after=10 900",
+      "timeout --kill-after=10 900",
+    ])
+    expect(stderr).toContain("ran past 900 seconds")
   })
 
   it("tries again after a failed try, finishing dpkg's configuring first, and warns of the failed one", () => {
@@ -161,9 +172,46 @@ const runs = readdirSync(path.join(ROOT, ".github/workflows"))
     })
   })
 
+const APT = /\b(?:apt|apt-get)\b|\binstall-deps\b|--with-deps\b/u
+
+const scripts = readdirSync(path.join(ROOT, ".github/scripts"), {
+  recursive: true,
+  encoding: "utf8",
+})
+  .filter((file) => file.endsWith(".sh"))
+  .map((file) => ({ file, text: readFileSync(path.join(ROOT, ".github/scripts", file), "utf8") }))
+
+describe("the CI scripts' apt installs", () => {
+  it("each run through apt-tries.sh, beside the script", () => {
+    const calls = scripts
+      .filter(({ file }) => path.join(ROOT, ".github/scripts", file) !== SCRIPT)
+      .flatMap(({ file, text }) =>
+        text
+          .split("\n")
+          .filter((line) => !line.trimStart().startsWith("#") && APT.test(line))
+          .map((line) => ({ file, line: line.trim() })),
+      )
+    const outside = calls
+      .filter(
+        ({ line }) => !line.startsWith('"$here/apt-tries.sh" ') || line.includes("--with-deps"),
+      )
+      .map(({ file, line }) => `${file}: ${line}`)
+    expect(outside).toEqual([])
+    expect([...new Set(calls.map(({ file }) => path.basename(file)))]).toEqual([
+      "deb-in-container.sh",
+    ])
+  })
+})
+
 describe("the workflows' apt installs", () => {
+  it("give the container the .deb is installed in its seconds a try, which docker does not pass on", () => {
+    const commands = runs
+      .flatMap(({ run }) => run.replaceAll(/\\\n\s*/gu, "").split("\n"))
+      .filter((line) => line.includes("docker run") || line.includes("deb-in-container.sh"))
+    expect(commands).toEqual([expect.stringMatching(/docker run .*-e APT_TRY_SECONDS=300 /u)])
+  })
+
   it("each run through apt-tries.sh, and none asks Playwright for its deps with its browser", () => {
-    const APT = /\b(?:apt|apt-get)\b|\binstall-deps\b|--with-deps\b/u
     const outside = runs.flatMap(({ file, job, run }) =>
       run
         .split("\n")

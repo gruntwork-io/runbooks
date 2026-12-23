@@ -33,7 +33,10 @@ import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
 import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
-import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
+import {
+  ProcessEnvironmentLive,
+  scriptEnvironment,
+} from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { VcsCredentialsLive } from "@runbooks/platform-node/layers/VcsCredentialsLive"
 import { APP_USER_DATA, TEST_PORT_VARIABLE } from "@runbooks/platform-node/mcp/contract"
 import { contentSecurityPolicy } from "./contentSecurityPolicy.ts"
@@ -225,9 +228,7 @@ const livePath = makeLivePath({
   log: (line) => console.warn(line),
 })
 
-const processEnvironment: Record<string, string> = {}
-for (const [name, value] of Object.entries(process.env))
-  if (value !== undefined) processEnvironment[name] = value
+const processEnvironment = scriptEnvironment(process.platform, process.env)
 
 if (fakeCredentialsOn(app.isPackaged, processEnvironment))
   console.warn(

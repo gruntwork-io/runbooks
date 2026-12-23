@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { LONE_SURROGATE } from "@runbooks/core/document/invisible"
 import {
   MAX_FILES_LISTED,
   MAX_NESTED_LISTED,
@@ -32,12 +33,28 @@ export const NoLabelsWhy = Schema.Literals([
 ])
 export type NoLabelsWhy = typeof NoLabelsWhy.Type
 
+export const listable = (name: string): boolean =>
+  name.trim() !== "" &&
+  name.length <= MAX_LABEL_CHARS &&
+  !/\p{Cc}/u.test(name) &&
+  !LONE_SURROGATE.test(name)
+
+const LabelNames = Schema.Array(Schema.String).check(
+  Schema.isMaxLength(MAX_LABELS),
+  Schema.makeFilter((names) => {
+    const at = names.findIndex(
+      (name, i) =>
+        !listable(name) || (i > 0 && (names[i - 1] ?? "").toLowerCase() >= name.toLowerCase()),
+    )
+    return at < 0
+      ? undefined
+      : { path: [at], issue: "a label is listed once, in order, with a name a person can read" }
+  }),
+)
+
 export const LabelsReply = Schema.Union([
-  /** Sorted by name without regard to case, each name once in any case, none blank or holding a control character. */
   Schema.TaggedStruct("Labels", {
-    names: Schema.Array(Schema.String.check(Schema.isMaxLength(MAX_LABEL_CHARS))).check(
-      Schema.isMaxLength(MAX_LABELS),
-    ),
+    names: LabelNames,
     truncated: Schema.Boolean,
   }),
   Schema.TaggedStruct("NoLabels", { why: NoLabelsWhy, said: Schema.optionalKey(Schema.String) }),

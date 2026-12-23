@@ -7,7 +7,7 @@ import { Cause, Effect, Exit, Predicate, Schema } from "effect"
 import { RpcSchema } from "effect/rpc"
 import { bugInRunbooksError } from "@runbooks/core/errors/bug"
 import { type EngineClient, EngineProtocol, InstructionModeOn } from "@runbooks/core/protocol"
-import { AGENT_RESULTS, markedJson } from "./agentViews.ts"
+import { AGENT_RESULTS, type AgentResult, markedJson, type SuccessOf } from "./agentViews.ts"
 import {
   type AgentCommand,
   instructionModeWords,
@@ -131,11 +131,13 @@ const COMMANDS = (Object.keys(TOOLS) as Array<AgentCommand>).map((tag) => {
 const resultSchemaOf = (tag: AgentCommand, rpc: Schemas): Schema.Codec<unknown, unknown> =>
   AGENT_RESULTS[tag]?.schema ?? rpc.successSchema
 
-function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
-  const send = client[tag] as (payload: unknown) => Effect.Effect<unknown, unknown>
+function callOf<C extends AgentCommand>(client: EngineClient, rpc: Schemas, tag: C) {
+  const send = client[tag] as (payload: unknown) => Effect.Effect<SuccessOf<C>, unknown>
+  const result: AgentResult<SuccessOf<C>> = AGENT_RESULTS[tag] ?? {}
   const noPayload = rpc.payloadSchema.ast._tag === "Void"
-  const project = AGENT_RESULTS[tag]?.project ?? ((success: unknown) => success)
-  const encodeSuccess = Schema.encodeUnknownEffect(Schema.toCodecJson(resultSchemaOf(tag, rpc)))
+  const project = result.project ?? ((success) => success)
+  const encodeSuccess =
+    result.encode ?? Schema.encodeUnknownEffect(Schema.toCodecJson(rpc.successSchema))
   const encodeError = Schema.encodeUnknownEffect(Schema.toCodecJson(rpc.errorSchema))
   const isTypedError = Schema.is(rpc.errorSchema)
   return (args: unknown, signal: AbortSignal): Promise<CallToolResult> =>
@@ -143,8 +145,8 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
       Effect.exit(send(noPayload ? undefined : args)).pipe(
         Effect.flatMap((exit) => {
           if (Exit.isSuccess(exit))
-            return Effect.map(encodeSuccess(project(exit.value)), (result) =>
-              answer({ result: markedJson(result) }, false),
+            return Effect.map(encodeSuccess(project(exit.value)), (encoded) =>
+              answer({ result: markedJson(encoded) }, false),
             )
           const error = Cause.findErrorOption(exit.cause)
           if (error._tag === "Some" && isTypedError(error.value))

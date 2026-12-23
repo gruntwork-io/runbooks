@@ -26,7 +26,6 @@ import {
   detectHostsYmlCredentials,
   detectGhConfigHosts,
   cliScopes as detectGhCliScopes,
-  GH_ENV_OVERRIDES,
 } from "@runbooks/core/domain/github/auth"
 import {
   detectEnvCredentials as detectGitLabEnvCredentials,
@@ -36,15 +35,12 @@ import {
   readGlabTokenForHost,
   mayAutoSendEnvToken,
   mayAutoSendGlabToken,
-  GLAB_ENV_OVERRIDES,
 } from "@runbooks/core/domain/gitlab/auth"
-import type { GlabCliRead } from "@runbooks/core/domain/gitlab/auth"
 import {
   probeGhStatus,
   probeGlabStatus,
   probeGitSslBackend,
 } from "@runbooks/core/domain/vcs/cli-status"
-import { buildCliEnv } from "@runbooks/core/domain/git/cli-token"
 import { isSafeShellWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import {
   DEFAULT_GITLAB_HOST,
@@ -69,14 +65,6 @@ const ENV_DIVERGENCE_HINT =
 const glabOAuthStaleWarning = (host: string) =>
   `GitLab CLI token for ${host} has expired.${isSafeShellWord(host) ? ` To refresh it, run: glab auth login --hostname ${shellWord(host)}` : ""}`
 const glabInvalidWarning = (host: string) => `glab token for ${host} is invalid or expired`
-
-/** glab's OAuth token expires after 2 hours, so a cached read is kept for much less. */
-const CLI_READ_TTL_MS = 5 * 60_000
-
-interface CacheEntry<T> {
-  readonly value: T
-  readonly expiresAt: number
-}
 
 type Detection<O extends DetectionResult["outcome"]> = Extract<
   DetectionResult,
@@ -160,42 +148,14 @@ export const VcsCredentialsLive = Layer.effect(
       effect: Effect.Effect<A, E, Environment | ProcessSpawner | FileSystem>,
     ): Effect.Effect<A, E> => Effect.provide(effect, domainContext)
 
-    const cliReadCache = new Map<string, CacheEntry<unknown>>()
-    let cliStatusCache: CacheEntry<VcsCliStatusInfo> | undefined
-
-    const cachedRead = <T>(
-      key: string,
-      compute: Effect.Effect<T>,
-      cacheable: (value: T) => boolean,
-    ) =>
-      Effect.gen(function* () {
-        const hit = cliReadCache.get(key)
-        if (hit && hit.expiresAt > Date.now()) return hit.value as T
-        const value = yield* compute
-        if (cacheable(value)) {
-          cliReadCache.set(key, { value, expiresAt: Date.now() + CLI_READ_TTL_MS })
-        }
-        return value
-      })
-
-    const flushOnAuthFailure = (key: string) => Effect.sync(() => cliReadCache.delete(key))
-
-    const ghReadCached = (host: string) =>
-      cachedRead(`gh:${host}`, run(detectGitHubCliToken(host)), (token) => token !== undefined)
-    const glabReadCached = (host: string) =>
-      cachedRead(
-        `glab:${host}`,
-        run(readGlabTokenForHost(host)),
-        (read: GlabCliRead) => read.kind === "token",
-      )
+    const ghRead = (host: string) => run(detectGitHubCliToken(host))
+    const glabRead = (host: string) => run(readGlabTokenForHost(host))
 
     const cliStatus = (): Effect.Effect<VcsCliStatusInfo> =>
       Effect.gen(function* () {
-        if (cliStatusCache && cliStatusCache.expiresAt > Date.now()) return cliStatusCache.value
-        const allEnv = yield* environment.getAll()
         const probes = {
-          gh: run(probeGhStatus(buildCliEnv(allEnv, GH_ENV_OVERRIDES))),
-          glab: run(probeGlabStatus(buildCliEnv(allEnv, GLAB_ENV_OVERRIDES))),
+          gh: run(probeGhStatus()),
+          glab: run(probeGlabStatus()),
         }
         const status: VcsCliStatusInfo =
           process.platform === "win32"
@@ -210,7 +170,6 @@ export const VcsCredentialsLive = Layer.effect(
                 { concurrency: "unbounded" },
               )
             : yield* Effect.all(probes, { concurrency: "unbounded" })
-        cliStatusCache = { value: status, expiresAt: Date.now() + CLI_READ_TTL_MS }
         return status
       })
 
@@ -262,7 +221,7 @@ export const VcsCredentialsLive = Layer.effect(
       Effect.gen(function* () {
         const host = tryNormalizeGitHubHost(rawHost)
         if (!host) return absent()
-        let token = yield* ghReadCached(host)
+        let token = yield* ghRead(host)
         let source: "cli" | "config" = "cli"
         if (!token) {
           const status = yield* cliStatus()
@@ -278,7 +237,6 @@ export const VcsCredentialsLive = Layer.effect(
           if (!token) return absent()
         }
         const validation = yield* validateGitHubDirect(token, host)
-        if (!validation.ok) yield* flushOnAuthFailure(`gh:${host}`)
         let scopes = validation.scopes
         if (validation.ok && (!scopes || scopes.length === 0) && source === "cli") {
           scopes = (yield* run(detectGhCliScopes(host))) ?? scopes
@@ -310,7 +268,7 @@ export const VcsCredentialsLive = Layer.effect(
         if (origin === undefined) return absent()
         const host = new URL(origin).host
         if (!(yield* run(mayAutoSendGlabToken(origin, host)))) return absent()
-        const read = yield* glabReadCached(host)
+        const read = yield* glabRead(host)
         let token: string | undefined
         let source: "cli" | "config" = "cli"
         switch (read.kind) {
@@ -340,7 +298,6 @@ export const VcsCredentialsLive = Layer.effect(
             return absent()
         }
         const validation = yield* validateGitLabDirect(token, origin)
-        if (!validation.ok) yield* flushOnAuthFailure(`glab:${host}`)
         if (validation.ok || validation.kind) {
           return toDetection(validation, { token, source }, [])
         }
@@ -411,13 +368,8 @@ export const VcsCredentialsLive = Layer.effect(
         if (provider === "github") {
           const cred = yield* run(detectGitHubEnvCredentials(host))
           if (cred) return cred.token
-          const cli = yield* ghReadCached(host)
+          const cli = yield* ghRead(host)
           if (cli) return cli
-          const status = yield* cliStatus()
-          if (!status.gh.installed) {
-            const fallback = yield* run(detectHostsYmlCredentials(host))
-            if (fallback.token) return fallback.token
-          }
           return undefined
         }
 
@@ -426,12 +378,8 @@ export const VcsCredentialsLive = Layer.effect(
           const cred = yield* run(detectGitLabEnvCredentials())
           if (cred) return cred.token
         }
-        const read = yield* glabReadCached(host)
-        if (read.kind === "token") return read.token
-        if (read.kind === "not-installed") {
-          return yield* run(detectConfigCredentials(host))
-        }
-        return undefined
+        const read = yield* glabRead(host)
+        return read.kind === "token" ? read.token : undefined
       })
 
     const shape: VcsCredentialsShape = {
@@ -445,11 +393,6 @@ export const VcsCredentialsLive = Layer.effect(
       enumerateGitHubHosts,
       detectProvider,
       cliStatus,
-      invalidateCache: () =>
-        Effect.sync(() => {
-          cliReadCache.clear()
-          cliStatusCache = undefined
-        }),
     }
 
     return shape

@@ -4,21 +4,25 @@ import { randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { editWindowsPath } from "./windowsPath.ts"
+import { editWindowsPath, PathNotEdited } from "./windowsPath.ts"
 
 setDefaultTimeout(60_000)
 
 const SCRIPT = path.join(import.meta.dirname, "cli-launcher", "windows-path.ps1")
 
-async function reasonFrom(promise: Promise<void>): Promise<string> {
+async function failureFrom(promise: Promise<void>) {
   try {
     await promise
   } catch (error) {
-    if (error instanceof Error) return error.message
+    if (error instanceof PathNotEdited) {
+      return { reason: error.message, pathUnchanged: error.pathUnchanged }
+    }
     throw error
   }
   throw new Error("It did not reject.")
 }
+
+const reasonFrom = async (promise: Promise<void>) => (await failureFrom(promise)).reason
 
 const testKey = () => `Software\\Runbooks-test-${randomUUID()}`
 
@@ -34,9 +38,9 @@ describe("the PATH script", () => {
   it("says PowerShell could not start when there is none", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-no-powershell-"))
     try {
-      expect(await reasonFrom(editWindowsPath("add", root, { SystemRoot: root }, testKey()))).toBe(
-        "PowerShell could not start",
-      )
+      expect(
+        await failureFrom(editWindowsPath("add", root, { SystemRoot: root }, testKey())),
+      ).toEqual({ reason: "PowerShell could not start", pathUnchanged: true })
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
@@ -84,26 +88,78 @@ printf '%s|' "$@" > "$OUT/args"`,
 
   it.each([
     [
-      "what it wrote to stderr",
+      "what it wrote to stderr as the script failed",
       "echo ' Access to José is denied. ' >&2; exit 1",
       "Access to José is denied",
+      true,
     ],
-    ["its exit code when it wrote nothing", "exit 5", "PowerShell ended with exit code 5"],
     [
       "a policy, on the script's exit code for it",
       "exit 3",
       "A policy on this computer limits PowerShell",
+      true,
     ],
-  ])("gives %s as the reason", async (_, body, reason) => {
-    expect(await reasonFrom(editWindowsPath("add", "C:\\a", standIn(body)))).toBe(reason)
+    ["its exit code when it wrote nothing", "exit 1", "PowerShell ended with exit code 1", false],
+    ["what it wrote to stderr with another code", "echo Boom. >&2; exit 5", "Boom", false],
+    [
+      "that it was stopped, when a signal ended it",
+      "echo Boom >&2; kill -KILL $$",
+      "PowerShell was stopped before it finished",
+      false,
+    ],
+    [
+      "that it was stopped, when it wrote too much",
+      "exec head -c 2000000 /dev/zero",
+      "PowerShell was stopped before it finished",
+      false,
+    ],
+  ])("gives %s as the reason", async (_, body, reason, pathUnchanged) => {
+    expect(await failureFrom(editWindowsPath("add", "C:\\a", standIn(body)))).toEqual({
+      reason,
+      pathUnchanged,
+    })
+  })
+
+  it.each([
+    ["one that never ends", ""],
+    ["one that ignores SIGTERM", "trap '' TERM"],
+  ])(
+    "stops %s at the time limit",
+    async (_, first) => {
+      const env = standIn(`${first}\necho $$ > "$OUT/pid"\nexec sleep 60`)
+
+      expect(await failureFrom(editWindowsPath("add", "C:\\a", env, "Environment", 2_000))).toEqual(
+        {
+          reason: "PowerShell didn't finish within 2 seconds, so Runbooks stopped it",
+          pathUnchanged: false,
+        },
+      )
+      const pid = Number(fs.readFileSync(path.join(tmp, "pid"), "utf8"))
+      expect(() => process.kill(pid, 0)).toThrow("ESRCH")
+    },
+    20_000,
+  )
+
+  it("says PowerShell could not start when it may not run", async () => {
+    const env = standIn('touch "$OUT/ran"')
+    fs.chmodSync(
+      path.join(tmp, "C:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+      0o644,
+    )
+
+    expect(await failureFrom(editWindowsPath("add", "C:\\a", env))).toEqual({
+      reason: "PowerShell could not start",
+      pathUnchanged: true,
+    })
   })
 
   it("says PowerShell could not start when execFile throws", async () => {
     const env = standIn('touch "$OUT/ran"')
 
-    expect(await reasonFrom(editWindowsPath("add", "C:\\a\0", env))).toBe(
-      "PowerShell could not start",
-    )
+    expect(await failureFrom(editWindowsPath("add", "C:\\a\0", env))).toEqual({
+      reason: "PowerShell could not start",
+      pathUnchanged: true,
+    })
     expect(fs.existsSync(path.join(tmp, "ran"))).toBe(false)
   })
 })
@@ -344,6 +400,16 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
     await edit("remove", key)
     expect(readPath(key)).toBeUndefined()
     expect(lastWriteTime(key)).toBe(written)
+  })
+
+  it("stops a PowerShell that runs past its time limit, and says so", async () => {
+    const key = keyHolding("ExpandString", "C:\\a")
+
+    expect(await failureFrom(editWindowsPath("add", folder, process.env, key, 1))).toEqual({
+      reason: "PowerShell didn't finish within 0.001 seconds, so Runbooks stopped it",
+      pathUnchanged: false,
+    })
+    expect(readPath(key)).toEqual({ kind: "ExpandString", value: "C:\\a" })
   })
 
   it("leaves an empty value when it removes the only entry", async () => {

@@ -6,6 +6,7 @@ import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { isGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { githubHostKind, isGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { gitCredentialUsername } from "@runbooks/core/domain/git/url"
+import { installCliNote } from "@runbooks/core/domain/gitAuth/request"
 import { redactSecrets, registerSecret } from "@runbooks/core/domain/vcs/redact"
 import { resolveRunbookPath } from "@runbooks/core/domain/workspace/file"
 import type { FileWriteError, GitError, SpawnError } from "@runbooks/core/errors"
@@ -25,10 +26,12 @@ import { LAYOUT_FOLDER } from "./system/userData.ts"
 export function authHintForHost(
   host: string,
   provider?: "github" | "gitlab",
-): { envRemedy: string; cliCmd: string } | undefined {
+): { envRemedy: string; cliCmd: string; installNote: string } | undefined {
   const lower = host.toLowerCase()
+  const github = installCliNote(["github"])
+  const gitlab = installCliNote(["gitlab"])
   if (lower === "github.com") {
-    return { envRemedy: "GITHUB_TOKEN", cliCmd: "gh auth login" }
+    return { envRemedy: "GITHUB_TOKEN", cliCmd: "gh auth login", installNote: github }
   }
   if (!isSafeShellWord(lower)) return undefined
   const word = shellWord(lower)
@@ -39,14 +42,16 @@ export function authHintForHost(
           ? `GH_ENTERPRISE_TOKEN and GH_HOST=${word}`
           : `GITHUB_TOKEN and GH_HOST=${word}`,
       cliCmd: `gh auth login --hostname ${word}`,
+      installNote: github,
     }
   }
   if (provider === "gitlab" || isGitLabHost(lower)) {
     return lower === "gitlab.com"
-      ? { envRemedy: "GITLAB_TOKEN", cliCmd: "glab auth login" }
+      ? { envRemedy: "GITLAB_TOKEN", cliCmd: "glab auth login", installNote: gitlab }
       : {
           envRemedy: `GITLAB_TOKEN and GITLAB_HOST=${word}`,
           cliCmd: `glab auth login --hostname ${word}`,
+          installNote: gitlab,
         }
   }
   return undefined
@@ -99,7 +104,7 @@ export function classifyCloneError(opts: {
         ? hint(
             `authentication required for ${repoPath}`,
             [`set ${hints.envRemedy}`],
-            `run: ${hints.cliCmd}`,
+            `run: ${hints.cliCmd} ${hints.installNote}`,
           )
         : hint(`authentication required for ${repoPath}`, [`provide an access token for ${host}`])
     const head = `authentication failed for ${repoPath} (token may be invalid or expired)`

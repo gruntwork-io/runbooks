@@ -1,4 +1,5 @@
 import { Array as Arr } from "effect"
+import { actionSpans, outputNamed } from "../../document/valueTemplate.ts"
 import { said } from "./said.ts"
 import type { ListedOptions } from "@runbooks/blocks-core/form"
 
@@ -13,14 +14,17 @@ export interface OptionsReference {
   outputName: string
 }
 
-/** The output name is an identifier, read as document/templateReferences.ts reads it: a copy of that regex. */
-const OPTIONS_REFERENCE_RE =
-  /^\s*\{\{-?\s*(?:fromJson\s+)?\.outputs\.([a-zA-Z0-9_-]+)\.(\w+)\s*-?\}\}\s*$/
-
 export function parseOptionsReference(expression: string): OptionsReference | undefined {
-  const match = OPTIONS_REFERENCE_RE.exec(expression)
-  if (!match) return undefined
-  return { expression: expression.trim(), blockId: match[1]!, outputName: match[2]! }
+  const written = expression.trim()
+  const [span] = actionSpans(written)
+  if (span?._tag !== "Action" || span.start !== 0 || span.end !== written.length) return undefined
+  const code = written
+    .slice(2, -2)
+    .replace(/^-|-$/gu, "")
+    .trim()
+    .replace(/^fromJson\s+/u, "")
+  const output = outputNamed(code)
+  return output && { expression: written, blockId: output.block, outputName: output.key }
 }
 
 function optionItem(raw: unknown, scalars = false): OptionItem | undefined {

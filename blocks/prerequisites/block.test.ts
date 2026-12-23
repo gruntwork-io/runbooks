@@ -13,7 +13,7 @@ import {
 } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
-import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { BlockStatus } from "@runbooks/blocks-core/status"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { SpawnError } from "@runbooks/core/errors"
@@ -469,6 +469,7 @@ const drawnOf = (view: BlockView) => {
     }),
   )
   return {
+    status: Schema.encodeSync(BlockStatus)(status),
     line: /<p [^>]*>(.*?)<\/p>/.exec(html)?.[1],
     tool: /data-status="([a-zA-Z]+)"/.exec(html)?.[1],
   }
@@ -484,19 +485,44 @@ describe("a resumed session", () => {
       "a stopped check",
       computer({ tofu: { path: "/usr/bin/tofu", hangs: true } }),
       stopped,
-      { line: "You stopped the check, so there are no results.", tool: "unchecked" },
+      {
+        status: { _tag: "Failed", error: { _tag: "TaskCancelled" } },
+        line: "You stopped the check, so there are no results.",
+        tool: "unchecked",
+      },
     ],
     [
       "a check that couldn't look",
       computer(USUAL, { bash: false }),
       ran,
-      { line: "", tool: "unchecked" },
+      {
+        status: {
+          _tag: "Failed",
+          error: {
+            _tag: "TaskFailed",
+            message: "Runbooks could not look for the tools on PATH: bash couldn't run: ENOENT.",
+          },
+        },
+        line: undefined,
+        tool: "unchecked",
+      },
     ],
     [
       "a missing tool",
       computer({}),
       ran,
-      { line: "Install or update the tools marked below, then check again.", tool: "missing" },
+      {
+        status: {
+          _tag: "Failed",
+          error: {
+            _tag: "TaskFailed",
+            message: "Tools to install or update: tofu.",
+            verdict: true,
+          },
+        },
+        line: undefined,
+        tool: "missing",
+      },
     ],
   ] as const)("shows what it showed before it closed: %s", async (_name, on, check, shown) => {
     const database = memorySessionDatabase()
@@ -512,8 +538,8 @@ describe("a resumed session", () => {
       Effect.andThen(s.client.ResumeSession({ session: s.session }), s.block("tools")),
     )
 
-    expect(drawnOf(before)).toEqual(shown)
-    expect(drawnOf(after)).toEqual(shown)
+    expect(drawnOf(before)).toStrictEqual(shown)
+    expect(drawnOf(after)).toStrictEqual(shown)
   })
 })
 
@@ -539,6 +565,9 @@ describe("its words", () => {
       run: "Check the tools",
       running: "Checking the tools",
       again: "Check again",
+      done: "The tools this runbook needs are installed.",
+      warning: "The required tools are installed. Some optional ones are missing or out of date.",
+      failure: "Install or update the tools marked below, then check again.",
     })
     expect(running).toEqual({ _tag: "Running" })
   })
@@ -1066,7 +1095,7 @@ describe("its time limits", () => {
           },
         },
       },
-      new TaskFailed({ message: "Tools to install or update: tofu." }),
+      new TaskFailed({ message: "Tools to install or update: tofu.", verdict: true }),
     ])
     expect(on.kills()).toBe(2)
   })

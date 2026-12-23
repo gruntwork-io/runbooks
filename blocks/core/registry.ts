@@ -288,8 +288,25 @@ function chooserProblems(tag: string, chooser: AnyChooser): ReadonlyArray<string
   return problems
 }
 
+function taskPropProblems(registry: Registry): ReadonlyArray<string> {
+  const owners = new Map<string, string>()
+  return Object.entries(registry).flatMap(([tag, entry]) =>
+    isAlias(entry)
+      ? []
+      : blocksOf(registry, tag).flatMap((block) =>
+          block.class !== "credential" || block.taskProp === undefined
+            ? []
+            : [block.taskProp.older, block.taskProp.name].flatMap((name) => {
+                const owner = name === undefined ? undefined : owners.get(name)
+                if (name !== undefined) owners.set(name, owner ?? tag)
+                return owner === undefined ? [] : [`${tag}: ${name} is ${owner}'s taskProp too`]
+              }),
+        ),
+  )
+}
+
 export function registryProblems(registry: Registry): ReadonlyArray<string> {
-  return Object.entries(registry).flatMap(([tag, entry]) => {
+  const each = Object.entries(registry).flatMap(([tag, entry]) => {
     const problems: string[] = []
     if (entry.name !== tag) problems.push(`${tag}: its entry is named ${entry.name}`)
     if (!/^[A-Z][A-Za-z0-9]*$/.test(tag)) problems.push(`${tag}: a tag is PascalCase`)
@@ -305,4 +322,5 @@ export function registryProblems(registry: Registry): ReadonlyArray<string> {
     else problems.push(...blockProblems(tag, entry))
     return problems
   })
+  return [...each, ...taskPropProblems(registry)]
 }

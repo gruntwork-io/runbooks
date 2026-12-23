@@ -104,6 +104,7 @@ interface Checkout {
   readonly repository?: false
   readonly config?: ReadonlyArray<readonly [string, string, string]> | "unreadable"
   readonly index?: "unreadable"
+  readonly gitSays?: string
   readonly enterable?: false
   readonly gitlinks?: ReadonlyArray<string>
 }
@@ -224,9 +225,12 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
       }
       if (args[0] === "config") {
         // `--list --show-scope -z`: `<scope>\0<key>\n<value>\0` each, read back as lines.
-        const config = world.checkouts?.[fromWorking(cwd ?? "")]?.config ?? []
+        const checkout = world.checkouts?.[fromWorking(cwd ?? "")]
+        const config = checkout?.config ?? []
         if (config === "unreadable")
-          return answer([], 128, ["fatal: bad config line 1 in file .git/config"])
+          return answer([], 128, [
+            checkout?.gitSays ?? "fatal: bad config line 1 in file .git/config",
+          ])
         const text = config.map(([scope, key, value]) => `${scope}\0${key}\n${value}\0`).join("")
         return answer(text === "" ? [] : text.split("\n"))
       }
@@ -330,7 +334,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         ) {
           const value = repo.promisor === "unreadable" ? "maybe" : repo.promisor.unreadable
           return answer([], 128, [
-            `fatal: bad boolean config value '${value}' for 'remote.lazy.promisor'`,
+            repo.gitSays ?? `fatal: bad boolean config value '${value}' for 'remote.lazy.promisor'`,
           ])
         }
         const found = (repo.promisor ?? []).filter((line) => /^remote\..*\.promisor /.test(line))
@@ -3568,6 +3572,17 @@ describe("a local checkout", () => {
     }
   })
 
+  it("ends with one full stop git's words, which end in one, about a folder git can't start in", async () => {
+    const ended = await withSession(LOCAL, (s) => Effect.andThen(made(s), s.run("c")), {
+      checkouts: {
+        "infra-live": { config: "unreadable", gitSays: "fatal: the config is unreadable." },
+      },
+    })
+    expect(messageOf(ended)).toBe(
+      "Runbooks can't run git in infra-live: git config --list failed there (exit 128): fatal: the config is unreadable.",
+    )
+  })
+
   it("says where Runbooks stops in a checkout's gitlinks, and not that git failed", async () => {
     for (const [gitlinks, says] of [
       [
@@ -4218,6 +4233,17 @@ describe("adopting a checkout", () => {
     expect(ends[4]).toBe("Done")
     expect(ends[5]).toBe(
       "git could not read the config of <mine> (exit 128): fatal: bad boolean config value 'maybe' for 'remote.lazy.promisor'.",
+    )
+  })
+
+  it("ends with one full stop git's words, which end in one, about a config it can't read", async () => {
+    const [[end]] = await withSession(
+      ADOPT,
+      (s) => Effect.all([adopt(s)]),
+      adoptable({ promisor: "unreadable", gitSays: "fatal: the config is unreadable." }),
+    )
+    expect(messageOf(end).replace(MINE, "<mine>")).toBe(
+      "git could not read the config of <mine> (exit 128): fatal: the config is unreadable.",
     )
   })
 
@@ -5484,6 +5510,7 @@ describe("a clone or a push the host refused access to", () => {
     readonly env?: Record<string, string>
     readonly credential?: { readonly provider: string; readonly host: string }
     readonly url?: string
+    readonly keepsFolder?: true
   }
 
   const failed = async (operation: "clone" | "push", stderr: string, given: Given = {}) => {
@@ -5495,6 +5522,13 @@ describe("a clone or a push the host refused access to", () => {
         ? { cloneError: stderr.split("\n") }
         : { remotes: { [url]: { commits: false } }, pushError: stderr.split("\n") },
     )
+    const served: FileSystemShape =
+      given.keepsFolder === undefined
+        ? fs
+        : {
+            ...fs,
+            rm: (at) => Effect.fail(new FileWriteError({ path: at, cause: new Error("EBUSY") })),
+          }
     const input = (answer: Option.Option<"seed">): Parameters<typeof runGitClone>[0] => ({
       env: Object.fromEntries(
         Object.entries({ PATH: TEST_GIT_PATH, ...given.env }).map(([name, value]) => [
@@ -5526,7 +5560,7 @@ describe("a clone or a push the host refused access to", () => {
       Effect.runPromiseExit(
         Stream.runCollect(runGitClone(input(answer))).pipe(
           Effect.scoped,
-          Effect.provide(withGitClient(fs, git.spawner)),
+          Effect.provide(withGitClient(served, git.spawner)),
         ),
       )
     if (operation === "push") await exit(Option.none())
@@ -5571,6 +5605,15 @@ describe("a clone or a push the host refused access to", () => {
           kind: "accessDenied",
         })
       }
+  })
+
+  it("links the sign-in of a refused clone whose folder can't be deleted too", async () => {
+    const { message, credential } = await failed("clone", BAD_LOGIN, {
+      credential: { provider: "github", host: "github.com" },
+      keepsFolder: true,
+    })
+    expect(message).toContain("so it is still there")
+    expect(credential).toEqual({ block: blockId("git"), kind: "accessDenied" })
   })
 
   it("tells a refused login to be replaced, and a repository not found to be reached by an account that has it", async () => {

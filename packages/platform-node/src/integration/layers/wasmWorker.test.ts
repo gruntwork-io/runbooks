@@ -357,9 +357,11 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(million.length).toBe(1_000_000)
     expect(await shared.runPromise(renderWith("same"))).toBe("same")
     expect(workers.length).toBe(before)
-    // Ten million characters grow Go's heap past 256 MB.
-    const tenMillion = await shared.runPromise(renderWith("{{ range until 10000000 }}x{{ end }}"))
-    expect(tenMillion.length).toBe(10_000_000)
+    // Twenty million characters grow Go's heap to at least twice the 256 MiB at which a worker is retired.
+    const twentyMillion = await shared.runPromise(
+      renderWith("{{ range until 20000000 }}x{{ end }}"),
+    )
+    expect(twentyMillion.length).toBe(20_000_000)
     expect(await shared.runPromise(renderWith("fresh"))).toBe("fresh")
     expect(workers.length).toBe(before + 1)
     expect(used?.terminated).toBe(true)

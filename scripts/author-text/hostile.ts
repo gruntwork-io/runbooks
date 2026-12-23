@@ -32,6 +32,12 @@ export interface HostileDocument {
   readonly outputs: ReadonlyArray<string>
 }
 
+const FINDS_A_LOGIN: Readonly<Record<string, string>> = {
+  AwsAuth: "detect",
+  AzureAuth: "tenants",
+  GoogleAuth: "detect",
+}
+
 const folderOf = (block: AnyBlock) =>
   path.join(
     REPOSITORY,
@@ -292,10 +298,13 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
       while (kept.length > 0 && !(await holds(kept))) kept = kept.slice(0, -1)
       const labels = [...new Set(kept.map((edit) => edit.label))]
       const ownLabels = new Set(kept.filter((edit) => edit.own).map((edit) => edit.label)).size
+      const named = FINDS_A_LOGIN[block.name]
       if (
-        best === undefined ||
-        ownLabels > best.ownLabels ||
-        (ownLabels === best.ownLabels && labels.length > best.labels.length)
+        named === undefined
+          ? best === undefined ||
+            ownLabels > best.ownLabels ||
+            (ownLabels === best.ownLabels && labels.length > best.labels.length)
+          : fixture === named
       )
         best = {
           block,

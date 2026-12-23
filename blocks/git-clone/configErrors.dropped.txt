@@ -1,0 +1,32 @@
+GitClone own prefilledLocalPath httpTemplateMarked titled
+GitClone own prefilledRef HTTPS titled
+GitClone own prefilledRef http titled
+GitClone own prefilledRef httpTemplateLong titled
+GitClone own prefilledRef httpTemplateMarked titled
+GitClone own prefilledRef long titled
+GitClone own prefilledRef text titled
+GitClone own prefilledRepoDir httpTemplateMarked titled
+GitClone own prefilledRepoPath HTTPS titled
+GitClone own prefilledRepoPath http titled
+GitClone own prefilledRepoPath httpTemplateLong titled
+GitClone own prefilledRepoPath httpTemplateMarked titled
+GitClone own prefilledRepoPath long titled
+GitClone own prefilledRepoPath text titled
+GitClone own prefilledUrl HTTPS titled
+GitClone own prefilledUrl http titled
+GitClone own prefilledUrl httpTemplateLong titled
+GitClone own prefilledUrl httpTemplateMarked titled
+GitClone own prefilledUrl long titled
+GitClone own prefilledUrl text titled
+GitClone own title HTTPS
+GitClone own title http
+GitClone own title httpTemplateLong
+GitClone own title httpTemplateMarked
+GitClone own title long
+GitClone own title text
+GitClone shared description HTTPS titled
+GitClone shared description http titled
+GitClone shared description httpTemplateLong titled
+GitClone shared description httpTemplateMarked titled
+GitClone shared description long titled
+GitClone shared description text titled

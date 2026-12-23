@@ -66,6 +66,35 @@ describe("package.json: what a release build holds", () => {
   })
 })
 
+describe("package.json: what the Linux .deb brings with it", () => {
+  // A missing one is only seen on a bare system: a desktop, and CI's runner, have most already.
+  it("depends on what the app is linked against and what it runs", () => {
+    expect(at(packageJson, "build", "deb", "depends")).toEqual([
+      "libgtk-3-0",
+      "libnotify4",
+      "libnss3",
+      "libxss1",
+      "libxtst6",
+      "xdg-utils",
+      "libatspi2.0-0",
+      "libuuid1",
+      "libsecret-1-0",
+      "libgbm1",
+      // In this order: Ubuntu 24.04's libasound2 is a name a package without the library provides too.
+      "libasound2t64 | libasound2",
+      // With no version: Ubuntu 22.04's git is older than the app asks for, and the app says so.
+      "git",
+    ])
+  })
+
+  // Saving sessions needs a secret service. Recommended, so a desktop that has one gets no other.
+  it("recommends a secret service, and nothing for a tray icon", () => {
+    expect(at(packageJson, "build", "deb", "recommends")).toEqual([
+      "gnome-keyring | kwalletmanager | org.freedesktop.secrets",
+    ])
+  })
+})
+
 describe("test.yml", () => {
   it("runs on pull requests", () => {
     const triggers = at(testWorkflow, "on")

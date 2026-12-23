@@ -242,6 +242,29 @@ describe("Packaged E2E Tests in test.yml", () => {
   })
 })
 
+describe("Every xvfb-run in test.yml", () => {
+  const jobs = at(workflow, "jobs")
+  const runs = Object.entries(isRecord(jobs) ? jobs : {}).flatMap(([job, value]) => {
+    const steps = at(value, "steps")
+    return (Array.isArray(steps) ? steps : []).flatMap((step: unknown) => {
+      const command = at(step, "run")
+      return (typeof command === "string" ? command.split("\n") : [])
+        .filter((line) => /^[^#]*\bxvfb-run\s/u.test(line))
+        .map((line) => ({ job, line: line.trim() }))
+    })
+  })
+
+  // An X server that resets when its last client leaves can kill the next launch.
+  it("keeps its X server from resetting", () => {
+    expect(runs.length).toBeGreaterThan(0)
+    const resetting = runs.filter(({ line }) => {
+      const serverArgs = /--server-args="([^"]*)"/u.exec(line)?.[1] ?? ""
+      return !serverArgs.split(" ").includes("-noreset")
+    })
+    expect(resetting).toEqual([])
+  })
+})
+
 describe("The boilerplate pins in test.yml", () => {
   const root = path.join(import.meta.dir, "..")
   const cli = at(

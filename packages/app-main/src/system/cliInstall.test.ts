@@ -25,6 +25,7 @@ import {
   hasCliToUninstall,
   type CliHost,
 } from "./cliInstall.ts"
+import { PathNotEdited } from "./windowsPath.ts"
 
 const isWindows = process.platform === "win32"
 
@@ -770,6 +771,29 @@ describe("the Windows command and the user PATH", () => {
       `The 'runbooks' command is removed, but ${folder} could not be taken out of your user PATH: PowerShell could not start. Nothing in your PATH was changed. If it is there, you can take it out yourself: open "Edit environment variables for your account" from the Start menu.`,
     )
     expect(tree()).toEqual(onlyTheFolder)
+  })
+
+  const stopped = () =>
+    Promise.reject(new PathNotEdited("PowerShell was stopped before it finished", false))
+
+  it("writes the launcher and says nobody knows whether the folder was added", async () => {
+    const { host, folder, launcher } = windowsHost()
+
+    expect((await rejection(installCli(host, stopped))).message).toBe(
+      `runbooks.cmd was written to ${folder}, but Runbooks can't tell whether that folder was added to your user PATH: PowerShell was stopped before it finished. Try again, or look yourself: open "Edit environment variables for your account" from the Start menu, and add ${folder} to Path if it isn't there. Then open a new terminal.`,
+    )
+    expect(fs.existsSync(launcher)).toBe(true)
+  })
+
+  it("removes the launcher and says nobody knows whether the folder was taken out", async () => {
+    const { host, folder, launcher } = windowsHost()
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(launcher, renderWindowsLauncher(execPath, host.env.LOCALAPPDATA))
+
+    expect((await rejection(uninstallCli(host, stopped))).message).toBe(
+      `The 'runbooks' command is removed, but Runbooks can't tell whether ${folder} was taken out of your user PATH: PowerShell was stopped before it finished. Look yourself: open "Edit environment variables for your account" from the Start menu, and take ${folder} out of Path if it is there.`,
+    )
+    expect(fs.existsSync(launcher)).toBe(false)
   })
 
   it.skipIf(isWindows)(

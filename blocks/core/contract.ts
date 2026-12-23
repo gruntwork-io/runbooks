@@ -26,6 +26,8 @@ export const TaskLabels = Schema.Struct({
   running: Schema.String,
   again: Schema.optionalKey(Schema.String),
   done: Schema.optionalKey(Schema.String),
+  warning: Schema.optionalKey(Schema.String),
+  failure: Schema.optionalKey(Schema.String),
   size: Schema.optionalKey(Schema.Literal("default")),
   reset: Schema.optionalKey(Schema.String),
 })
@@ -276,6 +278,7 @@ export type CredentialFailure = typeof CredentialFailure.Type
 export class TaskFailed extends Schema.TaggedError<TaskFailed>()("TaskFailed", {
   message: Schema.String,
   exitCode: Schema.optionalKey(Schema.Int),
+  verdict: Schema.optionalKey(Schema.Literal(true)),
   credential: Schema.optionalKey(CredentialFailure),
 }) {}
 
@@ -953,6 +956,8 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly effects: ReadonlyArray<MachineEffect>
   readonly scope: string
   readonly provider: string
+  /** A task's prop that names one block of this scope: read as an `envFrom` source, with a warning. */
+  readonly taskProp?: { readonly name: string; readonly older?: string }
   readonly envNames: ReadonlyArray<string>
   readonly outputs: (p: P) => OutputDecls<string>
   readonly request: (p: P) => CredentialRequest
@@ -962,7 +967,6 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly gitCredential?: (
     values: ReadonlyMap<string, Redacted.Redacted<string>>,
   ) => Option.Option<Omit<GitCredentialRef, "block">>
-  readonly outsideState?: true
   /** What a form's fields may suggest from this block. Absent: nothing. */
   readonly suggests?: (p: P) => Suggests
 }

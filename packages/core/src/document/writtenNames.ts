@@ -1,18 +1,13 @@
 import { Result } from "effect"
-import type {
-  BlockId,
-  NameRead,
-  NameSource,
-  NameText,
-  PropError,
-} from "@runbooks/blocks-core/contract"
+import type { BlockId, NameSource, NameText, PropError } from "@runbooks/blocks-core/contract"
 import type { Field } from "@runbooks/blocks-core/form"
+import type { ItemRead } from "../domain/boilerplate/nameLookups.ts"
 import { saidInCode, saidPath } from "../domain/boilerplate/said.ts"
 import { namesRead, outputsReadBy } from "./valueReads.ts"
 
 interface SensitiveName<N extends NameText = NameText> {
   readonly name: N
-  readonly read: NameRead
+  readonly read: ItemRead
 }
 
 function sensitiveName<N extends NameText>(
@@ -33,8 +28,30 @@ export function refusedName<N extends NameText & { readonly prop: string }>(
     const { prop, message } = listed.failure
     return anySensitive() ? { prop, message } : undefined
   }
-  const hit = sensitiveName(listed.success, sensitive)
+  const first = sensitiveName(listed.success, sensitive)
+  const hit = first && (readWheneverRendered(listed.success, sensitive, first) ?? first)
   return hit === undefined ? undefined : { prop: hit.name.prop, message: sensitiveNameMessage(hit) }
+}
+
+/** The same lookup of the same text, where no list has to be empty for it. */
+function readWheneverRendered<N extends NameText>(
+  names: ReadonlyArray<N>,
+  sensitive: (source: NameSource) => boolean,
+  { name, read }: SensitiveName<N>,
+): SensitiveName<N> | undefined {
+  const same = names.filter((other) => other.text === name.text && other.where === name.where)
+  return sensitiveName(
+    same.map((other) => ({
+      ...other,
+      reads: other.reads.filter(
+        (again: ItemRead) =>
+          again.whenEmpty === undefined &&
+          again.written === read.written &&
+          again.from === read.from,
+      ),
+    })),
+    sensitive,
+  )
 }
 
 function sensitiveNameMessage({ name, read }: SensitiveName): string {
@@ -44,7 +61,15 @@ function sensitiveNameMessage({ name, read }: SensitiveName): string {
     name.through === undefined
       ? ""
       : `, and the task could write it: \`${saidInCode(name.through)}\` may name its folder`
-  return `The name \`${saidInCode(name.text)}\`${where} reads \`${saidInCode(read.written)}\`${from}, which is sensitive${through}. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.`
+  const lists = (read.whenEmpty ?? []).map((list) => `\`${saidInCode(list)}\``)
+  const last = lists.pop()
+  const subject =
+    last === undefined
+      ? "The name"
+      : lists.length === 0
+        ? `When ${last} is empty, the name`
+        : `When ${lists.join(", ")} and ${last} are empty, the name`
+  return `${subject} \`${saidInCode(name.text)}\`${where} reads \`${saidInCode(read.written)}\`${from}, which is sensitive${through}. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.`
 }
 
 export interface FormAt {

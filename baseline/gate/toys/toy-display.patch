@@ -97,6 +97,24 @@ index 0000000000000000000000000000000000000000..7605a219702e7f503984fd62ff4f6c21
 +    read: countEntries,
 +  },
 +})
+diff --git a/blocks/toy-display/configErrors.dropped.txt b/blocks/toy-display/configErrors.dropped.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..bcf4fdf4e73a8b55559e7a15e710799532141fe6
+--- /dev/null
++++ b/blocks/toy-display/configErrors.dropped.txt
+@@ -0,0 +1,12 @@
++ToyDisplay own text HTTPS
++ToyDisplay own text HTTPS titled
++ToyDisplay own text http
++ToyDisplay own text http titled
++ToyDisplay own text httpTemplateLong
++ToyDisplay own text httpTemplateLong titled
++ToyDisplay own text httpTemplateMarked
++ToyDisplay own text httpTemplateMarked titled
++ToyDisplay own text long
++ToyDisplay own text long titled
++ToyDisplay own text text
++ToyDisplay own text text titled
 diff --git a/blocks/toy-display/docs.mdx b/blocks/toy-display/docs.mdx
 new file mode 100644
 index 0000000000000000000000000000000000000000..dbc40c9c13911efd3412c3b09843f7d752a29f19

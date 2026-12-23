@@ -11,6 +11,7 @@ import { SystemTrust, type SystemTrustShape } from "../../services/SystemTrust.t
 import { detectCliCredentials, detectGhConfigHosts } from "../github/auth.ts"
 import {
   detectCliCredentialsForHost,
+  readGlabTokenForHost,
   detectConfigHosts,
   mayAutoSendGlabToken,
 } from "../gitlab/auth.ts"
@@ -104,8 +105,13 @@ export const gitCredentialProvider: Effect.Effect<
     cliToken: (provider, host, environment) =>
       (provider === "github"
         ? detectCliCredentials(host)
-        : Effect.map(detectCliCredentialsForHost(host), (read) =>
-            read.kind === "token" ? read.token : undefined,
+        : readGlabTokenForHost(host).pipe(
+            Effect.flatMap((read) =>
+              read.kind === "oauth-stale"
+                ? detectCliCredentialsForHost(host)
+                : Effect.succeed(read),
+            ),
+            Effect.map((read) => (read.kind === "token" ? read.token : undefined)),
           )
       ).pipe(
         Effect.map((token) => Option.map(Option.fromUndefinedOr(token), Redacted.make)),

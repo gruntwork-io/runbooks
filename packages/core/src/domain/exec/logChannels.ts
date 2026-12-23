@@ -1,3 +1,5 @@
+import { Order } from "effect"
+
 export type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG"
 
 export interface LogChannel {
@@ -64,7 +66,5 @@ export function orderLogChannelLines(
       entries.push({ key, line: tagLogLine(line, level) })
     }
   }
-  return entries
-    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-    .map((entry) => entry.line)
+  return entries.sort(Order.mapInput(Order.String, ({ key }) => key)).map((entry) => entry.line)
 }

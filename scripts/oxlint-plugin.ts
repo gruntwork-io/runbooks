@@ -1,4 +1,3 @@
-/** Core and layer code throws only bugInRunbooksError in Effect.sync, Effect.suspend or a generator. */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import path from "node:path"
@@ -489,9 +488,57 @@ const gitOutsideOwner = {
   },
 }
 
+const FORGE_CLI_OWNER = "packages/core/src/domain/vcs/forgeCli.ts"
+
+const FORGE_COMMAND = /(?:^|[\\/])(?:gh|glab)(?:\.exe)?$/i
+
+const forgeCliOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "Only forgeCli.ts starts gh and glab" },
+    messages: {
+      started:
+        "This call starts `{{command}}`. Only {{owner}} starts gh and glab, each without the token variables that would stand in for its own sign-in: call runGh or runGlab.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    if (production(context) === undefined || fileOf(context).file === FORGE_CLI_OWNER) return {}
+    const report = (node: Node, command: string | undefined) => {
+      if (command !== undefined && FORGE_COMMAND.test(command))
+        context.report({ node, messageId: "started", data: { command, owner: FORGE_CLI_OWNER } })
+    }
+    return {
+      CallExpression: (node: Node) => {
+        const args = node.arguments ?? []
+        const line = SHELL_LINE_CALLS.has(calleeName(node.callee) ?? "")
+          ? commandOfLine(args[0])
+          : undefined
+        report(node, line ?? commandOfCall(args))
+      },
+      TaggedTemplateExpression: (node: Node) => {
+        if (isBunShell(node.tag)) report(node, commandOfLine(node.quasi))
+      },
+    }
+  },
+}
+
 const NO_IO: ReadonlySet<PackageName> = new Set(["blocks-core", "core", "blocks"])
 
 const isTest = (file: string): boolean => /\.test\.tsx?$/.test(file)
+const TEST_SUPPORT = /^packages\/[\w-]+\/src\/(?:test-utils|integration)\//
+const isTestSupport = (file: string): boolean =>
+  TEST_SUPPORT.test(file) && !CHECKED_TEST_SUPPORT.has(file)
+
+const MORE_TEST_SUPPORT = /\/testdata\/|^packages\/app-renderer\/src\/(?:fakeMain|testDom)\.ts$/
+
+/** The file's package, and undefined for a test and for test support that no rule checks. */
+const production = (context: Context): PackageName | undefined => {
+  const { file } = fileOf(context)
+  return isTest(file) || isTestSupport(file) || MORE_TEST_SUPPORT.test(file)
+    ? undefined
+    : packageOf(file)
+}
 
 const TEST_MODULE = /(^|\/)[^/]+\.(test|spec)(\.[cm]?[jt]sx?)?$/
 
@@ -581,23 +628,28 @@ const noImportMetaInCoreOrBlocks = {
   },
 }
 
-const noTestImportInCoreOrBlocks = {
+const TEST_CODE =
+  /(?:^|\/)(?:test-utils|integration|fixtures|testdata)\/|^bun:test$|^@playwright\/|^playwright(?:\/|$)|^@testing-library\//
+
+const noTestImportOutsideTests = {
   meta: {
     type: "problem",
-    docs: { description: "The core's and the blocks' code imports no test file" },
+    docs: {
+      description: "Only a test and its support import test code, and only a test a test file",
+    },
     messages: {
-      test: "{{dir}} does no I/O, and a test may: {{spec}}, imported here, would run outside the tests' exemption. Move what both need into a file that is not a test.",
+      test: "{{spec}} is test code, which a program never loads. Move what both need into a file that is not a test's.",
     },
     schema: ROOT_OPTION,
   },
   create(context: Context) {
     const { file } = fileOf(context)
-    const pkg = packageOf(file)
-    if (pkg === undefined || !NO_IO.has(pkg) || isTest(file)) return {}
+    if (packageOf(file) === undefined || isTest(file)) return {}
+    const isProgram = production(context) !== undefined
     return imports((node: Node) => {
       const spec = specOf(node)
-      if (spec !== undefined && TEST_MODULE.test(spec))
-        context.report({ node, messageId: "test", data: { dir: PACKAGES[pkg].dir, spec } })
+      if (spec !== undefined && (TEST_MODULE.test(spec) || (isProgram && TEST_CODE.test(spec))))
+        context.report({ node, messageId: "test", data: { spec } })
     })
   },
 }
@@ -719,9 +771,6 @@ const PROMISE = "promise"
 const keyName = (key: Node | undefined, computed: boolean | undefined): string | undefined =>
   computed === true ? plainText(key) : nameOf(key)
 const SAYS_BUG: ReadonlySet<PackageName> = new Set(["core", "platform-node"])
-const TEST_SUPPORT = /^packages\/[\w-]+\/src\/(?:test-utils|integration)\//
-const isTestSupport = (file: string): boolean =>
-  TEST_SUPPORT.test(file) && !CHECKED_TEST_SUPPORT.has(file)
 
 function effectNames(program: Node): { effects: Set<string>; packages: Set<string> } {
   const effects = new Set(["Effect"])
@@ -1012,6 +1061,171 @@ const invisibleClassOutsideOwner = {
   },
 }
 
+const EFFECT_CALLBACKS: ReadonlySet<string> = new Set(["sync", "suspend"])
+
+const noThrowInEffect = {
+  meta: {
+    type: "problem",
+    docs: {
+      description: "Code an Effect runs in the core or the layers throws only bugInRunbooksError",
+    },
+    messages: {
+      thrown:
+        "A throw here ends the Effect with a defect, which a person reads as an unexpected error. Fail the Effect with a typed error, or, for a state the code rules out, throw bugInRunbooksError ({{owner}}).",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    const pkg = production(context)
+    if (pkg === undefined || !SAYS_BUG.has(pkg) || file === BUG_OWNER) return {}
+    const runsInAnEffect = (fn: Node & { parent?: Node; generator?: boolean }): boolean => {
+      if (fn.generator === true) return true
+      const call = fn.parent
+      return (
+        call?.type === "CallExpression" &&
+        call.callee?.type === "MemberExpression" &&
+        call.callee.object?.type === "Identifier" &&
+        /^(?:Effect|Stream|Layer)$/.test(call.callee.object.name ?? "") &&
+        EFFECT_CALLBACKS.has(calleeName(call.callee) ?? "")
+      )
+    }
+    return {
+      ThrowStatement: (node: Node & { parent?: Node; argument?: Node }) => {
+        const thrown = node.argument
+        if (thrown?.type === "CallExpression" && calleeName(thrown.callee) === "bugInRunbooksError")
+          return
+        let up: (Node & { parent?: Node }) | undefined = node.parent
+        while (up !== undefined && !/Function/.test(up.type)) up = up.parent
+        if (up !== undefined && runsInAnEffect(up))
+          context.report({ node, messageId: "thrown", data: { owner: BUG_OWNER } })
+      },
+    }
+  },
+}
+
+const LISTED_FOR_A_PERSON = "packages/core/src/domain/plan/summary.ts"
+
+const noLocaleOrderInCore = {
+  meta: {
+    type: "problem",
+    docs: { description: "The core orders text by code unit, the same on every machine" },
+    messages: {
+      locale:
+        "{{name}} orders text by the machine's language, so two machines can order one list two ways. Sort with Order.String (effect), which orders by code unit.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const pkg = production(context)
+    if ((pkg !== "core" && pkg !== "blocks-core") || fileOf(context).file === LISTED_FOR_A_PERSON)
+      return {}
+    return {
+      MemberExpression: (node: Node) => {
+        const name = keyName(node.property, node.computed)
+        if (name === "localeCompare" || (name === "Collator" && node.object?.name === "Intl"))
+          context.report({ node: node.property, messageId: "locale", data: { name } })
+      },
+    }
+  },
+}
+
+const HELD = "packages/core/src/engine/held.ts"
+
+const REVEALS: ReadonlySet<string> = new Set(
+  ["credentials", "form", "linked", "session"].map((name) => `packages/core/src/engine/${name}.ts`),
+)
+
+const heldValueRevealedOutsideEngineValues = {
+  meta: {
+    type: "problem",
+    docs: { description: "Only the engine's own values reveal a held value" },
+    messages: {
+      revealed:
+        "reveal gives a sensitive value as it is. Only the engine's {{files}} take it: ask visible or shownValue ({{owner}}) for what a view, an event or a block gets.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { root, file } = fileOf(context)
+    if (production(context) === undefined || REVEALS.has(file)) return {}
+    return imports((node: Node) => {
+      const spec = specOf(node)
+      if (
+        spec === undefined ||
+        !spec.startsWith(".") ||
+        target(root, context.filename, spec) !== HELD
+      )
+        return
+      const all = node.type === "ExportAllDeclaration" || node.type === "ImportExpression"
+      const taken = (node.specifiers ?? []).some(
+        (each) =>
+          each.type === "ImportNamespaceSpecifier" ||
+          nameOf(each.imported ?? each.local) === "reveal",
+      )
+      if (all || taken)
+        context.report({
+          node,
+          messageId: "revealed",
+          data: { files: "credentials.ts, form.ts, linked.ts and session.ts", owner: HELD },
+        })
+    })
+  },
+}
+
+const ACTION_OWNER = "packages/core/src/document/valueTemplate.ts"
+
+const READS_TEXT: ReadonlySet<string> = new Set([
+  "includes",
+  "indexOf",
+  "lastIndexOf",
+  "startsWith",
+  "endsWith",
+  "split",
+  "search",
+  "match",
+  "matchAll",
+  "replace",
+  "replaceAll",
+])
+
+const BRACES = /\{\{|\}\}/
+
+const templateActionOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "Only valueTemplate.ts finds the {{ }} actions in a text" },
+    messages: {
+      read: "This looks for a template's braces in a text by hand. Only {{owner}} does: ask holdsAction, holdsBraces, actionSpans, escapedActions or outputNamed.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const pkg = production(context)
+    if (pkg === undefined || pkg === "app-main" || fileOf(context).file === ACTION_OWNER) return {}
+    const report = (node: Node) =>
+      context.report({ node, messageId: "read", data: { owner: ACTION_OWNER } })
+    const holds = (pattern: string) => BRACES.test(pattern.replaceAll("\\", ""))
+    const constructed = (node: Node) => {
+      if (isRegExp(node.callee) && regexTexts(node.arguments?.[0]).some(holds)) report(node)
+    }
+    return {
+      Literal: (node: Node) => {
+        const { regex } = node as { readonly regex?: { readonly pattern: string } }
+        if (regex !== undefined && holds(regex.pattern)) report(node)
+      },
+      NewExpression: constructed,
+      CallExpression: (node: Node) => {
+        constructed(node)
+        const callee = node.callee
+        if (callee?.type !== "MemberExpression") return
+        if (!READS_TEXT.has(keyName(callee.property, callee.computed) ?? "")) return
+        if (regexTexts(node.arguments?.[0]).some((text) => BRACES.test(text))) report(node)
+      },
+    }
+  },
+}
+
 function registryLines(
   program: Node,
   context: Context,
@@ -1041,11 +1255,16 @@ export default {
     "blocks-core-imports-only-effect": blocksCoreImportsOnlyEffect,
     "no-throw-in-blocks": noThrowInBlocks,
     "no-import-meta-in-core-or-blocks": noImportMetaInCoreOrBlocks,
-    "no-test-import-in-core-or-blocks": noTestImportInCoreOrBlocks,
+    "no-test-import-outside-tests": noTestImportOutsideTests,
     "die-outside-bug-in-runbooks": dieOutsideBugInRunbooks,
     "no-focused-tests": noFocusedTests,
     "clipboard-outside-owner": clipboardOutsideOwner,
     "invisible-class-outside-owner": invisibleClassOutsideOwner,
     "celebrate-outside-owner": celebrateOutsideOwner,
+    "no-throw-in-effect": noThrowInEffect,
+    "no-locale-order-in-core": noLocaleOrderInCore,
+    "held-value-revealed-outside-engine-values": heldValueRevealedOutsideEngineValues,
+    "forge-cli-outside-owner": forgeCliOutsideOwner,
+    "template-action-outside-owner": templateActionOutsideOwner,
   },
 }

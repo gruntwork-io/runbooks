@@ -96,17 +96,20 @@ just package
 # Run the Playwright specs tagged @packaged against the package-local package
 just test-e2e-packaged
 
-# Run the package's runbooks-test on fixtures that use the bin and wasm folders beside it
+# Run the package's runbooks-test on fixtures that run scripts and use the bin and wasm folders beside it
 just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
+
+# Start the packaged app and check that it trusts a runbook, renders a file and writes one, and on Windows runs a script under the bash on PATH
+just check-packaged-app
 ```
 
 `just package-local` notarizes nothing and makes no installer, except that on macOS it signs the app ad hoc and builds a dmg from it, `out/Runbooks-0.1.0-local-<arch>.dmg`. electron-builder with no Developer ID certificate skips signing, which leaves Electron's own signature on the app, and macOS 14 and later crash such an app at launch. The plugin binaries keep the signature their release gave them (`mac.signIgnore` in `package.json`), and the recipe checks them against `resources/plugins.lock` after it signs. `just package` signs the macOS app only with an identity electron-builder finds itself, one in your keychain or `CSC_LINK`, notarizes nothing, and on Linux or Windows builds only for x64, as the release does. The package's `bin/runbooks-test` is the `runbooks` CLI, compiled with `bun build --compile`: it runs without Bun, and finds the boilerplate CLI, the WASM and the plugins in the package beside it. It reads no `bunfig.toml` or `.env` from the folder it runs in. On x64, on macOS, Linux and Windows alike, it needs a CPU with SSE4.2 (Intel Nehalem or AMD Bulldozer, or newer), as Bun's documentation says of its x64 runtime. On Linux, Chromium's sandbox needs the package's `chrome-sandbox` owned by root with mode 4755 before `just test-e2e-packaged` launches the app, as CI sets it.
 
-The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder. electron-builder signs and notarizes the macOS app when the workflow's `MACOS_CERTIFICATE` secret is set, and builds it unsigned when it isn't; the Linux and Windows packages are never signed. The workflow then checks the packaged plugins and runs `check-packaged-cli` on each package but the Intel Mac's, whose CLI the Apple silicon runner can't run. Each job holds only the token permissions it uses: Validate Release creates the draft release and Upload Release Assets attaches to it, so both can write to the release; Validate Release can also read the repository's Actions runs, to check CI; and the build jobs can only read the repository.
+The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder. electron-builder signs and notarizes the macOS app when the workflow's `MACOS_CERTIFICATE` secret is set, and builds it unsigned when it isn't; the Linux and Windows packages are never signed. The workflow then checks the packaged plugins and runs `check-packaged-cli` on each package but the Intel Mac's, whose CLI the Apple silicon runner can't run. On macOS and Windows it then runs `just check-packaged-app`, which starts the packaged app (on macOS, the Apple silicon one), trusts a runbook in it, renders a file and writes one. On Windows it also checks that a script runs under the `bash` on PATH, not a `bash.exe` in the folder it runs in. A package that fails either check never reaches the draft release. The workflow starts no Linux app: CI does. Each job holds only the token permissions it uses: Validate Release creates the draft release and Upload Release Assets attaches to it, so both can write to the release; Validate Release can also read the repository's Actions runs, to check CI; and the build jobs can only read the repository.
 
-CI's Packaged E2E Tests job packages the app on Linux and runs the specs tagged `@packaged` and `check-packaged-cli` against it in every CI run that tests: a push to `main`, and a pull request at the tip of its stack. A pull request below the tip passes on the tip's run, whose tree holds it (the Stack tip job, `scripts/stack-tip.ts`).
+CI's Packaged E2E Tests job packages the app on Linux and runs the specs tagged `@packaged` and `check-packaged-cli` against it in every CI run that tests: a push to `main`, and a pull request at the tip of its stack. A pull request below the tip passes on the tip's run, whose tree holds it (the Stack tip job, `scripts/stack-tip.ts`). CI starts no macOS app: only the release workflow does.
 
-CI's Windows CLI Tests job compiles the CLI on a Windows runner, as the release does, and runs `check-packaged-cli` and the fixtures' line-ending test (`scripts/source/fixture-line-endings.test.ts`) against it, in the same runs. It also runs the test of the `PATH` edit (`packages/app-main/src/system/windowsPath.test.ts`) against that runner's registry. `.gitattributes` keeps `testdata/` and each block's `testdata/` LF in a Windows checkout, where git would write them with CRLF.
+CI's Windows CLI Tests job compiles the CLI on a Windows runner, as the release does, and runs `check-packaged-cli` and the fixtures' line-ending test (`scripts/source/fixture-line-endings.test.ts`) against it, in the same runs. It then builds the app, packages it as a folder (`electron-builder --dir`) and runs `just check-packaged-app` on it. It also runs the test of the `PATH` edit (`packages/app-main/src/system/windowsPath.test.ts`) against that runner's registry, and the test that the compiled CLI runs a script under the `bash` on PATH (`packages/cli/src/windowsPrograms.test.ts`). `.gitattributes` keeps `testdata/` and each block's `testdata/` LF in a Windows checkout, where git would write them with CRLF.
 
 ### Releasing
 
@@ -156,7 +159,7 @@ A bump is trust on first use: GitHub set each digest when the file was uploaded,
 
 ### Plugin binaries
 
-`resources/plugins.lock` pins the [runbooks-plugins](https://github.com/gruntwork-io/runbooks-plugins) release the app bundles, with one SHA-256 per binary, OS and architecture. Four recipes work from it:
+`resources/plugins.lock` pins the [runbooks-plugins](https://github.com/gruntwork-io/runbooks-plugins) release the app bundles, with one SHA-256 per binary, OS and architecture. Six recipes work from it:
 
 ```bash
 # Download the pinned binaries for this machine's platform, or another one, into resources/bin
@@ -175,6 +178,9 @@ just check-plugin-schemas
 
 # Check that every pin in the lock is the hash the release lists, on every platform
 just check-plugin-pins
+
+# Run the pinned binaries, for real but offline, through the credential contract tests
+just test-plugins
 ```
 
 `fetch-plugins` downloads into a temporary folder and moves the binaries into `resources/bin` only when every hash matches the lock. On a mismatch it prints the asset, the expected hash and the actual one, and exits non-zero. A download that fails, or that the release answers with an error status (GitHub answers 618 at times), is asked again up to three more times, 1, 2 then 4 seconds apart, unless part of the file has arrived; the error then says how many times it asked. `bump-plugins` reads the release's `SHA256SUMS` file and writes nothing if any hash in it differs from the digest GitHub's API gives for that asset.
@@ -183,7 +189,7 @@ The protocol schemas in `plugin/` are the ones the pinned release lists in its `
 
 CI also runs `check-plugin-pins`: every hash in the lock is the one the release's `SHA256SUMS` lists for that binary, on every platform, and the lock pins every binary the release lists for a platform the app knows. A lock edited by hand, rather than by `bump-plugins`, fails it, though CI fetches only the Linux binaries.
 
-CI fetches the Linux binaries and checks them in every run that tests, as above. The release workflow fetches and checks each platform's binaries before it packages that platform, then checks the `bin` folder of the app it built. On macOS, `mac.signIgnore` in `package.json` keeps electron-builder from signing the plugin binaries again: they are signed and notarized by their own release, and a new signature would change their hash.
+CI fetches the Linux binaries and checks them in every run that tests, as above. It then runs them with `just test-plugins`, which puts each through the credential contract tests and checks the limits the app and the plugins share. Nothing signs in: each sign-in is refused, or waits on a proxy that never answers. The release workflow fetches and checks each platform's binaries before it packages that platform, then checks the `bin` folder of the app it built. On macOS, `mac.signIgnore` in `package.json` keeps electron-builder from signing the plugin binaries again: they are signed and notarized by their own release, and a new signature would change their hash.
 
 ## Code quality
 

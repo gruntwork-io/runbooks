@@ -1,14 +1,17 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
+import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { type CheckFindings, CheckFindings as Findings } from "./results.ts"
 import { prerequisites } from "./block.ts"
 import { ToolListYaml } from "./toolList.ts"
-import { MESSAGES, messageFor, PrerequisitesView } from "./View.tsx"
+import { PrerequisitesView } from "./View.tsx"
 
 type Props = Parameters<typeof PrerequisitesView>[0]["props"]
-type Markdown = Parameters<typeof PrerequisitesView>[0]["markdown"]
+type Markdown = Parameters<typeof PrerequisitesView>[0]["markdown"] & {
+  readonly failMessage?: ReactNode
+}
 
 const yaml = Schema.decodeUnknownSync(ToolListYaml)({
   tools: [
@@ -111,8 +114,8 @@ describe("the line above the tools, when no tool failed the check", () => {
     [{ _tag: "TaskFailed", message: "bash couldn't run: ENOENT." }],
     [{ _tag: "TaskTimedOut", afterMillis: 1000 }],
   ])("has no words for a check that couldn't look for the tools: %o", (error) => {
-    expect(line(drawn(failedWith(error)))).toBe("")
-    expect(line(drawn(failedWith(error), OWN_WORDS))).toBe("")
+    expect(line(drawn(failedWith(error)))).toBe("no line")
+    expect(line(drawn(failedWith(error), OWN_WORDS))).toBe("no line")
   })
 
   it("is held to that by the failMessage prop's description", () => {
@@ -167,21 +170,6 @@ describe("Prerequisites' view", () => {
     )
   })
 
-  it("says how the check stands in its default words, or its own, as markdown where the window has a tree", () => {
-    expect(messageFor(undefined)).toBeUndefined()
-    expect(messageFor({ _tag: "Idle" })).toBeUndefined()
-    expect(text(drawn({ _tag: "Running" })).startsWith(MESSAGES.runningMessage)).toBe(true)
-    expect(text(drawn({ _tag: "Done", outcome: "success" }))).toStartWith(MESSAGES.successMessage)
-    expect(text(drawn({ _tag: "Done", outcome: "warning" }))).toStartWith(MESSAGES.warnMessage)
-    const failed = (props: Omit<Props, "yaml"> = {}, markdown: Markdown = {}) =>
-      drawn(FAILED, props, markdown, { findings: FOUND })
-    expect(line(failed())).toBe(MESSAGES.failMessage)
-    expect(line(failed({ failMessage: "Install **tofu**" }))).toBe("Install **tofu**")
-    expect(failed({ failMessage: "Install **tofu**" }, { failMessage: <b>tofu</b> })).toContain(
-      '<p class="m-0 min-h-lh text-sm font-semibold text-destructive" aria-live="polite"><b>tofu</b></p>',
-    )
-  })
-
   it("draws the path a tool was found at as one line with each invisible character marked, and a path past Linux's longest cut, in the line and on hover", () => {
     const found = (path: string) =>
       drawn(
@@ -203,17 +191,6 @@ describe("Prerequisites' view", () => {
     const long = item(found(`/${"d".repeat(1_000_000)}`), "tool-git")
     expect(long.length).toBeLessThan(10_000)
     expect(long).toContain(`${"d".repeat(4_000)}…`)
-  })
-
-  it("draws the line's colour as info while it runs, then success, warning or destructive", () => {
-    const tone = (status: BlockStatus) =>
-      /<p class="m-0 min-h-lh text-sm font-semibold ([^"]*)"/.exec(
-        drawn(status, {}, {}, { findings: FOUND }),
-      )?.[1]
-    expect(tone({ _tag: "Running" })).toBe("text-info")
-    expect(tone({ _tag: "Done", outcome: "success" })).toBe("text-success")
-    expect(tone({ _tag: "Done", outcome: "warning" })).toBe("text-warning")
-    expect(tone(FAILED)).toBe("text-destructive")
   })
 
   it("marks each tool from what the check found, a failed check's too, with a result line each", () => {
@@ -385,11 +362,5 @@ describe("Prerequisites' view", () => {
       '<div class="text-sm text-muted-foreground"><strong>Either CLI.</strong></div>',
     )
     expect(text(drawn(FAILED, {}, {}, { findings: FOUND }))).toContain("Runs the plan.")
-  })
-
-  it("keeps the message's line before a run, empty, so the list doesn't move", () => {
-    expect(drawn({ _tag: "Idle" })).toStartWith(
-      '<div class="mb-3 grid gap-3"><p class="m-0 min-h-lh text-sm font-semibold" aria-live="polite"></p>',
-    )
   })
 })

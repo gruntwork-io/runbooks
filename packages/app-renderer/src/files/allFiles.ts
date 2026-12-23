@@ -1,4 +1,4 @@
-import { Effect, Semaphore } from "effect"
+import { Effect, Order, Semaphore } from "effect"
 import type {
   EngineClient,
   Repository,
@@ -95,7 +95,7 @@ export const shownFolders = (open: ReadonlySet<string>): ReadonlySet<string> =>
           .slice(0, -1)
           .every((_, i, parts) => open.has(parts.slice(0, i + 1).join("/"))),
       )
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      .sort(Order.String),
   ])
 
 const FOLDER_READS = 4

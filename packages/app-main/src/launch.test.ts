@@ -291,7 +291,6 @@ describe("openFromUrl", () => {
     validateDirect: unused,
     enumerateGitLabHosts: unused,
     cliStatus: unused,
-    invalidateCache: unused,
   }
   const servicesOf = (vcs: VcsCredentialsShape) =>
     Layer.mergeAll(

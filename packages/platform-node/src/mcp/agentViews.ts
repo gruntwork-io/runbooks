@@ -1,9 +1,11 @@
-import { Schema, Struct } from "effect"
+import { Effect, Schema, Struct } from "effect"
+import type { Rpc } from "effect/rpc"
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import { fitPlan } from "@runbooks/core/domain/plan/summary"
 import {
   type BlockSummary,
   type BlockView,
+  type EngineCommand,
   EngineEvent,
   EventEnvelope,
   EventPage,
@@ -154,28 +156,27 @@ const eventPageForAgent = (page: EventPage): EventPage => ({
   events: page.events.map((envelope) => ({ ...envelope, event: eventForAgent(envelope.event) })),
 })
 
-interface AgentResult {
-  readonly schema?: Schema.Codec<unknown, unknown>
-  readonly project?: (success: unknown) => unknown
+export type SuccessOf<C extends AgentCommand> = Rpc.Success<
+  Extract<EngineCommand, { readonly _tag: C }>
+>
+
+/** `encode` takes the command's own success, so a schema that requires a key the success hasn't fails the typecheck. */
+export interface AgentResult<Success> {
+  readonly schema?: Schema.Codec<any, unknown>
+  readonly encode?: (success: Success) => Effect.Effect<unknown, Schema.SchemaError>
+  readonly project?: (success: Success) => Success
 }
 
-const encodedAs = (schema: Schema.Top): AgentResult => ({
-  // Each schema is its command's success's, with fewer keys.
-  schema: schema as Schema.Codec<unknown, unknown>,
+const encodedAs = <A>(schema: Schema.Codec<A, unknown>) => ({
+  schema,
+  encode: (success: A) => Schema.encodeEffect(Schema.toCodecJson(schema))(success),
 })
 
-const projected = <A>(project: (success: A) => unknown): AgentResult => ({
-  project: project as (success: unknown) => unknown,
-})
-
-export const AGENT_RESULTS: Partial<Record<AgentCommand, AgentResult>> = {
-  OpenSession: { ...encodedAs(AgentOpenResult), ...projected(openResultForAgent) },
-  GetSession: { ...encodedAs(AgentSessionView), ...projected(sessionForAgent) },
+export const AGENT_RESULTS: { readonly [C in AgentCommand]?: AgentResult<SuccessOf<C>> } = {
+  OpenSession: { ...encodedAs(AgentOpenResult), project: openResultForAgent },
+  GetSession: { ...encodedAs(AgentSessionView), project: sessionForAgent },
   GetDocument: encodedAs(AgentDocumentView),
-  ReadEvents: { ...encodedAs(AgentEventPage), ...projected(eventPageForAgent) },
-  GetBlock: projected(blockForAgent),
-  WaitForBlock: projected((waited: { readonly block: BlockView; readonly timedOut: boolean }) => ({
-    ...waited,
-    block: blockForAgent(waited.block),
-  })),
+  ReadEvents: { ...encodedAs(AgentEventPage), project: eventPageForAgent },
+  GetBlock: { project: blockForAgent },
+  WaitForBlock: { project: (waited) => ({ ...waited, block: blockForAgent(waited.block) }) },
 }

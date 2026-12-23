@@ -24,8 +24,9 @@ try {
     $new = $new + $folder
   }
   if (-not [string]::Equals($new, $path, [StringComparison]::Ordinal)) {
-    $again = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    if (-not [string]::Equals($again, $path, [StringComparison]::Ordinal)) { throw 'Another program changed it at the same moment, so try again.' }
+    $again = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if ($null -eq $again -and $key.GetValueNames() -notcontains 'Path') { $again = '' }
+    if ($again -isnot [string] -or -not [string]::Equals($again, $path, [StringComparison]::Ordinal)) { throw 'Another program changed it at the same moment, so try again.' }
     $key.SetValue('Path', $new, $kind)
     try { [Environment]::SetEnvironmentVariable('RUNBOOKS_PATH_CHANGED', $null, 'User') } catch { }
   }

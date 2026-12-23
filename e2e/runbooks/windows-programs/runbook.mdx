@@ -1,0 +1,11 @@
+# A bash.exe in the folder a script runs in
+
+`plant` puts `$PLANTED_PROGRAM` there as `bash.exe`, and `run` still runs under the `bash` on PATH.
+
+<Command id="plant" command={`cp "$PLANTED_PROGRAM" bash.exe`} />
+
+<Command
+  id="run"
+  outputs={["ran_by"]}
+  command={`[ -f bash.exe ] && env | grep -qi '^path=' && ! env | grep -i '^NoDefaultCurrentDirectoryInExePath=' && echo ran_by=bash >> "$RUNBOOK_OUTPUT"`}
+/>

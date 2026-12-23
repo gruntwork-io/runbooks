@@ -1,4 +1,6 @@
 import { Redacted } from "effect"
+import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
+import { maskOutput } from "../domain/exec/outputValues.ts"
 
 export type Held<A> =
   | { readonly sensitive: false; readonly value: A }
@@ -12,9 +14,11 @@ export const visible = <A>(
 ): { readonly _tag: "Shown"; readonly value: A } | { readonly _tag: "Hidden" } =>
   held.sensitive ? { _tag: "Hidden" } : { _tag: "Shown", value: held.value }
 
-/** The value itself: for the engine's own use, never for a view, an event or a block. */
 export const reveal = <A>(held: Held<A>): A =>
   held.sensitive ? Redacted.value(held.value) : held.value
 
 export const redacted = <A>(held: Held<A>): Redacted.Redacted<A> =>
   held.sensitive ? held.value : Redacted.make(held.value)
+
+export const shownValue = <A extends FieldValue>(held: Held<A>): A | string =>
+  held.sensitive ? maskOutput(Redacted.make(templateText(reveal(held)))) : held.value

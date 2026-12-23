@@ -820,14 +820,7 @@ it("starts every gh and glab process with the env built from its tool's override
   const all = sources().map((file) => factsOf(file, readFileSync(path.join(REPO, file), "utf8")))
   const checked = checkAll(all)
   expect(checked.faults).toEqual([])
-  for (const site of [
-    "gh:spawn",
-    "glab:spawn",
-    "gh:detectCliToken",
-    "gh:probeGhStatus",
-    "glab:probeGlabStatus",
-  ])
-    expect(checked.sites).toContain(site)
+  expect([...checked.sites].sort()).toEqual(["gh:outputOf", "glab:outputOf"])
 })
 
 describe("the scan of a gh or glab start", () => {

@@ -1,12 +1,11 @@
 import { Result, Schema } from "effect"
 import { RunbookPath, type RunbookTexts, type SourceFolder } from "@runbooks/blocks-core/contract"
+import { actionSpans, holdsAction, holdsBraces } from "../../document/valueTemplate.ts"
 import { parseConfigText, readDependencies } from "./config.ts"
 import { boilerplateFileIn, joinedPath } from "./formSpec.ts"
 import { said } from "./said.ts"
 
 const toPath = Schema.decodeSync(RunbookPath)
-
-const TEMPLATE_FOLDER = /^\{\{\s*templateFolder\s*\}\}(?=\/|$)/
 
 /** A folder name go-getter v1.8.10 (boilerplate v0.17.1) reads as local: `.`, `..`, or a name with no `.` or `:`. */
 export const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
@@ -32,9 +31,22 @@ function templateUrls(config: string): ReadonlyArray<{
   })
 }
 
-const relativeOf = (url: string): string => url.replace(TEMPLATE_FOLDER, ".")
+/** The address after a first action that starts it, has no trim marker and holds only `name`. */
+function afterLeading(url: string, name: string): string | undefined {
+  const [first] = actionSpans(url)
+  if (first?._tag !== "Action" || first.start !== 0 || first.trimBefore || first.trimAfter)
+    return undefined
+  return url.slice(first.codeStart, first.codeEnd).trim() === name
+    ? url.slice(first.end)
+    : undefined
+}
 
-export const urlHoldsValue = (url: string): boolean => relativeOf(url).includes("{{")
+function relativeOf(url: string): string {
+  const rest = afterLeading(url, "templateFolder")
+  return rest === "" || rest?.startsWith("/") ? `.${rest}` : url
+}
+
+export const urlHoldsValue = (url: string): boolean => holdsAction(relativeOf(url))
 
 export function dependencyFolder(url: string, from: string): string | undefined {
   const relative = relativeOf(url)
@@ -43,16 +55,13 @@ export function dependencyFolder(url: string, from: string): string | undefined 
   return joinedPath(from, relative)
 }
 
-const OUTPUT_FOLDER = /^\{\{\s*outputFolder\s*\}\}/
-
-const HOLDS_BRACES = /\{\{|\}\}/
-
 /** What an address is when no value in it could put it in the runbook's folder. A part that holds a value is never judged: `.{{ .V }}` is `..` when the value is `.`. */
 export function elsewhereOf(url: string): SourceFolder["elsewhere"] {
-  if (OUTPUT_FOLDER.test(url)) return { is: "which is in the output folder" }
+  if (afterLeading(url, "outputFolder") !== undefined)
+    return { is: "which is in the output folder" }
   const relative = relativeOf(url)
   if (relative.startsWith("/")) return { is: "an absolute path" }
-  if (relative.split("/").every((part) => HOLDS_BRACES.test(part) || LOCAL_PART.test(part)))
+  if (relative.split("/").every((part) => holdsBraces(part) || LOCAL_PART.test(part)))
     return undefined
   return {
     is: 'which Boilerplate may fetch from the web, since a name in it holds a "." or a ":"',

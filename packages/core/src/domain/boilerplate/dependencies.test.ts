@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { dependencyFolders } from "./dependencies.ts"
+import { dependencyFolders, elsewhereOf } from "./dependencies.ts"
 
 const dependingOn = (...urls: ReadonlyArray<string>) =>
   [
@@ -14,6 +14,13 @@ const dependingOn = (...urls: ReadonlyArray<string>) =>
 
 const named = (template: string, texts: Record<string, string>) =>
   dependencyFolders(template, new Map(Object.entries(texts))).map(String)
+
+describe("an address no value could put in the runbook's folder", () => {
+  it("is not judged by a part that holds either end of a {{ }}", () => {
+    expect(elsewhereOf('{{ print "a/" .V }}.git')).toBeUndefined()
+    expect(elsewhereOf("a/b.git")).toBeDefined()
+  })
+})
 
 describe("a template's dependency folders", () => {
   it("are each relative template-url, or one from {{ templateFolder }}, joined to its config's folder", () => {
@@ -50,6 +57,10 @@ describe("a template's dependency folders", () => {
           "{{ .Folder }}/x",
           "../{{ .Name }}",
           "../{{ outputFolder }}",
+          "{{- templateFolder }}/x",
+          "{{ templateFolder }}x",
+          "{{- templateFolder }}/../x",
+          "{{ templateFolder }}./x",
           "/srv/templates/x",
           "git::https://example.com/r.git",
           "github.com/o/r",

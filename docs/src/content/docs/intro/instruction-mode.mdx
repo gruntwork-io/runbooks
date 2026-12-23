@@ -87,7 +87,7 @@ each call to the app, whose settings apply.
 | Block | Interactive | Instruction mode |
 |---|---|---|
 | Command, Check | Run button. The app executes the script. | The block's title, then "Run this command:" ("Run this check:" for a Check, and "Run this script:" or "Run this check script:" when the script is a file named with `path`), with the script as written in a copy block. A nested `<Inputs>` stays a form above them. The block's [`env`](/authoring/blocks/command/#setting-variables-with-env) variables come first, as `export` lines in a copy block of their own before the command or the script: see [Filling in values](#filling-in-values). A script that reads [`$RUNBOOK_SOURCE_FILES`](/authoring/blocks/command/#reading-the-runbooks-files) comes with an `export` of the runbook's folder before it, which a run sets to a copy of the folder. |
-| Finish | Finish button. Runs the optional final check, then celebrates and shows the next steps. | The block's title, "Finish this runbook" unless you set another, with the final check in a copy block, if the block has one, and the next steps, always shown. A final check that reads [`$RUNBOOK_SOURCE_FILES`](/authoring/blocks/command/#reading-the-runbooks-files) comes with an `export` of the runbook's folder before it, which a run sets to a copy of the folder. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). Ticking **Mark as done** celebrates and [marks the session finished](/commands/sessions/#finishing-a-session). |
+| Finish | Finish button. Runs the optional final check, then shows the next steps, with [confetti](/authoring/blocks/finish/#the-celebration) the first time in a session. | The block's title, "Finish this runbook" unless you set another, with the final check in a copy block, if the block has one, and the next steps, always shown. A final check that reads [`$RUNBOOK_SOURCE_FILES`](/authoring/blocks/command/#reading-the-runbooks-files) comes with an `export` of the runbook's folder before it, which a run sets to a copy of the folder. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). Ticking **Mark as done** does the same and [marks the session finished](/commands/sessions/#finishing-a-session). |
 | Prerequisites | Check button. Looks for each tool on PATH and checks its version. | The block's title, or "Make sure these tools are installed:" if it has none, with each tool's version and install hint, and the commands that check them in a copy block. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). |
 | AwsAuth | SSO, profile, or key UI. Captures credentials. | "Log into AWS in the `<account>` account", with the configured SSO details. No capture. |
 | GoogleAuth | Service account key, Google sign-in, or gcloud config UI. Captures credentials. | "Log into Google Cloud in the `<project>` project", noting the region, gcloud configuration, scopes, and the `gcloud auth application-default login` command. No capture. |
@@ -171,8 +171,9 @@ marks, but only instruction mode shows them or counts them. An
 [AI agent](/commands/mcp/) sees each mark as `markedDone`, and can't make one.
 
 Marking a `<Finish>` block as done finishes the runbook, as its **Finish**
-button does: it celebrates, and the session is
-[finished](/commands/sessions/#finishing-a-session). Taking the mark off
+button does: the session is
+[finished](/commands/sessions/#finishing-a-session), with
+[confetti](/authoring/blocks/finish/#the-celebration) the first time in a session. Taking the mark off
 afterwards leaves the session finished.
 
 A step whose block sets [`autoCollapse`](/authoring/blocks/#folding-done-blocks)

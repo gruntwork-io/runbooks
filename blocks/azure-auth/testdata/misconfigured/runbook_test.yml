@@ -47,6 +47,9 @@ tests:
       - block: bad_cloud
         expect: config_error
         error_contains: 'it is "public" or "usgovernment"'
+      - block: bad_tenant
+        expect: config_error
+        error_contains: "it is a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com"
       - block: misspelled
         expect: config_error
         error_contains: 'names "create_ss", and no block has that id'

@@ -537,8 +537,7 @@ export function BlockFrame({
                   blockersAtActions={block.class === "task"}
                   holdsRoom={block._tag === "Configured" && holdsSize(block)}
                   onPage={onPage}
-                  running={runWords(task).running}
-                  done={runWords(task).done}
+                  words={runWords(task)}
                   message={messageOf(block, status, runbook, session)}
                   cancel={cancel}
                   kept={task?.keptOutputs === true}
@@ -679,13 +678,16 @@ function iconOf(
 
 function doneWords(
   status: Extract<BlockStatus, { readonly _tag: "Done" }>,
-  done: string | undefined,
+  words: TaskLabels,
 ): string {
-  if (status.outcome === "success") return done ?? "Done"
+  if (status.outcome === "success") return words.done ?? "Done"
   return status.exitCode === undefined
-    ? "Done, with warnings"
+    ? (words.warning ?? "Done, with warnings")
     : `Done, with warnings: exit code ${status.exitCode} keeps the outputs, and the blocks after it can run.`
 }
+
+const failedByWhatItRan = (error: Failure): boolean =>
+  error._tag === "TaskFailed" && (error.exitCode !== undefined || error.verdict === true)
 
 function messagePropFor(messages: TaskMessages, status: BlockStatus): string | undefined {
   switch (status._tag) {
@@ -694,9 +696,7 @@ function messagePropFor(messages: TaskMessages, status: BlockStatus): string | u
     case "Done":
       return status.outcome === "success" ? messages.success : messages.warning
     case "Failed":
-      return status.error._tag === "TaskFailed" && status.error.exitCode !== undefined
-        ? messages.failure
-        : undefined
+      return failedByWhatItRan(status.error) ? messages.failure : undefined
     case "Idle":
     case "Blocked":
     case "NeedsInput":
@@ -734,8 +734,7 @@ function Status({
   blockersAtActions,
   holdsRoom,
   onPage,
-  running,
-  done,
+  words,
   message,
   cancel,
   kept,
@@ -744,14 +743,14 @@ function Status({
   readonly blockersAtActions: boolean
   readonly holdsRoom: boolean
   readonly onPage: ReadonlySet<string>
-  readonly running: string
-  readonly done: string | undefined
+  readonly words: TaskLabels
   readonly message: ReactNode | undefined
   readonly cancel: Cancel | undefined
   readonly kept: boolean
 }) {
+  const live = holdsRoom ? ({ "aria-live": "polite" } as const) : {}
   const held = holdsRoom ? (
-    <p className="block-status" aria-hidden="true" style={UNSEEN}>
+    <p className="block-status" {...live}>
       {"\u00a0"}
     </p>
   ) : null
@@ -762,11 +761,25 @@ function Status({
     case "Blocked":
       return blockersAtActions ? held : <Blockers by={status.by} onPage={onPage} cancel={cancel} />
     case "Running":
-      return <p className="block-status">{message ?? `${running}...`}</p>
+      return (
+        <p className="block-status" {...live}>
+          {message ?? `${words.running}...`}
+        </p>
+      )
     case "Done":
-      return <p className="block-status">{message ?? doneWords(status, done)}</p>
+      return (
+        <p className="block-status" {...live}>
+          {message ?? doneWords(status, words)}
+        </p>
+      )
     case "Failed":
-      return <p className="block-status">{message ?? failure(status.error, kept, onPage)}</p>
+      return (
+        <p className="block-status" {...live}>
+          {message ??
+            (failedByWhatItRan(status.error) ? words.failure : undefined) ??
+            failure(status.error, kept, onPage)}
+        </p>
+      )
     case "Misconfigured":
       return <p className="block-status">Its configuration has errors, so it doesn't run.</p>
     default: {

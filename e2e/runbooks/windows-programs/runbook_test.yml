@@ -1,0 +1,13 @@
+version: 1
+tests:
+  - name: planted
+    steps:
+      - block: plant
+        expect: success
+      - block: run
+        expect: success
+        assertions:
+          - type: output_equals
+            block: run
+            output: ran_by
+            value: bash

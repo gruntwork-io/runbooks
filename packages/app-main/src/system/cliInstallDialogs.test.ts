@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
 import type { MessageBoxOptions } from "electron"
 import { Effect, Exit, Fiber } from "effect"
 import { CliInstallError } from "@runbooks/core/errors"
-import type { CliHost } from "./cliInstall.ts"
+import { type CliHost, installCli, uninstallCli } from "./cliInstall.ts"
 import {
   cliActions,
   type CliInstallDialogs,
@@ -12,6 +15,7 @@ import {
   UNINSTALL_CLI,
   uninstallCliWithDialog,
 } from "./cliInstallDialogs.ts"
+import { editWindowsPath, PathNotEdited } from "./windowsPath.ts"
 
 const UNPACKAGED: CliHost = {
   platform: "darwin",
@@ -123,6 +127,62 @@ describe("uninstalling the runbooks command", () => {
     await uninstallCliWithDialog(dialogs)
     expect(shown).toEqual(["error: The runbooks command wasn't uninstalled.\nleft in place"])
   })
+})
+
+describe("a failed PATH edit on Windows", () => {
+  const AS_IT_WAS = true
+  const UNKNOWN = false
+
+  async function boxAfter(action: "install" | "uninstall", pathUnchanged: boolean) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-path-edit-"))
+    try {
+      const failing = () => Promise.reject(new PathNotEdited("No reason", pathUnchanged))
+      const { shown, dialogs } = showing({
+        host: { ...PACKAGED, platform: "win32", env: { LOCALAPPDATA: tmp } },
+        installCli: (host) => installCli(host, failing),
+        uninstallCli: (host) => uninstallCli(host, failing),
+      })
+      const run = action === "install" ? installCliWithDialog : uninstallCliWithDialog
+      await run(dialogs)
+      return shown.map((box) => box.replaceAll(path.join(tmp, "Runbooks", "bin"), "<folder>"))
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  }
+
+  const EDIT = 'open "Edit environment variables for your account" from the Start menu'
+
+  it.each([
+    [
+      "install",
+      AS_IT_WAS,
+      "The runbooks command wasn't installed.",
+      `runbooks.cmd was written to <folder>, but that folder could not be added to your user PATH: No reason. Nothing in your PATH was changed. To add it yourself, ${EDIT}, add <folder> to Path, and open a new terminal.`,
+    ],
+    [
+      "install",
+      UNKNOWN,
+      "The runbooks command may not be installed.",
+      `runbooks.cmd was written to <folder>, but Runbooks can't tell whether that folder was added to your user PATH: No reason. Try again, or look yourself: ${EDIT}, and add <folder> to Path if it isn't there. Then open a new terminal.`,
+    ],
+    [
+      "uninstall",
+      AS_IT_WAS,
+      "The runbooks command is removed, but your PATH wasn't changed.",
+      `The 'runbooks' command is removed, but <folder> could not be taken out of your user PATH: No reason. Nothing in your PATH was changed. If it is there, you can take it out yourself: ${EDIT}.`,
+    ],
+    [
+      "uninstall",
+      UNKNOWN,
+      "The runbooks command is removed, but its folder may still be on your PATH.",
+      `The 'runbooks' command is removed, but Runbooks can't tell whether <folder> was taken out of your user PATH: No reason. Look yourself: ${EDIT}, and take <folder> out of Path if it is there.`,
+    ],
+  ] as const)(
+    "titles the %s box for what is known (PATH as it was: %p)",
+    async (action, pathUnchanged, title, text) => {
+      expect(await boxAfter(action, pathUnchanged)).toEqual([`error: ${title}\n${text}`])
+    },
+  )
 })
 
 const QUESTION = {
@@ -289,6 +349,70 @@ describe("the CLI actions", () => {
     await Bun.sleep(0)
     expect([installs, uninstalls]).toEqual([1, 1])
   })
+})
+
+async function until(done: () => boolean): Promise<void> {
+  const deadline = Date.now() + 15_000
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error("It did not happen.")
+    await Bun.sleep(10)
+  }
+}
+
+describe.skipIf(process.platform === "win32")("after PowerShell fails on Windows", () => {
+  const shortEdit: typeof editWindowsPath = (action, folder, env) =>
+    editWindowsPath(action, folder, env, "Environment", 2_000)
+
+  it.each([
+    ["never ends", "exec sleep 60", "PowerShell didn't finish within 2 seconds", 2],
+    ["is killed", "kill -KILL $$", "PowerShell was stopped before it finished", 2],
+    ["isn't there", undefined, "PowerShell could not start", 0],
+  ])(
+    "starts a second install and a second uninstall when it %s",
+    async (_, body, reason, runsEach) => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-failing-powershell-"))
+      try {
+        if (body !== undefined) {
+          fs.writeFileSync(
+            path.join(tmp, "C:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+            `#!/bin/sh\necho "$RUNBOOKS_PATH_ACTION" >> "$OUT/asked"\n${body}\n`,
+            { mode: 0o755 },
+          )
+        }
+        const { shown, logged, dialogs } = showing({
+          host: {
+            platform: "win32",
+            execPath: "C:\\Program Files\\Runbooks\\Runbooks.exe",
+            isPackaged: true,
+            env: {
+              LOCALAPPDATA: path.join(tmp, "local"),
+              SystemRoot: "C:\\Win",
+              PATH: `${tmp}:/usr/bin:/bin`,
+              OUT: tmp,
+            },
+          },
+          installCli: (host) => installCli(host, shortEdit),
+          uninstallCli: (host) => uninstallCli(host, shortEdit),
+        })
+        const { actions } = cliActions(dialogs)
+
+        const chosen = ["installCli", "installCli", "uninstallCli", "uninstallCli"] as const
+        for (const [index, action] of chosen.entries()) {
+          actions[action]()
+          await until(() => shown.length + logged.length > index)
+        }
+
+        expect(logged).toEqual([])
+        expect(shown.map((box) => box.includes(reason))).toEqual([true, true, true, true])
+        const asked = path.join(tmp, "asked")
+        const runs = fs.existsSync(asked) ? fs.readFileSync(asked, "utf8") : ""
+        expect(runs).toBe("add\n".repeat(runsEach) + "remove\n".repeat(runsEach))
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
 })
 
 const DEVELOPMENT_BUILD =

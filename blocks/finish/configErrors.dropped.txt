@@ -1,0 +1,40 @@
+Finish own command http titled
+Finish own command long titled
+Finish own command text titled
+Finish own failMessage HTTPS titled
+Finish own failMessage http titled
+Finish own failMessage httpTemplateLong titled
+Finish own failMessage httpTemplateMarked titled
+Finish own failMessage long titled
+Finish own failMessage text titled
+Finish own outputs list titled
+Finish own runningMessage HTTPS titled
+Finish own runningMessage http titled
+Finish own runningMessage httpTemplateLong titled
+Finish own runningMessage httpTemplateMarked titled
+Finish own runningMessage long titled
+Finish own runningMessage text titled
+Finish own successMessage HTTPS titled
+Finish own successMessage http titled
+Finish own successMessage httpTemplateLong titled
+Finish own successMessage httpTemplateMarked titled
+Finish own successMessage long titled
+Finish own successMessage text titled
+Finish own title HTTPS
+Finish own title http
+Finish own title httpTemplateLong
+Finish own title httpTemplateMarked
+Finish own title long
+Finish own title text
+Finish own warnMessage HTTPS titled
+Finish own warnMessage http titled
+Finish own warnMessage httpTemplateLong titled
+Finish own warnMessage httpTemplateMarked titled
+Finish own warnMessage long titled
+Finish own warnMessage text titled
+Finish shared description HTTPS titled
+Finish shared description http titled
+Finish shared description httpTemplateLong titled
+Finish shared description httpTemplateMarked titled
+Finish shared description long titled
+Finish shared description text titled

@@ -1,16 +1,5 @@
 import { INVISIBLE_CLASS } from "../../document/invisible.ts"
 
-/** The one list of ambient token variables, which the cold-read child strips. */
-export const VCS_TOKEN_ENV_VARS = [
-  "GITHUB_TOKEN",
-  "GH_TOKEN",
-  "GH_ENTERPRISE_TOKEN",
-  "GITHUB_ENTERPRISE_TOKEN",
-  "GITLAB_TOKEN",
-  "GITLAB_ACCESS_TOKEN",
-  "OAUTH_TOKEN",
-] as const
-
 const knownSecrets = new Set<string>()
 
 export const MIN_SECRET_LENGTH = 8

@@ -11,6 +11,7 @@ import {
   defineTask,
   endWithExitCode,
 } from "@runbooks/blocks-core/contract"
+import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
   type FakeScript,
@@ -218,12 +219,11 @@ describe("GoogleAuth's request", () => {
         gcloudConfiguration: "\u0085dev",
       }),
     )
-    expect(asked.pins).toEqual({ project: "p" })
+    expect(asked.pins).toEqual(givenOf({ project: "p" }))
     expect(asked.requirements).toEqual([{ kind: "scopes", scopes: ["openid", "\ufeffemail"] }])
-    expect(asked.settings).toEqual({
-      defaultRegion: "us-central1",
-      defaultZone: "\ufeffus-central1-a",
-    })
+    expect(asked.settings).toEqual(
+      givenOf({ defaultRegion: "us-central1", defaultZone: "\ufeffus-central1-a" }),
+    )
     expect(asked.methodDefaults["gcloud"]).toEqual({
       configuration: "dev",
       defaultRegion: "us-central1",
@@ -278,17 +278,19 @@ describe("GoogleAuth's request", () => {
     )
     expect(asked.detect).toEqual([
       { kind: "named", name: "gcloud" },
-      { kind: "env", prefix: Option.some("PROD_") },
+      { kind: "env", prefix: Option.some(EnvPrefix.make("PROD_")) },
       { kind: "env", prefix: Option.none() },
       { kind: "named", name: "adc" },
       { kind: "env", prefix: Option.none() },
       { kind: "outputs", from: blockId("impersonate_sa") },
     ])
-    expect(asked.pins).toEqual({ project: "fake-project-prod" })
+    expect(asked.pins).toEqual(givenOf({ project: "fake-project-prod" }))
     expect(asked.requirements).toEqual([
       { kind: "scopes", scopes: ["https://www.googleapis.com/auth/cloud-platform", "openid"] },
     ])
-    expect(asked.settings).toEqual({ defaultRegion: "europe-west1", defaultZone: "europe-west1-b" })
+    expect(asked.settings).toEqual(
+      givenOf({ defaultRegion: "europe-west1", defaultZone: "europe-west1-b" }),
+    )
     expect(asked.defaultMethod).toEqual(Option.some("gcloud"))
     expect(asked.methodDefaults).toEqual({
       service_account: { project: "fake-project-prod", defaultRegion: "europe-west1" },
@@ -353,9 +355,9 @@ describe("GoogleAuth's request", () => {
   })
 
   it("trims the project it pins, as the plugin reads it", () => {
-    expect(request(props({ project: " fake-project-prod " })).pins).toEqual({
-      project: "fake-project-prod",
-    })
+    expect(request(props({ project: " fake-project-prod " })).pins).toEqual(
+      givenOf({ project: "fake-project-prod" }),
+    )
   })
 
   it("declares every name the Google plugin may set for a run, and publishes identity and the project's name, no credential or its file", () => {
@@ -481,7 +483,7 @@ describe("GoogleAuth's props, as the parser reports them", () => {
         '<Run id="a" />',
       ).map(({ line, prop, message }) => [line, prop, message.replace(/^.*: /, "")]),
     ).toEqual([
-      [1, "detectCredentials", "a GoogleAuth block reads one block's outputs at most"],
+      [1, "detectCredentials", "a sign-in block reads one block's outputs at most"],
       [
         1,
         "oauthClientFile",
@@ -2736,12 +2738,6 @@ describe("GoogleAuth's title", () => {
   })
 })
 
-describe("GoogleAuth and the outputs of a resumed script", () => {
-  it("declares no outside state: a resumed script that read its sign-in is not marked as from an earlier run", () => {
-    expect(googleAuth.outsideState).toBeUndefined()
-  })
-})
-
 describe("GoogleAuth's suggests", () => {
   it("offers its projects with the current one's id and name, each project's regions and each region's zones with the current one's id, and the account signed in", () => {
     expect(googleAuth.suggests?.(props({}))).toEqual({
@@ -2755,5 +2751,13 @@ describe("GoogleAuth's suggests", () => {
         zone: { from: "choices", under: "region", current: { id: "CLOUDSDK_COMPUTE_ZONE" } },
       },
     })
+  })
+})
+
+describe("a source `detectCredentials` doesn't know", () => {
+  it.each(["nope", 5, null, { foo: 1 }])("is refused with every form it takes: %j", (source) => {
+    expect(() => props({ detectCredentials: [source] })).toThrow(
+      'Expected "env", "adc", "gcloud", { env: { prefix: "PROD_" } } or { block: "some-id" }',
+    )
   })
 })

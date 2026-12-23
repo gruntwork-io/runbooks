@@ -1,0 +1,47 @@
+GoogleAuth own defaultRegion HTTPS titled
+GoogleAuth own defaultRegion http titled
+GoogleAuth own defaultRegion httpTemplateLong titled
+GoogleAuth own defaultRegion httpTemplateMarked titled
+GoogleAuth own defaultRegion long titled
+GoogleAuth own defaultRegion text titled
+GoogleAuth own defaultTab HTTPS titled
+GoogleAuth own defaultTab httpTemplateLong titled
+GoogleAuth own defaultTab httpTemplateMarked titled
+GoogleAuth own defaultZone HTTPS titled
+GoogleAuth own defaultZone http titled
+GoogleAuth own defaultZone httpTemplateLong titled
+GoogleAuth own defaultZone httpTemplateMarked titled
+GoogleAuth own defaultZone long titled
+GoogleAuth own defaultZone text titled
+GoogleAuth own gcloudConfiguration HTTPS titled
+GoogleAuth own gcloudConfiguration http titled
+GoogleAuth own gcloudConfiguration httpTemplateLong titled
+GoogleAuth own gcloudConfiguration httpTemplateMarked titled
+GoogleAuth own gcloudConfiguration long titled
+GoogleAuth own gcloudConfiguration text titled
+GoogleAuth own oauthClientFile HTTPS titled
+GoogleAuth own oauthClientFile http titled
+GoogleAuth own oauthClientFile httpTemplateLong titled
+GoogleAuth own oauthClientFile httpTemplateMarked titled
+GoogleAuth own oauthClientFile long titled
+GoogleAuth own oauthClientFile text titled
+GoogleAuth own project HTTPS titled
+GoogleAuth own project http titled
+GoogleAuth own project httpTemplateLong titled
+GoogleAuth own project httpTemplateMarked titled
+GoogleAuth own project long titled
+GoogleAuth own project text titled
+GoogleAuth own scopes list titled
+GoogleAuth own scopes markedList titled
+GoogleAuth own title HTTPS
+GoogleAuth own title http
+GoogleAuth own title httpTemplateLong
+GoogleAuth own title httpTemplateMarked
+GoogleAuth own title long
+GoogleAuth own title text
+GoogleAuth shared description HTTPS titled
+GoogleAuth shared description http titled
+GoogleAuth shared description httpTemplateLong titled
+GoogleAuth shared description httpTemplateMarked titled
+GoogleAuth shared description long titled
+GoogleAuth shared description text titled

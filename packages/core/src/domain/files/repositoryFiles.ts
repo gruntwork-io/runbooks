@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Effect, Option } from "effect"
+import { Effect, Option, Order } from "effect"
 import {
   LIMITS,
   type RepositoryEntry,
@@ -63,9 +63,7 @@ export const readRepositoryInfo = (
     }
   })
 
-/** Code unit order, not the locale's. */
-const byName = (a: RepositoryEntry, b: RepositoryEntry): number =>
-  a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+const byName = Order.mapInput(Order.String, (entry: RepositoryEntry) => entry.name)
 
 export const readRepositoryFolder = (
   folder: string,

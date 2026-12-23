@@ -106,7 +106,7 @@ import {
   type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
-import { references as mentionsIn, SHOWN_POLICY, templateOf } from "./valueTemplate.ts"
+import { holdsAction, references as mentionsIn, SHOWN_POLICY, templateOf } from "./valueTemplate.ts"
 
 export interface ParseOptions {
   readonly file: string
@@ -150,16 +150,37 @@ export function startParse(
 
 const FURTHER_ROUNDS = 16
 
-const ENV_FROM_ALIASES: ReadonlyMap<string, string> = new Map([
-  ["awsAuthId", "aws"],
-  ["googleAuthId", "google"],
-  ["azureAuthId", "azure"],
-  ["githubAuthId", "git"],
-  ["gitAuthId", "git"],
-])
+interface TaskProp {
+  readonly name: string
+  readonly scope: string
+  readonly gitCredential: boolean
+  readonly newer?: string
+}
 
-const GIT_AUTH_ID_ALIAS = "githubAuthId"
-const GIT_AUTH_ID = "gitAuthId"
+function taskPropsOf(registry: Registry): ReadonlyMap<string, TaskProp> {
+  const declared = Object.keys(registry)
+    .flatMap((tag) => blocksOf(registry, tag))
+    .flatMap((block): ReadonlyArray<TaskProp> => {
+      if (block.class !== "credential" || block.taskProp === undefined) return []
+      const { name, older } = block.taskProp
+      const gitCredential = provides(block, "git-credential")
+      const prop = { name, scope: block.scope, gitCredential }
+      return [...(older === undefined ? [] : [{ ...prop, name: older, newer: name }]), prop]
+    })
+  return new Map(declared.map((prop) => [prop.name, prop]))
+}
+
+/** The prop a block reads an older name as: its own git credential prop, or else the newer name among its `envFrom` sources. */
+const readAsOf = (block: AnyBlock, prop: TaskProp): string | undefined =>
+  prop.newer === undefined
+    ? undefined
+    : ((prop.gitCredential ? credentialPropOf(block) : undefined) ??
+      (takes(block, "envFrom") ? prop.newer : undefined))
+
+interface WrittenTaskProp {
+  readonly prop: TaskProp
+  readonly at: Written
+}
 
 type SharedKey = keyof typeof SharedProps.fields
 const SHARED_KEYS: ReadonlySet<string> = new Set(Object.keys(SharedProps.fields))
@@ -235,14 +256,15 @@ export type WrittenProp =
   | { readonly kind: "shared"; readonly name: SharedKey }
   | { readonly kind: "deprecated"; readonly name: string; readonly readAs: string }
 
-export function writtenProps(block: AnyBlock): ReadonlyArray<WrittenProp> {
+export function writtenProps(registry: Registry, block: AnyBlock): ReadonlyArray<WrittenProp> {
   const own = propKeys(block.props) ?? new Set<string>()
   const childrenProp = childrenPropOf(block)
   const credentialProp = credentialPropOf(block)
   const deprecated: WrittenProp[] = []
-  for (const name of ENV_FROM_ALIASES.keys()) {
+  for (const prop of taskPropsOf(registry).values()) {
+    const { name } = prop
     if (own.has(name)) continue
-    if (name === GIT_AUTH_ID_ALIAS && credentialProp !== undefined)
+    if (prop.newer !== undefined && prop.gitCredential && credentialProp !== undefined)
       deprecated.push({ kind: "deprecated", name, readAs: credentialProp })
     else if (takes(block, "envFrom"))
       deprecated.push({ kind: "deprecated", name, readAs: "envFrom" })
@@ -296,6 +318,9 @@ interface NamedFile {
   readonly noun?: string
 }
 
+/** Finds, once the runbook is read, a warning's suggestion, or what to say in place of one. */
+type Search = () => string | { readonly instead: string } | undefined
+
 interface Further {
   readonly name: (texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   readonly at: Omit<NamedFile, "path" | "prop">
@@ -309,6 +334,7 @@ interface Sensitivity {
   readonly formOf: (walked: Walked) => FormAt
   readonly outputSensitive: (block: BlockId, key: string) => boolean
   readonly anyOutputSensitive: () => boolean
+  readonly namesUnsure: (walked: Walked) => boolean
 }
 
 class Parse {
@@ -317,7 +343,7 @@ class Parse {
   private readonly unbuilt = new Map<ConfigWarningCode, number>()
   private readonly scanned = new Map<string, Reads<ScriptReference>>()
   private builtForFiles = 0
-  private readonly searches = new Map<ConfigWarning, () => string | undefined>()
+  private readonly searches = new Map<ConfigWarning, Search>()
   private readonly blocks: Array<Walked | undefined> = []
   private readonly references: WrittenReference[] = []
   private readonly templateFiles: Array<{
@@ -340,6 +366,8 @@ class Parse {
   private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
   private readonly repoFilesIn = new Map<number, string>()
   private readonly envFromIds = new Map<number, ReadonlyArray<BlockId>>()
+  private readonly envFromSuggested = new Map<number, Set<BlockId>>()
+  private readonly wrongShared = new Map<number, ReadonlySet<string>>()
   private readonly yamlRead = new Map<
     number,
     { readonly doc: Document.Parsed; readonly lines: LineCounter; readonly start: Span["start"] }
@@ -352,10 +380,12 @@ class Parse {
   private readonly source: string
   private readonly registry: Registry
   private readonly options: ParseOptions
+  private readonly taskProps: ReadonlyMap<string, TaskProp>
 
   constructor(source: string, registry: Registry, options: ParseOptions) {
     this.source = source
     this.registry = registry
+    this.taskProps = taskPropsOf(registry)
     this.options = options
     this.found = new FoundErrors(options.file)
   }
@@ -493,7 +523,7 @@ class Parse {
       this.registry,
       this.options.file,
       (code, message, span, more) => {
-        if (more.prop !== undefined && ENV_FROM_ALIASES.has(more.prop))
+        if (more.prop !== undefined && this.taskProps.has(more.prop))
           refused.add(placeOf(more.prop, span))
         this.error(code, message, span, more)
       },
@@ -507,7 +537,6 @@ class Parse {
     if (this.found.refuses()) return this.invalid()
     this.envNameConflicts(blocks, edges)
     this.unnamedGitCredentials(blocks, edges)
-    this.unusedSignIns(blocks)
     this.unnamedRepositories(blocks, edges)
     this.sourcesOutsideRunbook(blocks, texts)
     this.roleSources(blocks, edges)
@@ -515,6 +544,7 @@ class Parse {
     const sensitivity = this.sensitivity(blocks, texts)
     this.sensitiveNames(blocks, texts, sensitivity)
     this.suggestions(blocks, texts, sensitivity)
+    this.unusedSignIns(blocks)
     if (folder !== undefined)
       for (const message of folderWarnings(folder, this.scriptReadsCopy))
         this.warn("notCopied", message, LINE_ONE, undefined, undefined)
@@ -647,7 +677,9 @@ class Parse {
       ({ block, props, index }) =>
         block.class === "task" &&
         block.scripts !== undefined &&
-        (props === undefined || block.scripts(props).length > 0) &&
+        !this.found.hasErrorIn(index) &&
+        props !== undefined &&
+        block.scripts(props).length > 0 &&
         (this.envFromIds.get(index) ?? []).every((id) => others.has(id)),
     )
     for (const signIn of blocks) {
@@ -657,7 +689,11 @@ class Parse {
         this.found.hasErrorIn(signIn.index)
       )
         continue
-      const [first, ...more] = scripts.filter(({ index }) => index > signIn.index)
+      const [first, ...more] = scripts.filter(
+        ({ index }) =>
+          index > signIn.index &&
+          (signIn.id === undefined || this.envFromSuggested.get(index)?.has(signIn.id) !== true),
+      )
       if (first === undefined) continue
       const after =
         more.length === 0
@@ -761,9 +797,9 @@ class Parse {
           : []
       })
       const [source, ...more] = sources
-      // A shared prop that is wrong leaves `envFrom` unread, so no edge says what it names.
+      // A wrong `envFrom` is left unread, so no edge says what it names.
       const unread =
-        reader.shared.envFrom === undefined &&
+        this.wrongShared.get(reader.index)?.has("envFrom") === true &&
         this.envFromIds
           .get(reader.index)
           ?.some((id) =>
@@ -774,7 +810,7 @@ class Parse {
                 other.block.scope === needs.scope,
             ),
           ) === true
-      if (source === undefined && unread) continue
+      if (unread) continue
       if (source === undefined || more.length > 0) {
         const kinds = [
           ...new Set(
@@ -910,13 +946,26 @@ class Parse {
           block.class !== "display" &&
           Object.keys(block.outputs(props)).some((key) => outputSensitive(id, key)),
       )
-    return { formOf, outputSensitive, anyOutputSensitive }
+    // Whether a file left unread, or a form `inputsId` names that can't be read, leaves open what a
+    // name reads.
+    const namesUnsure = ({ index, shared }: Walked): boolean =>
+      this.unreadFiles.has(index) ||
+      this.wrongShared.get(index)?.has("inputsId") === true ||
+      (shared.inputsId ?? []).some((id) => {
+        const named = byId.get(id)
+        return (
+          named === undefined ||
+          !provides(named.block, "values") ||
+          this.formFields(named, texts) === undefined
+        )
+      })
+    return { formOf, outputSensitive, anyOutputSensitive, namesUnsure }
   }
 
   private sensitiveNames(
     blocks: ReadonlyArray<Walked>,
     texts: ReadonlyMap<number, RunbookTexts>,
-    { formOf, outputSensitive, anyOutputSensitive }: Sensitivity,
+    { formOf, outputSensitive, anyOutputSensitive, namesUnsure }: Sensitivity,
   ): void {
     const found = blocks.flatMap((reader) => {
       const { block, props } = reader
@@ -924,7 +973,7 @@ class Parse {
         block.class !== "task" ||
         block.writtenNames === undefined ||
         props === undefined ||
-        this.found.hasErrorIn(reader.index)
+        (this.found.hasErrorIn(reader.index) && namesUnsure(reader))
       )
         return []
       const form = formOf(reader)
@@ -970,9 +1019,8 @@ class Parse {
       const written = this.suggestAt.get(reader.index)
       const listed = reader.shared.suggestFrom ?? []
       const named = [...new Set(listed)]
-      const fields = this.found.hasErrorIn(reader.index)
-        ? undefined
-        : this.formFields(reader, texts)
+      const sound = !this.found.hasErrorIn(reader.index)
+      const fields = this.formFields(reader, texts)
       const suggesting = (fields ?? []).flatMap((field) => {
         const suggest = suggestOf(field)
         return suggest === undefined ? [] : [{ field, suggest }]
@@ -1032,7 +1080,8 @@ class Parse {
         const suggests = target.props === undefined ? undefined : suggestsOf(block, target.props)
         if (suggests !== undefined) suggestsOfProvider.set(block.provider, suggests)
       }
-      if (fields !== undefined && named.length > 0 && suggesting.length === 0)
+      // A block with an error may have fields that weren't read.
+      if (sound && fields !== undefined && named.length > 0 && suggesting.length === 0)
         this.warn(
           "ignoredSetting",
           `\`suggestFrom\` on ${blockName(reader)} does nothing: none of the block's fields has an \`x-suggest\`. Remove it, or add an \`x-suggest\` to a field.`,
@@ -1044,6 +1093,7 @@ class Parse {
         const list = `${said(suggest.provider)}/${said(suggest.list)}`
         const subject = `the field "${said(field.name)}" suggests from "${list}" in its \`x-suggest\``
         if (!signsIn.has(suggest.provider)) {
+          if (!sound) continue
           this.warn(
             "ignoredSetting",
             `${subject}, but ${written === undefined ? "the block has no `suggestFrom`" : `\`suggestFrom\` names no ${said(suggest.provider)} sign-in block`}, so the field has no suggestions.`,
@@ -1141,6 +1191,7 @@ class Parse {
     walked: Walked,
     texts: ReadonlyMap<number, RunbookTexts>,
   ): ReadonlySet<string> | undefined {
+    if (this.found.hasErrorIn(walked.index)) return undefined
     const fields = this.formFields(walked, texts)
     return fields === undefined ? undefined : new Set(fields.map(({ name }) => name))
   }
@@ -1158,12 +1209,12 @@ class Parse {
     walked: Walked,
     texts: ReadonlyMap<number, RunbookTexts>,
   ): ReadonlyArray<Field> | undefined {
-    const { block, props, index } = walked
-    if (props === undefined || this.found.hasErrorIn(index)) return undefined
+    const { block, readable, index } = walked
+    if (readable === undefined || this.unreadFiles.has(index)) return undefined
     const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
     if (fields === undefined) return []
     const read = Effect.runSyncExit(
-      Effect.suspend(() => fields(props, texts.get(index) ?? new Map())),
+      Effect.suspend(() => fields(readable.props, texts.get(index) ?? new Map())),
     )
     if (Exit.isSuccess(read)) return read.value.fields
     // runSyncExit leaves a fiber that waits running, and nothing reads it later: interrupt it.
@@ -1226,7 +1277,7 @@ class Parse {
     const message =
       from !== undefined
         ? `${subject}, ${inRepository(from, `set \`${prop ?? "path"}\` to its path there`)}`
-        : fact?._tag === "Missing" && named.path.includes("{{")
+        : fact?._tag === "Missing" && holdsAction(named.path)
           ? `${subject}, which holds a \`{{ }}\`. Runbooks reads the files a block names when the runbook opens, before any value is known: name the file as it is.`
           : `${subject}${fileProblem(named.path, fact, named.noun)}`
     this.error("badFile", message, named.span, {
@@ -1348,14 +1399,15 @@ class Parse {
   private listed(): ReadonlyArray<ConfigWarning> {
     return firstWarnings([...this.warnings].sort(byPlace(this.options.file)), this.unbuilt).map(
       (warning) => {
-        const suggestion = this.searches.get(warning)?.()
-        return suggestion === undefined
+        const found = this.searches.get(warning)?.()
+        return found === undefined
           ? warning
           : new ConfigWarning({
               code: warning.code,
-              message: warning.message,
               location: warning.location,
-              suggestion,
+              ...(typeof found === "string"
+                ? { message: warning.message, suggestion: found }
+                : { message: `${warning.message} ${found.instead}` }),
             })
       },
     )
@@ -1399,7 +1451,7 @@ class Parse {
     span: Span,
     block: { readonly tag: string; readonly id?: string } | undefined,
     prop: string | undefined,
-    suggestion?: string | (() => string | undefined),
+    suggestion?: string | Search,
     file?: string,
   ): void {
     const warning = new ConfigWarning({
@@ -1573,37 +1625,38 @@ class Parse {
     const own = propKeys(block.props)
     const childrenProp = childrenPropOf(block)
     const credentialProp = credentialPropOf(block)
-    const gitAuthName = credentialProp ?? (takes(block, "envFrom") ? GIT_AUTH_ID : undefined)
 
     const shared: Record<string, PropValue> = {}
-    const aliases: Array<[string, Written]> = []
+    const aliases: WrittenTaskProp[] = []
     const input: Record<string, unknown> = {}
-    let credentialAlias: Written | undefined
+    let credentialAlias: WrittenTaskProp | undefined
     for (const [key, prop] of written) {
       if (key === "id") continue
-      if (key === "envFrom" || key === credentialProp || ENV_FROM_ALIASES.has(key))
+      const taskProp = this.taskProps.get(key)
+      const readAs = taskProp === undefined ? undefined : readAsOf(block, taskProp)
+      if (key === "envFrom" || key === credentialProp || taskProp !== undefined)
         this.envFromIds.set(index, [
           ...(this.envFromIds.get(index) ?? []),
           ...idsAsWritten(prop).keys(),
         ])
       const ownsKey = key !== childrenProp && (own === undefined ? !isShared(key) : own.has(key))
       if (isShared(key) && (ownsKey || takes(block, key))) shared[key] = prop.value
-      else if (
-        key === GIT_AUTH_ID_ALIAS &&
-        !ownsKey &&
-        gitAuthName !== undefined &&
-        written.has(gitAuthName)
-      ) {
+      else if (!ownsKey && readAs !== undefined && written.has(readAs)) {
         this.error(
           "badProp",
-          `\`${key}\` is the old name of \`${gitAuthName}\`, and the block has both. Write only \`${gitAuthName}\`.`,
+          `\`${key}\` is the old name of \`${readAs}\`, and the block has both. Write only \`${readAs}\`.`,
           prop.span,
-          { block: where, prop: key, index, expected: `only \`${gitAuthName}\`` },
+          { block: where, prop: key, index, expected: `only \`${readAs}\`` },
         )
-      } else if (key === GIT_AUTH_ID_ALIAS && !ownsKey && credentialProp !== undefined) {
-        credentialAlias = prop
-      } else if (ENV_FROM_ALIASES.has(key) && !ownsKey && takes(block, "envFrom")) {
-        aliases.push([key, prop])
+      } else if (
+        taskProp !== undefined &&
+        !ownsKey &&
+        readAs === credentialProp &&
+        readAs !== undefined
+      ) {
+        credentialAlias = { prop: taskProp, at: prop }
+      } else if (taskProp !== undefined && !ownsKey && takes(block, "envFrom")) {
+        aliases.push({ prop: taskProp, at: prop })
       } else if (key === childrenProp) {
         const from =
           block.children.kind === "yaml"
@@ -1617,18 +1670,40 @@ class Parse {
           key,
         )
       } else if (!ownsKey) {
-        const known = writtenProps(block).flatMap((p) =>
-          p.kind === "own" || p.kind === "shared" ? [p.name] : [],
+        const known = new Map(
+          writtenProps(this.registry, block).flatMap((p): Array<[string, string]> => {
+            if (p.kind === "id") return []
+            return [[p.name, p.kind === "deprecated" ? p.readAs : p.name]]
+          }),
         )
-        const near = nearest(key, known)
+        const closest = nearest(key, known.keys())
+        const near = closest === undefined ? undefined : known.get(closest)
         this.warn(
           "unknownProp",
           `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
           prop.span,
           where,
           key,
-          () => this.propNaming(block, written, prop.value, index) ?? near,
+          () => {
+            const naming = this.propNaming(block, written, prop.value, index)
+            if (naming === undefined) return near
+            const [name, suggestion] = naming
+            const kept = Object.fromEntries(
+              Object.entries(input).filter(([each]) => readable?.without.has(each) !== true),
+            )
+            const objections = refusalsOfAdding(asWritten, kept, name, prop.value)
+            return objections.length === 0
+              ? suggestion
+              : {
+                  instead: `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
+                }
+          },
         )
+        if (near === "envFrom" && !written.has("envFrom")) {
+          const names = this.envFromSuggested.get(index) ?? new Set<BlockId>()
+          for (const each of idsAsWritten(prop).keys()) names.add(each)
+          this.envFromSuggested.set(index, names)
+        }
       }
       if (ownsKey) input[key] = prop.value
     }
@@ -1689,7 +1764,7 @@ class Parse {
       const known = readable.props as Readonly<Record<string, unknown>>
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
       for (const file of blockFiles(block, readable.props)) {
-        const prop = [...written].find(([, value]) => value.value === file)?.[0]
+        const prop = propNamingFile(block, readable.props, written, file)
         const at = prop === undefined ? undefined : written.get(prop)
         this.named.push({
           index,
@@ -1712,8 +1787,8 @@ class Parse {
         const named = entry === undefined ? undefined : namedBy(entry, known[prop])
         if (named === undefined) continue
         const alias = prop === credentialProp && !written.has(prop) ? credentialAlias : undefined
-        const as = alias === undefined ? prop : GIT_AUTH_ID_ALIAS
-        this.refer(index, as, named.capability, alias ?? written.get(prop), named.ids, span)
+        const as = alias?.prop.name ?? prop
+        this.refer(index, as, named.capability, alias?.at ?? written.get(prop), named.ids, span)
       }
     }
     const showWhen = this.showWhen(index, block, props, decodedShared, written, span)
@@ -1999,7 +2074,7 @@ class Parse {
   }
 
   private credentialAlias(
-    alias: Written,
+    { prop: { name, scope }, at: alias }: WrittenTaskProp,
     prop: string,
     input: Record<string, unknown>,
     where: Where,
@@ -2008,11 +2083,11 @@ class Parse {
     if (typeof alias.value !== "string" || Option.isNone(blockIdOf(alias.value))) {
       this.error(
         "badProp",
-        `\`${GIT_AUTH_ID_ALIAS}\` must be a block id, such as ${prop}="git-auth".`,
+        `\`${name}\` must be a block id, such as ${prop}="${scope}".`,
         alias.span,
         {
           block: where,
-          prop: GIT_AUTH_ID_ALIAS,
+          prop: name,
           index,
           expected: "a block id",
           received: kindOf(alias.value),
@@ -2024,10 +2099,10 @@ class Parse {
     const shown = said(alias.value)
     this.warn(
       "deprecatedProp",
-      `\`${GIT_AUTH_ID_ALIAS}\` still works as \`${prop}\`, its generic name: ${prop}="${shown}" names the same block.`,
+      `\`${name}\` still works as \`${prop}\`, its generic name: ${prop}="${shown}" names the same block.`,
       alias.span,
       where,
-      GIT_AUTH_ID_ALIAS,
+      name,
     )
   }
 
@@ -2136,22 +2211,29 @@ class Parse {
   private decodeShared(
     index: number,
     shared: Record<string, PropValue>,
-    aliases: ReadonlyArray<[string, Written]>,
+    aliases: ReadonlyArray<WrittenTaskProp>,
     written: ReadonlyMap<string, Written>,
     span: Span,
     where: { readonly tag: string; readonly id?: string },
     own: ReadonlySet<string> | undefined,
   ): SharedProps {
-    const decoded = Schema.decodeUnknownResult(SharedProps)(shared)
-    if (Result.isFailure(decoded)) {
-      this.badProps(index, decoded.failure.issue, written, span, where, NO_CHILDREN, undefined, own)
-      return {}
+    // Each by itself, so one wrong prop leaves the others to be read and checked.
+    let decoded: SharedProps = {}
+    const wrong = new Set<string>()
+    for (const [key, value] of Object.entries(shared)) {
+      const alone = Schema.decodeUnknownResult(SharedProps)({ [key]: value })
+      if (Result.isSuccess(alone)) decoded = { ...decoded, ...alone.success }
+      else {
+        wrong.add(key)
+        this.badProps(index, alone.failure.issue, written, span, where, NO_CHILDREN, undefined, own)
+      }
     }
+    this.wrongShared.set(index, wrong)
     for (const [key, capability] of SHARED_REFERENCES) {
-      const value = decoded.success[key]
+      const value = decoded[key]
       if (value !== undefined) this.refer(index, key, capability, written.get(key), value, span)
     }
-    const listed = decoded.success.envFrom ?? []
+    const listed = decoded.envFrom ?? []
     const envFrom = [...new Set(listed)]
     const asWritten = new Map(idsAsWritten(written.get("envFrom")))
     const repeated = envFrom.filter((id) => listed.indexOf(id) !== listed.lastIndexOf(id))
@@ -2163,12 +2245,14 @@ class Parse {
         { block: where, prop: "envFrom", index, expected: "each block id once" },
       )
     }
-    const read: Array<[string, Written]> = []
-    for (const [key, prop] of aliases) {
+    const read: WrittenTaskProp[] = []
+    for (const alias of aliases) {
+      const { name: key, newer, scope } = alias.prop
+      const prop = alias.at
       const named = prop.value
       const id = typeof named === "string" ? blockIdOf(named) : Option.none<BlockId>()
       if (typeof named !== "string" || Option.isNone(id)) {
-        const example = key === GIT_AUTH_ID_ALIAS ? `${GIT_AUTH_ID}="git-auth"` : `${key}="aws"`
+        const example = `${newer ?? key}="${scope}"`
         this.error("badProp", `\`${key}\` must be a block id, such as ${example}.`, prop.span, {
           block: where,
           prop: key,
@@ -2178,26 +2262,28 @@ class Parse {
         })
         continue
       }
-      read.push([key, prop])
+      read.push(alias)
       if (!asWritten.has(id.value)) asWritten.set(id.value, named)
       const already = envFrom.includes(id.value)
       if (!already) envFrom.push(id.value)
-      const scope = ENV_FROM_ALIASES.get(key)
       this.refer(index, key, "env", prop, id.value, span, {
-        ...(scope === undefined ? {} : { scope }),
+        scope,
         ...(already ? { shown: true } : {}),
       })
     }
     const replacement = `envFrom={[${envFrom.map((id) => `"${said(asWritten.get(id) ?? id)}"`).join(", ")}]}`
     const replaced = [
-      ...(decoded.success.envFrom === undefined ? [] : ["envFrom"]),
-      ...read.map(([key]) => key),
+      ...(decoded.envFrom === undefined ? [] : ["envFrom"]),
+      ...read.map(({ prop }) => prop.name),
     ].map((key) => `\`${key}\``)
     const inPlaceOf = replaced.length > 1 ? `, in place of ${andList(replaced)},` : ""
-    for (const [key, prop] of read) {
+    for (const {
+      prop: { name: key, newer },
+      at: prop,
+    } of wrong.has("envFrom") ? [] : read) {
       const works =
-        key === GIT_AUTH_ID_ALIAS
-          ? `\`${key}\` still works as \`${GIT_AUTH_ID}\`, its generic name, and \`envFrom\` replaces both`
+        newer !== undefined
+          ? `\`${key}\` still works as \`${newer}\`, its generic name, and \`envFrom\` replaces both`
           : `\`${key}\` still works, and \`envFrom\` replaces it`
       this.warn(
         "deprecatedProp",
@@ -2207,7 +2293,7 @@ class Parse {
         key,
       )
     }
-    return envFrom.length > 0 ? { ...decoded.success, envFrom } : decoded.success
+    return envFrom.length > 0 ? { ...decoded, envFrom } : decoded
   }
 
   private badProps(
@@ -2314,7 +2400,7 @@ class Parse {
     written: ReadonlyMap<string, Written>,
     value: PropValue,
     except: number,
-  ): string | undefined {
+  ): readonly [prop: string, suggestion: string] | undefined {
     const id = typeof value === "string" ? blockIdOf(value) : Option.none<BlockId>()
     const named = Option.isSome(id)
       ? this.blocks.find((walked) => walked?.id === id.value && walked.index !== except)
@@ -2327,9 +2413,9 @@ class Parse {
       return first === named && others.length === 0
     })
     const [only, ...more] = props
-    return only !== undefined && more.length === 0
-      ? idSuggestion(only[0], named.idAsWritten)
-      : undefined
+    if (only === undefined || more.length > 0) return undefined
+    const suggestion = idSuggestion(only[0], named.idAsWritten)
+    return suggestion === undefined ? undefined : [only[0], suggestion]
   }
 
   private duplicateIds(): void {
@@ -2405,6 +2491,23 @@ function withoutWrongScripts(
   )
 }
 
+/** What a block's checks say of its props with one added that they don't say without it. */
+function refusalsOfAdding(
+  props: AnyBlock["props"],
+  input: Readonly<Record<string, unknown>>,
+  name: string,
+  value: unknown,
+): ReadonlyArray<string> {
+  const problems = (candidate: unknown): ReadonlyArray<string> => {
+    const read = Schema.decodeUnknownResult(props)(candidate, { errors: "all" })
+    return Result.isFailure(read)
+      ? formatIssue(read.failure.issue).issues.map(({ message }) => message)
+      : []
+  }
+  const before = new Set(problems(input))
+  return problems({ ...input, [name]: value }).filter((problem) => !before.has(problem))
+}
+
 const withoutCrossChecks = (props: AnyBlock["props"]): AnyBlock["props"] => {
   const { ast } = props
   return SchemaAST.isObjects(ast) && ast.checks !== undefined
@@ -2455,6 +2558,21 @@ function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath>
   const scripts = block.class === "task" ? (block.scripts?.(props) ?? []) : []
   const files = scripts.flatMap((source) => (source._tag === "File" ? [source.path] : []))
   return [...new Set([...named, ...files])]
+}
+
+/** Of the props written with a file's path, the one the block takes it from: another text there changes the files it names. */
+function propNamingFile(
+  block: AnyBlock,
+  props: unknown,
+  written: ReadonlyMap<string, Written>,
+  file: RunbookPath,
+): string | undefined {
+  const holding = [...written].flatMap(([name, { value }]) => (value === file ? [name] : []))
+  if (holding.length < 2) return holding[0]
+  const files = JSON.stringify(blockFiles(block, props))
+  const changes = (name: string): boolean =>
+    JSON.stringify(blockFiles(block, { ...(props as object), [name]: `${file}_` })) !== files
+  return holding.find(changes) ?? holding[0]
 }
 
 interface ScriptReference {
@@ -2636,8 +2754,7 @@ function* fileReferences(
   text: string,
 ): Generator<TemplateReference> {
   const name = relative === named ? "" : relative.slice(named.length + 1)
-  if (name.includes("{{"))
-    for (const reference of referencesIn(name)) yield { ...reference, span: LINE_ONE }
+  for (const reference of referencesIn(name)) yield { ...reference, span: LINE_ONE }
   yield* referencesIn(text)
 }
 

@@ -81,12 +81,17 @@
     "runbooks/blocks-core-imports-only-effect": "error",
     "runbooks/no-throw-in-blocks": "error",
     "runbooks/no-import-meta-in-core-or-blocks": "error",
-    "runbooks/no-test-import-in-core-or-blocks": "error",
+    "runbooks/no-test-import-outside-tests": "error",
     "runbooks/die-outside-bug-in-runbooks": "error",
     "runbooks/no-focused-tests": "error",
     "runbooks/clipboard-outside-owner": "error",
     "runbooks/invisible-class-outside-owner": "error",
-    "runbooks/celebrate-outside-owner": "error"
+    "runbooks/celebrate-outside-owner": "error",
+    "runbooks/no-throw-in-effect": "error",
+    "runbooks/no-locale-order-in-core": "error",
+    "runbooks/held-value-revealed-outside-engine-values": "error",
+    "runbooks/forge-cli-outside-owner": "error",
+    "runbooks/template-action-outside-owner": "error"
   },
   "overrides": [
     {
@@ -1106,7 +1111,8 @@
       "excludeFiles": [
         "**/*.test.ts",
         "**/*.test.tsx",
-        "packages/platform-node/src/test-utils/previewParserUnderNode.ts"
+        "packages/platform-node/src/test-utils/previewParserUnderNode.ts",
+        "packages/platform-node/src/test-utils/wasmLoadUnderNode.ts"
       ],
       "rules": {
         "no-console": [

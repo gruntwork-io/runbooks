@@ -29,6 +29,8 @@ import {
 import {
   configuredEnvHost,
   envTokenHost,
+  GITLAB_TOKEN_ENV_VARS,
+  PREFIXED_GITLAB_TOKEN_ENV_VARS,
   hostToBaseUrl,
   tryNormalizeGitLabHost,
 } from "../git/gitlab-host.ts"
@@ -37,7 +39,7 @@ import {
   oauthUnavailableMessage,
   resolveOAuthClientId,
 } from "../github/auth.ts"
-import { GITLAB_TOKEN_ENV_VARS, mayAutoSendEnvToken } from "../gitlab/auth.ts"
+import { mayAutoSendEnvToken } from "../gitlab/auth.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import {
   CLI_SOURCE,
@@ -478,9 +480,7 @@ export const makeGitProvider =
         const names =
           prefix === ""
             ? GITLAB_TOKEN_ENV_VARS
-            : GITLAB_TOKEN_ENV_VARS.filter((name) => name !== "OAUTH_TOKEN").map(
-                (name) => `${prefix}${name}`,
-              )
+            : PREFIXED_GITLAB_TOKEN_ENV_VARS.map((name) => `${prefix}${name}`)
         const name = names.find((each) => given(environment[each]) !== undefined)
         const bound = envTokenHost(environment, prefix)
         if (name === undefined || bound === undefined) return []

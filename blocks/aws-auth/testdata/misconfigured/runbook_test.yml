@@ -17,6 +17,12 @@ tests:
       - block: no_detection
         expect: config_error
         error_contains: "detectCredentials"
+      - block: bad_prefix
+        expect: config_error
+        error_contains: "a prefix is upper-case letters, digits and `_`"
+      - block: bad_account
+        expect: config_error
+        error_contains: "an AWS account ID is 12 digits"
       - block: no_methods
         expect: config_error
         error_contains: "it lists no method"

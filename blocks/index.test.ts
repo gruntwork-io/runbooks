@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
+import { inspect } from "node:util"
 import { Effect, Layer, Redacted, Result, Schema } from "effect"
 import { type BlockId, type Instruction, labelsOf } from "@runbooks/blocks-core/contract"
 import { SUGGEST_PRINCIPAL } from "@runbooks/blocks-core/form"
@@ -283,6 +284,19 @@ describe("every task a pass leaves done", () => {
     }
     expect(seen.size).toBeGreaterThan(0)
   })
+
+  it("ends no label the window adds dots to, or draws on a button, in dots of its own, for each task in each block's testdata", async () => {
+    const seen = new Set<string>()
+    for (const { runbook, node, block } of await testdataBlocks()) {
+      if (block.class !== "task") continue
+      const labels = labelsOf(block, node.props, new Map())
+      if (labels === undefined) continue
+      seen.add(`${runbook}: ${node.tag} ${node.id}`)
+      for (const word of [labels.run, labels.running, labels.again, labels.reset])
+        expect(word ?? "", `${runbook}: ${node.tag} ${node.id}`).not.toMatch(/(\.|\u2026)\s*$/u)
+    }
+    expect(seen.size).toBeGreaterThan(0)
+  })
 })
 
 describe("every block's cosmetic props", () => {
@@ -490,4 +504,80 @@ describe("every credential block's provider", () => {
       ),
     ).toEqual([])
   })
+})
+
+describe("every credential block's text props", () => {
+  const refuses = (block: (typeof CREDENTIAL_BLOCKS)[number], props: unknown) =>
+    Result.isFailure(Schema.decodeUnknownResult(block.props)(props))
+  const asked = (block: (typeof CREDENTIAL_BLOCKS)[number], props: object) =>
+    Result.map(Schema.decodeUnknownResult(block.props)(props), (decoded) =>
+      inspect(block.request(decoded), { depth: 20, sorted: true }),
+    )
+  const written = testdataBlocks().then((blocks) =>
+    blocks.flatMap(({ runbook, node, block }) =>
+      block.class !== "credential"
+        ? []
+        : Object.entries(node.props as Readonly<Record<string, unknown>>).flatMap(([prop, text]) =>
+            typeof text !== "string" || prop === "title"
+              ? []
+              : [{ block, runbook, prop, text, props: node.props as object }],
+          ),
+    ),
+  )
+
+  it("reads a blank one as if it were left out, and a padded one as if it were trimmed", async () => {
+    const wrong = (await written).flatMap(({ block, runbook, prop, text, props }) => {
+      const { [prop]: _, ...without } = props as Record<string, unknown>
+      const pairs = [
+        ["blank", { ...props, [prop]: " \n" }, without],
+        ["padded", { ...props, [prop]: ` ${text}\n` }, props],
+      ] as const
+      return pairs.flatMap(([how, given, same]) => {
+        const got = asked(block, given)
+        const want = asked(block, same)
+        return Result.isSuccess(got) && Result.isSuccess(want) && got.success !== want.success
+          ? [`${block.name} ${prop}, ${how} (${runbook})`]
+          : []
+      })
+    })
+    expect(wrong).toEqual([])
+  })
+
+  it("are each written by a fixture, which the test above reads them from", async () => {
+    const seen = new Set((await written).map(({ block, prop }) => `${block.name} ${prop}`))
+    const takesText = CREDENTIAL_BLOCKS.flatMap((block) =>
+      Object.keys(isStruct(block.props) ? block.props.fields : {})
+        .filter(
+          (prop) =>
+            prop !== "title" &&
+            [" ", "x"].some((text) => !refuses(block, { title: "Sign in", [prop]: text })),
+        )
+        .map((prop) => `${block.name} ${prop}`),
+    )
+    expect(takesText.filter((prop) => !seen.has(prop))).toEqual([])
+  })
+})
+
+describe("every credential block's detectCredentials", () => {
+  const issues = (block: (typeof CREDENTIAL_BLOCKS)[number], detectCredentials: unknown) => {
+    const result = Schema.decodeUnknownResult(block.props)({ title: "Sign in", detectCredentials })
+    return Result.isFailure(result) ? String(result.failure) : undefined
+  }
+  const detecting = CREDENTIAL_BLOCKS.filter(
+    (block) => isStruct(block.props) && Object.hasOwn(block.props.fields, "detectCredentials"),
+  )
+
+  for (const block of detecting)
+    it(`${block.name}: refuses a prefix no provider reads, and a second block, and takes a good prefix`, () => {
+      for (const prefix of ["", "prod_", "PROD", "1PROD_", "MY-APP_", "{{ .inputs.c }}"])
+        expect({ prefix, issue: issues(block, [{ env: { prefix } }]) }).toEqual({
+          prefix,
+          issue: expect.stringContaining("a prefix is upper-case letters, digits and `_`"),
+        })
+      expect(issues(block, [{ env: { prefix: "PROD_" } }])).toBeUndefined()
+      expect(issues(block, [{ block: "a" }, "env"])).toBeUndefined()
+      expect(issues(block, [{ block: "a" }, { block: "b" }])).toContain(
+        "it names more than one block",
+      )
+    })
 })

@@ -950,6 +950,34 @@ describe("a block's frame, as the engine has the block", () => {
     expect([said("success"), said("warning")]).toEqual(["Up to date", "Done, with warnings"])
   })
 
+  it("says its block's own words after a warning and after a failure the run found, and keeps the frame's for a script's exit code and a run that broke", () => {
+    const labels = {
+      run: "Scan",
+      running: "Scanning",
+      warning: "Some are old.",
+      failure: "Fix what is marked.",
+    }
+    const said = (status: Record<string, unknown>) =>
+      /<p class="block-status">(.*?)<\/p>/.exec(
+        page(followingViews(view("setup", status, { labels })), placed({ id: "setup" })),
+      )?.[1]
+    const failed = (error: Record<string, unknown>) =>
+      said({ _tag: "Failed", error: { _tag: "TaskFailed", message: "why", ...error } })
+    expect([
+      said({ _tag: "Done", outcome: "warning" }),
+      said({ _tag: "Done", outcome: "warning", exitCode: 2 }),
+      failed({ verdict: true }),
+      failed({ exitCode: 1 }),
+      failed({}),
+    ]).toEqual([
+      "Some are old.",
+      "Done, with warnings: exit code 2 keeps the outputs, and the blocks after it can run.",
+      "Fix what is marked.",
+      "Fix what is marked.",
+      "Failed: why",
+    ])
+  })
+
   it("says a block cancelled after a done run gives that run's outputs to the blocks that read it, and may have changed things", () => {
     const cancelled = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
     const shown = (fields: Record<string, unknown>) =>
@@ -1006,6 +1034,11 @@ describe("a block's frame, as the engine has the block", () => {
         undefined,
         "Its configuration has errors, so it doesn&#x27;t run.",
       ])
+    })
+
+    it("says its failure message for a failure that is what the run found, with no exit code", () => {
+      const error = { _tag: "TaskFailed", message: "Tools to install: jq.", verdict: true }
+      expect(statusOf({ _tag: "Failed", error })).toBe("Not deployed: see the log")
     })
 
     it("keeps the frame's words for a failure its script's exit code didn't make: a cancel, a time limit, Runbooks' own", () => {
@@ -3247,7 +3280,7 @@ describe("a task's default view", () => {
     expect(held.bar.length).toBeGreaterThan(0)
   })
 
-  it("holds the room of its status line, unseen, while a block that folds its log has none to draw, and draws it as it was for a block that doesn't", () => {
+  it("holds the room of its status line, empty and live, while a block that folds its log has none to draw, and draws it as it was for a block that doesn't", () => {
     const drawn = (status: Record<string, unknown>, folds?: string[]) => {
       cleanup()
       render(
@@ -3265,8 +3298,9 @@ describe("a task's default view", () => {
       return Array.from(
         globalThis.document.querySelectorAll<HTMLElement>(".block > .block-status"),
         (line) =>
-          line.getAttribute("aria-hidden") === "true" &&
-          line.style.visibility === "hidden" &&
+          line.getAttribute("aria-live") === "polite" &&
+          line.getAttribute("aria-hidden") === null &&
+          line.getAttribute("style") === null &&
           line.textContent === "\u00a0"
             ? "held"
             : line.textContent,

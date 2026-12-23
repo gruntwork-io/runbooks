@@ -1,15 +1,20 @@
-import { Effect, Option, Result, Schema, Semaphore } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import { join } from "node:path"
 import type { GitLabTokenType } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
-import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+import type { ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import { readYamlData } from "../../document/yamlData.ts"
-import { buildCliEnv } from "../git/cli-token.ts"
-import type { CliEnvOverrides } from "../git/cli-token.ts"
-import { DEFAULT_GITLAB_HOST, envTokenHost, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
+import {
+  DEFAULT_GITLAB_HOST,
+  envTokenHost,
+  GITLAB_TOKEN_ENV_VARS,
+  PREFIXED_GITLAB_TOKEN_ENV_VARS,
+  tryNormalizeGitLabBaseUrl,
+} from "../git/gitlab-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
-import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
+import { type GlabPermit, runGlab, withGlab } from "../vcs/forgeCli.ts"
+import { ENV_PREFIX_PATTERN } from "@runbooks/blocks-core/given"
 import { errorMessage } from "../../errors/message.ts"
 
 const GLAB_CLI_TIMEOUT_MS = 5_000
@@ -18,37 +23,9 @@ const GLAB_STATUS_TIMEOUT_MS = 10_000
 
 const OAUTH_STALENESS_MARGIN_MS = 60_000
 
-/** Each name is also in VCS_TOKEN_ENV_VARS, which the cold-read child strips. */
-export const GITLAB_TOKEN_ENV_VARS = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"] as const
-
-const PREFIXED_GITLAB_TOKEN_ENV_VARS = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN"] as const
-
 /** As glab does, an empty variable counts as unset. */
 const isSetEnvVar = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0
-
-/** Every glab spawn runs with these, NO_PROMPT unset and never set: glab deprecates it, and warns on stdout ahead of what is parsed. */
-export const GLAB_ENV_OVERRIDES: CliEnvOverrides = {
-  unset: [...GITLAB_TOKEN_ENV_VARS, "NO_PROMPT"],
-  set: {
-    GLAB_CHECK_UPDATE: "false",
-    GLAB_SEND_TELEMETRY: "false",
-    GLAB_NO_PROMPT: "true",
-    NO_COLOR: "1",
-  },
-}
-
-// Every glab spawn for a host holds its permit: glab rewrites config.yml with no file lock.
-const glabHostSemaphores = new Map<string, Semaphore.Semaphore>()
-
-const glabSemaphoreFor = (host: string): Semaphore.Semaphore => {
-  let semaphore = glabHostSemaphores.get(host)
-  if (!semaphore) {
-    semaphore = Semaphore.makeUnsafe(1)
-    glabHostSemaphores.set(host, semaphore)
-  }
-  return semaphore
-}
 
 export const detectTokenType = (token: string): GitLabTokenType =>
   token.startsWith("glpat-") ? "pat" : "unknown"
@@ -89,24 +66,6 @@ export type GlabCliRead =
   | { readonly kind: "not-installed" }
   | { readonly kind: "oauth-stale" }
 
-interface GlabRunResult {
-  readonly exitCode: number
-  readonly stdout: string[]
-  readonly stderr: string[]
-}
-
-const runGlab = (
-  args: string[],
-  timeoutMs: number,
-): Effect.Effect<GlabRunResult, unknown, ProcessSpawner | Environment> =>
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const environment = yield* Environment
-    const childEnv = buildCliEnv(yield* environment.getAll(), GLAB_ENV_OVERRIDES)
-    const proc = yield* spawner.spawn("glab", args, { env: childEnv })
-    return yield* collectOutput(proc, timeoutMs)
-  }).pipe(Effect.scoped)
-
 const isSpawnEnoent = (err: unknown): boolean => {
   const cause = (err as { cause?: unknown })?.cause
   const code = (cause as { code?: unknown })?.code
@@ -117,14 +76,15 @@ const isSpawnEnoent = (err: unknown): boolean => {
 export const detectCliCredentialsForHost = (
   host: string,
 ): Effect.Effect<GlabCliRead, never, ProcessSpawner | Environment> =>
-  glabSemaphoreFor(host).withPermits(1)(readTokenRun(host))
+  withGlab((glab) => readTokenRun(glab, host))
 
 const readTokenRun = (
+  glab: GlabPermit,
   host: string,
 ): Effect.Effect<GlabCliRead, never, ProcessSpawner | Environment> =>
   Effect.gen(function* () {
     const result = yield* Effect.result(
-      runGlab(["config", "get", "token", "--host", host], GLAB_CLI_TIMEOUT_MS),
+      runGlab(glab, ["config", "get", "token", "--host", host], GLAB_CLI_TIMEOUT_MS),
     )
     if (result._tag === "Failure") {
       return isSpawnEnoent(result.failure)
@@ -143,10 +103,10 @@ const readTokenRun = (
   })
 
 /** `glab auth status` refreshes a stale OAuth token and rewrites config.yml. */
-const authStatusRun = (host: string) =>
+const authStatusRun = (glab: GlabPermit, host: string) =>
   Effect.gen(function* () {
     const result = yield* Effect.result(
-      runGlab(["auth", "status", "--hostname", host], GLAB_STATUS_TIMEOUT_MS),
+      runGlab(glab, ["auth", "status", "--hostname", host], GLAB_STATUS_TIMEOUT_MS),
     )
     return result._tag === "Success" && result.success.exitCode === 0
   })
@@ -157,21 +117,22 @@ export const readGlabTokenForHost = (
 ): Effect.Effect<GlabCliRead, never, ProcessSpawner | Environment | FileSystem> =>
   Effect.gen(function* () {
     const meta = yield* detectHostMeta(host)
+    const expiry = meta?.oauth2ExpiryDate
     const stale =
       meta?.isOAuth2 === true &&
-      meta.oauth2ExpiryDate !== undefined &&
-      meta.oauth2ExpiryDate.getTime() < now().getTime() + OAUTH_STALENESS_MARGIN_MS
+      expiry !== undefined &&
+      (expiry === "unreadable" || expiry.getTime() < now().getTime() + OAUTH_STALENESS_MARGIN_MS)
 
     if (!stale) {
       return yield* detectCliCredentialsForHost(host)
     }
 
-    return yield* glabSemaphoreFor(host).withPermits(1)(
+    return yield* withGlab((glab) =>
       Effect.gen(function* () {
-        if (!(yield* authStatusRun(host))) {
+        if (!(yield* authStatusRun(glab, host))) {
           return { kind: "oauth-stale" } as const
         }
-        const read = yield* readTokenRun(host)
+        const read = yield* readTokenRun(glab, host)
         return read.kind === "token" || read.kind === "not-installed"
           ? read
           : ({ kind: "oauth-stale" } as const)
@@ -255,7 +216,7 @@ export function parseGlabToken(
 
 export interface GlabHostMeta {
   readonly isOAuth2: boolean
-  readonly oauth2ExpiryDate?: Date | undefined
+  readonly oauth2ExpiryDate?: Date | "unreadable" | undefined
   readonly useKeyring: boolean
   readonly apiProtocol?: string | undefined
 }
@@ -263,11 +224,39 @@ export interface GlabHostMeta {
 const asBool = (value: boolean | string | undefined): boolean =>
   value === true || (typeof value === "string" && value.trim().toLowerCase() === "true")
 
-/** glab writes the expiry as Go's time.Time.String(): `2006-01-02 15:04:05.999999999 -0700 MST`. */
+const RFC822 =
+  /^(\d{2}) ([A-Za-z]{3}) (\d{2}) (\d{2}):(\d{2}) (?:([+-])(\d{2})(\d{2})?|([A-Za-z]+))$/
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+const UTC_ZONES: ReadonlySet<string> = new Set(["UTC", "GMT", "UT", "Z"])
+
+/** glab writes this machine's own zone abbreviation, so any but UTC's is local time: Date reads CST as America's only. */
+const parseRfc822 = (match: RegExpMatchArray): Date | undefined => {
+  const [, dd, mon = "", yy, hh, mm, sign, offsetHours, offsetMinutes = "0", zone] = match
+  const month = MONTHS.indexOf(mon)
+  const [year, day, hour, minute] = [2000 + Number(yy), Number(dd), Number(hh), Number(mm)]
+  const utc = new Date(Date.UTC(year, month, day, hour, minute))
+  const rolledOver =
+    utc.getUTCMonth() !== month ||
+    utc.getUTCDate() !== day ||
+    utc.getUTCHours() !== hour ||
+    utc.getUTCMinutes() !== minute
+  if (rolledOver) return undefined
+  if (sign !== undefined) {
+    const offset = Number(offsetHours) * 60 + Number(offsetMinutes)
+    return new Date(utc.getTime() - (sign === "-" ? -offset : offset) * 60_000)
+  }
+  return UTC_ZONES.has(zone!) ? utc : new Date(year, month, day, hour, minute)
+}
+
+/** glab writes RFC 3339, or RFC 822 up to 1.91; Go's `time.Time.String()` is read too. */
 export function parseGlabExpiry(value: unknown): Date | undefined {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value
   if (typeof value !== "string" || value.trim().length === 0) return undefined
   const raw = value.trim()
+  const rfc822 = raw.match(RFC822)
+  if (rfc822) return parseRfc822(rfc822)
   const goMatch = raw.match(
     /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?\s*([+-]\d{2}):?(\d{2})?(?:\s+\S+)?$/,
   )
@@ -280,11 +269,16 @@ export function readGlabHostMeta(yamlContent: string, host: string): GlabHostMet
   return hostMetaFromConfig(parseGlabConfig(yamlContent), host)
 }
 
+const readExpiry = (value: string | Date | undefined): GlabHostMeta["oauth2ExpiryDate"] => {
+  if (value === undefined || (typeof value === "string" && value.trim() === "")) return undefined
+  return parseGlabExpiry(value) ?? "unreadable"
+}
+
 const hostMetaFromConfig = (parsed: GlabConfig, host: string): GlabHostMeta => {
   const entry = parsed.hosts?.[host]
   return {
     isOAuth2: asBool(entry?.is_oauth2),
-    oauth2ExpiryDate: parseGlabExpiry(entry?.oauth2_expiry_date),
+    oauth2ExpiryDate: readExpiry(entry?.oauth2_expiry_date),
     useKeyring: asBool(entry?.use_keyring) || asBool(parsed.use_keyring),
     apiProtocol: entry?.api_protocol?.trim().toLowerCase() || undefined,
   }

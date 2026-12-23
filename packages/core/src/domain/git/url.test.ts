@@ -5,8 +5,12 @@ import {
   isPlainHttpRemoteUrl,
   sameHttpOrigin,
   stripUrlCredentials,
+  withGitConfig,
   withGitHttpAuth,
+  withVariables,
 } from "./url.ts"
+import type { GitEnvironment } from "../../services/GitClient.ts"
+import { gitSpawnEnv } from "./env.ts"
 
 const TOKEN = "ghp_TESTTOKEN1234567890"
 
@@ -211,5 +215,28 @@ describe("sameHttpOrigin", () => {
     expect(sameHttpOrigin("ssh://git@github.com/a.git", "ssh://git@github.com/a.git")).toBe(false)
     expect(sameHttpOrigin("git@github.com:a/b.git", "https://github.com/a/b.git")).toBe(false)
     expect(sameHttpOrigin("", "")).toBe(false)
+  })
+})
+
+describe("a GitEnvironment", () => {
+  it("is what gitSpawnEnv built, or that with variables added by url.ts, and no plain record or spread copy of one", () => {
+    const built = gitSpawnEnv({}, "linux")
+    const start = (env: GitEnvironment) => env
+    const { ...copy } = built
+    const more: Record<string, string> = { GIT_CONFIG_COUNT: "0" }
+    // @ts-expect-error a plain record has no guard
+    start({ PATH: "/usr/bin" })
+    // @ts-expect-error a copy may leave a guard out
+    start(copy)
+    // @ts-expect-error a variable added by hand could replace a guard
+    start({ ...copy, GIT_CONFIG_COUNT: "0" })
+    // @ts-expect-error a record spread over it could replace any guard
+    start({ ...copy, ...more })
+    for (const env of [
+      withGitConfig(built, [["core.quotePath", "true"]]),
+      withGitHttpAuth(built, "https://github.com/acme/infra", "fake-token"),
+      withVariables(built, { GIT_AUTHOR_NAME: "Someone" }),
+    ])
+      expect(start(env)).toMatchObject({ GIT_TERMINAL_PROMPT: "0" })
   })
 })

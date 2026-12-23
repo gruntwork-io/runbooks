@@ -68,6 +68,9 @@ export type BehaviourChange =
   | "clonedTemplate"
   | "dirPickerRepository"
   | "celebratesOnce"
+  | "cliTokenFiles"
+  | "signInPrefix"
+  | "signInIds"
 
 interface Change {
   readonly before: string
@@ -491,6 +494,30 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after: "Confetti once a session, the first time a Finish block passes",
     unpinned:
       "No baseline fixture runs a passed Finish again. packages/app-renderer/src/live.test.ts tests the new behaviour.",
+  },
+  cliTokenFiles: {
+    before:
+      "When gh or glab isn't installed, GitAuth and a runbook opened from a URL take the token in gh's hosts.yml or glab's config.yml",
+    after:
+      "Neither takes a token from those files: Runbooks asks the tool, which must be installed, and reads the files only for the hosts they name",
+    unpinned:
+      "No baseline fixture or old e2e spec has either file. packages/platform-node/src/layers/VcsCredentialsLive.test.ts and packages/core/src/domain/gitAuth/live.test.ts test it.",
+  },
+  signInPrefix: {
+    before:
+      "A sign-in block refuses a prefix such as prod_ in detectCredentials once it looks for a login, and a test file's env_prefix is any text",
+    after:
+      "Each is a configuration error when the runbook or its test file opens: a prefix is upper-case letters, digits and _, starting with a letter and ending with _",
+    unpinned:
+      "No baseline fixture or old e2e spec writes another kind: testdata/ has PROD_, CI_ and RUNBOOKS_TEST_. blocks/index.test.ts tests each sign-in block, and packages/cli/src/testFile.test.ts env_prefix.",
+  },
+  signInIds: {
+    before:
+      "A wrong ssoAccountId or tenantId, such as an account ID with a digit missing, fails as the person signs in. An ssoAccountId is ignored without ssoRoleName, and in any login but an AWS SSO one",
+    after:
+      "It is a configuration error when the runbook opens: an account ID is 12 digits, and a tenant ID is a GUID or a domain name. One that reads a value is checked once it is filled",
+    unpinned:
+      "No baseline fixture or old e2e spec writes one: testdata/feature-demos/azure-auth fills its tenantId from a form, and nothing in testdata/ sets ssoAccountId. blocks/aws-auth/block.test.ts and blocks/azure-auth/block.test.ts test it.",
   },
 }
 

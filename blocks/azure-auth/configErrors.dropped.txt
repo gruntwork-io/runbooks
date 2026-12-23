@@ -1,0 +1,27 @@
+AzureAuth own cloud HTTPS titled
+AzureAuth own cloud httpTemplateLong titled
+AzureAuth own cloud httpTemplateMarked titled
+AzureAuth own defaultTab HTTPS titled
+AzureAuth own defaultTab httpTemplateLong titled
+AzureAuth own defaultTab httpTemplateMarked titled
+AzureAuth own subscriptionId HTTPS titled
+AzureAuth own subscriptionId http titled
+AzureAuth own subscriptionId httpTemplateLong titled
+AzureAuth own subscriptionId httpTemplateMarked titled
+AzureAuth own subscriptionId long titled
+AzureAuth own subscriptionId text titled
+AzureAuth own tenantId HTTPS titled
+AzureAuth own tenantId httpTemplateLong titled
+AzureAuth own tenantId httpTemplateMarked titled
+AzureAuth own title HTTPS
+AzureAuth own title http
+AzureAuth own title httpTemplateLong
+AzureAuth own title httpTemplateMarked
+AzureAuth own title long
+AzureAuth own title text
+AzureAuth shared description HTTPS titled
+AzureAuth shared description http titled
+AzureAuth shared description httpTemplateLong titled
+AzureAuth shared description httpTemplateMarked titled
+AzureAuth shared description long titled
+AzureAuth shared description text titled

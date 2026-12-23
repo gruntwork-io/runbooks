@@ -50,7 +50,13 @@ import {
 import { Environment, type EnvironmentShape } from "../../services/Environment.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { GitError, type OutputTooLarge, SpawnError } from "../../errors/index.ts"
-import { sameHttpOrigin, stripUrlCredentials, withGitConfig, withGitHttpAuth } from "./url.ts"
+import {
+  sameHttpOrigin,
+  stripUrlCredentials,
+  withGitConfig,
+  withGitHttpAuth,
+  withVariables,
+} from "./url.ts"
 import {
   CONFIG_READ_TIMEOUT_MS,
   GITLINK_CONCURRENCY,
@@ -73,6 +79,7 @@ import {
   stoppedReading,
   userValue,
 } from "./env.ts"
+import { ended, lastLineOf } from "./failure.ts"
 import { namedWord } from "../exec/blockEnv.ts"
 import { quoted } from "../vcs/forge-failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
@@ -84,7 +91,7 @@ import { isPathName } from "./pathEntries.ts"
 interface GitSpawnerShape {
   readonly spawn: (
     args: ReadonlyArray<string>,
-    options: SpawnOptions & { readonly env: Record<string, string | undefined> },
+    options: SpawnOptions & { readonly env: GitEnvironment },
   ) => Effect.Effect<SpawnedProcess, GitError | SpawnError, Scope.Scope>
 }
 
@@ -95,7 +102,7 @@ const spawnsGit = (spawner: ProcessSpawnerShape, program: string): GitSpawnerSha
 })
 
 const withGit = <A>(
-  env: Record<string, string | undefined>,
+  env: GitEnvironment,
   args: ReadonlyArray<string>,
   command: string,
   cwd: string | undefined,
@@ -273,11 +280,7 @@ const envIn = (
   cwd: string,
   inherited: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
-): Effect.Effect<
-  Record<string, string | undefined>,
-  GitError | SpawnError,
-  GitSpawner | FileSystem
-> =>
+): Effect.Effect<GitEnvironment, GitError | SpawnError, GitSpawner | FileSystem> =>
   Effect.map(
     Effect.all([
       readConfig(inherited, platform, cwd),
@@ -289,9 +292,6 @@ const envIn = (
         repoCommandOverrides([...entries, ...submodules], inherited.GIT_SSH),
       ),
   )
-
-/** `env` as a GitEnvironment: only the owner builds one. */
-const built = (env: Record<string, string | undefined>) => env as GitEnvironment
 
 interface Deps {
   readonly git: GitSpawnerShape
@@ -351,13 +351,12 @@ const subcommandOf = (args: ReadonlyArray<string>): string =>
 const durationText = (ms: number): string =>
   ms < 120_000 ? `${ms / 1_000} seconds` : `${ms / 60_000} minutes`
 
-/** A caller's `env` builds on repoEnv, so PATH, HOME, SSH_AUTH_SOCK, the no-prompt guards and the repository-config guards survive. */
 function gitOutput(
   deps: Deps,
   args: string[],
   cwd: string,
   stdin?: string,
-  env?: Record<string, string | undefined>,
+  env?: GitEnvironment,
   limits: GitLimits = READING,
 ) {
   const run = Effect.gen(function* () {
@@ -405,7 +404,7 @@ function runGit(
   args: string[],
   cwd: string,
   stdin?: string,
-  env?: Record<string, string | undefined>,
+  env?: GitEnvironment,
   limits: GitLimits = READING,
 ) {
   return gitOutput(deps, args, cwd, stdin, env, limits).pipe(
@@ -511,7 +510,7 @@ function diffStats(deps: Deps, repoPath: string, paths?: ReadonlyArray<string>) 
     diffArgs.push("--")
     const env = yield* repoEnv(deps, repoPath)
     const diffEnv = withGitConfig(
-      paths === undefined ? env : { ...env, ...LITERAL_PATHSPECS },
+      paths === undefined ? env : withVariables(env, LITERAL_PATHSPECS),
       NO_INDEX_REFRESH,
     )
     const outputs = yield* Effect.forEach(paths === undefined ? [[]] : pathRuns(paths), (run) =>
@@ -652,16 +651,13 @@ function makeGitClient(deps: Deps): GitClientShape {
               )
         const env = gitSpawnEnv(inherited, platform, sshCommand)
         const { auth } = options
-        return built(
-          auth === undefined ? env : withGitHttpAuth(env, auth.url, auth.token, auth.username),
-        )
+        return auth === undefined ? env : withGitHttpAuth(env, auth.url, auth.token, auth.username)
       }),
 
     environmentIn: (checkout, inherited) =>
       envIn(checkout, inherited, platform).pipe(
         Effect.provideService(GitSpawner, deps.git),
         Effect.provideService(FileSystem, deps.files),
-        Effect.map(built),
       ),
 
     start: (args, env) => deps.git.spawn(args, { env }),
@@ -998,16 +994,15 @@ function makeGitClient(deps: Deps): GitClientShape {
           args.push("--allow-empty")
         }
 
-        let env: Record<string, string | undefined> | undefined
+        let env: GitEnvironment | undefined
         if (options?.author && !(yield* hasConfiguredIdentity(deps, repoPath))) {
           const { name, email } = options.author
-          env = {
-            ...(yield* repoEnv(deps, repoPath)),
+          env = withVariables(yield* repoEnv(deps, repoPath), {
             GIT_AUTHOR_NAME: name,
             GIT_AUTHOR_EMAIL: email,
             GIT_COMMITTER_NAME: name,
             GIT_COMMITTER_EMAIL: email,
-          }
+          })
         }
 
         yield* runGit(deps, args, repoPath, undefined, env, WRITING)
@@ -1016,7 +1011,7 @@ function makeGitClient(deps: Deps): GitClientShape {
 }
 
 const checkGitVersion = (
-  env: Record<string, string | undefined>,
+  env: GitEnvironment,
 ): Effect.Effect<void, GitError | SpawnError, GitSpawner> =>
   Effect.gen(function* () {
     const { exitCode, stdout, stderr } = yield* withGit(
@@ -1030,20 +1025,12 @@ const checkGitVersion = (
     const version = found === null ? null : parseVersion(found)
     const needs = `Runbooks needs Git ${MINIMUM_GIT_VERSION} or later`
     if (found === null || version === null) {
-      const said = quoted(
-        exitCode === 0
-          ? ""
-          : (stderr
-              .split("\n")
-              .filter((line) => line.trim() !== "")
-              .at(-1) ?? ""),
-        undefined,
-      )
+      const said = exitCode === 0 ? "" : quoted(lastLineOf({ stderr }), undefined)
       return yield* stopped(
         GIT_VERSION_CHECK,
         said === ""
           ? `${needs}, and could not read the version of the git it found.`
-          : `Runbooks could not read the version of the git it found: ${said}${/[.!?…]$/.test(said) ? "" : "."}`,
+          : `Runbooks could not read the version of the git it found${ended(said)}`,
       )
     }
     if (compareVersions(version, parseVersion(MINIMUM_GIT_VERSION) ?? []) < 0)
@@ -1073,7 +1060,7 @@ const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape)
       gates.set(at, made)
       return made
     }
-    const checkedGitOnPathOf = (at: string | undefined, env: Record<string, string | undefined>) =>
+    const checkedGitOnPathOf = (at: string | undefined, env: GitEnvironment) =>
       gateOf(at).withPermits(1)(
         Effect.gen(function* () {
           const known = (yield* Ref.get(gitsThatPassed)).get(at)

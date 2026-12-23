@@ -71,6 +71,7 @@ const signIn = defineCredential({
   effects: ["network"],
   scope: "cloud",
   provider: "cloud",
+  taskProp: { name: "cloudAuthId", older: "signInId" },
   envNames: ["CLOUD_TOKEN"],
   outputs: () => ({}),
   request: () => ({
@@ -162,11 +163,8 @@ describe("propRows", () => {
       "envFrom",
       "env",
       "showWhenBlock",
-      "awsAuthId",
-      "googleAuthId",
-      "azureAuthId",
-      "githubAuthId",
-      "gitAuthId",
+      "signInId",
+      "cloudAuthId",
     ])
     expect(row(rows, "id")).toMatchObject({ type: "string", required: true, shown: false })
     expect(row(rows, "script")).toEqual({
@@ -192,7 +190,7 @@ describe("propRows", () => {
     expect(row(rows, "envFrom")).toMatchObject({ type: "string | string[]" })
     expect(row(rows, "title")).toMatchObject({ shown: true })
     expect(row(rows, "autoCollapse")).toMatchObject({ type: "boolean", default: "false" })
-    expect(row(rows, "githubAuthId")).toMatchObject({
+    expect(row(rows, "signInId")).toMatchObject({
       type: "string",
       required: false,
       description: expect.stringContaining("`envFrom`"),
@@ -478,10 +476,10 @@ describe("the registry's tables", () => {
       "env",
       "showWhenBlock",
       "awsAuthId",
-      "googleAuthId",
       "azureAuthId",
       "githubAuthId",
       "gitAuthId",
+      "googleAuthId",
     ])
     expect(row(rows, "id")).toMatchObject({ required: true })
     expect(row(rows, "command")).toMatchObject({ type: "string", required: false, shown: false })

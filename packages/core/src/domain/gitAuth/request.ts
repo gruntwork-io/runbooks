@@ -13,6 +13,9 @@ export const PROVIDER_LABELS: { readonly [P in GitProvider]: string } = {
   gitlab: "GitLab",
 }
 
+export const installCliNote = (providers: ReadonlyArray<GitProvider>): string =>
+  `(install ${providers.map((provider) => `the ${PROVIDER_LABELS[provider]} CLI`).join(" or ")} first if you don't have it)`
+
 export const LEVELS = { provider: "provider", host: "host" } as const
 
 export const METHODS = { oauth: "oauth", pat: "pat" } as const

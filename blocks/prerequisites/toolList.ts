@@ -17,18 +17,22 @@ export const Tool = Schema.Struct({
   name: Schema.String,
   description: Schema.optionalKey(Schema.String),
   version: Schema.optionalKey(Schema.String),
-  /** Set exactly when the tool has a `version` or the runbook gives them; `--version` when only a `version` is given. */
   versionArgs: Schema.optionalKey(Schema.Array(Schema.String.pipe(Schema.refine(isVersionArg)))),
   install: Schema.optionalKey(Schema.String),
   optional: Schema.Boolean,
-})
+}).check(
+  Schema.makeFilter((tool) =>
+    tool.version !== undefined && tool.versionArgs === undefined
+      ? "Expected a tool with a version to have its version arguments."
+      : undefined,
+  ),
+)
 export type Tool = typeof Tool.Type
 
 export const Requirement = Schema.Union([
   Schema.TaggedStruct("Tool", { tool: Tool }),
   Schema.TaggedStruct("AnyOf", {
-    /** Two or more, as the YAML reader requires. */
-    tools: Schema.Array(Tool),
+    tools: Schema.Array(Tool).check(Schema.isMinLength(2)),
     description: Schema.optionalKey(Schema.String),
     optional: Schema.Boolean,
   }),
@@ -36,8 +40,7 @@ export const Requirement = Schema.Union([
 export type Requirement = typeof Requirement.Type
 
 export const ToolList = Schema.Struct({
-  /** At least one, as the YAML reader requires. */
-  requirements: Schema.Array(Requirement),
+  requirements: Schema.Array(Requirement).check(Schema.isMinLength(1)),
 })
 export type ToolList = typeof ToolList.Type
 

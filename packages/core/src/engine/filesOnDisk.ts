@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { Schema } from "effect"
+import { Order, Schema } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import type { FileFact } from "../document/files.ts"
@@ -121,7 +121,7 @@ export function filesOnDiskOf(
     const was = held.get(path)
     return now === undefined || sameFact(was, now) ? [] : changesAt(path, was, now)
   })
-  const sorted = [...changes].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  const sorted = [...changes].sort(Order.mapInput(Order.String, ({ path }) => path))
   const { files, truncated } = bounded(sorted)
   const [first, ...rest] = files
   if (first === undefined) return undefined

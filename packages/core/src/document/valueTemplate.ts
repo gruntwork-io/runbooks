@@ -89,6 +89,14 @@ export function* actionSpans(text: string): Generator<ActionSpan | UnclosedActio
   }
 }
 
+export const holdsAction = (text: string): boolean => text.includes("{{")
+
+/** Either end of an action, closed or not. */
+export const holdsBraces = (text: string): boolean => holdsAction(text) || text.includes("}}")
+
+/** The text as a template that renders it, its braces and all. */
+export const escapedActions = (text: string): string => text.replaceAll("{{", '{{ "{{" }}')
+
 export function maskActions(text: string, mask: string): string {
   let masked = ""
   let at = 0
@@ -762,6 +770,14 @@ export const REFERENCE_PATTERN =
   /\.inputs\.([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)|\.outputs\.([a-zA-Z0-9_-]+)\.(\w+)/g
 const INPUT = /^\.inputs((?:\.[A-Za-z0-9_-]+)+)$/
 const OUTPUT = /^\.outputs\.([A-Za-z0-9_-]+)\.(\w+)$/
+
+export function outputNamed(
+  code: string,
+): { readonly block: string; readonly key: string } | undefined {
+  const [, block, key] = OUTPUT.exec(code) ?? []
+  return block === undefined || key === undefined ? undefined : { block, key }
+}
+
 const NAMED = /^\.([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z0-9_-]+)*)$/
 const OPERANDS: Record<ValueNames, string> = {
   inputs: String.raw`(\.(?:inputs|outputs)\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`,

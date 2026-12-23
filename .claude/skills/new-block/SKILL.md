@@ -62,7 +62,7 @@ Each file a block may have, and the block that shows it best:
 
 `name` is the tag. `since` is the release after the latest one `gh release list --limit 1` prints.
 
-A task's buttons take their words from its `labels` (`TaskLabels` in `blocks/core/contract.ts`): `run` and `running` where "Run" doesn't say what it does, and `reset` for a button that sends the engine's reset once a run has ended, as Command's "Reset" and GitClone's "Clone again". The window draws a reset only where the block names one; with none, only an agent or the CLI can reset it. Name one where a person needs to start over, and always for a task with `staysDone`: once it passes it offers no run until a reset, so without one its person has no way back. "every task a pass leaves done" in `blocks/index.test.ts` fails a task in your testdata that stays done and names none.
+A task's buttons take their words from its `labels` (`TaskLabels` in `blocks/core/contract.ts`): `run` and `running` where "Run" doesn't say what it does (`running` ends in no dots: the window adds them), `done`, `warning` and `failure` where its status line should say more than "Done", "Done, with warnings" or the failure's message, and `reset` for a button that sends the engine's reset once a run has ended, as Command's "Reset" and GitClone's "Clone again". The window draws a reset only where the block names one; with none, only an agent or the CLI can reset it. Name one where a person needs to start over, and always for a task with `staysDone`: once it passes it offers no run until a reset, so without one its person has no way back. "every task a pass leaves done" in `blocks/index.test.ts` fails a task in your testdata that stays done and names none.
 
 Check:
 
@@ -151,7 +151,9 @@ Test as the nearest block of its class does, through its public interface:
 - `blocks/<name>/View.test.tsx`: what the view draws from its props (`renderToStaticMarkup`), and in a page from `@runbooks/ui/test-dom` what it does on a click (`blocks/admonition/View.test.tsx`).
 - `blocks/<name>/cli.test.ts`, for a task that runs a process: `runbooks test` on its fixtures with a real shell (`blocks/check/cli.test.ts`).
 
-No check requires these files. The coverage matrix does require each cell of the block's row to be covered:
+No check requires these files. `bun test scripts/author-text/configErrors.test.ts` writes each prop of the block wrong, and expects a message for each. A case that gives none fails it by name: give the prop a check that reports it, or, where every value is right, list the case in `blocks/<name>/configErrors.dropped.txt`, one name a line, sorted, as the test prints it.
+
+The coverage matrix does require each cell of the block's row to be covered:
 
 ```bash
 bun test --isolate blocks/<name>  # "0 fail" and no "error" line
@@ -165,6 +167,7 @@ A cell no fixture covers (often Reset, Reload or Trust) takes a test named in `b
 Skip this step for any other class.
 
 - Its `provider` is served one of two ways. A plugin from gruntwork-io/runbooks-plugins speaks the credential protocol (`plugin/credential.schema.json`, `plugin/base.schema.json`; the client is `packages/core/src/credential/plugin.ts`): its binary is pinned in `resources/plugins.lock` by `just bump-plugins <version>`, and the block adds `blocks/<name>/fake.ts` and its line in `blocks/fakes.ts`, which a run from source signs in against with `RUNBOOKS_FAKE_CREDENTIALS=1`. An in-process provider adds `blocks/<name>/inProcess.ts` (`InProcessForms` in `packages/core/src/credential/inProcess.ts`) and its line in `blocks/inProcess.ts`.
+- A sign-in block reads its text props with `given` or `givenOf` (`blocks/core/given.ts`) and its `detectCredentials` with `detectSources` (`packages/core/src/credential/detectSources.ts`): `blocks/index.test.ts` holds it to both.
 - The credential blocks stay consistent: AGENTS.md says a change to one is weighed for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/`. A new one is weighed against all of them: its methods, detection sources, pins, outputs and words match theirs unless the PR says why not. They share the auth view (`packages/app-renderer/src/authView.tsx`), the lifecycle (`packages/core/src/credential/lifecycle.ts`) and the engine's state machine for it (`packages/core/src/engine/credentialMachine.ts`).
 
 Check:

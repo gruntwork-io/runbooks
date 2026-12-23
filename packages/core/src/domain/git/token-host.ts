@@ -9,11 +9,19 @@ import {
 } from "./github-host.ts"
 import {
   DEFAULT_GITLAB_HOST,
+  GITLAB_TOKEN_ENV_VARS,
   tryNormalizeGitLabBaseUrl,
   tryNormalizeGitLabHost,
 } from "./gitlab-host.ts"
 
 export type TokenProvider = "github" | "gitlab"
+
+/** Every variable gh and glab read a token from. */
+export const FORGE_TOKEN_ENV_VARS = [
+  ...GITHUB_TOKEN_ENV_VARS,
+  ...GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
+  ...GITLAB_TOKEN_ENV_VARS,
+] as const
 
 export const TOKEN_NAMES = {
   github: GITHUB_TOKEN_ENV_VARS,

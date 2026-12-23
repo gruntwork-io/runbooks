@@ -75,8 +75,6 @@ export interface VcsCredentialsShape {
   readonly detectProvider: (host: string) => Effect.Effect<VcsProvider | undefined>
 
   readonly cliStatus: () => Effect.Effect<VcsCliStatusInfo>
-
-  readonly invalidateCache: () => Effect.Effect<void>
 }
 
 export class VcsCredentials extends Context.Service<VcsCredentials, VcsCredentialsShape>()(

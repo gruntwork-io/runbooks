@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 import { brotliDecompress } from "node:zlib"
 import { Schema } from "effect"
@@ -167,7 +168,7 @@ export async function loadWasm(
   const read = async () => {
     Object.assign(globalThis, { fs: GO_FS })
     withPosixProcess(process)
-    await import(wasmExecPath)
+    await import(pathToFileURL(wasmExecPath).href)
     return decompress(await fs.readFile(wasmPath))
   }
   const decompressed = await read().catch((err: unknown) => {

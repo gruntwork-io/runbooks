@@ -55,7 +55,6 @@ const isDate = (source: string): boolean => {
   at.setUTCFullYear(year, month - 1, day)
   return (
     at.getUTCMonth() === month - 1 &&
-    at.getUTCDate() === day &&
     Math.max(hour, spacedHour) < 24 &&
     Math.max(minute, spacedMinute) < 60 &&
     Math.max(second, spacedSecond) < 60 &&

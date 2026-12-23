@@ -212,9 +212,9 @@ describe("a block named with a hyphen in the runbook and an underscore in the te
   const read = (text: string) => decode(text, spelled).message
 
   it("holds a step to its block's kind, whichever way the step spells the id", () => {
-    expect(read(withSteps("- block: my_git\n  env_prefix: X"))).toBeUndefined()
-    expect(read(withSteps("- block: my-git\n  env_prefix: X"))).toBeUndefined()
-    expect(read(withSteps("- block: build-it\n  env_prefix: X"))).toContain(
+    expect(read(withSteps("- block: my_git\n  env_prefix: X_"))).toBeUndefined()
+    expect(read(withSteps("- block: my-git\n  env_prefix: X_"))).toBeUndefined()
+    expect(read(withSteps("- block: build-it\n  env_prefix: X_"))).toContain(
       'A step for <Run> "build-it" cannot have env_prefix',
     )
     expect(read(withSteps("- block: my_config\n  expect: ready"))).toContain(
@@ -335,6 +335,12 @@ describe("runbook_test.yml", () => {
     expect(
       decode(withSteps("- block: publish\n  expect: skip\n  assertions: []")).message,
     ).toContain('A step for <Publish> "publish" cannot have assertions')
+  })
+
+  it("refuses an env_prefix no provider reads, at its line", () => {
+    expect(decode(withSteps("- block: git\n  env_prefix: ci_")).message).toBe(
+      "runbook_test.yml:6:9: tests[0].steps[0].env_prefix: a prefix is upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as PROD_",
+    )
   })
 
   it("refuses a second env_prefix for a block in one test case, at its line: the block's detection starts once", () => {
@@ -461,7 +467,7 @@ describe("runbook_test.yml", () => {
 
   it("knows a block by its id as written and as templates write it", () => {
     expect(decode(withSteps("- block: build_it\n  expect: warn")).message).toBeUndefined()
-    expect(decode(withSteps("- block: build_it\n  env_prefix: X")).message).toContain(
+    expect(decode(withSteps("- block: build_it\n  env_prefix: X_")).message).toContain(
       'A step for <Run> "build_it" cannot have env_prefix',
     )
   })
