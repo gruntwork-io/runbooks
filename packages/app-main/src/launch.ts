@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Cause, Effect, Layer, Queue } from "effect"
+import { Cause, Deferred, Effect, Layer, Queue } from "effect"
 import type { RpcClientError, RpcServer } from "effect/rpc"
 import { cutText } from "@runbooks/core/cut-text"
 import type { ConfigError } from "@runbooks/core/document/configError"
@@ -101,8 +101,8 @@ export interface Launch {
   readonly remote?: string
   /** A URL as it was given, which can hold a secret, where `argument` is its download. */
   readonly source?: string
-  /** Set on a launch that Try again runs once more. */
-  readonly retryOf?: number
+  /** Set on a launch that Try again runs once more, and done once the dialog it was in is closed. */
+  readonly retryOf?: Deferred.Deferred<void>
   /** A saved session to resume, as Switch Session does, in place of a runbook to open. */
   readonly session?: { readonly id: SessionId; readonly name: string; readonly path: string }
 }
@@ -323,7 +323,7 @@ const partsOf = (launch: Launch, notOpened: NotOpened): NotOpenedNotice => {
   const url = launch.remote ?? (given === undefined ? undefined : redactSourceCredentials(given))
   const clean = (text: string): string =>
     redactSecrets(
-      given === undefined ? text : text.replaceAll(given, redactSourceCredentials(given)),
+      given === undefined ? text : text.replaceAll(given, () => redactSourceCredentials(given)),
     )
   const rows = (errors: readonly [ConfigError, ...ConfigError[]]) => {
     const [first, ...others] = eachOnce(errors)
@@ -366,6 +366,7 @@ const partsOf = (launch: Launch, notOpened: NotOpened): NotOpenedNotice => {
 type Outcome =
   | { readonly _tag: "Opened"; readonly runbook: string; readonly shownChanged: boolean }
   | { readonly _tag: "NothingToResume" }
+  | { readonly _tag: "Stopped" }
   | NotOpened
 
 export const MAX_NOTICE_ERRORS = 10
@@ -526,6 +527,9 @@ export const openFromUrl = (
     }),
   )
 
+export const stopped = ({ retryOf }: Launch): boolean =>
+  retryOf !== undefined && Deferred.isDoneUnsafe(retryOf)
+
 const isDropped = (dropped: unknown): dropped is Dropped =>
   typeof dropped === "object" &&
   dropped !== null &&
@@ -577,10 +581,17 @@ export const remoteRunbooksLayer = (
     ),
   )
 
-const runbookOf = (argument: string, startedIn: string | undefined, clones: string) =>
+const runbookOf = (
+  argument: string,
+  startedIn: string | undefined,
+  clones: string,
+): Effect.Effect<string, LaunchProblem | RemoteSourceError, FileSystem | RemoteServices> =>
   isRemoteSource(argument)
     ? resolveRemoteRunbook(argument, clones)
     : findLaunchRunbook(argument, startedIn)
+
+const untilStopped = ({ retryOf }: Launch): Effect.Effect<undefined> =>
+  retryOf === undefined ? Effect.never : Effect.as(Deferred.await(retryOf), undefined)
 
 const openLaunch = (
   launch: Launch,
@@ -594,7 +605,13 @@ const openLaunch = (
   const shown = shownLaunch(launch)
   return Effect.gen(function* () {
     const runbook =
-      argument === undefined ? undefined : yield* runbookOf(argument, launch.startedIn, clones)
+      argument === undefined
+        ? undefined
+        : yield* Effect.raceFirst(
+            Effect.suspend(() => runbookOf(argument, launch.startedIn, clones)),
+            untilStopped(launch),
+          )
+    if (stopped(launch)) return { _tag: "Stopped" } satisfies Outcome
     if (runbook !== undefined && !isRunbookFile(runbook))
       return yield* Effect.fail<LaunchProblem>({ _tag: "NotARunbook", path: runbook })
     const client = yield* makeInProcessClient("person")
@@ -605,6 +622,7 @@ const openLaunch = (
       (argument !== undefined && isRemoteSource(argument)
         ? redactSourceCredentials(argument)
         : undefined)
+    if (stopped(launch)) return { _tag: "Stopped" } satisfies Outcome
     const result =
       launch.session === undefined
         ? yield* client.LaunchRunbook({
@@ -672,6 +690,8 @@ export const serveLaunch = (
             redactSecrets(outcome.runbook),
             openedBox(launch, outcome.runbook),
           )
+        case "Stopped":
+          return
         case "NothingToResume": {
           if (launch.retryOf === undefined) return
           const nothing = engineFailed(shownLaunch(launch), "there is no session to resume.")

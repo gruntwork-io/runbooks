@@ -6,6 +6,7 @@ import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
+import { type Said, StatusRegion } from "../announced.tsx"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
 
@@ -80,6 +81,11 @@ const textOf = (notice: LaunchNotice): string => {
   }
 }
 
+const tries = (notice: LaunchNotice | null): boolean =>
+  notice?._tag === "NotOpened" && notice.retry === "running"
+
+const COPIED: Said = { words: "Copied" }
+
 const copied = (from: string | undefined, { errors }: Invalid): string =>
   [
     ...(from === undefined ? [] : [from]),
@@ -127,8 +133,9 @@ function CopyErrors({ notice, reason }: { readonly notice: NotOpened; readonly r
         onClick={() => void copy(copied(notice.from, reason))}
       >
         {done ? <CheckIcon aria-hidden /> : <Copy aria-hidden />}
-        <span aria-live="polite">{done ? "Copied" : label}</span>
+        {done ? "Copied" : label}
       </Button>
+      <StatusRegion said={done ? COPIED : undefined} />
       {result?._tag === "NotCopied" ? (
         <span role="alert" className="self-center text-sm text-destructive">
           {`Not copied: ${result.reason}`}
@@ -141,7 +148,7 @@ function CopyErrors({ notice, reason }: { readonly notice: NotOpened; readonly r
 const giveFocusBack = (back: HTMLElement | null) => {
   if (back !== null && back !== document.body && back.isConnected)
     back.focus({ preventScroll: true })
-  else document.querySelector<HTMLElement>(".app-main button")?.focus({ preventScroll: true })
+  else document.querySelector<HTMLElement>(".welcome button")?.focus({ preventScroll: true })
 }
 
 export function CannotOpenDialog({
@@ -155,7 +162,7 @@ export function CannotOpenDialog({
 }) {
   // What it said, for as long as it fades out.
   const [last, setLast] = useState(notice)
-  if (notice !== null && notice !== last) setLast(notice)
+  const [said, setSaid] = useState<Said | undefined>(undefined)
   const [footer, setFooter] = useState<HTMLElement | null>(null)
   const retry = useRef<HTMLButtonElement>(null)
   const close = useRef<HTMLButtonElement>(null)
@@ -165,6 +172,13 @@ export function CannotOpenDialog({
   // A new dialog each time, as the palette is: one still fading out would get the backdrop over it.
   const [openings, setOpenings] = useState({ open, count: 0 })
   if (openings.open !== open) setOpenings({ open, count: openings.count + (open ? 1 : 0) })
+  if (notice !== null && notice !== last) {
+    setLast(notice)
+    // A screen reader reads the text itself as the dialog opens.
+    if (!openings.open) setSaid(undefined)
+    else if (!tries(notice) && (tries(last) || last === null || textOf(notice) !== textOf(last)))
+      setSaid({ words: textOf(notice) })
+  }
   useEffect(() => {
     if (!open || footer === null || footer.contains(document.activeElement)) return
     const answer = retries ? retry.current : close.current
@@ -197,10 +211,9 @@ export function CannotOpenDialog({
         <>
           <DialogHeader className="min-w-0 shrink-0">
             <DialogTitle className="leading-snug wrap-anywhere">{titleOf(shown)}</DialogTitle>
-            <DialogDescription aria-live="polite" className="wrap-anywhere">
-              {textOf(shown)}
-            </DialogDescription>
+            <DialogDescription className="wrap-anywhere">{textOf(shown)}</DialogDescription>
           </DialogHeader>
+          <StatusRegion said={said} />
           {shown._tag !== "NotOpened" ? null : (
             <>
               {shown.reason._tag === "Invalid" ? (

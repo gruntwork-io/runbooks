@@ -75,6 +75,7 @@ export function useRecentSessions(
   const [failed, setFailed] = useState<
     { readonly target: SavedSessionSummary; readonly notice: NotOpened } | undefined
   >(undefined)
+  const dismissed = useRef(false)
   const placeLost = useRef<number | undefined>(undefined)
   useLayoutEffect(() => {
     const place = placeLost.current
@@ -121,6 +122,7 @@ export function useRecentSessions(
     }
   }, [engine, requests])
   const resume = (target: SavedSessionSummary) => {
+    dismissed.current = false
     setSaid(undefined)
     setOpening(target.session)
     Effect.runFork(
@@ -128,6 +130,7 @@ export function useRecentSessions(
         Effect.flatMap((result) =>
           Effect.sync(() => {
             setOpening(undefined)
+            if (dismissed.current && result._tag !== "Switched") return
             const notice = result._tag === "Said" ? result.notOpened : undefined
             setFailed(notice && { target, notice })
             if (result._tag === "Switched") onOpened(result.session)
@@ -159,7 +162,10 @@ export function useRecentSessions(
     open,
     notOpened: failed?.notice ?? null,
     retry,
-    close: () => setFailed(undefined),
+    close: () => {
+      dismissed.current = true
+      setFailed(undefined)
+    },
   }
 }
 

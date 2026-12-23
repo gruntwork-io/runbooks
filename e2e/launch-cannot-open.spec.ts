@@ -7,6 +7,7 @@ import {
   dialogPicks,
   expect,
   INSECURE_SESSION_KEY,
+  openFileEvent,
   runbookHeading,
   sizeWindow,
   test,
@@ -253,6 +254,23 @@ test.describe("a runbook that can't be opened", () => {
     fs.writeFileSync(file, MENDED)
     await tryAgain(page).click()
     await expect(runbookHeading(page, "Mended")).toBeVisible()
+  })
+
+  test("takes the focus nowhere once closed when nothing in the runbook had it", async ({
+    launch,
+  }, testInfo) => {
+    const steps = `# Steps\n\n<Command id="a" command="true" />\n`
+    const { app, page } = await launch({ args: [write(testInfo, "steps/runbook.mdx", steps)] })
+    await expect(runbookHeading(page, "Steps")).toBeVisible()
+    await runbookHeading(page, "Steps").click()
+    await expect(page.locator("body")).toBeFocused()
+
+    await openFileEvent(app, write(testInfo, "other/runbook.mdx", BROKEN))
+    await expect(tryAgain(page)).toBeFocused()
+    await page.keyboard.press("Escape")
+
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(page.locator("body")).toBeFocused()
   })
 
   test("says, of the first of several files dropped, that only it was tried", async ({
