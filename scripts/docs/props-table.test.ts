@@ -126,7 +126,7 @@ const REGISTRY = {
   Deploy: deploy,
   SignIn: signIn,
   Page: page,
-  Ship: { name: "Ship", since: "0.1.0", of: "Deploy", locked: { script: "ship.sh" } },
+  Ship: { name: "Ship", since: "0.1.0", of: deploy, locked: { script: "ship.sh" } },
 }
 
 const rowsOf = (from: Parameters<typeof propRows>[0], tag: string): ReadonlyArray<PropRow> => {

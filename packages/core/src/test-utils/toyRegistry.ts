@@ -650,14 +650,14 @@ const cloudLogin = defineCredential({
 const gitHubLogin: Alias<typeof GitLoginProps> = {
   name: "GitHubLogin",
   since: "0.1.0",
-  of: "GitLogin",
+  of: gitLogin,
   locked: { provider: "github" },
 }
 
 const bash: Alias<typeof RunProps> = {
   name: "Bash",
   since: "0.2.0",
-  of: "Run",
+  of: run,
   locked: { shell: "bash" },
 }
 

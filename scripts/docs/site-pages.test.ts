@@ -40,7 +40,7 @@ const deployApp = defineTask({
   run: () => Stream.empty,
   instruction: () => [],
 })
-const shipApp = { name: "ShipApp", since: "0.1.0", of: "DeployApp", locked: { script: "ship.sh" } }
+const shipApp = { name: "ShipApp", since: "0.1.0", of: deployApp, locked: { script: "ship.sh" } }
 
 const REGISTRY = [
   "/** The registry. */",

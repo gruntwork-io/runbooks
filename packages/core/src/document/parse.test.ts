@@ -1196,7 +1196,7 @@ describe("parseRunbook", () => {
             "Some words.\n\n<CountThree />\n",
             {
               Count: count,
-              CountThree: { name: "CountThree", since: "0.1.0", of: "Count", locked },
+              CountThree: { name: "CountThree", since: "0.1.0", of: count, locked },
             },
             { file: "demo/runbook.mdx", appVersion: "0.31.0" },
           ),
@@ -1230,7 +1230,7 @@ describe("parseRunbook", () => {
             '<CountThree count="3" />\n',
             {
               Count: count,
-              CountThree: { name: "CountThree", since: "0.1.0", of: "Count", locked: { count: 3 } },
+              CountThree: { name: "CountThree", since: "0.1.0", of: count, locked: { count: 3 } },
             },
             { file: "demo/runbook.mdx", appVersion: "0.31.0" },
           ),

@@ -10,6 +10,7 @@ import {
   type CredentialBlock,
   CredentialError,
   type DisplayBlock,
+  defineChooser,
   defineCredential,
   defineDisplay,
   defineForm,
@@ -424,6 +425,46 @@ describe("what the compiler rejects", () => {
       },
     })
     expect(scripted.name).toBe("Runs")
+  })
+
+  it("an alias of a block with other props, of an alias, of a chooser or of a name, and one that locks a prop its block lacks", () => {
+    const shellProps = Schema.Struct({ shell: Schema.String })
+    const task = {
+      since: "0.1.0",
+      class: "task",
+      children: none,
+      references: {},
+      effects: [],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    } as const
+    const shell = defineTask({ ...task, name: "Shell", props: shellProps })
+    const page = defineTask({
+      ...task,
+      name: "Page",
+      props: Schema.Struct({ url: Schema.String }),
+    })
+    const pick = defineChooser({
+      name: "Pick",
+      since: "0.1.0",
+      variants: [shell],
+      choose: () => shell,
+    })
+    type ShellAlias = Alias<typeof shellProps>
+    const bare = { name: "Bash", since: "0.1.0", locked: {} }
+    const bash: ShellAlias = { ...bare, of: shell, locked: { shell: "bash" } }
+    // @ts-expect-error The block takes other props.
+    const otherProps: ShellAlias = { ...bare, of: page }
+    // @ts-expect-error An alias is no block.
+    const ofAlias: ShellAlias = { ...bare, of: bash }
+    // @ts-expect-error A chooser is no block.
+    const ofChooser: ShellAlias = { ...bare, of: pick }
+    // @ts-expect-error A block's name is no block.
+    const ofName: ShellAlias = { ...bare, of: "Shell" }
+    // @ts-expect-error The block has no prop of this name.
+    const lacks: ShellAlias = { ...bare, of: shell, locked: { url: "x" } }
+    expect([otherProps, ofAlias, ofChooser, ofName, lacks]).toHaveLength(5)
   })
 
   it("words for a run on a block that is no task, or a task's with one of its two words", () => {

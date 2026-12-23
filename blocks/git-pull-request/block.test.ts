@@ -72,7 +72,12 @@ import { branchProblem } from "./branch.ts"
 import { runPullRequest } from "./run.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
-const REGISTRY = { ...TOY_REGISTRY, Run: runWritingEnv, GitPullRequest: gitPullRequest }
+const REGISTRY = {
+  ...TOY_REGISTRY,
+  Run: runWritingEnv,
+  Bash: { ...TOY_REGISTRY.Bash, of: runWritingEnv },
+  GitPullRequest: gitPullRequest,
+}
 const blockId = Schema.decodeSync(BlockId)
 const decodeProps = Schema.decodeUnknownSync(gitPullRequest.props)
 

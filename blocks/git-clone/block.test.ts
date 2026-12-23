@@ -77,7 +77,13 @@ const reads = defineTask({
   instruction: () => [],
 })
 
-const REGISTRY = { ...TOY_REGISTRY, Run: runWritingEnv, GitClone: gitClone, Reads: reads }
+const REGISTRY = {
+  ...TOY_REGISTRY,
+  Run: runWritingEnv,
+  Bash: { ...TOY_REGISTRY.Bash, of: runWritingEnv },
+  GitClone: gitClone,
+  Reads: reads,
+}
 const blockId = Schema.decodeSync(BlockId)
 
 const TOKEN = "fake-token-for-tests-3c9a"

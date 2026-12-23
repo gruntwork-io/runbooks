@@ -24,7 +24,7 @@ const deploy = defineTask({
   instruction: () => [],
 })
 
-const ship = { name: "Ship", since: "0.1.0", of: "Deploy", locked: { script: "ship.sh" } }
+const ship = { name: "Ship", since: "0.1.0", of: deploy, locked: { script: "ship.sh" } }
 
 const TABLE = (() => {
   const rows = propRows({ Deploy: deploy }, "Deploy")

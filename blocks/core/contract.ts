@@ -1121,10 +1121,17 @@ export const defineCredential = <P>(
   block: CredentialBlock<P> & NamesItsFiles<P>,
 ): CredentialBlock<P> & NamesItsFiles<P> => block
 
+type BlockTaking<P> =
+  | DisplayBlock<P, any, any>
+  | FormBlock<P, any, any, any>
+  | TaskBlock<P, any, any, any, any, any, any, any, any>
+  | CredentialBlock<P>
+
+/** Another tag of a block, with some of its props fixed. `S` is that block's props schema, so an alias of another block's props fails the typecheck. */
 export interface Alias<S extends Schema.Top> {
   readonly name: string
   readonly since: string
-  readonly of: string
+  readonly of: BlockTaking<S["Type"]>
   readonly locked: Partial<S["Encoded"]>
 }
 

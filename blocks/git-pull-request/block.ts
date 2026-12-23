@@ -234,13 +234,13 @@ export const gitPullRequest = defineTask({
 export const gitHubPullRequest: Alias<typeof GitPullRequestProps> = {
   name: "GitHubPullRequest",
   since: "0.11.0",
-  of: "GitPullRequest",
+  of: gitPullRequest,
   locked: { provider: "github" },
 }
 
 export const gitLabMergeRequest: Alias<typeof GitPullRequestProps> = {
   name: "GitLabMergeRequest",
   since: "0.17.0",
-  of: "GitPullRequest",
+  of: gitPullRequest,
   locked: { provider: "gitlab" },
 }

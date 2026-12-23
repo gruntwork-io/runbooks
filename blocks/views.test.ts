@@ -58,7 +58,7 @@ const toy = {
   Bash: {
     name: "Bash",
     since: "0.31.0",
-    of: "Shell",
+    of: shell,
     locked: { shell: "bash" },
   } satisfies Alias<typeof ShellProps>,
 } satisfies Registry
@@ -318,7 +318,7 @@ describe("a view map drawing from the props the engine sends", () => {
   it("keeps a view only for a tag that names a block in the registry, not an alias's", () => {
     const aliased = {
       ...counted,
-      Tally: { name: "Tally", since: "0.31.0", of: "Count", locked: {} },
+      Tally: { name: "Tally", since: "0.31.0", of: counted.Count, locked: {} },
     } satisfies Registry
     const loose = { Count: CountView, Tally: CountView, Missing: CountView } as unknown as ViewsFor<
       typeof aliased

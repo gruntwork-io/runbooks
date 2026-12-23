@@ -388,7 +388,7 @@ export async function repoTestFiles(): Promise<TestFiles> {
 
 const baseTagOf = (reg: Registry, tag: string): string => {
   const entry = reg[tag]
-  return entry !== undefined && isAlias(entry) ? entry.of : tag
+  return entry !== undefined && isAlias(entry) ? entry.of.name : tag
 }
 
 const namesBlock = (code: string, tag: string, folder: string): boolean =>
@@ -490,7 +490,7 @@ export function buildMatrix(
   const matrix = new Map<string, Map<Interaction, Cell>>()
   const aliasOf = (tag: string): string | undefined => {
     const entry = reg[tag]
-    return entry !== undefined && isAlias(entry) ? entry.of : undefined
+    return entry !== undefined && isAlias(entry) ? entry.of.name : undefined
   }
   const tags = Object.keys(reg).sort(
     (a, b) =>

@@ -56,11 +56,7 @@ const distinctProps = (props: ReadonlyArray<WrittenProp>): ReadonlyArray<Written
 const propsOf = (entries: Registry, entry: Entry): ReadonlyArray<WrittenProp> => {
   if ("variants" in entry)
     return distinctProps(entry.variants.flatMap((block) => writtenProps(entries, block)))
-  if ("of" in entry) {
-    const named = Object.hasOwn(entries, entry.of) ? entries[entry.of] : undefined
-    return named === undefined ? [] : propsOf(entries, named)
-  }
-  return writtenProps(entries, entry)
+  return writtenProps(entries, "of" in entry ? entry.of : entry)
 }
 
 const propCases = (tag: string, props: ReadonlyArray<WrittenProp>): ReadonlyArray<Case> =>
@@ -243,7 +239,7 @@ const BLOCKS = resolve(import.meta.dirname, "../../blocks")
 
 const folderOfTag = (entries: Registry, tag: string): string => {
   const entry = entries[tag]
-  return folderOf(entry !== undefined && isAlias(entry) ? entry.of : tag)
+  return folderOf(entry !== undefined && isAlias(entry) ? entry.of.name : tag)
 }
 
 const listIn = (folder: string): ReadonlyArray<string> => {

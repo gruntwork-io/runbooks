@@ -70,7 +70,7 @@ const shell = defineTask({
 const bash: Alias<typeof ShellProps> = {
   name: "Bash",
   since: "0.31.0",
-  of: "Shell",
+  of: shell,
   locked: { shell: "bash" },
 }
 
@@ -242,12 +242,6 @@ describe("resolveTag", () => {
       expect(resolveTag(toy, "Pick", { text: "anything", keys })?.block).toBe(pickAsked)
   })
 
-  it("resolves no alias of a chooser, which registryProblems names", () => {
-    const aliased = { ...toy, Picks: { name: "Picks", since: "0.31.0", of: "Pick", locked: {} } }
-    expect(resolveTag(aliased, "Picks", { keys: ["a"] })).toBeUndefined()
-    expect(blocksOf(aliased, "Picks")).toEqual([])
-  })
-
   it("knows no tag outside the registry, inherited ones included", () => {
     expect(resolveTag(toy, "Missing", {})).toBeUndefined()
     expect(resolveTag(toy, "toString", {})).toBeUndefined()
@@ -260,7 +254,6 @@ describe("blocksOf", () => {
     expect(blocksOf(toy, "Bash")).toEqual([shell])
     expect(blocksOf(toy, "Note")).toEqual([note])
     expect(blocksOf(toy, "Missing")).toEqual([])
-    expect(blocksOf({ Lost: { ...bash, name: "Lost", of: "Missing" } }, "Lost")).toEqual([])
   })
 })
 
@@ -269,7 +262,7 @@ describe("registryProblems", () => {
     expect(registryProblems(toy)).toEqual([])
   })
 
-  it("names a chooser with one variant, a variant named for another tag, two of one class, and an alias of one", () => {
+  it("names a chooser with one variant, a variant named for another tag, and two of one class", () => {
     const broken = {
       Pick: pick,
       Lone: { ...pick, name: "Lone", variants: [{ ...pickShown, name: "Lone" }] },
@@ -282,13 +275,11 @@ describe("registryProblems", () => {
           { ...pickAsked, name: "Other" },
         ],
       },
-      Picks: { name: "Picks", since: "0.31.0", of: "Pick", locked: {} },
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
       "Lone: a chooser has two or more variants",
       "Mixed: two of its variants are display blocks",
       "Mixed: its form variant is named Other",
-      "Picks: aliases Pick, which is a chooser",
     ])
   })
 
@@ -318,10 +309,11 @@ describe("registryProblems", () => {
         }),
         instruction: () => [],
       })
+    const south = signIn("South", { name: "southAuthId", older: "northAuthId" })
     const registry = {
       North: signIn("North", { name: "northAuthId" }),
-      South: signIn("South", { name: "southAuthId", older: "northAuthId" }),
-      Southern: { name: "Southern", since: "0.31.0", of: "South", locked: {} },
+      South: south,
+      Southern: { name: "Southern", since: "0.31.0", of: south, locked: {} },
     }
     expect(registryProblems(registry)).toEqual(["South: northAuthId is North's taskProp too"])
   })
@@ -697,15 +689,13 @@ describe("registryProblems", () => {
       Note: { ...note, name: "Notice" },
       lower: { ...note, name: "lower" },
       Old: { ...note, name: "Old", since: "next" },
-      Zsh: { ...bash, name: "Zsh", of: "Missing" },
-      Sh: { ...bash, name: "Sh", of: "Zsh" },
+      Zsh: { ...bash, name: "Zsh", of: { ...shell, name: "Copy" } },
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
       "Note: its entry is named Notice",
       "lower: a tag is PascalCase",
       "Old: since next is not a version",
-      "Zsh: aliases Missing, which is not in the registry",
-      "Sh: aliases Zsh, which is an alias",
+      "Zsh: aliases Copy, which is not in the registry",
     ])
   })
 })

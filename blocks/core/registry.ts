@@ -33,7 +33,7 @@ export type Registry = { readonly [tag: string]: Entry }
 export const folderOf = (name: string): string =>
   name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase()
 
-export const isAlias = (entry: Entry): entry is Alias<Schema.Top> => "of" in entry
+export const isAlias = (entry: Entry): entry is Alias<any> => "of" in entry
 
 export const isChooser = (entry: Entry): entry is AnyChooser => "variants" in entry
 
@@ -107,9 +107,7 @@ function resolve(
     return block === undefined ? undefined : { tag, block, locked: {} }
   }
   if (!isAlias(entry)) return { tag, block: entry, locked: {} }
-  const target = Object.hasOwn(registry, entry.of) ? registry[entry.of] : undefined
-  if (target === undefined || isAlias(target) || isChooser(target)) return undefined
-  return { tag, block: target, locked: entry.locked as Readonly<Record<string, unknown>> }
+  return { tag, block: entry.of, locked: entry.locked as Readonly<Record<string, unknown>> }
 }
 
 export function resolveTag(
@@ -400,11 +398,8 @@ export function registryProblems(registry: Registry): ReadonlyArray<string> {
     if (!/^\d+\.\d+\.\d+$/.test(entry.since))
       problems.push(`${tag}: since ${entry.since} is not a version`)
     if (isAlias(entry)) {
-      const target = Object.hasOwn(registry, entry.of) ? registry[entry.of] : undefined
-      if (target === undefined)
-        problems.push(`${tag}: aliases ${entry.of}, which is not in the registry`)
-      else if (isAlias(target)) problems.push(`${tag}: aliases ${entry.of}, which is an alias`)
-      else if (isChooser(target)) problems.push(`${tag}: aliases ${entry.of}, which is a chooser`)
+      if (!Object.values(registry).includes(entry.of))
+        problems.push(`${tag}: aliases ${entry.of.name}, which is not in the registry`)
     } else if (isChooser(entry)) problems.push(...chooserProblems(tag, entry))
     else problems.push(...blockProblems(tag, entry))
     return problems
