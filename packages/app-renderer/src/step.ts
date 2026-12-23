@@ -17,10 +17,11 @@ function land(element: HTMLElement, tone: Parameters<typeof flash>[1], byShortcu
  * render or an effect: it draws the step's chapter with flushSync.
  */
 export function landOnStep(
-  { files, navigation }: Published,
+  { files, navigation }: Pick<Published, "files" | "navigation">,
   index: number,
   tone: "info" | "destructive",
   byShortcut = false,
+  before?: string,
 ): void {
   files?.revealRunbook()
   flushSync(() => navigation?.showHidden(index, "center", false))
@@ -29,11 +30,11 @@ export function landOnStep(
   for (let at = step.parentElement; at !== null; at = at.parentElement)
     if (at.tagName === "DETAILS") at.setAttribute("open", "")
   land(step, tone, byShortcut)
-  tellJumped(step)
+  tellJumped(step, before)
 }
 
 /** Tells no jump: the place kept for after trust would be forgotten. */
-export function landOnTrust({ files }: Published, byShortcut = false): void {
+export function landOnTrust({ files }: Pick<Published, "files">, byShortcut = false): void {
   files?.revealRunbook()
   const notice = globalThis.document.querySelector<HTMLElement>(".runbook > .trust")
   if (notice !== null) land(notice, "warning", byShortcut)

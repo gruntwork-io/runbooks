@@ -94,6 +94,11 @@ import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
+import { ignoreHeldKey } from "./heldKey.ts"
+import { tellWaiting } from "./jumps.ts"
+import { WindowCommandsContext } from "./palette/windowCommands.ts"
+import { landOnTrust } from "./step.ts"
+import { TrustAskedContext } from "./trustPrompt.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
@@ -908,7 +913,8 @@ function Blockers({
   readonly onPage: ReadonlySet<string>
   readonly cancel?: Cancel | undefined
 }) {
-  const instructionMode = useInstructionMode()
+  const asked = useContext(TrustAskedContext)
+  const commands = useContext(WindowCommandsContext)
   let untrusted = false
   const waiting: Waiting[] = []
   const values: Waiting[] = []
@@ -965,13 +971,28 @@ function Blockers({
         throw new Error(`The frame has no words for the blocker ${JSON.stringify(unhandled)}.`)
       }
     }
-  const asksForTrust = untrusted && !instructionMode
+  const asksForTrust = untrusted && asked
   if (!asksForTrust && values.length === 0 && waiting.length === 0) return null
   return (
     <div className="block-blockers">
       <AlertTriangle aria-hidden="true" />
       <div>
-        {asksForTrust ? <p>Waiting for you to trust this runbook.</p> : null}
+        {asksForTrust ? (
+          <p>
+            {"Nothing runs until you trust this runbook. "}
+            <button
+              type="button"
+              className="trust-link"
+              onClick={(event) => {
+                ignoreHeldKey()
+                tellWaiting(event.currentTarget)
+                landOnTrust({ files: commands?.published.get().files })
+              }}
+            >
+              Go to the trust notice
+            </button>
+          </p>
+        ) : null}
         {values.length === 0 ? null : (
           <>
             <p>Waiting for input values:</p>

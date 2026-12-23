@@ -82,7 +82,7 @@ test.describe("Prerequisites in the window", () => {
     await expectCleanRunbook(page)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     await expect(prompt.getByRole("listitem")).toHaveText([
-      "<Prerequisites> <Command> may run commands and scripts on this computer.",
+      "run commands and scripts on this computer (5 steps)",
     ])
 
     const tools = page.locator("#runbook-block-tools")

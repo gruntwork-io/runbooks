@@ -635,7 +635,7 @@ describe("TemplateInline's rendered file", () => {
         ),
       ),
     )
-    expect(does).toEqual([undefined, "render the file its template shows"])
+    expect(does).toEqual([undefined, "fill in a template from the runbook and show the result"])
   })
 })
 

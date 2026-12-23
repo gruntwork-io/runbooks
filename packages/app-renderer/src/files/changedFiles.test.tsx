@@ -272,9 +272,7 @@ describe("a repository's changed files", () => {
 
   it("says so when nothing changed", () => {
     render(<ChangedFiles changes={changesOf([])} />)
-    expect(
-      screen.getByText("No changes detected. Files changed in the repository will appear here."),
-    ).toBeDefined()
+    expect(screen.getByText("No changed files in this repository.")).toBeDefined()
     expect(screen.queryByRole("tree")).toBeNull()
   })
 

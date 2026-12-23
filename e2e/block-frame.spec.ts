@@ -19,7 +19,7 @@ test.describe("a block's frame", () => {
     await expectCleanRunbook(page)
     const block = page.getByRole("region", { name: "<Command> block" })
     await expect(block.getByRole("button", { name: "Copy block ID" })).toHaveText("ID")
-    await expect(block.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+    await expect(block.getByText("Nothing runs until you trust this runbook.")).toBeVisible()
     await expect(block.getByRole("button", { name: "Run" })).toBeDisabled()
   })
 
@@ -83,7 +83,7 @@ test.describe("a block's frame", () => {
     await expect(block.getByText("Run this command:")).toBeVisible()
     await expect(block.locator(".block-command code")).toHaveText("touch ran-on-open")
     await expect(block.locator(".block-command")).toHaveCSS("user-select", "all")
-    await expect(block.getByText("Waiting for you to trust this runbook.")).toHaveCount(0)
+    await expect(block.getByText("Nothing runs until you trust this runbook.")).toHaveCount(0)
     await expect(block.getByRole("button", { name: "Run" })).toHaveCount(0)
 
     await page.getByRole("button", { name: "Turn off Instruction mode" }).focus()
@@ -92,7 +92,7 @@ test.describe("a block's frame", () => {
     await expect(page.locator(".runbook > .trust")).toBeFocused()
     await page.keyboard.down("Enter")
     await page.keyboard.up("Enter")
-    await expect(block.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+    await expect(block.getByText("Nothing runs until you trust this runbook.")).toBeVisible()
   })
 
   test("shows a Command's env in instruction mode as exports to copy before its command, quoted, with a value a terminal can't take left out and the reason under them", async ({
@@ -231,13 +231,13 @@ test.describe("a block's frame", () => {
     const form = page.locator("#runbook-block-service")
     const build = page.locator("#runbook-block-build")
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    const line = page.getByText("Waiting for you to trust this runbook.")
+    const line = page.getByText("Nothing runs until you trust this runbook.")
     const bar = page.getByRole("navigation", { name: "Chapters", exact: true })
     const instructionMode = async () => {
       await page.getByRole("button", { name: "Menu" }).click()
       await page.getByRole("menuitemcheckbox", { name: "Instruction mode" }).click()
     }
-    await expect(form.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+    await expect(form.getByText("Nothing runs until you trust this runbook.")).toBeVisible()
 
     await instructionMode()
     await expect(prompt).toHaveCount(0)
@@ -253,9 +253,9 @@ test.describe("a block's frame", () => {
     await expect(page.locator(".block-blockers")).toHaveCount(0)
 
     await instructionMode()
-    await expect(build.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+    await expect(build.getByText("Nothing runs until you trust this runbook.")).toBeVisible()
     await expect(form.locator(".block-blockers")).toHaveText(
-      "Waiting for you to trust this runbook.",
+      "Nothing runs until you trust this runbook. Go to the trust notice",
     )
     await expect(prompt).toBeVisible()
     expect(

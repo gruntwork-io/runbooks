@@ -120,6 +120,18 @@ const handlers = EngineProtocol.toLayer(
           const { folder } = yield* engine.getSessionFolder({ session })
           return yield* folderOpener.open(folder)
         }),
+      ShowRunbookFile: ({ session }) =>
+        Effect.gen(function* () {
+          const { origin } = yield* Caller
+          if (origin !== "person")
+            return yield* new Forbidden({
+              command: "ShowRunbookFile",
+              origin,
+              reason: "personOnly",
+            })
+          const { path } = yield* engine.getSession({ session })
+          return yield* folderOpener.showFile(path)
+        }),
       ResumeSession: engine.resumeSession,
       ResetSession: engine.resetSession,
       DeleteSavedSession: engine.deleteSavedSession,

@@ -360,8 +360,11 @@ describe("the generated folder read on a timer", () => {
     }
   })
 
-  it("is read again after a read that failed, saying whether it showed files before", async () => {
-    let answer: unknown = holding(text("a.txt"))
+  it("is read again after a read that failed, saying what it showed before", async () => {
+    let answer: unknown = holding(
+      { ...text("a.txt"), review: { _tag: "Added" as const } },
+      text("c.txt"),
+    )
     await following(
       () => answer,
       EVERY,
@@ -371,7 +374,11 @@ describe("the generated folder read on a timer", () => {
           answer = fails(UNREADABLE)
           yield* until(() => store.get()._tag === "Failed")
           const failed = store.get()
-          expect(failed).toEqual({ _tag: "Failed", message: UNREADABLE.message, hadFiles: true })
+          expect(failed).toEqual({
+            _tag: "Failed",
+            message: UNREADABLE.message,
+            had: { files: 2, unreviewed: 1 },
+          })
           const before = asked()
           yield* until(() => asked() >= before + 3)
           expect(store.get()).toBe(failed)
@@ -413,7 +420,11 @@ describe("the generated folder read on a timer", () => {
                 const shown = store.get()
                 return shown._tag === "Failed" && shown.message === message
               })
-              expect(store.get()).toEqual({ _tag: "Failed", message, hadFiles: true })
+              expect(store.get()).toEqual({
+                _tag: "Failed",
+                message,
+                had: { files: 1, unreviewed: 0 },
+              })
             }
             answer = holding()
             yield* until(() => filesShown(store.get())?.length === 0)

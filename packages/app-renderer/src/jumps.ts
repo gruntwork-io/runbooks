@@ -1,6 +1,29 @@
 const JUMPED = "runbooks:jumped"
 
-const landedBy = new WeakMap<Event, Element>()
+const landedBy = new WeakMap<
+  Event,
+  { readonly landed: Element; readonly before: string | undefined }
+>()
+
+const WAITING = "runbooks:waiting"
+
+const waitingBy = new WeakMap<Event, Element>()
+
+/** A step was left for the trust notice, to come back to once the runbook is trusted. */
+export function tellWaiting(from: Element): void {
+  const event = new window.Event(WAITING)
+  waitingBy.set(event, from)
+  window.dispatchEvent(event)
+}
+
+export function onWaiting(handle: (from: Element) => void): () => void {
+  const listener = (event: Event) => {
+    const from = waitingBy.get(event)
+    if (from !== undefined) handle(from)
+  }
+  window.addEventListener(WAITING, listener)
+  return () => window.removeEventListener(WAITING, listener)
+}
 
 const SAID = "runbooks:said"
 
@@ -21,18 +44,19 @@ export function onSaid(handle: (words: string) => void): () => void {
   return () => window.removeEventListener(SAID, listener)
 }
 
-export function tellJumped(landed: Element): void {
+/** `before` is announced ahead of where the page went, in the same words. */
+export function tellJumped(landed: Element, before?: string): void {
   const view = landed.ownerDocument.defaultView
   if (view === null) return
   const event = new view.Event(JUMPED)
-  landedBy.set(event, landed)
+  landedBy.set(event, { landed, before })
   view.dispatchEvent(event)
 }
 
-export function onJumped(handle: (landed: Element) => void): () => void {
+export function onJumped(handle: (landed: Element, before?: string) => void): () => void {
   const listener = (event: Event) => {
-    const landed = landedBy.get(event)
-    if (landed !== undefined) handle(landed)
+    const jump = landedBy.get(event)
+    if (jump !== undefined) handle(jump.landed, jump.before)
   }
   window.addEventListener(JUMPED, listener)
   return () => window.removeEventListener(JUMPED, listener)

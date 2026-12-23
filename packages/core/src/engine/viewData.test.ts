@@ -241,7 +241,7 @@ describe("a block's view data", () => {
           const { blocks } = yield* (yield* Engine).getDocument({ session: rb.session })
           expect(blocks.map((block) => "viewDataDoes" in block && block.viewDataDoes)).toEqual([
             false,
-            "render the file its template shows",
+            "fill in a template from the runbook and show the result",
           ])
 
           yield* rb.trust

@@ -235,8 +235,9 @@ async function answerLate(app: ElectronApplication, request: string): Promise<vo
   )
 }
 
-const hideFiles = (page: Page) => page.getByRole("button", { name: "Hide files workspace" }).click()
-const showFiles = (page: Page) => page.getByRole("button", { name: "Show generated files" }).click()
+const hideFiles = (page: Page) =>
+  filesOf(page).getByRole("button", { name: "Hide files", exact: true }).click()
+const showFiles = (page: Page) => page.locator(".header-files").click()
 
 async function staysPut(page: Page, what: string, target: Locator) {
   const before = await heightOf(page, target)

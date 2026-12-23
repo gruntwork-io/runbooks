@@ -238,7 +238,7 @@ test.describe("the application menu", () => {
     await expectRunbook(page, "Dropped command")
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
     const hello = page.locator("#runbook-block-hello")
-    await expect(hello.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+    await expect(hello.getByText("Nothing runs until you trust this runbook.")).toBeVisible()
     await expect(hello.getByRole("button", { name: "Run" })).toBeDisabled()
   })
 

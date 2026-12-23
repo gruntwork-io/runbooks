@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, jest, spyOn } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test"
 import { Effect, Schema } from "effect"
 import {
   BlockView,
@@ -24,8 +24,9 @@ const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { Runbook } = await import("./runbook.tsx")
-const { onJumped, tellJumped } = await import("./jumps.ts")
+const { onJumped, onSaid, tellJumped } = await import("./jumps.ts")
 const { find, findInPage } = await import("./find/commands.ts")
+const { landOnTrust } = await import("./step.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
 type Place = NonNullable<ReturnType<typeof takePlace>>
 
@@ -1043,5 +1044,199 @@ describe("loaded again before the column has resized", () => {
     wheel()
     scroll(under(800))
     expect(leave()?.at).toEqual(titled("Notes"))
+  })
+})
+
+describe("after you trust", () => {
+  const waits = () =>
+    new Map(
+      STEPS.map((id) => [
+        id,
+        viewOf(id, { status: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] } }),
+      ]),
+    )
+  const notTrusted: Partial<Live> = { trust: untrusted, blocks: waits() }
+  const button = () => screen.getByRole("button", { name: "I trust this runbook" })
+  const linkOf = (id: string) =>
+    globalThis.document.querySelector<HTMLButtonElement>(`#runbook-block-${id} .trust-link`)!
+
+  // The link's landing on the notice scrolls to it.
+  const toNotice = async (id: string) => {
+    await userEvent.setup().click(linkOf(id))
+    scroll(0)
+  }
+
+  async function trustNow(change: (next: Change) => void) {
+    change({ trust: trusted })
+    await act(async () => {})
+  }
+
+  let said: string[] = []
+  let landed: Array<readonly [string, string | undefined]> = []
+  let unhear: () => void
+  beforeEach(() => {
+    said = []
+    landed = []
+    const unsaid = onSaid((words) => said.push(words))
+    const unjumped = onJumped((element, before) => landed.push([element.id, before]))
+    unhear = () => {
+      unsaid()
+      unjumped()
+    }
+  })
+  afterEach(() => unhear())
+
+  it("puts the link on each step's line, and takes the page to the notice with it, telling no jump", async () => {
+    open({ live: notTrusted })
+    expect(screen.getAllByRole("button", { name: "Go to the trust notice" })).toHaveLength(3)
+    expect(linkOf("first").closest("p")?.textContent).toBe(
+      "Nothing runs until you trust this runbook. Go to the trust notice",
+    )
+    scroll(700)
+    await userEvent.setup().click(linkOf("first"))
+    expect(globalThis.document.activeElement?.getAttribute("aria-label")).toBe("Trust this runbook")
+    expect(landed).toEqual([])
+  })
+
+  it("has no line and no link once the session has ended", () => {
+    const change = open({ live: notTrusted })
+    change({ ended: "This session is closed." })
+    expect(screen.queryByRole("button", { name: "Go to the trust notice" })).toBeNull()
+    expect(pane.textContent).not.toContain("Nothing runs until you trust")
+  })
+
+  it("holds back a held key's repeats from the link and from the button", async () => {
+    open({ live: notTrusted })
+    const held = () => {
+      const again = new window.KeyboardEvent("keydown", {
+        key: "Enter",
+        repeat: true,
+        cancelable: true,
+      })
+      window.dispatchEvent(again)
+      return again.defaultPrevented
+    }
+    const release = () =>
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }))
+    release()
+    expect(held()).toBe(false)
+    await userEvent.setup().click(linkOf("first"))
+    expect(held()).toBe(true)
+    release()
+    expect(held()).toBe(false)
+    await userEvent.setup().click(button())
+    expect(held()).toBe(true)
+    release()
+  })
+
+  it("goes back to the step whose link was pressed, and says so ahead of where it landed", async () => {
+    const change = open({ live: notTrusted })
+    scroll(700)
+    await toNotice("second")
+    button().focus()
+    await trustNow(change)
+    expect(focused()).toBe("runbook-block-second")
+    expect(landed).toEqual([["runbook-block-second", "Runbook trusted"]])
+    expect(said).toEqual([])
+  })
+
+  it("goes to the place a reload left, and says so, when no link was pressed", async () => {
+    const change = open({ place: inChapter(step("second")), live: notTrusted })
+    button().focus()
+    await trustNow(change)
+    expect([scrollTop, focused()]).toEqual([under(1200), "runbook-block-second"])
+    expect(landed).toEqual([["runbook-block-second", "Runbook trusted"]])
+    expect(said).toEqual([])
+  })
+
+  it("goes to the step rather than the place a reload left, when there are both", async () => {
+    const change = open({ place: inChapter(step("second")), live: notTrusted })
+    await toNotice("first")
+    await trustNow(change)
+    expect(focused()).toBe("runbook-block-first")
+    expect(landed).toEqual([["runbook-block-first", "Runbook trusted"]])
+    expect(leave()?.at).not.toEqual(step("second"))
+  })
+
+  it("keeps the step when the notice is gone to again, as Next step goes to it", async () => {
+    const change = open({ live: notTrusted })
+    await toNotice("second")
+    landOnTrust({ files: undefined })
+    await trustNow(change)
+    expect(focused()).toBe("runbook-block-second")
+  })
+
+  it("keeps the step through a page loaded again", async () => {
+    open({ live: notTrusted })
+    await toNotice("second")
+    const { place } = reload({ live: notTrusted })
+    expect(place).toEqual(inChapter(step("second")))
+  })
+
+  it("otherwise leaves the page where it is, and puts the focus where the notice was", async () => {
+    const change = open({ live: notTrusted })
+    button().focus()
+    await trustNow(change)
+    expect(scrollTop).toBe(0)
+    expect(globalThis.document.activeElement?.className).toBe("trust-after")
+    expect(globalThis.document.activeElement?.nextElementSibling?.className).toBe("runbook-body")
+    expect(said).toEqual(["Runbook trusted"])
+    expect(landed).toEqual([])
+  })
+
+  it("leaves the focus with what has it outside the notice", async () => {
+    const change = open({ live: notTrusted })
+    const contents = screen.getByRole("button", { name: "Contents" })
+    contents.focus()
+    await trustNow(change)
+    expect(globalThis.document.activeElement).toBe(contents)
+    expect(said).toEqual(["Runbook trusted"])
+  })
+
+  it.each([
+    [
+      "another chapter is gone to",
+      async (): Promise<void> => {
+        await goTo("Two")
+        await userEvent.setup().click(screen.getByRole("button", { name: /Previous part/ }))
+      },
+    ],
+    [
+      "something else is jumped to",
+      async (): Promise<void> =>
+        act(() => tellJumped(globalThis.document.getElementById("runbook-section-1")!)),
+    ],
+    [
+      "a link within the page is followed",
+      async (): Promise<void> => {
+        await userEvent.setup().click(screen.getByRole("link", { name: "Elsewhere" }))
+      },
+    ],
+    ["the notice was scrolled past", async (): Promise<void> => scroll(1300)],
+  ] as const)("drops the step once %s", async (_, moveOn) => {
+    const change = open({ live: notTrusted })
+    await toNotice("second")
+    await moveOn()
+    landed = []
+    await trustNow(change)
+    expect(focused()).not.toBe("runbook-block-second")
+    expect(landed).toEqual([])
+    expect(said).toContain("Runbook trusted")
+  })
+
+  it("says the notice's title when it comes while the runbook is open, and not as the runbook is first drawn", () => {
+    const change = open({ live: notTrusted })
+    expect(said).toEqual([])
+    change({ trust: trusted })
+    said = []
+    change({ trust: untrusted })
+    expect(said).toEqual(["Make sure you trust this runbook"])
+  })
+
+  it("says nothing of trust for a runbook that opens trusted", () => {
+    open()
+    expect(said).toEqual([])
+    expect(landed).toEqual([])
+    expect(pane.querySelector(".trust-after")).toBeNull()
   })
 })

@@ -6,13 +6,18 @@ import { onFindCommand } from "./find/commands.ts"
 import { isDrawn } from "./find/matches.ts"
 import { FollowingContext, useReloadHeld, useTrust } from "./following.ts"
 import { MODIFIERS } from "./heldKey.ts"
-import { onJumped, tellJumped } from "./jumps.ts"
+import { onJumped, onWaiting, tellJumped, tellSaid } from "./jumps.ts"
 import { type KeptHeight, keepHeight } from "./keptHeight.ts"
 import { lendFocus } from "./lendFocus.ts"
 import type { PageMoves } from "./pages.tsx"
 import type { Sections } from "./palette/sections.ts"
+import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { type At, keepPlace, type Place } from "./place.ts"
 import { scrollParent } from "./scrolling.ts"
+import { landOnStep } from "./step.ts"
+import { TRUST_TITLE } from "./trustPrompt.tsx"
+
+const TRUSTED = "Runbook trusted"
 
 const GAP = 8
 // More than GAP, so a page measured again where it was returned to finds the same landmark.
@@ -147,22 +152,28 @@ interface Hold {
   readonly place: Place | undefined
 }
 
-function toChapter({ article, scroller, section }: Shown): Landing | undefined {
+function toChapter({ article, scroller, section }: Shown, before?: string): Landing | undefined {
   if (section === null) {
     scroller.scrollTop = 0
     return
   }
   section.scrollIntoView({ block: "start" })
   if (focusIsFree()) section.focus({ preventScroll: true })
-  tellJumped(section)
+  tellJumped(section, before)
   const bar = barIn(article)?.height ?? 0
   return { element: section, height: bar + GAP, place: undefined }
 }
 
-function returnTo(shown: Shown, place: Place, current: number): Landing | undefined {
+/** A landing tells a jump, with `before` ahead of it; no landing tells nothing. */
+function returnTo(
+  shown: Shown,
+  place: Place,
+  current: number,
+  before?: string,
+): Landing | undefined {
   const { article, scroller, section, landmarks } = shown
   const { page, at } = place
-  if (page > current) return toChapter(shown)
+  if (page > current) return toChapter(shown, before)
   if (at._tag === "Top") {
     scroller.scrollTop = 0
     return
@@ -171,7 +182,7 @@ function returnTo(shown: Shown, place: Place, current: number): Landing | undefi
     (landmark) => matches(at, landmark.at, section !== null) && isDrawn(landmark.element),
   )
   if (found === undefined) {
-    const chapter = toChapter(shown)
+    const chapter = toChapter(shown, before)
     return chapter && at._tag === "PageStart" ? { ...chapter, place } : chapter
   }
   const { element } = found
@@ -179,7 +190,7 @@ function returnTo(shown: Shown, place: Place, current: number): Landing | undefi
   const line = scroller.getBoundingClientRect().top + bar
   scroller.scrollTop += element.getBoundingClientRect().top - line - GAP
   if (focusIsFree()) lendFocus(element)
-  tellJumped(element)
+  tellJumped(element, before)
   return { element, height: bar + GAP, place }
 }
 
@@ -207,6 +218,12 @@ export function useReturning({
   const rested = useRef<Pick<Place, "page" | "at">>(undefined)
   const remembered = useRef<{ readonly place: Place; readonly time: number }>(undefined)
   const hold = useRef<Hold>(undefined)
+  // The step whose link led to the trust notice.
+  const stepLeft = useRef<{ readonly at: Landmark["at"]; readonly chapter: number }>(undefined)
+  const noticeThere = useRef<boolean>(undefined)
+  const toTrust = useRef(false)
+  const noticeFocused = useRef(false)
+  const commands = useContext(WindowCommandsContext)
   const { live } = useContext(FollowingContext)
   const trust = useTrust()
   const held = useReloadHeld()
@@ -226,49 +243,117 @@ export function useReturning({
     hold.current = undefined
   }
 
-  const comeBack = () => {
+  /** Gives whether it announced a landing, with `before` ahead of it. */
+  const comeBack = (before?: string): boolean => {
     const returning = kept.current
-    if (returning === undefined) return
+    if (returning === undefined) return false
     if (moved) {
       kept.current = undefined
-      return
+      return false
     }
     const box = article.current
-    if (trust === undefined || box === null) return
+    if (trust === undefined || box === null) return false
     if (noticesIn(box).length > 0) {
       noticed.current = true
-      return
+      return false
     }
-    if (scrollParent(box)?.clientHeight === 0) return
+    if (scrollParent(box)?.clientHeight === 0) return false
     const now = shown()
-    if (now === undefined) return
+    if (now === undefined) return false
     kept.current = undefined
     if (!noticeSeen.current || (noticed.current && typing())) {
       remembered.current = undefined
-      return
+      return false
     }
-    const landing = returnTo(now, returning, current)
-    if (landing === undefined) return
+    const landing = returnTo(now, returning, current, before)
+    if (landing === undefined) return false
     hold.current = {
       kept: keepHeight(now.scroller, landing.element, landing.height),
       chapter: current,
       place: landing.place,
     }
+    return true
   }
 
-  useLayoutEffect(comeBack)
+  // A step left for the notice comes before the place a reload left.
+  const goToStepLeft = (): boolean => {
+    const step = stepLeft.current
+    stepLeft.current = undefined
+    const now = step && noticeSeen.current && !typing() ? shown() : undefined
+    if (step === undefined || now === undefined) return false
+    const found = now.landmarks.find((each) => matches(step.at, each.at, now.section !== null))
+    if (found === undefined) return false
+    kept.current = undefined
+    remembered.current = undefined
+    const index = Number(found.element.getAttribute("data-block-index"))
+    const published = commands?.published.get()
+    // Not from an effect itself: landing draws with flushSync.
+    queueMicrotask(() =>
+      landOnStep(
+        { files: published?.files, navigation: published?.navigation },
+        index,
+        "info",
+        false,
+        TRUSTED,
+      ),
+    )
+    return true
+  }
+
+  useLayoutEffect(() => {
+    const box = article.current
+    if (box === null || trust === undefined) {
+      comeBack()
+      return
+    }
+    const notice = box.querySelector(":scope > .trust") !== null
+    if (notice && noticeThere.current === false) tellSaid(TRUST_TITLE)
+    noticeThere.current = notice
+    if (notice) toTrust.current = true
+    if (notice || !toTrust.current || !trust.trusted) {
+      comeBack()
+      return
+    }
+    toTrust.current = false
+    if (goToStepLeft()) return
+    if (!comeBack(TRUSTED)) tellSaid(TRUSTED)
+    if (noticeFocused.current && focusIsFree())
+      box.querySelector<HTMLElement>(":scope > .trust-after")?.focus({ preventScroll: true })
+  })
+
+  // A store's listener runs before React takes the notice, and the focus in it, from the page.
+  useEffect(
+    () =>
+      live.subscribe(() => {
+        if (live.get().trust?.trusted !== true) return
+        const notice = article.current?.querySelector(":scope > .trust")
+        if (notice) noticeFocused.current = notice.contains(globalThis.document.activeElement)
+      }),
+    [live],
+  )
 
   useEffect(() => {
     const box = article.current
     const scroller = box === null ? null : scrollParent(box)
     if (box === null || scroller === null) return
     if (hold.current !== undefined && hold.current.chapter !== current) letGo()
+    if (stepLeft.current !== undefined && stepLeft.current.chapter !== current)
+      stepLeft.current = undefined
     const forget = () => {
       letGo()
       kept.current = undefined
       remembered.current = undefined
+      stepLeft.current = undefined
+    }
+    const leftForNotice = (from: Element) => {
+      const frame = from.closest("[data-block-index]")
+      const found = shown()?.landmarks.find((each) => each.element === frame)
+      stepLeft.current = found && { at: found.at, chapter: current }
     }
     const placeNow = (): Place | undefined => {
+      const step = stepLeft.current
+      if (step !== undefined && noticeSeen.current)
+        return { session, page: step.chapter, at: step.at }
       const holding = hold.current
       if (holding?.place !== undefined && holding.kept.holds()) return holding.place
       const waiting = kept.current
@@ -308,7 +393,8 @@ export function useReturning({
       moveOn()
     }
     const unfind = onFindCommand(letGo)
-    const resized = kept.current === undefined ? undefined : new ResizeObserver(comeBack)
+    const resized =
+      kept.current === undefined ? undefined : new ResizeObserver(() => void comeBack())
     resized?.observe(scroller)
     const scrolled = () => {
       if (scroller.clientHeight === 0) return
@@ -333,7 +419,9 @@ export function useReturning({
     scroller.addEventListener("scrollend", settled)
     box.addEventListener("click", clicked)
     const unfollow = onJumped(forget)
+    const unwait = onWaiting(leftForNotice)
     return () => {
+      unwait()
       window.removeEventListener("pagehide", leaving)
       window.removeEventListener("keydown", pressed, true)
       window.removeEventListener("wheel", letGo, true)

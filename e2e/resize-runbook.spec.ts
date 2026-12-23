@@ -70,6 +70,6 @@ test.describe("runbook resize handle", () => {
 
 async function showFiles(page: Page) {
   await expect(page.locator(".runbook")).toBeVisible({ timeout: 15_000 })
-  await page.getByTitle("Show generated files").click()
+  await page.locator(".header-files").click()
   await page.waitForFunction(() => document.getAnimations().length === 0)
 }

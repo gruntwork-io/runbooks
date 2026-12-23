@@ -134,68 +134,87 @@ const groupRows = (heading: string) => {
 const closed = () =>
   waitFor(() => expect(screen.queryByRole("dialog", { name: "Command Palette" })).toBeNull())
 
-describe("Show generated files", () => {
-  it("isn't listed with no runbook open", async () => {
+describe("Show Files", () => {
+  const headerButton = () => {
+    const button = globalThis.document.querySelector<HTMLElement>(".header-files")
+    if (button === null) throw new Error("no Files button")
+    return button
+  }
+  const said = () => headerButton().getAttribute("aria-label")
+
+  it("isn't listed with no runbook open, and there is no Files button", async () => {
     layout(true)
     const { user } = await windowOver(
       fakeMain((tag) => (tag === "ListSessions" ? [] : undefined), STREAMS),
       "Open a runbook to get started.",
     )
+    expect(globalThis.document.querySelector(".header-files")).toBeNull()
     await user.keyboard("{Control>}k{/Control}")
     expect(groupRows("Navigate")).toEqual([])
   })
 
-  it("when wide, shows the Files panel after Find in Runbook…, and Hide generated files hides it", async () => {
+  it("when wide, shows the Files panel after Find in Runbook…, and Hide Files hides it", async () => {
     layout(true)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
     const split = () => container.querySelector<HTMLElement>(".files-split")!
     expect(split().dataset.files).toBe("hidden")
+    expect(headerButton().nextElementSibling?.classList.contains("header-menu")).toBe(true)
     await user.keyboard("{Control>}k{/Control}")
     const rows = groupRows("Navigate")
     expect(rows.slice(rows.indexOf("Find in Runbook…Ctrl+F"))).toEqual([
       "Find in Runbook…Ctrl+F",
-      "Show generated files",
+      "Show Files",
     ])
     await user.keyboard("artifacts{Enter}")
     await closed()
     expect(split().dataset.files).toBe("shown")
+    expect(said()).toBe("Hide files")
+    expect(globalThis.document.activeElement).not.toBe(
+      screen.getByRole("heading", { name: "Files" }),
+    )
 
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Navigate").at(-1)).toBe("Hide generated files")
-    await user.keyboard("artifacts{Enter}")
+    expect(groupRows("Navigate").at(-1)).toBe("Hide Files")
+    await user.keyboard("generated{Enter}")
     await closed()
     expect(split().dataset.files).toBe("hidden")
-    await user.click(screen.getByRole("button", { name: "Show generated files" }))
+    await user.click(headerButton())
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Navigate").at(-1)).toBe("Hide generated files")
+    expect(groupRows("Navigate").at(-1)).toBe("Hide Files")
   })
 
-  it("when narrow, shows the files in place of the runbook, and back, as the Code and Markdown toggle does", async () => {
+  it("when narrow, covers the runbook and focuses the heading once the palette has closed, then the button", async () => {
     layout(false)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
     const split = () => container.querySelector<HTMLElement>(".files-split")!
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Navigate").at(-1)).toBe("Show generated files")
+    expect(groupRows("Navigate").at(-1)).toBe("Show Files")
     await user.keyboard("artifacts{Enter}")
     await closed()
     expect(split().dataset.narrow).toBe("files")
     expect(split().dataset.files).toBe("hidden")
+    await waitFor(() =>
+      expect(globalThis.document.activeElement).toBe(
+        screen.getByRole("heading", { name: "Files" }),
+      ),
+    )
 
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Navigate").at(-1)).toBe("Hide generated files")
+    expect(groupRows("Navigate").at(-1)).toBe("Hide Files")
     await user.keyboard("artifacts{Enter}")
     await closed()
     expect(split().dataset.narrow).toBe("runbook")
-    await user.click(screen.getByRole("button", { name: "Code" }))
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(headerButton()))
+    await user.click(headerButton())
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Navigate").at(-1)).toBe("Hide generated files")
+    expect(groupRows("Navigate").at(-1)).toBe("Hide Files")
   })
 
   it("when narrow and showing the files, Jump to section brings the runbook back before it scrolls to the heading", async () => {
     layout(false)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
     const split = () => container.querySelector<HTMLElement>(".files-split")!
-    await user.click(screen.getByRole("button", { name: "Code" }))
+    await user.click(headerButton())
     expect(split().dataset.narrow).toBe("files")
     const prototype = globalThis.window.Element.prototype
     const own = prototype.scrollIntoView
@@ -213,20 +232,18 @@ describe("Show generated files", () => {
     } finally {
       prototype.scrollIntoView = own
     }
-    expect(screen.getByRole("button", { name: "Markdown" }).getAttribute("aria-pressed")).toBe(
-      "true",
-    )
+    expect(said()).toBe("Show files")
   })
 
-  it("when narrow, keeps the Markdown and Code toggle out of find in page, as app chrome", async () => {
+  it("when narrow, keeps Back to runbook out of find in page, as app chrome", async () => {
     layout(false)
     const { user } = await windowOver(runbookMain(), "Deploy")
-    expect(screen.getByRole("button", { name: "Markdown" })).toBeDefined()
+    expect(screen.getByRole("button", { name: "Back to runbook" })).toBeDefined()
     await user.keyboard("{Control>}f{/Control}")
     const box = await screen.findByRole("textbox", { name: "Find in runbook" })
     await waitFor(() => expect(globalThis.document.activeElement).toBe(box))
     const status = () => within(screen.getByRole("search")).getByRole("status").textContent
-    await user.keyboard("markdown")
+    await user.keyboard("back to runbook")
     await waitFor(() =>
       expect(status()).toBe(
         "Not found in this runbook. Some parts aren't searched, such as closed logs and form fields.",
@@ -254,11 +271,11 @@ describe("Show generated files", () => {
     await closed()
     window.resize(false)
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Navigate").at(-1)).toBe("Show generated files")
+    expect(groupRows("Navigate").at(-1)).toBe("Show Files")
     await user.keyboard("{Escape}")
     await closed()
     window.resize(true)
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Navigate").at(-1)).toBe("Hide generated files")
+    expect(groupRows("Navigate").at(-1)).toBe("Hide Files")
   })
 })

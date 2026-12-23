@@ -188,6 +188,7 @@ const Handlers = EngineProtocol.toLayer({
   LaunchRunbook: unused,
   GetSessionFolder: unused,
   OpenSessionFolder: unused,
+  ShowRunbookFile: unused,
   ResumeSession: unused,
   ResetSession: unused,
   DeleteSavedSession: unused,
@@ -1882,7 +1883,7 @@ describe("engine protocol", () => {
       span,
       step: false,
       effects: [],
-      viewDataDoes: "render the file its template shows",
+      viewDataDoes: "fill in a template from the runbook and show the result",
     }
     for (const kind of [
       {},

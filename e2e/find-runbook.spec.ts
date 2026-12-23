@@ -314,7 +314,7 @@ test.describe("Find over the whole runbook", () => {
     await scrollBy(600)
     const line = "Line 25 about the laptop."
     const before = await yOf(line)
-    await page.getByRole("button", { name: "Code", exact: true }).click()
+    await page.locator(".header-files").click()
     const files = page.getByRole("complementary", { name: "Files" })
     await find()
     const row = (await page.getByRole("search").boundingBox())!
@@ -329,7 +329,7 @@ test.describe("Find over the whole runbook", () => {
     await expect(count()).toContainText("Not found in this runbook")
     await expect(files).toBeVisible()
     await expect(page.getByRole("main")).toBeHidden()
-    await page.getByRole("button", { name: "Markdown", exact: true }).click()
+    await page.getByRole("button", { name: "Back to runbook" }).click()
     await onChapter("Before you start")
     expect(await yOf(line)).toBeCloseTo(before, 0)
   })
@@ -444,7 +444,7 @@ test.describe("Find over the whole runbook", () => {
     }
     await resizeMainWindow(app, 1440, 900)
     await find("needle")
-    await page.getByRole("button", { name: "Show generated files" }).click()
+    await page.locator(".header-files").click()
     await page.getByRole("separator", { name: "Resize the runbook" }).press("Home")
     await whole()
 
