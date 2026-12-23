@@ -2785,11 +2785,106 @@ describe("a name Template writes that reads a sensitive value", () => {
       )
     const [hidden, open] = [await shown(true), await shown(false)]
     expect(hidden.errors).toEqual([
-      "The name `{{ .__each__ }}` in `templates/dep_empty_list/boilerplate.yml` reads `.__each__`, each item of `Keys`, which is sensitive. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.",
+      "When `Empty` is empty, the name `{{ .__each__ }}` in `templates/dep_empty_list/boilerplate.yml` reads `.__each__`, each item of `Keys`, which is sensitive. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.",
     ])
     expect(JSON.stringify([hidden, open])).not.toContain("s3cr3t")
     expect([open.errors, open.warnings]).toEqual([[], []])
   })
+
+  const under = (...dependencies: ReadonlyArray<ReadonlyArray<string>>) =>
+    [
+      "variables:",
+      "  - name: Empty",
+      "    type: list",
+      "    default: []",
+      "  - name: Open",
+      "    type: list",
+      "    default: []",
+      "dependencies:",
+      ...dependencies.flatMap(([url, folder, ...repeats], i) => [
+        `  - name: d${i}`,
+        `    template-url: "{{ templateFolder }}/../${url}"`,
+        `    output-folder: "${folder}"`,
+        ...repeats.map((line) => `    ${line}`),
+      ]),
+      "",
+    ].join("\n")
+
+  const ITEM = "{{ .__each__ }}"
+  const EMPTY = "for_each_reference: Empty"
+  const NAMED = "`{{ .__each__ }}` in `templates/child/boilerplate.yml`"
+  const sensitiveItem = (name: string, when?: string) =>
+    `${when === undefined ? "The name" : `When ${when} empty, the name`} ${name} reads \`.__each__\`, each item of \`Keys\`, which is sensitive. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.`
+
+  it.each([
+    ["an empty list", [under(["leaf", ITEM, EMPTY])], sensitiveItem(NAMED, "`Empty` is")],
+    [
+      "an empty list beside a for_each with items",
+      [under(["leaf", ITEM, EMPTY, "for_each: [a]"])],
+      sensitiveItem(NAMED, "`Empty` is"),
+    ],
+    [
+      "two empty lists, one inside the other",
+      [under(["next", "n", EMPTY]), under(["leaf", ITEM, "for_each_reference: Open"])],
+      sensitiveItem(
+        "`{{ .__each__ }}` in `templates/next/boilerplate.yml`",
+        "`Empty` and `Open` are",
+      ),
+    ],
+    [
+      "one list, empty at two depths",
+      [under(["next", "n", EMPTY]), under(["leaf", ITEM, EMPTY])],
+      sensitiveItem("`{{ .__each__ }}` in `templates/next/boilerplate.yml`", "`Empty` is"),
+    ],
+    [
+      "a file's name under an empty list",
+      [under(["leaf_named", "n", EMPTY])],
+      sensitiveItem("`{{ .__each__ }}.txt` in `templates/leaf_named`", "`Empty` is"),
+    ],
+    ["no list", [under(["leaf", ITEM])], sensitiveItem(NAMED)],
+    ["an empty for_each", [under(["leaf", ITEM, "for_each: []"])], sensitiveItem(NAMED)],
+    [
+      "an empty for_each_reference",
+      [under(["leaf", ITEM, 'for_each_reference: ""'])],
+      sensitiveItem(NAMED),
+    ],
+    [
+      "the same folder written by a dependency with no list, after one with a list",
+      [under(["leaf", ITEM, EMPTY], ["leaf", ITEM])],
+      sensitiveItem(NAMED),
+    ],
+    [
+      "the same file rendered by a dependency with no list, after one with a list",
+      [under(["leaf_named", "a", EMPTY], ["leaf_named", "b"])],
+      sensitiveItem("`{{ .__each__ }}.txt` in `templates/leaf_named`"),
+    ],
+  ])(
+    "says which lists must be empty for a name to read the item of the list around it: %s",
+    async (_shape, [child, next], message) => {
+      const files = {
+        "templates/t/boilerplate.yml": configOf(KEYS, {
+          folder: "sub",
+          url: "child",
+          each: "Keys",
+        }),
+        "templates/child/boilerplate.yml": child!,
+        "templates/next/boilerplate.yml": next ?? "variables: []\n",
+        "templates/leaf/boilerplate.yml": "variables: []\n",
+        "templates/leaf_named/boilerplate.yml": "variables: []\n",
+        "templates/leaf_named/{{ .__each__ }}.txt": "named\n",
+      }
+      const errors = await withSession(
+        '<Template id="t" path="templates/t" />',
+        (s) => Effect.succeed(errorsOf(s.blocks)),
+        { files },
+      )
+      expect(
+        (errors as ReadonlyArray<[string, ReadonlyArray<[string, string]>]>).flatMap(([, listed]) =>
+          listed.map(([, said]) => said),
+        ),
+      ).toEqual([message])
+    },
+  )
 
   const manyFolders = (folders: number, around: number) => {
     const lists = Array.from({ length: around }, (_, i) => `Around${i}`)
