@@ -806,6 +806,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             firstSequence,
             finishedAt,
             launchedFrom: launched,
+            opener,
           })
           const session = yield* makeSession({
             id,

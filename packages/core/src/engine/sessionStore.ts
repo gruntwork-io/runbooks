@@ -28,6 +28,7 @@ import {
   LIMITS,
   LogLine,
   type NotSaved,
+  type Origin,
   type ResumeProblem,
   type Resumed,
   SessionId,
@@ -663,6 +664,7 @@ export interface SessionStoreShape {
     readonly firstSequence: number
     readonly finishedAt?: Option.Option<number>
     readonly launchedFrom?: Option.Option<string>
+    readonly opener: Origin
   }) => Effect.Effect<SessionSaver>
   readonly expired: Effect.Effect<ReadonlyArray<SessionId>>
   readonly forget: (id: SessionId) => Effect.Effect<void, SessionDatabaseError>
@@ -808,6 +810,7 @@ const make = Effect.gen(function* () {
     firstSequence,
     finishedAt = Option.none(),
     launchedFrom = Option.none(),
+    opener,
   }) =>
     Effect.gen(function* () {
       let row: SessionRow = {
@@ -841,7 +844,8 @@ const make = Effect.gen(function* () {
       const drop = (block: string, kind: SavedKind) => db.deleteEvent(id, block, kind)
 
       if (locked) yield* warnUnencrypted
-      else yield* db.deleteEvent(id, SESSION_STATES, UNSAVED_KIND).pipe(Effect.catch(logStoreError))
+      else if (opener === "person")
+        yield* db.deleteEvent(id, SESSION_STATES, UNSAVED_KIND).pipe(Effect.catch(logStoreError))
 
       let markedUnsaved = false
       const markUnsaved = Effect.suspend(() =>

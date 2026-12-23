@@ -5419,6 +5419,7 @@ describe("saving a session", () => {
             runbookHash: rb.view.trust.hash,
             createdAt: 0,
             firstSequence: 0,
+            opener: "person",
           }),
         ),
       )
@@ -7489,6 +7490,24 @@ describe("what a session the app cannot encrypt deletes", () => {
     expect((await reopened(on)).resumed?.unsaved).toBeUndefined()
   })
 
+  it("still tells a person why a step was reset after an agent opened the session first", async () => {
+    const on = await saved()
+    await lockedly(on, (rb) => rb.run("deploy"))
+    const agents = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* Effect.provideService(open, Caller, { origin: "agent" })
+        yield* rb.close
+        return rb.view
+      }),
+    )
+    expect(agents.resumed?.unsaved).toBe(true)
+
+    const after = await reopened(on)
+    expect(after.resumed?.unsaved).toBe(true)
+    expect((await reopened(on)).resumed?.unsaved).toBeUndefined()
+  })
+
   it.each([
     ["a person's value", "person"],
     ["an agent's value", "agent"],
@@ -7522,6 +7541,21 @@ describe("what a session the app cannot encrypt deletes", () => {
     await lockedly(on, act)
     expect(rows(on)).toEqual([...left])
   })
+
+  it.each<[string, "person" | "agent", Readonly<Record<string, string>>, ReadonlyArray<string>]>([
+    ["forgets", "agent", { region: "us-east-1" }, [UNSAVED, "deploy:run", "other:run"]],
+    ["forgets", "person", { region: "us-east-1" }, [UNSAVED, "deploy:run", "other:run"]],
+    ["keeps", "agent", { regoin: "us-east-1" }, EVERY],
+  ])(
+    "%s a form's saved values when, unable to read them, it takes from %s %o",
+    async (_, origin, given, left) => {
+      const on = await saved(
+        STEPS.replace("  type: string", "  type: string\n  default: us-east-1"),
+      )
+      await lockedly(on, (rb) => Effect.provideService(rb.set("form", given), Caller, { origin }))
+      expect(rows(on)).toEqual([...left])
+    },
+  )
 
   it("brings back the other mark when one is taken off", async () => {
     const on = machine(STEPS)

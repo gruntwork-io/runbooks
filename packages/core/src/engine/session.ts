@@ -2203,6 +2203,7 @@ const savedWrittenOf = (written: Written | null, agentChange: boolean): SavedOwn
 const restoredWritten = (
   saved: SavedOwned | undefined,
   files: ReadonlyMap<string, FileChange["change"]>,
+  filesCut: boolean,
 ): Written => {
   const cut = saved?.cut === true ? { cut: true as const } : {}
   if (saved !== undefined && saved.output !== "")
@@ -2213,7 +2214,8 @@ const restoredWritten = (
       ...cut,
     }
   const there = Array.from(files, ([file, change]) => (change === "deleted" ? [] : [file])).flat()
-  return { seeded: saved?.seeded ?? there, ...cut }
+  if (saved?.seeded !== undefined) return { seeded: saved.seeded, ...cut }
+  return { seeded: there, ...(filesCut ? { cut: true as const } : cut) }
 }
 
 const savedResetOf = (wrote: Wrote): SavedRun => ({
@@ -2246,7 +2248,7 @@ const restoredWrote = (saved: SavedRun, owned: SavedOwned | undefined): Wrote | 
     run: crypto.randomUUID(),
     files,
     filesTruncated: saved.filesTruncated === true,
-    written: restoredWritten(owned, files),
+    written: restoredWritten(owned, files, saved.filesTruncated === true),
   }
 }
 
@@ -2275,7 +2277,7 @@ function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined)
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
       plan: restoredPlan(kept.plan),
-      written: restoredWritten(owned, files),
+      written: restoredWritten(owned, files, touched.filesTruncated === true),
       origin: undefined,
       awaitsCheck:
         state._tag === "Done" &&
@@ -7804,6 +7806,16 @@ const openSession = Effect.fnUntraced(function* (
               movePlace(slot.index)
               valuesSentTo.add(slot.index)
               changeForm(slot, held, entered.form, emit)
+              // Against a form whose saved values are unread, any accepted value may differ.
+              if (
+                saver.locked() &&
+                !resume?.values.has(slot.id) &&
+                resume?.resumed.problems.some(
+                  (problem) => problem._tag === "Unreadable" && problem.blocks.includes(slot.id),
+                ) === true &&
+                [...named].some((name) => !Object.hasOwn(entered.rejected, name))
+              )
+                held.confirmations = (held.confirmations ?? 0) + 1
               return {
                 errors: Object.fromEntries(fieldErrors(entered.form, sources)),
                 rejected: entered.rejected,
