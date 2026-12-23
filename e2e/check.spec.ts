@@ -6,6 +6,20 @@ const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "check", "testdata", name)
 
 test.describe("Check in the window", () => {
+  test("runs runbook-source-files' checks with Check: one that sources the runbook's helper from its copy, and a check file that sources the helper beside it", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("runbook-source-files")] })
+    await expectCleanRunbook(page)
+    await trust(page)
+    for (const id of ["inline", "sibling"]) {
+      const block = page.locator(`#runbook-block-${id}`)
+      await block.getByRole("button", { name: "Check", exact: true }).click()
+      await expect(block).toHaveAttribute("data-status", "Done")
+      await expect(block).toHaveAttribute("data-outcome", "success")
+    }
+  })
+
   test("runs end-to-end's checks with Check: a pass, a warning that gives its output and says its warnMessage, and a fail", async ({
     launch,
   }) => {

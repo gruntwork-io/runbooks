@@ -92,7 +92,7 @@ describe("the docs' examples", () => {
     expect(examples.length).toBeGreaterThan(100)
     const problems = await Promise.all(
       examples.map(async ({ at, source }) => {
-        const files = testFileSystem({ "/rb/runbook.mdx": `${source}\n` })
+        const files = testFileSystem({ "/rb/runbook.mdx": `${source}\n` }, ["/rb"])
         return (await problemsOf("/rb/runbook.mdx", Layer.succeed(FileSystem, files)))
           .filter((problem) => !leftOutOfTheExample(problem))
           .map(({ code, message }) => `${at}: ${code}: ${message}`)

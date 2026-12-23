@@ -28,6 +28,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { asCredential, statusOf } from "../test-utils/views.ts"
+import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { Engine } from "./engine.ts"
 import { RUN_FILE_LIMITS } from "./runFiles.ts"
 import { Caller, type RunResult } from "./protocol.ts"
@@ -125,7 +126,7 @@ const READING_THE_RUNBOOK: ServiceCall[] = [
     FileSystemCall("stat", file),
     FileSystemCall("realpath", file),
     FileSystemCall("realpath", "/rb"),
-    FileSystemCall("readFileBuffer", file),
+    FileSystemCall("readFileBuffer", file, { upTo: RUNBOOK_FILE_LIMITS.fileBytes + 1 }),
   ]),
 ]
 
