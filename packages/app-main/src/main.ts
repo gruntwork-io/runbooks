@@ -519,6 +519,8 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
   windowSession.protocol.handle(ASSET_SCHEME, assetHandler(windowAssetType))
 
   const appWindow = new BrowserWindow({
+    name: "main",
+    windowStatePersistence: true,
     width: 1280,
     height: 900,
     minWidth: 1024,
