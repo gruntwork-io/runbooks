@@ -270,7 +270,7 @@ test.describe("GoogleAuth in the window", () => {
     await signIn("none").click()
     await expect(blockOf(page, "none").getByText("Signed in.")).toBeVisible()
 
-    await expect(field("missing").locator("option:checked")).toHaveText("prod")
+    await expect(field("missing")).toHaveText("prod")
     await signIn("missing").click()
     await expect(blockOf(page, "missing").getByRole("alert")).toContainText(
       "gcloud has no configuration prod; its configurations are default, dev, production",
