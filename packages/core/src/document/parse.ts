@@ -12,7 +12,7 @@ import {
   SchemaIssue,
 } from "effect"
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
-import { BOILERPLATE_FILES, oneValueOf } from "../domain/boilerplate/formSpec.ts"
+import { boilerplateFileIn, oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { keepWholeNumbers } from "../domain/boilerplate/goYaml.ts"
 import { nodeAt, parseYaml, writtenIn, yamlData } from "./yamlData.ts"
@@ -1289,11 +1289,11 @@ class Parse {
       const above = declared.under === undefined ? undefined : suggests.lists[declared.under]
       if (declared.under === undefined)
         return {
-          message: `${subject}, with a \`parent\`, but "${list}" is a top-level list, which takes none.`,
+          message: `${subject}, with a \`parent\`, but "${list}" is a top-level list, which takes none. Remove \`parent\`.`,
         }
       if (declared.from === "choices" && above?.from === "targets")
         return {
-          message: `${subject}, with a \`parent\`, but "${list}" is read under the sign-in's current ${said(declared.under)}, so it takes none.`,
+          message: `${subject}, with a \`parent\`, but "${list}" is read under the sign-in's current ${said(declared.under)}, so it takes none. Remove \`parent\`.`,
         }
     }
     const sensitive = sensitiveParent()
@@ -1304,7 +1304,7 @@ class Parse {
     if (suggest.prefill === "current" && declared !== undefined) {
       if (declared.current === undefined)
         return {
-          message: `${subject}, with \`prefill: current\`, but the sign-in has no current item of "${list}" to start the field with.`,
+          message: `${subject}, with \`prefill: current\`, but the sign-in has no current item of "${list}" to start the field with. Remove \`prefill\`.`,
         }
       if (suggest.value === "name" && declared.current.name === undefined)
         return {
@@ -1433,9 +1433,10 @@ class Parse {
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     const walked = this.blocks[named.index]
     const inputs = new Map((walked?.inputs ?? []).map((input) => [input.path, input]))
+    const files = textsByPath(texts)
     read: for (const { path: relative, text } of texts) {
       if (this.pastInputs.has(named.index)) break
-      const picks = this.parentsOf(named, relative, text)
+      const picks = this.parentsOf(named, files, relative, text)
       for (const reference of fileReferences(named.path, relative, text)) {
         if (reference._tag !== "Input" || inputs.has(reference.path) || picks(reference.span))
           continue
@@ -1469,12 +1470,13 @@ class Parse {
   ): Generator<WrittenReference> {
     yield* this.references
     for (const { named, texts } of this.templateFiles) {
+      const own = textsByPath(texts)
       for (const { path: relative, text } of texts) {
         const inFile = {
           path: relative,
           location: namedFileLocation(this.options.file, relative),
         }
-        const picks = this.parentsOf(named, relative, text)
+        const picks = this.parentsOf(named, own, relative, text)
         const read = Array.from(fileReferences(named.path, relative, text))
         for (const shown of [false, true])
           for (const reference of distinctOutputs(read.filter(({ span }) => picks(span) === shown)))
@@ -1509,11 +1511,14 @@ class Parse {
     }
   }
 
-  private parentsOf(named: NamedFile, relative: string, text: string): (at: Span) => boolean {
+  private parentsOf(
+    named: NamedFile,
+    texts: RunbookTexts,
+    relative: string,
+    text: string,
+  ): (at: Span) => boolean {
     const block = this.blocks[named.index]?.block
-    const isConfig =
-      relative === named.path ||
-      BOILERPLATE_FILES.some((name) => relative === posix.join(named.path, name))
+    const isConfig = boilerplateFileIn(texts, named.path)?.file === relative
     return block !== undefined && takes(block, "suggestFrom") && isConfig
       ? parentsIn(text)
       : () => false
@@ -2760,6 +2765,9 @@ function bound(block: AnyBlock): BoundBlock {
       return { class: block.class, block }
   }
 }
+
+const textsByPath = (files: ReadonlyArray<FileText>): RunbookTexts =>
+  new Map(files.map((file) => [file.path, file.text]))
 
 const isBlockTag = (name: string): boolean => /^[A-Z]/.test(name) && !/[.:-]/.test(name)
 

@@ -279,6 +279,135 @@ describe("countSteps", () => {
     expect(counted({ checkingSavedLogin: true }, untrusted)).toEqual(["done", "waiting", "waiting"])
   })
 
+  describe("a field that waits for a sign-in whose saved login is checked", () => {
+    const credential = (id: string) => ({ ...task(id), class: "credential" as const })
+    const document = documentOf([
+      credential("cloud"),
+      credential("other"),
+      form("form"),
+      task("next"),
+    ])
+    const part = (state: Fields) => ({
+      _tag: "Part",
+      key: "outputs.cloud.account",
+      label: "cloud.account",
+      written: "{{ .outputs.cloud.account }}",
+      sensitive: false,
+      state,
+    })
+    const waitsOn = (...blocks: ReadonlyArray<string>) => ({
+      parts: [{ value: blocks.map((block) => part({ _tag: "Waiting", block, key: "account" })) }],
+      unresolved: blocks.map((block) => `Waits for ${block}.`),
+    })
+    const field = (more: Fields = waitsOn("cloud"), name = "Account") => ({
+      name,
+      type: "string",
+      description: { type: "root", children: [] },
+      required: false,
+      sensitive: false,
+      linkedDefault: true,
+      validations: [],
+      reviewed: false,
+      unresolved: [],
+      ...more,
+    })
+    const view = (block: string, more: Fields) =>
+      [
+        block,
+        Schema.decodeUnknownSync(BlockView)({
+          block,
+          tag: "X",
+          class: "task",
+          status: { _tag: "Idle" },
+          actions: [],
+          outputs: {},
+          ...more,
+        }),
+      ] as const
+    const signIn = (block: string, checked: boolean) =>
+      view(block, {
+        class: "credential",
+        status: { _tag: checked ? "Running" : "Done", outcome: "success" },
+        ...(checked ? { checkingSavedLogin: true } : {}),
+      })
+    const blocked = (...by: ReadonlyArray<Fields>) => ({ _tag: "Blocked", by })
+    const empty = (block: string, input = "Account") => ({ _tag: "EmptyInput", block, input })
+    const reads = { _tag: "WaitingFor", block: "form", capability: "values" }
+    const stateOfNext = (
+      next: Fields,
+      formFields: ReadonlyArray<Fields> = [],
+      checked: ReadonlyArray<string> = ["cloud"],
+    ) =>
+      countSteps(
+        document,
+        new Map([
+          signIn("cloud", checked.includes("cloud")),
+          signIn("other", checked.includes("other")),
+          view("form", { class: "form", fields: formFields }),
+          view("next", next),
+        ]),
+        shown,
+        false,
+      ).steps.find(({ block }) => block.id === "next")?.state
+
+    const own = (...fields: ReadonlyArray<Fields>) => ({
+      status: blocked(empty("next")),
+      fields,
+    })
+
+    it("can be next for its own such field, and not once the login is no longer checked", () => {
+      expect(stateOfNext(own(field()))).toBe("open")
+      expect(stateOfNext(own(field()), [], [])).toBe("waiting")
+      expect(stateOfNext(own(field(waitsOn("cloud", "cloud"))))).toBe("waiting")
+      expect(
+        stateOfNext(own(field({ ...waitsOn("cloud", "cloud"), unresolved: ["Waits."] }))),
+      ).toBe("open")
+    })
+
+    it("waits for any other empty field of its own", () => {
+      expect(stateOfNext(own())).toBe("waiting")
+      expect(stateOfNext(own(field({})))).toBe("waiting")
+      expect(stateOfNext(own(field(waitsOn("cloud"), "Other")))).toBe("waiting")
+      const two = { status: blocked(empty("next"), empty("next", "Also")) }
+      const fields = [field(), field(waitsOn("other"), "Also")]
+      expect(stateOfNext({ ...two, fields }, [], ["cloud"])).toBe("waiting")
+      expect(stateOfNext({ ...two, fields }, [], ["cloud", "other"])).toBe("open")
+    })
+
+    it("waits for a field that waits for more than the check", () => {
+      expect(stateOfNext(own(field(waitsOn("cloud", "form"))))).toBe("waiting")
+      const unsaid = { ...waitsOn("cloud"), unresolved: ["Waits for cloud.", "Waits for form."] }
+      expect(stateOfNext(own(field(unsaid)))).toBe("waiting")
+      expect(stateOfNext(own(field({ ...waitsOn("cloud"), error: "No options." })))).toBe("waiting")
+    })
+
+    it("can be next for a form that holds only for the check, and not for one that anything else holds", () => {
+      const next = { status: blocked(reads) }
+      const ready = field({}, "Ready")
+      expect(stateOfNext(next, [field(), ready])).toBe("open")
+      expect(stateOfNext(next, [field()], [])).toBe("waiting")
+      expect(stateOfNext(next, [ready])).toBe("waiting")
+      expect(stateOfNext(next, [field(), field({ error: "Required." }, "Wrong")])).toBe("waiting")
+      expect(stateOfNext(next, [field(), field(waitsOn("other"), "Else")])).toBe("waiting")
+      const unsaid = field({ unresolved: ["Waits for form."] }, "Unsaid")
+      expect(stateOfNext(next, [field(), unsaid])).toBe("waiting")
+      const rendering = field({ parts: [{ value: [part({ _tag: "Rendering" })] }] }, "Late")
+      expect(stateOfNext(next, [field(), rendering])).toBe("waiting")
+      const run = { status: blocked({ ...reads, capability: "run" }) }
+      expect(stateOfNext(run, [field()])).toBe("waiting")
+    })
+
+    it("keeps a form that reads such a form waiting", () => {
+      const chained = documentOf([credential("cloud"), form("form"), form("next")])
+      const views = new Map([
+        signIn("cloud", true),
+        view("form", { class: "form", fields: [field()] }),
+        view("next", { class: "form", status: blocked(reads) }),
+      ])
+      expect(countSteps(chained, views, shown, false).steps.at(-1)?.state).toBe("waiting")
+    })
+  })
+
   it("counts no step as waiting in instruction mode", () => {
     const document = documentOf([task("after")])
     const statuses = { after: waitingFor("before") }

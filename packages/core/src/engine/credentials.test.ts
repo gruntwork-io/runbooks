@@ -53,6 +53,7 @@ import {
 import type { SystemTrustShape } from "../services/SystemTrust.ts"
 import { TargetsParams } from "../plugin/generated/credential.ts"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
+import { settle } from "../test-utils/settle.ts"
 import { asCredential, asTask, statusOf } from "../test-utils/views.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import {
@@ -9292,7 +9293,7 @@ describe("signing out", () => {
     )
   })
 
-  it("leaves a second Sign out NotAllowed once the first one's answer has signed the block out", async () => {
+  it("answers a second Sign out as it answers the first, asking the provider once", async () => {
     const asked = Effect.runSync(Deferred.make<void>())
     const give = Effect.runSync(Deferred.make<void>())
     await withCloud(
@@ -9309,16 +9310,18 @@ describe("signing out", () => {
           const first = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
           yield* Deferred.await(asked)
           const second = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* settle
+          expect(second.pollUnsafe()).toBeUndefined()
           yield* Deferred.succeed(give, undefined)
           const answers = [yield* Fiber.join(first), yield* Fiber.join(second)]
-          expect(answers).toContainEqual({ _tag: "Accepted" })
-          expect(answers).toContainEqual({ _tag: "NotAllowed", state: "SignedOut" })
+          expect(answers).toEqual([{ _tag: "Accepted" }, { _tag: "Accepted" }])
+          expect(calls.filter((call) => call.method === "signOut")).toHaveLength(1)
           expect(yield* rb.until("cloud", "SignedOut")).not.toHaveProperty("lastError")
         }),
     )
   })
 
-  it("leaves the login the person signed in with meanwhile alone when the provider's sign-out answers late", async () => {
+  it("refuses a sign-in while the provider signs out, and keeps the one made after its late answer", async () => {
     const asked = Effect.runSync(Deferred.make<void>())
     const give = Effect.runSync(Deferred.make<void>())
     let signOuts = 0
@@ -9347,15 +9350,19 @@ describe("signing out", () => {
           const signingOut = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
           yield* Deferred.await(asked)
           providerHoldsLogin = false
-          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          const refused = { _tag: "NotAllowed", state: "Ready" } as const
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual(refused)
+          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })).toEqual(
+            refused,
+          )
+          yield* Deferred.succeed(give, undefined)
+          expect(yield* Fiber.join(signingOut)).toEqual({ _tag: "Accepted" })
           yield* rb.until("cloud", "SignedOut")
           providerHoldsLogin = true
           expect(yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })).toEqual({
             _tag: "Accepted",
           })
           const signedInAgain = yield* rb.until("cloud", "Ready")
-          yield* Deferred.succeed(give, undefined)
-          expect(yield* Fiber.join(signingOut)).toEqual({ _tag: "NotAllowed", state: "Ready" })
           expect((yield* credentialOf(rb, "cloud")).credential).toEqual(signedInAgain)
           expect((yield* rb.outputs).cloud).toEqual({
             account: { _tag: "Shown", value: "111" },
@@ -10950,6 +10957,7 @@ describe("the credential store", () => {
     expect(steps).toEqual([
       ["Detecting", false],
       ["Ready", true],
+      ["Ready", true],
       ["SignedOut", false],
     ])
   })
@@ -12236,7 +12244,15 @@ describe("signing in to a target that needs a sign-in of its own (SignInTo)", ()
 
   it("shows its prompts, then is Ready at the target", async () => {
     await withCloud(pinned, { cloud: needingRole(() => PROMPTS) }, (rb) =>
-      Effect.andThen(asked(rb), rb.until("cloud", "Ready")),
+      Effect.gen(function* () {
+        yield* asked(rb)
+        const signingIn = { purpose: { _tag: "Choice", level: "role", target: { id: "Admin" } } }
+        const page = { url: "https://sign-in.example.com", waiting: false }
+        expect(yield* rb.until("cloud", "SigningInTo")).toMatchObject(signingIn)
+        expect(yield* rb.until("cloud", "SigningInTo")).toMatchObject({ ...signingIn, ...page })
+        expect(yield* rb.until("cloud", "SigningInTo")).toMatchObject({ ...page, waiting: true })
+        yield* rb.until("cloud", "Ready")
+      }),
     )
     expect(argsOf("cloud", "signInTo")).toEqual([["role", "Admin"]])
     expect(movesOf("cloud")).toEqual([

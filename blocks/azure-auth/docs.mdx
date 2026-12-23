@@ -193,15 +193,16 @@ Earlier versions also published `AZURE_CONFIG_DIR`, `AZURE_EXTENSION_DIR`, `ARM_
 
 ## What forms can suggest
 
-A form field can suggest what this login can use, with [`x-suggest`](/authoring/boilerplate/#x-suggest), when the form's block names this one in `suggestFrom`. The tenants and subscriptions are the ones the block shows when the user chooses them, read for the person at the window only.
+A form field can suggest what this login can use, with [`x-suggest`](/authoring/boilerplate/#x-suggest), when the form's block names this one in `suggestFrom`. The lists are read for the person at the window only.
 
 | `from` | What it suggests | `prefill: current` starts with |
 |--------|------------------|--------------------------------|
 | `azure/tenant` | The tenants the sign-in can use | `AZURE_TENANT_ID`, or `AZURE_TENANT_NAME` with `value: name` |
 | `azure/subscription` | The subscriptions in the tenant `parent` names, else in the one signed in to | `AZURE_SUBSCRIPTION_ID`, or `AZURE_SUBSCRIPTION_NAME` with `value: name` |
+| `azure/location` | The locations the subscription signed in to can use | |
 | `azure/principal` | | `AZURE_PRINCIPAL_NAME` |
 
-A tenant the Azure CLI isn't signed in to lists no subscriptions, and the list says why. A tenant-level sign-in has no subscription, so a field that starts with it is empty.
+A tenant the Azure CLI isn't signed in to lists no subscriptions, and the list says why. A tenant-level sign-in has no subscription, so a field that starts with it is empty, and no locations are listed.
 
 ## Azure Government
 

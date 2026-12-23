@@ -6,6 +6,7 @@ import {
   type SuggestList,
   type Suggests,
 } from "@runbooks/blocks-core/contract"
+import { trimLikeRust } from "@runbooks/blocks-core/given"
 import { targetText } from "../credential/lifecycle.ts"
 import type { Choice, Identity, ProviderInfo, Target, TargetList } from "../credential/provider.ts"
 import { CHOICE_PARENT_TOO_LONG, MAX_CHOICE_PARENT, MAX_CHOICES } from "../credential/provider.ts"
@@ -17,6 +18,8 @@ import { LIMITS, type Suggestion, type SuggestReply } from "./protocol.ts"
 const MAX_HELD_TARGETS = 5_000
 const MAX_HELD_LISTS = 20
 const REFUSAL_KEPT_MILLIS = 30_000
+// A text input drops these from its value.
+const LINE_BREAK = /[\n\r]/
 
 interface Item {
   readonly id: string
@@ -45,6 +48,8 @@ export interface Login {
   readonly info: ProviderInfo
   readonly identity: Identity
   readonly lists: LoginLists
+  /** The list reads of this sign-in that are under way, whichever login began them. */
+  readonly reading: Set<Fiber.Fiber<unknown, unknown>>
   readonly targets: (
     level: string,
     parent: Option.Option<string>,
@@ -62,11 +67,13 @@ interface ListAsk {
   readonly name: string
   readonly list: SuggestList
   readonly lists: Suggests["lists"]
-  readonly parent: Option.Option<Held<string>>
+  readonly parent: () => Parent
   readonly value: "id" | "name"
   readonly query: string
   readonly refresh: boolean
 }
+
+type Parent = Held<string> | { readonly waitsFor: string } | undefined
 
 const keyOf = (list: string, parent: Option.Option<string>): string =>
   JSON.stringify([list, Option.getOrNull(parent)])
@@ -143,7 +150,10 @@ const suggestionOf = (
   { hides }: Login,
 ): Suggestion | undefined => {
   const given = value === "name" ? name : id
-  return isTemplateString(given) || [id, name, detail ?? ""].some(hides)
+  return isTemplateString(given) ||
+    LINE_BREAK.test(given) ||
+    characterCount(given) > MAX_CHOICE_PARENT ||
+    [id, name, detail ?? ""].some(hides)
     ? undefined
     : {
         value: given,
@@ -221,10 +231,14 @@ function callOf(
 
 const visibleText = (held: Held<string>): Option.Option<string> => {
   const seen = visible(held)
-  return seen._tag === "Shown" ? Option.some(seen.value) : Option.none()
+  return seen._tag === "Shown" ? Option.some(trimLikeRust(seen.value)) : Option.none()
 }
 
-const parentOf = ({ identity }: Login, { list, parent }: ListAsk): Option.Option<string> =>
+const parentOf = (
+  { identity }: Login,
+  { list }: ListAsk,
+  parent: Option.Option<Held<string>>,
+): Option.Option<string> =>
   Option.orElse(Option.flatMap(parent, visibleText), () =>
     list.from === "targets" && list.under !== undefined
       ? Option.fromNullishOr(identity.targets[list.under]?.id)
@@ -247,18 +261,32 @@ const levelWithNone = ({ info, identity }: Login, { list, lists }: ListAsk): str
     : undefined
 }
 
+/** An ask that comes to read under something else while it waits starts over. */
+const readUnder = (login: Login, ask: ListAsk, parent: Parent): string =>
+  JSON.stringify(
+    parent !== undefined && "waitsFor" in parent
+      ? parent
+      : [
+          parent === undefined ? null : Option.getOrNull(visibleText(parent)),
+          Option.getOrNull(parentOf(login, ask, Option.fromUndefinedOr(parent))),
+        ],
+  )
+
 // A longer one can outgrow a plugin's request, which ends its session.
 const tooLong = (held: Held<string>): boolean =>
   Option.exists(visibleText(held), (text) => characterCount(text) > MAX_CHOICE_PARENT)
 
-const isHidden = (held: Held<string>, { hides }: Login): boolean =>
-  !Option.exists(visibleText(held), (text) => !hides(text))
+// Asked of the text as typed: a trim could cut a hidden value so that it isn't found.
+const isHidden = (held: Held<string>, { hides }: Login): boolean => {
+  const seen = visible(held)
+  return seen._tag === "Hidden" || hides(seen.value)
+}
 
 export function makeSuggestions(scope: Scope.Scope) {
   let reading = 0
 
   // Counts and holds the read before the effect runs, so no other ask can start the same one.
-  const readNow = (lists: LoginLists, key: string, call: Call) => {
+  const readNow = ({ lists, reading: own }: Login, key: string, call: Call) => {
     const held: HeldRead = { answer: Deferred.makeUnsafe(), read: undefined }
     hold(lists, key, held)
     reading += 1
@@ -273,40 +301,57 @@ export function makeSuggestions(scope: Scope.Scope) {
       })
     // The read's own `onExit` never runs where the session's end stops it before it starts.
     return Effect.forkIn(call, scope).pipe(
-      Effect.flatMap((fiber) => Effect.forkDetach(Effect.flatMap(Fiber.await(fiber), done))),
+      Effect.flatMap((fiber) => {
+        own.add(fiber)
+        return Effect.forkDetach(
+          Effect.flatMap(Fiber.await(fiber), (exit) => {
+            own.delete(fiber)
+            return done(exit)
+          }),
+        )
+      }),
       Effect.as(held),
     )
   }
 
   const readOf = (
-    lists: LoginLists,
+    login: Login,
     key: string,
     call: Call,
     refresh: boolean,
     now: number,
   ): Effect.Effect<HeldRead | "busy"> => {
-    const held = lists.get(key)
+    const held = login.lists.get(key)
     const stale =
       held?.read !== undefined &&
       (refresh || (held.read._tag === "Refused" && now - held.read.at >= REFUSAL_KEPT_MILLIS))
     if (held !== undefined && !stale) return Effect.succeed(held)
     if (reading >= LIMITS.maxSuggestReadsInFlight) return Effect.succeed("busy")
-    return readNow(lists, key, call)
+    return readNow(login, key, call)
   }
 
   return Effect.fnUntraced(function* (
-    login: () => Login | undefined,
+    login: () => Login | { readonly settles: Effect.Effect<void> } | undefined,
     ask: ListAsk,
   ): Effect.fn.Return<SuggestReply | "busy"> {
-    for (let refresh = ask.refresh; ; refresh = false) {
+    for (let refresh = ask.refresh; ;) {
       const at = login()
       if (at === undefined) return { _tag: "SignIn", block: ask.block }
-      if (Option.exists(ask.parent, (held) => isHidden(held, at)))
+      if ("settles" in at) {
+        yield* at.settles
+        continue
+      }
+      const written = ask.parent()
+      if (written !== undefined && "waitsFor" in written)
+        return { _tag: "Waiting", on: [written.waitsFor] }
+      const held = Option.fromUndefinedOr(written)
+      if (Option.exists(held, (value) => isHidden(value, at)))
         return {
           _tag: "Unavailable",
           message: "The value this list is read under is hidden, so nothing is listed.",
         }
-      const parent = parentOf(at, ask)
+      const under = readUnder(at, ask, written)
+      const parent = parentOf(at, ask, held)
       const call = callOf(at, ask, parent)
       if (call === undefined) return { _tag: "NotOffered" }
       const unchosen = levelWithNone(at, ask)
@@ -315,18 +360,20 @@ export function makeSuggestions(scope: Scope.Scope) {
           _tag: "Unavailable",
           message: at.words(`The sign-in's ${unchosen} is None, so nothing is listed.`),
         }
-      if (Option.exists(ask.parent, tooLong))
+      if (Option.exists(held, tooLong))
         return { _tag: "Unavailable", message: CHOICE_PARENT_TOO_LONG }
       const now = yield* Clock.currentTimeMillis
       const key = keyOf(ask.name, parent)
       // An ask given up in between would leave a place taken with nobody reading.
       const asked = yield* Effect.uninterruptible(
-        Effect.suspend(() => readOf(at.lists, key, call, refresh, now)),
+        Effect.suspend(() => readOf(at, key, call, refresh, now)),
       )
       if (asked === "busy") return "busy"
+      refresh = false
       const read = asked.read ?? (yield* Deferred.await(asked.answer))
       const after = login()
-      if (after?.lists !== at.lists) continue
+      if (after === undefined || "settles" in after || after.lists !== at.lists) continue
+      if (readUnder(after, ask, ask.parent()) !== under) continue
       if (read._tag === "Refused")
         return asksSignIn(read.error.kind)
           ? { _tag: "SignIn", block: ask.block }

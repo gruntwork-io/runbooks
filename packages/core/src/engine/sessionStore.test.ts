@@ -1066,7 +1066,7 @@ describe("the saved state's schemas", () => {
   }
   const SHAPES: Readonly<Record<number, { readonly [kind in SavedKind]: string }>> = {
     2: {
-      values: "fd67b3080ea25d3f",
+      values: "009e437a50d7c9b0",
       entered: "5d894f8721d4677c",
       markedDone: "1ff7f89240b7ae65",
       run: "36cdcd1cf58cc381",
@@ -1174,6 +1174,10 @@ describe("the rows version 2 saved", () => {
         json: `{"values":{"a":"1"},"parts":{"a":{"x":"1","y":"","z":"${LONG}"},"":{}},"unedited":["a","","${LONG}"]}`,
       },
       { title: "empty parts and unedited", json: '{"values":{},"parts":{},"unedited":[]}' },
+      {
+        title: "the names of the prefilled links that hold a part",
+        json: '{"values":{"a":"{{ .outputs.b.c }}"},"parts":{"a":{"outputs.b.c":"d"}},"prefilled":["a"]}',
+      },
       {
         title: "a name and a value of 20,000 characters",
         json: `{"values":{"${LONG}":"${LONG}"}}`,

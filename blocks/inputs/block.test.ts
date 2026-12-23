@@ -544,6 +544,7 @@ describe("Inputs", () => {
     ["-9007199254740993", "-9007199254740993", true],
     ["9007199254740993", "9007199254740994", false],
     ["9007199254740993", "9007199254740991", false],
+    ["5", '"05"', false],
   ])(
     "meets an `x-show-when` on a float or a list holding %s with %s: %p",
     async (written, condition, met) => {
@@ -1877,10 +1878,10 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
         `${subject("BuiltIn", "elsewhere/constructor")}, but the elsewhere sign-in block offers no such list. It offers: "elsewhere/spot".`,
       ),
       atSuggestFrom(
-        `${subject("Org", "cloud/org")}, with a \`parent\`, but "cloud/org" is a top-level list, which takes none.`,
+        `${subject("Org", "cloud/org")}, with a \`parent\`, but "cloud/org" is a top-level list, which takes none. Remove \`parent\`.`,
       ),
       atSuggestFrom(
-        `${subject("Site", "cloud/site")}, with a \`parent\`, but "cloud/site" is read under the sign-in's current team, so it takes none.`,
+        `${subject("Site", "cloud/site")}, with a \`parent\`, but "cloud/site" is read under the sign-in's current team, so it takes none. Remove \`parent\`.`,
       ),
       atSuggestFrom(
         `${subject("Token", "cloud/rack")}, with a \`parent\` that reads \`{{ .outputs.signin.token }}\`, which is sensitive: a sensitive value can't pick what a list suggests.`,
@@ -1889,7 +1890,7 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
         `${subject("Copied", "cloud/rack")}, with a \`parent\` that reads \`{{ .Copy }}\`, which is sensitive: a sensitive value can't pick what a list suggests.`,
       ),
       atSuggestFrom(
-        `${subject("Here", "cloud/site")}, with \`prefill: current\`, but the sign-in has no current item of "cloud/site" to start the field with.`,
+        `${subject("Here", "cloud/site")}, with \`prefill: current\`, but the sign-in has no current item of "cloud/site" to start the field with. Remove \`prefill\`.`,
       ),
       atSuggestFrom(
         `${subject("TeamName", "cloud/team")}, with \`prefill: current\` and \`value: name\`, but the sign-in has the current id of "cloud/team" and no name. Write \`value: id\`.`,
@@ -2061,6 +2062,22 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
           from === "missing" ? ["missingReference"] : more === "" ? "Idle" : "Blocked",
         )
       }
+  })
+
+  it("passes over a `parent` in the file `path` names, though the folder's boilerplate.yml is another", async () => {
+    const status = await withSession(
+      `${SIGNED_IN}<ListRegions id="regions" />\n\n<Inputs id="form" path="vpc/boilerplate.yaml" suggestFrom="signin" />`,
+      (s) => s.status("form"),
+      {
+        "vpc/boilerplate.yml": "variables:\n  - name: Name",
+        "vpc/boilerplate.yaml": [
+          "variables:",
+          "  - name: Team",
+          '    x-suggest: { from: cloud/team, parent: "{{ .outputs.regions.account }}" }',
+        ].join("\n"),
+      },
+    )
+    expect(status).toEqual({ _tag: "Idle" })
   })
 
   it("refuses at suggestFrom an id no block has, with the nearest, a block that isn't a sign-in block, a sign-in block that offers nothing, and two blocks of one provider", async () => {

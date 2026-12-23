@@ -45,7 +45,7 @@ The form's variables are in one of two places: a ` ```yaml ` code fence inside t
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
-| `suggestFrom` | `string \| string[]` | No |  | No | ID of a sign-in block, or an array of IDs with one block per provider, that the form's `x-suggest` fields name by provider. The form never waits for it. What reads the form waits until each field with `prefill: current` has a value, from the sign-in or typed. |
+| `suggestFrom` | `string \| string[]` | No |  | No | ID of a sign-in block, or an array of IDs with one block per provider, that the form's `x-suggest` fields name by provider. The form never waits for it. What reads the form waits for each shown field that has `prefill: current`, or reads such a field, until the sign-in is done or a value is typed. A login with no such item leaves the field empty, and what reads the form runs: add `validations: [required]` to stop that. |
 
 **Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 
@@ -236,7 +236,7 @@ variables:
 
 The list opens when the user goes to the field: the Down and Up arrows move through it, Enter takes only the row the arrows marked and otherwise keeps what was typed, a click takes the row under the pointer, and Escape closes it. Before the sign-in, it holds a link to the sign-in block. The user can always type a value the list doesn't have, and the form checks it by the field's own validations only.
 
-The form never waits for the sign-in. The blocks that read the form wait until each of its fields with `prefill: current` has a value, from the login or typed.
+The form never waits for the sign-in. The blocks that read the form wait for each shown field that has `prefill: current`, or reads such a field, until the sign-in is done or a value is typed. A login with no such item leaves the field empty, and they run: add `validations: [required]` to stop that. For fields that `x-show-when` hides, see [`x-suggest`](/authoring/boilerplate/#x-suggest).
 
 ## Prefilled variables
 

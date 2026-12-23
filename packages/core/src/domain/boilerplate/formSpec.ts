@@ -770,7 +770,7 @@ export function joinedPath(folder: string, name: string): string {
   return absolute ? `/${joined}` : joined === "" ? "." : joined
 }
 
-export const BOILERPLATE_FILES = ["boilerplate.yml", "boilerplate.yaml"] as const
+const BOILERPLATE_FILES = ["boilerplate.yml", "boilerplate.yaml"] as const
 
 export function boilerplateFileIn(
   files: RunbookTexts,

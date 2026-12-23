@@ -26,7 +26,6 @@ import {
   useRef,
   useState,
 } from "react"
-import { ignoreHeldKey } from "./heldKey.ts"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   type BlockView,
@@ -54,6 +53,7 @@ import {
 } from "./authChoices.tsx"
 import { BlockLink } from "./blockLink.tsx"
 import { ICONS } from "./icons.ts"
+import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { ScriptText } from "./scriptText.tsx"
@@ -68,11 +68,7 @@ type Action = Extract<ViewRequest, { readonly _tag: "ActOnCredential" }>["action
 type Choice = NonNullable<Extract<State, { readonly _tag: "SignedOut" }>["choices"]>[number]
 type Typed = ReadonlyMap<string, ReadonlyMap<string, string>>
 
-/** A held Enter would press what gets the focus. */
-const focusNext = (id: string) => {
-  ignoreHeldKey()
-  document.getElementById(id)?.focus()
-}
+const focusNext = (id: string) => focusUnlessTypingElsewhere(document.getElementById(id))
 
 export function AuthView({
   state,

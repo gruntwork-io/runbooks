@@ -1550,6 +1550,7 @@ describe("engine protocol", () => {
       | "plan"
       | "viewData"
       | "notices"
+      | "checkingSignIns"
     >()
     expectTypeOf<Keys<BlockView, "credential">>().toEqualTypeOf<
       | Lifecycle

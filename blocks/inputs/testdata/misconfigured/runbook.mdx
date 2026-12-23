@@ -23,23 +23,13 @@ variables:
 ```
 </Inputs>
 
-`account_prefill` starts with the current AWS account, which the AWS sign-in doesn't give.
+`aws_policy` suggests the policies of an AWS account, which the AWS sign-in doesn't list.
 
-<Inputs id="account_prefill" suggestFrom="aws">
+<Inputs id="aws_policy" suggestFrom="aws">
 ```yaml
 variables:
-  - name: Account
-    x-suggest: { from: aws/account, prefill: current }
-```
-</Inputs>
-
-`aws_principal` suggests who signed in to AWS, which the AWS sign-in doesn't give.
-
-<Inputs id="aws_principal" suggestFrom="aws">
-```yaml
-variables:
-  - name: Who
-    x-suggest: { from: aws/principal }
+  - name: Policy
+    x-suggest: { from: aws/policy }
 ```
 </Inputs>
 
