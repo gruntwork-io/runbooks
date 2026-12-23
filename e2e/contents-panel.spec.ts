@@ -12,6 +12,7 @@ import {
   test,
   trust,
 } from "./fixtures.ts"
+import { resizeMainWindow } from "./main-process.ts"
 
 const MOD = process.platform === "darwin" ? "Meta" : "Control"
 
@@ -93,11 +94,13 @@ const panel = (page: Page) => page.getByRole("navigation", { name: "Contents", e
 const row = (page: Page, name: string) =>
   panel(page).getByRole("button", { name: new RegExp(`^(Chapter \\d+: )?${name}`, "u") })
 const hideIcon = (page: Page) => panel(page).getByRole("button", { name: "Hide contents" })
+const showIcon = (page: Page) => page.getByRole("button", { name: "Show contents", exact: true })
+const over = (page: Page) => page.locator(".contents-panel[data-over]")
+const rowFocused = (page: Page) => panel(page).locator("[data-key]:focus")
 const bar = (page: Page) => page.getByRole("navigation", { name: "Chapters", exact: true })
 const barButton = (page: Page) => bar(page).getByRole("button", { name: "Contents" })
 const count = (page: Page) =>
   page.getByRole("banner").getByRole("button", { name: /steps? done.*contents$/u })
-const menu = (page: Page) => page.getByRole("menu", { name: "Contents" })
 const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true })
 const filesPanel = (page: Page) => page.getByRole("complementary", { name: "Files" })
 const filesButton = (page: Page) => page.locator(".header-files")
@@ -109,6 +112,12 @@ const reload = async (app: ElectronApplication, page: Page) => {
   const loaded = page.waitForEvent("domcontentloaded")
   await clickMenuItem(app, ["View", "Reload"])
   await loaded
+}
+
+/** Holds the key down for a while, as its repeats come. */
+async function hold(page: Page, key: string) {
+  for (let repeat = 0; repeat < 8; repeat++) await page.keyboard.down(key)
+  await page.keyboard.up(key)
 }
 
 async function run(page: Page, id: string, button: string) {
@@ -130,7 +139,7 @@ test("the contents panel: there from the start, goes where a row says, follows t
     await expect(each).toBeInViewport({ ratio: 1 })
   expect((await panel(page).boundingBox())?.width).toBe(256)
   expect((await page.locator("article.runbook").boundingBox())?.width).toBe(880)
-  await expect(count(page)).toHaveAttribute("aria-label", /Hide contents$/u)
+  await expect(count(page)).toHaveAttribute("aria-label", /Go to contents$/u)
   await expect(row(page, "Look around")).toHaveAttribute("aria-current", "location")
   await trust(page)
 
@@ -167,10 +176,18 @@ test("the contents panel: there from the start, goes where a row says, follows t
   await expect(hideIcon(page)).toBeFocused()
 
   // A held key does one thing.
-  for (let repeat = 0; repeat < 8; repeat++) await page.keyboard.down("Enter")
-  await page.keyboard.up("Enter")
+  await hold(page, "Enter")
   await expect(panel(page)).toHaveCount(0)
-  await expect(barButton(page)).toBeFocused()
+  await expect(showIcon(page)).toBeFocused()
+  await hold(page, "Enter")
+  await expect(panel(page)).toBeVisible()
+  await expect(rowFocused(page)).toHaveCount(1)
+  await count(page).focus()
+  await hold(page, "Enter")
+  await expect(rowFocused(page)).toHaveCount(1)
+  await expect(bar(page)).toContainText("Chapter 3 of 4")
+  await hideIcon(page).click()
+  await expect(showIcon(page)).toBeFocused()
 
   await page.keyboard.down(MOD)
   for (let repeat = 0; repeat < 8; repeat++) await page.keyboard.down("b")
@@ -288,6 +305,16 @@ test("its list scrolls with the reader, not under the pointer, and shows the nex
   const again = await opened(launch, folder)
   await expect(row(again.page, "Finish here")).toHaveAttribute("aria-current", "location")
   await expect(row(again.page, "Finish here")).toBeInViewport({ ratio: 0.98 })
+
+  await panel(again.page)
+    .getByRole("list")
+    .evaluate((each) => {
+      each.scrollTop = 0
+    })
+  await expect(row(again.page, "Finish here")).not.toBeInViewport()
+  await count(again.page).click()
+  await expect(row(again.page, "Finish here")).toBeFocused()
+  await expect(row(again.page, "Finish here")).toBeInViewport({ ratio: 0.98 })
 })
 
 for (const change of ["opens", "closes"] as const)
@@ -356,12 +383,18 @@ test("Files takes the panel's room under 1600 px, gives it back, and the step st
     } else {
       await expect(panel(page)).toHaveCount(0)
       await expect.poll(async () => Math.abs((await stepTop(page, "app")) - before)).toBeLessThan(2)
+      await expect(showIcon(page)).toBeVisible()
       await barButton(page).click()
-      await expect(menu(page)).toBeVisible()
+      await expect(over(page)).toBeVisible()
+      await expect(filesPanel(page)).toBeVisible()
       await page.keyboard.press("Escape")
-      await expect(menu(page)).toHaveCount(0)
+      await expect(panel(page)).toHaveCount(0)
+      await expect(barButton(page)).toBeFocused()
+      await showIcon(page).click()
+      await expect(over(page)).toBeVisible()
       await filesButton(page).click()
       await expect(panel(page)).toBeVisible()
+      await expect(over(page)).toHaveCount(0)
       await expect.poll(async () => Math.abs((await stepTop(page, "app")) - before)).toBeLessThan(2)
     }
     await app.close()
@@ -378,7 +411,7 @@ test("a file written while the focus is in the panel folds it, and a reload leav
   await row(page, "Change record").focus()
   await expect(filesPanel(page)).toBeVisible({ timeout: 30_000 })
   await expect(panel(page)).toHaveCount(0)
-  await expect(barButton(page)).toBeFocused()
+  await expect(showIcon(page)).toBeFocused()
 
   await reload(app, page)
   await expect(filesPanel(page)).toBeVisible({ timeout: 30_000 })
@@ -426,8 +459,9 @@ test("the choice is kept for each kind of runbook, and there is no panel on the 
   const first = await opened(launch, short)
   await expect(count(first.page)).toBeVisible()
   await expect(panel(first.page)).toHaveCount(0)
-  await first.page.keyboard.press(`${MOD}+b`)
+  await showIcon(first.page).click()
   await expect(panel(first.page)).toBeVisible()
+  await expect(over(first.page)).toHaveCount(0)
   await first.app.close()
 
   const second = await opened(launch, short)
@@ -450,6 +484,7 @@ test("the choice is kept for each kind of runbook, and there is no panel on the 
   await clickMenuItem(fourth.app, ["File", "Close Runbook"])
   await expect(fourth.page.getByRole("region", { name: "Recent sessions" })).toBeVisible()
   await expect(panel(fourth.page)).toHaveCount(0)
+  await expect(showIcon(fourth.page)).toHaveCount(0)
 })
 
 test("the AI agent notice stands in the panel's foot, and where it was without the panel", async ({
@@ -460,16 +495,234 @@ test("the AI agent notice stands in the panel's foot, and where it was without t
   const notice = page.getByTestId("agent-indicator")
   await expect(notice).toContainText("AI agent access is on")
   const box = async () => (await notice.boundingBox())!
-  const nav = (await panel(page).boundingBox())!
-  const list = (await panel(page).getByRole("list").boundingBox())!
-  const inFoot = await box()
-  expect(inFoot.y).toBeGreaterThanOrEqual(list.y + list.height - 1)
-  expect(inFoot.x).toBeGreaterThanOrEqual(nav.x)
-  expect(inFoot.x + inFoot.width).toBeLessThanOrEqual(nav.x + nav.width)
-  expect(inFoot.y + inFoot.height).toBeLessThanOrEqual(nav.y + nav.height + 1)
+  const standsInFoot = async () => {
+    const nav = (await panel(page).boundingBox())!
+    const list = (await panel(page).getByRole("list").boundingBox())!
+    const inFoot = await box()
+    expect(inFoot.y).toBeGreaterThanOrEqual(list.y + list.height - 1)
+    expect(inFoot.x).toBeGreaterThanOrEqual(nav.x)
+    expect(inFoot.x + inFoot.width).toBeLessThanOrEqual(nav.x + nav.width)
+    expect(inFoot.y + inFoot.height).toBeLessThanOrEqual(nav.y + nav.height + 1)
+  }
+  await standsInFoot()
 
   await sizeWindow(app, page, 1200, 800)
   await expect(panel(page)).toHaveCount(0)
   await expect(notice).toBeVisible()
   expect((await box()).x).toBeLessThan(40)
+  await count(page).click()
+  await expect(over(page)).toBeVisible()
+  await standsInFoot()
+})
+
+const FORM = [
+  "# A form",
+  chapter(
+    "Fill in",
+    '<Inputs id="named">\n```yaml\nvariables:\n  - name: Name\n    type: string\n```\n</Inputs>',
+    command("use", "Use it"),
+    lines("the form", 30),
+  ),
+  chapter("Release", "## Rollback plan", lines("rolling back", 40)),
+].join("\n\n")
+
+for (const { where, width, height, files } of [
+  { where: "with Files open", width: 1440, height: 900, files: true },
+  { where: "in a narrow window", width: 1152, height: 720, files: false },
+])
+  test(`${where} the contents lie over the page, move nothing in it, and go once you turn to something else`, async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(testInfo, "over", FORM)
+    const { app, page } = await opened(launch, folder, { width, height })
+    if (files) await filesButton(page).click()
+    await expect(filesPanel(page)).toBeVisible({ visible: files })
+    await expect(panel(page)).toHaveCount(0)
+    await expect(showIcon(page)).toBeVisible()
+    await expect(barButton(page)).toBeVisible()
+    const field = page.getByRole("textbox", { name: "Name" })
+    const places = () =>
+      page.evaluate(() =>
+        ["article.runbook", ".page-bar", "#runbook-block-named", ".files-panel"].map((each) =>
+          JSON.stringify(document.querySelector(each)!.getBoundingClientRect()),
+        ),
+      )
+    await field.fill("parcel")
+    const before = await places()
+    for (const close of [
+      () => page.keyboard.press("Escape"),
+      () => page.keyboard.press(`${MOD}+b`),
+      () => hideIcon(page).click(),
+    ]) {
+      await field.focus()
+      await page.keyboard.press(`${MOD}+b`)
+      await expect(over(page).locator("[data-key]:focus")).toHaveCount(1)
+      expect(await places()).toEqual(before)
+      await close()
+      await expect(panel(page)).toHaveCount(0)
+      await expect(field).toBeFocused()
+      await expect(field).toHaveValue("parcel")
+      expect(await places()).toEqual(before)
+    }
+
+    await showIcon(page).click()
+    await expect(over(page)).toBeVisible()
+    await over(page).evaluate((nav) => void Object.assign(window, { nav }))
+    for (const press of [
+      () => count(page).click(),
+      async () => {
+        await count(page).focus()
+        await expect(panel(page)).toHaveCount(0)
+        await page.keyboard.press("Enter")
+        await over(page).evaluate((nav) => void Object.assign(window, { nav }))
+        await count(page).click()
+      },
+    ]) {
+      await press()
+      await expect(over(page).locator("[data-key]:focus")).toHaveCount(1)
+      expect(await over(page).evaluate((nav) => nav === Reflect.get(window, "nav"))).toBe(true)
+    }
+
+    // Beside the panel, where it doesn't cover the field.
+    const box = (await field.boundingBox())!
+    await page.mouse.click(box.x + box.width - 10, box.y + box.height / 2)
+    await expect(panel(page)).toHaveCount(0)
+    await expect(field).toBeFocused()
+    await page.keyboard.type("!")
+    await expect(field).toHaveValue("parcel!")
+
+    await page.keyboard.press(`${MOD}+b`)
+    await expect(over(page).locator("[data-key]:focus")).toHaveCount(1)
+    await page.keyboard.press("Tab")
+    await expect(panel(page)).toHaveCount(0)
+    await expect(barButton(page)).toBeFocused()
+
+    await page.keyboard.press("Enter")
+    await over(page).getByRole("button", { name: "Rollback plan" }).click()
+    await expect(panel(page)).toHaveCount(0)
+    await expect(heading(page, "Rollback plan")).toBeFocused()
+    await expect(filesPanel(page)).toBeVisible({ visible: files })
+
+    await count(page).click()
+    await expect(over(page)).toBeVisible()
+    await reload(app, page)
+    await expect(showIcon(page)).toBeVisible({ timeout: 30_000 })
+    await expect(panel(page)).toHaveCount(0)
+
+    // Nothing of it was kept as a choice, so there it is as soon as there is room.
+    await count(page).click()
+    await rowFocused(page).press("End")
+    await sizeWindow(app, page, 1700, 900)
+    await expect(panel(page)).toBeVisible()
+    await expect(over(page)).toHaveCount(0)
+    await expect(rowFocused(page)).toHaveText("Rollback plan")
+  })
+
+/** What of the page, the notice and Find's row is drawn as far left as the icon, at any height. */
+const besideIcon = (page: Page) =>
+  page.evaluate(() => {
+    const column = document.querySelector(".runbook-column")!
+    const icon = column.querySelector(".contents-show")!.getBoundingClientRect()
+    const left = column.getBoundingClientRect().left
+    const under = [
+      ...column.querySelectorAll(":is(article, .session-notice, .find-bar), article *"),
+    ]
+      .filter((each) => {
+        const box = each.getBoundingClientRect()
+        return box.width > 0 && box.height > 0 && box.left < (icon.width > 0 ? icon.right : left)
+      })
+      .map((each) => `${each.tagName}.${each.className}`)
+    return { icon: [icon.left - left, icon.width, icon.height], under }
+  })
+
+test("the icon has room of its own beside the page, a notice and Find's row, at every width", async ({
+  launch,
+}, testInfo) => {
+  const folder = written(testInfo, "room", LAUNCHING)
+  const { app, page } = await opened(launch, folder, { width: 1440 })
+  await filesButton(page).click()
+  await expect(showIcon(page)).toBeVisible()
+  fs.appendFileSync(path.join(folder, "runbook.mdx"), "\n\nOne more line.\n")
+  await expect(page.locator(".runbook-column .session-notice")).toBeVisible({ timeout: 30_000 })
+  await page.keyboard.press(`${MOD}+f`)
+  await expect(page.getByRole("search")).toBeVisible()
+
+  const widths = await page.evaluate(() => {
+    const split = document.querySelector<HTMLElement>(".files-split")!
+    const column = document.querySelector<HTMLElement>(".runbook-column")!
+    const icon = document.querySelector(".contents-show")!
+    split.dataset.sized = ""
+    const measured: { width: number; icon: boolean; gaps: number[] }[] = []
+    for (let width = 340; width <= 1008; width++) {
+      split.style.setProperty("--runbook-width", `${width}px`)
+      const at = column.getBoundingClientRect()
+      const edge = icon.getBoundingClientRect()
+      measured.push({
+        width: at.width,
+        icon: edge.width > 0,
+        gaps: ["article.runbook", ".session-notice", ".find-bar"].map(
+          (each) => column.querySelector(each)!.getBoundingClientRect().left - at.left,
+        ),
+      })
+    }
+    return measured
+  })
+  expect(widths[0]!.width).toBe(340)
+  expect(widths.at(-1)!.width).toBe(1008)
+  for (const [at, { width, icon, gaps }] of widths.entries()) {
+    expect(icon, `an icon at ${width}`).toBe(width >= 400)
+    for (const [of, gap] of gaps.entries()) {
+      expect(gap, `room at ${width}`).toBeGreaterThanOrEqual(icon ? 40 : 16)
+      if (width > 400)
+        expect(Math.abs(gap - widths[at - 1]!.gaps[of]!), `a jump at ${width}`).toBeLessThanOrEqual(
+          1,
+        )
+    }
+  }
+
+  await filesButton(page).click()
+  await hideIcon(page).click()
+  for (const [width, height] of [
+    [1440, 900],
+    [1152, 720],
+    [1024, 600],
+  ] as const) {
+    await sizeWindow(app, page, width, height)
+    expect(await besideIcon(page)).toEqual({ icon: [8, 28, 28], under: [] })
+    // As it was before there was an icon.
+    await expect(page.locator(".app-main")).toHaveCSS("padding-left", "16px")
+  }
+})
+
+test("a zoomed window has the icon as long as there is room for it, and some of the page beside the contents", async ({
+  launch,
+}, testInfo) => {
+  const folder = written(testInfo, "zoomed", LAUNCHING)
+  for (const { zoom, icon } of [
+    { zoom: 3.8, icon: true },
+    { zoom: 6, icon: true },
+    { zoom: 8, icon: false },
+  ]) {
+    const { app, page } = await launch({
+      args: [folder],
+      cwd: path.dirname(folder),
+      settings: { zoom },
+    })
+    await expect(page.locator("article.runbook")).toBeVisible({ timeout: 60_000 })
+    await resizeMainWindow(app, 1280, 900)
+    await expect
+      .poll(() => page.evaluate(() => window.innerWidth))
+      .toBe(Math.floor(1280 / 1.2 ** zoom))
+    await expect(showIcon(page)).toBeVisible({ visible: icon })
+    if (icon) expect((await besideIcon(page)).under).toEqual([])
+    await page.keyboard.press(`${MOD}+b`)
+    await expect(over(page)).toBeVisible()
+    await expect(rowFocused(page)).toBeInViewport()
+    expect(
+      await over(page).evaluate(
+        (nav) => document.body.getBoundingClientRect().right - nav.getBoundingClientRect().right,
+      ),
+    ).toBeGreaterThanOrEqual(48)
+    await app.close()
+  }
 })

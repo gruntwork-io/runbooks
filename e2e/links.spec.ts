@@ -253,7 +253,7 @@ test.describe("links inside a runbook", () => {
 
     await page.keyboard.press(`${MOD}+b`)
     await expect(
-      page.getByRole("menu", { name: "Contents" }).locator('[role="menuitem"]:focus'),
+      page.getByRole("navigation", { name: "Contents", exact: true }).locator("[data-key]:focus"),
     ).toHaveText("Rollback plan")
     await page.keyboard.press("Escape")
 

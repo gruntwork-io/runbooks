@@ -10,6 +10,7 @@ import {
   test,
   trust,
   zoomTo200,
+  contentsPanel,
 } from "./fixtures.ts"
 
 const lines = (about: string, count: number) =>
@@ -88,14 +89,9 @@ test.describe("Find over the whole runbook", () => {
   }
 
   async function goToChapter(title: string) {
-    const button = chapters().getByRole("button", { name: "Contents" })
-    const listed = page.locator('.contents-panel [data-kind="chapter"]')
-    await expect(button.or(listed).first()).toBeVisible()
-    if (await button.isVisible()) {
-      await button.click()
-      await page.getByRole("menuitem").filter({ hasText: title }).click()
-    } else await listed.filter({ hasText: title }).click()
-    await expect(page.getByRole("menu")).toHaveCount(0)
+    const listed = (await contentsPanel(page)).locator('[data-kind="chapter"]')
+    await listed.filter({ hasText: title }).click()
+    await expect(page.locator(".contents-panel[data-over]")).toHaveCount(0)
     await onChapter(title)
   }
 

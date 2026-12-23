@@ -56,7 +56,6 @@ export function keepHeight(
 
 type Column = "shown" | "hidden"
 
-/** What stands beside the runbook: Files to its right, the contents to its left. */
 export interface Beside {
   readonly files: Column
   readonly contents: Column

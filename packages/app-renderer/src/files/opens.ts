@@ -1,6 +1,4 @@
-/** How Files opens by itself. */
 export type Opens =
-  /** When it holds something, in a wide window. */
   | "held"
   /** The contents go first, and what the session had when it opened isn't read yet. */
   | "opening"

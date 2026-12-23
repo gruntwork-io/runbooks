@@ -24,7 +24,7 @@ import {
   type SessionId,
 } from "@runbooks/core/protocol"
 import { ContentsPanel } from "../contents/contentsPanel.tsx"
-import { PanelShownContext, type PanelToggle } from "../contents/open.ts"
+import { type PanelStands, PanelStandsContext } from "../contents/open.ts"
 import { usePanelFocus } from "../contents/panelFocus.ts"
 import { rootPages } from "../contents/rows.ts"
 import { FIND_IGNORE } from "../find/matches.ts"
@@ -79,7 +79,6 @@ import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
 
 const WIDE = mediaStore("(width >= 1250px)", true)
 
-/** Room for the contents, the runbook and Files. */
 const ROOMY = mediaStore("(width >= 1600px)", false)
 
 const NEVER = () => () => {}
@@ -183,6 +182,10 @@ export function FilesSplit({
   )
   const fits = roomy || (wide && !shown)
   const beside = listed && wanted && fits
+  const [overAsked, setOver] = useState(false)
+  const over = overAsked && listed && !fits
+  if (overAsked && !over) setOver(false)
+  const stands: PanelStands = beside ? "beside" : over ? "over" : "away"
 
   // What stands in the page has published its contents by the time this runs.
   const decide = useEffectEvent(() => {
@@ -198,21 +201,22 @@ export function FilesSplit({
   }, [])
 
   const split = useRef<HTMLDivElement>(null)
-  const panelFocus = usePanelFocus(commands, beside)
+  // Over the runbook the panel is there for one look, so the choice stays as it was.
+  const drawPanel = (open: boolean) => {
+    opening.ask()
+    if (open ? !fits : over) setOver(open)
+    else commands?.chooseContents({ [kind]: open })
+  }
+  const panelFocus = usePanelFocus(commands, stands, drawPanel)
   useFocusAcross(wide)
   useKeptAcross(
     split,
     { files: shown ? "shown" : "hidden", contents: beside ? "shown" : "hidden" },
     wide,
   )
-  const togglePanel = (by: PanelToggle) =>
-    panelFocus.toggle(by, (open) => {
-      opening.ask()
-      commands?.chooseContents({ [kind]: open })
-    })
   usePublishedBeforePaint(
     "contentsPanel",
-    listed ? { shown: beside, fits, toggle: togglePanel } : undefined,
+    listed ? { stands, open: panelFocus.open, close: panelFocus.close } : undefined,
   )
   const request = useSyncExternalStore(reveals.subscribe, reveals.get, reveals.get)
   const [revealed, setRevealed] = useState<Reveal | undefined>(undefined)
@@ -285,11 +289,16 @@ export function FilesSplit({
     <PendingContext value={pending}>
       <KeptCountContext value={keptCounts}>
         <FilesRevealContext value={reveals}>
-          <div className="app-columns" data-contents={beside ? "shown" : "hidden"}>
-            {beside && commands !== undefined ? (
+          <div
+            className="app-columns"
+            data-contents={beside ? "shown" : "hidden"}
+            data-listed={listed ? "" : undefined}
+          >
+            {stands !== "away" && commands !== undefined ? (
               <ContentsPanel
                 commands={commands}
-                onHide={() => togglePanel("icon")}
+                over={over}
+                onHide={() => panelFocus.close("press")}
                 onGoneWithFocus={panelFocus.goneWithFocus}
               />
             ) : null}
@@ -303,7 +312,9 @@ export function FilesSplit({
                 width === null ? undefined : ({ "--runbook-width": `${width}px` } as CSSProperties)
               }
             >
-              <PanelShownContext value={beside}>{children}</PanelShownContext>
+              <PanelStandsContext value={listed ? stands : undefined}>
+                {children}
+              </PanelStandsContext>
               <Divider
                 className="files-divider"
                 label="Resize the runbook"

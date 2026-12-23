@@ -349,6 +349,18 @@ export async function expectFirstDraw(page: Page): Promise<void> {
   ).toBeVisible(FIRST_DRAW)
 }
 
+/** The contents panel, opened over the page where it isn't beside it. */
+export async function contentsPanel(page: Page): Promise<Locator> {
+  const panel = page.getByRole("navigation", { name: "Contents", exact: true })
+  const button = page
+    .getByRole("navigation", { name: "Chapters", exact: true })
+    .getByRole("button", { name: "Contents" })
+  await expect(panel.or(button).first()).toBeVisible()
+  if (!(await panel.isVisible())) await button.click()
+  await expect(panel).toBeVisible()
+  return panel
+}
+
 export async function trust(page: Page) {
   const prompt = page.getByRole("region", { name: "Trust this runbook" })
   await prompt.getByRole("button", { name: "I trust this runbook" }).click()
@@ -508,6 +520,13 @@ export async function sizeWindow(
       message: `This test needs a ${width}x${height} window, which this screen may be too small for.`,
     })
     .toEqual([width, height])
+  // The contents panel folds a frame after the window has its new width.
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => done()))
+      }),
+  )
 }
 
 export async function topAbove(panel: Locator, field: Locator) {

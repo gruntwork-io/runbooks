@@ -3,6 +3,7 @@ import path from "node:path"
 import type { ElectronApplication, Locator, Page } from "@playwright/test"
 import { resizeMainWindow, runInMain } from "./main-process.ts"
 import {
+  contentsPanel,
   clickMenuItem,
   expect,
   expectCleanRunbook,
@@ -149,12 +150,8 @@ function writtenIn(folder: string, ...parts: ReadonlyArray<string>): string {
 }
 
 async function goToChapter(page: Page, title: string) {
-  const button = barOf(page).getByRole("button", { name: "Contents" })
-  const listed = page.locator('.contents-panel [data-kind="chapter"]')
-  await expect(button.or(listed).first()).toBeVisible()
-  const chapters = (await button.isVisible()) ? await contents(page) : listed
-  await chapters.filter({ hasText: title }).click()
-  await expect(page.getByRole("menu")).toHaveCount(0)
+  await (await contents(page)).filter({ hasText: title }).click()
+  await expect(page.locator(".contents-panel[data-over]")).toHaveCount(0)
   await expect(barOf(page)).toContainText(title)
 }
 
@@ -199,10 +196,7 @@ const zoom = (app: ElectronApplication, factor: number) =>
     factor,
   )
 
-const contents = async (page: Page) => {
-  await barOf(page).getByRole("button", { name: "Contents" }).click()
-  return page.getByRole("menu", { name: "Contents" }).locator('[data-kind="chapter"]')
-}
+const contents = async (page: Page) => (await contentsPanel(page)).locator('[data-kind="chapter"]')
 
 test.describe("Chapter in the window", () => {
   test("chapters: one chapter at a time, with the chapter bar, Contents and links, whose blocks use each other's outputs", async ({
@@ -246,7 +240,7 @@ test.describe("Chapter in the window", () => {
       /Verify\s*0\/2/,
     ])
     await expect(
-      page.getByRole("menuitem", { name: /Set up/ }).locator(".contents-tick"),
+      (await contents(page)).filter({ hasText: "Set up" }).locator(".contents-tick"),
     ).toBeVisible()
     await page.keyboard.press("Escape")
 
@@ -617,8 +611,9 @@ test.describe("Chapter in the window", () => {
     await expect(button).toBeFocused()
     expect(await scrolled(page)).toBe(before)
     await page.keyboard.press("Enter")
-    await expect(page.getByRole("menu")).toBeVisible()
+    await expect(page.locator(".contents-panel[data-over] [data-key]:focus")).toHaveCount(1)
     await page.keyboard.press("Escape")
+    await expect(page.locator(".contents-panel")).toHaveCount(0)
     await expect(button).toBeFocused()
     expect(await scrolled(page)).toBe(before)
 

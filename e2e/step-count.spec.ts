@@ -167,7 +167,7 @@ test("the header, Contents and the Sessions dialog give one count as steps show,
       `${done} of ${total} steps done`,
     )
     await page.keyboard.press("ControlOrMeta+b")
-    const contents = page.getByRole("menu", { name: "Contents" })
+    const contents = page.getByRole("navigation", { name: "Contents", exact: true })
     await expect(contents.locator('[data-kind="chapter"]')).toHaveText(
       chapters.map((tally) => new RegExp(`${tally}$`)),
     )

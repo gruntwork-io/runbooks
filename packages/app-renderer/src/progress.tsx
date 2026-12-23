@@ -5,7 +5,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@radix-ui/react-tooltip"
-import { ChevronDown, CircleCheck, LoaderCircle } from "lucide-react"
+import { ChevronDown, CircleCheck, LoaderCircle, PanelLeft } from "lucide-react"
 import { type ComponentType, type ReactElement, useContext, useEffect, useState } from "react"
 import {
   countSteps,
@@ -17,7 +17,7 @@ import {
 } from "@runbooks/core/protocol"
 import { type Said, StatusRegion } from "./announced.tsx"
 import { elementOf } from "./blockLink.tsx"
-import { useContentsOpen, useContentsPanel } from "./contents/open.ts"
+import { contentsWay, useContentsOpen, useContentsPanel } from "./contents/open.ts"
 import { useBlockViews, useDocument, useInstructionMode, useShownViews } from "./following.ts"
 import { usePassesFocusOn } from "./headerFocus.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
@@ -81,7 +81,7 @@ export function ProgressCount({
   const commands = useContext(WindowCommandsContext)
   const menu = useContentsOpen(commands?.contentsMenu, "header")
   const panel = useContentsPanel(commands?.published)
-  const open = menu || panel?.shown === true
+  const opens = panel === undefined ? (menu ? "Hide" : "Show") : contentsWay(panel)
   const button = usePassesFocusOn(".header-contents")
   const words =
     running > 0 ? `${progressText(progress)}, ${running} running` : progressText(progress)
@@ -91,7 +91,7 @@ export function ProgressCount({
         ref={button}
         type="button"
         className="progress-count header-contents"
-        aria-label={`${words}. ${open ? "Hide" : "Show"} contents`}
+        aria-label={`${words}. ${opens} contents`}
         data-testid="runbook-progress-count"
         data-finished={finished ? "" : undefined}
       >
@@ -105,7 +105,11 @@ export function ProgressCount({
         </span>
         <span aria-hidden className="progress-count-short">{`${done}/${total}`}</span>
         <span className="sr-only">{words}</span>
-        <ChevronDown aria-hidden className="progress-count-arrow" />
+        {panel === undefined ? (
+          <ChevronDown aria-hidden className="progress-count-arrow" />
+        ) : (
+          <PanelLeft aria-hidden className="progress-count-panel" />
+        )}
       </button>
     </Within>
   )

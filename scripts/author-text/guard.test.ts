@@ -38,7 +38,7 @@ import {
 const uninstall = installDom()
 afterAll(uninstall)
 
-// Wide enough for the contents panel, until a page is made too narrow for it, where the menu opens.
+// Wide enough for the contents beside the runbook, until a page is made too narrow for them.
 let width = 1280
 const resized = new Set<() => void>()
 Reflect.set(window, "matchMedia", (query: string) => {
@@ -84,8 +84,7 @@ const RUN_WORDS = [
 
 const drewPlan: string[] = []
 
-const drewPanel: string[] = []
-const drewMenu: string[] = []
+const drewContents = { beside: 0, over: 0 }
 
 const RUN_LABELS = ["run.stdout", "run.stderr"]
 const OUTPUT_LABEL = "run.output"
@@ -527,8 +526,7 @@ function drawn(
         yield* settle
         scan("a page loaded")
       }
-      if (body.querySelector(".contents-panel [data-key]") !== null)
-        drewPanel.push(document.block.name)
+      if (body.querySelector(".contents-panel [data-key]") !== null) drewContents.beside++
       const resize = (next: number) =>
         act(() => {
           width = next
@@ -539,10 +537,10 @@ function drawn(
       for (const contents of buttons(/^Contents$/u)) {
         yield* Effect.promise(() => user.click(contents))
         yield* settle
-        if (body.querySelector("[role='menu'].contents-menu") === null)
-          throw new Error("Contents opened no menu")
-        drewMenu.push(document.block.name)
-        scan("the Contents menu")
+        if (body.querySelector(".contents-panel[data-over] [data-key]") === null)
+          throw new Error("Contents opened no list")
+        drewContents.over++
+        scan("the contents over the page")
         yield* Effect.promise(() => user.keyboard("{Escape}"))
       }
       resize(1280)
@@ -998,8 +996,8 @@ describe("the guard", () => {
     expect(drewPlan).toEqual(expect.arrayContaining(["Command", "Check"]))
   })
 
-  it("read the contents in the panel and in the menu", () => {
-    expect([drewPanel.length, drewMenu.length]).not.toContain(0)
+  it("read the contents in each form", () => {
+    expect(Object.values(drewContents)).not.toContain(0)
   })
 
   it("opened each block in the registry, by name, and only those", () => {

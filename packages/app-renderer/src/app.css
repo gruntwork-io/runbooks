@@ -122,6 +122,9 @@
   .progress-count > .progress-count-arrow {
     @apply size-3 text-muted-foreground;
   }
+  .progress-count > .progress-count-panel {
+    @apply ml-0.5 text-muted-foreground;
+  }
   .progress-spinner {
     @apply animate-spin text-info motion-reduce:animate-none;
   }
@@ -281,7 +284,7 @@
     @apply flex flex-1 flex-col overflow-y-auto px-4 pt-3 pb-3;
   }
   .runbook-column {
-    @apply flex min-h-0 min-w-0 flex-1 flex-col;
+    @apply relative flex min-h-0 min-w-0 flex-1 flex-col;
     container: column / inline-size;
   }
   .runbook-column > .app-main,
@@ -1921,6 +1924,29 @@
   .contents-panel {
     @apply absolute inset-y-0 left-0 flex w-64 flex-col border-r border-border;
   }
+  .contents-panel[data-over] {
+    @apply z-30 bg-background shadow-[0_10px_30px_rgb(0_0_0/0.18),0_2px_6px_rgb(0_0_0/0.1)] dark:shadow-[0_10px_30px_rgb(0_0_0/0.6)];
+    max-width: calc(100% - 3rem);
+  }
+  .contents-show {
+    @apply absolute top-3 left-2 z-20 inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
+  }
+  /* Room for the button above, which a wide column has beside the page. */
+  .app-columns[data-listed][data-contents="hidden"]
+    .runbook-column
+    > :is(.app-main, .runbook-column-notice, .runbook-column-find) {
+    padding-left: clamp(1rem, 62rem - 100cqw, 2.5rem);
+  }
+  @container column (width < 400px) {
+    .contents-show {
+      display: none;
+    }
+    .app-columns[data-listed][data-contents="hidden"]
+      .runbook-column
+      > :is(.app-main, .runbook-column-notice, .runbook-column-find) {
+      padding-left: 1rem;
+    }
+  }
   .contents-panel-header {
     @apply flex items-center justify-between pt-3 pr-2 pb-2 pl-3.5;
   }
@@ -2689,7 +2715,6 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-/* Each row is the only child of its item. */
 .contents-list > li:not(:first-child) > .contents-row[data-kind="chapter"] {
   margin-top: 0.25rem;
 }

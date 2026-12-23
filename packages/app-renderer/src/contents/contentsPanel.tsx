@@ -16,7 +16,6 @@ import { contentsTip } from "./contentsMenu.tsx"
 import { ContentsRows, type RowProps } from "./contentsRows.tsx"
 import { rowIn, useKeptFocus } from "./keptFocus.ts"
 
-/** The one row the Tab key stops at. */
 const StopContext = createContext<string | undefined>(undefined)
 
 function PanelRow({ onChoose, textValue, children, ...props }: RowProps) {
@@ -61,10 +60,12 @@ function showIn(list: HTMLElement, row: HTMLElement): void {
 
 export function ContentsPanel({
   commands,
+  over,
   onHide,
   onGoneWithFocus,
 }: {
   readonly commands: WindowCommands
+  readonly over: boolean
   readonly onHide: () => void
   readonly onGoneWithFocus: () => void
 }) {
@@ -156,7 +157,13 @@ export function ContentsPanel({
   }
 
   return (
-    <nav ref={panel} className="contents-panel" aria-label="Contents" {...FIND_IGNORE}>
+    <nav
+      ref={panel}
+      className="contents-panel"
+      data-over={over ? "" : undefined}
+      aria-label="Contents"
+      {...FIND_IGNORE}
+    >
       <div className="contents-panel-header">
         <h2>Contents</h2>
         <button type="button" title={contentsTip(true)} aria-label="Hide contents" onClick={onHide}>

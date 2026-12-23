@@ -2,7 +2,6 @@ import { List } from "lucide-react"
 import {
   cloneElement,
   type ComponentProps,
-  type KeyboardEvent,
   type ReactElement,
   useContext,
   useEffect,
@@ -35,7 +34,11 @@ import {
 export const contentsTip = (open: boolean): string =>
   `${open ? "Hide" : "Show"} contents (${shortcutOf("B")})`
 
-/** The contents list under a button, which is its trigger. */
+interface DataContents {
+  readonly "data-contents"?: ContentsPlace
+}
+
+/** Makes its button open the contents: in the panel, or in a menu under the button. */
 export function ContentsMenu({
   place,
   children,
@@ -44,7 +47,17 @@ export function ContentsMenu({
   readonly children: ReactElement
 }) {
   const commands = useContext(WindowCommandsContext)
+  const panel = useContentsPanel(commands?.published)
   if (commands === undefined) return children
+  if (panel !== undefined)
+    return place === "menu" ? null : (
+      <Tipped tip={panel.stands === "away" ? contentsTip(false) : "Go to contents"}>
+        {cloneElement(children as ReactElement<ComponentProps<"button"> & DataContents>, {
+          "data-contents": place,
+          onClick: () => toggleContents(commands, place),
+        })}
+      </Tipped>
+    )
   return (
     <Menu commands={commands} place={place}>
       {children}
@@ -63,8 +76,6 @@ function Menu({
 }) {
   const store = commands.contentsMenu
   const open = useSyncExternalStore(store.subscribe, store.get).place === place
-  const panel = useContentsPanel(commands.published)
-  const shown = panel?.shown === true
   useEffect(
     () => () => {
       if (store.get().place === place) closeContents(store)
@@ -73,16 +84,7 @@ function Menu({
   )
   const trigger = (
     <DropdownMenuTrigger asChild data-contents={place}>
-      {panel?.fits === true && place !== "menu"
-        ? cloneElement(children as ReactElement<ComponentProps<"button">>, {
-            "aria-haspopup": undefined,
-            "aria-expanded": shown,
-            // The down arrow opens, and never closes.
-            onKeyDown: (event: KeyboardEvent) => {
-              if (shown && event.key === "ArrowDown") event.preventDefault()
-            },
-          })
-        : children}
+      {children}
     </DropdownMenuTrigger>
   )
   return (
@@ -99,7 +101,7 @@ function Menu({
         trigger
       ) : (
         // Beside its button while the list is open under it.
-        <Tipped tip={contentsTip(open || shown)} side={open ? "right" : "bottom"}>
+        <Tipped tip={contentsTip(open)} side={open ? "right" : "bottom"}>
           {trigger}
         </Tipped>
       )}
@@ -175,8 +177,6 @@ function Listing({
       onCloseAutoFocus={(event) => {
         event.preventDefault()
         focusedRef.current = undefined
-        // The panel came back and took the menu's place, and the focus with it.
-        if (published.get().contentsPanel?.shown === true) return
         const state = contentsMenu.get()
         if (state.chosen !== undefined) {
           contentsMenu.set({ ...state, chosen: undefined })

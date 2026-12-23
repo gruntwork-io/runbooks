@@ -1239,12 +1239,14 @@ describe("the palette opened over what closes", () => {
   const menu = () => screen.queryByRole("menu")
   const sessionButton = () => screen.getByRole("button", { name: "Session chapters" })
 
+  const panel = () => screen.queryByRole("navigation", { name: "Contents" })
+
   it.each([
-    ["the session menu", () => sessionButton()],
-    ["the Menu", () => screen.getByRole("button", { name: "Menu" })],
-    ["Contents", () => screen.getByRole("button", { name: "Contents" })],
-  ])("gives the focus back to the button of %s", async (_, button) => {
-    // Under 1250 px there is no contents panel, so Contents is the menu's button.
+    ["the session menu", () => sessionButton(), menu],
+    ["the Menu", () => screen.getByRole("button", { name: "Menu" }), menu],
+    ["Contents", () => screen.getByRole("button", { name: "Contents" }), panel],
+  ])("gives the focus back to the button of %s", async (_, button, opened) => {
+    // Under 1250 px the contents panel lies over the page.
     Reflect.set(window, "matchMedia", () => ({
       matches: false,
       addEventListener: () => {},
@@ -1254,8 +1256,8 @@ describe("the palette opened over what closes", () => {
     const user = userEvent.setup()
     await chaptersWindow()
     await user.click(button())
-    await waitFor(() => expect(menu()?.contains(globalThis.document.activeElement)).toBe(true))
-    await over(user, menu)
+    await waitFor(() => expect(opened()?.contains(globalThis.document.activeElement)).toBe(true))
+    await over(user, opened)
     await waitFor(() => expect(globalThis.document.activeElement).toBe(button()))
   })
 

@@ -281,7 +281,7 @@ const contentsCommands: CommandSource = ({ contents, contentsPanel, toggleConten
           _tag: "Action",
           id: "showContents",
           group: "Navigate",
-          label: contentsPanel?.shown === true ? "Hide Contents" : "Show Contents",
+          label: contentsPanel?.stands === "beside" ? "Hide Contents" : "Show Contents",
           icon: List,
           keywords: ["table of contents", "outline"],
           shortcut: shortcutOf("B"),

@@ -6,18 +6,23 @@ import type { Contents } from "./rows.ts"
 /** The button the list is under. "menu" is the header's Menu, for when the others aren't drawn. */
 export type ContentsPlace = "bar" | "header" | "menu"
 
-/** How the panel was asked to open or close: by ⌘B or the palette, a button, or its own icon. */
-export type PanelToggle = "key" | "button" | "icon"
+export type PanelStands = "beside" | "over" | "away"
+
+export type PanelAsked = "key" | "press"
 
 export interface PanelState {
-  readonly shown: boolean
-  /** Whether there is room for it, so the contents open in it and not in the menu. */
-  readonly fits: boolean
-  readonly toggle: (by: PanelToggle) => void
+  readonly stands: PanelStands
+  /** Goes into it where it is open already. */
+  readonly open: (by: PanelAsked) => void
+  readonly close: (by: PanelAsked) => void
 }
 
-/** Whether the panel shows, for what stands beside the runbook. */
-export const PanelShownContext = createContext(false)
+/** What a press on a button does to the panel, which it never closes. */
+export const contentsWay = ({ stands }: PanelState): "Show" | "Go to" =>
+  stands === "away" ? "Show" : "Go to"
+
+/** None where the runbook has no list, or the list is a menu. */
+export const PanelStandsContext = createContext<PanelStands | undefined>(undefined)
 
 export interface ContentsMenuState {
   /** Where the list is open. */
@@ -77,11 +82,15 @@ export function toggleContents(
   },
   at?: ContentsPlace,
 ): void {
+  const { contents, contentsPanel } = published.get()
+  if (contentsPanel !== undefined) {
+    if (at !== undefined) return contentsPanel.open("press")
+    if (contentsPanel.stands === "away") return contentsPanel.open("key")
+    return contentsPanel.close("key")
+  }
   if (at === undefined && contentsMenu.get().place !== undefined)
     return closeContents(contentsMenu, true)
-  const { contents, contentsPanel } = published.get()
-  if (contentsPanel?.fits === true) contentsPanel.toggle(at === undefined ? "key" : "button")
-  else if (at === undefined) showContents(contentsMenu, contents)
+  if (at === undefined) showContents(contentsMenu, contents)
   else openContents(contentsMenu, contents, at)
 }
 

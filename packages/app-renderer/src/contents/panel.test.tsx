@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import type { Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
@@ -241,6 +241,9 @@ const thePanel = () => screen.getByRole("navigation", { name: "Contents" })
 const menu = () => screen.queryByRole("menu", { name: "Contents" })
 const barButton = () =>
   globalThis.document.querySelector<HTMLElement>('.page-bar [data-contents="bar"]')
+const icon = () => globalThis.document.querySelector<HTMLElement>(".contents-show")
+const hide = () => within(thePanel()).getByRole("button", { name: "Hide contents" })
+const isOver = () => panel()?.hasAttribute("data-over") === true
 const count = () => screen.getByTestId("runbook-progress-count")
 const filesButton = () => globalThis.document.querySelector<HTMLElement>(".header-files")!
 const split = () => globalThis.document.querySelector<HTMLElement>(".files-split")!
@@ -324,6 +327,43 @@ describe("when the panel shows", () => {
   })
 })
 
+describe("the icon in the panel's place", () => {
+  it("stands first in the runbook's column while the panel is away and there is a list", async () => {
+    width = 1280
+    const { user } = await opened({ document: SHORT })
+    expect(panel()).toBeNull()
+    expect(columns().hasAttribute("data-listed")).toBe(true)
+    expect(icon()!.parentElement!.firstElementChild).toBe(icon()!)
+    expect(icon()!.parentElement!.className).toBe("runbook-column")
+    expect(icon()!.getAttribute("aria-label")).toBe("Show contents")
+    expect(icon()!.title).toBe(`Show contents (${onMac() ? "⌘" : "Ctrl+"}B)`)
+    await user.click(icon()!)
+    expect(isOver()).toBe(false)
+    expect(panel()).not.toBeNull()
+    expect(icon()).toBeNull()
+  })
+
+  it("has none without a list, nor room for one", async () => {
+    width = 1280
+    await opened({ document: { ...SHORT, tree: { type: "root", children: [heading("Alone")] } } })
+    expect(columns().hasAttribute("data-listed")).toBe(false)
+    expect(icon()).toBeNull()
+  })
+
+  it("takes the arrows from the count and the bar, and gives the count the panel's own sign", async () => {
+    width = 1100
+    await opened()
+    expect(count().querySelector(".progress-count-panel")).not.toBeNull()
+    expect(count().querySelector(".progress-count-arrow")).toBeNull()
+    expect(count().hasAttribute("aria-haspopup")).toBe(false)
+    expect(count().hasAttribute("aria-expanded")).toBe(false)
+    expect(count().getAttribute("aria-label")).toBe("0 of 1 step done. Show contents")
+    expect(barButton()!.querySelector(".page-contents-chevron")).toBeNull()
+    expect(barButton()!.hasAttribute("aria-haspopup")).toBe(false)
+    expect(barButton()!.hasAttribute("aria-expanded")).toBe(false)
+  })
+})
+
 describe("Files and the panel", () => {
   it("leaves Files closed for a session that has files as it opens, and takes turns after", async () => {
     width = 1280
@@ -378,9 +418,9 @@ describe("opening and closing it", () => {
     width = 1280
     const { user, commands } = await opened()
     expect(active()).toBe(globalThis.document.body)
-    expect(count().getAttribute("aria-label")).toBe("0 of 1 step done. Hide contents")
-    expect(count().getAttribute("aria-expanded")).toBe("true")
-    expect(count().getAttribute("aria-haspopup")).toBeNull()
+    expect(count().getAttribute("aria-label")).toBe("0 of 1 step done. Go to contents")
+    expect(count().hasAttribute("aria-expanded")).toBe(false)
+    expect(count().hasAttribute("aria-haspopup")).toBe(false)
     const palette = () => commands.commands(commands.now()).find(({ id }) => id === "showContents")
     expect(palette()).toMatchObject({ label: "Hide Contents" })
 
@@ -402,24 +442,43 @@ describe("opening and closing it", () => {
     await user.click(count())
     expect(rows()).toContain(active())
     await commandB()
-    expect(active()).toBe(barButton()!)
+    expect(active()).toBe(icon()!)
 
-    await user.click(barButton()!)
+    for (const button of [barButton, icon]) {
+      await user.click(button()!)
+      expect(rows()).toContain(active())
+      expect(menu()).toBeNull()
+      expect(isOver()).toBe(false)
+      expect(button()).toBeNull()
+      await user.click(hide())
+      expect(panel()).toBeNull()
+      expect(active()).toBe(icon()!)
+    }
+
+    act(() => count().focus())
+    await user.keyboard("{Enter}")
+    expect(panel()).not.toBeNull()
     expect(rows()).toContain(active())
-    expect(menu()).toBeNull()
-    await user.click(within(thePanel()).getByRole("button", { name: "Hide contents" }))
-    expect(active()).toBe(barButton()!)
+  })
 
-    act(() => count().focus())
-    await user.keyboard("{Enter}")
-    expect(panel()).not.toBeNull()
-    act(() => count().focus())
-    await user.keyboard("{ArrowDown}")
-    expect(panel()).not.toBeNull()
-    await user.keyboard("{Enter}")
-    expect(panel()).toBeNull()
-    await user.keyboard("{ArrowDown}")
-    expect(panel()).not.toBeNull()
+  it("goes into the panel with the count, however often, and never closes it", async () => {
+    width = 1280
+    const { user, changes } = await opened()
+    const first = panel()
+    for (const press of [
+      () => user.click(count()),
+      () => user.click(count()),
+      async () => {
+        act(() => count().focus())
+        await user.keyboard("{Enter}")
+      },
+    ]) {
+      act(() => rows().at(-1)!.focus())
+      await press()
+      expect(panel()).toBe(first)
+      expect(active()).toBe(marked() ?? rows()[0]!)
+    }
+    expect(changes()).toEqual([])
   })
 
   it("forgets where the focus was once it leaves the list", async () => {
@@ -434,39 +493,270 @@ describe("opening and closing it", () => {
     act(() => count().focus())
     act(() => rows()[0]!.focus())
     await commandB()
-    expect(active()).toBe(barButton()!)
+    expect(active()).toBe(icon()!)
   })
 
-  it("gives the focus to Contents when it folds, and takes it to the count when it is back", async () => {
+  it("gives the focus to the icon when it folds, and takes it to the count when it is back", async () => {
     width = 1280
     const { user } = await opened()
     act(() => row("Roll back").focus())
     await resize(1100)
     await later()
     expect(panel()).toBeNull()
-    expect(active()).toBe(barButton()!)
+    expect(active()).toBe(icon()!)
     await resize(1280)
     await later()
     expect(panel()).not.toBeNull()
     expect(active()).toBe(count())
 
     await resize(1100)
-    await user.click(barButton()!)
-    expect(menu()).not.toBeNull()
+    act(() => barButton()!.focus())
     await resize(1280)
     await later()
-    expect(menu()).toBeNull()
     expect(active()).toBe(count())
+    await user.click(row("Hand over"))
+    const place = active()
+    await resize(1100)
+    await resize(1280)
+    expect(active()).toBe(place)
+  })
+})
+
+describe("over the page", () => {
+  /** Two windows with no room beside the runbook: a narrow one, and one with Files open. */
+  const ROOMLESS = [
+    { where: "under 1250 px", wide: 1100, files: "hidden" },
+    { where: "with Files open under 1600 px", wide: 1440, files: "shown" },
+  ]
+  const roomless = async ({ wide, files }: (typeof ROOMLESS)[number], given: Given = {}) => {
+    width = wide
+    const window = await opened(given)
+    if (files === "shown") await window.user.click(filesButton())
+    expect(panel()).toBeNull()
+    return window
+  }
+  const next = () => screen.getByRole("button", { name: /^Next chapter/ })
+
+  it.each(ROOMLESS)(
+    "opens $where from every control, on the row, and saves nothing",
+    async (at) => {
+      const { user, commands, changes } = await roomless(at)
+      const palette = () =>
+        commands.commands(commands.now()).find(({ id }) => id === "showContents")
+      for (const press of [
+        () => user.click(count()),
+        () => user.click(barButton()!),
+        () => user.click(icon()!),
+        commandB,
+        async () => act(() => commands.now().toggleContents()),
+      ]) {
+        expect(icon()!.hidden).toBe(false)
+        expect(palette()).toMatchObject({ label: "Show Contents" })
+        await press()
+        expect(isOver()).toBe(true)
+        expect(menu()).toBeNull()
+        expect(rows()).toContain(active())
+        expect(icon()!.hidden).toBe(true)
+        expect(barButton()).not.toBeNull()
+        expect(columns().dataset.contents).toBe("hidden")
+        expect(count().getAttribute("aria-label")).toBe("0 of 1 step done. Go to contents")
+        expect(palette()).toMatchObject({ label: "Show Contents" })
+        await user.click(hide())
+        expect(panel()).toBeNull()
+        expect(split().dataset.files).toBe(at.files)
+      }
+      expect(changes()).toEqual([])
+    },
+  )
+
+  it.each(ROOMLESS)("goes $where once a chapter, a heading or a step is chosen", async (at) => {
+    const { user, changes } = await roomless(at)
+    for (const [name, place] of [
+      ["Hand over", () => screen.getByRole("heading", { name: "Hand over" })],
+      ["Chapter 1: Plan", () => globalThis.document.querySelector(".page-start")],
+      ["First step", () => globalThis.document.getElementById("runbook-block-first")],
+    ] as const) {
+      await commandB()
+      await user.click(row(name))
+      expect(panel()).toBeNull()
+      expect(active()).toBe(place() as HTMLElement)
+      expect(split().dataset.files).toBe(at.files)
+    }
+    expect(changes()).toEqual([])
   })
 
-  it("opens the menu under 1250 px and with Files open under 1600 px", async () => {
-    width = 1440
-    const { user } = await opened()
-    await user.click(filesButton())
-    await user.click(barButton()!)
-    expect(menu()).not.toBeNull()
+  it("gives the focus back to where it was, however it is closed", async () => {
+    const { user } = await roomless(ROOMLESS[0]!)
+    const closes = [
+      () => user.keyboard("{Escape}"),
+      commandB,
+      () => user.click(hide()),
+      async () => {
+        await user.click(within(thePanel()).getByRole("heading", { name: "Contents" }))
+        expect(active()).toBe(globalThis.document.body)
+        await user.keyboard("{Escape}")
+      },
+    ]
+    for (const opens of [
+      { from: next, open: commandB },
+      { from: () => icon()!, open: () => user.click(icon()!) },
+      { from: count, open: () => user.click(count()) },
+    ])
+      for (const close of closes) {
+        act(() => opens.from().focus())
+        await opens.open()
+        expect(rows()).toContain(active())
+        await close()
+        expect(panel()).toBeNull()
+        expect(active()).toBe(opens.from())
+      }
+    act(() => active().blur())
+    await commandB()
+    await user.keyboard("{Escape}")
+    expect(active()).toBe(icon()!)
+  })
+
+  it("closes on a press beside it, which does what it presses, and stays on one on the count or the bar's button", async () => {
+    const { user } = await roomless(ROOMLESS[0]!)
+    await commandB()
+    const first = panel()
+    for (const button of [count, () => barButton()!]) {
+      await user.click(button())
+      expect(panel()).toBe(first)
+      expect(rows()).toContain(active())
+    }
+    act(() => barButton()!.focus())
     expect(panel()).toBeNull()
-    expect(barButton()!.getAttribute("aria-haspopup")).toBe("menu")
+    expect(active()).toBe(barButton()!)
+
+    await commandB()
+    await user.click(next())
+    expect(panel()).toBeNull()
+    expect(screen.queryByRole("button", { name: "Previous chapter: Plan" })).not.toBeNull()
+
+    await user.click(count())
+    await user.click(filesButton())
+    expect(panel()).toBeNull()
+    expect(split().dataset.narrow).toBe("files")
+    await user.click(count())
+    expect(isOver()).toBe(true)
+    await user.click(row("Hand over"))
+    expect(panel()).toBeNull()
+    expect(split().dataset.narrow).toBe("runbook")
+  })
+
+  it("closes as the focus leaves it, and not as another app comes to the front", async () => {
+    const { user, commands } = await roomless(ROOMLESS[0]!)
+    act(() => next().focus())
+    await commandB()
+    const at = active()
+    act(() => {
+      fireEvent.blur(at)
+      fireEvent.blur(window)
+      fireEvent.focus(window)
+      fireEvent.focusIn(at)
+    })
+    expect(isOver()).toBe(true)
+
+    await user.tab()
+    expect(panel()).toBeNull()
+    expect(active()).toBe(barButton()!)
+    await user.keyboard("{Enter}")
+    expect(isOver()).toBe(true)
+    await user.tab({ shift: true })
+    expect(active()).toBe(hide())
+    expect(isOver()).toBe(true)
+    await user.tab({ shift: true })
+    expect(panel()).toBeNull()
+    expect(active()).not.toBe(globalThis.document.body)
+
+    await commandB()
+    act(() => commands.published.get().nextStep!.run(true))
+    expect(panel()).toBeNull()
+    expect(active().id).toBe("runbook-block-first")
+  })
+
+  it("stands beside the page once there is room and it is wanted, with the focus on its row", async () => {
+    const { user, changes } = await roomless(ROOMLESS[1]!)
+    await user.click(count())
+    act(() => row("Hand over").focus())
+    const [first, at] = [panel(), active()]
+    await resize(1600)
+    expect(panel()).toBe(first)
+    expect(isOver()).toBe(false)
+    expect(columns().dataset.contents).toBe("shown")
+    expect(active()).toBe(at)
+    await user.keyboard("{Escape}")
+    expect(panel()).toBe(first)
+    await resize(1440)
+    expect(panel()).toBeNull()
+    expect(active()).toBe(icon()!)
+
+    await user.click(icon()!)
+    await user.click(filesButton())
+    expect(isOver()).toBe(false)
+    expect(panel()).not.toBeNull()
+    expect(changes()).toEqual([])
+  })
+
+  it("closes once there is room and it isn't wanted, and stays away", async () => {
+    const { user, changes } = await roomless(ROOMLESS[1]!, {
+      settings: { contentsWithChapters: false },
+    })
+    await user.click(count())
+    await resize(1600)
+    expect(panel()).toBeNull()
+    expect(active()).toBe(icon()!)
+    await resize(1440)
+    expect(panel()).toBeNull()
+    expect(changes()).toEqual([])
+  })
+
+  it("gives the focus back to where it was once Find has closed too", async () => {
+    const { user } = await roomless(ROOMLESS[0]!)
+    act(() => next().focus())
+    await commandB()
+    await user.keyboard(onMac() ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}")
+    expect(panel()).toBeNull()
+    expect(active()).toBe(screen.getByRole("textbox", { name: "Find in runbook" }))
+    await user.keyboard("{Escape}")
+    expect(active()).toBe(next())
+  })
+})
+
+describe("the flash", () => {
+  const flashed: Array<string> = []
+  const { animate } = Element.prototype
+  beforeEach(() => {
+    flashed.length = 0
+    Element.prototype.animate = function flashes(this: Element) {
+      flashed.push(this.className)
+      return {} as Animation
+    }
+  })
+  afterEach(() => void Reflect.set(Element.prototype, "animate", animate))
+
+  it("marks the icon as the panel folds by itself, and the panel as the count goes into it", async () => {
+    width = 1280
+    const { user } = await opened()
+    await user.click(count())
+    expect(flashed.splice(0)).toEqual(["contents-panel"])
+    await user.click(hide())
+    await user.click(count())
+    expect(flashed.splice(0)).toEqual([])
+    await user.click(filesButton())
+    expect(flashed.splice(0)).toEqual(["contents-show"])
+    await user.click(icon()!)
+    await user.click(hide())
+    expect(flashed.splice(0)).toEqual([])
+    await user.click(filesButton())
+    expect(flashed.splice(0)).toEqual([])
+    await resize(1200)
+    expect(flashed.splice(0)).toEqual(["contents-show"])
+    await commandB()
+    expect(flashed.splice(0)).toEqual([])
+    await user.click(barButton()!)
+    expect(flashed.splice(0)).toEqual(["contents-panel"])
   })
 })
 

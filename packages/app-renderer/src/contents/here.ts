@@ -81,10 +81,7 @@ export function hereOf(
   return lastReached(marks, line)?.key ?? chapter
 }
 
-/**
- * Gives what reads the row the reader is at, and what tells when it may have moved. The reader's own
- * scrolling forgets the last place.
- */
+/** Gives what reads the row the reader is at. The reader's own scrolling forgets the last place. */
 export function useHere(
   article: RefObject<HTMLElement | null>,
   rows: ReadonlyArray<ContentsRow> | undefined,
