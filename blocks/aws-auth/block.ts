@@ -216,9 +216,17 @@ export const awsAuth = defineCredential({
       [...IDENTITY_OUTPUTS, ...OUTPUT_ONLY].map((name) => [name, { sensitive: false }] as const),
     ),
   suggests: () => ({
+    principal: "AWS_PRINCIPAL_ARN",
     lists: {
-      account: { from: "targets" },
-      role: { from: "targets", under: "account" },
+      account: {
+        from: "targets",
+        current: { id: "AWS_ACCOUNT_ID", name: "AWS_ACCOUNT_NAME" },
+      },
+      role: {
+        from: "targets",
+        under: "account",
+        current: { id: "AWS_ROLE_NAME", name: "AWS_ROLE_NAME" },
+      },
       region: { from: "choices", under: "account", current: { id: "AWS_REGION" } },
     },
   }),

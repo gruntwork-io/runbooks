@@ -11,7 +11,13 @@ import {
   defineForm,
   defineTask,
 } from "@runbooks/blocks-core/contract"
-import { blocksOf, isAlias, isChooser, type Registry } from "@runbooks/blocks-core/registry"
+import {
+  blocksOf,
+  folderOf,
+  isAlias,
+  isChooser,
+  type Registry,
+} from "@runbooks/blocks-core/registry"
 import type { ViewDataView } from "@runbooks/core/protocol"
 import { installDom } from "@runbooks/ui/test-dom"
 import * as registry from "./index.ts"
@@ -428,12 +434,9 @@ describe("the app's view map", () => {
           entry.isDirectory() && existsSync(path.join(import.meta.dir, entry.name, "View.tsx")),
       )
       .map((entry) => entry.name)
-    // A block's folder is its name in kebab case (AwsAuth: aws-auth), as index.test.ts holds.
     const lined = Object.keys(ownViews).flatMap((tag) => {
       const entry = Object.hasOwn(registry, tag) ? (registry as Registry)[tag] : undefined
-      return entry === undefined || isAlias(entry)
-        ? []
-        : [entry.name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase()]
+      return entry === undefined || isAlias(entry) ? [] : [folderOf(entry.name)]
     })
     expect(withView.length).toBeGreaterThan(0)
     expect(lined.sort()).toEqual(withView.sort())

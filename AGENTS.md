@@ -64,6 +64,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - A runbook's fixtures are LF in every checkout (`scripts/source/fixture-line-endings.test.ts`).
 - No file comes back to electron, src, cli, web or test at the repository's root (`scripts/source/old-tree-gone.test.ts`).
 - No test is left focused with `only` (`no-focused-tests`, Playwright's `forbidOnly`).
+- A test's git reads neither the person's git settings nor the machine's: `.env.test` turns both off, for `bun test` and for `e2e/playwright.config.ts`, and holds nothing else (`scripts/source/git-settings-in-tests.test.ts`, which misses a test that sets either variable itself, and the person's own ignore and attributes files, which git reads all the same).
 - A test step expects `skip` only of a credential block (`scripts/test-files/skips.test.ts`).
 - Each block's docs page holds the props table its schema gives (`scripts/docs/coverage.test.ts`; `just props-tables` writes it).
 - An example in the docs opens with no error but a block or a file it leaves out. A page links to nothing in this repository that isn't there, and shows or links to no runbook that a patch in `baseline/behaviour-changes/` rewrites (`scripts/docs/examples.test.ts`).
@@ -103,7 +104,7 @@ Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixt
 
 Maximize real code paths and mock only at true boundaries. Service fakes and contract suites are in `packages/core/src/test-utils/`.
 
-- Unit tests run under bun: `bun test --isolate` for more than one window test file; `just fetch-boilerplate` once before a boilerplate test.
+- Unit tests run under bun: `bun test --isolate` for more than one window test file; `just fetch-boilerplate` once before a boilerplate test. Run them from the repository's root, where `bun test` loads `.env.test`, which keeps a test's git from reading your git settings.
 - An e2e spec runs against the build, not the source: `just build`, then `bunx playwright test --config e2e/playwright.config.ts <spec>`.
 - A spec tagged `@packaged` also runs against the package (`just package-local`, `just test-e2e-packaged`), `@packaged-only` only there; `e2e/packagedSelection.test.ts` lists them, and a spec needing a fake provider stays untagged.
 - Credential blocks sign in against fakes (`RUNBOOKS_FAKE_CREDENTIALS=1`); never test with a real cloud or git login. `just test-runbooks` and `just gate-fixtures` sign in with the real logins, so outside CI they stop unless `RUNBOOKS_REAL_CREDENTIALS=1` is set, and `just test` skips them there; `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with the fakes.

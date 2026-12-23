@@ -13,7 +13,6 @@ import { SharedProps } from "@runbooks/core/document/document"
 import { toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
 import { parsedTable } from "./mdx-table.ts"
 import {
-  folderOf,
   type PropRow,
   propRows,
   propsTable,
@@ -231,10 +230,8 @@ describe("propRows", () => {
       "inputsId",
       "description",
       "autoCollapse",
-      "suggestFrom",
     ])
     expect(row(rows, "id")).toMatchObject({ required: false })
-    expect(row(rows, "suggestFrom")).toMatchObject({ required: false })
     expect(row(rows, "src")).toMatchObject({ required: true, shown: false })
     expect(row(rows, "outputs")).toMatchObject({
       type: "string[]",
@@ -440,17 +437,6 @@ describe("tableRegion", () => {
       `${table}\n${table}`,
     ])
       expect(tableRegion(written)).toEqual({ kind: "malformed" })
-  })
-})
-
-describe("folderOf", () => {
-  it("is the block's name in kebab case, as blocks/ names its folders", () => {
-    expect(["Command", "AwsAuth", "GitPullRequest", "TemplateInline"].map(folderOf)).toEqual([
-      "command",
-      "aws-auth",
-      "git-pull-request",
-      "template-inline",
-    ])
   })
 })
 

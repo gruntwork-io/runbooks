@@ -7,6 +7,7 @@ import { BlockId, type MachineEffect } from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
   blocksOf,
+  folderOf,
   isAlias,
   type Registry,
   viewDataOf,
@@ -17,6 +18,7 @@ import { DEFAULT_EXPECT, kindOf, parseTestFile, type TestCase } from "@runbooks/
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { TreeNode } from "@runbooks/core/document/tree"
+import { waitsForTrust } from "@runbooks/core/protocol"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { FIXTURES } from "../baseline.ts"
 import {
@@ -26,7 +28,6 @@ import {
   type NotDriven,
   STEP_3_FIXTURES,
 } from "../step3.ts"
-import { folderOf } from "../../scripts/docs/props-table.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 import { playwrightRuns } from "./e2eSpecs.ts"
 import { caseFaultOf, caseIn, caseNamingFaultOf, codeOf, reachedBy } from "./fakes.ts"
@@ -123,7 +124,9 @@ function takesPart(block: AnyBlock, interaction: Interaction): boolean {
     case "reloadEdit":
       return cls !== "display"
     case "trust":
-      return cls === "task" || cls === "credential" || viewDataOf(block) !== undefined
+      return waitsForTrust(
+        cls === "display" ? { class: cls, viewDataDoes: viewDataOf(block)?.does } : { class: cls },
+      )
   }
 }
 

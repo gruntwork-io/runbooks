@@ -22,6 +22,7 @@ import {
   CredentialError,
   defineCredential,
   defineTask,
+  ReachRole,
 } from "@runbooks/blocks-core/contract"
 import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { AnyBlock, Registry } from "@runbooks/blocks-core/registry"
@@ -230,6 +231,8 @@ const networkOf = (block: string) =>
     return { caBundleFile: Option.getOrNull(caBundleFile), proxy: Option.getOrNull(proxy) }
   })
 
+const madeMoves = new Set<string>()
+
 function expectEveryMoveAllowed(events: ReadonlyArray<Envelope>) {
   const last = new Map<string, CredentialStateTag>()
   for (const { event } of events) {
@@ -244,6 +247,7 @@ function expectEveryMoveAllowed(events: ReadonlyArray<Envelope>) {
       to,
       allowed: true,
     })
+    if (from !== undefined) madeMoves.add(`${from} to ${to}`)
     last.set(event.block, to)
   }
 }
@@ -298,6 +302,39 @@ const withCloud = <A>(
       }),
   )
 }
+
+const roleLogin = defineCredential({
+  name: "RoleLogin",
+  since: "0.1.0",
+  class: "credential",
+  props: Schema.Struct({ roles: Schema.Array(ReachRole) }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["env"],
+  effects: ["network"],
+  scope: "aws",
+  provider: "cloud",
+  envNames: ["CLOUD_TOKEN", "CLOUD_ACCOUNT"],
+  outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
+  request: () => ({
+    detect: [{ kind: "env", prefix: Option.none() }],
+    pins: {},
+    requirements: [],
+    settings: {},
+    methods: Option.none(),
+    defaultMethod: Option.none(),
+    methodDefaults: {},
+  }),
+  instruction: () => [],
+  reach: {
+    prop: "roles",
+    level: "role",
+    noun: { one: "role", many: "roles" },
+    env: "ROLE_",
+    roles: (p) => p.roles,
+  },
+})
 
 const DEPLOY = '<Run id="deploy" command="deploy" envFrom={["cloud"]} />'
 
@@ -6257,6 +6294,76 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       expect(argsOf("git", "signOut")).toEqual([])
     })
 
+    const TARGET_AFTER: Level = {
+      name: "provider",
+      label: "Provider",
+      chosen: "afterSignIn",
+      reach: true,
+    }
+    const LOST = credentialError("notSignedIn", "The login is gone.")
+
+    const cancelsWithNoLogin = async (
+      block: string,
+      gone: Partial<ScriptedProvider>,
+      state: CredentialStateTag,
+      info?: ProviderInfo,
+    ) => {
+      let left = false
+      const atProvider = (pins: Record<string, string>): Identity => ({
+        ...atHost(pins["host"] ?? ""),
+        targets: {
+          host: { id: pins["host"] ?? "", name: pins["host"] ?? "" },
+          ...(info === undefined ? {} : { provider: { id: "github", name: "GitHub" } }),
+        },
+      })
+      const provider = holding(() => HOSTS, info, atProvider)()
+      const git = (): ScriptedProvider => ({
+        ...provider,
+        detect: (...given) =>
+          left ? Effect.succeed(Option.none()) : (provider.detect?.(...given) ?? Effect.never),
+        env: Effect.suspend(() => (left ? (gone.env ?? Effect.fail(LOST)) : provider.env!)),
+        ...(gone.select === undefined ? {} : { select: gone.select }),
+      })
+      return withCloud(block, { git }, (rb) =>
+        Effect.gen(function* () {
+          yield* readyBlock(rb)
+          yield* rb.act("git", { _tag: "Switch", level: "host" })
+          yield* rb.until("git", "Switching")
+          left = true
+          expect(yield* rb.act("git", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+          return yield* rb.until("git", state)
+        }),
+      )
+    }
+
+    it("is signed out, saying why, when Cancel finds the login it goes back to gone", async () => {
+      expect(await cancelsWithNoLogin(FORM_BLOCK, {}, "SignedOut")).toMatchObject({
+        lastError: { kind: "notSignedIn", message: "The login is gone." },
+      })
+    })
+
+    it("is unavailable when Cancel finds the provider's tool gone", async () => {
+      const env = Effect.fail(credentialError("toolMissing", "Install the git CLI."))
+      expect(await cancelsWithNoLogin(FORM_BLOCK, { env }, "Unavailable")).toMatchObject({
+        error: { kind: "toolMissing", message: "Install the git CLI." },
+      })
+    })
+
+    it("asks for the sign-in its pinned target needs when Cancel finds the login gone", async () => {
+      const select = () =>
+        Effect.fail(
+          credentialError("interactionRequired", "Sign in to GitHub first.", {
+            interaction: { level: "provider", id: "github" },
+          }),
+        )
+      const info = { ...GIT_INFO, levels: [FORM_HOST, TARGET_AFTER] }
+      const block = '<GitLogin id="git" detect form provider="github" />'
+      expect(await cancelsWithNoLogin(block, { select }, "ChoosingTarget", info)).toMatchObject({
+        level: { name: "provider" },
+        needsSignIn: { id: "github", message: "Sign in to GitHub first." },
+      })
+    })
+
     it("is refused while a run that takes the block's login is running, as a ChangeTarget is, and taken once it has ended", async () => {
       const JOB = '<Script id="job" label="job" ends={["never"]} envFrom={["git"]} />'
       await withCloud(runbookOf(FORM_BLOCK, JOB), { git: holding() }, (rb) =>
@@ -11618,6 +11725,40 @@ describe("an agent's credential action awaiting approval", () => {
   )
 })
 
+const ROLE_AT_ITS_OWN: ProviderInfo = {
+  ...CLOUD_INFO,
+  levels: [
+    { name: "account", label: "Account", chosen: "afterSignIn" },
+    { name: "role", label: "Role", chosen: "afterSignIn", reach: true },
+  ],
+}
+const TO_ADMIN = { _tag: "SignInTo", level: "role", id: "Admin" } as const
+const needingRole = (signInTo: NonNullable<ScriptedProvider["signInTo"]>) => {
+  let signed = false
+  return cloud({
+    info: ROLE_AT_ITS_OWN,
+    detect: () => found(roleNotChosen),
+    targets: () => Effect.succeed(ROLES),
+    select: () =>
+      signed
+        ? Effect.succeed(who("111"))
+        : Effect.fail(
+            credentialError("interactionRequired", "Sign in to Admin first.", {
+              interaction: { level: "role", id: "Admin" },
+            }),
+          ),
+    signInTo: (level, id) =>
+      Stream.concat(
+        signInTo(level, id),
+        Stream.fromEffectDrain(
+          Effect.sync(() => {
+            signed = true
+          }),
+        ),
+      ),
+  })
+}
+
 describe("the actions a block's view lists (credentialActions)", () => {
   const PROBES: {
     readonly [A in CredentialAction["_tag"]]: Extract<CredentialAction, { readonly _tag: A }>
@@ -11639,11 +11780,6 @@ describe("the actions a block's view lists (credentialActions)", () => {
   }
 
   const LISTED_YET_NOT_ALLOWED: ReadonlySet<string> = new Set(["ChoosingTarget:SignInTo"])
-
-  const NOT_REACHED = {
-    SigningInTo:
-      "only a block that lists roles to sign in to (`reach`, as AzureAuth's tenants) is in it, and no toy block does",
-  } as const satisfies { readonly [S in CredentialStateTag]?: string }
 
   interface Scenario {
     readonly state: CredentialStateTag | "Waiting"
@@ -11749,6 +11885,19 @@ describe("the actions a block's view lists (credentialActions)", () => {
         }),
     },
     {
+      state: "SigningInTo",
+      detection: "on",
+      block: "cloud",
+      runbook: '<CloudLogin id="cloud" account="111" role="Admin" />',
+      scripts: () => ({ cloud: needingRole(() => Stream.never) }),
+      reach: (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "ChoosingTarget")
+          yield* rb.act("cloud", TO_ADMIN)
+          yield* rb.until("cloud", "SigningInTo")
+        }),
+    },
+    {
       state: "Waiting",
       detection: "on",
       block: "cloud",
@@ -11815,13 +11964,9 @@ describe("the actions a block's view lists (credentialActions)", () => {
       scenario.testClock === undefined ? {} : { testClock: true },
     )
 
-  it("has a scenario for each state, but those it says no toy block reaches", () => {
+  it("has a scenario for each state", () => {
     const reached = new Set(SCENARIOS.map((scenario) => scenario.state))
-    expect(
-      Rec.keys(TRANSITIONS).filter((tag) => !reached.has(tag) && !Object.hasOwn(NOT_REACHED, tag)),
-    ).toEqual([])
-    expect(Rec.keys(NOT_REACHED).filter((tag) => reached.has(tag))).toEqual([])
-    expect(Object.values(NOT_REACHED).filter((why) => why.trim() === "")).toEqual([])
+    expect(Rec.keys(TRANSITIONS).filter((tag) => !reached.has(tag))).toEqual([])
   })
 
   it("lists an action exactly when the engine does not refuse it NotAllowed, in each state, with detection on and off", async () => {
@@ -12068,5 +12213,124 @@ describe("the redactor's lists a session compiles from the values it holds", () 
       ),
     )
     expect([before > 0, failed._tag, compiledListCount()]).toEqual([true, "Failure", 0])
+  })
+})
+
+describe("signing in to a target that needs a sign-in of its own (SignInTo)", () => {
+  const PROMPTS = Stream.make(
+    { _tag: "OpenUrl" as const, url: "https://sign-in.example.com", code: Option.none() },
+    WAITING,
+  )
+
+  const asked = (rb: EnvSession) =>
+    Effect.gen(function* () {
+      expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+        needsSignIn: { id: "Admin", message: "Sign in to Admin first." },
+      })
+      expect(yield* rb.act("cloud", TO_ADMIN)).toEqual({ _tag: "Accepted" })
+    })
+
+  it("shows its prompts, then is Ready at the target", async () => {
+    await withCloud(pinned, { cloud: needingRole(() => PROMPTS) }, (rb) =>
+      Effect.gen(function* () {
+        yield* asked(rb)
+        const signingIn = { purpose: { _tag: "Choice", level: "role", target: { id: "Admin" } } }
+        const page = { url: "https://sign-in.example.com", waiting: false }
+        expect(yield* rb.until("cloud", "SigningInTo")).toMatchObject(signingIn)
+        expect(yield* rb.until("cloud", "SigningInTo")).toMatchObject({ ...signingIn, ...page })
+        expect(yield* rb.until("cloud", "SigningInTo")).toMatchObject({ ...page, waiting: true })
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(argsOf("cloud", "signInTo")).toEqual([["role", "Admin"]])
+    expect(movesOf("cloud")).toEqual([
+      "Detecting",
+      "ChoosingTarget",
+      "SigningInTo",
+      "SigningInTo",
+      "SigningInTo",
+      "Ready",
+    ])
+  })
+
+  it("asks for the target again, saying why, when it fails", async () => {
+    const refused = () => Stream.fail(credentialError("accessDenied", "The page was closed."))
+    await withCloud(pinned, { cloud: needingRole(refused) }, (rb) =>
+      Effect.gen(function* () {
+        yield* asked(rb)
+        yield* rb.until("cloud", "SigningInTo")
+        expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+          needsSignIn: {
+            id: "Admin",
+            message: "Signing in to it did not finish: The page was closed.",
+          },
+        })
+      }),
+    )
+  })
+
+  it("is signed out when the person cancels it and no login was Ready before", async () => {
+    await withCloud(pinned, { cloud: needingRole(() => Stream.never) }, (rb) =>
+      Effect.gen(function* () {
+        yield* asked(rb)
+        yield* rb.until("cloud", "SigningInTo")
+        expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+        expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+          lastError: { kind: "cancelled" },
+        })
+      }),
+    )
+  })
+
+  it("signs in to a role the block lists that the login doesn't reach, and is Ready again with it reached", async () => {
+    let signed = false
+    const provider = cloud({
+      info: ROLE_AT_ITS_OWN,
+      detect: () => found({ ...who("111"), kind: "user" }),
+      reach: (_level, ids) =>
+        Effect.sync(() => ids.map((id) => ({ id, status: signed ? "reachable" : "needsSignIn" }))),
+      signInTo: () =>
+        Stream.fromEffectDrain(
+          Effect.sync(() => {
+            signed = true
+          }),
+        ),
+    })
+    const row = (status: string) => ({ reach: [{ role: "audit", id: "Audit", status }] })
+    await withCloud(
+      '<RoleLogin id="cloud" roles={[{ role: "audit", id: "Audit" }]} />',
+      { cloud: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          const readyWith = (status: string) =>
+            Effect.gen(function* () {
+              for (;;) {
+                const state = yield* rb.until("cloud", "Ready")
+                if (state._tag === "Ready" && state.reach?.[0]?.status === status) return state
+              }
+            })
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          expect(yield* readyWith("needsSignIn")).toMatchObject(row("needsSignIn"))
+          expect(yield* rb.act("cloud", { _tag: "SignInTo", role: "audit" })).toEqual({
+            _tag: "Accepted",
+          })
+          expect(yield* rb.until("cloud", "SigningInTo")).toMatchObject({
+            purpose: { _tag: "Role", role: "audit" },
+          })
+          expect(yield* readyWith("reachable")).toMatchObject(row("reachable"))
+        }),
+      { blocks: { ...TOY_REGISTRY, RoleLogin: roleLogin } },
+    )
+    expect(argsOf("cloud", "signInTo")).toEqual([["role", "Audit"]])
+  })
+})
+
+describe("the moves the table allows (TRANSITIONS)", () => {
+  it("are each made by a sign-in in this file, so a run of all its tests finds one that can't happen", () => {
+    const allowed = Object.entries(TRANSITIONS).flatMap(([from, next]) =>
+      next.map((to) => `${from} to ${to}`),
+    )
+    expect(allowed.filter((move) => !madeMoves.has(move))).toEqual([])
   })
 })

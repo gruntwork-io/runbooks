@@ -10,10 +10,11 @@ const REFUSED = [
   "Lookup",
   "ResetBlock",
   "RunBlock",
+  "Suggest",
 ]
 
 describe("instruction mode's rule", () => {
-  it("refuses a run, an accept of next files, a cancel, a reset, a credential action and a lookup, and takes every other request", () => {
+  it("refuses a run, an accept of next files, a cancel, a reset, a credential action, a lookup and a suggestion, and takes every other request", () => {
     const tags = [...EngineProtocol.requests.keys()].filter((tag) => tag !== "ResolveApproval")
     expect(tags.length).toBeGreaterThan(50)
     const refused = tags.filter((tag) => !takenInInstructionMode({ _tag: tag } as Asked))

@@ -537,6 +537,27 @@ describe("Engine", () => {
     expect(calls).toBe(0)
   })
 
+  it("submits no form of an untrusted session, and gives its values to no reader, until it is trusted", async () => {
+    await withEngine(
+      withFields('<Form id="config">', ["- name: region", "  type: string", "  default: us"]),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const held = { _tag: "Blocked", by: [untrusted] } as const
+        expect(yield* rb.status("config")).toEqual(held)
+        expect((yield* rb.form("config")).actions).not.toContain("run")
+        expect(yield* rb.run("config")).toEqual({ _tag: "Refused", reason: held })
+        expect((yield* rb.outputs)["config"]).toBeUndefined()
+
+        yield* rb.trust
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        expect((yield* rb.outputs)["config"]).toEqual({
+          region: { _tag: "Shown", value: "us" },
+        })
+      }),
+    )
+  })
+
   it("trusts a session only for the hash the person was shown, once", async () => {
     const stale = Schema.decodeSync(ContentHash)(`sha256:${"0".repeat(64)}`)
     await withEngine(

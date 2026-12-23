@@ -43,6 +43,7 @@ import { lookUp } from "./lookup.ts"
 import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
 import { type Previewed, previewMarkdown } from "./previewMarkdown.ts"
 import { sendAppCommand } from "./system/commands.ts"
+import { listBasis, suggest, type SuggestAsk, type Suggested } from "./suggest.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
 import {
   makeScriptFilesStore,
@@ -116,6 +117,7 @@ export interface Following {
   readonly pickPath: (browse: PathBrowse) => Effect.Effect<Picked>
   readonly previewMarkdown: (text: string) => Effect.Effect<Previewed>
   readonly lookup: (block: BlockView["block"], request: Schema.Json) => Effect.Effect<LookedUp>
+  readonly suggest: (block: BlockView["block"], ask: SuggestAsk) => Effect.Effect<Suggested>
 }
 
 export const FollowingContext = createContext<Following>({
@@ -144,6 +146,7 @@ export const FollowingContext = createContext<Following>({
     Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers this window." }),
   lookup: () =>
     Effect.succeed({ _tag: "Failed", said: "No engine answers this window's lookups." }),
+  suggest: () => Effect.succeed({ _tag: "NotOffered" }),
 })
 
 export const OpeningContext = createContext<OpeningStore>(SETTLED)
@@ -162,6 +165,13 @@ export function useBlockView(block: string | undefined): BlockView | undefined {
 export function useBlockViews(): ReadonlyMap<string, BlockView> {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().blocks
+  return useSyncExternalStore(live.subscribe, select, select)
+}
+
+/** Empty for a closed list, which then costs nothing. */
+export function useListBasis(open: boolean, field: string, signIn: string): string {
+  const { live } = useContext(FollowingContext)
+  const select = () => (open ? listBasis(live.get().blocks, field, signIn) : "")
   return useSyncExternalStore(live.subscribe, select, select)
 }
 
@@ -411,6 +421,9 @@ export function followingOf(
     pickPath: (browse) => pickPath(engine, session, browse),
     previewMarkdown: (text) => previewMarkdown(engine, text),
     lookup: (block, request) => lookUp(engine, session, block, request),
+    // A list may be read under a value that is still on its way to the engine.
+    suggest: (block, request) =>
+      Effect.andThen(inTurn.withPermit(Effect.void), suggest(engine, session, block, request)),
     start: () => {
       const stopReading = scriptFiles.start()
       const fiber = Effect.runFork(

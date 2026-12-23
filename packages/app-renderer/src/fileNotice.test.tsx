@@ -133,6 +133,7 @@ function show(
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     previewMarkdown: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),

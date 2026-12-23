@@ -510,6 +510,19 @@ export async function sizeWindow(
     .toEqual([width, height])
 }
 
+export async function topAbove(panel: Locator, field: Locator) {
+  await panel.evaluate(async (drawn) => {
+    await Promise.allSettled(drawn.getAnimations().map(({ finished }) => finished))
+  })
+  const [own, box] = [await panel.boundingBox(), await field.boundingBox()]
+  if (own === null || box === null) throw new Error("It isn't drawn.")
+  expect(own.y, "the list's top is inside the window").toBeGreaterThanOrEqual(0)
+  expect(own.y + own.height, "the list is above its field").toBeLessThanOrEqual(box.y)
+  expect(box.y, "the field is low in the window").toBeGreaterThan(400)
+  expect(box.y, "the field is in the window").toBeLessThan(600)
+  return own.y
+}
+
 export async function zoomTo200(app: ElectronApplication, page: Page) {
   const width = await page.evaluate(() => window.innerWidth)
   await runInMain(

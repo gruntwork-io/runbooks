@@ -20,6 +20,7 @@ export interface WrittenReference {
   readonly shown?: true
   readonly filledIn?: true
   readonly condition?: true
+  readonly loopsOnly?: true
   readonly scope?: string
   readonly inFile?: {
     readonly path: string
@@ -99,6 +100,7 @@ export function referenceGraph(
     const key = `${reference.from} ${target.index} ${JSON.stringify(reference.source)}`
     const known = seen.get(key)
     if (known !== undefined) {
+      if (reference.loopsOnly) continue
       const { filledIn: _, ...rest } = edges[known]!
       if (!reference.filledIn) edges[known] = rest
       continue
@@ -116,7 +118,7 @@ export function referenceGraph(
   }
   reportUndeclared(unread, report)
   reportCycles(blocks, edges, madeBy, report)
-  return edges
+  return edges.filter((_, position) => madeBy[position]?.loopsOnly !== true)
 }
 
 function what(reference: WrittenReference, from: GraphBlock): string {

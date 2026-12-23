@@ -8,12 +8,9 @@ tests:
       - block: region_parent
         expect: config_error
         error_contains: 'but "aws/region" is read under the sign-in''s current account, so it takes none'
-      - block: account_prefill
+      - block: aws_policy
         expect: config_error
-        error_contains: 'the sign-in has no current item of "aws/account" to start the field with'
-      - block: aws_principal
-        expect: config_error
-        error_contains: 'the aws sign-in block offers no such list. It offers: "aws/account", "aws/role", "aws/region"'
+        error_contains: 'the aws sign-in block offers no such list. It offers: "aws/account", "aws/role", "aws/region", "aws/principal"'
       - block: region_name
         expect: config_error
         error_contains: 'the sign-in has the current id of "google/region" and no name'

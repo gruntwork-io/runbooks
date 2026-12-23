@@ -110,6 +110,7 @@ const following = (store: ReturnType<typeof makeLiveStore>) => {
         previewMarkdown: () =>
           Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
         lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
+        suggest: () => Effect.succeed({ _tag: "NotOffered" }),
       }}
     >
       <Runbook session={session} document={document} />

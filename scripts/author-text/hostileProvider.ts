@@ -16,6 +16,7 @@ export const PROVIDER_LABELS = [
   "provider.detail",
   "provider.unavailable",
   "provider.reach",
+  "provider.listed",
 ] as const
 
 export const TOOL_LABELS = ["provider.tool", "provider.install"] as const
@@ -92,6 +93,18 @@ export function hostileProvider(
       ),
     targets: (level, parent, typed) =>
       Effect.map(provider.targets(level, parent, typed), (listed) => listed.map(hostileTarget)),
+    ...(provider.choices === undefined
+      ? {}
+      : {
+          choices: (list: string, parent: Option.Option<string>) =>
+            Effect.map(provider.choices?.(list, parent) ?? Effect.succeed([]), (listed) =>
+              listed.map(({ value, label, detail = "" }) => ({
+                value,
+                label: hide(label, "provider.listed"),
+                detail: hide(detail, "provider.listed"),
+              })),
+            ),
+        }),
     select: (chosen) => Effect.map(provider.select(chosen), hostileIdentity),
     ...(provider.reach === undefined
       ? {}

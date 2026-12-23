@@ -30,6 +30,7 @@
       "@runbooks/ui/dialog": ["../ui/src/dialog.tsx"],
       "@runbooks/ui/held-key": ["../ui/src/held-key.ts"],
       "@runbooks/ui/dropdown-menu": ["../ui/src/dropdown-menu.tsx"],
+      "@runbooks/ui/list-place": ["../ui/src/list-place.ts"],
       "@runbooks/ui/lookup": ["../ui/src/lookup.ts"],
       "@runbooks/ui/markdown-children": ["../ui/src/markdown-children.tsx"],
       "@runbooks/ui/openers": ["../ui/src/openers.ts"],

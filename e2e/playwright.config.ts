@@ -1,4 +1,7 @@
+import path from "node:path"
 import { defineConfig } from "@playwright/test"
+
+process.loadEnvFile(path.join(import.meta.dirname, "..", ".env.test"))
 
 export default defineConfig({
   testDir: ".",

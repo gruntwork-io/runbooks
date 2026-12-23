@@ -265,6 +265,7 @@ function open({
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     previewMarkdown: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
+    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   const opening = fresh ? makeOpening({ live, place }) : SETTLED
   render(

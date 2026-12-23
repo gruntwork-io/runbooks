@@ -4,10 +4,10 @@ import path from "node:path"
 import { Result, Schema, Stream } from "effect"
 import * as registry from "@runbooks/blocks"
 import { defineTask } from "@runbooks/blocks-core/contract"
-import { isAlias } from "@runbooks/blocks-core/registry"
+import { folderOf, isAlias } from "@runbooks/blocks-core/registry"
 import { docsMessage, docsProblems } from "./coverage.ts"
 import { parsedTable } from "./mdx-table.ts"
-import { folderOf, propRows, propsTable } from "./props-table.ts"
+import { propRows, propsTable } from "./props-table.ts"
 
 const deploy = defineTask({
   name: "Deploy",

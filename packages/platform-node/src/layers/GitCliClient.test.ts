@@ -771,7 +771,11 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
       global,
       `[runbooks]\n\tprobed = ${"x".repeat(COLLECTED_OUTPUT_BOUNDS.chars + 1)}\n`,
     )
-    const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: global }
+    const env = {
+      PATH: process.env.PATH,
+      GIT_CONFIG_GLOBAL: global,
+      GIT_CONFIG_NOSYSTEM: "1",
+    }
     expect(await run((g) => g.environmentIn(work, env))).toEqual(
       Result.fail(
         new GitError({

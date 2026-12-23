@@ -743,11 +743,32 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
           method.name,
           [],
         ])
-      expect(duplicatesOf(info.levels.map((level) => level.name))).toEqual([])
+      expect(
+        duplicatesOf([...info.levels.map((level) => level.name), ...(info.choiceLists ?? [])]),
+      ).toEqual([])
       expect(duplicatesOf(info.sources)).toEqual([])
       expect(info.names.length).toBeGreaterThan(0)
       expect(duplicatesOf(info.names)).toEqual([])
       expect(info.names.filter((envName) => !ENV_NAME.test(envName))).toEqual([])
+    })
+
+    it("answers notSignedIn to each list it names, and invalidParams to one it doesn't, before any sign-in", async () => {
+      const { count, listed, other } = await withProvider("offline", (provider) =>
+        Effect.gen(function* () {
+          const { choiceLists = [] } = yield* provider.describe
+          const ask = (list: string) =>
+            provider.choices === undefined
+              ? Effect.succeed("no lists")
+              : kindOf(provider.choices(list, Option.none()))
+          return {
+            count: choiceLists.length,
+            listed: yield* Effect.forEach(choiceLists, ask),
+            other: yield* ask("no-such-list"),
+          }
+        }),
+      )
+      expect(listed).toEqual(Array(count).fill("notSignedIn"))
+      expect(["no lists", "invalidParams"]).toContain(other)
     })
 
     it("answers notSignedIn to env, and to targets and select at a level chosen after sign-in, before any sign-in", async () => {

@@ -225,6 +225,7 @@ const Handlers = EngineProtocol.toLayer({
   GetRepositoryFolder: unused,
   GetRepositoryFile: unused,
   Lookup: unused,
+  Suggest: unused,
   PreviewMarkdown: unused,
   SetValues: unused,
   EnterOutputs: unused,

@@ -1,0 +1,21 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: typed with no sign-in
+    inputs:
+      network.Project: my-project
+    steps:
+      - block: network
+        expect: success
+        assertions:
+          - type: file_contains
+            path: network.tf
+            contains: 'project = "my-project"'
+  - name: held with no sign-in
+    steps:
+      - block: gcp
+        expect: skip
+      - block: network
+        expect: blocked

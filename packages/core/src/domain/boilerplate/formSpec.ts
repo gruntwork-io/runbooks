@@ -1,4 +1,4 @@
-import { Array as Arr, Option, Result, Schema } from "effect"
+import { Array as Arr, Function, Option, Result, Schema } from "effect"
 import type { IgnoredSetting, RunbookTexts, WrittenAt } from "@runbooks/blocks-core/contract"
 import {
   ElementType,
@@ -437,6 +437,13 @@ function parentProblems(
       ]
     const named =
       read._tag === "Input" ? fields.find(({ name }) => name === read.path[0]) : undefined
+    if (named === field)
+      return [
+        {
+          name: field.name,
+          message: `${of} reads the field itself: write what holds the id of the item to list under`,
+        },
+      ]
     return named?.sensitive === true
       ? [
           {
@@ -701,6 +708,25 @@ function foldedOf(
   return folded
 }
 
+function startingWith(field: Field, value: FieldValue): Field {
+  switch (field.type) {
+    case "string":
+    case "list": {
+      if (field.suggest === undefined) return { ...field, default: value }
+      const { prefill: _, ...suggest } = field.suggest
+      return { ...field, default: value, suggest }
+    }
+    case "int":
+    case "float":
+    case "bool":
+    case "enum":
+    case "map":
+      return { ...field, default: value }
+    default:
+      return Function.absurd(field)
+  }
+}
+
 export function withPrefilled(
   spec: FormSpec,
   prefilled: Readonly<Record<string, FieldValue>> | undefined,
@@ -709,7 +735,7 @@ export function withPrefilled(
   return {
     ...spec,
     fields: spec.fields.map((field) =>
-      Object.hasOwn(prefilled, field.name) ? { ...field, default: prefilled[field.name]! } : field,
+      Object.hasOwn(prefilled, field.name) ? startingWith(field, prefilled[field.name]!) : field,
     ),
   }
 }
@@ -744,7 +770,7 @@ export function joinedPath(folder: string, name: string): string {
   return absolute ? `/${joined}` : joined === "" ? "." : joined
 }
 
-export const BOILERPLATE_FILES = ["boilerplate.yml", "boilerplate.yaml"] as const
+const BOILERPLATE_FILES = ["boilerplate.yml", "boilerplate.yaml"] as const
 
 export function boilerplateFileIn(
   files: RunbookTexts,
