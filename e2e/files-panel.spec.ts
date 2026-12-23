@@ -560,9 +560,12 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription(MODIFIED)
   await expect(panelText(page, "1 not reviewed")).toBeVisible()
 
-  await generatedFile(page, "config/app.yaml")
-    .getByRole("button", { name: "Mark as reviewed: config/app.yaml", exact: true })
-    .click()
+  const markReviewed = generatedFile(page, "config/app.yaml").getByRole("button", {
+    name: "Mark as reviewed: config/app.yaml",
+    exact: true,
+  })
+  await expect(markReviewed.locator("svg")).toHaveCSS("width", "12px")
+  await markReviewed.click()
   await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription("")
   await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
   await expect(panelText(page, UNREVIEWED_COUNT)).toHaveCount(0)

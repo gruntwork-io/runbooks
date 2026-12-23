@@ -77,6 +77,14 @@ function go(published: Published, place: LinkPlace, sections: Sections): void {
   }
 }
 
+/** Tells whether one of these blocks is hidden now, and what is in it. */
+function useHidden(): (around: ReadonlyArray<number>) => boolean {
+  const shownViews = useShownViews()
+  const instructionMode = useInstructionMode()
+  return (around) =>
+    !instructionMode && around.some((index) => shownViews?.get(index)?.hidden === true)
+}
+
 /** A link whose address starts with `#`, in a runbook's text. */
 export function PlaceLink({
   href,
@@ -89,15 +97,12 @@ export function PlaceLink({
 }) {
   const places = useContext(PlacesContext)
   const commands = useContext(WindowCommandsContext)
-  const shownViews = useShownViews()
-  const instructionMode = useInstructionMode()
+  const isHidden = useHidden()
   const tooltip = typeof title === "string" ? markedInvisible(title) : undefined
   const place = places.find(href.slice(1))
   if (place === undefined) return <Unlinked reason={href}>{children}</Unlinked>
-  const hidden =
-    !instructionMode &&
-    blocksHiding(place, places.sections).some((index) => shownViews?.get(index)?.hidden)
-  if (hidden) return <Unlinked reason="not shown right now">{children}</Unlinked>
+  if (isHidden(blocksHiding(place, places.sections)))
+    return <Unlinked reason="not shown right now">{children}</Unlinked>
   return (
     <a
       href={href}
@@ -124,13 +129,18 @@ function nearest(anchor: Element, id: string): HTMLElement | undefined {
 /** A footnote's number, in a runbook's text. */
 export function FootnoteLink({
   id,
+  own,
   children,
 }: {
   readonly id: string
+  /** Whether its note is in a text of its own with it, such as a field's description. */
+  readonly own: boolean
   readonly children: ReactNode
 }) {
   const places = useContext(PlacesContext)
   const commands = useContext(WindowCommandsContext)
+  const isHidden = useHidden()
+  if (!own && isHidden(places.sections.footnotes.get(id)?.around ?? [])) return children
   return (
     <a
       href={`#${id}`}

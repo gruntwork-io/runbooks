@@ -253,6 +253,8 @@ interface Definition {
 interface Walk {
   readonly blocks: DocumentView["blocks"]
   readonly definitions: ReadonlyMap<string, Definition>
+  /** The footnotes of a text that isn't the runbook's own, such as a field's description. */
+  readonly ownNotes: ReadonlySet<string>
   readonly runbook: string | undefined
   readonly session: string | undefined
   readonly framed: ReadonlySet<string>
@@ -273,6 +275,14 @@ function definitionsIn(tree: TreeNode): Walk["definitions"] {
   }
   visit(tree)
   return found
+}
+
+const NO_NOTES: ReadonlySet<string> = new Set()
+
+function notesIn(tree: TreeNode): ReadonlySet<string> {
+  const part = read(tree)
+  const inside = (tree.children ?? []).flatMap((child) => [...notesIn(child)])
+  return new Set(part.type === "footnoteDefinition" ? [part.identifier, ...inside] : inside)
 }
 
 export function framedIn(
@@ -340,6 +350,7 @@ export function drawMarkdown({
   const walk: Walk = {
     blocks: document.blocks,
     definitions: definitionsIn(document.tree),
+    ownNotes: NO_NOTES,
     runbook,
     session,
     framed,
@@ -373,6 +384,7 @@ export function InlineMarkdown({
   const walk: Walk = {
     blocks: [],
     definitions: definitionsIn(tree),
+    ownNotes: notesIn(tree),
     runbook,
     session,
     framed: new Set(),
@@ -395,6 +407,7 @@ export function CodeMarkdown({
   const walk: Walk = {
     blocks: [],
     definitions: definitionsIn(tree),
+    ownNotes: NO_NOTES,
     runbook: undefined,
     session: undefined,
     framed: new Set(),
@@ -519,7 +532,9 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
           {walk.runbook === undefined ? (
             <a href={`#${id}`}>{number}</a>
           ) : (
-            <FootnoteLink id={id}>{number}</FootnoteLink>
+            <FootnoteLink id={id} own={walk.ownNotes.has(part.identifier)}>
+              {number}
+            </FootnoteLink>
           )}
         </sup>
       )

@@ -942,13 +942,13 @@ describe("a link to a place in the runbook", () => {
   })
   const DOCUMENT = { tree: TREE, blocks: [part] }
 
-  function within(children: ReactNode) {
+  function within(children: ReactNode, document = DOCUMENT) {
     const live = makeLiveStore()
-    const sections = sectionsOf(DOCUMENT)
+    const sections = sectionsOf(document)
     const Around = () => (
       <FollowingContext value={{ ...useContext(FollowingContext), live }}>
         <WindowCommandsContext value={makeWindowCommands({} as EngineClient, [])}>
-          <PlacesContext value={{ find: placesOf(DOCUMENT, sections), sections }}>
+          <PlacesContext value={{ find: placesOf(document, sections), sections }}>
             {children}
           </PlacesContext>
         </WindowCommandsContext>
@@ -994,6 +994,32 @@ describe("a link to a place in the runbook", () => {
     expect(links()).toEqual([])
     hide(false)
     expect(links()).toEqual(["#only-here"])
+  })
+
+  it("is plain text, as a footnote's number, while a part hides its note, but not in a text with that note of its own", () => {
+    const tree = root({ type: "block", index: 0, children: [footnote(p(text("Hidden.")))] })
+    const document = { tree, blocks: [part] }
+    const { container, hide } = within(
+      <>
+        {drawn(root(p(text("Note"), number)))}
+        <InlineMarkdown
+          tree={root(p(text("Own"), number), footnote(p(text("Shown."))))}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </>,
+      document,
+    )
+    const all = ["#user-content-fn-1", "#user-content-fn-1"]
+    expect(links()).toEqual(all)
+    hide(true)
+    expect(links()).toEqual(["#user-content-fn-1"])
+    expect(container.textContent).toStartWith("Note1Own1")
+    expect(container.querySelector("sup a")?.parentElement?.previousSibling?.textContent).toBe(
+      "Own",
+    )
+    hide(false)
+    expect(links()).toEqual(all)
   })
 
   it("shows a hidden character in its text and in its address by the code point", () => {
