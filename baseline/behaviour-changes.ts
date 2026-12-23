@@ -54,7 +54,7 @@ export type BehaviourChange =
   | "fileLimits"
   | "slowRunbooks"
   | "longMarkdown"
-  | "earlierSessionsRemoved"
+  | "earlierSessionsNotResumed"
   | "forgeTokensOutOfGit"
   | "cloneTokenByHost"
   | "pullRequestProviderByToken"
@@ -386,12 +386,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     unpinned:
       "No baseline fixture or old e2e spec has one over 1,000 characters: the longest description of a block under testdata/, blocks/ and e2e/ is 202 characters (193 in testdata/), and while `runbooks test` ran their fixtures, the longest description of a field was 394, of a step of instruction text 260, and of a sign-in method's markdown 567. packages/core/src/document/markdown.test.ts, engine/engine.test.ts, engine/form.test.ts and engine/credentials.test.ts test it.",
   },
-  earlierSessionsRemoved: {
-    before: "An earlier version's saved sessions stay in the user data folder's v0",
+  earlierSessionsNotResumed: {
+    before:
+      "An earlier version resumes the sessions it saved in the user data folder's v0, where 0.35 also keeps their Azure CLI sign-ins as plain files, in v0/sessions/credentials",
     after:
-      "The first start of the packaged app removes v0, with each session's folder (which holds the repositories its blocks cloned, so a commit not pushed from one is deleted with it) and sign-in files, and the saved sessions don't carry over. An app that isn't packaged never removes it",
+      "Those sessions aren't read, listed or resumed. Their files stay in v0, with the repositories their blocks cloned, and the packaged app says once where their folders are. It deletes only v0/sessions/credentials. An app that isn't packaged does none of this",
     unpinned:
-      "No baseline fixture or old e2e spec keeps sessions across versions. packages/app-main/src/system/todaysSessions.test.ts tests what is removed and what never is, and e2e/saved-sessions.spec.ts launches the app, packaged and not, on a user data folder that holds a v0.",
+      "No baseline fixture or old e2e spec keeps sessions across versions. packages/app-main/src/system/earlierSessions.test.ts tests what is deleted and what never is, and e2e/saved-sessions.spec.ts launches the app, packaged and not, on a user data folder that holds a v0.",
   },
   forgeTokensOutOfGit: {
     before:

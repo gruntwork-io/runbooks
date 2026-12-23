@@ -19,6 +19,9 @@ import {
   shellInvocation,
   installUnixLauncher,
   uninstallUnixLauncher,
+  checkCliInstall,
+  installCli,
+  uninstallCli,
 } from "./cliInstall.ts"
 
 const isWindows = process.platform === "win32"
@@ -667,4 +670,111 @@ describe("install and remove commands", () => {
       expect(fs.statSync(launcher).mode & 0o777).toBe(0o755)
     },
   )
+})
+
+describe("the Windows command and the user PATH", () => {
+  const execPath = "C:\\Program Files\\Runbooks\\Runbooks.exe"
+
+  function windowsHost(env: NodeJS.ProcessEnv = {}) {
+    const localAppData = nodePath.join(tmp, "local")
+    const folder = nodePath.join(localAppData, "Runbooks", "bin")
+    return {
+      folder,
+      launcher: nodePath.join(folder, "runbooks.cmd"),
+      host: {
+        platform: "win32" as const,
+        execPath,
+        isPackaged: true,
+        env: { LOCALAPPDATA: localAppData, SystemRoot: nodePath.join(tmp, "windows"), ...env },
+      },
+    }
+  }
+
+  const tree = () => (fs.readdirSync(tmp, { recursive: true }) as string[]).sort()
+
+  const onlyTheFolder = [
+    "local",
+    nodePath.join("local", "Runbooks"),
+    nodePath.join("local", "Runbooks", "bin"),
+  ]
+
+  it("writes the launcher and says which folder to add when the PATH can't be changed", async () => {
+    const { host, folder, launcher } = windowsHost()
+
+    expect((await rejection(installCli(host))).message).toBe(
+      `runbooks.cmd was written to ${folder}, but that folder could not be added to your user PATH: PowerShell could not start. Nothing in your PATH was changed. To add it yourself, open "Edit environment variables for your account" from the Start menu, add ${folder} to Path, and open a new terminal.`,
+    )
+    expect(fs.readFileSync(launcher, "utf8")).toBe(
+      renderWindowsLauncher(execPath, host.env.LOCALAPPDATA),
+    )
+    expect(tree()).toEqual([...onlyTheFolder, nodePath.join(onlyTheFolder[2]!, "runbooks.cmd")])
+  })
+
+  it("removes the launcher and says the folder could not be taken out when the PATH can't be changed", async () => {
+    const { host, folder, launcher } = windowsHost()
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(launcher, renderWindowsLauncher(execPath, host.env.LOCALAPPDATA))
+
+    expect((await rejection(uninstallCli(host))).message).toBe(
+      `The 'runbooks' command is removed, but ${folder} could not be taken out of your user PATH: PowerShell could not start. Nothing in your PATH was changed. If it is there, you can take it out yourself: open "Edit environment variables for your account" from the Start menu.`,
+    )
+    expect(tree()).toEqual(onlyTheFolder)
+  })
+
+  it.skipIf(isWindows)(
+    "has PowerShell add the folder to the person's PATH, then take it out",
+    async () => {
+      fs.writeFileSync(
+        nodePath.join(tmp, "C:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+        `#!/bin/sh
+printf '%s %s %s\\n' "$RUNBOOKS_PATH_ACTION" "$RUNBOOKS_PATH_KEY" "$RUNBOOKS_PATH_FOLDER" >> "$OUT/asked"
+`,
+        { mode: 0o755 },
+      )
+      const { host, folder, launcher } = windowsHost({
+        SystemRoot: "C:\\Win",
+        PATH: `${tmp}:/usr/bin:/bin`,
+        OUT: tmp,
+      })
+      const asked = () => fs.readFileSync(nodePath.join(tmp, "asked"), "utf8")
+
+      expect(await installCli(host)).toEqual({ ok: true, symlinkPath: launcher })
+      expect(asked()).toBe(`add Environment ${folder}\n`)
+
+      expect(await uninstallCli(host)).toEqual({ ok: true, removed: true })
+      expect(asked()).toBe(`add Environment ${folder}\nremove Environment ${folder}\n`)
+      expect(fs.existsSync(launcher)).toBe(false)
+    },
+  )
+
+  async function installed(pathEnv: (folder: string) => NodeJS.ProcessEnv, launcher = "current") {
+    const { folder, launcher: file } = windowsHost()
+    const { host } = windowsHost(pathEnv(folder))
+    if (launcher !== "absent") {
+      const target = launcher === "current" ? execPath : "C:\\old\\Runbooks.exe"
+      fs.mkdirSync(folder, { recursive: true })
+      fs.writeFileSync(file, renderWindowsLauncher(target, host.env.LOCALAPPDATA))
+    }
+    return (await checkCliInstall(host)).installed
+  }
+
+  it.each<[string, (folder: string) => NodeJS.ProcessEnv]>([
+    ["as it is", (folder) => ({ PATH: `other;${folder}` })],
+    ["in another case", (folder) => ({ PATH: folder.toUpperCase() })],
+    ["in quotes", (folder) => ({ PATH: `"${folder}";other` })],
+    ["in quotes with spaces round them", (folder) => ({ PATH: `other; "${folder}" ` })],
+    ["with a trailing backslash", (folder) => ({ PATH: `${folder}\\` })],
+    ["under the name Path", (folder) => ({ Path: folder })],
+  ])("is installed when PATH holds the folder %s", async (_, pathEnv) => {
+    expect(await installed(pathEnv)).toBe(true)
+  })
+
+  it("is not installed when PATH lacks the folder", async () => {
+    expect(await installed(() => ({}))).toBe(false)
+    expect(await installed((folder) => ({ PATH: `${folder}2;other` }))).toBe(false)
+  })
+
+  it.each(["stale", "absent"])("is not installed when the launcher is %s", async (launcher) => {
+    expect(await installed((folder) => ({ PATH: folder }), launcher)).toBe(false)
+  })
 })
