@@ -86,6 +86,7 @@ import {
   decodeBlockId,
   expandEnvValue,
   isFuzzInput,
+  millisOfDuration,
   type Step,
   type Target,
   targetNamed,
@@ -168,15 +169,6 @@ const CANCEL_WAIT_MILLIS = 10_000
 const CREDENTIAL_WAIT_MILLIS = 30_000
 const REPORTED_LOG_LINES = 200
 const MAX_ASSERTED_FILE_BYTES = 1024 * 1024
-
-const UNITS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 } as const
-
-/** settings.timeout in milliseconds, in the 500ms, 30s, 5m, 1h form that testFile.ts's Duration checks. */
-function timeoutMillis(timeout: string | undefined): number {
-  const match = timeout === undefined ? null : /^(\d+)(ms|s|m|h)$/u.exec(timeout)
-  if (match === null) return DEFAULT_TIMEOUT_MILLIS
-  return Number(match[1]) * UNITS[match[2] as keyof typeof UNITS]
-}
 
 function notBuiltForFile(file: TestFile): string | undefined {
   const settings = file.settings ?? undefined
@@ -1486,7 +1478,10 @@ const runCaseFrom = <R extends Registry, E, Q>(
       document: loaded.document,
       configErrors,
       generated,
-      timeout: timeoutMillis(loaded.testFile.settings?.timeout),
+      timeout:
+        loaded.testFile.settings?.timeout === undefined
+          ? DEFAULT_TIMEOUT_MILLIS
+          : millisOfDuration(loaded.testFile.settings.timeout),
       stop: options.stop,
       invalidInputs,
       named: new Set(

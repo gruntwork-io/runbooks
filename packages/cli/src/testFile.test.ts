@@ -15,6 +15,7 @@ import {
   FuzzConfig,
   kindOf,
   MAX_TEST_FILE_BYTES,
+  millisOfDuration,
   parseTestFile,
   readTestFile,
   targetNamed,
@@ -500,6 +501,12 @@ describe("runbook_test.yml", () => {
       `schema: [${Array.from({ length: n }, (_, i) => `f${i}`).join(", ")}]`
     expect(fuzzed(names(100)).message).toBeUndefined()
     expect(fuzzed(names(101)).message).toContain(`${at("schema", names(101))}at most 100 names`)
+  })
+
+  it("reads a timeout in each of its units", () => {
+    expect(["500ms", "30s", "5m", "1h"].map(millisOfDuration)).toEqual([
+      500, 30_000, 300_000, 3_600_000,
+    ])
   })
 
   it("refuses a value of the wrong type with its line", () => {

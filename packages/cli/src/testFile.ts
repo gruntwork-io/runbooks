@@ -86,7 +86,15 @@ const Pattern = Text.pipe(
   }),
 )
 
-export const Duration = Schema.String.check(Schema.isPattern(/^\d+(ms|s|m|h)$/u))
+const UNIT_MILLIS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 } as const
+
+const Duration = Schema.String.check(
+  Schema.isPattern(new RegExp(`^\\d+(${Object.keys(UNIT_MILLIS).join("|")})$`, "u")),
+)
+
+export const millisOfDuration = (duration: string): number =>
+  Number.parseInt(duration, 10) *
+  UNIT_MILLIS[duration.replace(/^\d+/u, "") as keyof typeof UNIT_MILLIS]
 
 export const Settings = Schema.Struct({
   use_temp_working_dir: Schema.optionalKey(Schema.Boolean),
