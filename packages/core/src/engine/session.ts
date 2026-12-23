@@ -5774,7 +5774,7 @@ const openSession = Effect.fnUntraced(function* (
     const decl = Object.hasOwn(runnable.outputs, key) ? runnable.outputs[key] : undefined
     if (decl === undefined)
       lines.push(
-        logLine(at, "stderr", `Output "${key}" was dropped: the block does not declare it.`),
+        logLine(at, "stderr", `Output "${said(key)}" was dropped: the block does not declare it.`),
       )
     else state.outputs.set(key, hold(decl.sensitive || marked, value))
   }

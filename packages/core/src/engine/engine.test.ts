@@ -1501,6 +1501,24 @@ describe("Engine", () => {
     expect(ran).toEqual([`/work/${id}`])
   })
 
+  it("cuts the name of an output it drops at 60 characters in the run's log", async () => {
+    const noisy: Script = () => Stream.make({ _tag: "Output", key: "k".repeat(80), value: "x" })
+    await withEngine(
+      '<Run id="a" command="noisy" />',
+      { noisy },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* rb.wait("a")
+        const lines = (yield* rb.task("a")).log?.lines ?? []
+        expect(lines.map(({ text }) => text)).toEqual([
+          `Output "${"k".repeat(60)}…" was dropped: the block does not declare it.`,
+        ])
+      }),
+    )
+  })
+
   it("logs a run's lines in order, with outputs it dropped and the warning it ended with", async () => {
     const noisy: Script = () =>
       Stream.make(
