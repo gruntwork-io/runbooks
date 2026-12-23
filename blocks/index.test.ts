@@ -55,6 +55,21 @@ describe("every block in the registry", () => {
     expect(folders.sort()).toEqual(BLOCK_FOLDERS)
   })
 
+  it("names only props of its own in templates", () => {
+    const named = Object.keys(registry)
+      .flatMap((tag) => blocksOf(registry, tag))
+      .flatMap((block) => {
+        const { props } = block
+        if (!("templates" in block) || !isStruct(props)) return []
+        return Object.keys(block.templates ?? {}).map((prop) => ({
+          prop: `${block.name}: ${prop}`,
+          known: Object.hasOwn(props.fields, prop),
+        }))
+      })
+    expect(named.length).toBeGreaterThan(0)
+    expect(named.filter(({ known }) => !known)).toEqual([])
+  })
+
   it("ships docs.mdx, and testdata whose every folder is a runbook with its runbook_test.yml", () => {
     for (const folder of BLOCK_FOLDERS) {
       const at = path.join(import.meta.dir, folder)
