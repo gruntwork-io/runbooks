@@ -847,6 +847,93 @@ describe("what stands in place of suggestions", () => {
   })
 })
 
+describe("Enter held down, and the keys that move the caret", () => {
+  const repeat = () => fireEvent.keyDown(box(), { key: "Enter", repeat: true })
+
+  it.each([
+    { type: "list" as const, taken: ["us-east-1"] },
+    { type: "string" as const, taken: "us-east-1" },
+  ])("takes one row on a held Enter, and nothing above hears its repeats: $type", async (held) => {
+    const { sent, user } = form([fieldOf("Region", held.type)])
+    await user.click(box())
+    await rows()
+    await user.keyboard("{ArrowDown}")
+    fireEvent.keyDown(box(), { key: "Enter" })
+    const heard: string[] = []
+    const hear = (event: Event) => heard.push((event as KeyboardEvent).key)
+    document.body.addEventListener("keydown", hear)
+    const unprevented = [repeat(), repeat(), repeat()]
+    document.body.removeEventListener("keydown", hear)
+    expect({ sent, heard, unprevented }).toEqual({
+      sent: [{ Region: held.taken }],
+      heard: [],
+      unprevented: [false, false, false],
+    })
+  })
+
+  it("acts on the next press, once the key was let go", async () => {
+    const { sent, user } = form([fieldOf("Region", "list")])
+    await user.click(box())
+    await rows()
+    await user.keyboard("{ArrowDown}")
+    fireEvent.keyDown(box(), { key: "Enter" })
+    repeat()
+    fireEvent.keyDown(box(), { key: "Enter" })
+    expect(sent).toEqual([{ Region: ["us-east-1"] }, { Region: [] }])
+  })
+
+  const CARET = ["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]
+
+  it.each([
+    ...CARET.map((key) => ({ key })),
+    { key: "ArrowLeft", shiftKey: true },
+    { key: "End", ctrlKey: true },
+    { key: "Home", metaKey: true },
+    { key: "ArrowRight", altKey: true },
+  ])("unmarks the arrows' row on $key, which does what it does in a plain box", async (pressed) => {
+    const { sent, user } = form([fieldOf("Region", "string")])
+    await user.type(box(), "eu")
+    await later(200)
+    await user.keyboard("{ArrowDown}")
+    expect(active()).not.toBeUndefined()
+    let unprevented = false
+    act(() => {
+      unprevented = fireEvent.keyDown(box(), pressed)
+    })
+    expect({ unprevented, marked: active(), open: list() !== null }).toEqual({
+      unprevented: true,
+      marked: undefined,
+      open: true,
+    })
+    await user.keyboard("{Enter}")
+    expect(sent.at(-1)).toEqual({ Region: "eu" })
+  })
+
+  it.each([
+    { key: "Shift", shiftKey: true },
+    { key: "Control", ctrlKey: true },
+    { key: "Alt", altKey: true },
+    { key: "Meta", metaKey: true },
+    { key: "ArrowLeft", isComposing: true },
+  ])("keeps the mark on $key", async (pressed) => {
+    const { user } = form([fieldOf("Region", "string")])
+    await user.click(box())
+    await rows()
+    await user.keyboard("{ArrowDown}")
+    fireEvent.keyDown(box(), pressed)
+    expect(active()).toStartWith("us-east-1")
+  })
+
+  it("leaves the pointer's mark on a key that moves the caret", async () => {
+    const { user } = form([fieldOf("Region", "string")])
+    await user.click(box())
+    await rows()
+    pointerMove(row("eu-west-1"))
+    for (const key of CARET) fireEvent.keyDown(box(), { key })
+    expect(shaded()).toEqual(["eu-west-1Europe (Ireland)"])
+  })
+})
+
 describe("a list's box with suggestions", () => {
   it("adds each one taken and stays open, ticks those it holds, and takes one out again", async () => {
     const { asked, sent, user } = form([fieldOf("Region", "list")])

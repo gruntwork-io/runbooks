@@ -18,6 +18,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "@runbooks/ui/popover"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import { type Said, StatusRegion } from "./announced.tsx"
 import { goToBlock, PagesContext } from "./blockLink.tsx"
+import { ignoreHeldKey } from "./heldKey.ts"
 import { ScriptText } from "./scriptText.tsx"
 import type { Suggested } from "./suggest.ts"
 
@@ -27,6 +28,14 @@ const TALLEST = 300
 /** The panel's `min-w`. */
 const NARROWEST = 288
 const EDGE = 8
+const CARET_KEYS: ReadonlySet<string> = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+])
 
 type Item = Extract<Suggested, { readonly _tag: "Items" }>["items"][number]
 type SignIn = Extract<Suggested, { readonly _tag: "SignIn" }>
@@ -251,6 +260,8 @@ export function SuggestInput({
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const modified = event.metaKey || event.ctrlKey || event.shiftKey
     const adds = event.key === "Enter" && onEnter !== undefined
+    if (keyed !== undefined && !event.nativeEvent.isComposing && CARET_KEYS.has(event.key))
+      setMark(undefined)
     if (event.nativeEvent.isComposing || (modified && !adds)) return
     switch (event.key) {
       case "ArrowDown":
@@ -274,6 +285,7 @@ export function SuggestInput({
         const row = modified || keyed === undefined ? undefined : rows[keyed]
         if (row !== undefined) {
           event.preventDefault()
+          ignoreHeldKey()
           choose(row)
         } else if (onEnter !== undefined) {
           event.preventDefault()
