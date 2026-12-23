@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it } from "bun:test"
 import { Effect, Layer } from "effect"
 import { Environment } from "@runbooks/core/services/Environment"
 import { collectOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
@@ -9,6 +9,8 @@ import {
 } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { splitEnvironment } from "./electronEnvironment.ts"
 import { makeLivePath } from "./shellEnvironment.ts"
+
+afterEach(() => handChildren(undefined))
 
 const LISTS = ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS"]
 
@@ -50,6 +52,18 @@ describe("the environment Electron's own children inherit", () => {
     })
   })
 
+  describe.each(["XDG_DATA_HOME", "XDG_CONFIG_HOME"])("%s", (name) => {
+    it.each([
+      ["loses a relative folder", "share", undefined],
+      ["loses a folder written with a tilde", "~/x", undefined],
+      ["loses an empty value", "", undefined],
+      ["keeps an absolute folder", "/home/dev/a:b", "/home/dev/a:b"],
+      ["stays not set", undefined, undefined],
+    ])("on Linux, %s", (_, value, left) => {
+      expect(cleaned(name, value)).toBe(left)
+    })
+  })
+
   it("splits LD_LIBRARY_PATH on a semicolon too, as the loader does, and no other list", () => {
     expect(cleaned("LD_LIBRARY_PATH", "/a;.:/b;")).toBe("/a:/b")
     expect(cleaned("PATH", "/a;.:/b")).toBe("/a;.:/b")
@@ -59,9 +73,9 @@ describe("the environment Electron's own children inherit", () => {
   it.each(["darwin", "win32"] as const)(
     "on %s, is the environment itself, unchanged",
     (platform) => {
-      const env = { PATH: ".:/a:", LD_LIBRARY_PATH: "" }
+      const env = { PATH: ".:/a:", LD_LIBRARY_PATH: "", XDG_DATA_HOME: "x" }
       expect(splitEnvironment(platform, env)).toBe(env)
-      expect(env).toEqual({ PATH: ".:/a:", LD_LIBRARY_PATH: "" })
+      expect(env).toEqual({ PATH: ".:/a:", LD_LIBRARY_PATH: "", XDG_DATA_HOME: "x" })
     },
   )
 
@@ -80,35 +94,30 @@ describe("the environment Electron's own children inherit", () => {
   })
 
   it("leaves the user's own with git, the plugins and every child started without an environment", async () => {
-    const own = splitEnvironment("linux", { PATH: "/usr/bin:./tools" })
-    handChildren(own)
-    try {
-      const seen = await Effect.runPromise(
-        Effect.gen(function* () {
-          const environment = yield* Environment
-          const spawner = yield* ProcessSpawner
-          const child = yield* spawner.spawn(process.execPath, [
-            "-e",
-            "console.log(process.env.PATH)",
-          ])
-          const { stdout } = yield* collectOutput(child, 30_000)
-          return {
-            all: (yield* environment.getAll()).PATH,
-            one: yield* environment.get("PATH"),
-            child: stdout,
-          }
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(Layer.mergeAll(ProcessEnvironmentLive, ChildProcessSpawnerLive)),
-        ),
-      )
-      expect(seen).toEqual({
-        all: "/usr/bin:./tools",
-        one: "/usr/bin:./tools",
-        child: ["/usr/bin:./tools"],
-      })
-    } finally {
-      handChildren(undefined)
-    }
+    splitEnvironment("linux", { PATH: "/usr/bin:./tools" })
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        const environment = yield* Environment
+        const spawner = yield* ProcessSpawner
+        const child = yield* spawner.spawn(process.execPath, [
+          "-e",
+          "console.log(process.env.PATH)",
+        ])
+        const { stdout } = yield* collectOutput(child, 30_000)
+        return {
+          all: (yield* environment.getAll()).PATH,
+          one: yield* environment.get("PATH"),
+          child: stdout,
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Layer.mergeAll(ProcessEnvironmentLive, ChildProcessSpawnerLive)),
+      ),
+    )
+    expect(seen).toEqual({
+      all: "/usr/bin:./tools",
+      one: "/usr/bin:./tools",
+      child: ["/usr/bin:./tools"],
+    })
   })
 })

@@ -4,6 +4,7 @@ import {
   spawnSync,
   type SpawnSyncOptionsWithStringEncoding,
 } from "node:child_process"
+import os from "node:os"
 import nodePath from "node:path"
 import { Effect, Option, type Stream, SubscriptionRef } from "effect"
 import { errorMessage } from "@runbooks/core/errors/message"
@@ -51,6 +52,9 @@ function killShellGroup(pid: number | undefined, shell?: Pick<ChildProcess, "kil
     }
   }, SECOND_KILL_MS).unref()
 }
+
+/** Not the folder the app was started in: a relative entry of PATH there can be a runbook author's. */
+const loginShellFolder = () => os.homedir()
 
 /** GUI launches set no TERM, but a desktop started from a TTY login hands its apps TERM=linux. */
 export function isTerminalLaunch(env: NodeJS.ProcessEnv): boolean {
@@ -107,6 +111,7 @@ export function populateShellEnv({
     // spawnSync's types omit detached, but Node and Bun honor it, as spawn does.
     detached: true,
     windowsHide: true,
+    cwd: loginShellFolder(),
     env,
   }
   let result
@@ -184,6 +189,7 @@ function runLoginShell(
     const child = spawn(shell, ["-ilc", ENV_DUMP_SCRIPT], {
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
+      cwd: loginShellFolder(),
       env,
       detached: true,
     })

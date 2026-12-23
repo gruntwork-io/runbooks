@@ -1,3 +1,4 @@
+import os from "node:os"
 import path from "node:path"
 import tls from "node:tls"
 import { pathToFileURL } from "node:url"
@@ -34,7 +35,6 @@ import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpC
 import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
-  handChildren,
   ProcessEnvironmentLive,
   scriptEnvironment,
 } from "@runbooks/platform-node/layers/ProcessEnvironment"
@@ -226,7 +226,6 @@ if (firstInstance)
   })
 // Before Electron can start a program: its children get process.env, and Runbooks' own `environment`.
 const environment = splitEnvironment(process.platform, process.env)
-handChildren(environment)
 const livePath = makeLivePath({
   platform: process.platform,
   env: environment,
@@ -308,7 +307,7 @@ if (firstInstance)
         env: environment,
         log: (line) => console.warn(line),
         coldRead: (store) =>
-          coldReadSystemPems(process.execPath, store).pipe(
+          coldReadSystemPems(process.execPath, os.homedir(), store).pipe(
             Effect.provide(Layer.mergeAll(ChildProcessSpawnerLive, ProcessEnvironmentLive)),
           ),
       })
