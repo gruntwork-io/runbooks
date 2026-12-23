@@ -810,6 +810,45 @@ describe("Template's contract", () => {
     expect(hashes[0]).not.toBe(hashes[1])
   })
 
+  it("refuses a runbook whose config names a field with more than 100 characters, and leaves a dependency's config unchecked", async () => {
+    const config = (name: string) => `variables:\n  - name: ${name}\n    default: x\n`
+    const opens = (file: string, name: string) =>
+      withSession(
+        '<Template id="unit" path="templates/unit" />',
+        (s) =>
+          Effect.gen(function* () {
+            yield* Effect.orDie(s.fs.writeFile(`/rb/${file}`, config(name)))
+            const opened = yield* s.client.OpenSession({ path: RUNBOOK })
+            return opened._tag === "Invalid"
+              ? opened.errors.map((e: ConfigError) => [
+                  e.code,
+                  e.location.file,
+                  e.location.span.start.line,
+                  e.message,
+                ])
+              : []
+          }),
+        {
+          files: {
+            "templates/unit/boilerplate.yml": dependingOn("../shared"),
+            "templates/unit/main.tf": "unit\n",
+            "templates/shared/boilerplate.yml": "variables: []\n",
+          },
+        },
+      )
+    const own = "templates/unit/boilerplate.yml"
+    expect(await opens(own, "n".repeat(100))).toEqual([])
+    expect(await opens(own, "n".repeat(101))).toEqual([
+      [
+        "nameTooLong",
+        `/rb/${own}`,
+        2,
+        `The YAML in ${own} isn't valid: the name of the field "${"n".repeat(60)}…" is 101 characters long, and can have at most 100.`,
+      ],
+    ])
+    expect(await opens("templates/shared/boilerplate.yml", "n".repeat(101))).toEqual([])
+  })
+
   it('needs `repository` with `target="worktree"`, and `target="worktree"` with `repository`', async () => {
     const runbook = [
       '<Clone id="infra" url="https://example.com/infra.git" />',

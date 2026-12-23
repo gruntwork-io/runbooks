@@ -4,10 +4,11 @@ import path from "node:path"
 import { Deferred, Effect, Layer, Schema } from "effect"
 import { CliError } from "effect/cli"
 import * as blocks from "@runbooks/blocks"
+import { defineForm, RunbookPath } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { FileReadError, FileWriteError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { TOY_REGISTRY, toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { refusedName } from "./cli.ts"
 import { describeFailure } from "./cliFailure.ts"
@@ -34,6 +35,24 @@ const validate = (argv: ReadonlyArray<string>, env: Record<string, string> = {})
 
 const decodeReport = (stdout: string) =>
   Schema.decodeUnknownSync(ValidateReport)(JSON.parse(stdout))
+
+const FILE_FORMS: Registry = {
+  ...TOY_REGISTRY,
+  FileForm: defineForm({
+    name: "FileForm",
+    since: "0.1.0",
+    class: "form",
+    props: Schema.Struct({
+      path: Schema.optionalKey(RunbookPath),
+      yaml: Schema.optionalKey(Schema.Unknown),
+    }),
+    children: { kind: "yaml", prop: "yaml" },
+    references: {},
+    runbookFiles: (p) => (p.path === undefined ? [] : [p.path]),
+    outputs: () => ({}),
+    fields: () => Effect.succeed(toyFormSpec([])),
+  }),
+}
 
 const GOOD = '# Deploy\n\n<Run id="deploy" command="make deploy" />\n'
 const BAD_PROP = '# Deploy\n\n<Run id="deploy" args="--force" />\n'
@@ -205,6 +224,41 @@ describe("runbooks validate", () => {
     expect(checked?.errors.map((e) => [e.code, e.location.span.start.line])).toEqual([
       ["unknownBlock", 3],
     ])
+  })
+
+  it("names each name of more than 100 characters, which refuses the runbook", async () => {
+    const long = "n".repeat(101)
+    runbook(
+      "long",
+      [
+        `<Run id="${long}" command="x" />`,
+        `<Run id="b" command="x" outputs={["${long}"]} />`,
+        `<FileForm id="inline">\n\`\`\`yaml\nvariables:\n  - name: ${long}\n\`\`\`\n</FileForm>`,
+        '<FileForm id="file" path="vars.yml" />',
+      ].join("\n\n"),
+    )
+    writeFileSync(path.join(folder.path, "long", "vars.yml"), `variables:\n  - name: ${long}\n`)
+    const run = await runCliForTest(["validate", "long", "--output", "json"], {
+      registry: FILE_FORMS,
+      cwd: folder.path,
+      env: {},
+    })
+    expect(run.code).toBe(EXIT.failure)
+    const [checked] = decodeReport(run.stdout).runbooks
+    expect(
+      checked?.errors.map((e) => [
+        e.code,
+        path.basename(e.location.file),
+        e.location.span.start.line,
+      ]),
+    ).toEqual([
+      ["nameTooLong", "runbook.mdx", 1],
+      ["nameTooLong", "runbook.mdx", 3],
+      ["nameTooLong", "runbook.mdx", 8],
+      ["nameTooLong", "vars.yml", 2],
+    ])
+    for (const error of checked?.errors ?? [])
+      expect(error.message).toContain(`"${"n".repeat(60)}…"`)
   })
 
   it("refuses a runbook file over 256 KiB at its first line, naming its size and the cap, and checks the next", async () => {

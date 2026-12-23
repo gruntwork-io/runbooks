@@ -568,7 +568,12 @@ export function BlockFrame({
             </p>
           )}
           {view?.filesOnDisk === undefined ? null : (
-            <ScriptChange block={view.block} onDisk={view.filesOnDisk} onPage={onPage} />
+            <ScriptChange
+              block={view.block}
+              onDisk={view.filesOnDisk}
+              onPage={onPage}
+              runbook={runbook}
+            />
           )}
           {task?.notices?.map((notice, index) => (
             <BlockNotice key={index} notice={notice} />

@@ -2,16 +2,16 @@ import { AlertTriangle, RefreshCw } from "lucide-react"
 import { type ReactNode, useContext, useState } from "react"
 import {
   type DocumentView,
-  didYouMean,
+  eachOnce,
   markedInvisible,
   markedOneLine,
-  place,
   type ReloadHeld,
   type RunbookOnDisk,
   type SessionSummary,
 } from "@runbooks/core/protocol"
 import { type Said, StatusRegion } from "./announced.tsx"
 import { BlockLink, PagesContext } from "./blockLink.tsx"
+import { ErrorList } from "./errorList.tsx"
 import {
   FollowingContext,
   useDocument,
@@ -24,7 +24,6 @@ import {
 import { ignoreHeldKey } from "./heldKey.ts"
 import { useShownFrames } from "./markdown.tsx"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
-import { ScriptText } from "./scriptText.tsx"
 import { SessionNotice } from "./sessions/notices.tsx"
 
 type Due =
@@ -84,7 +83,7 @@ function heldText(held: ReloadHeld, reloadsItself: boolean): string {
         ? "This runbook changed on disk. It reloads once this step stops running:"
         : "This runbook changed on disk. It reloads once these steps stop running:"
     case "Invalid": {
-      const one = held.errors.length === 1
+      const one = eachOnce(held.errors).length === 1
       const then = reloadsItself
         ? `It reloads once ${one ? "this is" : "these are"} fixed:`
         : `Fix ${one ? "this" : "these"}, then reload:`
@@ -201,17 +200,7 @@ function HeldBy({
         </PagesContext>
       )
     case "Invalid":
-      return (
-        <ul>
-          {held.errors.map((error, index) => (
-            <li key={index}>
-              {`${place(error.location, runbook)}: `}
-              <ScriptText text={error.message} />
-              {didYouMean(error)}
-            </li>
-          ))}
-        </ul>
-      )
+      return <ErrorList errors={held.errors} runbook={runbook} />
     case "Unreadable":
       return null
   }

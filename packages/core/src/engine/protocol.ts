@@ -1530,6 +1530,7 @@ export const ReloadFilesResult = Schema.Union([
   Schema.TaggedStruct("Reloaded", {}),
   Schema.TaggedStruct("NotShown", {}),
   Schema.TaggedStruct("Running", { blocks: Schema.NonEmptyArray(BlockId) }),
+  Schema.TaggedStruct("Invalid", { errors: Schema.NonEmptyArray(ConfigError) }),
 ])
 export type ReloadFilesResult = typeof ReloadFilesResult.Type
 

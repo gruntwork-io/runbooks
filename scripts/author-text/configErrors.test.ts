@@ -233,7 +233,7 @@ const check = (tag: string, test: Listed): void => {
 }
 
 const isOfLongId = ({ code, location }: Problem): boolean =>
-  code === "badProp" && location.prop === "id"
+  code === "nameTooLong" && location.prop === "id"
 
 const reachesMessage = ({ problems }: Listed): boolean =>
   problems instanceof Error || problems.some((problem) => !isOfLongId(problem))

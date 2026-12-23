@@ -702,7 +702,7 @@ A `config_error` step expects the errors of the blocks with the ID it names, and
 A second block with an ID an earlier block has is a duplicate ID error, and the `config_error` step that names the ID expects it. A step for any other status names the first block with the ID. No step can expect some errors, so these fail every test case of the runbook, whatever its steps expect:
 
 - An error in a block with no ID, which no step can name. Give the block an ID.
-- An error that refuses the runbook, such as an unknown block, which belongs to no block: the runbook doesn't open.
+- An error that refuses the runbook, such as an unknown block or a name of more than 100 characters: the runbook doesn't open.
 - The error that counts the errors past a runbook's first 100. Fix errors until the runbook has 100 or fewer.
 
 The failure says what to do about the errors it leaves, and only what applies to them. It also names the ID of a `config_error` step that no block has, such as a misspelling, which the test case never reached.

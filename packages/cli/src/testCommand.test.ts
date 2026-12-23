@@ -3317,6 +3317,27 @@ ${steps(ids)}`,
         expect(seen.runs).toBe(0)
       })
 
+      it("fails a test case that expects a config_error of a block whose name is too long", async () => {
+        const long = "n".repeat(101)
+        runbook(
+          `# Bad\n\n<Script id="${long}" say={["x"]} />\n`,
+          `version: 1
+tests:
+  - name: expects an error
+    steps:
+      - block: ${long}
+        expect: config_error
+`,
+        )
+        const { code, stdout } = await runTest(["rb"])
+        expect(code).toBe(1)
+        expect(stdout).toContain("rb/runbook.mdx:3:")
+        expect(stdout).toContain("error nameTooLong")
+        expect(stdout).toContain("✗ expects an error")
+        expect(stdout).toContain("The runbook does not open: see its errors.")
+        expect(seen.runs).toBe(0)
+      })
+
       it("fails every test case of a runbook that does not open, whatever its steps expect", async () => {
         runbook(
           "# Bad\n\n<Nope />\n",
