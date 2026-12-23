@@ -261,8 +261,6 @@ const RENDER_FOLDER_MODE = 0o700
 
 const MAX_REMOTE_RUNBOOKS = 256
 
-const MAX_PREVIEW_TREE_CHARS = 24 * LIMITS.maxPreviewMarkdownChars
-
 const decodeSessionId = Schema.decodeSync(SessionId)
 const isAbsolutePath = Schema.is(AbsolutePath)
 const isAbsolute = (file: string): boolean => isAbsolutePath(file)
@@ -1465,7 +1463,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           previewMarkdown: Effect.fn("Engine.previewMarkdown")(function* ({ text }) {
-            return yield* previews.parse(text, MAX_PREVIEW_TREE_CHARS)
+            return yield* previews.parse(text, LIMITS.maxPreviewTreeChars)
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values, parts }) {

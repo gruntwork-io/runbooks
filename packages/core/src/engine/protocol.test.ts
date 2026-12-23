@@ -12,7 +12,13 @@ import { type CredentialAction, type CredentialStateTag } from "../credential/li
 import { TRANSITIONS } from "./credentialMachine.ts"
 import { ConfigError } from "../document/configError.ts"
 import { ContentHash } from "../document/contentHash.ts"
-import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
+import {
+  CliInstallError,
+  MarkdownNotPreviewed,
+  PickPathError,
+  PreviewFailed,
+  RemoteSourceError,
+} from "../errors/index.ts"
 import { LookupFailed } from "@runbooks/blocks-core/contract"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { MarkdownRefusal } from "../document/tree.ts"
@@ -70,7 +76,6 @@ import {
   LaunchNotice,
   LIMITS,
   ListSavedSessions,
-  MarkdownNotPreviewed,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
   NEXT_FILE_UNREADABLE,
   NextRun,
@@ -82,9 +87,10 @@ import {
   NoNextFiles,
   NoRepository,
   OpenFromUrl,
+  Page,
+  PickedPath,
   PickPath,
   OpenSession,
-  PreviewFailed,
   PreviewMarkdown,
   QuestionView,
   type Origin,
@@ -4459,5 +4465,78 @@ describe("the engine's events", () => {
     expect(ShownView.fields.index).toBeDefined()
     expect(RunApproval.fields.block).toBe(BlockId)
     expect(CredentialApproval.fields.block).toBe(BlockId)
+  })
+})
+
+describe("what a view may not hold", () => {
+  const takes = (schema: Schema.Codec<unknown, unknown>) => (value: unknown) =>
+    Exit.isSuccess(Schema.decodeUnknownExit(Schema.toCodecJson(schema))(value))
+
+  it("refuses a field that shows a default or a part it keeps back, or more than maxValues parts", () => {
+    const field = {
+      type: "list",
+      name: "names",
+      description: { type: "root", children: [] },
+      required: false,
+      sensitive: false,
+      linkedDefault: false,
+      validations: [],
+      reviewed: true,
+      unresolved: [],
+    }
+    const plain = { value: [{ _tag: "Text", text: "a" }] }
+    const part = {
+      _tag: "Part",
+      key: "k",
+      label: "l",
+      written: "{{ .inputs.a.b }}",
+      sensitive: false,
+      state: { _tag: "Rendering" },
+    }
+    const takesField = takes(FieldView)
+    expect(takesField({ ...field, default: ["a"], linkedDefault: true })).toBe(true)
+    expect(takesField({ ...field, sensitive: true, default: ["a"] })).toBe(false)
+    expect(takesField({ ...field, readOnly: "inherited", default: ["a"] })).toBe(false)
+    expect(takesField({ ...field, readOnly: "locked", default: ["a"] })).toBe(true)
+    expect(takesField({ ...field, linkedDefault: true })).toBe(false)
+    expect(takesField({ ...field, sensitive: true, parts: [plain] })).toBe(false)
+    expect(takesField({ ...field, readOnly: "inherited", parts: [plain] })).toBe(false)
+    const lines = Array.from({ length: LIMITS.maxValues + 50 }, () => plain)
+    const parts = Array.from({ length: LIMITS.maxValues }, () => part)
+    expect(takesField({ ...field, parts: [...lines, { value: parts }] })).toBe(true)
+    expect(takesField({ ...field, parts: [{ key: [part], value: parts }] })).toBe(false)
+  })
+
+  it("refuses a page's noun with a capital, a question that offers a key twice, and more saved sessions than it lists", () => {
+    expect(takes(Page)({ noun: "part" })).toBe(true)
+    expect(takes(Page)({ noun: "Part" })).toBe(false)
+    const asked = (keys: ReadonlyArray<string>) => ({
+      subject: "/work/s/infra",
+      heading: "This folder already exists",
+      message: "Use it, or delete it.",
+      origin: "person",
+      choices: keys.map((key) => ({ key, label: key, does: "It uses the folder." })),
+    })
+    expect(takes(QuestionView)(asked(["use", "delete"]))).toBe(true)
+    expect(takes(QuestionView)(asked(["use", "use"]))).toBe(false)
+    const saved = {
+      session: "00000000-0000-7000-8000-000000000001",
+      name: "brave-badger",
+      path: "/rb/runbook.mdx",
+      createdAt: "2026-11-20T09:00:00.000Z",
+      usedAt: "2026-11-24T12:00:00.000Z",
+      runbookFound: true,
+    }
+    const listed = (count: number) => ({ sessions: Array(count).fill(saved), more: false })
+    expect(takes(SavedSessions)(listed(LIMITS.maxSavedSessions))).toBe(true)
+    expect(takes(SavedSessions)(listed(LIMITS.maxSavedSessions + 1))).toBe(false)
+  })
+
+  it("refuses a picked path that holds a control character, and takes one to start in", () => {
+    const picked = takes(PickedPath)
+    expect(picked({ _tag: "Picked", path: "/work/in fra" })).toBe(true)
+    for (const mark of ["\n", "\u0000", "\u007F", "\u0085"])
+      expect(picked({ _tag: "Picked", path: `/work/in${mark}fra` })).toBe(false)
+    expect(takes(PickPath.payloadSchema)({ kind: "folder", startIn: "/work/in\nfra" })).toBe(true)
   })
 })

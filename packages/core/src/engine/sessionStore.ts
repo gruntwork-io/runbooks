@@ -39,12 +39,15 @@ import {
 
 export const SAVED_SESSION_VERSION = 2
 export const MAX_SAVED_PAYLOAD_CHARS = 1_048_576
+/** A saved run keeps its plan, log, files and findings in half of its payload. */
+const SAVED_RUN_CHARS = MAX_SAVED_PAYLOAD_CHARS / 2
 export const MAX_SAVED_LOG_LINES = 500
-export const MAX_SAVED_LOG_CHARS = 65_536
-export const MAX_SAVED_FILES_CHARS = 131_072
-export const MAX_SAVED_REVIEWED_CHARS = 262_144
-export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
-export const MAX_SAVED_PLAN_CHARS = 262_144
+export const MAX_SAVED_PLAN_CHARS = SAVED_RUN_CHARS / 2
+export const MAX_SAVED_FILES_CHARS = SAVED_RUN_CHARS / 4
+export const MAX_SAVED_LOG_CHARS =
+  SAVED_RUN_CHARS - MAX_SAVED_PLAN_CHARS - MAX_SAVED_FILES_CHARS - LIMITS.maxFindingsChars
+export const MAX_SAVED_REVIEWED_CHARS = MAX_SAVED_PAYLOAD_CHARS / 4
+export const MAX_SAVED_REVIEWED_TEXT_CHARS = MAX_SAVED_PAYLOAD_CHARS / 2
 /** One session logs fewer events than this: 4 billion, 50 days at 1,000 a second. */
 export const SEQUENCE_RESERVE = 2 ** 32
 export const MAX_SESSION_AGE_MILLIS = 90 * 24 * 60 * 60 * 1000

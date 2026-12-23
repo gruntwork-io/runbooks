@@ -1237,7 +1237,7 @@ describe("a task's own field that a form its block reads has", () => {
       linkedDefault: false,
       readOnly: "inherited",
     })
-    expect(zone?.resolvedValue).toBeUndefined()
+    expect([zone?.resolvedValue, zone?.parts]).toEqual([undefined, undefined])
   })
 
   it("refuses a person's value and an agent's, saying where it comes from, and keeps the form's", () => {
