@@ -1,10 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
+import { spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import {
   chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -208,6 +211,68 @@ describe("the compiled runbooks in a folder it doesn't trust", () => {
       tests: [{ name: "probe", outcome: "passed", message: undefined }],
     })
   })
+})
+
+describe("the compiled runbooks, stopped twice", () => {
+  it("leaves no copy of a sign-in plugin that is still starting", async () => {
+    const stand = realpathSync(mkdtempSync(path.join(tmpdir(), "runbooks-stopped-")))
+    const bin = path.join(stand, "resources", "bin")
+    const tmp = path.join(stand, "tmp")
+    const pidsFile = path.join(stand, "pids")
+    mkdirSync(bin, { recursive: true })
+    mkdirSync(tmp)
+    copyFileSync(runbooks, path.join(bin, cliFileName(PLATFORM)))
+    const plugin = `#!/bin/sh\necho $$ >> "${pidsFile}"\nexec sleep 300\n`
+    writeFileSync(path.join(bin, "runbooks-credential-google"), plugin)
+    const sha256 = createHash("sha256").update(plugin).digest("hex")
+    writeFileSync(
+      path.join(stand, "resources", "plugins.lock"),
+      JSON.stringify({
+        plugins: [
+          { name: "google", kind: "credential", version: "0.0.0", sha256: { [PLATFORM]: sha256 } },
+        ],
+      }),
+    )
+    const plugins = () =>
+      existsSync(pidsFile)
+        ? readFileSync(pidsFile, "utf8").split("\n").filter(Boolean).map(Number)
+        : []
+    let stderr = ""
+    const cli = spawn(
+      path.join(bin, cliFileName(PLATFORM)),
+      ["test", path.join(ROOT, "blocks/google-auth/testdata/detect")],
+      {
+        env: { PATH: process.env.PATH, HOME: home, TMPDIR: tmp },
+        stdio: ["ignore", "ignore", "pipe"],
+      },
+    )
+    cli.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk))
+    const exited = new Promise<number | null>((resolve) => {
+      cli.on("exit", resolve)
+    })
+    const until = async (what: string, holds: () => boolean) => {
+      const by = Date.now() + 30_000
+      while (!holds()) {
+        if (Date.now() > by) throw new Error(`Gave up after 30 s waiting for ${what}: ${stderr}`)
+        await Bun.sleep(5)
+      }
+    }
+    try {
+      await until("the plugin", () => plugins().length > 0)
+      expect(readdirSync(tmp).filter((name) => name.startsWith("plugin-"))).not.toEqual([])
+      cli.kill("SIGINT")
+      await until("the first stop", () => stderr.includes("Stopping:"))
+      cli.kill("SIGTERM")
+      expect(await exited).toBe(143)
+      expect(readdirSync(tmp)).toEqual([])
+    } finally {
+      for (const pid of [...plugins(), ...(cli.exitCode === null ? [cli.pid!] : [])])
+        try {
+          process.kill(pid, "SIGKILL")
+        } catch {}
+      rmSync(stand, { recursive: true, force: true })
+    }
+  }, 60_000)
 })
 
 describe("compile-test-cli's script", () => {

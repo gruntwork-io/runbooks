@@ -256,6 +256,7 @@ const withEngine = <A, E>(
   settings: SettingsChange = {},
   providers: Layer.Layer<CredentialProviders> = testCredentialProviders({}, []),
   fileSystem: Layer.Layer<FileSystem> = makeTestFileSystem({ [RUNBOOK]: runbook }),
+  agentOpens?: "apart" | "shared",
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
@@ -266,6 +267,7 @@ const withEngine = <A, E>(
           workingFolders: "/work",
           stateFolders: "/state",
           processEnvironment: {},
+          ...(agentOpens === undefined ? {} : { agentOpens }),
         }),
       ),
       Effect.provide(providers),
@@ -1340,6 +1342,109 @@ describe("Engine", () => {
         yield* engine.closeSession({ session: second })
         const fourth = (yield* open).session
         expect(yield* listed).toEqual([first, third, fourth])
+      }),
+    )
+  })
+
+  it("answers an agent that shares sessions with the first of two its runbook is open in", async () => {
+    await withEngine(
+      '<Run id="a" command="emit" />',
+      {},
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const first = yield* commandsFor(yield* open)
+        const second = (yield* open).session
+        yield* first.trust
+        const answered = yield* engine
+          .openSession({ path: RUNBOOK })
+          .pipe(Effect.provideService(Caller, { origin: "agent" }))
+        if (answered._tag !== "Opened") throw new Error("The agent's open failed.")
+
+        const trusted = yield* first.view
+        expect(answered.session.session).toBe(trusted.session)
+        expect(answered.session.trust.trusted).toBe(true)
+        expect((yield* engine.listSessions).map((s) => s.session)).toEqual([
+          trusted.session,
+          second,
+        ])
+      }),
+      "person",
+      memorySessionDatabase(),
+      {},
+      undefined,
+      undefined,
+      "shared",
+    )
+  })
+
+  const withAgentOpening = <A, E>(
+    agentOpens: "shared" | undefined,
+    runbook: string,
+    program: Effect.Effect<A, E, Engine | Caller | SettingsStore>,
+    database = memorySessionDatabase(),
+  ) =>
+    withEngine(runbook, { ok }, program, "person", database, {}, undefined, undefined, agentOpens)
+  const agentOpen = Effect.provideService(open, Caller, { origin: "agent" })
+  const listedIds = Effect.gen(function* () {
+    return (yield* (yield* Engine).listSessions).map(({ session }) => session)
+  })
+
+  it("answers an agent that shares sessions with the trusted one it can run, once it is finished too", async () => {
+    await withAgentOpening(
+      "shared",
+      '<Wrap id="done" command="ok" />',
+      Effect.gen(function* () {
+        const given = yield* commandsFor(yield* open)
+        yield* given.trust
+        yield* given.run("done")
+        yield* given.wait("done")
+        const finished = yield* given.view
+        expect(finished.finished).toBeDefined()
+
+        expect(yield* agentOpen).toEqual(finished)
+        expect(yield* listedIds).toEqual([finished.session])
+      }),
+    )
+  })
+
+  it("answers no agent with a session that is closing", async () => {
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    await withAgentOpening(
+      "shared",
+      '<Run id="a" command="ok" />',
+      Effect.gen(function* () {
+        const view = yield* open
+        const given = yield* commandsFor(view)
+        yield* given.trust
+        database.holding.set("putSession", saving)
+        const closing = yield* Effect.forkChild(given.close)
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putSession")
+        const answered = yield* agentOpen
+        yield* Deferred.succeed(saving.release, undefined)
+        yield* Fiber.join(closing)
+
+        expect(answered.session).not.toBe(view.session)
+        expect(answered.trust.trusted).toBe(false)
+        expect(yield* listedIds).toEqual([answered.session])
+      }),
+      database,
+    )
+  })
+
+  it("gives an agent an untrusted session of its own each time, unless told to share", async () => {
+    await withAgentOpening(
+      undefined,
+      '<Run id="a" command="ok" />',
+      Effect.gen(function* () {
+        const view = yield* open
+        yield* (yield* commandsFor(view)).trust
+        const first = yield* agentOpen
+        const second = yield* agentOpen
+        expect([first.trust.trusted, second.trust.trusted]).toEqual([false, false])
+        expect(yield* listedIds).toEqual([view.session, first.session, second.session])
+        expect(new Set(yield* listedIds).size).toBe(3)
       }),
     )
   })

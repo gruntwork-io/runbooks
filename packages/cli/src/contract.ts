@@ -173,6 +173,7 @@ export const makeCli = <E, R>(handlers: Handlers<E, R>) =>
 
 export const CliFailure = Schema.Union([
   Schema.TaggedStruct("NoRunbooks", { patterns: Schema.Array(Schema.String) }),
+  Schema.TaggedStruct("NoTestFiles", { runbooks: Schema.NonEmptyArray(Schema.String) }),
   Schema.TaggedStruct("PathNotFound", { path: Schema.String }),
   Schema.TaggedStruct("Unreadable", { path: Schema.String, message: Schema.String }),
   Schema.TaggedStruct("TooManyFiles", { path: Schema.String, limit: Schema.Int }),

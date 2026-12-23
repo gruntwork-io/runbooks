@@ -228,6 +228,7 @@ const given = (extra?: Record<string, string>) =>
 const run = <A, E>(
   effect: Effect.Effect<A, E, PluginProcess | Scope.Scope>,
   plugins: ReadonlyArray<PluginEntry> = [pinned({ [PLATFORM]: STUB_SHA256 })],
+  runFolders?: Set<string>,
 ) =>
   Effect.runPromise(
     effect.pipe(
@@ -236,6 +237,7 @@ const run = <A, E>(
         nodePluginProcess({
           binDir: bin,
           runDir,
+          ...(runFolders === undefined ? {} : { runFolders }),
           platform: PLATFORM,
           plugins,
           caller: "runbooks/test",
@@ -403,6 +405,7 @@ describe("the binary that runs", () => {
   it("is a copy in a folder of its own in runDir, which only this user can open, removed when the session ends", async () => {
     writeFileSync(path.join(bin, BINARY), SAYS_WHERE)
     const ranFrom = path.join(bin, "ran-from")
+    const runFolders = new Set<string>()
     const seen = await run(
       Effect.flatMap(open({ RAN_FROM: ranFrom }), () =>
         Effect.sync(() => {
@@ -412,16 +415,20 @@ describe("the binary that runs", () => {
             text: readFileSync(copy, "utf8"),
             folderMode: statSync(path.dirname(copy)).mode & 0o777,
             copyMode: statSync(copy).mode & 0o777,
+            listed: [...runFolders],
           }
         }),
       ),
       pinnedText(SAYS_WHERE),
+      runFolders,
     )
     expect(path.dirname(path.dirname(seen.copy))).toBe(runDir)
     expect(path.basename(seen.copy)).toBe(BINARY)
     expect(seen.text).toBe(SAYS_WHERE)
     expect(seen.folderMode).toBe(0o700)
     expect(seen.copyMode).toBe(0o700)
+    expect(seen.listed).toEqual([path.dirname(seen.copy)])
+    expect([...runFolders]).toEqual([])
     expect(readdirSync(runDir)).toEqual([])
   })
 
