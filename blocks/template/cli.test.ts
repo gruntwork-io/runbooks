@@ -767,6 +767,25 @@ describe("runbooks test, on a template with a `float` field given a whole number
     expect(out).toContain("Results: 1 passed, 0 failed")
   })
 
+  it("renders a default too large to keep exactly as Boilerplate renders it with a point", () => {
+    const rendered = boilerplateRenders(
+      config(field("D", "float", "9007199254740993.0")),
+      shown("D"),
+      "float-large",
+    )
+    expect(rendered).toBe("9.007199254740992e+15 float64\n")
+    const { out } = runbooksTest(
+      {
+        "runbook.mdx": '<Template id="t" path="t" />\n',
+        "t/boilerplate.yml": config(field("D", "float", "9007199254740993")),
+        "t/a.txt": shown("D"),
+        "runbook_test.yml": testFile(equalFiles("t", { "a.txt": rendered })),
+      },
+      "float-large-default",
+    )
+    expect(out).toContain("Results: 1 passed, 0 failed")
+  })
+
   it("renders so the testdata's values from a form and from another block's output", () => {
     const { out } = runbooksTest(FLOAT_VALUES)
     expect(out).toContain("Results: 1 passed, 0 failed")

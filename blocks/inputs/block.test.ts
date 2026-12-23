@@ -637,6 +637,9 @@ describe("Inputs", () => {
       `  - { name: Items, type: list, default: [${exact}, ${hex}] }`,
       `  - { name: Choice, type: enum, options: [${exact}], default: ${exact} }`,
       "  - { name: Ten, default: 010 }",
+      `  - { name: Pairs, type: map, default: { ${exact}: ${exact} } }`,
+      `  - { name: Picked, type: list, x-options: ["${exact}"], default: [${exact}] }`,
+      `  - { name: Last, order: ${exact}, default: a }`,
     ])
     const [fields, errors] = await withSession(runbook, (s) =>
       Effect.all([s.fields("config"), s.errors("config")]),
@@ -646,15 +649,47 @@ describe("Inputs", () => {
       ["Hex", shown(read)],
       ["TooLarge", shown(exact)],
       ["Large", shown(10000000000000000)],
-      ["Items", shown([exact, read])],
+      ["Items", shown([Number(exact), Number(hex)])],
       ["Choice", shown(exact)],
       ["Ten", shown("10")],
+      ["Pairs", shown({ [exact]: Number(exact) })],
+      ["Picked", shown([exact])],
+      ["Last", shown("a")],
     ])
     expect(errors).toEqual({ TooLarge: "This number is too large for Runbooks to keep exactly." })
     expect(await noted(runbook, {})).toEqual([
       note("The YAML in <Inputs>", 5, "Hex", hex, read),
       note("The YAML in <Inputs>", 10, "Ten", "010", "10"),
     ])
+  })
+
+  it("refuses a large whole number as a `name` or a `description` in the YAML inside it, as it refuses 7", async () => {
+    const refusedAs = async (number: string) =>
+      JSON.stringify(
+        await openErrors(
+          fenced('<Inputs id="config">', [
+            "variables:",
+            `  - { name: ${number} }`,
+            `  - { name: Described, description: ${number} }`,
+          ]),
+        ),
+      ).replaceAll(String(Number(number)), "N")
+    const seven = await refusedAs("7")
+    expect(seven).toContain("name")
+    expect(seven).toContain("description")
+    expect(await refusedAs("9007199254740993")).toBe(seven)
+  })
+
+  it("starts a float field of the YAML inside it with any whole number, however large", async () => {
+    const errors = await withSession(
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - { name: Exact, type: float, default: 10000000000000000 }",
+        "  - { name: Rounded, type: float, default: 9007199254740993 }",
+      ]),
+      (s) => s.errors("config"),
+    )
+    expect(errors).toEqual({})
   })
 
   it("leaves a number whose text needs an exponent as the number, in its file", () => {

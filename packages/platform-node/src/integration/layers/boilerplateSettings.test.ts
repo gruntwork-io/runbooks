@@ -896,12 +896,13 @@ const DEFAULTS = [
   ["string", "1.10", "1.1"],
   ["int", "010", "8"],
   ...[undefined, "int"].flatMap((type) => LARGE.map((number) => [type, number, number] as const)),
-  ["list", "[10000000000000000, 9007199254740993]", "[10000000000000000 9007199254740993]"],
+  ["list", "[10000000000000000, 9007199254740992]", "[10000000000000000 9007199254740992]"],
   [
     "map",
-    "{a: 10000000000000000, b: 9007199254740993}",
-    "map[a:10000000000000000 b:9007199254740993]",
+    "{a: 10000000000000000, b: 9007199254740992}",
+    "map[a:10000000000000000 b:9007199254740992]",
   ],
+  [undefined, "4611686018427387904", "4611686018427387904"],
   ["float", "1_000.5", "1000.5"],
   ["list", "[010, 1_0]", "[8 10]"],
   ["map", "{a: 010, b: 1_0}", "map[a:8 b:10]"],
@@ -987,15 +988,45 @@ describe("an unquoted default, as the form starts with it", () => {
     )
   })
 
-  it("starts with a large whole number where that keeps it exactly, and else with its text", () => {
+  const start = (...lines: ReadonlyArray<string>) => startOf(configOf(lines, false).config)
+
+  it("starts with a large whole number's text where text is held and a number would change it, else with the number", () => {
     for (const written of LARGE) {
-      const held = written.endsWith("9007199254740993") ? written : Number(written)
-      const start = (...lines: ReadonlyArray<string>) => startOf(configOf(lines, false).config)
-      expect(start("  type: int", `  default: ${written}`)).toBe(held)
-      expect(start("  type: list", `  default: [${written}]`)).toEqual([held])
-      expect(start("  type: map", `  default: {a: ${written}}`)).toEqual({ a: held })
+      const number = Number(written)
+      const text = written.endsWith("9007199254740993") ? written : number
+      expect(start(`  default: ${written}`)).toBe(String(text))
+      expect(start("  type: int", `  default: ${written}`)).toBe(text)
+      expect(
+        start("  type: list", `  x-options: ["${written}"]`, `  default: [${written}]`),
+      ).toEqual([String(text)])
+      expect(start("  type: float", `  default: ${written}`)).toBe(number)
+      expect(start("  type: list", `  default: [${written}]`)).toEqual([number])
+      expect(start("  type: map", `  default: {a: ${written}}`)).toEqual({ a: number })
     }
   })
+
+  it("keeps the digits of a large whole number that is a map's key or is written in quotes", () => {
+    const written = "9007199254740993"
+    expect(start("  type: map", `  default: {${written}: ${written}}`)).toEqual({
+      [written]: Number(written),
+    })
+    expect(start("  type: list", `  default: ["${written}"]`)).toEqual([written])
+    expect(start("  type: map", `  default: {a: "${written}"}`)).toEqual({ a: written })
+  })
+
+  for (const written of ["10000000000000000", "9007199254740993", "9223372036854775807"])
+    for (const [type, held, compared] of [
+      ["map", `{a: ${written}}`, "{{ gt .Value.a 5 }}"],
+      ["list", `[${written}]`, "{{ range .Value }}{{ gt . 5 }}{{ end }}"],
+    ] as const)
+      it(`${type} ${held}: a template compares what the form starts with as a number`, () => {
+        const { config } = configOf([`  type: ${type}`, `  default: ${held}`], false)
+        const dir = template({ "boilerplate.yml": config, "out.txt": compared })
+        expect(rendered(dir, [`Value=${JSON.stringify(startOf(config))}`])).toBe(true)
+        expect(
+          readFileSync(path.join(folder, `cli-${path.basename(dir)}`, "out.txt"), "utf8"),
+        ).toBe("true")
+      })
 
   for (const written of LARGE)
     it(`float ${written}: the CLI refuses the whole number`, () => {
