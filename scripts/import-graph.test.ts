@@ -231,7 +231,6 @@ const VIEWS_MAY_LOAD: Readonly<Record<string, string>> = {
   "class-variance-authority": "joins the kit's class names by variant",
   clsx: "joins class names",
   "tailwind-merge": "joins Tailwind class names",
-  "canvas-confetti": "Finish's confetti, drawn on a canvas in the page",
 }
 
 const WINDOW_MAY_LOAD: Readonly<Record<string, string>> = {
@@ -242,6 +241,7 @@ const WINDOW_MAY_LOAD: Readonly<Record<string, string>> = {
   "@radix-ui/react-dropdown-menu": "the kit's menu, which opens a list over the page",
   "@radix-ui/react-tooltip": "the kit's tooltip, which shows a note beside an element in the page",
   "ansi-to-react": "draws a script's colours as elements in the page",
+  "canvas-confetti": "the confetti as a runbook finishes, drawn on a canvas in the page",
   jszip: "writes the files a person saves as a zip in memory, which the page downloads",
   "refractor/core": "colours code as tokens in memory",
   "refractor/bash": "colours Bash as tokens in memory",

@@ -52,6 +52,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - Nothing memoizes by hand, the React Compiler does (`no-restricted-imports` bans `useMemo`, `useCallback` and `memo`; `react-compiler` rules keep components compilable); the window runs its effects with `Effect.runFork` (`no-restricted-properties`).
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
 - Only `packages/platform-node/src/layers/NodePluginProcess.ts` names a plugin binary (`plugin-binary-outside-owner`).
+- Only `packages/app-renderer/src/live.ts` imports the confetti, so it bursts once a session (`celebrate-outside-owner`).
 - No unused file, export or dependency (knip); a new program goes in `entry` in `knip.json`, marked `!`.
 - No invisible character written literally: use an escape (`scripts/source/invisible-characters.test.ts`).
 - A runbook's fixtures are LF in every checkout (`scripts/source/fixture-line-endings.test.ts`).

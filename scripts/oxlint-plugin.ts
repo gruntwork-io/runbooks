@@ -495,6 +495,35 @@ const isTest = (file: string): boolean => /\.test\.tsx?$/.test(file)
 
 const TEST_MODULE = /(^|\/)[^/]+\.(test|spec)(\.[cm]?[jt]sx?)?$/
 
+const CELEBRATE = "@runbooks/ui/celebrate"
+const CELEBRATE_OWNER = "packages/app-renderer/src/live.ts"
+
+const celebrateOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "Only the window's event reader starts the confetti" },
+    messages: {
+      celebrate:
+        "Only {{owner}} imports {{spec}}. It reads the session's events, so the confetti bursts once for the engine's SessionFinished. A view, or another file of the window, draws from what live.ts publishes.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    const pkg = packageOf(file)
+    if (pkg === undefined || pkg === "ui" || file === CELEBRATE_OWNER || isTest(file)) return {}
+    return imports((node) => {
+      const spec = specOf(node)
+      if (spec !== CELEBRATE) return
+      context.report({
+        node: node.source,
+        messageId: "celebrate",
+        data: { owner: CELEBRATE_OWNER, spec },
+      })
+    })
+  },
+}
+
 const noComputedImport = {
   meta: {
     type: "problem",
@@ -1011,5 +1040,6 @@ export default {
     "no-focused-tests": noFocusedTests,
     "clipboard-outside-owner": clipboardOutsideOwner,
     "invisible-class-outside-owner": invisibleClassOutsideOwner,
+    "celebrate-outside-owner": celebrateOutsideOwner,
   },
 }

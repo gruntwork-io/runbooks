@@ -21,7 +21,6 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
-  useEffect,
   useRef,
   useState,
 } from "react"
@@ -58,7 +57,6 @@ import {
   foldedFindings,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
-import { celebrate } from "@runbooks/ui/celebrate"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { LookedUp } from "@runbooks/ui/lookup"
 import { Announced } from "./announced.tsx"
@@ -415,14 +413,6 @@ export function BlockFrame({
       ),
     )
   }
-  const finishes =
-    block._tag === "Configured" && block.class === "task" && block.finishesSession === true
-  const markedByEngine = view === undefined ? undefined : view.markedDone === true
-  const wasMarkedByEngine = useRef<boolean | undefined>(undefined)
-  useEffect(() => {
-    if (finishes && wasMarkedByEngine.current === false && markedByEngine === true) celebrate()
-    if (markedByEngine !== undefined) wasMarkedByEngine.current = markedByEngine
-  }, [finishes, markedByEngine])
   const idle = status?._tag === "Idle"
   const [wasIdle, setWasIdle] = useState(idle)
   if (wasIdle !== idle) {
