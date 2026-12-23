@@ -124,7 +124,7 @@ describe("the palette's commands that main runs", () => {
     const user = await paletteOver(main)
     expect(groupRows("Command line")).toEqual([
       "Install 'runbooks' command in PATH",
-      "Uninstall 'runbooks' command from PATH",
+      "Uninstall 'runbooks' command from PATH…",
     ])
     await user.keyboard("install 'runbooks'{Enter}")
     await waitFor(() => expect(sent(main)).toEqual(["installCli"]))

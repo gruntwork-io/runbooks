@@ -9,6 +9,7 @@ afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { Welcome } = await import("../welcome.tsx")
+const { makeSessionRequests } = await import("../sessions/requests.ts")
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -31,6 +32,7 @@ const welcome = (answer: unknown = null, installed: () => unknown = () => null) 
   render(
     <Welcome
       engine={engine}
+      requests={makeSessionRequests()}
       openFromUrl={() => openedFromUrl++}
       onOpened={() => {}}
       version="0.31.0"

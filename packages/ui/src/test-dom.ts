@@ -8,7 +8,18 @@ class NoResizeObserver {
   disconnect(): void {}
 }
 
-export function installDom(): () => void {
+declare const setImmediate: (run: () => void) => unknown
+
+const REACT_TURNS = 100
+
+async function reactRunsItsQueue(): Promise<void> {
+  for (let turn = 0; turn < REACT_TURNS; turn++)
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve)
+    })
+}
+
+export function installDom(): () => Promise<void> {
   if (installed !== undefined)
     throw new Error(
       "This global has a page already: this test file installed one before, or another test file did. A second would find what the first left, so results would depend on which files ran before it. Install a page once in each test file, and run test files that install a page with `bun test --isolate`, as `just test-unit` does.",
@@ -35,7 +46,8 @@ export function installDom(): () => void {
   for (const key of EVENTS) Reflect.set(globalThis, key, Reflect.get(window, key))
   // React's `act` warns unless the test environment says it uses it.
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
-  return () => {
+  return async () => {
+    await reactRunsItsQueue()
     for (const key of [...added, "IS_REACT_ACT_ENVIRONMENT"])
       Reflect.deleteProperty(globalThis, key)
     for (const [key, own] of replaced) Reflect.set(globalThis, key, own)

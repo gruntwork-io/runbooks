@@ -185,4 +185,79 @@ test.describe("a block's frame", () => {
     await marked.click()
     await unmarked()
   })
+
+  test("in instruction mode, says no step waits for trust while a form's values reach the commands to copy, and says it again once the mode is off", async ({
+    launch,
+  }, testInfo) => {
+    const runbookDir = testInfo.outputPath("launch")
+    fs.mkdirSync(runbookDir, { recursive: true })
+    const command = (id: string) =>
+      `<Command id="${id}" inputsId="service" env={{ SERVICE: "{{ .inputs.ServiceName }}" }} command={\`echo "$SERVICE"\`} />`
+    fs.writeFileSync(
+      path.join(runbookDir, "runbook.mdx"),
+      [
+        "# Launch",
+        "",
+        '<Chapter title="Plan">',
+        "",
+        '<Inputs id="service" title="Service details">',
+        "```yaml",
+        "variables:",
+        "  - name: ServiceName",
+        "    type: string",
+        "    default: parcel-eta",
+        "```",
+        "</Inputs>",
+        "",
+        "</Chapter>",
+        "",
+        '<Chapter title="Build">',
+        "",
+        command("build"),
+        "",
+        "</Chapter>",
+        "",
+      ].join("\n"),
+    )
+    const { page } = await launch({ args: [runbookDir] })
+    await expectCleanRunbook(page)
+    const form = page.locator("#runbook-block-service")
+    const build = page.locator("#runbook-block-build")
+    const prompt = page.getByRole("region", { name: "Trust this runbook" })
+    const line = page.getByText("Waiting for you to trust this runbook.")
+    const bar = page.getByRole("navigation", { name: "Chapter bar" })
+    const instructionMode = async () => {
+      await page.getByRole("button", { name: "Menu" }).click()
+      await page.getByRole("menuitemcheckbox", { name: "Instruction mode" }).click()
+    }
+    await expect(form.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+
+    await instructionMode()
+    await expect(prompt).toHaveCount(0)
+    await expect(form).toHaveAttribute("data-status", "Blocked")
+    await expect(line).toHaveCount(0)
+    await expect(page.locator(".block-blockers")).toHaveCount(0)
+
+    await form.getByRole("textbox", { name: "Service Name" }).fill("arrival-api")
+    await bar.getByRole("button", { name: "Next chapter: Build" }).click()
+    await expect(build.locator(".block-command code").first()).toHaveText(
+      "export SERVICE='arrival-api'",
+    )
+    await expect(page.locator(".block-blockers")).toHaveCount(0)
+
+    await instructionMode()
+    await expect(build.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+    await expect(form.locator(".block-blockers")).toHaveText(
+      "Waiting for you to trust this runbook.",
+    )
+    await expect(prompt).toBeVisible()
+    expect(
+      await prompt.evaluate((asked) =>
+        Boolean(
+          asked.compareDocumentPosition(document.getElementById("runbook-block-service")!) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      ),
+    ).toBe(true)
+  })
 })
