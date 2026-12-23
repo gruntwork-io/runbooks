@@ -3611,6 +3611,11 @@ const openSession = Effect.fnUntraced(function* (
         const slot = slots.find((candidate) => candidate.id === block)
         return slot !== undefined && earlierRunOf(slot)
       },
+      suggestedBy: (provider) =>
+        node?.shared.suggestFrom?.find((named) => {
+          const { node: signIn } = slots.find((candidate) => candidate.id === named) ?? {}
+          return signIn?.class === "credential" && signIn.block.provider === provider
+        }),
       sensitive: (named) => {
         if (node === undefined) return false
         if (named._tag === "Output") {

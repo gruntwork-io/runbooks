@@ -358,7 +358,7 @@ describe("GoogleAuth's request", () => {
     })
   })
 
-  it("declares every name the Google plugin may set for a run, and publishes identity, no credential or its file", () => {
+  it("declares every name the Google plugin may set for a run, and publishes identity and the project's name, no credential or its file", () => {
     expect(googleAuth.envNames).toEqual([
       "GOOGLE_APPLICATION_CREDENTIALS",
       "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
@@ -397,8 +397,10 @@ describe("GoogleAuth's request", () => {
       "CLOUDSDK_COMPUTE_ZONE",
       "GOOGLE_ZONE",
       "GOOGLE_AUTH_TYPE",
+      "GOOGLE_CLOUD_PROJECT_NAME",
     ])
     expect(Object.values(outputs).every((output) => !output.sensitive)).toBe(true)
+    expect(googleAuth.envNames).not.toContain("GOOGLE_CLOUD_PROJECT_NAME")
   })
 
   it("names the block a source reads, for the parser, and only that one", () => {
@@ -2737,5 +2739,21 @@ describe("GoogleAuth's title", () => {
 describe("GoogleAuth and the outputs of a resumed script", () => {
   it("declares no outside state: a resumed script that read its sign-in is not marked as from an earlier run", () => {
     expect(googleAuth.outsideState).toBeUndefined()
+  })
+})
+
+describe("GoogleAuth's suggests", () => {
+  it("offers its projects with the current one's id and name, each project's regions and each region's zones with the current one's id, and the account signed in", () => {
+    expect(googleAuth.suggests?.(props({}))).toEqual({
+      principal: "CLOUDSDK_CORE_ACCOUNT",
+      lists: {
+        project: {
+          from: "targets",
+          current: { id: "GOOGLE_CLOUD_PROJECT", name: "GOOGLE_CLOUD_PROJECT_NAME" },
+        },
+        region: { from: "choices", under: "project", current: { id: "GOOGLE_CLOUD_REGION" } },
+        zone: { from: "choices", under: "region", current: { id: "CLOUDSDK_COMPUTE_ZONE" } },
+      },
+    })
   })
 })

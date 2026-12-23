@@ -1,0 +1,100 @@
+# Inputs, misconfigured
+
+Each of these is a configuration error, which shows in the block's place.
+
+<AwsAuth id="aws" title="Sign in to AWS" detectCredentials={false} />
+
+<AwsAuth id="aws_too" title="Sign in to AWS again" detectCredentials={false} />
+
+<GoogleAuth id="gcp" title="Sign in to Google Cloud" detectCredentials={false} />
+
+<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />
+
+<GitAuth id="git" title="Sign in to GitHub" detectCredentials={false} />
+
+`region_parent` gives AWS regions a parent, but a region is read under the account the sign-in chose.
+
+<Inputs id="region_parent" suggestFrom="aws">
+```yaml
+variables:
+  - name: Account
+  - name: Region
+    x-suggest: { from: aws/region, parent: "{{ .Account }}" }
+```
+</Inputs>
+
+`account_prefill` starts with the current AWS account, which the AWS sign-in doesn't give.
+
+<Inputs id="account_prefill" suggestFrom="aws">
+```yaml
+variables:
+  - name: Account
+    x-suggest: { from: aws/account, prefill: current }
+```
+</Inputs>
+
+`aws_principal` suggests who signed in to AWS, which the AWS sign-in doesn't give.
+
+<Inputs id="aws_principal" suggestFrom="aws">
+```yaml
+variables:
+  - name: Who
+    x-suggest: { from: aws/principal }
+```
+</Inputs>
+
+`region_name` starts with the name of the current Google region, which has only an id.
+
+<Inputs id="region_name" suggestFrom="gcp">
+```yaml
+variables:
+  - name: Region
+    x-suggest: { from: google/region, value: name, prefill: current }
+```
+</Inputs>
+
+`location_prefill` starts with the current Azure location, which the Azure sign-in doesn't choose.
+
+<Inputs id="location_prefill" suggestFrom="azure">
+```yaml
+variables:
+  - name: Location
+    x-suggest: { from: azure/location, prefill: current }
+```
+</Inputs>
+
+`from_git` suggests from a git sign-in, which offers nothing; `two_aws` names two AWS sign-ins; `misspelled` names no block.
+
+<Inputs id="from_git" suggestFrom="git">
+```yaml
+variables:
+  - name: Owner
+    x-suggest: { from: git/principal }
+```
+</Inputs>
+
+<Inputs id="two_aws" suggestFrom={["aws", "aws_too"]}>
+```yaml
+variables:
+  - name: Region
+    x-suggest: { from: aws/region }
+```
+</Inputs>
+
+<Inputs id="misspelled" suggestFrom="awz">
+```yaml
+variables:
+  - name: Region
+    x-suggest: { from: aws/region }
+```
+</Inputs>
+
+`no_list` writes `from` with no list.
+
+<Inputs id="no_list" suggestFrom="aws">
+```yaml
+variables:
+  - name: Region
+    x-suggest: { from: aws }
+```
+</Inputs>

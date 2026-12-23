@@ -231,8 +231,10 @@ describe("propRows", () => {
       "inputsId",
       "description",
       "autoCollapse",
+      "suggestFrom",
     ])
     expect(row(rows, "id")).toMatchObject({ required: false })
+    expect(row(rows, "suggestFrom")).toMatchObject({ required: false })
     expect(row(rows, "src")).toMatchObject({ required: true, shown: false })
     expect(row(rows, "outputs")).toMatchObject({
       type: "string[]",
