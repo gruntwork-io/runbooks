@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test"
+import { Result } from "effect"
 import { parentsIn, splitParents } from "./suggestParents.ts"
 import { templateReferences } from "./templateReferences.ts"
+import { readYamlData } from "./yamlData.ts"
 
 const DATA = {
   variables: [
@@ -28,6 +30,30 @@ const CONFIG = [
   "elsewhere:",
   "  x-suggest: { parent: '{{ .inputs.outside }}' }",
 ].join("\n")
+
+const READ = "'{{ .inputs.a }}'"
+
+const ANCHORED: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+  [
+    "the `parent`",
+    [
+      "variables:",
+      `  - x-suggest: { parent: &a ${READ} }`,
+      "    default: *a",
+      "  - x-suggest: { parent: '{{ .inputs.own }}' }",
+    ],
+  ],
+  ["the `x-suggest`", ["variables:", `  - x-suggest: &s { parent: ${READ} }`, "    default: *s"]],
+  [
+    "the variable",
+    ["variables:", `  - &v { x-suggest: { parent: ${READ} } }`, "other: { <<: *v }"],
+  ],
+  ["the variables", ["variables: &all", `  - x-suggest: { parent: ${READ} }`, "other: *all"]],
+  [
+    "a `default` that the `parent` is an alias of",
+    ["variables:", `  - default: &a ${READ}`, "    x-suggest: { parent: *a }"],
+  ],
+]
 
 describe("the `parent` of an `x-suggest`", () => {
   it("is taken out of a form's data, and nothing else is, not another key of that name", () => {
@@ -80,5 +106,17 @@ describe("the `parent` of an `x-suggest`", () => {
       ["outside", false],
     ])
     expect(parentsIn("variables: []")(templateReferences("{{ .inputs.a }}")[0]!.span)).toBe(false)
+  })
+
+  it.each(ANCHORED)("is read like any value where an anchor is on %s", (_, lines) => {
+    const config = lines.join("\n")
+    const inParent = parentsIn(config)
+    const read = templateReferences(config).map(({ span }) => inParent(span))
+    expect(read).toEqual(config.includes(".own") ? [false, true] : [false])
+  })
+
+  it.each(ANCHORED)("is still read from a form's data where an anchor is on %s", (_, lines) => {
+    const { rest } = splitParents(Result.getOrThrow(readYamlData(lines.join("\n"))))
+    expect(JSON.stringify(rest)).toContain("{{ .inputs.a }}")
   })
 })

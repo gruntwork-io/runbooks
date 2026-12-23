@@ -1,5 +1,5 @@
 import { Predicate } from "effect"
-import { isMap, isScalar, isSeq } from "yaml"
+import { isMap, isNode, isScalar, isSeq } from "yaml"
 import type { Suggests } from "@runbooks/blocks-core/contract"
 import { type Field, type Suggest, SUGGEST_PRINCIPAL, suggestOf } from "@runbooks/blocks-core/form"
 import { said } from "../domain/boilerplate/said.ts"
@@ -29,6 +29,8 @@ export function splitParents(data: unknown): {
   return { rest: { ...data, variables }, parents }
 }
 
+const anchored = (node: unknown): boolean => isNode(node) && node.anchor !== undefined
+
 export function parentsIn(config: string): (at: Span) => boolean {
   if (!config.includes(SUGGEST)) return () => false
   const { doc, lines } = parseYaml(config)
@@ -37,7 +39,11 @@ export function parentsIn(config: string): (at: Span) => boolean {
     (variable): Array<readonly [number, number]> => {
       const suggest = isMap(variable) ? variable.get(SUGGEST, true) : undefined
       const parent = isMap(suggest) ? suggest.get(PARENT, true) : undefined
-      return isScalar(parent) && typeof parent.value === "string" && parent.range != null
+      return isScalar(parent) &&
+        typeof parent.value === "string" &&
+        parent.range != null &&
+        // Through an anchor, an alias can use this text as a value that has to be waited for.
+        ![variables, variable, suggest, parent].some(anchored)
         ? [[parent.range[0], parent.range[1]]]
         : []
     },

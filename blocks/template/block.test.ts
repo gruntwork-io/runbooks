@@ -928,6 +928,29 @@ describe("Template's contract", () => {
     }
   })
 
+  it("waits for an output that an `x-suggest`'s `parent` anchors, which a `default` reads too", async () => {
+    const status = await withSession(
+      '<Publish id="account" />\n\n<Template id="vpc" path="templates/vpc" />',
+      (s) => Effect.map(s.view("vpc"), statusOf),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": [
+            "variables:",
+            "  - name: Role",
+            "    x-suggest: { from: aws/role, parent: &a '{{ .outputs.account.account }}' }",
+            "  - name: Account",
+            "    default: *a",
+          ].join("\n"),
+          "templates/vpc/main.tf": 'account = "{{ .Account }}"\n',
+        },
+      },
+    )
+    expect(status).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("account"), capability: "run" }],
+    })
+  })
+
   it("waits for each block an output its files read comes from, and refuses one no block gives", async () => {
     const runbook = [
       '<Publish id="account" />',
