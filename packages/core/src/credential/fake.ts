@@ -164,6 +164,7 @@ export interface FakeScript {
   readonly sourceTargets?: { readonly [level: string]: ReadonlyArray<string> }
   readonly sourceRegion?: FakeSourceRegion
   readonly settings?: { readonly [setting: string]: ReadonlyArray<string> }
+  readonly settingDefaults?: { readonly [setting: string]: string }
   readonly trimmedFields?: true
   readonly fieldNames?: { readonly [field: string]: string | ReadonlyArray<string> }
   readonly fieldDefaults?: { readonly [field: string]: FakeFieldDefault }
@@ -432,7 +433,7 @@ export const fakeCredentialPlugin =
           const unaccepted = script.settingChecks?.(wire.settings ?? {})
           if (unaccepted !== undefined) return yield* invalid(unaccepted)
           const takes = script.settings ?? {}
-          const settings = Object.entries(wire.settings ?? {}).filter(
+          const settings = Object.entries({ ...script.settingDefaults, ...wire.settings }).filter(
             ([setting]) =>
               Object.hasOwn(takes, setting) ||
               (script.names !== undefined && Object.hasOwn(script.names, setting)),

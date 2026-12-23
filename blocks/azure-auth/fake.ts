@@ -1,5 +1,11 @@
 /** The azure plugin's describe, copied: its methods, fields, levels, named source and requirement kind. */
-import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
+import {
+  type FakeIdentityInput,
+  type FakeIdentityValue,
+  type FakeLogin,
+  type FakeScript,
+  shownName,
+} from "@runbooks/core/credential/fake"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"
 import { trimLikeRust } from "@runbooks/blocks-core/given"
 
@@ -155,15 +161,145 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
 
 const TENANT_ID = { name: "tenantId", label: "Tenant ID", required: false, secret: false }
 
+const SERVICE_PRINCIPAL_OBJECT_ID = "00000000-0000-0000-0000-0000000e9901"
+const CI_SERVICE_PRINCIPAL_OBJECT_ID = "00000000-0000-0000-0000-0000000e9902"
+const USER_OBJECT_ID = "00000000-0000-0000-0000-0000000e0001"
+const GUEST_OBJECT_ID_IN_FABRIKAM = "00000000-0000-0000-0000-0000000e0002"
+const MFA_USER_OBJECT_ID = "00000000-0000-0000-0000-0000000e0003"
+const CLI_USER_OBJECT_ID = "00000000-0000-0000-0000-0000000e0004"
+
+const TARGETS: FakeScript["targets"] = {
+  tenant: [
+    { id: CONTOSO, name: "Fake Contoso", domain: "fakecontoso.onmicrosoft.com" },
+    { id: FABRIKAM, name: "Fake Fabrikam", domain: "fakefabrikam.onmicrosoft.com" },
+  ],
+  subscription: [
+    { id: MANAGEMENT, name: "Fake Management", parent: CONTOSO },
+    { id: WORKLOAD, name: "Fake Workload", parent: CONTOSO },
+    { id: FABRIKAM_PROD, name: "Fake Fabrikam Production", parent: FABRIKAM },
+  ],
+}
+
+interface AzureLogin extends FakeLogin {
+  readonly objectId: string
+}
+
+const LOGINS: ReadonlyArray<AzureLogin> = [
+  {
+    token: SECRET,
+    principal: CLIENT_ID,
+    objectId: SERVICE_PRINCIPAL_OBJECT_ID,
+    kind: "servicePrincipal",
+    access: { tenant: [CONTOSO] },
+    roles: ["Owner", "Reader"],
+    targets: { tenant: CONTOSO },
+  },
+  {
+    token: FEDERATED_TOKEN,
+    principal: CI_CLIENT_ID,
+    objectId: CI_SERVICE_PRINCIPAL_OBJECT_ID,
+    kind: "servicePrincipal",
+    access: { tenant: [CONTOSO] },
+    roles: ["Contributor", "Reader"],
+    targets: { tenant: CONTOSO },
+  },
+  {
+    token: "fake-azure-user-0001",
+    principal: "fake-user@contoso.example",
+    objectId: USER_OBJECT_ID,
+    kind: "user",
+    roles: ["Owner", "User Access Administrator", "Reader"],
+  },
+  {
+    token: "fake-azure-guest-0001",
+    principal: "fake-guest@contoso.example",
+    objectId: GUEST_OBJECT_ID_IN_FABRIKAM,
+    kind: "guest",
+    access: { tenant: [FABRIKAM] },
+    roles: ["Reader"],
+  },
+  {
+    token: "fake-azure-mfa-0001",
+    principal: "fake-mfa@fabrikam.example",
+    objectId: MFA_USER_OBJECT_ID,
+    kind: "user",
+    roles: ["Reader"],
+    targets: { tenant: FABRIKAM },
+  },
+  {
+    token: "fake-azure-cli-0001",
+    principal: "fake-cli@contoso.example",
+    objectId: CLI_USER_OBJECT_ID,
+    kind: "user",
+    roles: ["Reader"],
+    targets: { tenant: CONTOSO, subscription: MANAGEMENT },
+  },
+]
+
+const IDENTITY_NAMES = {
+  armTenant: "ARM_TENANT_ID",
+  clientId: ["ARM_CLIENT_ID", "AZURE_CLIENT_ID"],
+  authMethod: "AZURE_AUTH_TYPE",
+  objectId: "AZURE_PRINCIPAL_OBJECT_ID",
+  principalType: "AZURE_PRINCIPAL_TYPE",
+  tenantName: "AZURE_TENANT_NAME",
+  subscriptionName: "AZURE_SUBSCRIPTION_NAME",
+} as const
+
+const gives = (
+  names: string | ReadonlyArray<string>,
+  value: string | undefined,
+  to: FakeIdentityValue["to"],
+): ReadonlyArray<FakeIdentityValue> =>
+  value === undefined ? [] : [names].flat().map((name) => ({ name, value, to }))
+
+const nameOf = (level: string, id: string | undefined): string | undefined =>
+  id === undefined ? undefined : TARGETS[level]?.find((target) => target.id === id)?.name
+
+const detectedAuthType = (kind: FakeLogin["kind"]): string =>
+  kind === "servicePrincipal" ? "service_principal" : kind === "guest" ? "device_code" : "cli"
+
+const identity = ({ via, login, targets }: FakeIdentityInput): ReadonlyArray<FakeIdentityValue> => {
+  const tenant = targets["tenant"]?.id
+  return [
+    ...gives(
+      IDENTITY_NAMES.authMethod,
+      via.kind === "signIn" ? via.method : detectedAuthType(login.kind),
+      ["env", "output"],
+    ),
+    ...gives(IDENTITY_NAMES.objectId, LOGINS.find(({ token }) => token === login.token)?.objectId, [
+      "env",
+      "output",
+    ]),
+    ...gives(IDENTITY_NAMES.principalType, login.kind, ["env", "output"]),
+    ...gives(
+      IDENTITY_NAMES.clientId,
+      login.kind === "servicePrincipal" ? login.principal : undefined,
+      ["env", "output"],
+    ),
+    ...gives(IDENTITY_NAMES.armTenant, login.token === SECRET ? tenant : undefined, [
+      "env",
+      "output",
+    ]),
+    ...gives(IDENTITY_NAMES.tenantName, nameOf("tenant", tenant), ["output"]),
+    ...gives(IDENTITY_NAMES.subscriptionName, nameOf("subscription", targets["subscription"]?.id), [
+      "output",
+    ]),
+  ]
+}
+
 export const AZURE_FAKE: FakeScript = {
   prefix: "AZURE",
   names: {
     token: "ARM_CLIENT_SECRET",
     tenant: "AZURE_TENANT_ID",
-    subscription: "AZURE_SUBSCRIPTION_ID",
+    subscription: ["AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID"],
     cloud: "ARM_ENVIRONMENT",
+    principal: "AZURE_PRINCIPAL_NAME",
+    ...IDENTITY_NAMES,
   },
   settings: { cloud: ["public", "usgovernment"] },
+  settingDefaults: { cloud: "public" },
   notSignedInWords: "This block isn't signed in to Azure. Sign in first.",
   settingChecks,
   constraintsCheck,
@@ -207,17 +343,7 @@ export const AZURE_FAKE: FakeScript = {
     { name: "tenant", label: "Tenant", chosen: "afterSignIn" },
     { name: "subscription", label: "Subscription", chosen: "afterSignIn", optional: true },
   ],
-  targets: {
-    tenant: [
-      { id: CONTOSO, name: "Fake Contoso", domain: "fakecontoso.onmicrosoft.com" },
-      { id: FABRIKAM, name: "Fake Fabrikam", domain: "fakefabrikam.onmicrosoft.com" },
-    ],
-    subscription: [
-      { id: MANAGEMENT, name: "Fake Management", parent: CONTOSO },
-      { id: WORKLOAD, name: "Fake Workload", parent: CONTOSO },
-      { id: FABRIKAM_PROD, name: "Fake Fabrikam Production", parent: FABRIKAM },
-    ],
-  },
+  targets: TARGETS,
   named: { cli: "fake-azure-cli-0001" },
   reach: {
     level: "tenant",
@@ -229,49 +355,6 @@ export const AZURE_FAKE: FakeScript = {
   },
   pinnedByName: ["subscription"],
   requirements: ["roles"],
-  logins: [
-    {
-      token: SECRET,
-      principal: CLIENT_ID,
-      kind: "servicePrincipal",
-      access: { tenant: [CONTOSO] },
-      roles: ["Owner", "Reader"],
-      targets: { tenant: CONTOSO },
-    },
-    {
-      token: FEDERATED_TOKEN,
-      principal: CI_CLIENT_ID,
-      kind: "servicePrincipal",
-      access: { tenant: [CONTOSO] },
-      roles: ["Contributor", "Reader"],
-      targets: { tenant: CONTOSO },
-    },
-    {
-      token: "fake-azure-user-0001",
-      principal: "fake-user@contoso.example",
-      kind: "user",
-      roles: ["Owner", "User Access Administrator", "Reader"],
-    },
-    {
-      token: "fake-azure-guest-0001",
-      principal: "fake-guest@contoso.example",
-      kind: "guest",
-      access: { tenant: [FABRIKAM] },
-      roles: ["Reader"],
-    },
-    {
-      token: "fake-azure-mfa-0001",
-      principal: "fake-mfa@fabrikam.example",
-      kind: "user",
-      roles: ["Reader"],
-      targets: { tenant: FABRIKAM },
-    },
-    {
-      token: "fake-azure-cli-0001",
-      principal: "fake-cli@contoso.example",
-      kind: "user",
-      roles: ["Reader"],
-      targets: { tenant: CONTOSO, subscription: MANAGEMENT },
-    },
-  ],
+  logins: LOGINS,
+  identity,
 }
