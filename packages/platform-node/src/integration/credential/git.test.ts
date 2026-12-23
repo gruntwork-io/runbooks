@@ -1,5 +1,5 @@
 import { afterAll } from "bun:test"
-import { Effect, Layer, Option } from "effect"
+import { Effect, Layer, Option, Redacted } from "effect"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import { CredentialProviders, type ProviderConfig } from "@runbooks/core/credential/provider"
@@ -129,12 +129,17 @@ const served = (origin: string) =>
     ),
   )
 
+const NAMED_HOSTS = [
+  ["GH_HOST", Redacted.make("ghes.example.com")],
+  ["GITLAB_HOST", Redacted.make("gitlab.corp.example")],
+] as const
+
 const open = async (reach: Reach) => {
   const files = testFileSystem({}, ["/home/contract"])
   const origin = (reach === "offline" ? silent : standIn).url.origin
   const config: ProviderConfig = {
     stateDir: "/state/s1/git",
-    environment: new Map(),
+    environment: new Map(reach === "offline" ? NAMED_HOSTS : []),
     caBundleFile: Option.none(),
     proxy: Option.none(),
     settings: {},

@@ -696,6 +696,23 @@ export const accountCases = (
   ]
 }
 
+const parentsAt = (
+  provider: CredentialProvider,
+  levels: ProviderInfo["levels"],
+  index: number,
+): Effect.Effect<ReadonlyArray<Option.Option<string>>> => {
+  const above = levels[index - 1]
+  if (above === undefined) return Effect.succeed([Option.none()])
+  return Effect.flatMap(parentsAt(provider, levels, index - 1), (parents) =>
+    Effect.map(
+      Effect.forEach(parents, (parent) =>
+        Effect.orElseSucceed(provider.targets(above.name, parent, Option.none()), () => []),
+      ),
+      (listed) => listed.flat().map((target) => Option.some(target.id)),
+    ),
+  )
+}
+
 export function credentialProviderContract(name: string, given: CredentialSubject): void {
   const subject: CredentialSubject = {
     ...given,
@@ -753,27 +770,39 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
       expect(kinds.levels).toEqual(Array(kinds.count).fill(["notSignedIn", "notSignedIn"]))
     })
 
+    it("marks at most one target as the default in each listing before sign-in, under each parent", async () => {
+      const crowded = await withProvider("offline", (provider) =>
+        Effect.gen(function* () {
+          const { levels } = yield* provider.describe
+          const each = yield* Effect.forEach(levels, (level, index) =>
+            level.chosen === "beforeSignIn"
+              ? Effect.flatMap(parentsAt(provider, levels, index), (parents) =>
+                  Effect.forEach(parents, (parent) =>
+                    Effect.map(
+                      Effect.orElseSucceed(
+                        provider.targets(level.name, parent, Option.none()),
+                        () => [],
+                      ),
+                      (targets) => ({
+                        level: level.name,
+                        parent: Option.getOrUndefined(parent),
+                        defaults: targets.filter((target) => target.default === true).length,
+                      }),
+                    ),
+                  ),
+                )
+              : Effect.succeed([]),
+          )
+          return each.flat().filter(({ defaults }) => defaults > 1)
+        }),
+      )
+      expect(crowded).toEqual([])
+    })
+
     it("answers what is typed at a level before sign-in that takes it with the one target it names, or invalidParams, under each parent, and its placeholder with one", async () => {
       const answers = await withProvider("offline", (provider) =>
         Effect.gen(function* () {
           const info = yield* provider.describe
-          const parentsAt = (
-            index: number,
-          ): Effect.Effect<ReadonlyArray<Option.Option<string>>> => {
-            const above = info.levels[index - 1]
-            if (above === undefined) return Effect.succeed([Option.none()])
-            return Effect.flatMap(parentsAt(index - 1), (parents) =>
-              Effect.map(
-                Effect.forEach(parents, (parent) =>
-                  Effect.orElseSucceed(
-                    provider.targets(above.name, parent, Option.none()),
-                    () => [],
-                  ),
-                ),
-                (listed) => listed.flat().map((target) => Option.some(target.id)),
-              ),
-            )
-          }
           const answered = (level: string, parent: Option.Option<string>, typed: string) =>
             Effect.map(
               Effect.result(provider.targets(level, parent, Option.some(typed))),
@@ -791,7 +820,7 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
           )
           return yield* Effect.forEach(typedLevels, ({ level, index, typed }) =>
             Effect.gen(function* () {
-              const parents = yield* parentsAt(index)
+              const parents = yield* parentsAt(provider, info.levels, index)
               const texts = ["", "not a target, typed", "x".repeat(MAX_TYPED_TARGET)]
               const each = yield* Effect.forEach(parents, (parent) =>
                 Effect.forEach(texts, (text) => answered(level.name, parent, text)),

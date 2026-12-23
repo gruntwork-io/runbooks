@@ -18,7 +18,6 @@ export const Target = Schema.Struct({
       Schema.isMaxLength(MAX_FOUND_IN),
     ),
   ),
-  /** At most one target of a listing has it. */
   default: Schema.optionalKey(Schema.Literal(true)),
 })
 export type Target = typeof Target.Type
