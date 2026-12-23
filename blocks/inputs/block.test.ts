@@ -2067,6 +2067,22 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
       }
   })
 
+  it("passes over a `parent` in the file `path` names, though the folder's boilerplate.yml is another", async () => {
+    const status = await withSession(
+      `${SIGNED_IN}<ListRegions id="regions" />\n\n<Inputs id="form" path="vpc/boilerplate.yaml" suggestFrom="signin" />`,
+      (s) => s.status("form"),
+      {
+        "vpc/boilerplate.yml": "variables:\n  - name: Name",
+        "vpc/boilerplate.yaml": [
+          "variables:",
+          "  - name: Team",
+          '    x-suggest: { from: cloud/team, parent: "{{ .outputs.regions.account }}" }',
+        ].join("\n"),
+      },
+    )
+    expect(status).toEqual({ _tag: "Idle" })
+  })
+
   it("refuses at suggestFrom an id no block has, with the nearest, a block that isn't a sign-in block, a sign-in block that offers nothing, and two blocks of one provider", async () => {
     const one = async (open: string, before = "") =>
       (await found(`${before}${form(open, "  - name: Org", "    x-suggest: { from: cloud/org }")}`))
