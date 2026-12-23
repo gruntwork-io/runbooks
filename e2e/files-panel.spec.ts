@@ -5,6 +5,7 @@ import * as path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import {
+  INSECURE_SESSION_KEY,
   dragBy,
   expect,
   type Launched,
@@ -206,7 +207,11 @@ test.afterEach(() => {
 type Launch = (options?: LaunchOptions) => Promise<Launched>
 
 async function open(launch: Launch, { resumed = false } = {}): Promise<Launched> {
-  const launched = await launch({ args: [runbookDir], env, cwd: tmpDir })
+  const launched = await launch({
+    args: [runbookDir],
+    env: { ...env, ...INSECURE_SESSION_KEY },
+    cwd: tmpDir,
+  })
   const { app, page } = launched
   await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WIDE_WINDOW.width)

@@ -99,12 +99,12 @@ function showIn(
   return true
 }
 
-export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
+export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensAt = 0) {
   const pages = pagesOf(document)
   const views = useBlockViews()
   const shownViews = useShownViews()
   const instructionMode = useInstructionMode()
-  const [at, setAt] = useState<At>({ page: 0 })
+  const [at, setAt] = useState<At>({ page: opensAt })
   const [linked] = useState<Pages>(() => ({
     show: (id, position, focus) => showIn(setAt, id, position, focus),
   }))
@@ -206,7 +206,8 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
         }
       : undefined
 
-  return { pages: linked, draw: paged ? draw : undefined, moves, onClick }
+  const moved = at.move !== undefined
+  return { pages: linked, draw: paged ? draw : undefined, moves, moved, onClick }
 }
 
 function PageSection({
@@ -390,7 +391,7 @@ function PageLinks({
   )
 }
 
-function scrollParent(element: HTMLElement): HTMLElement | null {
+export function scrollParent(element: HTMLElement): HTMLElement | null {
   const view = element.ownerDocument.defaultView
   for (let at = element.parentElement; at !== null; at = at.parentElement) {
     const overflow = view?.getComputedStyle(at).overflowY

@@ -1,4 +1,12 @@
-const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "Fn"])
+export const MODIFIERS: ReadonlySet<string> = new Set([
+  "Shift",
+  "Control",
+  "Alt",
+  "AltGraph",
+  "Meta",
+  "CapsLock",
+  "Fn",
+])
 
 // No keyup ends this: Shift can come up before Enter, and another window can take a release.
 function swallow(event: KeyboardEvent): void {

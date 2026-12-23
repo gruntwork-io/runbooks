@@ -4,13 +4,22 @@ import type { Scroll } from "./review.ts"
 /** Long enough for a smooth scroll by key; a trackpad's momentum keeps sending wheel events. */
 export const USER_SCROLL_WINDOW_MS = 500
 
-const SCROLL_KEYS = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "])
+export const SCROLL_KEYS: ReadonlySet<string> = new Set([
+  "ArrowDown",
+  "ArrowUp",
+  "PageDown",
+  "PageUp",
+  "Home",
+  "End",
+  " ",
+])
+
+export const FIELDS = "input, textarea, select, [contenteditable]:not([contenteditable=false])"
 
 const scrollsByKey = (event: KeyboardEvent): boolean => {
   if (!SCROLL_KEYS.has(event.key)) return false
   const target = event.target instanceof Element ? event.target : null
-  if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])"))
-    return false
+  if (target?.closest(FIELDS)) return false
   return event.key !== " " || !target?.closest("button, a[href], [role=button], [role=treeitem]")
 }
 
