@@ -121,7 +121,7 @@ export const credentialSource = (
   block: BlockId,
   envNames: ReadonlyArray<string>,
   handle: CredentialHandle,
-  roles: () => ReadonlyMap<string, string>,
+  roles: ReadonlyMap<string, string>,
 ): EnvSource => ({
   block,
   contribution: handle.env.pipe(
@@ -138,7 +138,7 @@ export const credentialSource = (
         )
       const set = new Map(given.map(({ name, value }) => [name, value]))
       const unset = new Set(envNames.filter((name) => !set.has(name)))
-      for (const [name, id] of roles()) set.set(name, Redacted.make(id))
+      for (const [name, id] of roles) set.set(name, Redacted.make(id))
       return Effect.succeed({ set, unset })
     }),
   ),

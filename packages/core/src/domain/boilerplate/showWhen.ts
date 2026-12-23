@@ -43,25 +43,33 @@ function meets(value: unknown, accepted: readonly string[]): boolean {
   return compared !== undefined && accepted.includes(compared)
 }
 
+export const UNDECIDED: unique symbol = Symbol("UNDECIDED")
+
 export function showsOf<T extends ShowWhenVariable>(
   variables: readonly T[],
   valueOf: (variable: T, shown: boolean) => unknown,
-): (variable: T) => boolean {
+): (variable: T) => boolean | undefined {
   const byName = new Map(variables.map((variable) => [variable.name, variable]))
-  const shown = new Map<string, boolean>()
+  const shown = new Map<string, boolean | undefined>()
   const resolving = new Set<string>()
 
-  const isShown = (variable: T): boolean => {
-    const known = shown.get(variable.name)
-    if (known !== undefined) return known
+  const isShown = (variable: T): boolean | undefined => {
+    if (shown.has(variable.name)) return shown.get(variable.name)
     if (!variable.showWhen || resolving.has(variable.name)) return true
 
     resolving.add(variable.name)
-    const result = Object.entries(variable.showWhen).every(([name, accepted]) => {
+    let result: boolean | undefined = true
+    for (const [name, accepted] of Object.entries(variable.showWhen)) {
       const other = byName.get(name)
-      if (!other) return true
-      return meets(valueOf(other, isShown(other)), accepted)
-    })
+      if (!other) continue
+      const otherShown = isShown(other)
+      const value = otherShown === undefined ? UNDECIDED : valueOf(other, otherShown)
+      if (value === UNDECIDED) result = undefined
+      else if (!meets(value, accepted)) {
+        result = false
+        break
+      }
+    }
     resolving.delete(variable.name)
     shown.set(variable.name, result)
     return result

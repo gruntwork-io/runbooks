@@ -1,6 +1,12 @@
 import { describe, it, expect } from "bun:test"
 import type { Field } from "@runbooks/blocks-core/form"
-import { parseShowWhen, showsOf, showWhenProblems, type ShowWhenVariable } from "./showWhen.ts"
+import {
+  parseShowWhen,
+  showsOf,
+  showWhenProblems,
+  type ShowWhenVariable,
+  UNDECIDED,
+} from "./showWhen.ts"
 
 type Variable = ShowWhenVariable & { readonly default?: unknown }
 
@@ -175,4 +181,63 @@ describe("showWhenProblems", () => {
       },
     ])
   })
+})
+
+describe("showsOf with a value not decided yet", () => {
+  const variables: ReadonlyArray<ShowWhenVariable> = [
+    { name: "Late" },
+    { name: "Set" },
+    { name: "LateFirst", showWhen: { Late: ["x"], Set: ["y"] } },
+    { name: "LateLast", showWhen: { Set: ["y"], Late: ["x"] } },
+  ]
+  const shows = (set: string) => {
+    const isShown = showsOf(variables, (variable) => (variable.name === "Late" ? UNDECIDED : set))
+    return variables.slice(2).map((variable) => isShown(variable))
+  }
+
+  it("is undefined when the other conditions hold, in either order", () => {
+    expect(shows("y")).toEqual([undefined, undefined])
+  })
+
+  it("is false when another condition fails, in either order", () => {
+    expect(shows("no")).toEqual([false, false])
+  })
+})
+
+describe("showsOf over conditions that build on each other", () => {
+  it("is undefined for a variable shown by one that isn't decided", () => {
+    const variables: ReadonlyArray<ShowWhenVariable> = [
+      { name: "Late" },
+      { name: "Middle", showWhen: { Late: ["x"] } },
+      { name: "Last", showWhen: { Middle: ["m"] } },
+    ]
+    const isShown = showsOf(variables, ({ name }) => (name === "Late" ? UNDECIDED : "m"))
+    expect(isShown(variables[2]!)).toBeUndefined()
+  })
+
+  it("reads the conditions after one on a variable that doesn't exist", () => {
+    const shown: ShowWhenVariable = { name: "Shown", showWhen: { Gone: ["x"], Set: ["y"] } }
+    const variables: ReadonlyArray<ShowWhenVariable> = [{ name: "Set" }, shown]
+    expect(showsOf(variables, () => "no")(shown)).toBe(false)
+  })
+
+  for (const [decided, first] of [
+    ["decided", "x"],
+    ["undecided", UNDECIDED],
+  ] as const)
+    it(`decides each variable once, ${decided}, however many conditions reach it`, () => {
+      const layers = Array.from({ length: 14 }, (_, layer) =>
+        ["a", "b"].map((side): ShowWhenVariable => {
+          const before = { [`a${layer - 1}`]: ["x"], [`b${layer - 1}`]: ["x"] }
+          return { name: `${side}${layer}`, ...(layer === 0 ? {} : { showWhen: before }) }
+        }),
+      ).flat()
+      let read = 0
+      const isShown = showsOf(layers, () => {
+        read += 1
+        return first
+      })
+      expect(isShown(layers.at(-1)!)).toBe(decided === "decided" ? true : undefined)
+      expect(read).toBeLessThanOrEqual(2 * layers.length)
+    })
 })
