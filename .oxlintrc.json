@@ -95,7 +95,8 @@
     "runbooks/temporary-folder-outside-owner": "error",
     "runbooks/shell-quote-outside-owner": "error",
     "runbooks/import-outside-package-reads": "error",
-    "runbooks/object-guard-outside-predicate": "error"
+    "runbooks/object-guard-outside-predicate": "error",
+    "runbooks/class-choice-names-every-class": "error"
   },
   "overrides": [
     {

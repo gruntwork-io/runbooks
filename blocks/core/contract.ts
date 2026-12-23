@@ -6,6 +6,22 @@ import type { EnvPrefix, GivenText } from "./given.ts"
 export const BlockClass = Schema.Literals(["display", "form", "task", "credential"])
 export type BlockClass = typeof BlockClass.Type
 
+type OfClass<B, C extends BlockClass> = B extends { readonly class: infer K }
+  ? C extends K
+    ? B & { readonly class: C }
+    : never
+  : never
+
+const isOfClass = <B extends { readonly class: BlockClass }, C extends BlockClass>(
+  block: B | undefined,
+  only: C,
+): block is OfClass<B, C> => block?.class === only
+
+export const ifClass = <B extends { readonly class: BlockClass }, C extends B["class"]>(
+  block: B | undefined,
+  only: C,
+): OfClass<B, C> | undefined => (isOfClass(block, only) ? block : undefined)
+
 export const Capability = Schema.Literals(["values", "run", "env", "git-credential", "repository"])
 export type Capability = typeof Capability.Type
 

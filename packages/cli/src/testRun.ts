@@ -17,7 +17,7 @@ import {
   SubscriptionRef,
 } from "effect"
 import type { Rpc } from "effect/rpc"
-import { type BlockClass, BlockId } from "@runbooks/blocks-core/contract"
+import { type BlockClass, BlockId, ifClass } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
@@ -256,7 +256,7 @@ const waitingWords = (s: Session, blocker: Blocker) =>
       state?._tag === "Ready" ? state.reach?.find(({ role }) => role === blocker.role) : undefined
     const why = row === undefined ? undefined : whyUnreached(row.status)
     const said = row?.message === undefined ? "" : `: ${shown(row.message)}`
-    const noun = (view.class === "credential" ? view.targetNoun?.one : undefined) ?? "target"
+    const noun = ifClass(view, "credential")?.targetNoun?.one ?? "target"
     return `${blocker.block} to reach the ${row?.label ?? blocker.role} ${noun}${why === undefined ? "" : `, ${why}`}${said}`
   })
 
@@ -483,7 +483,7 @@ const runBlock = (
     const expect = step.expect ?? DEFAULT_EXPECT
     const block = toBlockId(step.block)
     const errors = s.configErrors.get(node.index) ?? []
-    if (node.class === "credential") {
+    if (ifClass(node, "credential") !== undefined) {
       const looked = yield* settleCredential(s, block)
       const state = credentialOf(looked.view)?._tag
       if (state === "Found") {
@@ -504,8 +504,9 @@ const runBlock = (
     if (expect === "skip") return { actual: "skip" } satisfies Ended
     if (runsNothing(node.class))
       return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
+    const task = ifClass(node, "task")
     if (isExternal(node)) {
-      const shows = node.class === "task" ? yield* showing(s, node, block, expect) : undefined
+      const shows = task === undefined ? undefined : yield* showing(s, task, block, expect)
       return shows ?? readiness(yield* s.client.GetBlock({ session: s.session, block }), errors)
     }
     if (step.set_outputs !== undefined) {
@@ -526,8 +527,8 @@ const runBlock = (
           message: refused.map(([name, why]) => `set_outputs.${name}: ${why}`).join("; "),
         } satisfies Ended
     }
-    if (node.class === "task") {
-      const shows = yield* showing(s, node, block, expect)
+    if (task !== undefined) {
+      const shows = yield* showing(s, task, block, expect)
       if (shows !== undefined) return shows
     }
     const result = yield* s.client
@@ -552,7 +553,7 @@ const runBlock = (
         return { actual: "fail", message: "The run waits for an approval no one can give." }
       case "Asked": {
         const view = yield* s.client.GetBlock({ session: s.session, block })
-        const question = view.class === "task" ? view.question : undefined
+        const question = ifClass(view, "task")?.question
         const given = (question?.choices ?? []).flatMap((choice) =>
           "effects" in choice && choice.effects !== undefined ? [] : [choice.key],
         )
@@ -658,7 +659,7 @@ const showing = (s: Session, node: DocumentBlock, block: BlockId, expect: Expect
   })
 
 function whyShown(document: DocumentView, node: DocumentBlock, view: BlockView): string {
-  if (view.class === "task" && view.heldInView === true) return "It shows only while it runs."
+  if (ifClass(view, "task")?.heldInView === true) return "It shows only while it runs."
   if ("showWhen" in node && node.showWhen !== undefined)
     return `It shows only when ${describeShowCondition(node.showWhen)}, and that holds now.`
   return enclosingConditions(document).has(node.index)
@@ -784,17 +785,18 @@ const runStep = (
         false,
         `The runbook has no block with the id "${step.block}".`,
       )
-    if (implicit && node.class === "form" && !s.named.has(toBlockId(step.block))) {
+    if (implicit && ifClass(node, "form") !== undefined && !s.named.has(toBlockId(step.block))) {
       const view = yield* s.client.GetBlock({
         session: s.session,
         block: toBlockId(step.block),
         logLimit: 0,
       })
-      if (view.class === "form" && view.status._tag === "NeedsInput")
+      const status = ifClass(view, "form")?.status
+      if (status?._tag === "NeedsInput")
         return yield* report(
           { actual: "skip", view },
           true,
-          `Left as it is: the test's inputs don't name it, and it needs ${namesOf(view.status.fields)}. A block that reads it waits for it.`,
+          `Left as it is: the test's inputs don't name it, and it needs ${namesOf(status.fields)}. A block that reads it waits for it.`,
         )
     }
     const named = expect === "config_error" ? nodesNamed(s.document, step.block) : [node]
@@ -937,7 +939,7 @@ const check = (s: Session, a: Assertion) =>
         const files = yield* s.client
           .GetBlock({ session: s.session, block: toBlockId(a.block), logLimit: 0 })
           .pipe(
-            Effect.map((view) => Option.some(view.class === "task" ? (view.files ?? []) : [])),
+            Effect.map((view) => Option.some(ifClass(view, "task")?.files ?? [])),
             Effect.catchTag("UnknownBlock", () => Effect.succeedNone),
           )
         if (Option.isNone(files))
@@ -1168,12 +1170,16 @@ export const streamLogs = (
     const catchUp = Effect.gen(function* () {
       const view = yield* client.GetSession({ session })
       for (const summary of view.blocks) {
-        if (summary.class === "display") continue
-        const { block, status } = summary
+        if (!mayHaveLog(summary.class)) continue
+        const { block } = summary
         const read = yield* Effect.result(client.GetBlock({ session, block, logLimit: 0 }))
         const log = Result.isSuccess(read) ? logOf(read.success) : undefined
         if (log === undefined) continue
-        held.set(block, { run: log.run, total: log.total, running: status._tag === "Running" })
+        held.set(block, {
+          run: log.run,
+          total: log.total,
+          running: statusOf(summary)?._tag === "Running",
+        })
       }
       const { sequence } = view
       if (sequence === undefined) return

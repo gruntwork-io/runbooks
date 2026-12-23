@@ -1,4 +1,4 @@
-import type { BlockId } from "@runbooks/blocks-core/contract"
+import { type BlockId, ifClass } from "@runbooks/blocks-core/contract"
 import { DateTime, Effect, Option, Schema, Semaphore } from "effect"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
@@ -239,14 +239,16 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
   const savedNow = (slot: Slot): SavedBlock => {
     const blockRecord = recordOf(slot.index)
     const run = blockRecord?.run
-    const task = slot.node.class === "task"
+    const task = ifClass(slot.node, "task") !== undefined
     const credential = runbook().credentialSlotAt.has(slot.index)
     const login = credential ? credentials.stateOf(slot.index) : undefined
     return {
       form: blockRecord?.form?.now,
       confirmations: blockRecord?.form?.confirmations,
       submitted:
-        slot.node.class === "form" ? (blockRecord?.form?.submit.state ?? "never") : undefined,
+        ifClass(slot.node, "form") === undefined
+          ? undefined
+          : (blockRecord?.form?.submit.state ?? "never"),
       submittedBy: submitterOf(blockRecord),
       run: task ? (run?.state ?? null) : undefined,
       wrote: task && run === undefined ? blockRecord?.wrote : undefined,
@@ -399,7 +401,10 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
             mark({ submitted, submittedBy: by }),
           )
         const run = recordOf(slot.index)?.run
-        if (slot.node.class === "task" && (state !== last.run || wrote !== last.wrote))
+        if (
+          ifClass(slot.node, "task") !== undefined &&
+          (state !== last.run || wrote !== last.wrote)
+        )
           writeState(
             run !== undefined
               ? saver.put(slot.id, { kind: "run", payload: rows.run(run) }, files)

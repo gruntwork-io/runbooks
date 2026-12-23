@@ -43,6 +43,7 @@ const RULES = [
   "shell-quote-outside-owner",
   "import-outside-package-reads",
   "object-guard-outside-predicate",
+  "class-choice-names-every-class",
 ]
 
 interface Finding {
@@ -1597,6 +1598,71 @@ describe("object-guard-outside-predicate", () => {
         "packages/core/src/a.ts",
       ].flatMap((file) =>
         [1, 2, 3].map((line) => `object-guard-outside-predicate ${file}:${line}`),
+      ),
+    )
+  })
+})
+
+describe("class-choice-names-every-class", () => {
+  it("reports a block's class compared with one class, however it is read, and not a switch, another property, a name that is no class or a test", () => {
+    const code = [
+      'export const a = (b: any) => b.class === "task"',
+      'export const b = (b: any) => "form" !== b?.block.class',
+      'export const c = (b: any) => b["class"] == `credential`',
+      'export const d = (blockClass: string) => blockClass !== "display"',
+      'export const e = (b: any) => { switch (b.class) { case "task": return 1; default: return 2 } }',
+      'export const f = (b: any) => b.kind === "task"',
+      'export const g = (b: any) => b.class === "toolbar"',
+      "export const h = (b: any, c: any) => b.class === c.class",
+      'export const i = (b: any) => ifClass(b, "task")?.outputs',
+    ].join("\n")
+    const found = lint({
+      "packages/app-renderer/src/a.tsx": code,
+      "blocks/core/registry.ts": code,
+      "packages/app-renderer/src/a.test.tsx": code,
+      "packages/core/src/test-utils/a.ts": code,
+      "scripts/a.ts": code,
+    }).filter((f) => f.rule === "class-choice-names-every-class")
+    expect(brief(found)).toEqual(
+      ["blocks/core/registry.ts", "packages/app-renderer/src/a.tsx"].flatMap((file) =>
+        [1, 2, 3, 4].map((line) => `class-choice-names-every-class ${file}:${line}`),
+      ),
+    )
+  })
+
+  it("reports an either-or that asks ifClass itself, and not one with nothing on a side, a member read, ??, a filter, an if with no else or a test", () => {
+    const task = 'ifClass(b, "task")'
+    const reported = [
+      `export const a = (b: any) => ${task} !== undefined ? "run" : "submit"`,
+      `export const b = (b: any) => ${task} === undefined ? "submit" : "run"`,
+      `export const c = (b: any) => ${task} ? "run" : "submit"`,
+      `export const d = (b: any) => !${task} ? "submit" : "run"`,
+      `export const e = (b: any, more: any) => ${task} && more ? "run" : "submit"`,
+      `export const f = (b: any, more: any) => more || (${task} !== undefined) ? "run" : "submit"`,
+      `export const g = (b: any) => ${task} ? true : "submit"`,
+      `export const h = (b: any) => ${task} ? "run" : run(b)`,
+      `export function i(b: any) { if (${task}) return "run"; else return "submit" }`,
+    ]
+    const nothing = ["undefined", "null", "false", "[]", "{}"].flatMap((side, i) => [
+      `export const j${i} = (b: any) => ${task} ? ${side} : "submit"`,
+      `export const k${i} = (b: any) => ${task} ? "run" : ${side}`,
+    ])
+    const allowed = [
+      ...nothing,
+      `export const l = (b: any) => ${task}?.scripts !== undefined ? "run" : "submit"`,
+      `export const m = (b: any) => ${task} ?? ifClass(b, "form")`,
+      `export const n = (b: any) => (${task} ?? ifClass(b, "form")) ? "run" : "submit"`,
+      `export const o = (blocks: any[]) => blocks.filter((b) => ${task} !== undefined)`,
+      `export function p(b: any) { if (${task}) return "run"; return "submit" }`,
+    ]
+    const code = [...reported, ...allowed].join("\n")
+    const found = lint({
+      "packages/app-renderer/src/a.tsx": code,
+      "packages/app-renderer/src/a.test.tsx": code,
+    }).filter((f) => f.rule === "class-choice-names-every-class")
+    expect(brief(found)).toEqual(
+      reported.map(
+        (_, i) => `class-choice-names-every-class packages/app-renderer/src/a.tsx:${i + 1}`,
       ),
     )
   })

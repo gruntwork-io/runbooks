@@ -9,6 +9,7 @@ import {
   EngineEvent,
   EventEnvelope,
   EventPage,
+  ifClass,
   LIMITS,
   Opened,
   OpenResult,
@@ -130,10 +131,12 @@ const blockForAgent = (block: BlockView): BlockView => {
   }
 }
 
-const summaryForAgent = (summary: BlockSummary): BlockSummary =>
-  summary.class === "credential" && summary.approval !== undefined
-    ? { ...summary, approval: credentialApprovalForAgent(summary.approval) }
-    : summary
+function summaryForAgent(summary: BlockSummary): BlockSummary {
+  const credential = ifClass(summary, "credential")
+  return credential?.approval === undefined
+    ? summary
+    : { ...credential, approval: credentialApprovalForAgent(credential.approval) }
+}
 
 const sessionForAgent = (session: SessionView): SessionView => ({
   ...session,

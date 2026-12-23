@@ -458,12 +458,24 @@ type BlockId = BlockView["block"]
 
 type RequestKind = "entry" | "submit" | "stop" | "other"
 
+function runKindOf(blockClass: DocumentBlock["class"] | undefined): RequestKind {
+  switch (blockClass) {
+    case "form":
+      return "submit"
+    case "display":
+    case "task":
+    case "credential":
+    case undefined:
+      return "other"
+  }
+}
+
 function kindOf(request: ViewRequest, of: DocumentBlock["class"] | undefined): RequestKind {
   switch (request._tag) {
     case "SetValues":
       return "entry"
     case "RunBlock":
-      return of === "form" ? "submit" : "other"
+      return runKindOf(of)
     case "CancelBlock":
     case "ResetBlock":
       return "stop"

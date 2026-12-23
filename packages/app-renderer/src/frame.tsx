@@ -46,6 +46,7 @@ import {
   drawsChildrenWithErrors,
   fieldLabel,
   type IconName,
+  ifClass,
   type Instruction,
   instructionOf,
   type LogPage,
@@ -190,7 +191,7 @@ const FRAME_STYLE = { ...FRAME_LAYER, ...FRAME_TEXT } as const
 const UNSEEN = { visibility: "hidden" } as const
 
 function holdsSize(block: Configured): boolean {
-  return block.class === "task" && block.folds?.includes("log") === true
+  return ifClass(block, "task")?.folds?.includes("log") === true
 }
 
 function drawsItself(kind: DocumentBlock["class"]): boolean {
@@ -285,8 +286,8 @@ export function BlockFrame({
   const block = filled(written, shown)
   const view = useBlockView(block.id)
   const status = statusOf(view)
-  const task = view?.class === "task" ? view : undefined
-  const withForm = view?.class === "form" || view?.class === "task" ? view : undefined
+  const task = ifClass(view, "task")
+  const withForm = task ?? ifClass(view, "form")
   const following = useContext(FollowingContext)
   const instructionMode = useInstructionMode()
   const instructed = instructionMode && instructedIn(block.class)
@@ -378,7 +379,7 @@ export function BlockFrame({
     )
   }
   const foldedFor = useFoldedFor(
-    block._tag === "Configured" && block.class === "task" && block.folds?.includes("form") === true,
+    block._tag === "Configured" && ifClass(block, "task")?.folds?.includes("form") === true,
     task?.status,
     task?.findings,
   )
@@ -438,12 +439,12 @@ export function BlockFrame({
     approval.nextRunVersion !== undefined &&
     approval.nextRunVersion === shown?.nextRun?.version
   const nextRun = drawn === undefined || approving ? null : nextRunView(drawn, onOutput)
-  const nested = block._tag === "Configured" && block.class === "form" && "nestedIn" in block
+  const formBlock = block._tag === "Configured" ? ifClass(block, "form") : undefined
+  const nested = formBlock !== undefined && "nestedIn" in formBlock
   const drawsState =
     block._tag === "Configured" &&
-    block.class === "credential" &&
-    view?.class === "credential" &&
-    view.credential !== undefined
+    ifClass(block, "credential") !== undefined &&
+    credentialOf(view) !== undefined
   const bare = block._tag === "Configured" && drawsItself(block.class)
   const done = status?._tag === "Done"
   const marks =
@@ -507,11 +508,7 @@ export function BlockFrame({
       {nested || bare ? null : (
         <>
           <header className="block-header">
-            <StatusIcon
-              kind={block.class}
-              icon={block.class === "task" ? block.icon : undefined}
-              status={status}
-            />
+            <StatusIcon kind={block.class} icon={ifClass(block, "task")?.icon} status={status} />
             {block.title === undefined ? null : (
               <span className="block-title">{oneLine(block.title)}</span>
             )}
@@ -549,8 +546,8 @@ export function BlockFrame({
           nextRun={
             approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun, undefined) : null
           }
-          switching={view.class === "credential" && view.credential?._tag === "Switching"}
-          noun={view.class === "credential" ? view.targetNoun : undefined}
+          switching={credentialOf(view)?._tag === "Switching"}
+          noun={ifClass(view, "credential")?.targetNoun}
           say={setSaid}
         />
       )}
@@ -610,7 +607,7 @@ export function BlockFrame({
                   instruction={instructionOf(view)}
                   fields={fields}
                   drawnAbove={
-                    block.class === "task" && shown?.viewData !== undefined ? (
+                    ifClass(block, "task") !== undefined && shown?.viewData !== undefined ? (
                       <InstructedView
                         block={block}
                         view={view}
@@ -769,7 +766,7 @@ function messageOf(
   runbook: string,
   session: string,
 ): ReactNode | undefined {
-  const messages = block.class === "task" ? block.messages : undefined
+  const messages = ifClass(block, "task")?.messages
   const prop = messages === undefined ? undefined : messagePropFor(messages, status)
   const { props } = block
   if (prop === undefined || !Predicate.isObjectOrArray(props)) return undefined
@@ -1170,7 +1167,7 @@ function TargetWaited({
   const row =
     state?._tag === "Ready" ? state.reach?.find((candidate) => candidate.role === role) : undefined
   const why = row === undefined ? undefined : whyUnreached(row.status)
-  const noun = (view?.class === "credential" ? view.targetNoun?.one : undefined) ?? "target"
+  const noun = ifClass(view, "credential")?.targetNoun?.one ?? "target"
   return `to reach the ${row?.label ?? role} ${noun}${why === undefined ? "" : `, ${why}`}`
 }
 
@@ -1206,12 +1203,12 @@ function Foot({
 }) {
   const { id } = block
   const logs = useRef<LogViewHandle>(null)
-  const scriptFiles = block.class === "task" ? (block.scriptFiles ?? []) : []
-  const task = block.class === "task" && view?.class === "task" ? view : undefined
+  const taskBlock = ifClass(block, "task")
+  const scriptFiles = taskBlock?.scriptFiles ?? []
+  const task = taskBlock === undefined ? undefined : ifClass(view, "task")
   const log =
-    block.class === "task" &&
     task !== undefined &&
-    (block.effects.includes("process") || (task.log?.total ?? 0) > 0)
+    (taskBlock?.effects.includes("process") === true || (task.log?.total ?? 0) > 0)
   if (task === undefined && (id === undefined || scriptFiles.length === 0)) return null
   const quiet = holdsSize(block)
   return (
@@ -1233,7 +1230,7 @@ function Foot({
       {task === undefined ? null : (
         <Outputs
           outputs={task.outputs}
-          startsFolded={block.class === "task" && block.folds?.includes("outputs") === true}
+          startsFolded={taskBlock?.folds?.includes("outputs") === true}
           holdsRoom={quiet}
           fromEarlierRun={task.fromEarlierRun === true}
         />
@@ -1369,8 +1366,8 @@ function Body({
         </Own>
       </div>
     )
-  const form = view?.class === "form" ? view : undefined
-  const task = view?.class === "task" ? view : undefined
+  const form = ifClass(view, "form")
+  const task = ifClass(view, "task")
   const ownFields = form?.fields ?? task?.fields
   const findings = task?.findings ?? foldedFor
   const own =
@@ -1451,7 +1448,7 @@ function Body({
       )
     }
     case "credential": {
-      const credential = view?.class === "credential" ? view : undefined
+      const credential = ifClass(view, "credential")
       return (
         <div className="block-body">
           {children}

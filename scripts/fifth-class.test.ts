@@ -32,10 +32,15 @@ const TEST_SUPPORT = /\.test\.tsx?$|\/test-utils\//
 const isTestSupport = (file: string): boolean =>
   TEST_SUPPORT.test(file) && !CHECKED_TEST_SUPPORT.has(file)
 
-/** Each choice by class, by its file and declaration: no check finds one that leaves the rest to an else, so each is listed by hand. */
+/** Each choice by class, by its file and declaration: a fifth class must fail the typecheck in each. */
 const CHOICES = [
   ["packages/core/src/document/parse.ts", "classTakes"],
   ["packages/core/src/document/parse.ts", "onlyShows"],
+  ["packages/core/src/document/parse.ts", "nodeOf"],
+  ["packages/core/src/document/parse.ts", "showConditionOf"],
+  ["packages/core/src/document/parse.ts", "wantsPageRepository"],
+  ["packages/core/src/document/parse.ts", "isSignIn"],
+  ["packages/core/src/stepCount.ts", "saysIfDone"],
   ["packages/cli/src/testFile.ts", "asksOf"],
   ["packages/cli/src/testRun.ts", "runsNothing"],
   ["packages/cli/src/testRun.ts", "mayHaveLog"],
@@ -47,6 +52,8 @@ const CHOICES = [
   ["blocks/core/registry.ts", "effectsOf"],
   ["blocks/core/registry.ts", "suggestsOf"],
   ["blocks/core/registry.ts", "outputDeclsOf"],
+  ["blocks/core/registry.ts", "ownFieldsOf"],
+  ["blocks/core/registry.ts", "viewDataOf"],
   ["blocks/core/registry.ts", "viewPropsSchema"],
   ["packages/core/src/engine/protocol.ts", "waitsForTrust"],
   ["packages/core/src/engine/byClass.ts", "runNeedsInputOf"],
@@ -68,8 +75,12 @@ const CHOICES = [
   ["packages/core/src/engine/session.ts", "filledProps"],
   ["packages/core/src/engine/session.ts", "statusOf"],
   ["packages/core/src/engine/session.ts", "decideStatus"],
+  ["packages/core/src/engine/session.ts", "documentViewOf"],
+  ["packages/core/src/engine/session.ts", "summaryOf"],
   ["packages/app-renderer/src/frame.tsx", "drawsOwnViewAlone"],
   ["packages/app-renderer/src/frame.tsx", "showsBlockersAtActions"],
+  ["packages/app-renderer/src/following.ts", "runKindOf"],
+  ["packages/app-renderer/src/opening.ts", "notSignIn"],
 ] as const
 
 const FIFTH_CLASS_CONTRACT: ReadonlyArray<readonly [string, string, string]> = [

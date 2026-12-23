@@ -61,6 +61,7 @@ import type {
 } from "@runbooks/blocks-core/contract"
 import {
   BLOCK_ENV,
+  ifClass,
   LookupFailed,
   nestedMarkdownKey,
   PropError,
@@ -81,6 +82,7 @@ import {
   cosmeticPropsOf,
   lookupOf,
   markdownPropsOf,
+  ownFieldsOf,
   type Registry,
   scriptSourcesOf,
   shownPropsOf,
@@ -1256,7 +1258,7 @@ const stillReadForm = (
   patterns: PatternScope,
 ): Effect.Effect<ReadonlyArray<FoundError>> => {
   const { block, readable } = node
-  const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
+  const fields = ownFieldsOf(block)
   if (readable === undefined || fields === undefined) return Effect.succeed([])
   return Effect.map(
     readForm(
@@ -1346,8 +1348,11 @@ function withOutputFields(
   return { node: read.node, form: Option.none(), props: Option.none(), problems }
 }
 
+const configuredAs = <C extends BlockNode["class"]>(node: BlockNode, only: C) =>
+  node._tag === "Configured" ? ifClass(node, only) : undefined
+
 const inheritsFields = (node: BlockNode): boolean =>
-  node._tag === "Configured" && node.class === "task" && node.block.inheritsFields === true
+  configuredAs(node, "task")?.block.inheritsFields === true
 
 const lookupOrder = <A>(node: BlockNode, own: A, named: ReadonlyArray<A>): ReadonlyArray<A> =>
   inheritsFields(node) ? [own, ...named] : [...named, own]
@@ -1744,8 +1749,8 @@ function documentViewOf(
       const { title, description, autoCollapse } = node.shared
       const descriptionTree = descriptionTreeOf(node, description, blockMarkdownTree)
       const { block } = node
-      const noun =
-        block.class === "display" && topLevel.has(node.index) ? block.page?.noun : undefined
+      const noun = topLevel.has(node.index) ? ifClass(block, "display")?.page?.noun : undefined
+      const icon = ifClass(block, "task")?.icon
       const placed = {
         index: node.index,
         tag: node.tag,
@@ -1754,7 +1759,7 @@ function documentViewOf(
         ...(node.idAsWritten === undefined || node.idAsWritten === node.id
           ? {}
           : { idAsWritten: node.idAsWritten }),
-        ...(block.class === "task" && block.icon !== undefined ? { icon: block.icon } : {}),
+        ...(icon === undefined ? {} : { icon }),
         span: node.span,
         ...(title === undefined ? {} : { title }),
         ...(description === undefined ? {} : { description }),
@@ -1955,7 +1960,7 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
         templates,
         reads,
         readsOutputs,
-        envOutputs: node.class === "task" ? envOutputs(node.shared.env ?? {}) : new Map(),
+        envOutputs: envOutputs(ifClass(node, "task")?.shared.env ?? {}),
         readsOutsideState: outside.has(node.index),
         runnable: runnableOf(node),
         formOutputs: formOutputsOf(node),
@@ -1965,10 +1970,11 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
 }
 
 function walkedBy(node: BlockNode): ReadonlySet<BlockId> {
-  if (node._tag === "Misconfigured" || node.class !== "credential") return new Set()
+  const signIn = configuredAs(node, "credential")
+  if (signIn === undefined) return new Set()
   return new Set(
-    node.block
-      .request(node.props)
+    signIn.block
+      .request(signIn.props)
       .detect.flatMap((source) => (source.kind === "outputs" ? [source.from] : [])),
   )
 }
@@ -1978,17 +1984,16 @@ interface ConfiguredCredential extends PlacedSlot {
 }
 
 function credentialSlotsOf(slots: ReadonlyArray<Slot>): ReadonlyArray<ConfiguredCredential> {
-  return slots.flatMap(({ node, index, id }) =>
-    node._tag === "Misconfigured" || node.class !== "credential"
+  return slots.flatMap(({ index, id, node: written }) => {
+    const node = configuredAs(written, "credential")
+    return node === undefined
       ? []
-      : [{ index, id, node, block: node.block, outputs: node.block.outputs(node.props) }],
-  )
+      : [{ index, id, node, block: node.block, outputs: node.block.outputs(node.props) }]
+  })
 }
 
 const signInNamesOf = (document: RunbookDocument): ReadonlySet<string> =>
-  new Set(
-    document.blocks.flatMap((node) => (node.class === "credential" ? node.block.envNames : [])),
-  )
+  new Set(document.blocks.flatMap(({ block }) => ifClass(block, "credential")?.envNames ?? []))
 
 interface RunbookCopy {
   readonly read: RunbookFolderRead | undefined
@@ -2057,11 +2062,13 @@ function holdRunbook(
 }
 
 function formOutputsOf(node: BlockNode): FormOutputDecls {
-  return node._tag === "Configured" && node.class === "form" ? node.block.outputs(node.props) : {}
+  const form = configuredAs(node, "form")
+  return form?.block.outputs(form.props) ?? {}
 }
 
-function runnableOf(node: BlockNode): Option.Option<Runnable> {
-  if (node._tag === "Misconfigured" || node.class !== "task") return Option.none()
+function runnableOf(written: BlockNode): Option.Option<Runnable> {
+  const node = configuredAs(written, "task")
+  if (node === undefined) return Option.none()
   const { block, props, shared } = node
   return Option.some({
     node,
@@ -3072,7 +3079,8 @@ const openSession = Effect.fnUntraced(function* (
 
   const givingForm = (index: number): Slot | undefined => {
     const slot = runbook.slotAt.get(index)
-    return slot?.node.class === "form" && outputsPublished(slot) !== undefined ? slot : undefined
+    if (slot === undefined || ifClass(slot.node, "form") === undefined) return undefined
+    return outputsPublished(slot) === undefined ? undefined : slot
   }
 
   const renderingRead = (slot: Slot): ReadonlyArray<Blocker> => {
@@ -3242,18 +3250,18 @@ const openSession = Effect.fnUntraced(function* (
   for (const slot of runbook.slots) {
     const record = recordAt(slot.index)
     const { form } = record
+    const isTask = ifClass(slot.node, "task") !== undefined
     const values = resume?.values.get(slot.id)
     if (values !== undefined && form !== undefined) form.now = resumeValues(form.now, values)
     const entered = resume?.entered.get(slot.id)
-    if (entered !== undefined && slot.node.class === "task")
-      record.entered = restoredEntered(entered)
+    if (entered !== undefined && isTask) record.entered = restoredEntered(entered)
     if (
       resume?.markedDone.has(slot.id) === true &&
       runbook.blockIndices.get(slot.id) === slot.index
     )
       record.markedDone = true
     const owned = resume?.owned.get(slot.id)
-    if (slot.node.class === "task") {
+    if (isTask) {
       const alone = resume?.ownedAlone.get(slot.id)
       if (alone !== undefined) record.wrote = wroteFromOwned(alone)
       if (owned?.agentChange === true)
@@ -3267,7 +3275,7 @@ const openSession = Effect.fnUntraced(function* (
     }
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
-    if (slot.node._tag === "Configured" && slot.node.class === "form" && form !== undefined)
+    if (configuredAs(slot.node, "form") !== undefined && form !== undefined)
       switch (saved._tag) {
         case "Submitted":
           form.submit = { state: "submitted", last: form.now, by: saved.startedBy }
@@ -3281,7 +3289,7 @@ const openSession = Effect.fnUntraced(function* (
         case "Failed":
           break
       }
-    if (slot.node.class === "task") {
+    if (isTask) {
       record.run = restoredRun(slot, saved, owned)
       record.wrote = restoredWrote(saved, owned)
     }
@@ -3629,7 +3637,7 @@ const openSession = Effect.fnUntraced(function* (
   const waitsOnlyForFields = (slot: Slot, { target, blocker }: Wait): boolean => {
     const form = formNowAt(slot.index)
     const read = slot.readsOutputs.find(({ index }) => index === target)
-    if (slot.node.class !== "form" || blocker.capability !== "run") return false
+    if (ifClass(slot.node, "form") === undefined || blocker.capability !== "run") return false
     if (form === undefined || read === undefined) return false
     const byFields = fieldOutputsOf(form).get(blocker.block)
     return (
@@ -3689,8 +3697,8 @@ const openSession = Effect.fnUntraced(function* (
     readonly signIn: ConfiguredCredential
     readonly wanted: ReadonlyArray<string>
   }> => {
-    const { node } = slot
-    if (node._tag === "Misconfigured" || node.class !== "task") return []
+    const node = configuredAs(slot.node, "task")
+    if (node === undefined) return []
     return (node.shared.envFrom ?? []).flatMap(({ id: block, needs }) => {
       const target = runbook.slots.find((candidate) => candidate.id === block)
       const signIn = target === undefined ? undefined : runbook.credentialSlotAt.get(target.index)
@@ -4161,7 +4169,7 @@ const openSession = Effect.fnUntraced(function* (
     formAt: (index: number) => Form | undefined,
   ): FormOutputs | undefined => {
     const given = outputsPublished(slot)
-    if (given === undefined || slot.node.class !== "form") return given
+    if (given === undefined || ifClass(slot.node, "form") === undefined) return given
     const form = formAt(slot.index)
     return form === undefined
       ? given
@@ -4329,7 +4337,8 @@ const openSession = Effect.fnUntraced(function* (
 
   const runsTaskAt = (index: number): boolean => {
     const slot = runbook.slotAt.get(index)
-    return slot?.node.class === "task" && statusOf(slot)?._tag === "Running"
+    if (slot === undefined || ifClass(slot.node, "task") === undefined) return false
+    return statusOf(slot)?._tag === "Running"
   }
 
   const showsByOwn = (index: number): boolean => runsTaskAt(index) || conditionMetAt(index)
@@ -4422,7 +4431,7 @@ const openSession = Effect.fnUntraced(function* (
     const follow = [index]
     for (let at = follow.pop(); at !== undefined; at = follow.pop()) {
       const node = runbook.document.blocks[at]
-      if (node === undefined || (at !== index && node.class !== "form")) continue
+      if (node === undefined || (at !== index && ifClass(node, "form") === undefined)) continue
       const next = [
         ...inputsReadBy(node, runbook.blockIndices).map((from) => from.index),
         ...(runbook.slotAt.get(at)?.readsOutputs ?? []).map((from) => from.index),
@@ -5066,10 +5075,7 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const readsAsSubmitted = (slot: Slot): boolean =>
-    instructionMode &&
-    slot.node.class === "form" &&
-    slot.node._tag === "Configured" &&
-    notReady(slot) === undefined
+    instructionMode && configuredAs(slot.node, "form") !== undefined && notReady(slot) === undefined
 
   const derivedOutputChanges = (): ReadonlyArray<EngineEvent> => {
     const sentTo = Array.from(valuesSentTo)
@@ -6023,7 +6029,7 @@ const openSession = Effect.fnUntraced(function* (
     })
 
   const walkReads = (slot: Slot) => {
-    const isForm = (index: number) => runbook.document.blocks[index]?.class === "form"
+    const isForm = (index: number) => ifClass(runbook.document.blocks[index], "form") !== undefined
     const places = new Set([
       ...valueSourcesOf(slot.node),
       ...slot.readsOutputs.map((from) => from.index).filter(isForm),
@@ -6939,11 +6945,11 @@ const openSession = Effect.fnUntraced(function* (
   )
 
   const taskSlot = (block: BlockId) =>
-    Effect.flatMap(byId(block), (slot) =>
-      slot.node.class === "task"
-        ? Effect.succeed(slot)
-        : Effect.fail(new WrongClass({ block, class: slot.node.class, expected: ["task"] })),
-    )
+    Effect.flatMap(byId(block), (slot) => {
+      if (ifClass(slot.node, "task") === undefined)
+        return Effect.fail(new WrongClass({ block, class: slot.node.class, expected: ["task"] }))
+      return Effect.succeed(slot)
+    })
 
   const formOrTaskSlot = (block: BlockId) =>
     Effect.flatMap(byId(block), (slot) => {
@@ -7264,11 +7270,12 @@ const openSession = Effect.fnUntraced(function* (
       ...(mayHide(slot.node) && hiddenAt(slot.index) ? { hidden: true as const } : {}),
       ...(records.get(slot.index)?.markedDone === true ? { markedDone: true as const } : {}),
     })
-    if (slot.node.class === "display") return { ...head, class: "display", ...tail(undefined) }
-    const status = lifecycleStatusOf(slot)
     const approval = approvalOf(slot.id)?.approval
     switch (slot.node.class) {
-      case "form":
+      case "display":
+        return { ...head, class: "display", ...tail(undefined) }
+      case "form": {
+        const status = lifecycleStatusOf(slot)
         return {
           ...head,
           class: "form",
@@ -7277,7 +7284,9 @@ const openSession = Effect.fnUntraced(function* (
           ...heldByFields(status),
           ...tail(status),
         }
+      }
       case "task": {
+        const status = lifecycleStatusOf(slot)
         const asking = askingOf(slot.id)
         return {
           ...head,
@@ -7289,7 +7298,8 @@ const openSession = Effect.fnUntraced(function* (
           ...tail(status),
         }
       }
-      case "credential":
+      case "credential": {
+        const status = lifecycleStatusOf(slot)
         return {
           ...head,
           class: "credential",
@@ -7297,6 +7307,7 @@ const openSession = Effect.fnUntraced(function* (
           ...(approval === undefined || isTaskApproval(approval) ? {} : { approval }),
           ...tail(status),
         }
+      }
     }
   }
 
@@ -7992,7 +8003,7 @@ const openSession = Effect.fnUntraced(function* (
         const slot = yield* byId(block)
         const refuse = (reason: LookupRefusal, message: string) =>
           new LookupRefused({ block, reason, message })
-        const declared = slot.node.class === "task" ? lookupOf(slot.node.block) : undefined
+        const declared = lookupOf(slot.node.block)
         if (declared === undefined)
           return yield* refuse("noLookup", `${block} has nothing to look up.`)
         const runnable = Option.getOrUndefined(slot.runnable)
@@ -8214,7 +8225,7 @@ const openSession = Effect.fnUntraced(function* (
             const asks = yield* asksApproval(origin, "RunBlock")
             const slot = yield* formOrTaskSlot(block)
             yield* forbidsChoice(slot)
-            if (slot.node.class === "form")
+            if (ifClass(slot.node, "form") !== undefined)
               return answer === undefined
                 ? yield* submit(slot, origin, nextRunVersion, wait)
                 : ({ _tag: "Refused", reason: { _tag: "NotOffered", offered: [] } } as const)
@@ -8577,7 +8588,7 @@ const openSession = Effect.fnUntraced(function* (
           yield* takenNow({ _tag: "ActOnCredential" })
           const asks = yield* asksApproval(origin, "ActOnCredential")
           const slot = yield* byId(block)
-          if (slot.node.class !== "credential")
+          if (ifClass(slot.node, "credential") === undefined)
             return yield* new WrongClass({
               block,
               class: slot.node.class,
