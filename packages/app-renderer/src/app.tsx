@@ -183,7 +183,13 @@ function Content({
       return <p className="asking">Asking the engine.</p>
     case "Welcome":
       return (
-        <Welcome engine={engine} openFromUrl={openFromUrl} onOpened={onOpened} version={version} />
+        <Welcome
+          engine={engine}
+          requests={requests}
+          openFromUrl={openFromUrl}
+          onOpened={onOpened}
+          version={version}
+        />
       )
     case "Runbook":
       return (

@@ -11,6 +11,7 @@ import {
 } from "@runbooks/core/protocol"
 import { ScriptText } from "../scriptText.tsx"
 import { ago } from "./ago.ts"
+import type { SessionRequests } from "./requests.ts"
 import { listing, resuming } from "./savedSessions.ts"
 
 type Listed =
@@ -24,36 +25,46 @@ type Listed =
 
 export function RecentSessionsList({
   engine,
+  requests,
   onOpened,
 }: {
   readonly engine: EngineClient
+  readonly requests: SessionRequests
   readonly onOpened: (session: SessionId) => void
 }) {
   const [listed, setListed] = useState<Listed>({ _tag: "Loading" })
   const [opening, setOpening] = useState<SessionId | undefined>(undefined)
   const [said, setSaid] = useState<string | undefined>(undefined)
   useEffect(() => {
-    const fiber = Effect.runFork(
-      listing(engine).pipe(
-        Effect.flatMap((result) =>
-          Effect.sync(() =>
-            setListed(
-              "_tag" in result
-                ? result
-                : {
-                    _tag: "Listed",
-                    sessions: recentSessionsOf(result.sessions),
-                    now: Date.now(),
-                  },
-            ),
-          ),
+    const read = () =>
+      Effect.runFork(
+        Effect.flatMap(listing(engine), (result) =>
+          Effect.sync(() => {
+            const now = Date.now()
+            setListed((before) => {
+              if (!("_tag" in result)) return { _tag: "Listed", sessions: result.sessions, now }
+              return before._tag === "Listed" ? before : result
+            })
+          }),
         ),
-      ),
-    )
-    return () => fiber.interruptUnsafe()
-  }, [engine])
-  if (listed._tag === "Loading" || (listed._tag === "Listed" && listed.sessions.length === 0))
-    return null
+      )
+    let fiber = read()
+    const unlisten = requests.onSessionDeleted((deleted) => {
+      fiber.interruptUnsafe()
+      setListed((before) =>
+        before._tag === "Listed"
+          ? { ...before, sessions: before.sessions.filter(({ session }) => session !== deleted) }
+          : before,
+      )
+      fiber = read()
+    })
+    return () => {
+      unlisten()
+      fiber.interruptUnsafe()
+    }
+  }, [engine, requests])
+  const recent = listed._tag === "Listed" ? recentSessionsOf(listed.sessions) : []
+  if (listed._tag === "Loading" || (listed._tag === "Listed" && recent.length === 0)) return null
   if (listed._tag === "Said")
     return (
       <p role="alert" className="welcome-said">
@@ -80,7 +91,7 @@ export function RecentSessionsList({
     <section className="welcome-recent" aria-labelledby="welcome-recent-heading">
       <h2 id="welcome-recent-heading">Recent sessions</h2>
       <ul>
-        {listed.sessions.map((session) => (
+        {recent.map((session) => (
           <li key={session.session}>
             <button
               type="button"
