@@ -21,7 +21,7 @@ interface DataContents {
   readonly "data-contents"?: ContentsPlace
 }
 
-export function ContentsMenu({
+export function OpensContents({
   place,
   children,
 }: {
@@ -54,7 +54,7 @@ export function HeaderContentsButton() {
 function WordsButton() {
   const button = usePassesFocusOn(".header-contents")
   return (
-    <ContentsMenu place="header">
+    <OpensContents place="header">
       <button
         ref={button}
         type="button"
@@ -64,12 +64,12 @@ function WordsButton() {
         <List aria-hidden />
         <span className="header-contents-word">Contents</span>
       </button>
-    </ContentsMenu>
+    </OpensContents>
   )
 }
 
 export function HeaderContents({ children }: { readonly children: ReactElement }) {
-  return <ContentsMenu place="header">{children}</ContentsMenu>
+  return <OpensContents place="header">{children}</OpensContents>
 }
 
 const NEVER = () => () => {}

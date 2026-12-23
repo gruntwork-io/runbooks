@@ -9,7 +9,7 @@ import {
   HeaderContents,
   HeaderContentsButton,
   useContentsShortcut,
-} from "./contents/contentsMenu.tsx"
+} from "./contents/contentsButtons.tsx"
 import { FilesButton } from "./files/filesButton.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useDocument, useOpening } from "./following.ts"

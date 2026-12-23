@@ -10,7 +10,7 @@ import {
 import { FIND_IGNORE } from "../find/matches.ts"
 import { useOpening } from "../following.ts"
 import type { WindowCommands } from "../palette/windowCommands.ts"
-import { contentsTip } from "./contentsMenu.tsx"
+import { contentsTip } from "./contentsButtons.tsx"
 import { ContentsRows } from "./contentsRows.tsx"
 import { rowIn, useKeptFocus } from "./keptFocus.ts"
 

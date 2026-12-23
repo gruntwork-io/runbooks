@@ -10,8 +10,8 @@ const { act, cleanup, fireEvent, render, screen } = await import("@testing-libra
 const { userEvent } = await import("@testing-library/user-event")
 const { makeWindowCommands, WindowCommandsContext } = await import("../palette/windowCommands.ts")
 const { onMac } = await import("../palette/shortcut.ts")
-const { ContentsMenu, HeaderContentsButton, useContentsShortcut } =
-  await import("./contentsMenu.tsx")
+const { OpensContents, HeaderContentsButton, useContentsShortcut } =
+  await import("./contentsButtons.tsx")
 afterEach(cleanup)
 
 const CHAPTER: ContentsRow = {
@@ -66,9 +66,9 @@ function open(stands: PanelStands | undefined = "away") {
   render(
     <WindowCommandsContext value={commands}>
       <input aria-label="Field" />
-      <ContentsMenu place="bar">
+      <OpensContents place="bar">
         <button type="button">Bar</button>
-      </ContentsMenu>
+      </OpensContents>
       <HeaderContentsButton />
       <Shortcut commands={commands} />
     </WindowCommandsContext>,

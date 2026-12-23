@@ -16,7 +16,7 @@ import { type DocumentView, framedBlocksIn, markedOneLine } from "@runbooks/core
 import { Button } from "@runbooks/ui/button"
 import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
 import { pageOf } from "./byClass.ts"
-import { ContentsMenu } from "./contents/contentsMenu.tsx"
+import { OpensContents } from "./contents/contentsButtons.tsx"
 import { PanelStandsContext } from "./contents/open.ts"
 import { capitalized, pageNameOf } from "./contents/rows.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
@@ -380,12 +380,12 @@ function PageBar({
 function ContentsButton() {
   if (useContext(PanelStandsContext) === "beside") return null
   return (
-    <ContentsMenu place="bar">
+    <OpensContents place="bar">
       <Button type="button" variant="ghost" size="sm" className="page-contents h-8 gap-1.5">
         <List aria-hidden="true" />
         <span className="page-contents-text">Contents</span>
       </Button>
-    </ContentsMenu>
+    </OpensContents>
   )
 }
 

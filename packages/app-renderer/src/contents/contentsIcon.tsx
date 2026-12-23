@@ -1,7 +1,7 @@
 import { PanelLeftOpen } from "lucide-react"
 import { useContext } from "react"
 import { WindowCommandsContext } from "../palette/windowCommands.ts"
-import { contentsTip } from "./contentsMenu.tsx"
+import { contentsTip } from "./contentsButtons.tsx"
 import { PanelStandsContext } from "./open.ts"
 
 /** Where the panel would be, while it isn't. It stays under the panel, for the focus to go back to. */
