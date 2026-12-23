@@ -262,3 +262,5 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - A `<Template>` renders a `float` field given a whole number, such as `default: 2.0` or a typed `5`. The render failed, saying the value isn't valid for type `float`.
 - The trust notice says that a script named like something built into JavaScript, such as `constructor` or `toString`, was added or removed since you trusted the runbook, where it said changed.
 - A value set in a field named `constructor` waits until it has rendered before it is answered, as in any other field.
+- In the form of a map with an `x-schema`, a key named `constructor` that you leave empty is left out of the entry. A piece of code was saved as its value.
+- In the app, a script gets a variable named `__proto__` that is set where Runbooks starts. It was left out.

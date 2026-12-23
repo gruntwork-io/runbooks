@@ -3,13 +3,11 @@ import { Environment } from "@runbooks/core/services/Environment"
 import type { EnvironmentShape } from "@runbooks/core/services/Environment"
 
 function filterStringValues(env: NodeJS.ProcessEnv): Record<string, string> {
-  const result: Record<string, string> = {}
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value === "string") {
-      result[key] = value
-    }
-  }
-  return result
+  return Object.fromEntries(
+    Object.entries(env).flatMap(([key, value]) =>
+      typeof value === "string" ? [[key, value] as const] : [],
+    ),
+  )
 }
 
 export function scriptEnvironment(

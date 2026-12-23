@@ -1,4 +1,4 @@
-import { Effect, Schema, Struct } from "effect"
+import { Effect, Predicate, Schema, Struct } from "effect"
 import type { Rpc } from "effect/rpc"
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import { fitPlan } from "@runbooks/core/domain/plan/summary"
@@ -79,7 +79,7 @@ const AgentEventPage = EventPage.mapFields((fields) => ({
 export const markedJson = (json: unknown): unknown => {
   if (typeof json === "string") return markedInvisible(json)
   if (Array.isArray(json)) return json.map(markedJson)
-  if (typeof json !== "object" || json === null) return json
+  if (!Predicate.isObjectOrArray(json)) return json
   const taken = new Set<string>()
   return Object.fromEntries(
     Object.entries(json).map(([key, value]) => {
