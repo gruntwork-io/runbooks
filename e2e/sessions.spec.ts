@@ -13,6 +13,7 @@ import {
   trust,
   INSECURE_SESSION_KEY,
   dialogPicks,
+  sizeWindow,
 } from "./fixtures.ts"
 
 const RUNBOOK = `# Session runbook
@@ -715,6 +716,193 @@ test.describe("Saved sessions", () => {
       await expect(start).toBeVisible()
       await expect(recent).toHaveCount(0)
       await expect.poll(openRecent).toEqual(["No Recent Sessions"])
+    } finally {
+      await app.close()
+    }
+  })
+
+  async function savedSessions(launched: Launched, count: number): Promise<string[]> {
+    const { app, page } = launched
+    await expectRunbook(page)
+    const names = [await sessionName(page)]
+    while (names.length < count) {
+      await resetFromMenu(launched)
+      await expect(page.getByTestId("session-name")).not.toHaveText(names[0]!)
+      names.unshift(await sessionName(page))
+      await expectRunbook(page)
+    }
+    await clickMenuItem(app, ["File", "Close Runbook"])
+    await expect(page.getByRole("region", { name: "Recent sessions" })).toBeVisible()
+    return names
+  }
+
+  async function chooseFromMenu(page: Page, item: string | RegExp) {
+    await page.getByRole("button", { name: "Menu" }).focus()
+    await page.keyboard.press("Enter")
+    await page.getByRole("menuitem", { name: item }).focus()
+    await page.keyboard.press("Enter")
+  }
+
+  async function holdEnter(page: Page, until: () => Promise<void>) {
+    for (let i = 0; i < 3; i++) await page.keyboard.down("Enter")
+    await until()
+    for (let i = 0; i < 3; i++) await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+  }
+
+  async function deleteByKeyboard(dialog: Locator, name: string) {
+    const page = dialog.page()
+    await dialog.getByRole("button", { name: `Delete ${name}` }).focus()
+    await page.keyboard.press("Enter")
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused()
+    await page.keyboard.press("Shift+Tab")
+    await holdEnter(page, () => expect(sessionButton(dialog, name)).toHaveCount(0))
+  }
+
+  test("the keyboard keeps its place through the Sessions dialog's deletes, and goes back to the Menu button", async ({
+    launch,
+  }) => {
+    const launched = await launcher(launch)(terminalDir("project"), [runbookDir])
+    const { page } = launched
+    try {
+      const [first, second, third, fourth] = await savedSessions(launched, 4)
+      const menu = page.getByRole("button", { name: "Menu" })
+      const dialog = page.getByRole("dialog", { name: "Sessions" })
+      const filter = dialog.getByRole("searchbox", { name: "Filter sessions" })
+      const bin = (name: string) => dialog.getByRole("button", { name: `Delete ${name}` })
+
+      await chooseFromMenu(page, "Switch Session…")
+      await expect(filter).toBeFocused()
+      for (let i = 0; i < 4; i++) await page.keyboard.press("Tab")
+      await expect(bin(second!)).toBeFocused()
+      await page.keyboard.press("Enter")
+      const cancel = dialog.getByRole("button", { name: "Cancel" })
+      await expect(cancel).toBeFocused()
+      await expect(cancel).toHaveAccessibleDescription("Delete it? Its files go to the trash.")
+      await page.keyboard.press("Enter")
+      await expect(bin(second!)).toBeFocused()
+
+      await deleteByKeyboard(dialog, second!)
+      await expect(sessionButton(dialog, third!)).toBeFocused()
+      await expect(dialog).toBeVisible()
+
+      await deleteByKeyboard(dialog, fourth!)
+      await expect(sessionButton(dialog, third!)).toBeFocused()
+      await deleteByKeyboard(dialog, third!)
+      await expect(sessionButton(dialog, first!)).toBeFocused()
+      await deleteByKeyboard(dialog, first!)
+      await expect(filter).toBeFocused()
+      await expect(dialog.getByText("No saved sessions yet.")).toBeVisible()
+
+      await page.keyboard.press("Escape")
+      await expect(dialog).toHaveCount(0)
+      await expect(menu).toBeFocused()
+    } finally {
+      await launched.app.close()
+    }
+  })
+
+  test("every dialog the Menu opens gives the focus back to the Menu button, and the key that chose it does nothing in it", async ({
+    launch,
+  }) => {
+    const launched = await launcher(launch)(terminalDir("project"), [runbookDir])
+    const { page } = launched
+    try {
+      await expectRunbook(page)
+      const name = await sessionName(page)
+      const wait = blockOf(page, "wait")
+      await wait.getByRole("button", { name: "Run", exact: true }).click()
+      await expect(wait.getByLabel("Log output", { exact: true })).toContainText("waiting", {
+        timeout: 30_000,
+      })
+      const menu = page.getByRole("button", { name: "Menu" })
+      for (const [item, role, title] of [
+        [/^Command Palette…/, "dialog", "Command Palette"],
+        ["Switch Session…", "dialog", "Sessions"],
+        ["Custom CA Certificate…", "dialog", "Custom CA Certificate"],
+        ["AI Agent Access…", "dialog", "AI Agent Access"],
+        ["Reset Session", "alertdialog", "Stop the running script?"],
+      ] as const) {
+        const dialog = page.getByRole(role, { name: title })
+        await menu.focus()
+        await page.keyboard.press("Enter")
+        await page.getByRole("menuitem", { name: item }).focus()
+        await holdEnter(page, () => expect(dialog).toBeVisible())
+        await expect(dialog).toBeVisible()
+        await expect(page.getByRole("dialog").or(page.getByRole("alertdialog"))).toHaveCount(1)
+        await page.keyboard.press("Escape")
+        await expect(dialog).toHaveCount(0)
+        await expect(menu).toBeFocused()
+      }
+      await expect(page.getByTestId("session-name")).toHaveText(name)
+    } finally {
+      await launched.app.close()
+    }
+  })
+
+  test("a recent session deleted from the dialog leaves the keyboard on the row that took its place, else on the start screen's first button", async ({
+    launch,
+  }) => {
+    const launched = await launcher(launch)(terminalDir("project"), [runbookDir])
+    const { app, page } = launched
+    try {
+      const [first, second] = await savedSessions(launched, 2)
+      const rows = page.getByRole("region", { name: "Recent sessions" }).getByRole("button")
+      const dialog = page.getByRole("dialog", { name: "Sessions" })
+      const deleteFirst = async (name: string) => {
+        await rows.first().focus()
+        await clickMenuItem(app, ["File", "Switch Session…"])
+        await deleteByKeyboard(dialog, name)
+        await page.keyboard.press("Escape")
+        await expect(dialog).toHaveCount(0)
+      }
+      await deleteFirst(first!)
+      await expect(rows).toHaveCount(1)
+      await expect(rows.first()).toContainText(second!)
+      await expect(rows.first()).toBeFocused()
+
+      await deleteFirst(second!)
+      await expect(page.locator(".welcome button").first()).toBeFocused()
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("a session name as long as the app allows is cut in Recent sessions, and the smallest window doesn't scroll sideways", async ({
+    launch,
+  }) => {
+    const named = path.join(tmpDir, "deploy-the-payments-service-to-production")
+    fs.cpSync(runbookDir, named, { recursive: true })
+    const launched = await launcher(launch)(terminalDir("project"), [named])
+    const { app, page } = launched
+    try {
+      await expectRunbook(page)
+      const long = "w".repeat(63)
+      await page.getByTestId("session-name").click()
+      const field = page.getByRole("textbox", { name: "Session name" })
+      await field.fill(long)
+      await field.press("Enter")
+      await expect(page.getByTestId("session-name")).toHaveText(long)
+      await clickMenuItem(app, ["File", "Close Runbook"])
+      const row = page.getByRole("region", { name: "Recent sessions" }).getByRole("button")
+      await expect(row).toBeVisible()
+      await sizeWindow(app, page, 1024, 600)
+      const sideways = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll("*")]
+            .filter(
+              (element) =>
+                element.scrollWidth > element.clientWidth &&
+                /auto|scroll/.test(getComputedStyle(element).overflowX),
+            )
+            .map((element) => element.className),
+        )
+      expect(await sideways()).toEqual([])
+      expect((await row.boundingBox())!.width).toBeLessThanOrEqual(512)
+      await expect(row).toHaveAttribute(
+        "title",
+        new RegExp(`^deploy-the-payments-service-to-production \\(${long}\\)\n`),
+      )
     } finally {
       await app.close()
     }

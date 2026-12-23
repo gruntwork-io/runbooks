@@ -1,6 +1,6 @@
 import { DateTime, Effect } from "effect"
 import { Clock } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   type EngineClient,
   markedOneLine,
@@ -9,6 +9,7 @@ import {
   type SavedSessionSummary,
   type SessionId,
 } from "@runbooks/core/protocol"
+import { ignoreHeldKey } from "../heldKey.ts"
 import { ScriptText } from "../scriptText.tsx"
 import { ago } from "./ago.ts"
 import type { SessionRequests } from "./requests.ts"
@@ -23,6 +24,20 @@ type Listed =
     }
   | { readonly _tag: "Said"; readonly message: string }
 
+const ROWS = ".welcome-recent button"
+
+export const recentPlaceOf = (element: Element | null): number | undefined => {
+  const at = [...document.querySelectorAll(ROWS)].findIndex((row) => row === element)
+  return at < 0 ? undefined : at
+}
+
+export const focusRecentPlace = (place: number): void => {
+  const rows = document.querySelectorAll<HTMLElement>(ROWS)
+  const next =
+    rows[Math.min(place, rows.length - 1)] ?? document.querySelector<HTMLElement>(".welcome button")
+  next?.focus({ preventScroll: true })
+}
+
 export function RecentSessionsList({
   engine,
   requests,
@@ -34,7 +49,16 @@ export function RecentSessionsList({
 }) {
   const [listed, setListed] = useState<Listed>({ _tag: "Loading" })
   const [opening, setOpening] = useState<SessionId | undefined>(undefined)
-  const [said, setSaid] = useState<string | undefined>(undefined)
+  const [said, setSaid] = useState<
+    { readonly session: SessionId; readonly message: string } | undefined
+  >(undefined)
+  const placeLost = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    const place = placeLost.current
+    if (place === undefined) return
+    placeLost.current = undefined
+    focusRecentPlace(place)
+  })
   useEffect(() => {
     const read = () =>
       Effect.runFork(
@@ -51,6 +75,12 @@ export function RecentSessionsList({
     let fiber = read()
     const unlisten = requests.onSessionDeleted((deleted) => {
       fiber.interruptUnsafe()
+      const focused = document.activeElement
+      if (focused?.closest("li")?.dataset["session"] === deleted) {
+        placeLost.current = recentPlaceOf(focused)
+        ignoreHeldKey()
+      }
+      setSaid((before) => (before?.session === deleted ? undefined : before))
       setListed((before) =>
         before._tag === "Listed"
           ? { ...before, sessions: before.sessions.filter(({ session }) => session !== deleted) }
@@ -81,7 +111,7 @@ export function RecentSessionsList({
           Effect.sync(() => {
             setOpening(undefined)
             if (result._tag === "Switched") onOpened(result.session)
-            else setSaid(result.message)
+            else setSaid({ session: target.session, message: result.message })
           }),
         ),
       ),
@@ -92,11 +122,11 @@ export function RecentSessionsList({
       <h2 id="welcome-recent-heading">Recent sessions</h2>
       <ul>
         {recent.map((session) => (
-          <li key={session.session}>
+          <li key={session.session} data-session={session.session}>
             <button
               type="button"
               disabled={opening !== undefined}
-              title={markedOneLine(session.path)}
+              title={`${markedOneLine(runbookNameOf(session.path))} (${session.name})\n${markedOneLine(session.path)}`}
               onClick={() => open(session)}
             >
               <Clock aria-hidden />
@@ -113,7 +143,7 @@ export function RecentSessionsList({
       </ul>
       {said === undefined ? null : (
         <p role="alert" className="welcome-said">
-          {said}
+          {said.message}
         </p>
       )}
     </section>

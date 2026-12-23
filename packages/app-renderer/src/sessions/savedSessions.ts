@@ -42,6 +42,27 @@ export function groupByRunbook(
   return ordered
 }
 
+type Row = Pick<SavedSessionSummary, "session" | "open" | "runbookFound">
+
+export interface FocusTarget {
+  readonly session: SessionId
+  readonly part: "row" | "bin"
+}
+
+const targetOf = ({ session, open, runbookFound }: Row): FocusTarget | undefined =>
+  open ? undefined : { session, part: runbookFound ? "row" : "bin" }
+
+export function focusAfterDelete(
+  rows: ReadonlyArray<Row>,
+  deleted: SessionId,
+): FocusTarget | undefined {
+  const at = rows.findIndex(({ session }) => session === deleted)
+  if (at < 0) return undefined
+  return [...rows.slice(at + 1), ...rows.slice(0, at).reverse()]
+    .map(targetOf)
+    .find((target) => target !== undefined)
+}
+
 export interface Said {
   readonly _tag: "Said"
   readonly message: string

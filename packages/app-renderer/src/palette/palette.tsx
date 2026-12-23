@@ -19,6 +19,7 @@ import {
 } from "@runbooks/ui/command"
 import { FIND_BAR_WAITS } from "../find/findBar.tsx"
 import { FIND_IGNORE } from "../find/matches.ts"
+import { sendKey } from "../heldKey.ts"
 import { type Choices, COMMAND_GROUPS, type PaletteCommand, type Search } from "./commands.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
@@ -151,7 +152,7 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
   // cmdk can leave no row highlighted. From the input, window listeners don't read it as scrolling.
   useEffect(() => {
     if (listRef.current?.querySelector(HIGHLIGHTED)) return
-    inputRef.current?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }))
+    if (inputRef.current !== null) sendKey(inputRef.current, "Home")
   })
 
   // A frame later, after cmdk's own scrolling.

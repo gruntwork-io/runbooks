@@ -12,6 +12,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
+import { ignoreHeldKey } from "../heldKey.ts"
 import {
   type Action,
   AUTO_ACCEPT_NAME,
@@ -49,15 +50,14 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
           if (then === undefined) return
           afterClose.current = undefined
           event.preventDefault()
+          ignoreHeldKey()
+          button.current?.focus({ preventScroll: true })
           then()
         }}
       >
         <DropdownMenuItem
           onSelect={() => {
-            afterClose.current = () => {
-              button.current?.focus({ preventScroll: true })
-              commands.setPalette(true)
-            }
+            afterClose.current = () => commands.setPalette(true)
           }}
         >
           <SquareTerminal className="size-4" />

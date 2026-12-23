@@ -3,7 +3,47 @@ import { Effect, Exit, Fiber, Schema } from "effect"
 import { type EngineClient, SavedSessionSummary, SessionId } from "@runbooks/core/protocol"
 import { type EngineBridge, makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
-import { groupByRunbook, scriptRunning } from "./savedSessions.ts"
+import { focusAfterDelete, groupByRunbook, scriptRunning } from "./savedSessions.ts"
+
+const rowOf = (name: string, fields: { open?: boolean; runbookFound?: boolean } = {}) => ({
+  session: Schema.decodeSync(SessionId)(name),
+  open: false,
+  runbookFound: true,
+  ...fields,
+})
+
+describe("where the focus goes after a delete", () => {
+  const after = (rows: ReadonlyArray<ReturnType<typeof rowOf>>, deleted: string) => {
+    const to = focusAfterDelete(rows, Schema.decodeSync(SessionId)(deleted))
+    return to === undefined ? "filter" : `${to.session} ${to.part}`
+  }
+  const [a, b, c, d] = [rowOf("a"), rowOf("b"), rowOf("c"), rowOf("d")]
+
+  it.each([
+    ["the row that takes its place, across headings", [a, b, c], "a", "b row"],
+    ["the row before the last one", [a, b, c], "c", "b row"],
+    ["the filter once the list is empty", [a], "a", "filter"],
+    ["a row's bin when it can't be chosen", [a, rowOf("b", { runbookFound: false })], "a", "b bin"],
+    ["the row past the session on screen", [a, rowOf("b", { open: true }), c], "a", "c row"],
+    ["the row before when only that one is left", [a, b, rowOf("c", { open: true })], "b", "a row"],
+    [
+      "an earlier row past several that take neither",
+      [a, rowOf("b", { open: true }), c, rowOf("d", { open: true })],
+      "c",
+      "a row",
+    ],
+    ["the filter when no row takes either", [rowOf("a", { open: true }), b], "b", "filter"],
+    ["the filter for a row that isn't listed", [a, b], "d", "filter"],
+  ])("is %s", (_, rows, deleted, expected) => {
+    expect(after(rows, deleted)).toBe(expected)
+  })
+
+  it("leaves the list it was given as it was", () => {
+    const rows = [a, b, c, d]
+    after(rows, "c")
+    expect(rows).toEqual([a, b, c, d])
+  })
+})
 
 const at = "2026-11-29T10:00:00.000Z"
 const saved = (session: string, name: string, path: string) =>

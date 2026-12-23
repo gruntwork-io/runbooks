@@ -2,12 +2,24 @@
 import * as React from "react"
 
 import { Dialog, DialogContent, DialogPortal } from "./dialog.tsx"
+import { ignoreHeldKey } from "./held-key.ts"
 
 const inDialog = (element: Element | null): boolean =>
   element?.closest('[role="dialog"], [role="alertdialog"]') != null
 
 const onThePage = (element: Element | null): boolean =>
   element !== null && element !== document.body && element.isConnected
+
+let owed: Element | null = null
+
+// While a closed dialog still owes the focus to its opener, one in a dialog or nowhere is left over.
+function openerNow(): Element | null {
+  const focused = document.activeElement
+  const left = owed !== null && (!onThePage(focused) || inDialog(focused))
+  const opener = left ? owed : focused
+  owed = null
+  return opener
+}
 
 function AppModal({
   open = true,
@@ -23,7 +35,7 @@ function AppModal({
   readonly open?: boolean
   readonly onClose: () => void
   readonly backdrop?: string
-  readonly onFocusBack?: () => void
+  readonly onFocusBack?: (opener: HTMLElement | null) => void
 }) {
   const opener = React.useRef<Element | null>(null)
   const drawnOpen = React.useRef(open)
@@ -31,9 +43,12 @@ function AppModal({
   // A layout effect: Radix's focus scope moves focus in a render later, from its portal.
   React.useLayoutEffect(() => {
     drawnOpen.current = open
-    if (open) {
-      opener.current = document.activeElement
-      focusLeft.current = false
+    if (!open) return
+    opener.current = openerNow()
+    focusLeft.current = false
+    ignoreHeldKey()
+    return () => {
+      owed = opener.current
     }
   }, [open])
   return (
@@ -56,11 +71,13 @@ function AppModal({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
+          if (owed === opener.current) owed = null
           const focused = document.activeElement
           if (inDialog(focused) || (onThePage(focused) && !focusLeft.current)) return
-          if (onFocusBack !== undefined) onFocusBack()
-          else if (opener.current instanceof HTMLElement)
-            opener.current.focus({ preventScroll: true })
+          ignoreHeldKey()
+          const back = opener.current instanceof HTMLElement ? opener.current : null
+          if (onFocusBack !== undefined) onFocusBack(back)
+          else back?.focus({ preventScroll: true })
         }}
       >
         {children}
