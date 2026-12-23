@@ -555,7 +555,7 @@ test.describe("Saved sessions", () => {
       const notice = block.getByRole("region", { name: "This repository is on feature, not main" })
       await expect(notice).toBeVisible({ timeout: 30_000 })
       await expect(notice).toContainText(
-        "It was on main when this session was last saved. Run git checkout main in the repository, or clone again.",
+        "When last saved, this session had checked out main. Run git checkout main in the repository, or clone again.",
       )
       await expect(block.locator(".block-status")).toHaveText("Done")
       await expect(
