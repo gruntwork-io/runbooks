@@ -340,12 +340,12 @@ describe("GitPullRequest's words for its run", () => {
   it("are the button's: Create Pull Request, or Create Merge Request on GitLab", () => {
     const words = (p: Partial<GitPullRequestProps>) =>
       labelsOf(gitPullRequest, decodeProps({ title: "Open", repository: "infra", ...p }), new Map())
-    const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
+    const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request" }
     expect(words({})).toEqual(pullRequest)
     expect(words({ provider: "github" })).toEqual(pullRequest)
     expect(words({ provider: "gitlab" })).toEqual({
       run: "Create Merge Request",
-      running: "Creating Merge Request...",
+      running: "Creating Merge Request",
     })
   })
 

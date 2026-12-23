@@ -52,11 +52,11 @@ describe("GitHubPullRequest and GitLabMergeRequest", () => {
     }
     expect(words("GitHubPullRequest")).toEqual({
       run: "Create Pull Request",
-      running: "Creating Pull Request...",
+      running: "Creating Pull Request",
     })
     expect(words("GitLabMergeRequest")).toEqual({
       run: "Create Merge Request",
-      running: "Creating Merge Request...",
+      running: "Creating Merge Request",
     })
   })
 

@@ -228,7 +228,7 @@ export const gitPullRequest = defineTask({
   instruction: instructionOf,
   labels: (p) => {
     const { title } = formNoun(p.provider)
-    return { run: `Create ${title}`, running: `Creating ${title}...` }
+    return { run: `Create ${title}`, running: `Creating ${title}` }
   },
   shown: { props: ["provider"] },
   cosmetic: ["title"],

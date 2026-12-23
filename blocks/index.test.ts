@@ -284,6 +284,19 @@ describe("every task a pass leaves done", () => {
     }
     expect(seen.size).toBeGreaterThan(0)
   })
+
+  it("ends no label the window adds dots to, or draws on a button, in dots of its own, for each task in each block's testdata", async () => {
+    const seen = new Set<string>()
+    for (const { runbook, node, block } of await testdataBlocks()) {
+      if (block.class !== "task") continue
+      const labels = labelsOf(block, node.props, new Map())
+      if (labels === undefined) continue
+      seen.add(`${runbook}: ${node.tag} ${node.id}`)
+      for (const word of [labels.run, labels.running, labels.again, labels.reset])
+        expect(word ?? "", `${runbook}: ${node.tag} ${node.id}`).not.toMatch(/(\.|\u2026)\s*$/u)
+    }
+    expect(seen.size).toBeGreaterThan(0)
+  })
 })
 
 describe("every block's cosmetic props", () => {
