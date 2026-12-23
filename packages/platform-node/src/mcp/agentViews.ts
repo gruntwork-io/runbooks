@@ -1,4 +1,4 @@
-import { Effect, Schema, Struct } from "effect"
+import { Effect, Predicate, Schema, Struct } from "effect"
 import type { Rpc } from "effect/rpc"
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import { fitPlan } from "@runbooks/core/domain/plan/summary"
@@ -18,6 +18,7 @@ import {
   SessionView,
   ShownChanged,
   ShownView,
+  viewDataFits,
   ViewDataRead,
   ViewDataView,
 } from "@runbooks/core/protocol"
@@ -79,7 +80,7 @@ const AgentEventPage = EventPage.mapFields((fields) => ({
 export const markedJson = (json: unknown): unknown => {
   if (typeof json === "string") return markedInvisible(json)
   if (Array.isArray(json)) return json.map(markedJson)
-  if (typeof json !== "object" || json === null) return json
+  if (!Predicate.isObjectOrArray(json)) return json
   const taken = new Set<string>()
   return Object.fromEntries(
     Object.entries(json).map(([key, value]) => {
@@ -101,10 +102,8 @@ const planForAgent = (plan: PlanView): PlanView => ({
 
 const viewDataForAgent = (viewData: ViewDataView): ViewDataView => {
   if (viewData._tag !== "Read") return viewData
-  const data = markedJson(viewData.data) as Schema.Json
-  return JSON.stringify(data).length <= LIMITS.maxViewDataChars
-    ? { _tag: "Read", data }
-    : { _tag: "TooLarge" }
+  const marked = { ...viewData, data: markedJson(viewData.data) as Schema.Json }
+  return viewDataFits(marked) ? marked : { _tag: "TooLarge" }
 }
 
 const blockForAgent = (block: BlockView): BlockView => {

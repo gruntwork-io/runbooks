@@ -67,9 +67,15 @@ describe("the command line reference page", () => {
     expect([...named].sort()).toEqual([...read].sort())
   })
 
-  it("gives each exit code a row: EXIT's, and 128 plus the signal for a closed terminal, Ctrl-C and SIGTERM", () => {
+  it("gives each exit code a row: EXIT's, the installed command's 127, and 128 plus the signal for a closed terminal, Ctrl-C and SIGTERM", () => {
+    const launcher = readFileSync(
+      path.resolve(import.meta.dirname, "../../app-main/src/system/cli-launcher/runbooks.sh"),
+      "utf8",
+    )
+    const notFound = Number(/^ *exit (\d+)$/mu.exec(launcher)?.[1])
     const codes = [
       ...Object.values(EXIT),
+      notFound,
       128 + constants.signals.SIGHUP,
       128 + constants.signals.SIGINT,
       128 + constants.signals.SIGTERM,

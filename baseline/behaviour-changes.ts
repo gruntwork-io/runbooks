@@ -76,6 +76,7 @@ export type BehaviourChange =
   | "envFromTargets"
   | "boilerplateBin"
   | "nameLimit"
+  | "iframeValuesAfterTrust"
 
 interface Change {
   readonly before: string
@@ -564,6 +565,12 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "One of more than 100 characters is a configuration error when the runbook opens, at the id, at outputs or at the field's line",
     unpinned:
       "No baseline fixture or old e2e spec has one: the longest names in this repository's runbooks are an id of 49 characters, an output's of 27 and a field's of 30. blocks/index.test.ts tests each tag's id, packages/core/src/document/parse.test.ts outputs, and blocks/inputs/block.test.ts fields.",
+  },
+  iframeValuesAfterTrust: {
+    before:
+      "A page from assets/ gets the values of the forms its Iframe's inputsId names as soon as a person loads it, before the runbook is trusted too",
+    after:
+      "It gets them once the runbook is trusted, one already loaded at that click, and in instruction mode with no trust, as before",
   },
 }
 

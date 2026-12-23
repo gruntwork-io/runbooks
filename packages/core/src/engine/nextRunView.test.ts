@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Layer, Logger, Redacted, Schema, Stream } from "effect"
+import { Array as Arr, Effect, Fiber, Layer, Logger, Redacted, Schema, Stream } from "effect"
 import {
+  ONLY_MARKS_DONE,
   BlockId,
   defineForm,
   defineTask,
@@ -48,12 +49,16 @@ const shell = defineTask({
   children: { kind: "none" },
   references: {},
   runbookFiles: (p) => p.paths ?? [],
-  scripts: (p) => [
-    ...(p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const]),
-    ...(p.paths ?? []).map((path) => ({ _tag: "File", path }) as const),
-  ],
-  scriptLanguage: () => "bash",
-  provides: ["run"],
+  scripts: {
+    sources: (p) => {
+      const sources = [
+        ...(p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const]),
+        ...(p.paths ?? []).map((path) => ({ _tag: "File", path }) as const),
+      ]
+      return Arr.isReadonlyArrayNonEmpty(sources) ? sources : ONLY_MARKS_DONE
+    },
+    language: () => "bash",
+  },
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -73,8 +78,6 @@ const mint = defineTask({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: (p) =>
     Object.fromEntries(p.keys.map((key) => [key, { sensitive: p.secret?.includes(key) ?? false }])),
@@ -105,8 +108,6 @@ const fileForm = defineForm({
   children: { kind: "none" },
   references: {},
   runbookFiles: (p) => [p.path],
-  provides: ["values"],
-  effects: [],
   outputs: (p) => Object.fromEntries(p.fields.map((name) => [name, { field: name }])),
   fields: (p, files) =>
     Effect.map(
@@ -126,8 +127,6 @@ const stall = defineTask({
   props: Schema.Struct({ label: Schema.String }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ k: { sensitive: false } }),
   run: (p) =>
@@ -169,8 +168,6 @@ const writer = defineTask({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: (p) => Object.fromEntries(p.declares.map((key) => [key, { sensitive: false }])),
   run: (p, input) =>

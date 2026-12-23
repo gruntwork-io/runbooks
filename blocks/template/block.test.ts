@@ -9,6 +9,7 @@ import {
   RunbookPath,
   type RunbookFolder,
   TaskFailed,
+  PermissionBits,
 } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -64,8 +65,6 @@ const echo = defineTask({
   props: Schema.Struct({}),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -87,8 +86,6 @@ const publisher = defineTask({
   props: Schema.Struct({ secret: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
   run: (p) =>
@@ -106,13 +103,10 @@ const cloner = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ clone_path: { sensitive: false }, repo_name: { sensitive: false } }),
   paths: () => ({ target: { root: "working", path: "catalog" } }),
-  repository: "target",
-  repositoryOutput: "clone_path",
+  repository: { path: "target", output: "clone_path" },
   run: () => Stream.empty,
   instruction: () => [],
 })
@@ -129,8 +123,6 @@ const mint = defineTask({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ key: { sensitive: false }, open: { sensitive: false } }),
   run: (p, input) =>
@@ -1535,7 +1527,7 @@ describe("Template's Generate", () => {
     const calls: ServiceCall[] = []
     const fs = recordFileSystem(testFileSystem({ "/away/t/a.txt": "kept" }), calls)
     const { shape, calls: renders } = renderer(fs)
-    const read = { bytes: new TextEncoder().encode("x"), mode: 0o644 }
+    const read = { bytes: new TextEncoder().encode("x"), mode: PermissionBits.make(0o644) }
     const failure = await Effect.runPromise(
       Effect.scoped(
         Effect.flip(

@@ -10,24 +10,25 @@ diff --git a/blocks/views.ts b/blocks/views.ts
 +export { ToyView as Toy } from "./toy/View.tsx"
 diff --git a/blocks/toy/View.tsx b/blocks/toy/View.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c4c2122897de019e2ecae9f6c013836068872609
+index 0000000000000000000000000000000000000000..2ba2db116fe8df8fc998600f3e88a921a8c9de6a
 --- /dev/null
 +++ b/blocks/toy/View.tsx
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,9 @@
 +/** Toy's view: the greeting its run will say, above the task's own fields and log. */
-+import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 +import { markedOneLine } from "@runbooks/core/protocol"
-+import type { toy } from "./block.ts"
++import { toyShape } from "./shape.ts"
 +
-+export function ToyView({ props }: { readonly props: ViewPropsOf<typeof toy> }) {
++export function ToyView({ props }: { readonly props: typeof toyShape.props.Type }) {
 +  return <p className="toy-greeting">Toy will say {markedOneLine(props.greeting)}.</p>
 +}
++
++ToyView.shapes = [toyShape] as const
 diff --git a/blocks/toy/block.ts b/blocks/toy/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..39f0e8ed239cdc4f0a974d7b20e1b5ccb67656ca
+index 0000000000000000000000000000000000000000..97d06c7320b659de82a62afadefcdc5385326880
 --- /dev/null
 +++ b/blocks/toy/block.ts
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,31 @@
 +/**
 + * Toy: the baseline gate's block (baseline/gate/toyBlock.ts), added in
 + * this folder and the registry's lines, then taken out again, to show that
@@ -37,12 +38,9 @@ index 0000000000000000000000000000000000000000..39f0e8ed239cdc4f0a974d7b20e1b5cc
 + */
 +import { Schema, Stream } from "effect"
 +import { defineTask, inlineCode } from "@runbooks/blocks-core/contract"
++import { toyShape } from "./shape.ts"
 +
-+const ToyProps = Schema.Struct({
-+  greeting: Schema.NonEmptyString.annotate({
-+    description: "What the run says in its log and publishes as the output `said`.",
-+  }),
-+})
++const ToyProps = Schema.Struct({ ...toyShape.props.fields })
 +export type ToyProps = typeof ToyProps.Type
 +
 +export const toy = defineTask({
@@ -52,8 +50,6 @@ index 0000000000000000000000000000000000000000..39f0e8ed239cdc4f0a974d7b20e1b5cc
 +  props: ToyProps,
 +  children: { kind: "markdown" },
 +  references: {},
-+  runbookFiles: () => [],
-+  provides: ["run"],
 +  effects: [],
 +  outputs: () => ({ said: { sensitive: false } }),
 +  run: (p) =>
@@ -118,6 +114,22 @@ index 0000000000000000000000000000000000000000..1204c42c649e2dfd84b5f2aaaad9cf86
 +**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 +
 +{/* End of the props table. */}
+diff --git a/blocks/toy/shape.ts b/blocks/toy/shape.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..040524d8be00fe00dfa22e161bee7614f893b6c6
+--- /dev/null
++++ b/blocks/toy/shape.ts
+@@ -0,0 +1,10 @@
++import { Schema } from "effect"
++
++export const toyShape = {
++  class: "task",
++  props: Schema.Struct({
++    greeting: Schema.NonEmptyString.annotate({
++      description: "What the run says in its log and publishes as the output `said`.",
++    }),
++  }),
++} as const
 diff --git a/blocks/toy/testdata/says/runbook.mdx b/blocks/toy/testdata/says/runbook.mdx
 new file mode 100644
 index 0000000000000000000000000000000000000000..93b7d773eb83cdcfa646de794fdba02daf6bc7e9

@@ -7,6 +7,7 @@ import {
   Layer,
   Option,
   Random,
+  Result,
   Redacted,
   Ref,
   Schema,
@@ -32,10 +33,11 @@ import {
   lookupOf,
   type Registry,
   type ServicesOf,
-  viewDataOf,
+  readViewDataOf,
 } from "@runbooks/blocks-core/registry"
 import { CredentialProviders } from "../credential/provider.ts"
 import { bugInRunbooks } from "../errors/bug.ts"
+import { isMissing } from "../errors/index.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import {
   type FileFact,
@@ -102,6 +104,7 @@ import {
   RunbookUnreadable,
   SessionBusy,
   SessionId,
+  type SessionName,
   type SetValues,
   type EnterOutputs,
   type MarkDone,
@@ -129,7 +132,7 @@ import {
   type ReviewState,
   reviewFiles,
 } from "../domain/files/review.ts"
-import { sessionNameCandidates, sessionNameProblem } from "../domain/sessions/names.ts"
+import { sessionNameCandidates, sessionNameOf } from "../domain/sessions/names.ts"
 import { RANDOM_BYTES, sessionIdAt } from "../domain/sessions/ids.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
@@ -258,8 +261,6 @@ export interface EngineOptions<R extends Registry> {
 const RENDER_FOLDER_MODE = 0o700
 
 const MAX_REMOTE_RUNBOOKS = 256
-
-const MAX_PREVIEW_TREE_CHARS = 24 * LIMITS.maxPreviewMarkdownChars
 
 const decodeSessionId = Schema.decodeSync(SessionId)
 const isAbsolutePath = Schema.is(AbsolutePath)
@@ -472,7 +473,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           },
           readViewData: (block, props, input) => {
             const read: Effect.Effect<unknown, never, ServicesOf<R>> = Effect.suspend(
-              () => viewDataOf(block)?.read(props, input) ?? Effect.void,
+              () => readViewDataOf(block)?.read(props, input) ?? Effect.void,
             )
             return Effect.provideContext(read, services)
           },
@@ -698,13 +699,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           return value === undefined ? undefined : Redacted.value(value)
         })
 
+        const noFileAt = (file: string) =>
+          unreadable(file, `There is no file at ${saidPath(file)}.`, { missing: true })
+
         const onDisk = (file: string) =>
           readRunbook(file, registry, { appVersion, homeFolders }).pipe(
             Effect.provideContext(fileSystem),
             Effect.catchTags({
-              FileNotFoundError: () =>
-                unreadable(file, `There is no file at ${saidPath(file)}.`, { missing: true }),
-              FileReadError: ({ cause }) => {
+              FileNotFoundError: () => noFileAt(file),
+              FileReadError: (error) => {
+                if (isMissing(error)) return noFileAt(file)
+                const { cause } = error
                 const said = cause instanceof Error ? cause.message : String(cause)
                 return unreadable(file, `${saidPath(file)} could not be read: ${said}`, { said })
               },
@@ -716,10 +721,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const reloadOf = (session: Session, from: ReloadFilesFrom, by?: ReloadBy) =>
           session.fromDisk.reload(
             Effect.suspend(() => onDisk(session.summary().path)).pipe(
-              Effect.catchTag("RunbookUnreadable", ({ message }) =>
+              Effect.catchTag("RunbookUnreadable", ({ message, missing }) =>
                 Effect.succeed({
                   text: undefined,
                   parsed: { _tag: "Unreadable", message } as const,
+                  ...(missing === undefined ? {} : { missing }),
                 }),
               ),
             ),
@@ -761,6 +767,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                         ),
                       ),
                     reload: (from) => reloadOf(session, from),
+                    runbookSeen: session.fromDisk.runbookSeen,
+                    isGone: session.fromDisk.isGone,
+                    refusedAsMissing: session.fromDisk.refusedAsMissing,
+                    refusedUnread: session.fromDisk.refusedUnread,
                     unwatched: session.fromDisk.unwatched,
                   }).pipe(Effect.provideContext(fileSystem)),
               }
@@ -769,9 +779,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           file: string,
           loaded: ParsedRunbook,
           saved: Option.Option<SavedSession>,
-          previousFinished: Option.Option<{ readonly at: number; readonly name: string }>,
+          previousFinished: Option.Option<{ readonly at: number; readonly name: SessionName }>,
           id: SessionId,
-          name: string,
+          name: SessionName,
           watch: WatchMode,
           opener: Origin,
           launchedFrom: Option.Option<string>,
@@ -887,7 +897,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const openedNew = Effect.fnUntraced(function* (
           file: string,
           loaded: ParsedRunbook,
-          previousFinished: Option.Option<{ readonly at: number; readonly name: string }>,
+          previousFinished: Option.Option<{ readonly at: number; readonly name: SessionName }>,
           watch: WatchMode,
           opener: Origin,
           launchedFrom: Option.Option<string>,
@@ -1157,16 +1167,18 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           renameSession: Effect.fn("Engine.renameSession")(function* ({ session, name }) {
             const found = yield* lookup(session)
-            const problem = sessionNameProblem(name)
-            if (problem !== undefined) return { _tag: "NameInvalid", problem } as const
+            const named = sessionNameOf(name)
+            if (Result.isFailure(named))
+              return { _tag: "NameInvalid", problem: named.failure } as const
+            const next = named.success
             return yield* naming.withPermit(
               Effect.gen(function* () {
-                if (name === found.name()) return { _tag: "Renamed", name } as const
-                if (inUse(name) || (yield* store.namesTaken([name])).length > 0)
+                if (next === found.name()) return { _tag: "Renamed", name: next } as const
+                if (inUse(next) || (yield* store.namesTaken([next])).length > 0)
                   return { _tag: "NameTaken" } as const
-                yield* found.rename(name)
+                yield* found.rename(next)
                 yield* recentsChanged
-                return { _tag: "Renamed", name } as const
+                return { _tag: "Renamed", name: next } as const
               }),
             )
           }),
@@ -1461,7 +1473,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           previewMarkdown: Effect.fn("Engine.previewMarkdown")(function* ({ text }) {
-            return yield* previews.parse(text, MAX_PREVIEW_TREE_CHARS)
+            return yield* previews.parse(text, LIMITS.maxPreviewTreeChars)
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values, parts }) {

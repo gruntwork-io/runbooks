@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { ENGLAND, FAMILY } from "../test-utils/emoji.ts"
 import { assetPath, assetUrl } from "./assetUrl.ts"
 
-const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+const SESSION = "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"
 const ASSETS = `runbook-asset://${SESSION}`
 
 describe("assetUrl", () => {
@@ -57,7 +57,7 @@ describe("assetUrl", () => {
   })
 
   it("names the file as the session's, whatever the session", () => {
-    const other = "6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b"
+    const other = "6ec0bd7f-11c0-73da-975e-2a8ad9ebae0b"
     expect(assetUrl("./assets/a.png", other)).toBe(`runbook-asset://${other}/a.png`)
   })
 })

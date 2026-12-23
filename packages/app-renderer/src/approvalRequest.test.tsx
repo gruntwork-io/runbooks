@@ -17,7 +17,7 @@ afterAll(uninstall)
 const { act, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 afterEach(cleanup)
 
 const placed = (kind: "form" | "task" | "credential", fields: Record<string, unknown> = {}) =>
@@ -123,7 +123,7 @@ function page(
           blocks: [block],
         }}
         runbook="/work/runbook.mdx"
-        session="s-1"
+        session="00000000-0000-7000-8000-000000000001"
       />
     </FollowingContext>,
   )

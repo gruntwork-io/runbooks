@@ -1,11 +1,8 @@
 import type { ReactNode } from "react"
-import type { ShowWhenProps } from "./block.ts"
+import { showWhenShape } from "./shape.ts"
 
-export function ShowWhenView({
-  children,
-}: {
-  readonly props: ShowWhenProps
-  readonly children?: ReactNode
-}) {
+export function ShowWhenView({ children }: { readonly children?: ReactNode }) {
   return <>{children}</>
 }
+
+ShowWhenView.shapes = [showWhenShape] as const

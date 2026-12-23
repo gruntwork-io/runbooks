@@ -1,4 +1,4 @@
-import { Clock, Effect, Option, Redacted, Result, Stream } from "effect"
+import { Clock, Effect, Option, Predicate, Redacted, Result, Stream } from "effect"
 import {
   type RunEnv,
   type TaskEvent,
@@ -64,10 +64,7 @@ const revealed = (env: RunEnv): Record<string, string> =>
 
 const codeOf = (error: { readonly _tag: string; readonly cause?: unknown }): string => {
   const { cause } = error
-  return typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    typeof cause.code === "string"
+  return Predicate.isObjectOrArray(cause) && "code" in cause && typeof cause.code === "string"
     ? cause.code
     : error._tag
 }

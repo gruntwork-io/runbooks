@@ -16,7 +16,7 @@ import { IssuesBar } from "./issues.tsx"
 import { placesOf } from "./links/names.ts"
 import { PlacesContext } from "./links/placeLink.tsx"
 import { lendFocus } from "./lendFocus.ts"
-import { Markdown, unknownParts } from "./markdown.tsx"
+import { unknownParts } from "./markdown.tsx"
 import { useNext } from "./nextStep.tsx"
 import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
@@ -25,6 +25,7 @@ import { usePublished, WindowCommandsContext } from "./palette/windowCommands.ts
 import type { Place } from "./place.ts"
 import { useProgress } from "./progress.tsx"
 import { useReturning } from "./returning.ts"
+import { RunbookMarkdown } from "./runbookMarkdown.tsx"
 import { runbookNameOf } from "./titleBar.tsx"
 import { TrustAsked, TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
@@ -119,7 +120,7 @@ export function Runbook({
         {pages.bar}
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? <InstructionModeBanner /> : null}
-        <WatchNotes document={document} runbook={session.path} />
+        <WatchNotes />
         <TrustPrompt document={document} remote={session.remote === true} />
         <IssuesBar document={document} runbook={session.path} />
         {hidden === 0 ? null : (
@@ -131,7 +132,7 @@ export function Runbook({
           <div style={{ transform: "translate(0)" }}>
             <TrustAsked document={document}>
               <PlacesContext value={places}>
-                <Markdown
+                <RunbookMarkdown
                   document={document}
                   runbook={session.path}
                   session={session.session}

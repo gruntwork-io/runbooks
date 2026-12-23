@@ -78,32 +78,33 @@ describe("GitAuth's request", () => {
       defaultMethod: Option.some("oauth"),
       methodDefaults: {},
       methodLooks: expect.any(Object),
-      levelLooks: { host: { label: "Host" } },
+      levels: { host: { look: { label: "Host" } } },
       nothingFoundHint:
         "Sign in below, set GITHUB_TOKEN or GITLAB_TOKEN, or run 'gh auth login' or 'glab auth login' (install the GitHub CLI or the GitLab CLI first if you don't have it).",
     })
   })
 
   it("asks its host in the sign-in form as GitLab host or GitHub host, when it pins its provider and not its host", () => {
-    const looks = (written: Partial<GitAuthProps>) => request(props(written)).levelLooks
+    const looks = (written: Partial<GitAuthProps>) => request(props(written)).levels?.["host"]?.look
     const instanceUrl = {
       label: "GitLab Instance URL",
       placeholder: "https://gitlab.com",
       help: "Leave blank for the GitLab host above. Set this to validate a token for a self-hosted instance (e.g. `https://gitlab.example.com`).",
     }
     expect(looks({ provider: "gitlab", hideProviderSelect: true })).toEqual({
-      host: { label: "GitLab host", typed: instanceUrl },
+      label: "GitLab host",
+      typed: instanceUrl,
     })
     expect(gitLabAuth.locked).toMatchObject({ provider: "gitlab", hideProviderSelect: true })
-    expect(looks({ hideProviderSelect: true })).toEqual({ host: { label: "GitHub host" } })
+    expect(looks({ hideProviderSelect: true })).toEqual({ label: "GitHub host" })
     expect([
       looks({ host: "github.example.com" }),
       looks({ instanceUrl: "https://gitlab.example.com" }),
       looks({ provider: "gitlab", hideProviderSelect: true, host: "gitlab.example.com" }),
     ]).toEqual([undefined, undefined, undefined])
     expect([looks({ provider: "gitlab" }), looks({})]).toEqual([
-      { host: { label: "Host" } },
-      { host: { label: "Host" } },
+      { label: "Host" },
+      { label: "Host" },
     ])
   })
 

@@ -17,6 +17,7 @@ afterAll(uninstall)
 const { BlockFrame } = await import("./frame.tsx")
 const { CodeMarkdown, drawMarkdown, framedIn, InlineMarkdown, linkTarget, Markdown, unknownParts } =
   await import("./markdown.tsx")
+const { RunbookMarkdown } = await import("./runbookMarkdown.tsx")
 const { placesOf } = await import("./links/names.ts")
 const { PlacesContext } = await import("./links/placeLink.tsx")
 const { sectionsOf } = await import("./palette/sections.ts")
@@ -60,11 +61,13 @@ const block = (fields: Record<string, unknown>): DocumentBlock =>
   })
 
 const RUNBOOK = "/work/demo/runbook.mdx"
-const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+const SESSION = "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"
 const ASSETS = `runbook-asset://${SESSION}`
 
 const html = (tree: TreeNode, blocks: ReadonlyArray<DocumentBlock> = []) =>
-  renderToStaticMarkup(<Markdown document={{ tree, blocks }} runbook={RUNBOOK} session={SESSION} />)
+  renderToStaticMarkup(
+    <RunbookMarkdown document={{ tree, blocks }} runbook={RUNBOOK} session={SESSION} />,
+  )
 
 /** Less the preload hint React's server renderer adds for each image; the client render adds none. */
 const withoutImagePreloads = (markup: string) =>
@@ -676,6 +679,30 @@ describe("the walk", () => {
     expect(shown).toContain('<div class="block-body"><p>Runs the setup.</p></div>')
   })
 
+  it("takes a tree that may hold blocks only with what draws one", () => {
+    const document = { tree: root(), blocks: [block({})] }
+    // @ts-expect-error A runbook's blocks would be missing.
+    const frameless = <Markdown document={document} runbook={RUNBOOK} session={SESSION} />
+    expect(frameless.props).not.toHaveProperty("Frame")
+  })
+
+  it("keeps a block's frame, with what it holds, when the runbook is drawn again", () => {
+    const drawn = () => (
+      <RunbookMarkdown
+        document={{
+          tree: root({ type: "block", index: 0, children: [] }),
+          blocks: [block({ id: "setup", title: "Set up" })],
+        }}
+        runbook={RUNBOOK}
+        session={SESSION}
+      />
+    )
+    const { rerender } = render(drawn())
+    const title = screen.getByText("Set up")
+    rerender(drawn())
+    expect(screen.getByText("Set up")).toBe(title)
+  })
+
   it("keys a block's frame by its id, so React keeps what the frame holds with its block when a reload moves it", () => {
     const frames = (tree: TreeNode, blocks: ReadonlyArray<DocumentBlock>) => {
       const found: Array<{ readonly id: string | undefined; readonly key: string | null }> = []
@@ -688,6 +715,7 @@ describe("the walk", () => {
       visit(
         drawMarkdown({
           document: { tree, blocks },
+          Frame: BlockFrame,
           runbook: RUNBOOK,
           session: SESSION,
           framed: new Set(),

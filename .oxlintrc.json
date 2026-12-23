@@ -92,7 +92,8 @@
     "runbooks/held-value-revealed-outside-engine-values": "error",
     "runbooks/forge-cli-outside-owner": "error",
     "runbooks/template-action-outside-owner": "error",
-    "runbooks/temporary-folder-outside-owner": "error"
+    "runbooks/temporary-folder-outside-owner": "error",
+    "runbooks/shell-quote-outside-owner": "error"
   },
   "overrides": [
     {

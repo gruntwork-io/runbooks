@@ -21,7 +21,7 @@ afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { FollowingContext } = await import("./following.ts")
 const { useOptions } = await import("./fieldSlots.tsx")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { ViewsContext } = await import("./frame.tsx")
 afterEach(cleanup)
 
@@ -133,7 +133,7 @@ function drawn(
             blocks: [written],
           }}
           runbook="/work/runbook.mdx"
-          session="s-1"
+          session="00000000-0000-7000-8000-000000000001"
         />
       </ViewsContext>
     </FollowingContext>,

@@ -314,14 +314,14 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
       gcloud: givenOf({ configuration: p.gcloudConfiguration, defaultRegion: p.defaultRegion }),
     },
     methodLooks: looksOf(scopes.length === 0 ? DEFAULT_SCOPES : scopes),
-    levelHints: {
-      project:
-        "The project is the default project of the runbook's commands: GOOGLE_CLOUD_PROJECT, CLOUDSDK_CORE_PROJECT and GOOGLE_PROJECT are set to it. With None they aren't set. gcloud then uses the project of your own active configuration, if it has one, and a tool that reads only these variables has no project.",
+    levels: {
+      project: {
+        hint: "The project is the default project of the runbook's commands: GOOGLE_CLOUD_PROJECT, CLOUDSDK_CORE_PROJECT and GOOGLE_PROJECT are set to it. With None they aren't set. gcloud then uses the project of your own active configuration, if it has one, and a tool that reads only these variables has no project.",
+      },
     },
   }
 }
 
-/** Each word of the gcloud command is quoted by shellWord or shellPath, never by hand. */
 export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> => {
   const offers = (method: (typeof METHODS)[number]) =>
     p.methods === undefined || p.methods.includes(method)
@@ -395,8 +395,6 @@ export const googleAuth = defineCredential({
   props: GoogleAuthProps,
   children: { kind: "none" },
   references: { detectCredentials: sourceBlocks(() => NEEDS_ONE_OF) },
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network", "browser"],
   scope: "google",
   provider: "google",
@@ -421,5 +419,4 @@ export const googleAuth = defineCredential({
   request,
   alwaysFindsSignIns: true,
   instruction,
-  cosmetic: ["title"],
 })

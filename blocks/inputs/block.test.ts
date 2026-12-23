@@ -48,8 +48,6 @@ const reader = () => {
     props: Schema.Struct({}),
     children: { kind: "markdown" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: [],
     outputs: () => ({}),
     run: (_p, input) =>
@@ -109,8 +107,6 @@ const listRegions = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ regions: { sensitive: false }, account: { sensitive: false } }),
   run: () =>

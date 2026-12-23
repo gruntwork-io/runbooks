@@ -460,6 +460,22 @@ describe("a run's environment", () => {
     expect((await run('["second", "first"]'))["X"]).toBe("first")
   })
 
+  it("holds a variable named `__proto__`, from the base or an envFrom source", async () => {
+    const runbook = [
+      '<Run id="src" command="src" args={["__proto__=from-src"]} />',
+      '<Run id="base" command="base" />',
+      '<Run id="from" command="from" envFrom={["src"]} />',
+    ].join("\n\n")
+    const base = Object.fromEntries([["__proto__", "base"]])
+    const envs = await withSession(runbook, base, (rb) =>
+      Effect.gen(function* () {
+        for (const block of ["src", "base", "from"]) yield* rb.run(block)
+        return ["base", "from"].map((block) => Object.entries(rb.envOf(block)))
+      }),
+    )
+    expect(envs).toEqual([[["__proto__", "base"]], [["__proto__", "from-src"]]])
+  })
+
   it("gives a block only what its sources exported, not what they got from theirs", async () => {
     const runbook = [
       '<Run id="a" command="a" args={["FROM_A=a"]} />',

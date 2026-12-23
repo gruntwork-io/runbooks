@@ -174,7 +174,7 @@ const NETWORK_CODES = new Set([
 ])
 
 const collectErrorCodes = (err: unknown, seen: Set<unknown>): string[] => {
-  if (err === null || typeof err !== "object" || seen.has(err)) return []
+  if (!Predicate.isObjectOrArray(err) || seen.has(err)) return []
   seen.add(err)
   const codes: string[] = []
   const code = (err as { code?: unknown }).code

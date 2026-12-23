@@ -1,4 +1,4 @@
-import { Function, Option, Schema } from "effect"
+import { Function, Option, Predicate, Schema } from "effect"
 
 export const FieldType = Schema.Literals(["string", "int", "float", "bool", "list", "map", "enum"])
 export type FieldType = typeof FieldType.Type
@@ -61,8 +61,7 @@ interface Matcher {
 
 const MatcherSchema: Schema.Codec<Matcher> = Schema.declare(
   (value: unknown): value is Matcher =>
-    typeof value === "object" &&
-    value !== null &&
+    Predicate.isObjectOrArray(value) &&
     "test" in value &&
     typeof value.test === "function" &&
     "programSize" in value &&
@@ -124,7 +123,7 @@ function nestsTooDeep(value: unknown): boolean {
   const pending: Array<readonly [unknown, number]> = [[value, 0]]
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     const [part, outside] = next
-    if (typeof part !== "object" || part === null) continue
+    if (!Predicate.isObjectOrArray(part)) continue
     if (outside === MAX_VALUE_DEPTH) return true
     for (const inside of Object.values(part)) pending.push([inside, outside + 1])
   }
@@ -294,6 +293,23 @@ const listOptions = (items: ListItems | undefined): Options | undefined => {
       return undefined
     default:
       return Function.absurd(items)
+  }
+}
+
+/** What a field of a type holds while no one has given it a value. */
+export function emptyValueOf(type: FieldType): FieldValue {
+  switch (type) {
+    case "list":
+      return []
+    case "map":
+      return {}
+    case "bool":
+      return false
+    case "string":
+    case "int":
+    case "float":
+    case "enum":
+      return ""
   }
 }
 

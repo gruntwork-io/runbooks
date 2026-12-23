@@ -8,7 +8,7 @@ import {
   TooltipTrigger,
 } from "@radix-ui/react-tooltip"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
-import { Effect, Equal, Exit, Function } from "effect"
+import { Effect, Equal, Exit, Function, Predicate } from "effect"
 import {
   ChevronDown,
   ChevronRight,
@@ -22,6 +22,7 @@ import { Fragment, type FocusEvent, type ReactNode, useId, useState } from "reac
 import { flushSync } from "react-dom"
 import {
   type BlockView,
+  emptyValueOf,
   type FieldView,
   fieldLabel,
   markedInvisible,
@@ -50,33 +51,12 @@ type Entries = { readonly [key: string]: FieldValue }
 
 const isList = (value: FieldValue | undefined): value is ReadonlyArray<FieldValue> =>
   Array.isArray(value)
-const isEntries = (value: FieldValue | undefined): value is Entries =>
-  typeof value === "object" && !Array.isArray(value)
+const isEntries = (value: FieldValue | undefined): value is Entries => Predicate.isObject(value)
 function textOf(value: FieldValue | undefined): string {
   if (value === undefined) return ""
   if (typeof value === "string") return value
   if (typeof value === "number" || typeof value === "boolean") return String(value)
   return JSON.stringify(value)
-}
-
-function blankOf(type: FieldView["type"]): FieldValue {
-  switch (type) {
-    case "list":
-      return []
-    case "map":
-      return {}
-    case "bool":
-      return false
-    case "string":
-    case "int":
-    case "float":
-    case "enum":
-      return ""
-    default: {
-      const unhandled: never = type
-      throw new Error(`The form has no blank value for the type ${String(unhandled)}.`)
-    }
-  }
 }
 
 const isReadOnly = (field: FieldView): boolean => field.readOnly !== undefined
@@ -124,7 +104,7 @@ function settled(
       isReadOnly(field) ||
       draft.answered === undefined ||
       (sequence !== undefined && sequence >= draft.answered) ||
-      Equal.equals(shownBy(field) ?? blankOf(field.type), draft.value)
+      Equal.equals(shownBy(field) ?? emptyValueOf(field.type), draft.value)
     )
       next.delete(name)
   }
@@ -195,7 +175,7 @@ const resettable = (
   field.default !== undefined &&
   !isReadOnly(field) &&
   !field.sensitive &&
-  (!Equal.equals(value ?? blankOf(field.type), field.default) || holdsEnteredPart(field))
+  (!Equal.equals(value ?? emptyValueOf(field.type), field.default) || holdsEnteredPart(field))
 
 type PartValues = Readonly<
   Record<string, ReadonlyArray<{ readonly key: string; readonly value: string | null }>>
@@ -774,7 +754,7 @@ function Control(props: ControlProps) {
           disabled
             ? undefined
             : () => {
-                flushSync(() => onChange(blankOf(field.type)))
+                flushSync(() => onChange(emptyValueOf(field.type)))
                 focusControl(id)
               }
         }
@@ -1277,6 +1257,9 @@ const schemaOf = (
   schema: ElementTypes | undefined,
 ): ReadonlyArray<readonly [string, ElementType]> => Object.entries(schema ?? {})
 
+const typedIn = (values: Readonly<Record<string, string>>, name: string) =>
+  Object.hasOwn(values, name) ? values[name] : undefined
+
 function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<ViewOf<"map">>) {
   const map = isEntries(value) ? value : {}
   const schema = schemaOf(field.schema)
@@ -1287,7 +1270,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
   const entries = Object.entries(map)
   const save = (key: string, values: Readonly<Record<string, string>>) => {
     const entry = schema.flatMap(([name, type]) => {
-      const set = values[name] ?? (type === "bool" ? "false" : undefined)
+      const set = typedIn(values, name) ?? (type === "bool" ? "false" : undefined)
       return set === undefined ? [] : [[name, set] as const]
     })
     onChange({ ...map, [key.trim()]: Object.fromEntries(entry) })
@@ -1318,7 +1301,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
             onChange={(event) => setAdding({ ...adding, key: event.target.value })}
           />
           {schema.map(([name, type], position) => {
-            const shown = adding.values[name] ?? ""
+            const shown = typedIn(adding.values, name) ?? ""
             const fieldId = `${id}-${position}`
             const set = (text: string) =>
               setAdding({ ...adding, values: { ...adding.values, [name]: text } })

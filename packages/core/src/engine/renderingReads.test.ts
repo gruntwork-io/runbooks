@@ -112,8 +112,6 @@ const got = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files", "process"],
   outputs: () => ({}),
   paths: () => ({ output: { root: "generated" as const, path: "." } }),
@@ -155,8 +153,7 @@ const ownGot = defineTask({
   props: Schema.Struct({ variables: Schema.Array(ToyField) }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run", "values"],
+  provides: ["values"],
   effects: ["files", "process"],
   outputs: () => ({}),
   paths: () => ({ output: { root: "generated" as const, path: "." } }),
@@ -176,11 +173,9 @@ const scripted = defineTask({
   shown: { props: ["title"] },
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
-  scripts: () => [{ _tag: "Prop", prop: "command" }],
+  scripts: { sources: () => [{ _tag: "Prop", prop: "command" }] },
   run: (_p, input) =>
     Stream.suspend(() => {
       ran.push(seenOf(input, input.env))
@@ -212,8 +207,6 @@ const emit = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ v: { sensitive: false } }),
   run: () =>
@@ -236,15 +229,11 @@ const peek = defineDisplay({
   class: "display",
   props: Schema.Struct({ text: Schema.String }),
   children: { kind: "none" },
-  asWritten: ["text"],
+  templates: { text: "boilerplate" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   viewData: {
     schema: Schema.Struct({ seen: Schema.String }),
     does: "show what it reads",
-    templates: (p) => [p.text],
     read: (_p, input: ViewInput) =>
       Effect.sync(() => {
         const seen: Record<string, unknown> = Object.fromEntries([
@@ -274,7 +263,6 @@ const reachLogin = {
     ),
   }),
   references: {},
-  cosmetic: [],
   reach: {
     prop: "tenants",
     level: "account",
@@ -291,8 +279,6 @@ const needy = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: (_p, input) => scripted.run({ command: "" }, input),
@@ -2420,14 +2406,18 @@ describe("what changes while a run waits for a value that renders", () => {
     )
   })
 
-  it("runs the newest value only, and waits no longer in all for a value that keeps changing", async () => {
+  it("refuses a run whose value was entered anew in the wait, runs the newest value when asked again, and waits no longer in all for a value that keeps changing", async () => {
     await withEngine(
       BY_OUTPUT.runbook(),
       Effect.gen(function* () {
         const { rb, running } = yield* waitingRun
         yield* rb.set("src", { Name: "bot" })
         yield* open
-        expect(yield* Fiber.join(running)).toMatchObject({ success: { _tag: "Started" } })
+        expect(yield* Fiber.join(running)).toMatchObject({
+          success: { _tag: "Refused", reason: { _tag: "ValueChanged" } },
+        })
+        expect(ran).toEqual([])
+        expect((yield* rb.run())._tag).toBe("Started")
         yield* rb.ended()
         expect(valuesAt(ran, BY_OUTPUT.key)).toEqual(["BOT"])
 

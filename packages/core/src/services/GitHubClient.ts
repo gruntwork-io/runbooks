@@ -2,6 +2,9 @@ import { Context, type Effect, type Redacted } from "effect"
 import type { GitHubApiError } from "../errors/index.ts"
 import type { ForgeClientShape } from "./ForgeClient.ts"
 
+/** GitHub's device codes expire in 15 minutes. */
+export const DEVICE_CODE_SECONDS = 900
+
 export interface DeviceFlowStart {
   readonly deviceCode: string
   readonly userCode: string

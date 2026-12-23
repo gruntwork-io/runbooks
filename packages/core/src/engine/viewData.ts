@@ -1,8 +1,8 @@
 import { Effect, Option, Result, Schema } from "effect"
-import type { BlockId, ViewData, ViewInput } from "@runbooks/blocks-core/contract"
+import type { BlockId, ReadViewData, ViewData, ViewInput } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { type Held, shownValue } from "./held.ts"
-import { LIMITS, type ViewDataView } from "./protocol.ts"
+import { LIMITS, viewDataFits, type ViewDataView } from "./protocol.ts"
 
 export const viewInputOf = (
   values: ReadonlyMap<string, Held<FieldValue>>,
@@ -31,14 +31,14 @@ export const viewReadKey = (props: string, input: ViewInput): string =>
 export function keptViewData(
   schema: ViewData<any, unknown, any>["schema"],
   data: unknown,
+  kind: { readonly passed?: true } = {},
 ): ViewDataView {
   const encoded = Result.flatMap(Schema.encodeUnknownResult(schema)(data), (json) =>
     Schema.decodeUnknownResult(Schema.Json)(json),
   )
   if (Result.isFailure(encoded)) return { _tag: "Unencodable" }
-  return JSON.stringify(encoded.success).length > LIMITS.maxViewDataChars
-    ? { _tag: "TooLarge" }
-    : { _tag: "Read", data: encoded.success }
+  const kept = { _tag: "Read", data: encoded.success, ...kind } as const
+  return viewDataFits(kept) ? kept : { _tag: "TooLarge" }
 }
 
 export interface BoundedRead {
@@ -55,7 +55,7 @@ const messageOf = (defect: unknown): string =>
 
 export const boundedRead = (
   read: Effect.Effect<unknown>,
-  schema: ViewData<any, unknown, any>["schema"],
+  schema: ReadViewData<any, unknown, any>["schema"],
 ): Effect.Effect<BoundedRead> =>
   read.pipe(
     Effect.timeoutOption(LIMITS.viewDataTimeLimitMillis),

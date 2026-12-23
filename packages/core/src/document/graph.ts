@@ -1,11 +1,17 @@
 import type { BlockId, Capability, OutputNames } from "@runbooks/blocks-core/contract"
-import { type AnyBlock, blocksOf, providesOf, type Registry } from "@runbooks/blocks-core/registry"
+import {
+  type AnyBlock,
+  blocksOf,
+  outputDeclsOf,
+  providesOf,
+  type Registry,
+} from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
-import type { Edge, EdgeSource, NodeFields } from "./document.ts"
+import type { Edge, EdgeSource, NodeName, NodePlace } from "./document.ts"
 import { said, saidInCode, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 
-export interface GraphBlock extends Pick<NodeFields, "index" | "tag" | "id" | "idAsWritten"> {
+export interface GraphBlock extends Pick<NodePlace, "index" | "tag">, Partial<NodeName> {
   readonly block: AnyBlock
   readonly props: unknown
 }
@@ -137,7 +143,7 @@ function what(reference: WrittenReference, from: GraphBlock): string {
     : `${where} reads {{ .outputs.${target}.${said(source.key)} }}`
 }
 
-export function blockName(node: Pick<NodeFields, "tag" | "idAsWritten">): string {
+export function blockName(node: { readonly tag: string; readonly idAsWritten?: string }): string {
   return node.idAsWritten === undefined
     ? `<${node.tag}>`
     : `<${node.tag} id="${said(node.idAsWritten)}">`
@@ -199,7 +205,7 @@ function fits(
     return false
   }
   if (target.props === undefined) return true
-  const outputs = outputsOf(target)
+  const outputs = outputDeclsOf(block, target.props)
   const declared = Object.keys(outputs)
   if (declared.includes(source.key)) {
     const output = Object.entries(outputs).find(([key]) => key === source.key)?.[1]
@@ -221,10 +227,6 @@ function fits(
   return false
 }
 
-function outputsOf({ block, props }: GraphBlock) {
-  return block.class === "display" ? {} : block.outputs(props)
-}
-
 function declaresALogin(
   reference: WrittenReference,
   from: GraphBlock,
@@ -233,7 +235,7 @@ function declaresALogin(
 ): boolean {
   const { needsOneOf } = reference
   if (needsOneOf === undefined || target.props === undefined) return true
-  const declared = Object.keys(outputsOf(target))
+  const declared = Object.keys(outputDeclsOf(target.block, target.props))
   const sets = needsOneOf.map((names) => {
     const missing = names.filter((name) => !declared.includes(name))
     return { names, missing, held: names.length - missing.length }

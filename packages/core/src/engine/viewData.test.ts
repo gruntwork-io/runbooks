@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Fiber, Latch, Layer, Logger, Option, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId } from "@runbooks/blocks-core/contract"
+import { BlockId, defineDisplay } from "@runbooks/blocks-core/contract"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import { RenderError } from "../errors/index.ts"
 import {
   BoilerplateRenderer,
@@ -60,7 +61,10 @@ const withViewData = <A, E>(
     variables: Readonly<Record<string, unknown>>,
   ) => Effect.Effect<string, RenderError> = (template, variables) =>
     Effect.sync(() => fakeRender(template, variables)),
-  { testClock = false }: { readonly testClock?: boolean } = {},
+  {
+    testClock = false,
+    registry = TOY_REGISTRY,
+  }: { readonly testClock?: boolean; readonly registry?: Registry } = {},
 ): Promise<A> => {
   const calls: Call[] = []
   const noted: RenderPreview = (template, variables, bounds) =>
@@ -94,7 +98,7 @@ const withViewData = <A, E>(
     program(calls).pipe(
       Effect.provide(
         Engine.layer({
-          registry: TOY_REGISTRY,
+          registry,
           appVersion: "0.31.0",
           workingFolders: "/work",
           stateFolders: "/state",
@@ -257,6 +261,40 @@ describe("a block's view data", () => {
         }),
     )
   })
+
+  it.each([
+    ["leaves to Boilerplate", { text: "boilerplate" }, undefined, "Waiting"],
+    ["fills itself", { text: "runbooks" }, { text: "name: " }, "Waiting"],
+    ["is not told of", {}, { text: "name: " }, "Read"],
+  ] as const)(
+    "sends and waits for a template Runbooks %s, as the block's one map of templates says",
+    async (_, templates, sent, state) => {
+      const Probe = defineDisplay({
+        name: "Probe",
+        since: "0.1.0",
+        class: "display",
+        props: Schema.Struct({ text: Schema.String }),
+        children: { kind: "none" },
+        references: {},
+        templates,
+        viewData: { schema: Schema.Struct({}), does: "look", read: () => Effect.succeed({}) },
+      })
+      await withViewData(
+        [CONFIG, '<Probe inputsId="config" text="name: {{ .inputs.name }}" />'].join("\n\n"),
+        () =>
+          Effect.gen(function* () {
+            const rb = yield* open
+            yield* rb.trust
+            const got = yield* rb.viewDataOnce(1, (data) => data?._tag === state)
+            expect(got?._tag).toBe(state)
+            const { shown } = yield* (yield* Engine).getSession({ session: rb.session })
+            expect(shown.find((block) => block.index === 1)?.props).toEqual(sent)
+          }),
+        undefined,
+        { registry: { ...TOY_REGISTRY, Probe } },
+      )
+    },
+  )
 
   it("waits while a field it reads is empty or a block whose outputs it reads is not done, and holds no other block up", async () => {
     await withViewData(

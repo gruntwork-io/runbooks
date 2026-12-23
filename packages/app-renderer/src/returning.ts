@@ -87,8 +87,11 @@ function landmarksOf(
 const barIn = (article: HTMLElement): DOMRect | undefined =>
   article.querySelector(":scope > .page-bar")?.getBoundingClientRect()
 
+/** Those that stand in the page: a held reload's does in a low window only. */
 const noticesIn = (article: HTMLElement): ReadonlyArray<Element> => [
-  ...article.querySelectorAll(":scope > .trust, :scope > .reload-held"),
+  ...article.querySelectorAll(":scope > .trust"),
+  ...(article.parentElement?.querySelectorAll(":scope > .runbook-column-notice > .reload-held") ??
+    []),
 ]
 
 function inView(scroller: HTMLElement, notices: ReadonlyArray<Element>): boolean {
@@ -313,7 +316,7 @@ export function useReturning({
     // The notice above the page names the step, so a screen reader isn't told it twice.
     const named = box
       .closest(".runbook-column")
-      ?.querySelector(".runbook-column-notice [data-opened-notice]")
+      ?.querySelector('.runbook-column-notice [data-notice="opened"]')
     const reached = { files: published?.files, navigation: published?.navigation }
     queueMicrotask(() => {
       ignoreHeldKey()

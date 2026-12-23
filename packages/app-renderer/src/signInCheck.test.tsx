@@ -11,7 +11,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { FollowingContext, followingOf } = await import("./following.ts")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { NextStep } = await import("./nextStep.tsx")
 const { ProgressCount, useProgress } = await import("./progress.tsx")
 
@@ -98,7 +98,7 @@ const opened = async () => {
   const client = await Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
   const live = makeLiveStore()
   const following = {
-    ...followingOf(client, Schema.decodeSync(SessionId)("s-1"), {
+    ...followingOf(client, Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"), {
       document: DOCUMENT,
       settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
     }),

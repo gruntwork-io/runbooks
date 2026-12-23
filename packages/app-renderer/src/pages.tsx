@@ -11,10 +11,9 @@ import {
   useRef,
   useState,
 } from "react"
-import { type DocumentView, framedBlocksIn, markedOneLine } from "@runbooks/core/protocol"
+import { type DocumentView, framedBlocksIn, markedOneLine, pageOf } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
-import { pageOf } from "./byClass.ts"
 import { ContentsMenu } from "./contents/contentsMenu.tsx"
 import { capitalized, pageNameOf } from "./contents/rows.ts"
 import { FIND_IGNORE } from "./find/matches.ts"

@@ -50,6 +50,7 @@ A [Check](/authoring/blocks/check/) can test anything, but you write the script,
 | `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
 | `envFrom` | `string \| (string \| { id: string, [key: string]: string \| string[] })[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. In the array, `{ id, <list>: ["<name>"] }` also names what the script needs from a list the sign-in block has, as that block's page shows: the block can't run until the sign-in reaches each. |
 | `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean. A string can hold `{{ .inputs.<name> }}`, `{{ .outputs.<block>.<key> }}`, and `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}` whose condition is a value, or `eq` or `ne` of two values: no pipe or other function. The block waits for each value a condition reads and each value in the text a condition picks, and for none in the text left out. Variables `envFrom` gives are overridden. |
+| `exclusive` | `boolean` | No | `false` | No | Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running. |
 | `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
 | `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
 | `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
@@ -61,7 +62,7 @@ A [Check](/authoring/blocks/check/) can test anything, but you write the script,
 
 {/* End of the props table. */}
 
-The tools are the [tool list](#the-tool-list) inside the block, not a prop. `inputsId` names the forms whose values `env` and the tool list's text read, and `envFrom` names a block whose variables the check runs with, such as a Command that installs a tool and writes its folder to `PATH` in `$RUNBOOK_ENV`: see [Tools a runbook installs](#tools-a-runbook-installs). More on [run order](/authoring/blocks/command/#run-order) (`dependsOn`) in the Command docs. [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`, and the Command docs' [deprecated props](/authoring/blocks/command/#deprecated-props) the deprecated names.
+The tools are the [tool list](#the-tool-list) inside the block, not a prop. `inputsId` names the forms whose values `env` and the tool list's text read, and `envFrom` names a block whose variables the check runs with, such as a Command that installs a tool and writes its folder to `PATH` in `$RUNBOOK_ENV`: see [Tools a runbook installs](#tools-a-runbook-installs). More on [run order](/authoring/blocks/command/#run-order) (`dependsOn`, `exclusive`) in the Command docs. [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`, and the Command docs' [deprecated props](/authoring/blocks/command/#deprecated-props) the deprecated names.
 
 ### The tool list
 
@@ -236,7 +237,7 @@ Other blocks can name a Prerequisites block in `dependsOn`, so they can't run un
 <Command id="deploy" dependsOn="tools" command="tofu apply" />
 ```
 
-The check runs commands, so it can't start while an `exclusive` block runs, and an `exclusive` block can't start while the check runs. See [Run order](/authoring/blocks/command/#run-order).
+The check runs commands, so it can't start while an `exclusive` block runs, and an `exclusive` block can't start while the check runs. With `exclusive` on the Prerequisites block, no other block that runs commands can start while the check runs. See [Run order](/authoring/blocks/command/#run-order).
 
 ## Instruction mode
 

@@ -50,6 +50,7 @@ import { FirstLaunch } from "../domain/system/firstLaunch.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
 import {
   CliInstallError,
+  MarkdownNotPreviewed,
   PickPathError,
   PreviewFailed,
   RemoteSourceError,
@@ -80,11 +81,11 @@ import {
   Forbidden,
   LIMITS,
   type LoginPathState,
-  MarkdownNotPreviewed,
   NextFilesVersion,
   PERSON_ONLY,
   PersonOnlyMiddleware,
   SessionId,
+  SessionName,
   type SessionView,
   type SettingsChange,
   type ShownView,
@@ -95,6 +96,7 @@ const RUNBOOK = "/rb/runbook.mdx"
 const STREAM_BUFFER = 16
 const blockId = Schema.decodeSync(BlockId)
 const sessionId = Schema.decodeSync(SessionId)
+const sessionName = Schema.decodeSync(SessionName)
 
 type Script = () => Stream.Stream<TaskEvent<string>, TaskError>
 
@@ -137,263 +139,254 @@ const FINDERS: Readonly<
   })(),
 }
 
-const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
-  ...TOY_REGISTRY,
-  Run: defineTask({
-    ...TOY_REGISTRY.Run,
-    outputs: (p) =>
-      Object.fromEntries(
-        (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
-      ),
-    run: (p) => scripts[p.command ?? ""]?.() ?? Stream.empty,
-  }),
-  CloudLogin: defineCredential({
-    ...TOY_REGISTRY.CloudLogin,
-    instruction: (p) => [
-      { kind: "text", markdown: `Sign in to the account ${p.account ?? "you use"}.` },
-      { kind: "link", label: "The cloud's console", url: "https://console.example.com/" },
-    ],
-  }),
-  Finds: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "Finds",
-    findings: Found,
-    run: (p) => FINDERS[p.command ?? ""]?.() ?? Stream.empty,
-  }),
-  FindsUndeclared: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "FindsUndeclared",
-    run: () =>
-      Stream.make({ _tag: "Findings", findings: { count: "1" } } as unknown as TaskEvent<never>),
-  }),
-  FindsNumber: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "FindsNumber",
-    findings: Schema.Struct({ count: Schema.Number }),
-    run: () => Stream.make({ _tag: "Findings", findings: { count: Number.NaN } } as const),
-  }),
-  FindsBigInt: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "FindsBigInt",
-    findings: Schema.Struct({ count: Schema.BigInt }) as unknown as Schema.Codec<
-      { readonly count: bigint },
-      Schema.Json
-    >,
-    run: () => Stream.make({ _tag: "Findings", findings: { count: 1n } } as const),
-  }),
-  Probe: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "Probe",
-    labels: { run: "Probe", running: "Probing", again: "Probe again", size: "default" },
-  }),
-  Deploys: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "Deploys",
-    fields: () =>
-      Effect.succeed(
-        toyFormSpec([
-          { name: "target", type: "string" },
-          { name: "token", type: "string", sensitive: true },
-        ]),
-      ),
-    labels: (_p, values) => ({
-      run: `Deploy (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
-      running: "Deploying",
-    }),
-  }),
-  Ships: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "Ships",
-    fields: () =>
-      Effect.succeed(
-        toyFormSpec([
-          { name: "key", type: "string", default: "{{ .outputs.greet.secret_token }}" },
-          { name: "note", type: "string", default: "{{ .outputs.greet.greeting }}!" },
-        ]),
-      ),
-    labels: (_p, values) => ({
-      run: `Ship (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
-      running: "Shipping",
-    }),
-  }),
-  Prober: { name: "Prober", since: "0.1.0", of: "Probe", locked: { shell: "sh" } },
-  Opens: defineTask({
-    name: "Opens",
-    since: "0.1.0",
-    class: "task",
-    props: Schema.Struct({ provider: Schema.optionalKey(Schema.Literals(["github", "gitlab"])) }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: [],
-    outputs: (): OutputDecls<string> => ({}),
-    run: () => Stream.empty,
-    instruction: () => [],
-    labels: (p) =>
-      p.provider === "gitlab"
-        ? { run: "Create Merge Request", running: "Creating Merge Request" }
-        : { run: "Create Pull Request", running: "Creating Pull Request" },
-  }),
-  OpensOnGitLab: {
-    name: "OpensOnGitLab",
-    since: "0.1.0",
-    of: "Opens",
-    locked: { provider: "gitlab" },
-  },
-  Tells: defineTask({ ...TOY_REGISTRY.Run, name: "Tells", messages: { success: "doneMessage" } }),
-  Teller: { name: "Teller", since: "0.1.0", of: "Tells", locked: { shell: "sh" } },
-  Pictured: defineTask({ ...TOY_REGISTRY.Run, name: "Pictured", icon: "square-terminal" }),
-  PicturedAlias: { name: "PicturedAlias", since: "0.1.0", of: "Pictured", locked: { shell: "sh" } },
-  Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
-  Wrapper: { name: "Wrapper", since: "0.1.0", of: "Wrap", locked: { shell: "sh" } },
-  Folds: defineTask({ ...TOY_REGISTRY.Run, name: "Folds", folds: ["form", "outputs", "form"] }),
-  Folder: { name: "Folder", since: "0.1.0", of: "Folds", locked: { shell: "sh" } },
-  FoldsNone: defineTask({ ...TOY_REGISTRY.Run, name: "FoldsNone", folds: [] }),
-  Seeds: defineTask({
-    ...TOY_REGISTRY.Run,
-    name: "Seeds",
-    question: {
-      choices: [
-        { key: "keep", label: "Keep", does: "It keeps the folder." },
-        { key: "seed", label: "Create default branch", personOnly: true, effects: ["push"] },
-      ],
-      ask: () => Effect.succeed(Option.none()),
-    },
-  }),
-  Seeder: { name: "Seeder", since: "0.1.0", of: "Seeds", locked: { shell: "sh" } },
-  Says: defineTask({
-    name: "Says",
-    since: "0.1.0",
-    class: "task",
-    props: Schema.Struct({}),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: [],
-    outputs: (): OutputDecls<string> => ({}),
-    run: () => Stream.empty,
-    instruction: (_p, reads) => [
-      {
-        kind: "text",
-        markdown: Array.from(
-          reads.values,
-          ([name, value]) => `${name}=${JSON.stringify(value)}`,
-        ).join(" "),
-      },
-    ],
-  }),
-  Writes: defineTask({
-    name: "Writes",
-    since: "0.1.0",
-    class: "task",
-    props: Schema.Struct({ markdown: Schema.String }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: [],
-    outputs: (): OutputDecls<string> => ({}),
-    run: () => Stream.empty,
-    instruction: (p) => [{ kind: "text", markdown: p.markdown }],
-  }),
-  Gauge: defineDisplay({
-    name: "Gauge",
-    since: "0.1.0",
-    class: "display",
-    props: Schema.Struct({ count: Schema.NumberFromString }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: [],
-    effects: [],
-  }),
-  OneWay: defineTask({
-    name: "OneWay",
-    since: "0.1.0",
-    class: "task",
-    props: Schema.Struct({
-      value: Schema.String.pipe(
-        Schema.decodeTo(Schema.String, {
-          decode: SchemaGetter.passthrough(),
-          encode: SchemaGetter.forbiddenEncoding,
-        }),
-      ),
-    }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: [],
-    outputs: (): OutputDecls<string> => ({}),
-    run: () => Stream.empty,
-    instruction: () => [],
-  }),
-  Dated: defineDisplay({
-    name: "Dated",
-    since: "0.1.0",
-    class: "display",
-    props: Schema.Struct({
-      at: Schema.Unknown.pipe(
-        Schema.decodeTo(Schema.String, {
-          decode: SchemaGetter.transform(String),
-          encode: SchemaGetter.transform(() => new Date(0)),
-        }),
-      ),
-    }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: [],
-    effects: [],
-  }),
-  ManyBad: defineForm({
-    name: "ManyBad",
-    since: "0.1.0",
-    class: "form",
-    props: Schema.Struct({ count: Schema.Number, file: Schema.optionalKey(Schema.String) }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["values"],
-    effects: [],
-    outputs: () => ({}),
-    fields: ({ count, file = "form.yml" }) =>
-      Effect.fail([
-        new PropError({
-          prop: "path",
-          message: "Problem 1",
-          at: { file, line: 1, column: 1 },
-        }),
-        ...Array.from(
-          { length: count - 1 },
-          (_, index) =>
-            new PropError({
-              prop: "path",
-              message: `Problem ${index + 2}`,
-              at: { file, line: index + 2, column: 1 },
-            }),
+const registryWith = (scripts: Readonly<Record<string, Script>>) => {
+  const blocks = {
+    ...TOY_REGISTRY,
+    Run: defineTask({
+      ...TOY_REGISTRY.Run,
+      outputs: (p) =>
+        Object.fromEntries(
+          (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
         ),
-      ]),
-  }),
-  BadForm: defineForm({
-    name: "BadForm",
-    since: "0.1.0",
-    class: "form",
-    props: Schema.Struct({}),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["values"],
-    effects: [],
-    outputs: () => ({}),
-    fields: () =>
-      Effect.fail([
-        new PropError({ prop: "path", message: "There is no boilerplate.yml at ./gone." }),
-      ]),
-  }),
-})
+      run: (p) => scripts[p.command ?? ""]?.() ?? Stream.empty,
+    }),
+    CloudLogin: defineCredential({
+      ...TOY_REGISTRY.CloudLogin,
+      instruction: (p) => [
+        { kind: "text", markdown: `Sign in to the account ${p.account ?? "you use"}.` },
+        { kind: "link", label: "The cloud's console", url: "https://console.example.com/" },
+      ],
+    }),
+    Finds: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "Finds",
+      findings: Found,
+      run: (p) => FINDERS[p.command ?? ""]?.() ?? Stream.empty,
+    }),
+    FindsUndeclared: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "FindsUndeclared",
+      run: () =>
+        Stream.make({ _tag: "Findings", findings: { count: "1" } } as unknown as TaskEvent<never>),
+    }),
+    FindsNumber: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "FindsNumber",
+      findings: Schema.Struct({ count: Schema.Number }),
+      run: () => Stream.make({ _tag: "Findings", findings: { count: Number.NaN } } as const),
+    }),
+    FindsBigInt: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "FindsBigInt",
+      findings: Schema.Struct({ count: Schema.BigInt }) as unknown as Schema.Codec<
+        { readonly count: bigint },
+        Schema.Json
+      >,
+      run: () => Stream.make({ _tag: "Findings", findings: { count: 1n } } as const),
+    }),
+    Probe: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "Probe",
+      labels: () => ({ run: "Probe", running: "Probing", again: "Probe again", size: "default" }),
+    }),
+    Deploys: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "Deploys",
+      fields: () =>
+        Effect.succeed(
+          toyFormSpec([
+            { name: "target", type: "string" },
+            { name: "token", type: "string", sensitive: true },
+          ]),
+        ),
+      labels: (_p, values) => ({
+        run: `Deploy (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
+        running: "Deploying",
+      }),
+    }),
+    Ships: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "Ships",
+      fields: () =>
+        Effect.succeed(
+          toyFormSpec([
+            { name: "key", type: "string", default: "{{ .outputs.greet.secret_token }}" },
+            { name: "note", type: "string", default: "{{ .outputs.greet.greeting }}!" },
+          ]),
+        ),
+      labels: (_p, values) => ({
+        run: `Ship (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
+        running: "Shipping",
+      }),
+    }),
+    Opens: defineTask({
+      name: "Opens",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ provider: Schema.optionalKey(Schema.Literals(["github", "gitlab"])) }),
+      children: { kind: "none" },
+      references: {},
+      effects: [],
+      outputs: (): OutputDecls<string> => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+      labels: (p) =>
+        p.provider === "gitlab"
+          ? { run: "Create Merge Request", running: "Creating Merge Request" }
+          : { run: "Create Pull Request", running: "Creating Pull Request" },
+    }),
+    Tells: defineTask({ ...TOY_REGISTRY.Run, name: "Tells", messages: { success: "doneMessage" } }),
+    Pictured: defineTask({ ...TOY_REGISTRY.Run, name: "Pictured", icon: "square-terminal" }),
+    Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
+    Folds: defineTask({ ...TOY_REGISTRY.Run, name: "Folds", folds: ["form", "outputs", "form"] }),
+    FoldsNone: defineTask({ ...TOY_REGISTRY.Run, name: "FoldsNone", folds: [] }),
+    Seeds: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "Seeds",
+      question: {
+        choices: [
+          { key: "keep", label: "Keep", does: "It keeps the folder." },
+          { key: "seed", label: "Create default branch", personOnly: true, effects: ["push"] },
+        ],
+        ask: () => Effect.succeed(Option.none()),
+      },
+    }),
+    Says: defineTask({
+      name: "Says",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({}),
+      children: { kind: "none" },
+      references: {},
+      effects: [],
+      outputs: (): OutputDecls<string> => ({}),
+      run: () => Stream.empty,
+      instruction: (_p, reads) => [
+        {
+          kind: "text",
+          markdown: Array.from(
+            reads.values,
+            ([name, value]) => `${name}=${JSON.stringify(value)}`,
+          ).join(" "),
+        },
+      ],
+    }),
+    Writes: defineTask({
+      name: "Writes",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ markdown: Schema.String }),
+      children: { kind: "none" },
+      references: {},
+      effects: [],
+      outputs: (): OutputDecls<string> => ({}),
+      run: () => Stream.empty,
+      instruction: (p) => [{ kind: "text", markdown: p.markdown }],
+    }),
+    Gauge: defineDisplay({
+      name: "Gauge",
+      since: "0.1.0",
+      class: "display",
+      props: Schema.Struct({ count: Schema.NumberFromString }),
+      children: { kind: "none" },
+      references: {},
+    }),
+    OneWay: defineTask({
+      name: "OneWay",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({
+        value: Schema.String.pipe(
+          Schema.decodeTo(Schema.String, {
+            decode: SchemaGetter.passthrough(),
+            encode: SchemaGetter.forbiddenEncoding,
+          }),
+        ),
+      }),
+      children: { kind: "none" },
+      references: {},
+      effects: [],
+      outputs: (): OutputDecls<string> => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    }),
+    Dated: defineDisplay({
+      name: "Dated",
+      since: "0.1.0",
+      class: "display",
+      props: Schema.Struct({
+        at: Schema.Unknown.pipe(
+          Schema.decodeTo(Schema.String, {
+            decode: SchemaGetter.transform(String),
+            encode: SchemaGetter.transform(() => new Date(0)),
+          }),
+        ),
+      }),
+      children: { kind: "none" },
+      references: {},
+    }),
+    ManyBad: defineForm({
+      name: "ManyBad",
+      since: "0.1.0",
+      class: "form",
+      props: Schema.Struct({ count: Schema.Number, file: Schema.optionalKey(Schema.String) }),
+      children: { kind: "none" },
+      references: {},
+      outputs: () => ({}),
+      fields: ({ count, file = "form.yml" }) =>
+        Effect.fail([
+          new PropError({
+            prop: "path",
+            message: "Problem 1",
+            at: { file, line: 1, column: 1 },
+          }),
+          ...Array.from(
+            { length: count - 1 },
+            (_, index) =>
+              new PropError({
+                prop: "path",
+                message: `Problem ${index + 2}`,
+                at: { file, line: index + 2, column: 1 },
+              }),
+          ),
+        ]),
+    }),
+    BadForm: defineForm({
+      name: "BadForm",
+      since: "0.1.0",
+      class: "form",
+      props: Schema.Struct({}),
+      children: { kind: "none" },
+      references: {},
+      outputs: () => ({}),
+      fields: () =>
+        Effect.fail([
+          new PropError({ prop: "path", message: "There is no boilerplate.yml at ./gone." }),
+        ]),
+    }),
+  }
+  return {
+    ...blocks,
+    Bash: { ...TOY_REGISTRY.Bash, of: blocks.Run },
+    Prober: { name: "Prober", since: "0.1.0", of: blocks.Probe, locked: { shell: "sh" } },
+    OpensOnGitLab: {
+      name: "OpensOnGitLab",
+      since: "0.1.0",
+      of: blocks.Opens,
+      locked: { provider: "gitlab" },
+    },
+    Teller: { name: "Teller", since: "0.1.0", of: blocks.Tells, locked: { shell: "sh" } },
+    PicturedAlias: {
+      name: "PicturedAlias",
+      since: "0.1.0",
+      of: blocks.Pictured,
+      locked: { shell: "sh" },
+    },
+    Wrapper: { name: "Wrapper", since: "0.1.0", of: blocks.Wrap, locked: { shell: "sh" } },
+    Folder: { name: "Folder", since: "0.1.0", of: blocks.Folds, locked: { shell: "sh" } },
+    Seeder: { name: "Seeder", since: "0.1.0", of: blocks.Seeds, locked: { shell: "sh" } },
+  }
+}
 
 const CLOUD_INFO: ProviderInfo = {
   methods: [
@@ -647,7 +640,7 @@ describe("the in-process transport", () => {
           )
           expect(gone).toMatchObject({ _tag: "UnknownBlock", session, block: "gone" })
         }
-        const closed = sessionId("closed")
+        const closed = sessionId("00000000-0000-7000-8000-0000000000ff")
         expect(
           yield* Effect.flip(person.GetScriptFiles({ session: closed, block: blockId("greet") })),
         ).toMatchObject({ _tag: "UnknownSession", session: closed })
@@ -1729,8 +1722,10 @@ describe("the session's document", () => {
         expect(document).not.toHaveProperty("edges")
 
         expect(
-          yield* Effect.flip(person.GetDocument({ session: sessionId("gone") })),
-        ).toMatchObject({ _tag: "UnknownSession", session: "gone" })
+          yield* Effect.flip(
+            person.GetDocument({ session: sessionId("00000000-0000-7000-8000-0000000000ff") }),
+          ),
+        ).toMatchObject({ _tag: "UnknownSession", session: "00000000-0000-7000-8000-0000000000ff" })
       }),
     )
   })
@@ -2154,59 +2149,57 @@ describe("the session's document", () => {
     )
   })
 
-  it("sends a block's view its forms' values only when its viewValues says so: a sensitive one <redacted>, an empty one left out, and again once they change", async () => {
-    const runbook = [
-      '<Form id="config">',
-      "```yaml",
-      "- name: greeting",
-      "  type: string",
-      "  default: hello",
-      "- name: replicas",
-      "  type: int",
-      "  default: 2",
-      "- name: token",
-      "  type: string",
-      "  sensitive: true",
-      `  default: ${SECRET_DEFAULT}`,
-      "- name: note",
-      "  type: string",
-      "```",
-      "</Form>",
-      '<Form id="extra">',
-      "```yaml",
-      "- name: greeting",
-      "  type: string",
-      "  default: hi",
-      "- name: empty",
-      "  type: string",
-      "  sensitive: true",
-      "- name: __proto__",
-      "  type: string",
-      "  default: proto",
-      "```",
-      "</Form>",
-      '<Ask question="Shared?" inputsId={["config", "extra"]} shares />',
-      '<Ask question="Kept?" inputsId="config" />',
-      '<Ask id="where" question="Region?" answers={["region"]} inputsId="config" shares />',
-      '<Ask question="Alone?" shares />',
-      '<Ask question="Say {{ .inputs.greeting }}?" inputsId="config" shares />',
-    ].join("\n\n")
-    await withClients({ runbook }, ({ person }) =>
+  const SHARING = [
+    '<Form id="config">',
+    "```yaml",
+    "- name: greeting",
+    "  type: string",
+    "  default: hello",
+    "- name: replicas",
+    "  type: int",
+    "  default: 2",
+    "- name: token",
+    "  type: string",
+    "  sensitive: true",
+    `  default: ${SECRET_DEFAULT}`,
+    "- name: note",
+    "  type: string",
+    "```",
+    "</Form>",
+    '<Form id="extra">',
+    "```yaml",
+    "- name: greeting",
+    "  type: string",
+    "  default: hi",
+    "- name: empty",
+    "  type: string",
+    "  sensitive: true",
+    "- name: __proto__",
+    "  type: string",
+    "  default: proto",
+    "```",
+    "</Form>",
+    '<Ask question="Shared?" inputsId={["config", "extra"]} shares />',
+    '<Ask question="Kept?" inputsId="config" />',
+    '<Ask id="where" question="Region?" answers={["region"]} inputsId="config" shares />',
+    '<Ask question="Alone?" shares />',
+    '<Ask question="Say {{ .inputs.greeting }}?" inputsId="config" shares />',
+  ].join("\n\n")
+
+  const viewDataIn = (shown: ReadonlyArray<ShownView>) =>
+    shown.flatMap((s) => (s.viewData === undefined ? [] : [[s.index, s.viewData] as const]))
+  const passed = (data: Schema.Json) => ({ _tag: "Read", data, passed: true }) as const
+
+  it("passes a block's view its forms' values once trusted, and only when it says so: a sensitive one <redacted>, an empty one left out, and again once they change", async () => {
+    await withClients({ runbook: SHARING }, ({ person }) =>
       Effect.gen(function* () {
         const view = yield* opened(person)
         const { session } = view
-        const valuesAt = (shown: ReadonlyArray<ShownView>) =>
-          shown.flatMap((s) => (s.values === undefined ? [] : [[s.index, s.values] as const]))
-        expect(valuesAt(view.shown)).toEqual([
-          [2, { greeting: "hi", replicas: 2, token: "<redacted>", ["__proto__"]: "proto" }],
-          [4, { greeting: "hello", replicas: 2, token: "<redacted>" }],
-          [6, { greeting: "hello", replicas: 2, token: "<redacted>" }],
-        ])
+        expect(viewDataIn(view.shown)).toEqual([])
         expect(view.shown.find((s) => s.index === 6)?.props).toEqual({
           question: "Say hello?",
           shares: true,
         })
-        for (const text of printed(view)) expect(text).not.toContain(SECRET_DEFAULT)
 
         const config = { session, block: blockId("config") }
         yield* person.SetValues({ ...config, values: { greeting: "bonjour", note: "n" } })
@@ -2215,29 +2208,111 @@ describe("the session's document", () => {
           block: blockId("where"),
           values: { region: "eu-west-1" },
         })
-        expect(valuesAt((yield* person.GetSession({ session })).shown)).toEqual(
-          valuesAt(view.shown),
-        )
+        const untrusted = yield* person.GetSession({ session })
+        expect(viewDataIn(untrusted.shown)).toEqual([])
+
         yield* person.TrustSession({ session, hash: view.trust.hash })
+        const trusted = yield* person.GetSession({ session })
+        expect(viewDataIn(trusted.shown)).toEqual([
+          [2, passed({ greeting: "hi", replicas: 2, token: "<redacted>", ["__proto__"]: "proto" })],
+          [4, passed({ greeting: "hello", replicas: 2, token: "<redacted>" })],
+          [6, passed({ greeting: "hello", replicas: 2, token: "<redacted>" })],
+        ])
+        for (const text of printed(trusted)) expect(text).not.toContain(SECRET_DEFAULT)
+
         yield* person.RunBlock(config)
         const after = yield* person.GetSession({ session })
         const page = yield* person.ReadEvents({ session, after: view.sequence ?? 0, limit: 1000 })
         const logged = page.events.flatMap(({ event }) =>
-          event._tag === "ShownChanged" && event.shown.index === 4 ? [event.shown.values] : [],
+          event._tag === "ShownChanged" && event.shown.index === 4 ? [event.shown.viewData] : [],
         )
-        expect(logged.at(-1)).toEqual({
-          greeting: "bonjour",
-          replicas: 2,
-          token: "<redacted>",
-          note: "n",
+        const entered = { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }
+        expect(logged).toEqual([
+          passed({ greeting: "hello", replicas: 2, token: "<redacted>" }),
+          passed(entered),
+        ])
+        expect(viewDataIn(after.shown)).toEqual([
+          [2, passed({ ...entered, greeting: "hi", ["__proto__"]: "proto" })],
+          [4, passed(entered)],
+          [6, passed(entered)],
+        ])
+      }),
+    )
+  })
+
+  it("passes a block's view its forms' values in instruction mode with no trust, as they are typed, and takes them back when the mode goes off", async () => {
+    await withClients({ runbook: SHARING, settings: { instructionMode: true } }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        expect(view.trust.trusted).toBe(false)
+        expect(viewDataIn(view.shown).map(([index]) => index)).toEqual([2, 4, 6])
+        yield* person.SetValues({
+          session,
+          block: blockId("config"),
+          values: { greeting: "bonjour" },
         })
-        expect(valuesAt(after.shown)).toEqual([
-          [
-            2,
-            { greeting: "hi", replicas: 2, token: "<redacted>", note: "n", ["__proto__"]: "proto" },
-          ],
-          [4, { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }],
-          [6, { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }],
+        const typed = yield* person.GetSession({ session })
+        expect(viewDataIn(typed.shown).at(-1)).toEqual([
+          6,
+          passed({ greeting: "bonjour", replicas: 2, token: "<redacted>" }),
+        ])
+        yield* person.ChangeSettings({ changes: { instructionMode: false } })
+        let left = viewDataIn(typed.shown).length
+        for (let tries = 0; left > 0 && tries < 200; tries += 1) {
+          yield* Effect.sleep(5)
+          left = viewDataIn((yield* person.GetSession({ session })).shown).length
+        }
+        expect(left).toBe(0)
+        const page = yield* person.ReadEvents({ session, after: 0, limit: 1000 })
+        const last = page.events.flatMap(({ event }) =>
+          event._tag === "ShownChanged" && event.shown.index === 4 ? [event.shown] : [],
+        )
+        expect(last.at(-1)).toEqual({ index: 4 })
+      }),
+    )
+  })
+
+  it("passes a view values of `maxValuesChars` characters as JSON, none longer, and none past what the session's blocks may hold", async () => {
+    const form = (id: string) =>
+      [`<Form id="${id}">`, "```yaml", `- name: ${id}`, "  type: string", "```", "</Form>"].join(
+        "\n",
+      )
+    const rest = 200
+    const values = {
+      a: "a".repeat(LIMITS.maxValuesChars - rest),
+      b: "b".repeat(rest - JSON.stringify({ a: "", b: "" }).length),
+      c: "c".repeat(rest - JSON.stringify({ a: "", c: "" }).length + 1),
+    }
+    const kept = LIMITS.maxSessionViewDataChars / LIMITS.maxValuesChars
+    const runbook = [
+      ...Object.keys(values).map(form),
+      '<Ask question="Over?" inputsId={["a", "c"]} shares />',
+      ...Array.from(
+        { length: kept + 1 },
+        () => '<Ask question="Fits?" inputsId={["a", "b"]} shares />',
+      ),
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { session, trust } = yield* opened(person)
+        yield* person.TrustSession({ session, hash: trust.hash })
+        for (const [id, text] of Object.entries(values)) {
+          const block = { session, block: blockId(id) }
+          const { rejected } = yield* person.SetValues({ ...block, values: { [id]: text } })
+          expect(rejected).toEqual({})
+          yield* person.RunBlock(block)
+        }
+        const { shown } = yield* person.GetSession({ session })
+        expect(
+          viewDataIn(shown).map(([index, view]) => [
+            index,
+            view._tag === "Read" ? JSON.stringify(view.data).length : view._tag,
+          ]),
+        ).toEqual([
+          [3, "TooLarge"],
+          ...Array.from({ length: kept }, (_, at) => [4 + at, LIMITS.maxValuesChars]),
+          [4 + kept, "SessionFull"],
         ])
       }),
     )
@@ -3044,8 +3119,13 @@ describe("hiding a key in a runbook", () => {
           { runbook: view.path, keys: ["welcome"] },
         ])
         expect(
-          yield* Effect.flip(person.HideInRunbook({ session: sessionId("gone"), key: "welcome" })),
-        ).toMatchObject({ _tag: "UnknownSession", session: "gone" })
+          yield* Effect.flip(
+            person.HideInRunbook({
+              session: sessionId("00000000-0000-7000-8000-0000000000ff"),
+              key: "welcome",
+            }),
+          ),
+        ).toMatchObject({ _tag: "UnknownSession", session: "00000000-0000-7000-8000-0000000000ff" })
       }),
     )
   })
@@ -3171,7 +3251,7 @@ const standIn = (handlers: Layer.Layer<Rpc.ToHandler<EngineCommand>>): Layer.Lay
     Layer.succeed(PersonOnlyMiddleware)((effect) => effect),
   )
 
-const SESSION = sessionId("s1")
+const SESSION = sessionId("00000000-0000-7000-8000-000000000001")
 
 const envelope = (sequence: number): EventEnvelope => ({
   session: SESSION,
@@ -3212,7 +3292,13 @@ describe("the in-process transport's encoding", () => {
         ...UNUSED,
         ListSessions: () =>
           Effect.succeed([
-            { session: SESSION, name: "rb", path: RUNBOOK, blocks: 1.5, openedBy: "person" },
+            {
+              session: SESSION,
+              name: sessionName("rb"),
+              path: RUNBOOK,
+              blocks: 1.5,
+              openedBy: "person",
+            },
           ]),
       }),
     )

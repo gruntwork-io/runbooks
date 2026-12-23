@@ -17,14 +17,14 @@ import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { buttonVariants } = await import("@runbooks/ui/button")
 const { cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
 const RUNBOOK = "/work/demo/runbook.mdx"
-const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+const SESSION = "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"
 const HASH = `sha256:${"4".repeat(64)}`
 const DRAWN = `sha256:${"7".repeat(64)}`
 const blockId = Schema.decodeSync(BlockId)

@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Cause, Deferred, Effect, Layer, Queue } from "effect"
+import { Cause, Deferred, Effect, Layer, Predicate, Queue } from "effect"
 import type { RpcClientError, RpcServer } from "effect/rpc"
 import { cutText } from "@runbooks/core/cut-text"
 import type { ConfigError } from "@runbooks/core/document/configError"
@@ -530,8 +530,7 @@ export const stopped = ({ retryOf }: Launch): boolean =>
   retryOf !== undefined && Deferred.isDoneUnsafe(retryOf)
 
 const isDropped = (dropped: unknown): dropped is Dropped =>
-  typeof dropped === "object" &&
-  dropped !== null &&
+  Predicate.isObjectOrArray(dropped) &&
   "path" in dropped &&
   typeof dropped.path === "string" &&
   "files" in dropped &&

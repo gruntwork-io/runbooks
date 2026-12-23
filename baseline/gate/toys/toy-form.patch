@@ -5,10 +5,10 @@ diff --git a/blocks/index.ts b/blocks/index.ts
 +export { toyForm as ToyForm } from "./toy-form/block.ts"
 diff --git a/blocks/toy-form/block.ts b/blocks/toy-form/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..27d37ca5cda36a9c6a182f06101604d554b43540
+index 0000000000000000000000000000000000000000..672c6420e10e2dbb38c7c21bbeb1b9a3154fe124
 --- /dev/null
 +++ b/blocks/toy-form/block.ts
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,44 @@
 +/**
 + * ToyForm: the baseline gate's form block (baseline/gate/toyBlock.ts),
 + * added in this folder and its registry line, then taken out again, to
@@ -35,9 +35,6 @@ index 0000000000000000000000000000000000000000..27d37ca5cda36a9c6a182f06101604d5
 +  props: ToyFormProps,
 +  children: { kind: "none" },
 +  references: {},
-+  runbookFiles: () => [],
-+  provides: ["values"],
-+  effects: [],
 +  outputs: (p) => ({ value: { field: p.field } }),
 +  fields: (p) =>
 +    Effect.succeed({

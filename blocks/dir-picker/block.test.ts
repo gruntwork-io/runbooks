@@ -34,13 +34,8 @@ import {
   statusOf,
   withLifecycle,
 } from "@runbooks/core/test-utils/views"
-import {
-  dirPicker,
-  DirPickerFolders,
-  MAX_FOLDERS_PER_LEVEL,
-  MAX_LEVELS,
-  MAX_LISTED_CHARS,
-} from "./block.ts"
+import { dirPicker, MAX_LISTED_CHARS } from "./block.ts"
+import { DirPickerFolders, MAX_FOLDERS_PER_LEVEL, MAX_LEVELS } from "./shape.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -53,8 +48,6 @@ const show = defineTask({
   props: Schema.Struct({ text: Schema.String }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   run: () => Stream.empty,

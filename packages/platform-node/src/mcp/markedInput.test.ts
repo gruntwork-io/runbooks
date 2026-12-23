@@ -6,7 +6,7 @@ const SECRET = "s3cr3t-next-to-a-mark"
 describe("refusedMarks", () => {
   it("finds a mark in a string at its path, in an object, a list, and a key, and nowhere else", () => {
     const args = {
-      session: "s",
+      session: "00000000-0000-7000-8000-000000000001",
       values: { city: "Caf[U+00AD]e", "na[U+200D]me": "x", fine: "Caf\u00ADe" },
       parts: {
         city: [

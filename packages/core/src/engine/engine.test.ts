@@ -12,8 +12,10 @@ import {
   Stream,
 } from "effect"
 import {
+  ONLY_MARKS_DONE,
   BlockId,
   type BlockClass,
+  defineDisplay,
   defineForm,
   defineTask,
   type OutputDecls,
@@ -78,7 +80,7 @@ import {
   UnknownApproval,
   UnknownSequence,
 } from "./protocol.ts"
-import { MAX_RUN_LOG_CHARS, MAX_RUN_LOG_LINES, SessionWork } from "./session.ts"
+import { SessionWork } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -123,8 +125,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     }),
     children: { kind: "yaml", prop: "variables" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: ["process"],
     outputs: (): OutputDecls<string> => ({}),
     fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
@@ -134,7 +134,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
   return {
     ...TOY_REGISTRY,
     Run: scripted,
-    Solo: defineTask({ ...scripted, name: "Solo", exclusive: (p) => p.shell !== "beside" }),
+    Solo: defineTask({ ...scripted, name: "Solo" }),
     Quiet: defineTask({ ...scripted, name: "Quiet", effects: [] }),
     Wrap: defineTask({
       ...scripted,
@@ -142,7 +142,14 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       finishesSession: true,
       timeLimit: (p) => (p.shell === "timed" ? 20 : undefined),
     }),
-    Kept: defineTask({ ...scripted, name: "Kept", staysDone: (p) => p.shell !== "again" }),
+    Kept: defineTask({
+      ...scripted,
+      name: "Kept",
+      scripts: {
+        sources: (p) =>
+          p.shell === "again" ? [{ _tag: "Prop", prop: "command" }] : ONLY_MARKS_DONE,
+      },
+    }),
     Show: defineTask({
       ...scripted,
       name: "Show",
@@ -161,7 +168,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     Valued: defineTask({
       ...ask,
       name: "Valued",
-      provides: ["run", "values"],
+      provides: ["values"],
       outputs: () => ({ tag: { sensitive: false } }),
     }),
     Asks: defineTask({
@@ -181,7 +188,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
           ),
       },
     }),
-    KeptAsk: defineTask({ ...ask, name: "KeptAsk", staysDone: () => true }),
+    KeptAsk: defineTask({ ...ask, name: "KeptAsk", scripts: { sources: () => ONLY_MARKS_DONE } }),
     Steps: defineTask({
       name: "Steps",
       since: "0.1.0",
@@ -189,8 +196,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: StepsProps,
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: [],
       outputs: (): OutputDecls<string> => ({}),
       run: () => Stream.empty,
@@ -204,25 +209,22 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: StepsProps,
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
       shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
     }),
-    Counted: defineForm({
-      ...TOY_REGISTRY.Picker,
+    Counted: defineDisplay({
       name: "Counted",
-      viewData: {
-        schema: Schema.Struct({}),
-        does: "count",
-        templates: () => {
-          viewDataAsks.count++
-          return []
-        },
-        read: () => Effect.succeed({}),
+      since: "0.1.0",
+      class: "display",
+      props: Schema.Struct({}),
+      children: { kind: "none" },
+      references: {},
+      get templates() {
+        viewDataAsks.count++
+        return {}
       },
+      viewData: { schema: Schema.Struct({}), does: "count", read: () => Effect.succeed({}) },
     }),
     NeedsFile: defineForm({
       name: "NeedsFile",
@@ -231,9 +233,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: Schema.Struct({ file: Schema.optionalKey(Schema.String) }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: ({ file }) =>
         Effect.fail(
@@ -252,9 +251,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: Schema.Struct({ caption: Schema.optionalKey(Schema.String) }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: ({ caption }) =>
         Effect.succeed({
@@ -280,9 +276,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: Schema.Struct({}),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () =>
         Effect.fail([
@@ -602,9 +595,11 @@ describe("Engine", () => {
       Effect.gen(function* () {
         const { session } = yield* open
         expect(yield* answer(session)).toMatchObject({ _tag: "UnknownApproval", approval: "a1" })
-        expect(yield* answer(Schema.decodeSync(SessionId)("gone"))).toMatchObject({
+        expect(
+          yield* answer(Schema.decodeSync(SessionId)("00000000-0000-7000-8000-0000000000ff")),
+        ).toMatchObject({
           _tag: "UnknownSession",
-          session: "gone",
+          session: "00000000-0000-7000-8000-0000000000ff",
         })
       }),
     )
@@ -1908,7 +1903,7 @@ describe("Engine", () => {
       Effect.gen(function* () {
         const engine = yield* Engine
         const rb = yield* commandsFor(yield* open)
-        const nowhere = Schema.decodeSync(SessionId)("no-such-session")
+        const nowhere = Schema.decodeSync(SessionId)("00000000-0000-7000-8000-0000000000ff")
         expect((yield* Effect.flip(engine.getSession({ session: nowhere })))._tag).toBe(
           "UnknownSession",
         )
@@ -1989,6 +1984,26 @@ describe("Engine", () => {
     )
   })
 
+  it("says there is no file at a path below a file", async () => {
+    const below = Layer.succeed(FileSystem, {
+      ...testFileSystem({ [RUNBOOK]: "" }),
+      readFileUpTo: (path: string) => {
+        const cause = Object.assign(new Error("ENOTDIR: not a directory"), { code: "ENOTDIR" })
+        return Effect.fail(new FileReadError({ path, cause }))
+      },
+    })
+    const program = Effect.gen(function* () {
+      const engine = yield* Engine
+      return yield* Effect.flip(engine.openSession({ path: "/rb/file/runbook.mdx" }))
+    })
+    const refused = await withEngine("", {}, program, "person", undefined, {}, undefined, below)
+    expect(refused).toMatchObject({
+      message: "There is no file at /rb/file/runbook.mdx.",
+      missing: true,
+    })
+    expect(refused).not.toHaveProperty("said")
+  })
+
   it("does not open a runbook the parser refuses", async () => {
     await withEngine(
       "<NoSuchBlock />",
@@ -2035,9 +2050,9 @@ describe("Engine exclusive runs", () => {
   it("holds every task that runs commands while one that runs alone runs, naming it, and lets the others run", async () => {
     const gate = makeGate()
     const runbook = [
-      '<Solo id="migrate" command="migrate" />',
+      '<Solo exclusive id="migrate" command="migrate" />',
       '<Run id="build" command="ok" />',
-      '<Solo id="seed" command="ok" />',
+      '<Solo exclusive id="seed" command="ok" />',
       '<Solo id="beside" shell="beside" command="ok" />',
       '<Quiet id="note" command="ok" />',
     ].join("\n\n")
@@ -2082,7 +2097,7 @@ describe("Engine exclusive runs", () => {
     const gate = makeGate()
     const cancelled = makeGate()
     const runbook = [
-      '<Solo id="migrate" command="migrate" />',
+      '<Solo exclusive id="migrate" command="migrate" />',
       '<Run id="build" command="ok" />',
       '<Run id="lint" command="lint" />',
     ].join("\n\n")
@@ -2144,7 +2159,7 @@ describe("Engine exclusive runs", () => {
     const runbook = [
       '<Run id="build" command="build" />',
       '<Run id="lint" command="lint" />',
-      '<Solo id="migrate" command="ok" />',
+      '<Solo exclusive id="migrate" command="ok" />',
       '<Solo id="beside" shell="beside" command="ok" />',
       '<Quiet id="note" command="note" />',
     ].join("\n\n")
@@ -2187,7 +2202,9 @@ describe("Engine exclusive runs", () => {
   it("holds a done task that runs commands from running again while one that runs alone runs, and offers it no run", async () => {
     const gate = makeGate()
     await withEngine(
-      ['<Run id="build" command="ok" />', '<Solo id="migrate" command="migrate" />'].join("\n\n"),
+      ['<Run id="build" command="ok" />', '<Solo exclusive id="migrate" command="migrate" />'].join(
+        "\n\n",
+      ),
       { migrate: gated(gate), ok },
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
@@ -2213,7 +2230,7 @@ describe("Engine exclusive runs", () => {
   it("holds the tasks that run commands in the step that starts one that runs alone", async () => {
     const gate = makeGate()
     const runbook = [
-      '<Solo id="migrate" command="migrate" />',
+      '<Solo exclusive id="migrate" command="migrate" />',
       '<Run id="build" command="ok" />',
       '<Quiet id="note" command="ok" />',
     ].join("\n\n")
@@ -2256,7 +2273,7 @@ describe("Engine exclusive runs", () => {
     const gate = makeGate()
     const runbook = [
       '<Run id="build" command="build" />',
-      '<Solo id="migrate" command="ok" />',
+      '<Solo exclusive id="migrate" command="ok" />',
       '<Quiet id="note" command="ok" />',
     ].join("\n\n")
     await withEngine(
@@ -6901,10 +6918,10 @@ describe("a run's lines", () => {
         ),
       )
 
-  it(`are kept, the last ${MAX_RUN_LOG_LINES}: a page says where the kept ones start`, async () => {
+  it(`are kept, the last ${LIMITS.maxRunLogLines}: a page says where the kept ones start`, async () => {
     await withEngine(
       '<Run id="a" command="many" />',
-      { many: written(MAX_RUN_LOG_LINES + 5, 8) },
+      { many: written(LIMITS.maxRunLogLines + 5, 8) },
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
@@ -6914,7 +6931,7 @@ describe("a run's lines", () => {
         expect((yield* rb.task("a", { logOffset: 0, logLimit: 2 })).log).toEqual({
           run: started.run,
           offset: 5,
-          total: MAX_RUN_LOG_LINES + 5,
+          total: LIMITS.maxRunLogLines + 5,
           lines: [
             { stream: "stdout", text: "5 xxxxxx", at: expect.anything() },
             { stream: "stdout", text: "6 xxxxxx", at: expect.anything() },
@@ -6924,9 +6941,9 @@ describe("a run's lines", () => {
     )
   })
 
-  it("are kept within MAX_RUN_LOG_CHARS characters of text, the oldest going first", async () => {
-    // Lines of 16,000 characters: past MAX_RUN_LOG_CHARS in far fewer than MAX_RUN_LOG_LINES.
-    const count = Math.ceil(MAX_RUN_LOG_CHARS / 16_000) + 10
+  it("are kept within LIMITS.maxRunLogChars characters of text, the oldest going first", async () => {
+    // Lines of 16,000 characters: past LIMITS.maxRunLogChars in far fewer than LIMITS.maxRunLogLines.
+    const count = Math.ceil(LIMITS.maxRunLogChars / 16_000) + 10
     await withEngine(
       '<Run id="a" command="wide" />',
       { wide: written(count, 16_000) },
@@ -6937,7 +6954,7 @@ describe("a run's lines", () => {
         yield* rb.wait("a")
         const log = (yield* rb.task("a", { logOffset: 0, logLimit: LIMITS.maxLogLimit })).log
         if (log === undefined) throw new Error("the run has no log")
-        const fit = Math.floor(MAX_RUN_LOG_CHARS / 16_000)
+        const fit = Math.floor(LIMITS.maxRunLogChars / 16_000)
         expect([log.offset, log.total, log.lines.length]).toEqual([count - fit, count, fit])
         expect(log.lines[0]?.text.startsWith(`${count - fit} x`)).toBe(true)
         expect(log.lines.at(-1)?.text.startsWith(`${count - 1} x`)).toBe(true)
@@ -7128,7 +7145,7 @@ describe("a session's events, bounded", () => {
   it("keeps events within LIMITS.keptEventChars characters as JSON, the oldest going first", async () => {
     // Enough runs to log more than LIMITS.keptEventChars, in far fewer events than keptEvents.
     const WIDE = Array.from({ length: 300 }, (_, i) => `${i} `.padEnd(16_000, "x"))
-    const runs = Math.ceil(LIMITS.keptEventChars / MAX_RUN_LOG_CHARS) + 1
+    const runs = Math.ceil(LIMITS.keptEventChars / LIMITS.maxRunLogChars) + 1
     await withEngine(
       '<Run id="a" command="wide" />',
       {

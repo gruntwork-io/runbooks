@@ -12,13 +12,12 @@ import type { FormSpec } from "@runbooks/blocks-core/form"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { namedWord, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { branchProblem } from "./branch.ts"
-import { fieldsFor, formNoun, PROVIDERS, unescapeNewlines } from "./fields.ts"
+import { COMMIT_SECTION, fieldsFor, formNoun, unescapeNewlines } from "./fields.ts"
 import { PullRequestFindings } from "./findings.ts"
 import { pullRequestLookup } from "./lookup.ts"
 import { checkResumed } from "./resumed.ts"
 import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
-
-export const COMMIT_SECTION = "Customize commit"
+import { gitPullRequestShape } from "./shape.ts"
 
 const BranchName = Schema.String.check(
   Schema.makeFilter((written: string) =>
@@ -28,12 +27,7 @@ const BranchName = Schema.String.check(
 
 export const GitPullRequestProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Open a pull request"'),
-  provider: Schema.optionalKey(
-    Schema.Literals(PROVIDERS).annotate({
-      description:
-        'Where the request is opened: `"github"`, a pull request, or `"gitlab"`, a merge request. Without it, the provider of the login `gitAuthId` names, else the one whose token the block has: with both tokens, or neither, the run fails. GitHubPullRequest and GitLabMergeRequest lock it: setting it on one is a configuration error.',
-    }),
-  ),
+  ...gitPullRequestShape.props.fields,
   repository: BlockId.annotate({
     description:
       "ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the block fails before it commits anything.",
@@ -214,8 +208,6 @@ export const gitPullRequest = defineTask({
   props: GitPullRequestProps,
   children: { kind: "none" },
   references,
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process", "network", "repository", "push"],
   icon: "git-pull-request",
   outputs: () => OUTPUTS,
@@ -231,19 +223,18 @@ export const gitPullRequest = defineTask({
     return { run: `Create ${title}`, running: `Creating ${title}` }
   },
   shown: { props: ["provider"] },
-  cosmetic: ["title"],
 })
 
 export const gitHubPullRequest: Alias<typeof GitPullRequestProps> = {
   name: "GitHubPullRequest",
   since: "0.11.0",
-  of: "GitPullRequest",
+  of: gitPullRequest,
   locked: { provider: "github" },
 }
 
 export const gitLabMergeRequest: Alias<typeof GitPullRequestProps> = {
   name: "GitLabMergeRequest",
   since: "0.17.0",
-  of: "GitPullRequest",
+  of: gitPullRequest,
   locked: { provider: "gitlab" },
 }

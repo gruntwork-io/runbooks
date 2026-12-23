@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun
 import { Schema } from "effect"
 import { shellPathFor } from "@runbooks/core/protocol"
 import { installClipboard, installDom } from "@runbooks/ui/test-dom"
-import { RenderedFile } from "./block.ts"
+import { RenderedFile } from "./shape.ts"
 
 // The timers are fake, so the check mark's two seconds hold under any load.
 const uninstall = installDom()

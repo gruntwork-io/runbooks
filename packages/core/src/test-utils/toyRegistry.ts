@@ -10,6 +10,7 @@ import {
   type FieldPicker,
   type LevelLook,
   type MethodLook,
+  type PassedViewData,
   RunbookPath,
   type ViewInput,
 } from "@runbooks/blocks-core/contract"
@@ -31,7 +32,7 @@ import {
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { viewTemplateVariables } from "@runbooks/blocks-core/template"
 import { fill, viewFillSources } from "../document/fill.ts"
-import { scriptSources } from "../domain/exec/scriptTask.ts"
+import { scripts } from "../domain/exec/scriptTask.ts"
 import { LIMITS } from "../engine/protocol.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -49,10 +50,7 @@ const note = defineDisplay({
   }),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
-  markdown: ["title", "description"],
+  shown: { markdown: ["title", "description"] },
 })
 
 const part = defineDisplay({
@@ -62,9 +60,6 @@ const part = defineDisplay({
   props: Schema.Struct({ title: Schema.String }),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   page: { noun: "part" },
 })
 
@@ -81,9 +76,6 @@ const when = defineDisplay({
   }),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   showWhen: (p) => ({
     _tag: "Output",
     block: p.of,
@@ -130,15 +122,11 @@ const snippet = defineDisplay({
   class: "display",
   props: Schema.Struct({ file: Schema.optionalKey(Schema.String), text: Schema.String }),
   children: { kind: "fence", prop: "text" },
-  asWritten: ["text"],
+  templates: { file: "runbooks", text: "boilerplate" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   viewData: {
     schema: RenderedFile,
     does: "fill in a template from the runbook and show the result",
-    templates: (p) => [p.file ?? "snippet.txt", p.text],
     read: (p, input) => renderedFile(p.file ?? "snippet.txt", p.text, input),
   },
 })
@@ -150,8 +138,6 @@ const render = defineTask({
   props: Schema.Struct({ file: Schema.String, template: Schema.String }),
   children: { kind: "fence", prop: "template" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -159,10 +145,10 @@ const render = defineTask({
     { kind: "text", markdown: view?.viewDrawn === true ? "Save the file above." : "Save this:" },
     { kind: "code", language: "text", code: p.template },
   ],
+  templates: { file: "boilerplate", template: "boilerplate" },
   viewData: {
     schema: RenderedFile,
     does: "fill in a template from the runbook and show the result",
-    templates: (p) => [p.file, p.template],
     read: (p, input) => renderedFile(p.file, p.template, input),
   },
 })
@@ -177,11 +163,8 @@ const gauge = defineDisplay({
     fill: Schema.optionalKey(Schema.String),
   }),
   children: { kind: "none" },
-  asWritten: [],
+  templates: {},
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   viewData: {
     schema: Schema.Struct({ value: Schema.Number, text: Schema.String }),
     does: "read its gauge",
@@ -216,7 +199,7 @@ const run = defineTask({
   children: { kind: "markdown" },
   references: {},
   runbookFiles: (p) => (p.path === undefined ? [] : [p.path]),
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
   run: () => Stream.empty,
@@ -237,9 +220,8 @@ const script = defineTask({
   }),
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  scripts: (p) => scriptSources(p),
-  provides: ["run", "env"],
+  scripts: { sources: scripts.sources },
+  provides: ["env"],
   effects: ["process"],
   outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
   run: () => Stream.empty,
@@ -347,10 +329,7 @@ const form = defineForm({
   props: Schema.Struct({ variables: Schema.Array(ToyField) }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
-  runbookFiles: () => [],
   ignoredSettings: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: (p) => Object.fromEntries(p.variables.map((v) => [v.name, { field: v.name }])),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
 })
@@ -367,10 +346,7 @@ const publisher = defineForm({
   }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
-  runbookFiles: () => [],
   ignoredSettings: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: (p) =>
     Object.fromEntries(Object.entries(p.outputs).map(([output, field]) => [output, { field }])),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
@@ -385,9 +361,6 @@ const embed = defineForm({
   props: Schema.Struct({ outputs: Schema.Array(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: (p) => Object.fromEntries(p.outputs.map((name) => [name, { field: name }])),
   fields: (p) =>
     Effect.succeed(
@@ -412,9 +385,6 @@ const picker = defineForm({
   }),
   children: { kind: "none" },
   references: { from: "repository" },
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: () => ({ PATH: { field: "path" } }),
   fields: (p) =>
     Effect.succeed(toyFormSpec([{ name: "path", type: "string", sensitive: p.secret ?? false }])),
@@ -459,8 +429,6 @@ const clone = defineTask({
   }),
   children: { kind: "none" },
   references: { gitAuthId: "git-credential" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["network"],
   outputs: () => ({ path: { sensitive: false } }),
   paths: (p) => ({
@@ -473,7 +441,7 @@ const clone = defineTask({
           .at(-1) ?? "repo",
     },
   }),
-  repository: "target",
+  repository: { path: "target" },
   outsideState: true,
   run: () => Stream.empty,
   instruction: (p) => [{ kind: "code", language: "bash", code: `git clone ${p.url}` }],
@@ -487,14 +455,12 @@ const GitLoginProps = Schema.Struct({
   host: Schema.optionalKey(Schema.String),
 })
 
-const GIT_LEVEL_LOOKS: { readonly [level: string]: LevelLook } = {
-  host: {
-    label: "Git host",
-    typed: {
-      label: "Instance URL",
-      placeholder: "https://git.example.com",
-      help: "Leave blank for the host chosen above.",
-    },
+const GIT_HOST_LOOK: LevelLook = {
+  label: "Git host",
+  typed: {
+    label: "Instance URL",
+    placeholder: "https://git.example.com",
+    help: "Leave blank for the host chosen above.",
   },
 }
 
@@ -505,8 +471,6 @@ const gitLogin = defineCredential({
   props: GitLoginProps,
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network"],
   scope: "git",
   provider: "git",
@@ -523,7 +487,7 @@ const gitLogin = defineCredential({
     methodDefaults: {},
     ...(p.form === true
       ? {
-          levelLooks: p.plainLook === true ? { host: { label: "Git host" } } : GIT_LEVEL_LOOKS,
+          levels: { host: { look: p.plainLook === true ? { label: "Git host" } : GIT_HOST_LOOK } },
           nothingFoundHint: "Sign in below, or set GIT_TOKEN.",
         }
       : {}),
@@ -622,11 +586,19 @@ const cloudLogin = defineCredential({
     defaults: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     ),
-    levelFields: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    levels: Schema.optionalKey(
+      Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          field: Schema.optionalKey(Schema.String),
+          offersChange: Schema.optionalKey(Schema.Boolean),
+          fixedFor: Schema.optionalKey(Schema.Array(Schema.String)),
+        }),
+      ),
+    ),
     note: Schema.optionalKey(Schema.String),
+    title: Schema.optionalKey(Schema.String),
     looks: Schema.optionalKey(Schema.Boolean),
-    offersChange: Schema.optionalKey(Schema.Boolean),
-    changeFixedFor: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
     pickerSize: Schema.optionalKey(Schema.Number),
     lookText: Schema.optionalKey(Schema.String),
   }),
@@ -638,8 +610,6 @@ const cloudLogin = defineCredential({
       ids: (sources) => sources.flatMap((source) => (source === "env" ? [] : [source.block])),
     },
   },
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network", "browser"],
   scope: "aws",
   provider: "cloud",
@@ -668,7 +638,7 @@ const cloudLogin = defineCredential({
         : Option.none(),
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
-    ...(p.levelFields === undefined ? {} : { levelFields: p.levelFields }),
+    ...(p.levels === undefined ? {} : { levels: p.levels }),
     ...(p.lookText !== undefined
       ? { methodLooks: lookSaying(p.lookText) }
       : p.pickerSize === undefined
@@ -676,25 +646,22 @@ const cloudLogin = defineCredential({
           ? { methodLooks: CLOUD_LOOKS }
           : {}
         : { methodLooks: lookWithPickerOf(p.pickerSize) }),
-    ...(p.offersChange === true ? { offersChange: true } : {}),
-    ...(p.changeFixedFor === undefined ? {} : { changeFixedFor: p.changeFixedFor }),
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
-  cosmetic: ["note"],
 })
 
 const gitHubLogin: Alias<typeof GitLoginProps> = {
   name: "GitHubLogin",
   since: "0.1.0",
-  of: "GitLogin",
+  of: gitLogin,
   locked: { provider: "github" },
 }
 
 const bash: Alias<typeof RunProps> = {
   name: "Bash",
   since: "0.2.0",
-  of: "Run",
+  of: run,
   locked: { shell: "bash" },
 }
 
@@ -704,6 +671,14 @@ const AskProps = Schema.Struct({
   shares: Schema.optionalKey(Schema.Boolean),
 })
 
+const SharedValues = Schema.Record(Schema.String, FieldValue)
+
+const sharedValues: PassedViewData<{ readonly shares?: boolean }, typeof SharedValues.Type> = {
+  schema: SharedValues,
+  passes: (p) => p.shares === true,
+  pass: (_p, values) => values,
+}
+
 const askShown = defineDisplay({
   name: "Ask",
   since: "0.3.0",
@@ -711,10 +686,7 @@ const askShown = defineDisplay({
   props: Schema.Struct({ question: Schema.String, shares: Schema.optionalKey(Schema.Boolean) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
-  viewValues: (p) => p.shares === true,
+  viewData: sharedValues,
 })
 
 const askAsked = defineForm({
@@ -724,9 +696,6 @@ const askAsked = defineForm({
   props: AskProps,
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: (p) =>
     Object.fromEntries((p.answers ?? []).map((answer) => [answer, { field: answer }])),
   fields: (p) =>
@@ -741,7 +710,7 @@ const askAsked = defineForm({
       ),
     ),
   shown: { props: ["question"] },
-  viewValues: (p) => p.shares === true,
+  viewData: sharedValues,
 })
 
 const ask = defineChooser({

@@ -1,3 +1,4 @@
+import { Option, Schema } from "effect"
 import { type FieldView, markedOneLineWithin } from "@runbooks/core/protocol"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { FieldValue } from "@runbooks/blocks-core/form"
@@ -15,24 +16,29 @@ export type PageMessage =
 
 const shortened = (name: string): string => markedOneLineWithin(name, 60)
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
+const readMessage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.String.check(Schema.isStartingWith("runbooks:")),
+    outputs: Schema.optionalKey(Schema.Unknown),
+  }),
+)
+const readOutputs = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 
 export function pageMessageOf(
   data: unknown,
   declared: ReadonlyArray<string>,
 ): PageMessage | undefined {
-  if (!isRecord(data) || typeof data.type !== "string" || !data.type.startsWith("runbooks:"))
-    return undefined
-  switch (data.type) {
+  const message = Option.getOrUndefined(readMessage(data))
+  if (message === undefined) return undefined
+  switch (message.type) {
     case GET_INPUTS:
       return { kind: "get-inputs" }
     case SET_OUTPUTS:
-      return outputsOf(data.outputs, declared)
+      return outputsOf(message.outputs, declared)
     default:
       return {
         kind: "invalid",
-        error: `The page sent an unknown message type, "${shortened(data.type)}".`,
+        error: `The page sent an unknown message type, "${shortened(message.type)}".`,
       }
   }
 }
@@ -43,10 +49,11 @@ function outputsOf(outputs: unknown, declared: ReadonlyArray<string>): PageMessa
       kind: "invalid",
       error: "The page set outputs, but the block's outputs prop lists none.",
     }
-  if (!isRecord(outputs))
+  const sent = Option.getOrUndefined(readOutputs(outputs))
+  if (sent === undefined)
     return { kind: "invalid", error: "The page sent `outputs` that isn't an object of strings." }
   const taken: Array<readonly [string, string]> = []
-  for (const [name, value] of Object.entries(outputs)) {
+  for (const [name, value] of Object.entries(sent)) {
     if (!declared.includes(name))
       return {
         kind: "invalid",

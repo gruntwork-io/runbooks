@@ -1,15 +1,14 @@
 import { Check as Tick, Dot, Minus, X } from "lucide-react"
 import type { ReactNode } from "react"
 import { type NestedMarkdownKey, nestedMarkdownKey } from "@runbooks/blocks-core/contract"
-import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
-import { markedOneLineWithin } from "@runbooks/core/protocol"
+import { markedOneLineWithin, MAX_SHELL_WORD } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import type { prerequisites } from "./block.ts"
 import type { CheckFindings, ToolFinding } from "./results.ts"
+import { prerequisitesShape } from "./shape.ts"
 import { type ListText, type Requirement, type Tool, textKey, versionCommand } from "./toolList.ts"
 
-type Props = ViewPropsOf<typeof prerequisites>
+type Props = typeof prerequisitesShape.props.Type
 type Markdown = { readonly [K in NestedMarkdownKey<Props>]?: ReactNode }
 
 type Mark = "unchecked" | "found" | "notNeeded" | "warn" | "fail"
@@ -64,12 +63,9 @@ function resultParts(tool: Tool, found: ToolFinding): readonly [string, string, 
   }
 }
 
-/** Linux's PATH_MAX, as core's MAX_SHELL_WORD and GitClone's MAX_PATH_SHOWN are. */
-const MAX_PATH_SHOWN = 4_096
-
 function ResultLine({ tool, found }: { readonly tool: Tool; readonly found?: ToolFinding }) {
   const [before, path, after] = found === undefined ? ["", "", ""] : resultParts(tool, found)
-  const shown = markedOneLineWithin(path, MAX_PATH_SHOWN)
+  const shown = markedOneLineWithin(path, MAX_SHELL_WORD)
   return (
     <div
       className="h-lh truncate text-xs text-muted-foreground"
@@ -265,3 +261,5 @@ export function PrerequisitesView({
     </div>
   )
 }
+
+PrerequisitesView.shapes = [prerequisitesShape] as const

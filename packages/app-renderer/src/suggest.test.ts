@@ -5,7 +5,7 @@ import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { suggest, type SuggestAsk } from "./suggest.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
+const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed")
 const BLOCK = Schema.decodeSync(BlockId)("config")
 
 const asking = (answer: unknown, ask: Partial<SuggestAsk> = {}) => {

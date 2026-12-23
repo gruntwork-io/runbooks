@@ -300,14 +300,17 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
     methodLooks: LOOKS,
-    levelFields: { tenant: "tenantId" },
-    offersChange: true,
-    // A service principal's login is in the one tenant it signed in to.
-    changeFixedFor: {
-      tenant:
-        subscription !== undefined && tenant === undefined
-          ? IdentityKind.literals
-          : ["servicePrincipal"],
+    levels: {
+      tenant: {
+        field: "tenantId",
+        offersChange: true,
+        // A service principal's login is in the one tenant it signed in to.
+        fixedFor:
+          subscription !== undefined && tenant === undefined
+            ? IdentityKind.literals
+            : ["servicePrincipal"],
+      },
+      subscription: { offersChange: true },
     },
   }
 }
@@ -348,8 +351,6 @@ export const azureAuth = defineCredential({
   props: AzureAuthProps,
   children: { kind: "none" },
   references: { detectCredentials: sourceBlocks(() => NEEDS_ONE_OF) },
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network", "browser"],
   scope: "azure",
   provider: "azure",
@@ -375,7 +376,6 @@ export const azureAuth = defineCredential({
   }),
   request,
   instruction,
-  cosmetic: ["title"],
   reach: {
     prop: "tenants",
     level: TENANT_LEVEL,

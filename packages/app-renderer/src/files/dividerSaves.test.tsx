@@ -36,7 +36,7 @@ const MOST_WAITS = 20
 /** Immediate turns past act's own: Effect's scheduler and React's act both flush on `setImmediate`. */
 const TURNS = 8
 
-const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const SETTINGS = { ...DEFAULTS, runbookWidth: LAYOUT }
 const OPENED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,

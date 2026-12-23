@@ -1,9 +1,17 @@
 import { describe, expect, it } from "bun:test"
-import { unreadablePlanText } from "./jsonLimits.ts"
+import { nestsTooDeeply, unreadablePlanText } from "./jsonLimits.ts"
 
 const holding = (count: number): string => `[${"{},".repeat(count - 1)}0]`
 
 const nested = (depth: number): string => `${"[".repeat(depth)}${"]".repeat(depth)}`
+
+describe("nestsTooDeeply", () => {
+  it("takes a value nested 100 levels, and refuses 101, whose outermost is a list or an object", () => {
+    const value = (depth: number) => JSON.parse(nested(depth))
+    expect([value(100), { a: value(99) }].map(nestsTooDeeply)).toEqual([false, false])
+    expect([value(101), { a: value(100) }].map(nestsTooDeeply)).toEqual([true, true])
+  })
+})
 
 describe("unreadablePlanText", () => {
   it("passes text nested 100 levels, and refuses 101, by lists and by objects", () => {

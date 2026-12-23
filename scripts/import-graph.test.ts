@@ -59,10 +59,16 @@ function loopsOf(
   files: ReadonlyArray<string>,
   graphOfFile: (file: string) => ImportGraph,
 ): string[] {
+  const read = new Map<string, ImportGraph>()
+  const graphAt = (file: string) => {
+    const graph = read.get(file) ?? graphOfFile(file)
+    read.set(file, graph)
+    return graph
+  }
   return files.flatMap((file) => {
-    const loaded = graphOfFile(file).files.filter(({ name }) => name !== file)
+    const loaded = graphAt(file).files.filter(({ name }) => name !== file)
     for (const other of loaded) {
-      const back = graphOfFile(other.name).files.find(({ name }) => name === file)
+      const back = graphAt(other.name).files.find(({ name }) => name === file)
       if (back !== undefined)
         return [[...other.via, other.name, ...back.via.slice(1), file].join(" -> ")]
     }
@@ -234,13 +240,15 @@ const VIEWS_MAY_LOAD: Readonly<Record<string, string>> = {
 }
 
 const WINDOW_MAY_LOAD: Readonly<Record<string, string>> = {
-  ...Object.fromEntries(Object.entries(CORE_MAY_LOAD).filter(([name]) => !isBuiltin(name))),
+  effect: "data types, schemas and the runtime, in the page",
+  "effect/rpc": "the protocol's schemas and the window's client of the engine",
   ...VIEWS_MAY_LOAD,
   "react-dom": "draws React's tree into the page",
   "react-dom/client": "starts the window's React tree in the page",
   "@radix-ui/react-dropdown-menu": "the kit's menu, which opens a list over the page",
   "@radix-ui/react-tooltip": "the kit's tooltip, which shows a note beside an element in the page",
   "ansi-to-react": "draws a script's colours as elements in the page",
+  "effect/Predicate": "tells what kind a value in memory is, without the rest of effect",
   "canvas-confetti": "the confetti as a runbook finishes, drawn on a canvas in the page",
   jszip: "writes the files a person saves as a zip in memory, which the page downloads",
   "refractor/core": "colours code as tokens in memory",
@@ -353,6 +361,16 @@ describe("each file of the window", () => {
       [...graphs.values()].flatMap((graph) => graph.modules.map(({ name }) => name)),
     )
     expect(Object.keys(WINDOW_MAY_LOAD).filter((name) => !loaded.has(name))).toEqual([])
+  })
+
+  it("loads no file of them that loads it in turn", () => {
+    expect(loopsOf(files, (file) => graphs.get(file) ?? importGraph(REPO, file))).toEqual([])
+  })
+
+  it("loads the colouring worker without the whole of effect, which slows its start", () => {
+    const { modules } = importGraph(REPO, "packages/app-renderer/src/files/syntaxWorker.ts")
+    expect(modules.map(({ name }) => name)).toContain("effect/Predicate")
+    expect(modules.map(({ name }) => name)).not.toContain("effect")
   })
 
   it("names no Node built-in", () => {

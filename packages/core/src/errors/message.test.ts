@@ -14,6 +14,10 @@ describe("errorMessage", () => {
     expect(errorMessage({ code: "ENOENT" })).toBe('{"code":"ENOENT"}')
   })
 
+  it("JSON-encodes a thrown array, brackets and all", () => {
+    expect(errorMessage(["ENOENT", 2])).toBe('["ENOENT",2]')
+  })
+
   it("names an object that cannot be encoded", () => {
     const circular: Record<string, unknown> = {}
     circular.self = circular

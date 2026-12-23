@@ -5,8 +5,10 @@ import * as path from "node:path"
 import { promisify } from "node:util"
 import { isPathName, pathDelimiter } from "@runbooks/core/domain/git/pathEntries"
 import { errorMessage } from "@runbooks/core/errors/message"
+import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
 import unixLauncherTemplate from "./cli-launcher/runbooks.sh" with { type: "text" }
 import windowsLauncherTemplate from "./cli-launcher/runbooks.cmd" with { type: "text" }
+import mountAppImageTemplate from "./cli-launcher/mount-appimage.sh" with { type: "text" }
 import { editWindowsPath, PathNotEdited } from "./windowsPath.ts"
 
 const execFile = promisify(execFileCb)
@@ -29,6 +31,14 @@ export interface LaunchTargetInput {
 
 export type CliHost = LaunchTargetInput
 
+function appImageOf({ platform, execPath, env }: LaunchTargetInput): string | undefined {
+  if (platform !== "linux" || !env.APPIMAGE) return undefined
+  // APPIMAGE and APPDIR reach child processes, so trust them only when running from APPDIR.
+  const appDir = env.APPDIR
+  if (appDir && !execPath.startsWith(appDir.endsWith("/") ? appDir : `${appDir}/`)) return undefined
+  return env.APPIMAGE
+}
+
 export function resolveLaunchTarget(input: LaunchTargetInput): string {
   // Unpackaged, execPath is the bare Electron binary, which alone opens Electron's default app.
   if (!input.isPackaged) {
@@ -37,13 +47,8 @@ export function resolveLaunchTarget(input: LaunchTargetInput): string {
     )
   }
 
-  if (input.platform === "linux" && input.env.APPIMAGE) {
-    // APPIMAGE and APPDIR reach child processes, so trust them only when running from APPDIR.
-    const appDir = input.env.APPDIR
-    if (!appDir || input.execPath.startsWith(appDir.endsWith("/") ? appDir : `${appDir}/`)) {
-      return input.env.APPIMAGE
-    }
-  }
+  const image = appImageOf(input)
+  if (image !== undefined) return image
 
   if (input.platform === "darwin" && input.execPath.includes("/AppTranslocation/")) {
     throw new Error(
@@ -52,10 +57,6 @@ export function resolveLaunchTarget(input: LaunchTargetInput): string {
   }
 
   return input.execPath
-}
-
-export function shellSingleQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`
 }
 
 const VERBOSE_FLAG = "--verbose"
@@ -78,24 +79,48 @@ export function renderTemplate(
     })
 }
 
-export function renderUnixLauncher(target: string): string {
+/** The command-line program that ships in the app's resources folder. */
+const PROGRAM = "runbooks-test"
+
+function renderShellLauncher(app: string, findProgram: string): string {
   return renderTemplate(unixLauncherTemplate, "##", "\n", {
     marker: LAUNCHER_MARKER,
-    app: shellSingleQuote(target),
+    app: shellQuote(app),
+    findProgram,
     verboseFlag: VERBOSE_FLAG,
   })
 }
 
+export function renderUnixLauncher(target: string): string {
+  const dir = path.posix.dirname(target)
+  const resources = dir.endsWith(".app/Contents/MacOS")
+    ? path.posix.join(path.posix.dirname(dir), "Resources")
+    : path.posix.join(dir, "resources")
+  const program = path.posix.join(resources, "bin", PROGRAM)
+  return renderShellLauncher(target, `    runbooks_program=${shellQuote(program)}`)
+}
+
+/** The program is inside the image, so the launcher has the image mount itself to reach it. */
+export function renderAppImageLauncher(image: string): string {
+  const mount = renderTemplate(mountAppImageTemplate, "##", "\n", {})
+  return renderShellLauncher(image, mount.trimEnd())
+}
+
 /** cmd.exe reads a batch file in the OEM code page, so a LOCALAPPDATA path is %LOCALAPPDATA%. */
-export function renderWindowsLauncher(target: string, localAppData?: string): string {
+function batchPath(file: string, localAppData: string | undefined): string {
   const base = localAppData?.replace(/\\+$/, "")
-  const exe =
-    base && target.toLowerCase().startsWith(`${base.toLowerCase()}\\`)
-      ? `%LOCALAPPDATA%${target.slice(base.length).replace(/%/g, "%%")}`
-      : target.replace(/%/g, "%%")
+  return base && file.toLowerCase().startsWith(`${base.toLowerCase()}\\`)
+    ? `%LOCALAPPDATA%${file.slice(base.length).replace(/%/g, "%%")}`
+    : file.replace(/%/g, "%%")
+}
+
+export function renderWindowsLauncher(target: string, localAppData?: string): string {
+  const resources = path.win32.join(path.win32.dirname(target), "resources")
+  const program = path.win32.join(resources, "bin", `${PROGRAM}.exe`)
   return renderTemplate(windowsLauncherTemplate, "::", "\r\n", {
     marker: LAUNCHER_MARKER,
-    exe,
+    exe: batchPath(target, localAppData),
+    program: batchPath(program, localAppData),
     verboseFlag: VERBOSE_FLAG,
   })
 }
@@ -138,12 +163,12 @@ export function appleScriptQuote(value: string): string {
 }
 
 export function installCommand(staged: string, launcherPath: string): string {
-  const dir = shellSingleQuote(path.posix.dirname(launcherPath))
-  return `mkdir -p ${dir} && install -m 0755 ${shellSingleQuote(staged)} ${shellSingleQuote(launcherPath)}`
+  const dir = shellQuote(path.posix.dirname(launcherPath))
+  return `mkdir -p ${dir} && install -m 0755 ${shellQuote(staged)} ${shellQuote(launcherPath)}`
 }
 
 export function removeCommand(launcherPath: string): string {
-  return `rm -f ${shellSingleQuote(launcherPath)}`
+  return `rm -f ${shellQuote(launcherPath)}`
 }
 
 export function shellInvocation(
@@ -238,10 +263,11 @@ function currentLaunchTarget(host: CliHost): string {
   return resolveLaunchTarget(host)
 }
 
-function currentLauncherContent(host: CliHost, target: string): string {
-  return host.platform === "win32"
-    ? renderWindowsLauncher(target, host.env.LOCALAPPDATA)
-    : renderUnixLauncher(target)
+export function currentLauncherContent(host: CliHost, target: string): string {
+  if (host.platform === "win32") return renderWindowsLauncher(target, host.env.LOCALAPPDATA)
+  return appImageOf(host) === undefined
+    ? renderUnixLauncher(target)
+    : renderAppImageLauncher(target)
 }
 
 function getLauncherPath(host: CliHost): string {

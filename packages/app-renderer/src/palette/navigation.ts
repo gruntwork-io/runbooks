@@ -1,6 +1,5 @@
-import type { DocumentView } from "@runbooks/core/protocol"
+import { type DocumentView, pageOf } from "@runbooks/core/protocol"
 import { frameId, type Pages } from "../blockLink.tsx"
-import { pageOf } from "../byClass.ts"
 import type { PageMoves } from "../pages.tsx"
 import type { Navigation } from "./commands.ts"
 import type { Sections } from "./sections.ts"

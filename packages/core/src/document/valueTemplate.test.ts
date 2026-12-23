@@ -632,6 +632,10 @@ describe("a template's code with its constants blanked", () => {
 })
 
 describe("what sourcesLookup gives for a read", () => {
+  it("has no value for a list's item read by its index, which no template can name", () => {
+    expect(evaluated("{{ .inputs.zones.0 }}", sources({ zones: ["a"] })).missing).toHaveLength(1)
+  })
+
   const given = sources(
     { tags: { env: "prod" }, name: "Ada", flag: false },
     outputs({ built: { tag: "v1" } }),

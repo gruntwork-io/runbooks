@@ -1,4 +1,4 @@
-import { Effect, Option, Redacted, Schema, Stream } from "effect"
+import { type Array as Arr, Effect, Option, Predicate, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   endWithExitCode,
@@ -7,6 +7,7 @@ import {
   RunbookPath,
   type RunbookTexts,
   type RunEnv,
+  ONLY_MARKS_DONE,
   type ScriptSource,
   type TaskEvent,
   TaskFailed,
@@ -56,13 +57,6 @@ export const scriptProps = {
       default: DEFAULT_TIMEOUT_MS,
     }),
   ),
-  exclusive: Schema.optionalKey(
-    Schema.Boolean.annotate({
-      description:
-        "Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running.",
-      default: false,
-    }),
-  ),
   repository: Schema.optionalKey(
     BlockId.annotate({
       description:
@@ -76,7 +70,6 @@ export interface ScriptProps {
   readonly path?: RunbookPath
   readonly outputs?: ReadonlyArray<string>
   readonly timeoutMs?: number
-  readonly exclusive?: boolean
   readonly repository?: BlockId
 }
 
@@ -91,17 +84,20 @@ export const oneScript = Schema.makeFilter((p: ScriptProps) => {
   return undefined
 })
 
-export const SCRIPT_FILE_NOUN = "script file"
-
-export const scriptSources = (p: ScriptProps): ReadonlyArray<ScriptSource<ScriptProps>> =>
-  p.command !== undefined
-    ? [{ _tag: "Prop", prop: "command" }]
-    : p.path !== undefined
-      ? [{ _tag: "File", path: p.path }]
-      : []
-
 export const scriptLanguage = (script: string): string =>
   resolveScriptRunner(script, "").interpreter
+
+export const scripts = {
+  sources: (
+    p: ScriptProps,
+  ): Arr.NonEmptyReadonlyArray<ScriptSource<ScriptProps>> | typeof ONLY_MARKS_DONE =>
+    p.command !== undefined
+      ? [{ _tag: "Prop", prop: "command" }]
+      : p.path !== undefined
+        ? [{ _tag: "File", path: p.path }]
+        : ONLY_MARKS_DONE,
+  language: (_p: ScriptProps, script: string): string => scriptLanguage(script),
+}
 
 export const scriptTimeLimit = (p: ScriptProps): number => p.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
@@ -125,7 +121,7 @@ const couldNot = (what: string) => (error: { readonly _tag: string; readonly cau
   new TaskFailed({ message: `Runbooks could not ${what}: ${codeOf(error.cause) ?? error._tag}.` })
 
 const codeOf = (cause: unknown): string | undefined =>
-  typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string"
+  Predicate.isObjectOrArray(cause) && "code" in cause && typeof cause.code === "string"
     ? cause.code
     : undefined
 

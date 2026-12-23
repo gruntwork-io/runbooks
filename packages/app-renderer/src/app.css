@@ -449,7 +449,6 @@
   .unknown-parts,
   .not-saved,
   .unwatched,
-  .reload-held,
   .trust,
   .unsaved,
   .failed {
@@ -465,9 +464,6 @@
     @apply font-semibold;
   }
 
-  .reload-held > button {
-    @apply mt-2 cursor-pointer;
-  }
   .trust,
   .unsaved {
     @apply flex items-start gap-2;

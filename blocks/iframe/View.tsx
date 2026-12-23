@@ -2,9 +2,21 @@ import { ExternalLink, FileCode, Globe, RotateCw } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { PAGE_MESSAGE_CHANNEL, VIEW_MESSAGE_CHANNEL } from "@runbooks/core/document/embedMessages"
-import { type FieldView, markedOneLine, type ShownView } from "@runbooks/core/protocol"
-import { cssHeight, type IframeProps, outputsOf } from "./block.ts"
+import {
+  type FieldView,
+  LIMITS,
+  markedOneLine,
+  type ViewDataDecoded,
+} from "@runbooks/core/protocol"
 import { inputsMessage, pageMessageOf, showsPage, submitStep } from "./messages.ts"
+import {
+  cssHeight,
+  iframeFormShape,
+  iframePageShape,
+  type IframeProps,
+  outputsOf,
+  type PageValues,
+} from "./shape.ts"
 
 interface EmbedWebview extends HTMLElement {
   /** Electron throws until the guest is attached and has fired dom-ready. */
@@ -29,17 +41,45 @@ function urlOf(webview: EmbedWebview): string | undefined {
   }
 }
 
+function whyNotPassed(viewData: ViewDataDecoded<PageValues> | undefined): string | undefined {
+  switch (viewData?._tag) {
+    case "TooLarge":
+      return `The page doesn't get the form's values: they take over ${LIMITS.maxValuesChars.toLocaleString("en-US")} characters as JSON.`
+    case "SessionFull":
+      return `The page doesn't get the form's values: the runbook's other blocks hold all the data Runbooks keeps for them, ${LIMITS.maxSessionViewDataChars.toLocaleString("en-US")} characters.`
+    case "Unencodable":
+      return "The page doesn't get the form's values: they could not be encoded."
+    case undefined:
+    case "Read":
+    case "Waiting":
+    case "Reading":
+    case "TookTooLong":
+    case "ReadFailed":
+      return undefined
+  }
+}
+
+function Problem({ text }: { readonly text: string | undefined }) {
+  return text === undefined ? null : (
+    <div className="border-t border-border px-3 py-2 text-sm">
+      <p role="alert" className="m-0 text-destructive">
+        {text}
+      </p>
+    </div>
+  )
+}
+
 export function IframeView({
   props,
   assetUrl,
-  values,
+  viewData,
   fields,
   status,
   act,
 }: {
   readonly props: IframeProps
   readonly assetUrl: (url: string) => string | undefined
-  readonly values?: ShownView["values"]
+  readonly viewData?: ViewDataDecoded<PageValues>
   readonly fields?: ReadonlyArray<FieldView>
   readonly status?: BlockStatus | undefined
   readonly act?: (request: Request) => void
@@ -54,8 +94,9 @@ export function IframeView({
   const source = props.src
   const url = source.kind === "web" ? source.url : assetUrl(source.src)
   const named = props.title !== undefined && props.title !== ""
-  // The frame decodes the props anew, so the effects key on the names' text, not the list.
+  // The frame decodes the props and the view data anew, so the effects key on their text.
   const names = outputsOf(props).join("\n")
+  const values = viewData?._tag === "Read" ? JSON.stringify(viewData.data) : undefined
   const form = names !== ""
   const page = source.kind === "assets" ? url : undefined
 
@@ -63,9 +104,11 @@ export function IframeView({
     if (webview === null || page === undefined || values === undefined) return
     const send = () => {
       if (!showsPage(urlOf(webview), page)) return
-      webview.send(VIEW_MESSAGE_CHANNEL, inputsMessage(values)).catch((error: unknown) => {
-        setRefused(`Couldn't send the values to the page: ${String(error)}`)
-      })
+      webview
+        .send(VIEW_MESSAGE_CHANNEL, inputsMessage(JSON.parse(values)))
+        .catch((error: unknown) => {
+          setRefused(`Couldn't send the values to the page: ${String(error)}`)
+        })
     }
     send()
     webview.addEventListener("dom-ready", send)
@@ -196,13 +239,10 @@ export function IframeView({
           </button>
         </div>
       )}
-      {refused === undefined ? null : (
-        <div className="border-t border-border px-3 py-2 text-sm">
-          <p role="alert" className="m-0 text-destructive">
-            {refused}
-          </p>
-        </div>
-      )}
+      <Problem text={page === undefined ? undefined : whyNotPassed(viewData)} />
+      <Problem text={refused} />
     </div>
   )
 }
+
+IframeView.shapes = [iframePageShape, iframeFormShape] as const

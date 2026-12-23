@@ -41,7 +41,8 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { buttonsFor, ViewsContext } = await import("./frame.tsx")
 const { buttonVariants } = await import("@runbooks/ui/button")
-const { Markdown, useShownFrames } = await import("./markdown.tsx")
+const { useShownFrames } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { TrustAsked } = await import("./trustPrompt.tsx")
 const { act: inReact, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
@@ -65,7 +66,7 @@ afterEach(cleanup)
 type TreeNode = DocumentView["tree"]
 
 const RUNBOOK = "/work/demo/runbook.mdx"
-const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+const SESSION = "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 
 const OPENED_JSON = {
@@ -2066,63 +2067,68 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
-  it("gives a display block's and a form's view the values the engine sent it, and none to another", () => {
-    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, values }) => (
-      <div className="toy">{JSON.stringify([props, values ?? "none"])}</div>
-    )
-    const live = makeLiveStore()
-    live.set({
-      blocks: new Map(
-        [view("where", { _tag: "NeedsInput", fields: ["region"] })].map((v) => [v.block, v]),
-      ),
-      shown: new Map([
-        [0, { index: 0, values: { greeting: "hi", token: "<redacted>" } }],
-        [2, { index: 2, values: { greeting: "hello" } }],
-      ]),
-    })
-    const following = { ...followingViews(), live }
-    const shown = renderToStaticMarkup(
-      <ViewsContext value={{ Note: Toy, Ask: Toy }}>
-        <FollowingContext value={following}>
-          <Markdown
-            document={{
-              tree: {
-                type: "root",
-                children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
-              },
-              blocks: [
-                placed({ block: "Note", class: "display", step: false, props: { kind: "a" } }),
-                placed({
-                  index: 1,
-                  block: "Note",
-                  class: "display",
-                  step: false,
-                  props: { kind: "b" },
-                }),
-                placed({
-                  index: 2,
-                  id: "where",
-                  block: "Ask",
-                  class: "form",
-                  props: { kind: "c" },
-                }),
-              ],
-            }}
-            runbook={RUNBOOK}
-            session={SESSION}
-          />
-        </FollowingContext>
-      </ViewsContext>,
-    )
-    const toys = Array.from(shown.matchAll(/<div class="toy">([^<]*)<\/div>/g), (m) =>
-      JSON.parse(m[1]!.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">")),
-    )
-    expect(toys).toEqual([
-      [{ kind: "a" }, { greeting: "hi", token: "<redacted>" }],
-      [{ kind: "b" }, "none"],
-      [{ kind: "c" }, { greeting: "hello" }],
-    ])
-  })
+  it.each([false, true])(
+    "gives a display block's and a form's view the values the engine passed it, and none to another, with instruction mode %p",
+    (instructionMode) => {
+      const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, viewData }) => (
+        <div className="toy">{JSON.stringify([props, viewData ?? "none"])}</div>
+      )
+      const passed = (data: Schema.Json) => ({ _tag: "Read", data, passed: true }) as const
+      const live = makeLiveStore()
+      live.set({
+        blocks: new Map(
+          [view("where", { _tag: "NeedsInput", fields: ["region"] })].map((v) => [v.block, v]),
+        ),
+        shown: new Map([
+          [0, { index: 0, viewData: passed({ greeting: "hi", token: "<redacted>" }) }],
+          [2, { index: 2, viewData: passed({ greeting: "hello" }) }],
+        ]),
+        instructionMode,
+      })
+      const following = { ...followingViews(), live }
+      const shown = renderToStaticMarkup(
+        <ViewsContext value={{ Note: Toy, Ask: Toy }}>
+          <FollowingContext value={following}>
+            <Markdown
+              document={{
+                tree: {
+                  type: "root",
+                  children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
+                },
+                blocks: [
+                  placed({ block: "Note", class: "display", step: false, props: { kind: "a" } }),
+                  placed({
+                    index: 1,
+                    block: "Note",
+                    class: "display",
+                    step: false,
+                    props: { kind: "b" },
+                  }),
+                  placed({
+                    index: 2,
+                    id: "where",
+                    block: "Ask",
+                    class: "form",
+                    props: { kind: "c" },
+                  }),
+                ],
+              }}
+              runbook={RUNBOOK}
+              session={SESSION}
+            />
+          </FollowingContext>
+        </ViewsContext>,
+      )
+      const toys = Array.from(shown.matchAll(/<div class="toy">([^<]*)<\/div>/g), (m) =>
+        JSON.parse(m[1]!.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">")),
+      )
+      expect(toys).toEqual([
+        [{ kind: "a" }, passed({ greeting: "hi", token: "<redacted>" })],
+        [{ kind: "b" }, "none"],
+        [{ kind: "c" }, passed({ greeting: "hello" })],
+      ])
+    },
+  )
 
   it("gives a display, form or task block's view the view data the engine sent it, and none to another", () => {
     const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, viewData }) => (
@@ -4877,7 +4883,7 @@ describe("a block's frame, following the engine", () => {
     )
   }
 
-  it("submits a form whose last required value the person typed just before pressing Submit, once the engine has the value", async () => {
+  it("submits a form whose last required value the person typed just before pressing Submit, behind the value, whose answer it doesn't wait for", async () => {
     const { before, after, errors } = await pressedBeforeTheAnswer(
       {
         status: { _tag: "Idle" },
@@ -4887,7 +4893,10 @@ describe("a block's frame, following the engine", () => {
       },
       { _tag: "Submitted" },
     )
-    expect([before, after]).toEqual([["SetValues"], ["SetValues", "RunBlock"]])
+    expect([before, after]).toEqual([
+      ["SetValues", "RunBlock"],
+      ["SetValues", "RunBlock"],
+    ])
     expect(errors).toEqual([])
   })
 

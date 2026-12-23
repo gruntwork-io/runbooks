@@ -175,15 +175,13 @@ const INSTANCE_URL_FIELD: NonNullable<LevelLook["typed"]> = {
 const asksHost = (p: Written): boolean =>
   pinnedProvider(p) !== undefined && writtenHost(p) === undefined
 
-const levelLooksOf = (p: GitAuthProps): { readonly [level: string]: LevelLook } | undefined => {
+const hostLookOf = (p: GitAuthProps): LevelLook | undefined => {
   const provider = pinnedProvider(p)
   if (writtenHost(p) !== undefined) return undefined
-  if (provider === undefined) return { [LEVELS.host]: { label: "Host" } }
+  if (provider === undefined) return { label: "Host" }
   return {
-    [LEVELS.host]: {
-      label: `${PROVIDER_LABELS[provider]} host`,
-      ...(provider === "gitlab" ? { typed: INSTANCE_URL_FIELD } : {}),
-    },
+    label: `${PROVIDER_LABELS[provider]} host`,
+    ...(provider === "gitlab" ? { typed: INSTANCE_URL_FIELD } : {}),
   }
 }
 
@@ -599,7 +597,7 @@ const scopesOf = (p: GitAuthProps): ReadonlyArray<string> =>
 
 export const request = (p: GitAuthProps): CredentialRequest => {
   const host = pinnedHost(p)
-  const levelLooks = levelLooksOf(p)
+  const look = hostLookOf(p)
   return {
     detect: detectFrom(p.detectCredentials ?? DEFAULT_SOURCES),
     pins: givenOf({ provider: pinnedProvider(p), host }, asJavaScript),
@@ -617,7 +615,7 @@ export const request = (p: GitAuthProps): CredentialRequest => {
     defaultMethod: Option.some(startingMethod(p)),
     methodDefaults: {},
     methodLooks: looksOf(p),
-    ...(levelLooks === undefined ? {} : { levelLooks }),
+    ...(look === undefined ? {} : { levels: { [LEVELS.host]: { look } } }),
     ...(p.detectCredentials === false ? {} : { nothingFoundHint: nothingFoundHintOf(p) }),
   }
 }
@@ -721,8 +719,6 @@ export const gitAuth = defineCredential({
       providersOf(p).flatMap((provider) => TOKEN_NAMES[provider].map((name) => [name] as const)),
     ),
   },
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network", "browser"],
   scope: "git",
   provider: "git",
@@ -732,19 +728,18 @@ export const gitAuth = defineCredential({
   request,
   instruction,
   gitCredential,
-  cosmetic: ["title"],
 })
 
 export const gitHubAuth: Alias<typeof GitAuthProps> = {
   name: "GitHubAuth",
   since: "0.4.1",
-  of: "GitAuth",
+  of: gitAuth,
   locked: { provider: "github", hideProviderSelect: true },
 }
 
 export const gitLabAuth: Alias<typeof GitAuthProps> = {
   name: "GitLabAuth",
   since: "0.17.0",
-  of: "GitAuth",
+  of: gitAuth,
   locked: { provider: "gitlab", hideProviderSelect: true },
 }

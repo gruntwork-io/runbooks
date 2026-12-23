@@ -137,6 +137,11 @@ const summaryOf = (view: SessionView, block: Configured): BlockSummary | undefin
 const viewDataOf = (view: SessionView, block: Configured) =>
   view.shown.find((shown) => shown.index === block.index)?.viewData
 
+const readDataOf = (view: SessionView, block: Configured) => {
+  const viewData = viewDataOf(view, block)
+  return viewData?._tag === "Read" && viewData.passed === true ? undefined : viewData
+}
+
 const heldForTrust = (view: SessionView, block: Configured): boolean => {
   const summary = summaryOf(view, block)
   return (
@@ -149,7 +154,7 @@ const heldForTrust = (view: SessionView, block: Configured): boolean => {
 
 const engineWaitsForTrust = ({ before, after }: Opened, block: Configured): boolean =>
   block.class === "display"
-    ? viewDataOf(before, block) === undefined && viewDataOf(after, block) !== undefined
+    ? readDataOf(before, block) === undefined && readDataOf(after, block) !== undefined
     : heldForTrust(before, block) && !heldForTrust(after, block)
 
 const disagreements = (fixture: string, opened: Opened): ReadonlyArray<string> =>
@@ -157,14 +162,14 @@ const disagreements = (fixture: string, opened: Opened): ReadonlyArray<string> =
     const named = `${fixture} <${block.tag}> #${block.index} (${block.class})`
     const says = waitsForTrust(block)
     const waits = engineWaitsForTrust(opened, block)
-    const readBefore = viewDataOf(opened.before, block) !== undefined
-    const readAfter = viewDataOf(opened.after, block) !== undefined
+    const givenBefore = viewDataOf(opened.before, block) !== undefined
+    const readAfter = readDataOf(opened.after, block) !== undefined
     const does = "viewDataDoes" in block ? block.viewDataDoes : undefined
     return [
       ...(says === waits
         ? []
         : [`${named}: waitsForTrust says ${says}, the engine ${waits ? "waits" : "doesn't wait"}`]),
-      ...(readBefore ? [`${named}: the engine read its view data before trust`] : []),
+      ...(givenBefore ? [`${named}: the engine gave it view data before trust`] : []),
       ...(readAfter === (does !== undefined)
         ? []
         : [`${named}: viewDataDoes is ${does}, and after trust it read ${readAfter}`]),

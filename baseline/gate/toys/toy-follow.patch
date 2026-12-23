@@ -5,10 +5,10 @@ diff --git a/blocks/index.ts b/blocks/index.ts
 +export { toyFollow as ToyFollow } from "./toy-follow/block.ts"
 diff --git a/blocks/toy-follow/block.ts b/blocks/toy-follow/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8d37a7298a2dac382e4c08cdbe5fe157c706fdf
+index 0000000000000000000000000000000000000000..f01a77fc8b024aa5905912f18230714d351c1854
 --- /dev/null
 +++ b/blocks/toy-follow/block.ts
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,45 @@
 +/**
 + * ToyFollow: the baseline gate's task that names another block
 + * (baseline/gate/toyBlock.ts), added in this folder and its registry line,
@@ -40,8 +40,6 @@ index 0000000000000000000000000000000000000000..c8d37a7298a2dac382e4c08cdbe5fe15
 +  props: ToyFollowProps,
 +  children: { kind: "markdown" },
 +  references: { after: "run" },
-+  runbookFiles: () => [],
-+  provides: ["run"],
 +  effects: [],
 +  outputs: () => ({ said: { sensitive: false } }),
 +  run: (p) =>

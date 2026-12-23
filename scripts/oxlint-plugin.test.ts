@@ -40,6 +40,7 @@ const RULES = [
   "forge-cli-outside-owner",
   "template-action-outside-owner",
   "temporary-folder-outside-owner",
+  "shell-quote-outside-owner",
 ]
 
 interface Finding {
@@ -202,7 +203,7 @@ describe("no-import-between-blocks", () => {
 })
 
 describe("no-react-in-block-ts", () => {
-  it("reports React or a .tsx file in block.ts, and not in the block's view", () => {
+  it("reports React or a .tsx file in block.ts and shape.ts, and not in the block's view", () => {
     const react = [
       'export * from "react"',
       'export * from "react-dom/client"',
@@ -210,12 +211,14 @@ describe("no-react-in-block-ts", () => {
     ]
     const found = lint({
       "blocks/command/block.ts": [...react, 'export * from "./reactive.ts"'].join("\n"),
+      "blocks/command/shape.ts": react.slice(0, 1).join("\n"),
       "blocks/command/View.tsx": react.slice(0, 2).join("\n"),
     })
     expect(brief(found)).toEqual([
       "no-react-in-block-ts blocks/command/block.ts:1",
       "no-react-in-block-ts blocks/command/block.ts:2",
       "no-react-in-block-ts blocks/command/block.ts:3",
+      "no-react-in-block-ts blocks/command/shape.ts:1",
     ])
     expect(found[2]?.message).toBe(
       "block.ts imports ./View.tsx. The engine and the CLI load block.ts, so it imports no React: the view goes in View.tsx and a line in blocks/views.ts.",
@@ -224,7 +227,7 @@ describe("no-react-in-block-ts", () => {
 })
 
 describe("no-node-in-block-ts", () => {
-  it("reports a Node built-in in block.ts, with or without node:, and not in its tests", () => {
+  it("reports a Node built-in in block.ts and shape.ts, with or without node:, and not in its tests", () => {
     const node = [
       'export * from "node:path"',
       'export * from "path"',
@@ -237,6 +240,7 @@ describe("no-node-in-block-ts", () => {
         'export * from "effect"',
         'export * from "./pathy.ts"',
       ].join("\n"),
+      "blocks/command/shape.ts": node.slice(0, 1).join("\n"),
       "blocks/command/block.test.ts": node.join("\n"),
     })
     expect(brief(found)).toEqual([
@@ -244,9 +248,10 @@ describe("no-node-in-block-ts", () => {
       "no-node-in-block-ts blocks/command/block.ts:2",
       "no-node-in-block-ts blocks/command/block.ts:3",
       "no-node-in-block-ts blocks/command/block.ts:4",
+      "no-node-in-block-ts blocks/command/shape.ts:1",
     ])
     expect(found[0]?.message).toBe(
-      "block.ts imports node:path. Every client loads block.ts, the renderer included, so it imports no Node built-in: it reaches the OS through the services its run gets, and pure helpers go in packages/core.",
+      "block.ts imports node:path. A block does no I/O of its own, and the window loads its shape.ts, so neither imports a Node built-in: the block reaches the OS through the services its run gets, and pure helpers go in packages/core.",
     )
   })
 })
@@ -1477,6 +1482,24 @@ describe("temporary-folder-outside-owner", () => {
     ]
     expect(found(Object.fromEntries([...owners, ...others].map((file) => [file, makes])))).toEqual(
       [],
+    )
+  })
+})
+
+describe("shell-quote-outside-owner", () => {
+  it("reports a quote escaped for a shell by hand, in a string or a template, and not in blockEnv.ts or a test", () => {
+    const code = [
+      `export const a = (word: string) => "'" + word.replaceAll("'", "'\\\\''") + "'"`,
+      "export const b = (word: string) => `${word}'\\\\''${word}`",
+      `export const c = (word: string) => "'" + word + "'"`,
+    ].join("\n")
+    const found = lint({
+      "packages/app-main/src/a.ts": code,
+      "packages/core/src/domain/exec/blockEnv.ts": code,
+      "packages/app-main/src/a.test.ts": code,
+    }).filter((f) => f.rule === "shell-quote-outside-owner")
+    expect(brief(found)).toEqual(
+      [1, 2].map((line) => `shell-quote-outside-owner packages/app-main/src/a.ts:${line}`),
     )
   })
 })

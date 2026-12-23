@@ -7,13 +7,19 @@ import type {
   CredentialBlock,
   DisplayBlock,
   FormBlock,
+  FormOutputDecls,
   Lookup,
   MachineEffect,
+  OutputDecls,
+  PassedViewData,
+  ReadViewData,
+  ScriptSource,
   Suggests,
   TaskBlock,
+  Templates,
   ViewData,
 } from "./contract.ts"
-import { MAX_CHOICE_KEY_CHARS } from "./contract.ts"
+import { MAX_CHOICE_KEY_CHARS, ONLY_MARKS_DONE } from "./contract.ts"
 
 export type AnyBlock =
   | DisplayBlock<any, any, any>
@@ -31,7 +37,7 @@ export type Registry = { readonly [tag: string]: Entry }
 export const folderOf = (name: string): string =>
   name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase()
 
-export const isAlias = (entry: Entry): entry is Alias<Schema.Top> => "of" in entry
+export const isAlias = (entry: Entry): entry is Alias<any> => "of" in entry
 
 export const isChooser = (entry: Entry): entry is AnyChooser => "variants" in entry
 
@@ -61,7 +67,7 @@ type ViewDataDeclared<B> = B extends { readonly viewData?: infer D } ? NonNullab
 
 /** Each takes `D` bare, so `never` distributes to never, where a match on it infers unknown. */
 type ValueOfViewData<D> = D extends ViewData<any, infer V, any> ? V : never
-type ServicesOfViewData<D> = D extends ViewData<any, any, infer S> ? S : never
+type ServicesOfViewData<D> = D extends ReadViewData<any, any, infer S> ? S : never
 
 export type ViewDataOf<B> = B extends { readonly variants: ReadonlyArray<infer V> }
   ? ViewDataOf<V>
@@ -105,9 +111,7 @@ function resolve(
     return block === undefined ? undefined : { tag, block, locked: {} }
   }
   if (!isAlias(entry)) return { tag, block: entry, locked: {} }
-  const target = Object.hasOwn(registry, entry.of) ? registry[entry.of] : undefined
-  if (target === undefined || isAlias(target) || isChooser(target)) return undefined
-  return { tag, block: target, locked: entry.locked as Readonly<Record<string, unknown>> }
+  return { tag, block: entry.of, locked: entry.locked as Readonly<Record<string, unknown>> }
 }
 
 export function resolveTag(
@@ -130,11 +134,22 @@ const isStruct = (
 ): schema is Schema.Struct<{ readonly [name: string]: Schema.Codec<unknown, unknown> }> =>
   "fields" in schema && "mapFields" in schema
 
+/** The shared props every block with a header draws; core checks that each is one of its shared props. */
+export const SHOWN_SHARED_PROPS = ["title", "description"] as const
+
+const messagePropsOf = (block: AnyBlock): ReadonlyArray<string> =>
+  block.class === "task" ? Object.values(block.messages ?? {}) : []
+
+const withMessages = (props: ReadonlyArray<string>, block: AnyBlock): ReadonlyArray<string> => [
+  ...new Set([...props, ...messagePropsOf(block)]),
+]
+
 export function shownPropsOf(block: AnyBlock): ReadonlyArray<string> {
   switch (block.class) {
     case "form":
-    case "task":
       return block.shown?.props ?? []
+    case "task":
+      return withMessages(block.shown?.props ?? [], block)
     case "display":
     case "credential":
       return []
@@ -144,41 +159,82 @@ export function shownPropsOf(block: AnyBlock): ReadonlyArray<string> {
 export const rolesPropOf = (block: AnyBlock): string | undefined =>
   block.class === "credential" ? block.reach?.prop : undefined
 
-export const cosmeticPropsOf = (block: AnyBlock): ReadonlyArray<string> => {
-  if (block.class === "display") return []
-  const roles = rolesPropOf(block)
-  return roles === undefined ? (block.cosmetic ?? []) : [...(block.cosmetic ?? []), roles]
+const ownShownSharedProps = (block: AnyBlock): ReadonlyArray<string> => {
+  const { props } = block
+  return isStruct(props)
+    ? SHOWN_SHARED_PROPS.filter((prop) => Object.hasOwn(props.fields, prop))
+    : []
+}
+
+export function cosmeticPropsOf(block: AnyBlock): ReadonlyArray<string> {
+  switch (block.class) {
+    case "display":
+      return []
+    case "form":
+      return [...ownShownSharedProps(block), ...(block.cosmetic ?? [])]
+    case "task":
+      return withMessages([...ownShownSharedProps(block), ...(block.cosmetic ?? [])], block)
+    case "credential": {
+      const roles = rolesPropOf(block)
+      return [...ownShownSharedProps(block), ...(roles === undefined ? [] : [roles])]
+    }
+  }
 }
 
 export function markdownPropsOf(block: AnyBlock): ReadonlyArray<string> {
   switch (block.class) {
     case "display":
-      return block.markdown ?? []
     case "form":
-    case "task":
       return block.shown?.markdown ?? []
+    case "task":
+      return withMessages(block.shown?.markdown ?? [], block)
     case "credential":
       return []
   }
 }
 
-export const findingsSchemaOf = (block: AnyBlock): Schema.Codec<unknown, unknown> | undefined =>
-  block.class === "task" ? block.findings : undefined
-
 export const repositoryOutputOf = (block: AnyBlock): string | undefined =>
-  block.class === "task" ? block.repositoryOutput : undefined
+  block.class === "task" ? block.repository?.output : undefined
 
 export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
   switch (block.class) {
     case "display":
+      return []
     case "form":
-      return block.provides
+      return ["values"]
     case "task":
-      return block.repository === undefined ? block.provides : [...block.provides, "repository"]
+      return [
+        "run",
+        ...(block.provides ?? []),
+        ...(block.repository === undefined ? [] : (["repository"] as const)),
+      ]
     case "credential":
-      return block.gitCredential === undefined
-        ? block.provides
-        : [...block.provides, "git-credential"]
+      return block.gitCredential === undefined ? ["env"] : ["env", "git-credential"]
+  }
+}
+
+export function outputDeclsOf(
+  block: AnyBlock,
+  props: unknown,
+): OutputDecls<string> | FormOutputDecls {
+  switch (block.class) {
+    case "display":
+      return {}
+    case "form":
+    case "task":
+    case "credential":
+      return block.outputs(props)
+  }
+}
+
+export function effectsOf(block: AnyBlock): ReadonlyArray<MachineEffect> {
+  switch (block.class) {
+    case "display":
+    case "form":
+      return []
+    case "task":
+    case "credential":
+      return block.effects
   }
 }
 
@@ -195,20 +251,80 @@ export function suggestsOf(block: AnyBlock, props: unknown): Suggests | undefine
   }
 }
 
+function templatesOf(block: AnyBlock): Templates<any> {
+  switch (block.class) {
+    case "display":
+    case "task":
+      return block.templates ?? {}
+    case "form":
+    case "credential":
+      return {}
+  }
+}
+
+/** Boilerplate's are kept as written, Runbooks' are filled in. */
+export const templatedProps = (
+  block: AnyBlock,
+  by: "boilerplate" | "runbooks",
+): ReadonlyArray<string> =>
+  Object.entries(templatesOf(block)).flatMap(([prop, filler]) => (filler === by ? [prop] : []))
+
+/** The texts of a block's props that Boilerplate, or Runbooks, fills in. */
+export const templateTexts = (
+  block: AnyBlock,
+  props: any,
+  by: "boilerplate" | "runbooks",
+): ReadonlyArray<string> =>
+  templatedProps(block, by).flatMap((prop) =>
+    typeof props[prop] === "string" ? [props[prop]] : [],
+  )
+
 export const viewDataOf = (block: AnyBlock): ViewData<any, unknown, any> | undefined =>
   block.class === "credential" ? undefined : block.viewData
+
+export function readViewDataOf(block: AnyBlock): ReadViewData<any, unknown, any> | undefined {
+  const viewData = viewDataOf(block)
+  return viewData !== undefined && "read" in viewData ? viewData : undefined
+}
+
+export function passedViewDataOf(block: AnyBlock): PassedViewData<any, unknown> | undefined {
+  const viewData = viewDataOf(block)
+  return viewData !== undefined && "pass" in viewData ? viewData : undefined
+}
+
+/** Every reader of a task's scripts but the one that asks whether it stays done calls this. */
+export function scriptSourcesOf(block: AnyBlock, props: unknown): ReadonlyArray<ScriptSource<any>> {
+  if (block.class !== "task" || block.scripts === undefined) return []
+  const sources = block.scripts.sources(props)
+  return sources === ONLY_MARKS_DONE ? [] : sources
+}
+
+export const staysDoneOf = (block: AnyBlock, props: unknown): boolean =>
+  block.class === "task" && block.scripts?.sources(props) === ONLY_MARKS_DONE
 
 export const lookupOf = (block: AnyBlock): Lookup<any, any> | undefined =>
   block.class === "task" ? block.lookup : undefined
 
-export function viewPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown> | undefined {
-  if (block.class === "display") return block.props
+function shownPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown> | undefined {
   if (!isStruct(block.props)) return undefined
   const { fields } = block.props
   const shown = shownPropsOf(block).flatMap((name) =>
     Object.hasOwn(fields, name) ? [[name, fields[name]!] as const] : [],
   )
   return Schema.Struct(Object.fromEntries(shown))
+}
+
+export function viewPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown> | undefined {
+  switch (block.class) {
+    case "display":
+      return block.props
+    case "form":
+    case "task":
+    case "credential":
+      return shownPropsSchema(block)
+    default:
+      return Function.absurd(block)
+  }
 }
 
 function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
@@ -219,9 +335,11 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
     if (!/^[a-z]+(?: [a-z]+)*$/.test(block.page.noun))
       problems.push(`${tag}: a page's noun is lower-case words, as "chapter"`)
   } else if (block.class === "task") {
-    if (block.repositoryOutput !== undefined && block.repository === undefined)
+    if (block.inheritsFields === true && block.fields === undefined)
+      problems.push(`${tag}: reads its own form first (inheritsFields), but has none (fields)`)
+    if (block.freshPath === true && !block.effects.includes("process"))
       problems.push(
-        `${tag}: names an output that holds its repository's folder (repositoryOutput), but makes no repository`,
+        `${tag}: reads the PATH anew for its run (freshPath), but starts no process (effects)`,
       )
     const keys = (block.question?.choices ?? []).map((choice) => choice.key)
     for (const twice of new Set(keys.filter((key, i) => keys.indexOf(key) !== i)))
@@ -268,12 +386,12 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
     if ("prop" in block.children && block.children.prop === prop)
       problems.push(`${tag}: its children fill ${prop}, so it is not cosmetic`)
   }
-  if (block.class === "display")
-    for (const prop of block.asWritten ?? [])
-      if (block.markdown?.includes(prop) === true)
-        problems.push(
-          `${tag}: keeps ${prop} as written (asWritten), but draws it filled (markdown): name it in one`,
-        )
+  const drawn = [...shownPropsOf(block), ...markdownPropsOf(block)]
+  for (const prop of templatedProps(block, "boilerplate"))
+    if (drawn.includes(prop))
+      problems.push(
+        `${tag}: leaves ${prop} to Boilerplate (templates), but draws it filled (shown or messages): name it in one`,
+      )
   return problems
 }
 
@@ -317,11 +435,8 @@ export function registryProblems(registry: Registry): ReadonlyArray<string> {
     if (!/^\d+\.\d+\.\d+$/.test(entry.since))
       problems.push(`${tag}: since ${entry.since} is not a version`)
     if (isAlias(entry)) {
-      const target = Object.hasOwn(registry, entry.of) ? registry[entry.of] : undefined
-      if (target === undefined)
-        problems.push(`${tag}: aliases ${entry.of}, which is not in the registry`)
-      else if (isAlias(target)) problems.push(`${tag}: aliases ${entry.of}, which is an alias`)
-      else if (isChooser(target)) problems.push(`${tag}: aliases ${entry.of}, which is a chooser`)
+      if (!Object.values(registry).includes(entry.of))
+        problems.push(`${tag}: aliases ${entry.of.name}, which is not in the registry`)
     } else if (isChooser(entry)) problems.push(...chooserProblems(tag, entry))
     else problems.push(...blockProblems(tag, entry))
     return problems

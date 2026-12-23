@@ -1,8 +1,7 @@
-/** A session id, a lowercase UUID, parses as a host as written and never as an IP address. */
 import path from "node:path"
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { ASSET_SCHEME } from "@runbooks/core/document/assetUrl"
-import type { EngineClient } from "@runbooks/core/protocol"
+import { type EngineClient, SessionId } from "@runbooks/core/protocol"
 import { getContentType } from "@runbooks/core/domain/workspace/file"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { fileResponse } from "./byteRange.ts"
@@ -10,9 +9,7 @@ import { notFound, servedFile } from "./pathGuard.ts"
 
 const ASSETS_FOLDER = "assets"
 
-const SESSION_HOST = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-
-export const isSessionHost = (host: string): boolean => SESSION_HOST.test(host)
+export const isSessionHost = Schema.is(SessionId)
 
 export const windowAssetType = (file: string): string => getContentType(file)
 

@@ -242,6 +242,57 @@ describe("Packaged E2E Tests in test.yml", () => {
   })
 })
 
+describe("The installed command on the packages in test.yml", () => {
+  const stepsIn = (job: string): ReadonlyArray<unknown> => {
+    const steps = at(at(at(workflow, "jobs"), job), "steps")
+    return Array.isArray(steps) ? steps : []
+  }
+  const running = (job: string, part: string) =>
+    stepsIn(job).findIndex((step) => String(at(step, "run")).includes(part))
+
+  it.each([
+    {
+      job: "test-e2e-packaged",
+      command: "just check-installed-command /usr/bin/runbooks",
+      made: "apt-get install -y ./out/*.deb",
+      when: "${{ !cancelled() }}",
+      shell: undefined,
+    },
+    {
+      job: "test-e2e-packaged",
+      command: "just check-installed-command out/*.AppImage",
+      made: "--linux deb AppImage --x64 --prepackaged out/linux-unpacked",
+      when: "${{ !cancelled() }}",
+      shell: undefined,
+    },
+    {
+      job: "test-windows",
+      command: "just check-installed-command out/win-unpacked/Runbooks.exe",
+      made: "electron-builder --dir",
+      when: undefined,
+      shell: "bash",
+    },
+  ])("$job runs `$command` once, after what makes it", ({ job, command, made, when, shell }) => {
+    const found = stepsIn(job).filter((step) => at(step, "run") === command)
+    expect(found.length).toBe(1)
+    expect(running(job, made)).toBeGreaterThan(-1)
+    expect(stepsIn(job).indexOf(found[0])).toBeGreaterThan(running(job, made))
+    expect({
+      if: at(found[0], "if"),
+      shell: at(found[0], "shell"),
+      limit: at(found[0], "timeout-minutes"),
+      continueOnError: at(found[0], "continue-on-error"),
+      jobContinues: at(at(at(workflow, "jobs"), job), "continue-on-error"),
+    }).toEqual({ if: when, shell, limit: 2, continueOnError: undefined, jobContinues: undefined })
+  })
+
+  it("installs what mounts an AppImage before it checks one", () => {
+    const installs = running("test-e2e-packaged", "apt-get install -y xvfb libfuse2t64 fuse3")
+    expect(installs).toBeGreaterThan(-1)
+    expect(installs).toBeLessThan(running("test-e2e-packaged", "just check-installed-command"))
+  })
+})
+
 describe("Every xvfb-run in test.yml", () => {
   const jobs = at(workflow, "jobs")
   const runs = Object.entries(isRecord(jobs) ? jobs : {}).flatMap(([job, value]) => {

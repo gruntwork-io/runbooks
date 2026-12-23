@@ -37,7 +37,7 @@ type TreeNode = DocumentView["tree"]
 const RUNBOOK = "/work/demo/runbook.mdx"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 const session = Schema.decodeUnknownSync(SessionSummary)({
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "demo",
   path: RUNBOOK,
   blocks: 0,

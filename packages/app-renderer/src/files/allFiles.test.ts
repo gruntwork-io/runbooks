@@ -22,7 +22,7 @@ import {
   treeOfFolders,
 } from "./allFiles.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const FOLDER = "/work/3fa85f64/infra"
 const BLOCK = Schema.decodeUnknownSync(Repository)({ block: "repo", folder: FOLDER }).block
 

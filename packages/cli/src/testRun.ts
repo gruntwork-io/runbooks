@@ -17,7 +17,7 @@ import {
   SubscriptionRef,
 } from "effect"
 import type { Rpc } from "effect/rpc"
-import { BlockId } from "@runbooks/blocks-core/contract"
+import { type BlockClass, BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
@@ -28,17 +28,21 @@ import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type BlockView,
+  credentialOf,
   type DocumentBlock,
   type DocumentView,
   type EngineClient,
   type EngineCommand,
   type EventEnvelope,
+  fieldsOf,
   Forbidden,
   LIMITS,
   type LogLine,
-  type LogPage,
+  logOf,
+  outputsOf,
   type RunId,
   type SessionId,
+  statusOf,
 } from "@runbooks/core/protocol"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
@@ -247,7 +251,7 @@ const waitingWords = (s: Session, blocker: Blocker) =>
   Effect.gen(function* () {
     if (blocker._tag !== "TargetUnreachable") return waitingFor(blocker)
     const view = yield* s.client.GetBlock({ session: s.session, block: blocker.block })
-    const state = view.class === "credential" ? view.credential : undefined
+    const state = credentialOf(view)
     const row =
       state?._tag === "Ready" ? state.reach?.find(({ role }) => role === blocker.role) : undefined
     const why = row === undefined ? undefined : whyUnreached(row.status)
@@ -257,11 +261,11 @@ const waitingWords = (s: Session, blocker: Blocker) =>
   })
 
 function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
-  if (view.class === "display")
-    return errors.length > 0
-      ? { actual: "config_error", message: errors[0], view }
-      : { actual: "success", view }
-  return endedWith(view.status, view, errors)
+  const status = statusOf(view)
+  if (status !== undefined) return endedWith(status, view, errors)
+  return errors.length > 0
+    ? { actual: "config_error", message: errors[0], view }
+    : { actual: "success", view }
 }
 
 function endedWith(status: BlockStatus, view: BlockView, errors: ReadonlyArray<string>): Ended {
@@ -317,7 +321,7 @@ type InvalidInputs = ReadonlyMap<BlockId, ReadonlyArray<string>>
 
 function withInvalidInputs(ended: Ended, block: BlockId, invalid: InvalidInputs): Ended {
   const { view } = ended
-  const status = view === undefined || view.class === "display" ? undefined : view.status
+  const status = statusOf(view)
   const forms =
     status?._tag === "NeedsInput"
       ? [block]
@@ -384,12 +388,6 @@ interface Settled {
   readonly why: "timedOut" | "stopped" | undefined
 }
 
-const credentialOf = (view: BlockView) =>
-  view.class === "credential" ? view.credential : undefined
-
-const logOfView = (view: BlockView): LogPage | undefined =>
-  view.class === "task" ? view.log : undefined
-
 const settleCredential = (s: Session, block: BlockId) =>
   Effect.gen(function* () {
     const outcome = yield* waitFor(s, block, CREDENTIAL_WAIT_MILLIS)
@@ -428,7 +426,7 @@ function credentialFailure(error: CredentialFailure): string {
 const shown = (words: string): string => markedInvisible(providerWords(words))
 
 function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
-  const credential = ended.view === undefined ? undefined : credentialOf(ended.view)
+  const credential = credentialOf(ended.view)
   if (ended.actual !== "success" || credential?._tag !== "Ready") return ended
   const found = `It found a login: ${shown(credential.identity.principal)}, from ${shown(credential.source)}.`
   return {
@@ -447,6 +445,29 @@ function noLogin(view: BlockView): Ended {
       ? ` ${credentialFailure(state.lastError)}`
       : ""
   return { actual: "skip", message: `No login was found to sign in with.${why}`, view }
+}
+
+function runsNothing(kind: BlockClass): boolean {
+  switch (kind) {
+    case "display":
+      return true
+    case "form":
+    case "task":
+    case "credential":
+      return false
+  }
+}
+
+function mayHaveLog(kind: BlockClass | undefined): boolean {
+  switch (kind) {
+    case "task":
+    case undefined:
+      return true
+    case "display":
+    case "form":
+    case "credential":
+      return false
+  }
 }
 
 const isExternal = (node: DocumentBlock): boolean =>
@@ -481,7 +502,7 @@ const runBlock = (
       return signedIn(credentialEnded(looked, errors), expect)
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
-    if (node.class === "display")
+    if (runsNothing(node.class))
       return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
     if (isExternal(node)) {
       const shows = node.class === "task" ? yield* showing(s, node, block, expect) : undefined
@@ -568,7 +589,7 @@ const runBlock = (
           case "Stopped":
             return {
               actual: "fail",
-              message: `The run was stopped before it started: a ${reason.action} came while its sign-ins were checked.`,
+              message: `The block was stopped before it started, by a ${reason.action}.`,
               view,
             }
           case "AlreadyDone":
@@ -577,6 +598,12 @@ const runBlock = (
             return hiddenEnd(view)
           case "NextRunChanged":
             return { actual: "fail", message: "The block's next run changed.", view }
+          case "ValueChanged":
+            return {
+              actual: "fail",
+              message: "A value the block uses changed before its run could start.",
+              view,
+            }
           case "NextFilesChanged":
             return { actual: "fail", message: "The block's next files changed.", view }
           case "OpenedByAgent":
@@ -665,7 +692,7 @@ const inputLines = (
     const entries: Array<readonly [string, string]> = []
     for (const [id, { as, values }] of answers) {
       const view = yield* client.GetBlock({ session, block: id, logLimit: 0 })
-      const fields = view.class === "form" || view.class === "task" ? (view.fields ?? []) : []
+      const fields = fieldsOf(view)
       for (const [name, value] of Object.entries(values))
         entries.push([
           `${as}.${name}`,
@@ -683,9 +710,9 @@ const inputLines = (
     ]
   })
 
-const logOf = (s: Session, block: BlockId) =>
+const logLinesOf = (s: Session, block: BlockId) =>
   Effect.gen(function* () {
-    const log = logOfView(yield* s.client.GetBlock({ session: s.session, block, logLimit: 0 }))
+    const log = logOf(yield* s.client.GetBlock({ session: s.session, block, logLimit: 0 }))
     const total = log?.total ?? 0
     if (total === 0) return undefined
     const page = yield* s.client.GetBlock({
@@ -694,7 +721,7 @@ const logOf = (s: Session, block: BlockId) =>
       logOffset: Math.max(0, total - REPORTED_LOG_LINES),
       logLimit: REPORTED_LOG_LINES,
     })
-    return (logOfView(page)?.lines ?? []).map((line) => line.text).join("\n")
+    return (logOf(page)?.lines ?? []).map((line) => line.text).join("\n")
   })
 
 function verdict(
@@ -762,8 +789,7 @@ const runStep = (
         ...(ended.exitCode === undefined ? {} : { exitCode: ended.exitCode }),
         durationMillis,
         ...(message === undefined ? {} : { message }),
-        outputs:
-          ended.view === undefined || ended.view.class === "display" ? {} : ended.view.outputs,
+        outputs: outputsOf(ended.view),
         ...(log === undefined ? {} : { log }),
         assertions: [],
       }))
@@ -811,9 +837,11 @@ const runStep = (
       }
     }
     const ran = ended.actual !== "skip" && ended.actual !== "missing"
-    const hasLog = ended.view === undefined || ended.view.class === "task"
+    const hasLog = mayHaveLog(ended.view?.class)
     const log =
-      ran && hasLog && (verbose || !passed) ? yield* logOf(s, toBlockId(step.block)) : undefined
+      ran && hasLog && (verbose || !passed)
+        ? yield* logLinesOf(s, toBlockId(step.block))
+        : undefined
     return yield* report(ended, passed, message, log)
   })
 
@@ -1050,7 +1078,7 @@ const unreadNote = (count: number) =>
 const stoppedNote = (count: number | undefined) =>
   `[Runbooks stopped waiting: ${count === undefined ? "lines" : linesOf(count)} of the log may be missing]`
 
-/** One gap's lines take at most MAX_RUN_LOG_LINES / LIMITS.maxLogLimit reads: two. */
+/** One gap's lines take at most LIMITS.maxRunLogLines / LIMITS.maxLogLimit reads: two. */
 export const streamLogs = (
   client: LogClient,
   session: SessionId,
@@ -1119,7 +1147,7 @@ export const streamLogs = (
             }),
           )
           if (Result.isFailure(read)) return yield* countTo(block, printed, to, unreadNote)
-          const page = logOfView(read.success)
+          const page = logOf(read.success)
           if (page?.run !== printed.run) return yield* countTo(block, printed, to, droppedNote)
           const kept = Math.min(page.offset, to)
           yield* countTo(block, printed, kept, droppedNote)
@@ -1160,7 +1188,7 @@ export const streamLogs = (
         if (summary.class === "display") continue
         const { block, status } = summary
         const read = yield* Effect.result(client.GetBlock({ session, block, logLimit: 0 }))
-        const log = Result.isSuccess(read) ? logOfView(read.success) : undefined
+        const log = Result.isSuccess(read) ? logOf(read.success) : undefined
         if (log === undefined) continue
         held.set(block, { run: log.run, total: log.total, running: status._tag === "Running" })
       }

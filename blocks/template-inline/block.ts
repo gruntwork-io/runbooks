@@ -13,6 +13,7 @@ import {
   TaskFailed,
   type TaskInput,
   type TaskReads,
+  type Templates,
   type ViewInput,
   type WrittenName,
   writtenTrue,
@@ -56,6 +57,7 @@ import { LIMITS } from "@runbooks/core/protocol"
 import { hasUpPart, isAbsoluteAnywhere } from "@runbooks/core/relative-path"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { MAX_PREVIEW_CHARS, previewShape, RenderedFile } from "./shape.ts"
 
 export const DEFAULT_FILE = "template.txt"
 
@@ -108,7 +110,7 @@ const onlyWithGenerate = (prop: string) =>
 const DEFAULT_TARGET = "generated"
 
 const DisplayProps = Schema.Struct({
-  template: Schema.String,
+  ...previewShape.props.fields,
   outputPath: Schema.optionalKey(OutputPath),
   generateFile: Schema.optionalKey(
     Schema.Literals([false, "false"]).annotate({
@@ -161,23 +163,7 @@ export type TaskProps = typeof TaskProps.Type
 
 const templateOf = (p: DisplayProps | TaskProps): string => `${p.template}\n`
 
-export const MAX_PREVIEW_CHARS = 262_144
 const MAX_FILE_CHARS = 4_096
-
-const PreviewText = Schema.String.check(Schema.isMaxLength(MAX_PREVIEW_CHARS))
-
-export const RenderedFile = Schema.Union([
-  Schema.TaggedStruct("Rendered", {
-    file: Schema.String,
-    text: PreviewText,
-    cut: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-    raw: Schema.optionalKey(PreviewText),
-  }),
-  Schema.TaggedStruct("Failed", { file: Schema.String, message: PreviewText }),
-  Schema.TaggedStruct("TookTooLong", { file: Schema.String }),
-  Schema.TaggedStruct("TooLarge", { file: Schema.String }),
-])
-export type RenderedFile = typeof RenderedFile.Type
 
 type Shown = { readonly text: string; readonly cut?: number; readonly raw?: string }
 
@@ -235,11 +221,14 @@ export const renderFile = (
       )
   })
 
+const templates = {
+  template: "boilerplate",
+  outputPath: "runbooks",
+} as const satisfies Templates<DisplayProps | TaskProps>
+
 const viewData = {
   schema: RenderedFile,
   does: "fill in a template from the runbook and show the result",
-  filledTemplates: (p: DisplayProps | TaskProps) => [p.outputPath ?? DEFAULT_FILE],
-  templates: (p: DisplayProps | TaskProps) => [templateOf(p)],
   read: renderFile,
 }
 
@@ -249,11 +238,8 @@ export const templateInlinePreview = defineDisplay({
   class: "display",
   props: DisplayProps,
   children: { kind: "fence", prop: "template" },
-  asWritten: ["template"],
+  templates,
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   viewData,
 })
 
@@ -388,10 +374,8 @@ export const templateInlineFile = defineTask({
   props: TaskProps,
   children: { kind: "fence", prop: "template" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
-  filledByRunbooks: ["outputPath"],
+  templates,
   outputs: () => ({}),
   paths: (p) => ({
     output:
@@ -403,7 +387,7 @@ export const templateInlineFile = defineTask({
   renderOutput: renderGenerated,
   run: write,
   instruction,
-  labels: { run: "Generate", running: "Generating", again: "Update" },
+  labels: () => ({ run: "Generate", running: "Generating", again: "Update" }),
   viewData,
 })
 

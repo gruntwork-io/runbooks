@@ -25,7 +25,7 @@ To stop trusting the certificate, open the dialog and click **Remove**.
 
 ## `runbooks test` and `runbooks mcp`
 
-The `runbooks` command doesn't use the custom CA setting, and doesn't read the trust store again. Set `NODE_EXTRA_CA_CERTS` to your organization's CA certificate file in the environment you start it in: it trusts the file's certificates in addition to its own. It reads the variable only as it starts, so start `runbooks mcp` again after setting it: a **Check again** that an agent asks for doesn't pick the certificate up. A certificate error in `runbooks mcp` says to set the variable.
+`runbooks test`, and `runbooks mcp` without `--app`, don't use the custom CA setting, and don't read the trust store again. Set `NODE_EXTRA_CA_CERTS` to your organization's CA certificate file in the environment you start them in: they trust the file's certificates in addition to their own. They read the variable only as they start, so start `runbooks mcp` again after setting it: a **Check again** that an agent asks for doesn't pick the certificate up. A certificate error in `runbooks mcp` says to set the variable.
 
 ```bash
 NODE_EXTRA_CA_CERTS=/path/to/corp-ca.pem runbooks mcp

@@ -282,12 +282,8 @@ function diffLeaves(
   const bothContainers =
     !sensitive &&
     !unknownAfter &&
-    before !== undefined &&
-    after !== undefined &&
-    before !== null &&
-    after !== null &&
-    typeof before === "object" &&
-    typeof after === "object" &&
+    isContainer(before) &&
+    isContainer(after) &&
     Array.isArray(before) === Array.isArray(after)
   const unknownPart = maskAt(masks.afterUnknown, path) as Json | undefined
   const oneSidedContainer =
@@ -382,8 +378,7 @@ function countUnchanged(before: unknown, after: unknown, afterUnknown: unknown):
   return count
 }
 
-const isContainer = (value: Json | undefined): boolean =>
-  value !== null && value !== undefined && typeof value === "object"
+const isContainer = Predicate.isObjectOrArray
 
 const isNonEmptyContainer = (value: Json | undefined): boolean =>
   (Array.isArray(value) && value.length > 0) || (isObject(value) && Object.keys(value).length > 0)

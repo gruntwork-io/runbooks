@@ -1,11 +1,23 @@
 import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import type { MessageBoxOptions } from "electron"
 import { Effect, Exit, Fiber } from "effect"
 import { CliInstallError } from "@runbooks/core/errors"
-import { type CliHost, installCli, uninstallCli } from "./cliInstall.ts"
+import {
+  checkCliInstall,
+  classifyLauncher,
+  type CliHost,
+  currentLauncherContent,
+  installCli,
+  installUnixLauncher,
+  LAUNCHER_MARKER,
+  probeLauncher,
+  resolveLaunchTarget,
+  uninstallCli,
+} from "./cliInstall.ts"
 import {
   cliActions,
   type CliInstallDialogs,
@@ -102,6 +114,131 @@ describe("installing the runbooks command", () => {
       })
       await installCliWithDialog(dialogs)
       expect(shown).toEqual([])
+    }
+  })
+})
+
+describe("installing over the command an earlier version installed", () => {
+  const olderUnix = (app: string) =>
+    [
+      "#!/bin/sh",
+      `# ${LAUNCHER_MARKER}`,
+      `app='${app}'`,
+      `if [ ! -x "$app" ]; then`,
+      `  printf "runbooks: Runbooks was not found at %s. If you moved or reinstalled it, open Runbooks and install the 'runbooks' command again.\\n" "$app" >&2`,
+      "  exit 127",
+      "fi",
+      `for arg in "$@"; do`,
+      `  if [ "$arg" = --verbose ]; then exec "$app" "$@"; fi`,
+      "done",
+      "trap '' HUP",
+      "if command -v setsid >/dev/null 2>&1; then",
+      `  setsid "$app" "$@" </dev/null >/dev/null 2>&1 &`,
+      "else",
+      `  if [ -n "\${BASH_VERSION-}" ]; then set -m; fi`,
+      `  "$app" "$@" </dev/null >/dev/null 2>&1 &`,
+      "fi",
+      "",
+    ].join("\n")
+
+  const APP = "/Applications/Runbooks.app/Contents/MacOS/Runbooks"
+  const IMAGE = "/home/dev/Apps/Runbooks.AppImage"
+
+  it.skipIf(process.platform === "win32").each<[string, CliHost, string]>([
+    ["macOS", PACKAGED, APP],
+    [
+      "Linux",
+      { ...PACKAGED, platform: "linux", execPath: "/opt/Runbooks/runbooks" },
+      "/opt/Runbooks/runbooks",
+    ],
+    [
+      "an AppImage",
+      {
+        platform: "linux",
+        execPath: "/tmp/.mount_R/runbooks",
+        isPackaged: true,
+        env: { APPIMAGE: IMAGE, APPDIR: "/tmp/.mount_R" },
+      },
+      IMAGE,
+    ],
+  ])("replaces it on %s and says it installed", async (_, host, app) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-older-launcher-"))
+    try {
+      const file = path.join(tmp, "runbooks")
+      fs.writeFileSync(file, olderUnix(app), { mode: 0o755 })
+      const current = currentLauncherContent(host, resolveLaunchTarget(host))
+      const state = () => classifyLauncher(probeLauncher(file), current)
+      expect(state()).toBe("stale")
+      const commands: string[] = []
+      const { shown, dialogs } = showing({
+        host,
+        checkCliInstall: () =>
+          Promise.resolve({ installed: state() === "installed", platform: host.platform }),
+        installCli: async () => {
+          await installUnixLauncher(file, current, async (command) => {
+            commands.push(command)
+            expect(spawnSync("/bin/sh", ["-c", command]).status).toBe(0)
+          })
+          return { ok: true, symlinkPath: file }
+        },
+      })
+      await installCliWithDialog(dialogs)
+      expect(shown).toEqual([
+        `info: The runbooks command is installed.\nThe runbooks command is installed.\nYou can now run runbooks from any new terminal.\nInstalled at: ${file}`,
+      ])
+      expect(fs.readFileSync(file, "utf8")).toBe(current)
+      expect(commands).toHaveLength(1)
+      expect(commands[0]).not.toContain("rm ")
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("replaces it on Windows and says it installed", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-older-launcher-"))
+    try {
+      const folder = path.join(tmp, "Runbooks", "bin")
+      const file = path.join(folder, "runbooks.cmd")
+      const exe = "C:\\Program Files\\Runbooks\\Runbooks.exe"
+      const older = [
+        "@echo off",
+        `rem ${LAUNCHER_MARKER}`,
+        "setlocal",
+        ":scan",
+        'if "%~1"=="" goto detach',
+        'if /i "%~1"=="--verbose" goto verbose',
+        "shift",
+        "goto scan",
+        ":verbose",
+        `"${exe}" %*`,
+        "exit /b %ERRORLEVEL%",
+        ":detach",
+        'set "ELECTRON_NO_ATTACH_CONSOLE=1"',
+        `start "" "${exe}" %*`,
+        "",
+      ].join("\r\n")
+      fs.mkdirSync(folder, { recursive: true })
+      fs.writeFileSync(file, older)
+      const host: CliHost = {
+        platform: "win32",
+        execPath: exe,
+        isPackaged: true,
+        env: { LOCALAPPDATA: tmp, PATH: folder },
+      }
+      const current = currentLauncherContent(host, exe)
+      expect(classifyLauncher(probeLauncher(file), current)).toBe("stale")
+      expect((await checkCliInstall(host)).installed).toBe(false)
+      const { shown, dialogs } = showing({
+        host,
+        installCli: (given) => installCli(given, () => Promise.resolve()),
+      })
+      await installCliWithDialog(dialogs)
+      expect(shown).toEqual([
+        `info: The runbooks command is installed.\nThe runbooks command is installed.\nYou can now run runbooks from any new terminal.\nInstalled at: ${file}`,
+      ])
+      expect(fs.readFileSync(file, "utf8")).toBe(current)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
 })

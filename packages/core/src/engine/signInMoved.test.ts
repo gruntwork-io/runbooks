@@ -52,7 +52,6 @@ const reachLogin = {
   name: "ReachLogin",
   props: Schema.Struct({ tenant: Schema.String }),
   references: {},
-  cosmetic: [],
   reach: {
     prop: "tenant",
     level: "account",
@@ -69,7 +68,7 @@ const registry = {
     ...TOY_REGISTRY.CloudLogin,
     request: (props: Parameters<typeof TOY_REGISTRY.CloudLogin.request>[0]) => ({
       ...TOY_REGISTRY.CloudLogin.request(props),
-      levelLooks: { account: { label: "Account" } },
+      levels: { account: { look: { label: "Account" } } },
     }),
   },
 }

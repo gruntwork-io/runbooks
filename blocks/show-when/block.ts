@@ -73,7 +73,7 @@ const ShowWhenProps = Schema.Struct({
         }))
   }),
 )
-export type ShowWhenProps = typeof ShowWhenProps.Type
+type ShowWhenProps = typeof ShowWhenProps.Type
 
 type Comparison = Pick<Extract<ShowCondition, { _tag: "Output" }>, "values" | "negate">
 
@@ -90,9 +90,6 @@ export const showWhen = defineDisplay({
   props: ShowWhenProps,
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   showWhen: (p) => ({
     _tag: "Output",
     block: p.output.block,

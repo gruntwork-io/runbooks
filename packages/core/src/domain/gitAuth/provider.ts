@@ -32,7 +32,11 @@ import type {
 import type { InProcessProvider } from "../../credential/inProcess.ts"
 import { CREDENTIAL_LIMITS } from "../../credential/plugin.ts"
 import { withFullStop } from "../../cut-text.ts"
-import type { DeviceFlowStart, OAuthPollResult } from "../../services/GitHubClient.ts"
+import {
+  DEVICE_CODE_SECONDS,
+  type DeviceFlowStart,
+  type OAuthPollResult,
+} from "../../services/GitHubClient.ts"
 import {
   configuredGhHost,
   DEFAULT_GITHUB_HOST,
@@ -145,9 +149,6 @@ interface Candidate {
 export const MinPollSeconds = Context.Reference<number>("runbooks/gitAuth/MinPollSeconds", {
   defaultValue: () => 5,
 })
-
-/** GitHub's device codes expire in 15 minutes; a longer expiry a host gives is capped to it. */
-const MAX_CODE_SECONDS = 900
 
 const finiteOr = (seconds: number | undefined, otherwise: number): number =>
   seconds !== undefined && Number.isFinite(seconds) ? seconds : otherwise
@@ -727,7 +728,9 @@ export const makeGitProvider =
           const now = yield* Clock.currentTimeMillis
           return yield* poll(
             Math.max(finiteOr(started.interval, floor), floor),
-            now + Math.min(finiteOr(started.expiresIn, MAX_CODE_SECONDS), MAX_CODE_SECONDS) * 1000,
+            now +
+              Math.min(finiteOr(started.expiresIn, DEVICE_CODE_SECONDS), DEVICE_CODE_SECONDS) *
+                1000,
           )
         })
       }

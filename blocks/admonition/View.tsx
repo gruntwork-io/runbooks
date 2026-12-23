@@ -2,7 +2,7 @@ import { AlertCircle, AlertTriangle, CheckCircle, Info, type LucideIcon, X } fro
 import { createElement, type ReactNode, useEffect, useState } from "react"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { MarkdownChildren } from "@runbooks/ui/markdown-children"
-import type { AdmonitionProps, AdmonitionType } from "./block.ts"
+import { type AdmonitionProps, admonitionShape, type AdmonitionType } from "./shape.ts"
 
 interface Hidden {
   readonly has: (key: string) => boolean
@@ -147,3 +147,5 @@ export function AdmonitionView({
     </div>
   )
 }
+
+AdmonitionView.shapes = [admonitionShape] as const

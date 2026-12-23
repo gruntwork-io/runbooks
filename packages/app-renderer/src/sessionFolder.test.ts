@@ -5,7 +5,7 @@ import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { makeSessionFolderStore, readSessionFolder, shortenedIn } from "./sessionFolder.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
+const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed")
 const FOLDER = "/Users/me/Library/Application Support/runbooks/v1/sessions/dirs/1b9d6bcd"
 
 describe("a path in the session's folder, as the window shows it", () => {

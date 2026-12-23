@@ -208,8 +208,6 @@ export const awsAuth = defineCredential({
   props: AwsAuthProps,
   children: { kind: "none" },
   references: { detectCredentials: sourceBlocks(() => NEEDS_ONE_OF) },
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network", "browser"],
   scope: "aws",
   provider: "aws",
@@ -237,5 +235,4 @@ export const awsAuth = defineCredential({
   }),
   request,
   instruction,
-  cosmetic: ["title"],
 })

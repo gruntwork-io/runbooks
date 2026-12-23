@@ -186,7 +186,6 @@ test.describe("Iframe in the window", () => {
   }) => {
     const { app, page } = await launch({ args: [testdata("picker")] })
     await expectCleanRunbook(page)
-    await trust(page)
     const picker = blockOf(page, "region_picker")
     const status = picker.locator(".block-status")
     const outputs = picker.locator("dl.block-outputs")
@@ -196,14 +195,17 @@ test.describe("Iframe in the window", () => {
     const sent = () => inPicker<string>('document.getElementById("inputs").textContent')
     const pick = (selector: string) => inPicker(`document.querySelector('${selector}').click()`)
 
+    await picker.getByRole("button", { name: "Load page" }).click()
+    // The nested frame posts first, so had it got through, its zone would be there first.
+    await expect.poll(() => inPicker("window.nestedPosted === true")).toBe(true)
+    expect(await sent()).toBe("nothing yet")
+
+    await trust(page)
     await expect(picker).toHaveAttribute("data-status", "NeedsInput")
     await expect(listed).toHaveCount(0)
     await expect(picker.getByRole("textbox")).toHaveCount(0)
-    await picker.getByRole("button", { name: "Load page" }).click()
     await expect.poll(sent).toBe('{"environment":"staging","token":"<redacted>"}')
 
-    // The nested frame posts first, so had it got through, its zone would be there first.
-    await expect.poll(() => inPicker("window.nestedPosted === true")).toBe(true)
     await pick('[data-region="eu-west-1"]')
     await expect(outputs).toContainText("eu-west-1")
     await expect(outputs).not.toContainText("zone")

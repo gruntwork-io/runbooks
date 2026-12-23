@@ -1,5 +1,5 @@
 import type { Array as Arr, Option, Redacted, Result, SchemaAST } from "effect"
-import { Effect, Predicate, Schema, SchemaGetter, Stream } from "effect"
+import { Effect, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec, IconName, PathKind } from "./form.ts"
 import type { EnvPrefix, GivenText } from "./given.ts"
 
@@ -40,16 +40,6 @@ export const Notice = Schema.Struct({
 })
 export type Notice = typeof Notice.Type
 
-export type TaskLabelsOf<P> = TaskLabels | ((p: P, values: TaskValues) => TaskLabels)
-
-/** Each reader of a task's labels calls this, so none branches on their static or function form. */
-export const labelsOf = <P>(
-  block: { readonly labels?: TaskLabelsOf<P> },
-  props: P,
-  values: TaskValues,
-): TaskLabels | undefined =>
-  Predicate.isFunction(block.labels) ? block.labels(props, values) : block.labels
-
 export const TaskMessages = Schema.Struct({
   running: Schema.optionalKey(Schema.String),
   success: Schema.optionalKey(Schema.String),
@@ -61,8 +51,9 @@ export type TaskMessages = typeof TaskMessages.Type
 export const TaskFold = Schema.Literals(["form", "outputs", "log"])
 export type TaskFold = typeof TaskFold.Type
 
-export type TaskMessagesOf<P, S extends keyof P & string> = {
-  readonly [K in keyof TaskMessages]?: StringPropOf<P> & S
+/** Each prop here is drawn, as markdown, and cosmetic: shownPropsOf, markdownPropsOf and cosmeticPropsOf add it. */
+export type TaskMessagesOf<P> = {
+  readonly [K in keyof TaskMessages]?: StringPropOf<P>
 }
 
 /** A Go template's field name can't hold a hyphen, so `.outputs.a_b` names the block `a-b`. */
@@ -98,10 +89,15 @@ export type RunbookPath = typeof RunbookPath.Type
 
 export type RunbookTexts = ReadonlyMap<string, string>
 
+/** A file's mode with the bits for its type left out. */
+export const PermissionBits = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: 0o777 }),
+).pipe(Schema.brand("PermissionBits"))
+export type PermissionBits = typeof PermissionBits.Type
+
 export interface RunbookFile {
   readonly bytes: Uint8Array
-  /** Its permission bits, at most `0o777`, and `0o644` where the file system keeps none. */
-  readonly mode: number
+  readonly mode: PermissionBits
 }
 
 export type RunbookFiles = ReadonlyMap<string, RunbookFile>
@@ -168,6 +164,21 @@ export type ScriptSource<P> =
   | { readonly _tag: "Prop"; readonly prop: StringPropOf<P> }
   | { readonly _tag: "File"; readonly path: RunbookPath }
 
+/** What `sources` gives for props that name no script: the run then only marks the block done, so a second one is refused until a reset. */
+export const ONLY_MARKS_DONE = "onlyMarksDone"
+
+export interface TaskScripts<P> {
+  readonly sources: (p: P) => Arr.NonEmptyReadonlyArray<ScriptSource<P>> | typeof ONLY_MARKS_DONE
+  readonly language?: (p: P, text: string) => string
+}
+
+export interface TaskRepository<P, N extends string, K extends string> {
+  readonly path: N
+  /** The output that holds its folder. */
+  readonly output?: K
+  readonly listed?: (p: P) => boolean
+}
+
 export const RunEnding = Schema.Literals(["success", "warn", "fail"])
 export type RunEnding = typeof RunEnding.Type
 
@@ -222,7 +233,7 @@ interface BlockBase<P> {
   readonly writtenChecks?: readonly [SchemaAST.Check<P>, ...Array<SchemaAST.Check<P>>]
   readonly children: ChildrenSpec<P>
   readonly references: References<P>
-  readonly runbookFiles: (p: P) => ReadonlyArray<RunbookPath>
+  readonly runbookFiles?: (p: P) => ReadonlyArray<RunbookPath>
   /** The engine asks it again with the texts read so far, until it names no new file or the rounds run out (FURTHER_ROUNDS in parse.ts). */
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   readonly ignoredSettings?: (
@@ -539,14 +550,22 @@ export interface ViewInput {
   readonly repository: Option.Option<RepositoryRef>
 }
 
-export interface ViewData<P, V, R> {
+/** What fills in the `{{ }}` of each prop that is a template: Boilerplate, which renders the text as a file's, so no view draws it filled, or Runbooks, which puts each value in its place. View data waits for what they read. */
+export type Templates<P> = { readonly [K in StringPropOf<P>]?: "boilerplate" | "runbooks" }
+
+export interface ReadViewData<P, V, R> {
   readonly schema: Schema.Codec<V, Schema.Json>
   readonly does: string
-  readonly templates?: (p: P) => ReadonlyArray<string>
-  /** The texts Runbooks fills in itself, which `templates` leaves to Boilerplate. */
-  readonly filledTemplates?: (p: P) => ReadonlyArray<string>
   readonly read: (p: P, input: ViewInput) => Effect.Effect<V, never, R>
 }
+
+export interface PassedViewData<P, V> {
+  readonly schema: Schema.Codec<V, Schema.Json>
+  readonly passes: (p: P) => boolean
+  readonly pass: (p: P, values: Readonly<Record<string, FieldValue>>) => V
+}
+
+export type ViewData<P, V, R> = ReadViewData<P, V, R> | PassedViewData<P, V>
 
 export interface LookupInput {
   readonly gitCredential: Option.Option<GitCredentialRef>
@@ -595,22 +614,19 @@ export type DisplayBlock<P, V = never, R = never> = DisplayBase<P> & DisplayView
 
 type DisplayViewData<P, V, R> =
   | {
-      readonly viewData?: never
-      readonly asWritten?: ReadonlyArray<StringPropOf<P>>
+      readonly viewData?: PassedViewData<P, V>
+      readonly templates?: Templates<P>
     }
   | {
-      readonly viewData: ViewData<P, V, R>
-      readonly asWritten: ReadonlyArray<StringPropOf<P>>
+      readonly viewData: ReadViewData<P, V, R>
+      readonly templates: Templates<P>
     }
 
 interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
   readonly class: "display"
   readonly references: OptionalReferences<P>
-  readonly provides: readonly []
-  readonly effects: readonly []
-  readonly markdown?: ReadonlyArray<StringPropOf<P>>
+  readonly shown?: { readonly markdown?: ReadonlyArray<StringPropOf<P>> }
   readonly page?: { readonly noun: string }
-  readonly viewValues?: (p: P) => boolean
   readonly showWhen?: (p: P) => ShowCondition
 }
 
@@ -641,14 +657,11 @@ export interface FormBlock<
   R = never,
 > extends BlockBase<P> {
   readonly class: "form"
-  readonly provides: readonly ["values"]
-  readonly effects: readonly []
   readonly outputs: (p: P) => FormOutputDecls
   readonly fields: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
   readonly shown?: ShownProps<P, S>
   readonly cosmetic?: CosmeticProps<P>
   readonly viewData?: ViewData<P, V, R>
-  readonly viewValues?: (p: P) => boolean
 }
 
 export type TaskCapability = Exclude<Capability, "run" | "git-credential" | "repository">
@@ -677,7 +690,8 @@ export interface TaskBlock<
   G = {},
 > extends BlockBase<P> {
   readonly class: "task"
-  readonly provides: readonly ["run", ...ReadonlyArray<TaskCapability>]
+  /** What it gives a later block beyond having run. */
+  readonly provides?: ReadonlyArray<TaskCapability>
   readonly effects: ReadonlyArray<MachineEffect>
   readonly icon?: IconName
   readonly outputs: (p: P) => OutputDecls<K>
@@ -689,36 +703,31 @@ export interface TaskBlock<
     p: P,
     files: RunbookTexts,
   ) => Result.Result<ReadonlyArray<WrittenName<P>>, PropError>
-  readonly repository?: N
-  readonly repositoryOutput?: K
-  readonly listsRepository?: (p: P) => boolean
+  readonly repository?: TaskRepository<NoInfer<P>, N, K>
   readonly sourceFolders?: (p: P, files: RunbookTexts) => ReadonlyArray<SourceFolder>
   readonly question?: TaskQuestion<P, N, C, R>
-  readonly scripts?: (p: P) => ReadonlyArray<ScriptSource<P>>
-  readonly scriptLanguage?: (p: P, text: string) => string
+  readonly scripts?: TaskScripts<NoInfer<P>>
   readonly timeLimit?: (p: P) => number | undefined
-  readonly exclusive?: (p: P) => boolean
   readonly freshPath?: true
-  readonly filledByRunbooks?: ReadonlyArray<StringPropOf<P>>
+  readonly templates?: Templates<P>
   readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   readonly renderOutput?: "output" extends N
     ? (p: P, reads: TaskReads, into: string) => Effect.Effect<void, TaskError, R>
     : never
   readonly findings?: Schema.Codec<F, Schema.Json>
   readonly instruction: (p: P, reads: TaskReads, view?: InstructionView) => Instruction
-  readonly labels?: TaskLabelsOf<P>
+  readonly labels?: (p: P, values: TaskValues) => TaskLabels
   readonly finishesSession?: true
   readonly folds?: ReadonlyArray<TaskFold>
-  readonly staysDone?: (p: P) => boolean
   readonly checkResumed?: (
     p: P,
     resumed: ResumedRun,
   ) => Effect.Effect<Option.Option<ResumedCheck>, never, R>
   readonly outsideState?: true
   readonly shown?: ShownProps<P, S>
-  readonly messages?: TaskMessagesOf<P, NoInfer<S>>
+  readonly messages?: TaskMessagesOf<P>
   readonly cosmetic?: CosmeticProps<P>
-  readonly viewData?: ViewData<P, V, R>
+  readonly viewData?: ReadViewData<P, V, R>
   readonly lookup?: Lookup<P, R>
 }
 
@@ -732,12 +741,21 @@ export interface CredentialRequest {
   readonly defaultMethod: Option.Option<string>
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
   readonly methodLooks?: { readonly [method: string]: MethodLook }
-  readonly levelFields?: { readonly [level: string]: string }
-  readonly offersChange?: boolean
-  readonly changeFixedFor?: { readonly [level: string]: ReadonlyArray<string> }
-  readonly levelLooks?: { readonly [level: string]: LevelLook }
-  readonly levelHints?: { readonly [level: string]: string }
+  /** Keyed as `pins` is. */
+  readonly levels?: { readonly [level: string]: LevelRequest }
   readonly nothingFoundHint?: string
+}
+
+export interface LevelRequest {
+  /** The sign-in form's field for a target of this level. */
+  readonly field?: string
+  /** Its place in the sign-in form, which then asks for it. */
+  readonly look?: LevelLook
+  /** Said under the list of its targets. */
+  readonly hint?: string
+  readonly offersChange?: boolean
+  /** The kinds of identity that can't change it. */
+  readonly fixedFor?: ReadonlyArray<string>
 }
 
 export interface LevelLook {
@@ -968,7 +986,6 @@ export interface Suggests {
 
 export interface CredentialBlock<P> extends BlockBase<P> {
   readonly class: "credential"
-  readonly provides: readonly ["env"]
   readonly effects: ReadonlyArray<MachineEffect>
   readonly scope: string
   readonly provider: string
@@ -982,7 +999,6 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   /** Its provider uses a login already on this computer as the block opens, whatever `request` asks it to look for. */
   readonly alwaysFindsSignIns?: true
   readonly instruction: (p: P) => Instruction
-  readonly cosmetic?: CosmeticProps<P>
   readonly reach?: Reach<P>
   readonly gitCredential?: (
     values: ReadonlyMap<string, Redacted.Redacted<string>>,
@@ -995,12 +1011,28 @@ interface AskedServices {
   readonly askedServices: "the services a block asks for"
 }
 
+type RunbookPathPropOf<P> = {
+  readonly [K in keyof P & string]-?: [NonNullable<P[K]>] extends [never]
+    ? never
+    : [NonNullable<P[K]>] extends [RunbookPath | ReadonlyArray<RunbookPath>]
+      ? K
+      : never
+}[keyof P & string]
+
+/** A prop that is a runbook file's path is read, and covered by trust, only through one of these. */
+type NamesItsFiles<P, Or = never> = [RunbookPathPropOf<P>] extends [never]
+  ? unknown
+  : { readonly runbookFiles: {} } | Or
+
 type EachClass =
   | DisplayBlock<unknown>
   | FormBlock<unknown>
   | TaskBlock<unknown, string, AskedServices, string>
   | TaskQuestion<unknown, string, string, AskedServices>
-  | ViewData<unknown, unknown, AskedServices>
+  | TaskScripts<unknown>
+  | TaskRepository<unknown, string, string>
+  | ReadViewData<unknown, unknown, AskedServices>
+  | PassedViewData<unknown, unknown>
   | Lookup<unknown, AskedServices>
   | CredentialBlock<unknown>
   | Reach<unknown>
@@ -1044,21 +1076,19 @@ export const BEFORE_TRUST = {
   outputsProp: true,
   fields: true,
   paths: true,
+  labels: true,
   writtenNames: true,
-  scripts: true,
-  scriptLanguage: true,
+  sources: true,
+  language: true,
   timeLimit: true,
-  exclusive: true,
-  staysDone: true,
-  listsRepository: true,
+  listed: true,
   sourceFolders: true,
   checkResumed: false,
   ask: false,
-  templates: true,
-  filledTemplates: true,
   read: false,
   answer: false,
-  viewValues: true,
+  passes: true,
+  pass: true,
   showWhen: true,
   instruction: true,
   request: true,
@@ -1079,11 +1109,11 @@ export const BEFORE_TRUST = {
 
 /** `NoInfer`, else a context such as a registry `Entry`, whose blocks take `any`, infers `any`. */
 export const defineDisplay = <P, V = never, R = never>(
-  block: DisplayBlock<P, V, R>,
-): NoInfer<DisplayBlock<P, V, R>> => block
+  block: DisplayBlock<P, V, R> & NamesItsFiles<P>,
+): NoInfer<DisplayBlock<P, V, R>> & NamesItsFiles<P> => block
 export const defineForm = <P, S extends keyof P & string = never, V = never, R = never>(
-  block: FormBlock<P, S, V, R>,
-): NoInfer<FormBlock<P, S, V, R>> => block
+  block: FormBlock<P, S, V, R> & NamesItsFiles<P>,
+): NoInfer<FormBlock<P, S, V, R>> & NamesItsFiles<P> => block
 export const defineTask = <
   P,
   K extends string,
@@ -1097,14 +1127,25 @@ export const defineTask = <
 >(
   block: TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>> & {
     readonly references: X & NotPropsOfTheTask<P, X>
-  } & Refused<P, X>,
-): NoInfer<TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>>> => block
-export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block
+  } & Refused<P, X> &
+    NamesItsFiles<P, { readonly scripts: {} }>,
+): NoInfer<TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>>> &
+  NamesItsFiles<P, { readonly scripts: {} }> => block
+export const defineCredential = <P>(
+  block: CredentialBlock<P> & NamesItsFiles<P>,
+): CredentialBlock<P> & NamesItsFiles<P> => block
 
+type BlockTaking<P> =
+  | DisplayBlock<P, any, any>
+  | FormBlock<P, any, any, any>
+  | TaskBlock<P, any, any, any, any, any, any, any, any>
+  | CredentialBlock<P>
+
+/** Another tag of a block, with some of its props fixed. `S` is that block's props schema: props that conflict with the block's own fail the typecheck. */
 export interface Alias<S extends Schema.Top> {
   readonly name: string
   readonly since: string
-  readonly of: string
+  readonly of: BlockTaking<S["Type"]>
   readonly locked: Partial<S["Encoded"]>
 }
 

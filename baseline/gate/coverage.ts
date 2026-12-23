@@ -3,14 +3,15 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Option, Predicate, Result, Schema } from "effect"
 import * as registry from "@runbooks/blocks"
-import { BlockId, type MachineEffect } from "@runbooks/blocks-core/contract"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
+  effectsOf,
   blocksOf,
   folderOf,
   isAlias,
   type Registry,
-  viewDataOf,
+  readViewDataOf,
 } from "@runbooks/blocks-core/registry"
 import { appVersion } from "@runbooks/cli/appVersion"
 import type { ExpectedStatus } from "@runbooks/cli/contract"
@@ -91,8 +92,6 @@ export const INTERACTION_TEXT: {
   window: { head: "Window", means: "The window drives it in a fixture, or an e2e spec does." },
 }
 
-const effectsOf = (block: AnyBlock): ReadonlyArray<MachineEffect> => block.effects
-
 const referenceCapabilities = (block: AnyBlock): ReadonlyArray<unknown> =>
   Object.values(block.references).map((reference: unknown) =>
     Predicate.hasProperty(reference, "capability") ? reference.capability : reference,
@@ -125,7 +124,9 @@ function takesPart(block: AnyBlock, interaction: Interaction): boolean {
       return cls !== "display"
     case "trust":
       return waitsForTrust(
-        cls === "display" ? { class: cls, viewDataDoes: viewDataOf(block)?.does } : { class: cls },
+        cls === "display"
+          ? { class: cls, viewDataDoes: readViewDataOf(block)?.does }
+          : { class: cls },
       )
   }
 }
@@ -389,7 +390,7 @@ export async function repoTestFiles(): Promise<TestFiles> {
 
 const baseTagOf = (reg: Registry, tag: string): string => {
   const entry = reg[tag]
-  return entry !== undefined && isAlias(entry) ? entry.of : tag
+  return entry !== undefined && isAlias(entry) ? entry.of.name : tag
 }
 
 const namesBlock = (code: string, tag: string, folder: string): boolean =>
@@ -491,7 +492,7 @@ export function buildMatrix(
   const matrix = new Map<string, Map<Interaction, Cell>>()
   const aliasOf = (tag: string): string | undefined => {
     const entry = reg[tag]
-    return entry !== undefined && isAlias(entry) ? entry.of : undefined
+    return entry !== undefined && isAlias(entry) ? entry.of.name : undefined
   }
   const tags = Object.keys(reg).sort(
     (a, b) =>

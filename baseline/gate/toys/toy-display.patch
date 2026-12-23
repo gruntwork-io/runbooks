@@ -10,13 +10,13 @@ diff --git a/blocks/views.ts b/blocks/views.ts
 +export { ToyDisplayView as ToyDisplay } from "./toy-display/View.tsx"
 diff --git a/blocks/toy-display/View.tsx b/blocks/toy-display/View.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..43eb65643dcb2cc510b142b94e81d04b9eb32b0f
+index 0000000000000000000000000000000000000000..f0e168d8d1655adb2329d73a7aa2db3c1a8b2810
 --- /dev/null
 +++ b/blocks/toy-display/View.tsx
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,29 @@
 +/** ToyDisplay's view: its text, and under it how many files and folders the runbook's folder holds. */
 +import { markedInvisible, type ViewDataDecoded } from "@runbooks/core/protocol"
-+import type { ToyDisplayCount, ToyDisplayProps } from "./block.ts"
++import { type ToyDisplayCount, type ToyDisplayProps, toyDisplayShape } from "./shape.ts"
 +
 +export function ToyDisplayView({
 +  props,
@@ -41,12 +41,14 @@ index 0000000000000000000000000000000000000000..43eb65643dcb2cc510b142b94e81d04b
 +    </div>
 +  )
 +}
++
++ToyDisplayView.shapes = [toyDisplayShape] as const
 diff --git a/blocks/toy-display/block.ts b/blocks/toy-display/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7605a219702e7f503984fd62ff4f6c217af747fd
+index 0000000000000000000000000000000000000000..a4efb7ff930a6258a469cc7409573ea1f3f4dcef
 --- /dev/null
 +++ b/blocks/toy-display/block.ts
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,37 @@
 +/**
 + * ToyDisplay: the baseline gate's display block (baseline/gate/toyBlock.ts),
 + * added in this folder and its registry lines, then taken out again, to
@@ -56,20 +58,10 @@ index 0000000000000000000000000000000000000000..7605a219702e7f503984fd62ff4f6c21
 + * which the engine reads through the block's file system once the session
 + * is trusted.
 + */
-+import { Effect, Schema } from "effect"
++import { Effect } from "effect"
 +import { defineDisplay, type ViewInput } from "@runbooks/blocks-core/contract"
 +import { FileSystem } from "@runbooks/core/services/FileSystem"
-+
-+const ToyDisplayProps = Schema.Struct({
-+  text: Schema.NonEmptyString.annotate({
-+    description: "What the block shows. It can read inputs and outputs, as `{{ .inputs.name }}`.",
-+  }),
-+})
-+export type ToyDisplayProps = typeof ToyDisplayProps.Type
-+
-+/** Its view data: how many files and folders the runbook's folder holds, or null when it can't be read. */
-+const ToyDisplayCount = Schema.Struct({ entries: Schema.NullOr(Schema.Int) })
-+export type ToyDisplayCount = typeof ToyDisplayCount.Type
++import { ToyDisplayCount, ToyDisplayProps } from "./shape.ts"
 +
 +/** Counts what the runbook's folder holds. */
 +const countEntries = (_p: ToyDisplayProps, input: ViewInput) =>
@@ -86,11 +78,8 @@ index 0000000000000000000000000000000000000000..7605a219702e7f503984fd62ff4f6c21
 +  props: ToyDisplayProps,
 +  children: { kind: "none" },
 +  references: {},
-+  runbookFiles: () => [],
-+  provides: [],
-+  effects: [],
 +  // Its text is drawn filled: its read renders no template.
-+  asWritten: [],
++  templates: {},
 +  viewData: {
 +    schema: ToyDisplayCount,
 +    does: "count the files and folders in the runbook's folder",
@@ -151,6 +140,30 @@ index 0000000000000000000000000000000000000000..b271cc3da01e80ae0ee8665f8dceb2b0
 +**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
 +
 +{/* End of the props table. */}
+diff --git a/blocks/toy-display/shape.ts b/blocks/toy-display/shape.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f23b9e56fe3771bb061df415bbd7cf786495e56
+--- /dev/null
++++ b/blocks/toy-display/shape.ts
+@@ -0,0 +1,18 @@
++import { Schema } from "effect"
++
++export const ToyDisplayProps = Schema.Struct({
++  text: Schema.NonEmptyString.annotate({
++    description: "What the block shows. It can read inputs and outputs, as `{{ .inputs.name }}`.",
++  }),
++})
++export type ToyDisplayProps = typeof ToyDisplayProps.Type
++
++/** Its view data: how many files and folders the runbook's folder holds, or null when it can't be read. */
++export const ToyDisplayCount = Schema.Struct({ entries: Schema.NullOr(Schema.Int) })
++export type ToyDisplayCount = typeof ToyDisplayCount.Type
++
++export const toyDisplayShape = {
++  class: "display",
++  props: ToyDisplayProps,
++  viewData: ToyDisplayCount,
++} as const
 diff --git a/blocks/toy-display/testdata/shows/runbook.mdx b/blocks/toy-display/testdata/shows/runbook.mdx
 new file mode 100644
 index 0000000000000000000000000000000000000000..e6be8a3d0797c486715d592f8e418a7176cde01e

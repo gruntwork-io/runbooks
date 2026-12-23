@@ -54,7 +54,7 @@ type TreeNode = DocumentView["tree"]
 
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 const session = Schema.decodeUnknownSync(SessionSummary)({
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "needle",
   path: "/work/needle/runbook.mdx",
   blocks: 0,
@@ -345,7 +345,7 @@ describe("the introduction of a runbook with chapters", () => {
     goOn()
     await user.click(button())
     window.dispatchEvent(new window.Event("pagehide"))
-    const kept = takePlace("s-1")
+    const kept = takePlace("00000000-0000-7000-8000-000000000001")
     expect(kept).toMatchObject({ page: 1, introduction: true })
 
     cleanup()
@@ -353,12 +353,15 @@ describe("the introduction of a runbook with chapters", () => {
     expect(folded()).toEqual([false, false])
     await user.click(button())
     window.dispatchEvent(new window.Event("pagehide"))
-    expect(takePlace("s-1")).not.toHaveProperty("introduction", true)
+    expect(takePlace("00000000-0000-7000-8000-000000000001")).not.toHaveProperty(
+      "introduction",
+      true,
+    )
   })
 
   it("reads a kept place that says nothing of it as folded", async () => {
-    keepPlace({ session: "s-1", page: 1, at: { _tag: "Top" } })
-    await page(DOCUMENT, takePlace("s-1"))
+    keepPlace({ session: "00000000-0000-7000-8000-000000000001", page: 1, at: { _tag: "Top" } })
+    await page(DOCUMENT, takePlace("00000000-0000-7000-8000-000000000001"))
     expect(folded()).toEqual([true, true])
   })
 

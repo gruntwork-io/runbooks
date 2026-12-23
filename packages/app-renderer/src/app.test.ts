@@ -16,7 +16,7 @@ interface Sent {
 }
 
 const SESSION = {
-  session: "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  session: "3fa85f64-5717-7562-b3fc-2c963f66afa6",
   name: "deep",
   path: "/runbooks/deep/runbook.mdx",
   blocks: 0,
@@ -85,7 +85,7 @@ describe("what the window shows", () => {
   it("is the runbook the engine opened last, when it has several open, with the settings", async () => {
     const later = {
       ...SESSION,
-      session: "9b2c1d3e-4f5a-4b6c-8d7e-0f1a2b3c4d5e",
+      session: "9b2c1d3e-4f5a-7b6c-8d7e-0f1a2b3c4d5e",
       name: "later",
       path: "/runbooks/later/runbook.mdx",
     }
@@ -138,7 +138,7 @@ describe("what the window shows", () => {
   it("is the runbook a person opened last, not one an agent opened since, and the welcome screen while only an agent's is open", async () => {
     const agents = {
       ...SESSION,
-      session: "9b2c1d3e-4f5a-4b6c-8d7e-0f1a2b3c4d5e",
+      session: "9b2c1d3e-4f5a-7b6c-8d7e-0f1a2b3c4d5e",
       name: "agents",
       path: "/runbooks/agents/runbook.mdx",
       openedBy: "agent",
@@ -190,7 +190,7 @@ describe("what the window shows", () => {
   })
 
   it("is the session a person opened last, which a switch or a reset opens and main's Close Runbook closes, and not one opened before it", async () => {
-    const later = { ...SESSION, session: "9b2c1d3e-4f5a-4b6c-8d7e-0f1a2b3c4d5e", name: "later" }
+    const later = { ...SESSION, session: "9b2c1d3e-4f5a-7b6c-8d7e-0f1a2b3c4d5e", name: "later" }
     const asked: unknown[] = []
     await shownWith(
       answering(

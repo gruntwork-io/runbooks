@@ -69,8 +69,6 @@ const reads = defineTask({
   props: Schema.Struct({ repository: BlockId }),
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   paths: () => ({}),
@@ -79,7 +77,20 @@ const reads = defineTask({
   instruction: () => [],
 })
 
-const REGISTRY = { ...TOY_REGISTRY, Run: runWritingEnv, GitClone: gitClone, Reads: reads }
+const hanging = defineTask({
+  ...TOY_REGISTRY.Run,
+  name: "Hangs",
+  run: () => Stream.never,
+})
+
+const REGISTRY = {
+  ...TOY_REGISTRY,
+  Run: runWritingEnv,
+  Bash: { ...TOY_REGISTRY.Bash, of: runWritingEnv },
+  GitClone: gitClone,
+  Reads: reads,
+  Hangs: hanging,
+}
 const blockId = Schema.decodeSync(BlockId)
 
 const TOKEN = "fake-token-for-tests-3c9a"
@@ -697,7 +708,7 @@ describe("GitClone's props", () => {
 
   it("makes its repository in a folder it names, as the registry asks", () => {
     expect(registryProblems(REGISTRY)).toEqual([])
-    expect(gitClone.repository).toBe("clone")
+    expect(gitClone.repository?.path).toBe("clone")
     expect(gitClone.effects).not.toContain("push")
   })
 })
@@ -2788,6 +2799,37 @@ describe("a clone", () => {
     )
     expect(ended).toMatchObject({
       error: { message: expect.stringContaining("ssh-keyscan '$(id)' >> ~/.ssh/known_hosts") },
+    })
+  })
+
+  it("with `exclusive`, holds another clone while it runs, and waits for a clone or a command that is running", async () => {
+    const whileRunning = (runs: string, held: string) =>
+      withSession(
+        [
+          `<GitClone id="alone" title="Clone" exclusive prefilledUrl="${REPO_URL}" prefilledLocalPath="alone" />`,
+          `<GitClone id="other" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="other" />`,
+          '<Hangs id="build" />',
+        ].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.start(runs)
+            const status = yield* s.status(held)
+            yield* s.stop(runs)
+            return status
+          }),
+        { ...REMOTE, hangs: true },
+      )
+    expect(await whileRunning("alone", "other")).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("alone"), runsAlone: "running" }],
+    })
+    expect(await whileRunning("other", "alone")).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("other"), runsAlone: "waiting" }],
+    })
+    expect(await whileRunning("build", "alone")).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "Exclusive", block: blockId("build"), runsAlone: "waiting" }],
     })
   })
 

@@ -208,7 +208,7 @@ describe("the block coverage matrix's cells", () => {
     const wrong = [...matrix].flatMap(([tag, row]) =>
       [...row].flatMap(([interaction, covering]): ReadonlyArray<string> => {
         const entry = byTag[tag]
-        const of = entry !== undefined && isAlias(entry) ? entry.of : undefined
+        const of = entry !== undefined && isAlias(entry) ? entry.of.name : undefined
         const at = `${tag}, ${interaction}`
         switch (covering.kind) {
           case "na":

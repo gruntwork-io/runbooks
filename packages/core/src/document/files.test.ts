@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect } from "effect"
-import { homeFoldersOf, type RunbookFolderRead, sameCopy } from "./files.ts"
+import { PermissionBits, RunbookPath } from "@runbooks/blocks-core/contract"
+import { homeFoldersOf, readRunbookFile, type RunbookFolderRead, sameCopy } from "./files.ts"
+import { FileSystem } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { runbookFilesContract, type Tree, treeEntries } from "../test-utils/runbookFilesContract.ts"
 
@@ -69,6 +71,20 @@ describe("homeFoldersOf", () => {
   })
 })
 
+describe("readRunbookFile", () => {
+  it("holds a file's permissions without the bits for its type, whatever its file system gives", async () => {
+    const files = testFileSystem({}, [FOLDER])
+    const read = Effect.gen(function* () {
+      yield* files.writeFile(`${FOLDER}/run.sh`, "echo hi", { mode: 0o100755 })
+      return yield* readRunbookFile(FOLDER, RunbookPath.make("run.sh"))
+    }).pipe(Effect.provideService(FileSystem, files))
+    expect(await Effect.runPromise(read)).toMatchObject({
+      _tag: "Found",
+      texts: [{ path: "run.sh", mode: 0o755 }],
+    })
+  })
+})
+
 describe("sameCopy", () => {
   type Read = Extract<RunbookFolderRead, { readonly _tag: "Read" }>
   const read = (
@@ -79,7 +95,7 @@ describe("sameCopy", () => {
     files: new Map(
       Object.entries(files).map(([at, [text, mode]]) => [
         at,
-        { bytes: new TextEncoder().encode(text), mode },
+        { bytes: new TextEncoder().encode(text), mode: PermissionBits.make(mode) },
       ]),
     ),
     leftOut,
@@ -111,7 +127,13 @@ describe("sameCopy", () => {
     const within = (buffer: string): Read => ({
       _tag: "Read",
       files: new Map([
-        ["a.sh", { bytes: new TextEncoder().encode(buffer).subarray(3, 6), mode: 0o644 }],
+        [
+          "a.sh",
+          {
+            bytes: new TextEncoder().encode(buffer).subarray(3, 6),
+            mode: PermissionBits.make(0o644),
+          },
+        ],
       ]),
       leftOut: [],
     })

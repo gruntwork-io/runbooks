@@ -4,21 +4,15 @@ import {
   type BlockView,
   type EngineClient,
   LIMITS,
+  logOf,
   type LogPage,
   type SessionId,
 } from "@runbooks/core/protocol"
-import { logOf } from "../byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import type { LiveStore } from "../live.ts"
 import { makeListeners } from "../store.ts"
 
 type BlockId = BlockView["block"]
-
-/** As many lines as the session keeps (MAX_RUN_LOG_LINES). */
-export const HELD_LINES = 10_000
-
-/** As many characters as the session keeps (MAX_RUN_LOG_CHARS). */
-export const HELD_CHARS = 2_097_152
 
 export type RunLogShown =
   | { readonly _tag: "Reading" }
@@ -61,11 +55,11 @@ const behind = (held: RunLogShown | undefined, live: LogPage | undefined): boole
 }
 
 const bounded = (page: LogPage): LogPage => {
-  let from = Math.max(0, page.lines.length - HELD_LINES)
+  let from = Math.max(0, page.lines.length - LIMITS.maxRunLogLines)
   let chars = 0
   for (let i = page.lines.length - 1; i >= from; i--) {
     chars += page.lines[i]!.text.length
-    if (chars > HELD_CHARS) {
+    if (chars > LIMITS.maxRunLogChars) {
       from = i + 1
       break
     }

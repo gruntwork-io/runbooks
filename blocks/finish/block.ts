@@ -1,16 +1,15 @@
 import { Schema, Stream } from "effect"
-import { defineTask, requiredTitle, type ScriptSource } from "@runbooks/blocks-core/contract"
+import { defineTask, requiredTitle } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   runScript,
-  SCRIPT_FILE_NOUN,
   scriptInstruction,
-  scriptLanguage,
   scriptProps,
   type ScriptProps,
-  scriptSources,
+  scripts,
   scriptTimeLimit,
 } from "@runbooks/core/domain/exec/scriptTask"
+import { finishShape } from "./shape.ts"
 
 const atMostOneScript = Schema.makeFilter((p: ScriptProps) =>
   p.command !== undefined && p.path !== undefined
@@ -23,12 +22,7 @@ const hasFinalCheck = (p: ScriptProps): boolean => p.command !== undefined || p.
 const FinishProps = Schema.Struct({
   ...scriptProps,
   title: requiredTitle('name it, such as title="Finish this runbook"'),
-  successMessage: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        'What the block says above the next steps once the runbook is finished, in place of "You finished this runbook!". Inline markdown.',
-    }),
-  ),
+  ...finishShape.props.fields,
   warnMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -58,13 +52,9 @@ export const finish = defineTask({
   props: FinishProps,
   children: { kind: "markdown", ownForm: false },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  runbookFileNoun: SCRIPT_FILE_NOUN,
-  scripts: (p: FinishProps): ReadonlyArray<ScriptSource<FinishProps>> => scriptSources(p),
-  scriptLanguage: (_p, script) => scriptLanguage(script),
+  scripts,
   timeLimit: scriptTimeLimit,
-  exclusive: (p) => p.exclusive === true,
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   icon: "flag",
   outputsProp: () => "outputs",
@@ -83,11 +73,7 @@ export const finish = defineTask({
     ...(hasFinalCheck(p) ? {} : { reset: "Reset" }),
   }),
   finishesSession: true,
-  staysDone: (p) => !hasFinalCheck(p),
-  shown: {
-    props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
-    markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
-  },
+  shown: { props: ["successMessage"], markdown: ["successMessage"] },
   messages: { warning: "warnMessage", failure: "failMessage", running: "runningMessage" },
-  cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
+  cosmetic: ["successMessage"],
 })

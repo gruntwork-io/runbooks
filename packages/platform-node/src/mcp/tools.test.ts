@@ -6,6 +6,7 @@ import {
 } from "@modelcontextprotocol/client"
 import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
+  ONLY_MARKS_DONE,
   BlockId,
   CredentialError,
   defineTask,
@@ -23,6 +24,7 @@ import {
   LIMITS,
   type SessionId,
   type SettingsChange,
+  type ShownView,
   TickKey,
   ValidationView,
 } from "@runbooks/core/protocol"
@@ -42,6 +44,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { runbookHash } from "@runbooks/core/document/parse"
 import { INVISIBLE_CHARACTER, MAX_MARKS, markedInvisible } from "@runbooks/core/document/invisible"
 import { HOSTILE_NAME, isGivenAsName } from "../test-utils/hostileName.ts"
 import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
@@ -130,7 +133,14 @@ const REGISTRY = {
       Object.fromEntries(
         (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
       ),
-    scripts: (p) => (p.path === undefined ? [] : [{ _tag: "File", path: p.path }]),
+    scripts: {
+      sources: (p) =>
+        p.path !== undefined
+          ? [{ _tag: "File", path: p.path }]
+          : p.command === undefined
+            ? ONLY_MARKS_DONE
+            : [{ _tag: "Prop", prop: "command" }],
+    },
     run: (p) => SCRIPTS[p.command ?? ""]?.() ?? Stream.empty,
   }),
   Script: defineTask({
@@ -164,8 +174,6 @@ const REGISTRY = {
     props: Schema.Struct({}),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: ["files"],
     outputs: () => ({}),
     paths: () => ({ output: { root: "generated" as const, path: "." } }),
@@ -306,6 +314,23 @@ const GAUGES_TEXT = [
   '<Gauge id="small" value="1" size={2} fill={"a\\u202e"} />',
   `<Gauge id="large" value="2" size={${MAX_MARKS}} fill={"a\\u200b${"x".repeat(519)}"} />`,
 ].join("\n\n")
+
+const SHARING = "/rb/sharing.mdx"
+const SHARING_TEXT = [
+  '<Form id="config">',
+  "```yaml",
+  "- name: environment",
+  "  type: string",
+  '  default: "stag\\u202eing"',
+  "- name: token",
+  "  type: string",
+  "  sensitive: true",
+  "  default: shared-token",
+  "```",
+  "</Form>",
+  "",
+  '<Ask id="page" question="Region?" inputsId="config" shares />',
+].join("\n")
 
 const ASKING = "/rb/asking.mdx"
 
@@ -602,6 +627,7 @@ const FILES = () =>
       [FINISHING]: '<Wrap id="done" />',
       [LEGIT]: LEGIT_TEXT,
       [GAUGES]: GAUGES_TEXT,
+      [SHARING]: SHARING_TEXT,
       [HOSTILE]: HOSTILE_TEXT,
       [HOSTILE_SCRIPT]: `echo ${h("script_text")}`,
       [HOSTILE_CONFIG]: HOSTILE_CONFIG_TEXT,
@@ -861,10 +887,17 @@ describe("the MCP tools", () => {
         result: [{ session, name, path: RUNBOOK, blocks: 3, openedBy: "person" }],
       })
       expect(JSON.parse(listed.text)).toEqual(listed.structured)
-      expect(await call(mcp, "get_session", { session: "nope" })).toMatchObject({
+      expect(
+        await call(mcp, "get_session", { session: "00000000-0000-7000-8000-0000000000ff" }),
+      ).toMatchObject({
         isError: true,
-        structured: { error: { _tag: "UnknownSession", session: "nope" } },
+        structured: {
+          error: { _tag: "UnknownSession", session: "00000000-0000-7000-8000-0000000000ff" },
+        },
       })
+      expect((await call(mcp, "get_session", { session: "nope" })).text).toBe(
+        "Input validation error: Invalid arguments for tool get_session: session: Expected a session id",
+      )
       expect(await call(mcp, "close_session", { session })).toMatchObject({
         isError: true,
         structured: {
@@ -890,6 +923,7 @@ describe("the MCP tools", () => {
         approval: run.structured?.result.approval,
         block: "greet",
         action: "run",
+        nextRunVersion: expect.any(String),
       })
       const claimed = await call(mcp, "run_block", { session, block: "greet", origin: "person" })
       expect(claimed.isError).toBe(true)
@@ -1475,6 +1509,26 @@ describe("the MCP tools", () => {
     )
   })
 
+  it("says that the runbook's file changed since the session read it: get_session's `runbookOnDisk` and read_events' RunbookOnDiskChanged", async () => {
+    await withTools(AGENTS, async ({ mcp, fs }) => {
+      const opened = await call(mcp, "open_session", { path: RUNBOOK, watch: "notice" })
+      const session = opened.structured?.result.session.session
+      const onDisk = async () =>
+        (await call(mcp, "get_session", { session })).structured?.result.runbookOnDisk
+      expect(await onDisk()).toBeUndefined()
+      await Effect.runPromise(fs.writeFile(RUNBOOK, "# Saved since"))
+      for (let i = 0; i < 300 && (await onDisk()) === undefined; i++) await Bun.sleep(10)
+      const changed = { _tag: "Changed", hash: runbookHash("# Saved since") }
+      expect(await onDisk()).toEqual(changed)
+      const read = await call(mcp, "read_events", { session, limit: 1000 })
+      expect(
+        read.structured?.result.events
+          .map((envelope: { event: { _tag: string } }) => envelope.event)
+          .filter((event: { _tag: string }) => event._tag === "RunbookOnDiskChanged"),
+      ).toEqual([{ _tag: "RunbookOnDiskChanged", runbookOnDisk: changed }])
+    })
+  })
+
   it("says in get_session that an app that can't encrypt saves no progress", async () => {
     await withTools(
       AGENTS,
@@ -1517,7 +1571,9 @@ describe("the MCP tools", () => {
         expect(schema).not.toContain('"preview"')
       }
       const getBlock = tools.find((tool) => tool.name === "get_block")?.description
-      expect(getBlock).toContain("has `viewData` once the session is trusted")
+      expect(getBlock).toContain(
+        "has `viewData` once the session is trusted, and the values in instruction mode too:",
+      )
       expect(getBlock).toContain(
         "the block's own, given under View data on its page: https://runbooks.gruntwork.io/authoring/blocks/ and the block's tag in lower case",
       )
@@ -1637,6 +1693,37 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("gives an agent the values a block's view is passed in get_block once the runbook is trusted, marked and a sensitive one redacted, and only their state in get_session", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const page = async (session: string) => {
+        const view = await call(mcp, "get_session", { session })
+        const block = await call(mcp, "get_block", { session, block: "page" })
+        for (const { text } of [view, block]) expect(text).not.toContain("shared-token")
+        return {
+          shown: view.structured?.result.shown.map(({ viewData }: ShownView) => viewData),
+          viewData: block.structured?.result.viewData,
+        }
+      }
+      const { session, trust } = await person((client) =>
+        Effect.gen(function* () {
+          const result = yield* client.OpenSession({ path: SHARING })
+          if (result._tag !== "Opened") throw new Error("the runbook did not open")
+          return result.session
+        }),
+      )
+      expect(await page(session)).toEqual({ shown: [], viewData: undefined })
+      await person((client) => client.TrustSession({ session, hash: trust.hash }))
+      expect(await page(session)).toEqual({
+        shown: [{ _tag: "Read" }],
+        viewData: {
+          _tag: "Read",
+          data: { environment: "stag[U+202E]ing", token: "<redacted>" },
+          passed: true,
+        },
+      })
+    })
+  })
+
   describe("a run's plan, which a script writes", () => {
     const runPlan = async (mcp: Client, session: string, block: string) => {
       await call(mcp, "run_block", { session, block })
@@ -1735,7 +1822,7 @@ describe("the MCP tools", () => {
         "ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`.",
       )
       expect(toolOf("get_block")?.description).toContain(
-        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data that marks take past 524,288 characters as JSON; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`, when the read failed.",
+        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data past 524,288 characters as JSON with its marks, or 1,048,576 for forms' values; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`.",
       )
     })
   })
@@ -2469,7 +2556,10 @@ describe("the MCP tools", () => {
     try {
       const cancel = new AbortController()
       const waiting = mcp.callTool(
-        { name: "wait_for_block", arguments: { session: "s", block: "b" } },
+        {
+          name: "wait_for_block",
+          arguments: { session: "00000000-0000-7000-8000-000000000001", block: "b" },
+        },
         { signal: cancel.signal },
       )
       await Bun.sleep(50)
@@ -2638,14 +2728,15 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
     })
   })
 
-  it("marks a typed error's text too: a session an agent names that is not open", async () => {
+  it("marks a typed error's text too: a runbook an agent names that can't be read", async () => {
     await withTools({ agentAccess: true }, async ({ mcp }) => {
-      const unknown = await call(mcp, "get_session", { session: h("no_such") })
-      expect(unknown.isError).toBe(true)
-      expect(unknown.structured).toEqual({
-        error: { _tag: "UnknownSession", session: marked("no_such") },
+      const unread = await call(mcp, "open_session", { path: h("/rb/no_such.mdx") })
+      expect(unread.isError).toBe(true)
+      expect(unread.structured?.error).toMatchObject({
+        _tag: "RunbookUnreadable",
+        path: marked("/rb/no_such.mdx"),
       })
-      expect(unseen(readOf(unknown))).toEqual([])
+      expect(unseen(readOf(unread))).toEqual([])
     })
   })
 

@@ -10,10 +10,10 @@ diff --git a/blocks/index.ts b/blocks/index.ts
 +export { toyAuth as ToyAuth } from "./toy-auth/block.ts"
 diff --git a/blocks/toy-auth/block.ts b/blocks/toy-auth/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5df63147aff1d929f0671fe0a6cd8b07541fdbf6
+index 0000000000000000000000000000000000000000..84365a5b1ceada83e425a3c03dc4b6e2ffe1767a
 --- /dev/null
 +++ b/blocks/toy-auth/block.ts
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,61 @@
 +/**
 + * ToyAuth: the baseline gate's credential block (baseline/gate/toyBlock.ts),
 + * added in this folder, its registry line and its provider's line in
@@ -59,8 +59,6 @@ index 0000000000000000000000000000000000000000..5df63147aff1d929f0671fe0a6cd8b07
 +  props: ToyAuthProps,
 +  children: { kind: "none" },
 +  references: { detectCredentials: sourceBlocks(() => [["TOY_TOKEN"]]) },
-+  runbookFiles: () => [],
-+  provides: ["env"],
 +  effects: [],
 +  scope: "toy",
 +  provider: "toy",

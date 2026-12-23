@@ -4,6 +4,7 @@ import {
   ApprovalId,
   BlockId,
   DocumentView,
+  NextFilesVersion,
   SessionId,
   Settings,
   TickKey,
@@ -13,7 +14,7 @@ import { fails, fakeMain } from "./fakeMain.ts"
 import { type Following, followingOf } from "./following.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
+const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed")
 const blockId = Schema.decodeSync(BlockId)
 const APPROVAL = Schema.decodeSync(ApprovalId)("a-1")
 
@@ -141,8 +142,8 @@ describe("what a request of the window waits for", () => {
       }),
     ))
 
-  it("sends a run on another step only once what was entered before it is answered, and a Stop after that run behind it", () =>
-    withEngine(({ following, sent, answer, ask }) =>
+  it("sends a run on another step behind what was entered before it, without its answer", () =>
+    withEngine(({ following, sent, ask }) =>
       Effect.gen(function* () {
         yield* ask(enter(following, "config"))
         yield* ask(run(following, "a"))
@@ -150,9 +151,13 @@ describe("what a request of the window waits for", () => {
         yield* ask(stop(following, "b"))
         yield* ask(enter(following, "c"))
         yield* SETTLE
-        expect(sent()).toEqual(["SetValues config", "CancelBlock b", "SetValues c"])
-        yield* answer("SetValues config")
-        expect(sent().slice(3)).toEqual(["RunBlock a", "CancelBlock a"])
+        expect(sent()).toEqual([
+          "SetValues config",
+          "RunBlock a",
+          "CancelBlock a",
+          "CancelBlock b",
+          "SetValues c",
+        ])
       }),
     ))
 
@@ -165,10 +170,9 @@ describe("what a request of the window waits for", () => {
         yield* ask(stop(following, "c"))
         yield* ask(enter(following, "config"))
         yield* SETTLE
-        expect(sent()).toEqual(["RunBlock config", "CancelBlock c", "SetValues config"])
+        expect(sent()).toEqual(["RunBlock config", "CancelBlock c"])
         yield* answer("RunBlock config")
-        yield* answer("SetValues config")
-        expect(sent().slice(3)).toEqual(["RunBlock a", "ResolveApproval"])
+        expect(sent().slice(2)).toEqual(["RunBlock a", "ResolveApproval", "SetValues config"])
       }),
     ))
 
@@ -184,15 +188,15 @@ describe("what a request of the window waits for", () => {
       }),
     ))
 
-  it("sends a Stop only once what was entered on its step is answered", () =>
-    withEngine(({ following, sent, answer, ask }) =>
+  it("sends a Stop and a Reset behind what was entered on their step, without its answer", () =>
+    withEngine(({ following, sent, ask }) =>
       Effect.gen(function* () {
         yield* ask(enter(following, "a"))
         yield* ask(stop(following, "a"))
+        yield* ask(enter(following, "b"))
+        yield* ask(following.act(blockId("b"), { _tag: "ResetBlock" }))
         yield* SETTLE
-        expect(sent()).toEqual(["SetValues a"])
-        yield* answer("SetValues a")
-        expect(sent()).toEqual(["SetValues a", "CancelBlock a"])
+        expect(sent()).toEqual(["SetValues a", "CancelBlock a", "SetValues b", "ResetBlock b"])
       }),
     ))
 
@@ -209,9 +213,62 @@ describe("what a request of the window waits for", () => {
         yield* ask(stop(following, "config"))
         yield* ask(run(following, "a"))
         yield* SETTLE
-        expect(sent().slice(1)).toEqual(["Suggest config", "SetValues config"])
-        yield* answer("SetValues config")
-        expect(sent().slice(3)).toEqual(["CancelBlock config", "RunBlock a"])
+        expect(sent().slice(1)).toEqual([
+          "Suggest config",
+          "SetValues config",
+          "CancelBlock config",
+          "RunBlock a",
+        ])
+      }),
+    ))
+
+  it("sends a run, a Submit, accepted files and an approval behind an entry, without its answer", () =>
+    withEngine(({ following, sent, ask }) =>
+      Effect.gen(function* () {
+        yield* ask(enter(following, "a"))
+        yield* ask(run(following, "a"))
+        yield* ask(
+          following.act(blockId("b"), {
+            _tag: "AcceptNextFiles",
+            nextFilesVersion: Schema.decodeSync(NextFilesVersion)("0".repeat(32)),
+            files: ["out.txt"],
+          }),
+        )
+        yield* ask(run(following, "config"))
+        yield* SETTLE
+        expect(sent()).toEqual([
+          "SetValues a",
+          "RunBlock a",
+          "AcceptNextFiles b",
+          "RunBlock config",
+        ])
+      }),
+    ))
+
+  it("sends an entry on another step only once each run and approval before it has been sent", () =>
+    withEngine(({ following, sent, answer, ask }) =>
+      Effect.gen(function* () {
+        yield* ask(run(following, "config"))
+        yield* ask(following.resolve(blockId("a"), APPROVAL, true))
+        yield* ask(enter(following, "b"))
+        yield* SETTLE
+        expect(sent()).toEqual(["RunBlock config"])
+        yield* answer("RunBlock config")
+        expect(sent().slice(1)).toEqual(["ResolveApproval", "SetValues b"])
+      }),
+    ))
+
+  it("sends what is neither a run nor a Submit on an entry's step only once the entry is answered", () =>
+    withEngine(({ following, sent, answer, ask }) =>
+      Effect.gen(function* () {
+        yield* ask(enter(following, "a"))
+        yield* ask(
+          following.act(blockId("a"), { _tag: "ActOnCredential", action: { _tag: "Cancel" } }),
+        )
+        yield* SETTLE
+        expect(sent()).toEqual(["SetValues a"])
+        yield* answer("SetValues a")
+        expect(sent()).toEqual(["SetValues a", "ActOnCredential a"])
       }),
     ))
 

@@ -44,12 +44,11 @@ import {
   shownPreview,
   DEFAULT_FILE,
   filePathProblem,
-  MAX_PREVIEW_CHARS,
-  RenderedFile,
   renderFile,
   templateInline,
   templateInlineFile,
 } from "./block.ts"
+import { MAX_PREVIEW_CHARS, RenderedFile } from "./shape.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -61,8 +60,6 @@ const publisher = defineTask({
   props: Schema.Struct({ secret: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
   run: (p) =>
@@ -145,8 +142,6 @@ const mint = defineTask({
   props: Schema.Struct({ marked: Schema.Boolean, value: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ key: { sensitive: false } }),
   run: (p, input) =>
