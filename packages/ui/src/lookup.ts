@@ -16,6 +16,8 @@ export type Listing<A> =
 export const IDLE = { _tag: "Idle" } as const
 export const LOADING = { _tag: "Loading" } as const
 
+export const POLL_MILLIS = 3_000
+
 export const UNREADABLE = "the window can't read the answer."
 
 export function useReply<A>(

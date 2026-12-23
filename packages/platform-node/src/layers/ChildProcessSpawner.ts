@@ -9,7 +9,11 @@ import {
 } from "node:fs"
 import { constants } from "node:os"
 import { Cause, Effect, Layer, Stream } from "effect"
-import { ProcessSpawner, scopedSpawner } from "@runbooks/core/services/ProcessSpawner"
+import {
+  ProcessSpawner,
+  scopedSpawner,
+  STOP_GRACE_MS,
+} from "@runbooks/core/services/ProcessSpawner"
 import type {
   SpawnedProcess,
   OutputLine,
@@ -29,8 +33,6 @@ export const RECORD_COST = 64
 
 const exitCodeOfSignal = (signal: NodeJS.Signals | null): number =>
   signal === null ? 1 : 128 + (constants.signals[signal] ?? 0)
-
-export const STOP_GRACE_MS = 5000
 
 const STOPPED_GROUP_POLL_MS = 10
 

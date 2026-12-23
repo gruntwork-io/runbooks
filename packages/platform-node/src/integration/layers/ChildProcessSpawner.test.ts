@@ -8,12 +8,12 @@ import {
   collectOutput,
   MAX_WHOLE_LINE_CHARS,
   ProcessSpawner,
+  STOP_GRACE_MS,
 } from "@runbooks/core/services/ProcessSpawner"
 import {
   ChildProcessSpawnerLive,
   PENDING_LIMIT,
   RECORD_COST,
-  STOP_GRACE_MS,
   stopsEnded,
 } from "../../layers/ChildProcessSpawner.ts"
 import { MAX_LINE_LENGTH } from "../../layers/lineSplitter.ts"
