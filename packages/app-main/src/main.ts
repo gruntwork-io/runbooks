@@ -401,6 +401,7 @@ if (firstInstance)
                 ),
                 serveApplicationMenu({
                   window: appWindow,
+                  shown,
                   later: laterLaunches,
                   openInBrowser,
                   log: (line) => console.error(line),

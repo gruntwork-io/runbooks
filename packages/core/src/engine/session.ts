@@ -354,12 +354,14 @@ import {
   type SaveOutcome,
   type SavedOutputs,
   savedTicksOf,
+  SavedOverview,
   type SavedReview,
   type SavedOwned,
   type SavedRun,
   type SessionSaver,
   UNENCRYPTED_NOT_SAVED,
 } from "./sessionStore.ts"
+import { countSteps, stepNameOf } from "../stepCount.ts"
 import { makeWindow, type Window, type WindowBounds } from "./window.ts"
 
 export const MAX_RUN_LOG_LINES = 10_000
@@ -860,6 +862,12 @@ const RECORD_FIELDS = Object.keys(reloadedRecord(NEW, undefined))
 
 const sameStatus = Schema.toEquivalence(BlockStatus)
 const sameShown = Schema.toEquivalence(ShownView)
+const sameOverview = Schema.toEquivalence(SavedOverview)
+
+const listedTitle = (title: string): string =>
+  title.length > LIMITS.maxListedTitleChars
+    ? `${cutText(title, LIMITS.maxListedTitleChars)}…`
+    : title
 const decodeRunId = Schema.decodeSync(RunId)
 
 const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
@@ -2534,6 +2542,8 @@ export interface Session {
   readonly name: () => string
   readonly rename: (name: string) => Effect.Effect<void, UnknownSession>
   readonly summary: () => Omit<SessionSummary, "openedBy">
+  /** The runbook's title and the count of its steps, as a list of sessions shows them. */
+  readonly overview: () => SavedOverview
   readonly view: () => SessionView
   readonly documentView: () => DocumentView
   readonly trust: (hash: ContentHash, runner: Runner) => Effect.Effect<TrustResult>
@@ -3130,6 +3140,7 @@ const openSession = Effect.fnUntraced(function* (
   let authoredTicks = authoredTicksOf(documentView)
   let savedTicks: ReadonlyMap<TickKey, boolean> = resume?.ticks ?? new Map()
   let ticks = savedTicks
+  let savedOverview: SavedOverview = resume?.overview ?? {}
   let savedRunbook = document.hash.runbook
   let sessionName = options.name
   let savedName = sessionName
@@ -3204,6 +3215,39 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
+  /** Reads what the last update logged, so a save draws no view again. */
+  const overviewNow = (): SavedOverview => {
+    const { title } = document.frontMatter
+    const views = new Map(
+      slots.map((slot) => {
+        const blockRecord = records.get(slot.index)
+        const view = {
+          class: slot.node.class,
+          status: blockRecord?.status,
+          markedDone: blockRecord?.markedDone,
+        }
+        return [slot.id, view] as const
+      }),
+    )
+    const shownAt = (index: number) => records.get(index)?.shownLogged
+    const { done, total, cantRun, next } = countSteps(
+      documentView,
+      views,
+      (index) => shownAt(index)?.hidden === true,
+      instructionMode,
+    )
+    const following =
+      next === undefined ? {} : { next: listedTitle(stepNameOf(next.block, shownAt(next.index))) }
+    return {
+      ...(title?.trim() ? { title: listedTitle(title) } : {}),
+      ...(total === 0 ? {} : { progress: { done, total, cantRun, ...following } }),
+    }
+  }
+
+  const forsakeState = (kind: SavedKind) => {
+    forsaken.set("", Array.from(new Set([...(forsaken.get("") ?? []), kind])))
+  }
+
   const savePass: Effect.Effect<void> = Effect.suspend(() => {
     const locked = saver.locked()
     let runbookChanged: Effect.Effect<void> = Effect.void
@@ -3264,7 +3308,7 @@ const openSession = Effect.fnUntraced(function* (
       savedReview = review
       if (ticks !== savedTicks) {
         savedTicks = ticks
-        forsaken.set("", ["ticks"])
+        forsakeState("ticks")
       }
       removedSaved.clear()
       for (const slot of slots) {
@@ -3274,6 +3318,8 @@ const openSession = Effect.fnUntraced(function* (
         if (last !== undefined && somebodyChanged(last, now)) forsaken.set(slot.id, FORSAKEN_KINDS)
         record.blocks.set(slot.index, now)
       }
+      // The overview may count a step whose own rows are deleted here.
+      if (forsaken.size > 0) forsakeState("overview")
       for (const [block, kinds] of forsaken)
         write(saver.forsake(block, kinds), () => forsaken.delete(block))
     } else {
@@ -3381,6 +3427,11 @@ const openSession = Effect.fnUntraced(function* (
           else writeState(loginWrite, marked)
         }
       }
+      const overview = overviewNow()
+      if (!sameOverview(overview, savedOverview))
+        writeState(saver.overview(overview), () => {
+          savedOverview = overview
+        })
     }
     return runbookChanged.pipe(
       Effect.andThen(saver.saveRow),
@@ -7202,6 +7253,8 @@ const openSession = Effect.fnUntraced(function* (
         blocks: slots.length,
       }
     },
+
+    overview: () => overviewNow(),
 
     view: () => ({
       session: id,

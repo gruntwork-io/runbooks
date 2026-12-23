@@ -273,7 +273,7 @@ test.describe("Watch mode", () => {
     await clickMenuItem(app, ["File", "Switch Session…"])
     await page
       .getByRole("dialog", { name: "Sessions" })
-      .getByRole("button", { name: new RegExp(`^${otherName}`) })
+      .locator(".sessions-row-open", { hasText: otherName })
       .click()
     await expect(runbookHeading(page, "Other runbook")).toBeVisible()
     await editScript(block, path.join(other, "greet.sh"), "other-after")
@@ -296,7 +296,7 @@ test.describe("Watch mode", () => {
         await clickMenuItem(app, ["File", "Switch Session…"])
         await page
           .getByRole("dialog", { name: "Sessions" })
-          .getByRole("button", { name: new RegExp(`^${name}`) })
+          .locator(".sessions-row-open", { hasText: name })
           .click()
       },
     ],

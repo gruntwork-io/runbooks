@@ -303,9 +303,7 @@ test.describe("the application menu", () => {
 
     await clickMenuItem(app, ["File", "Switch Session…"])
     const sessions = page.getByRole("dialog", { name: "Sessions" })
-    await expect(
-      sessions.getByRole("region", { name: path.join(dir, "runbook.mdx") }),
-    ).toBeVisible()
+    await expect(sessions.locator(".sessions-path")).toHaveText(path.join(dir, "runbook.mdx"))
     await page.keyboard.press("Escape")
     await expect(sessions).toBeHidden()
 

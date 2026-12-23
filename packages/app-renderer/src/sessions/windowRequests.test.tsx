@@ -147,10 +147,10 @@ describe("the window's session requests", () => {
     )
     const listings = (main: FakeMain) =>
       main.asked.filter(({ tag }) => tag === "ListSavedSessions").length
-    await waitFor(() => expect([listings(one), listings(other)]).toEqual([1, 1]))
+    await waitFor(() => expect([listings(one), listings(other)]).toEqual([2, 2]))
     await send(other, "switchSession")
-    await waitFor(() => expect(listings(other)).toBe(2))
-    expect(listings(one)).toBe(1)
+    await waitFor(() => expect(listings(other)).toBe(3))
+    expect(listings(one)).toBe(2)
     expect(screen.getAllByRole("dialog", { name: "Sessions" })).toHaveLength(1)
   })
 })

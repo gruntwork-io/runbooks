@@ -273,7 +273,7 @@ test.describe("a delete that stops halfway", () => {
       database.close()
     }
 
-    await dialog.getByRole("button", { name: new RegExp(`^${name}`) }).click()
+    await dialog.locator(".sessions-row-open", { hasText: name }).click()
     await shown(page, "local-setup")
     await expect(block(page, "generate").locator(".block-status")).toHaveText("Done")
     await clickMenuItem(session.app, ["File", "Close Runbook"])

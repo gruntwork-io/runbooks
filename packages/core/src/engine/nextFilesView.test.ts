@@ -6089,7 +6089,8 @@ describe("auto-accept", () => {
         },
         stop: Effect.sync(() => {
           left = writes
-          database.refuseEvent(() => {
+          database.refuseEvent((row) => {
+            if (row.kind === "overview") return false
             left -= 1
             if (left === 0) {
               database.failing.add("putEvent")

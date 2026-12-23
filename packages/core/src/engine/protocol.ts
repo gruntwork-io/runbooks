@@ -71,7 +71,6 @@ export { PathKind } from "@runbooks/blocks-core/form"
 export {
   type CountedStep,
   countSteps,
-  stepNameOf,
   framedBlocksIn,
   markedIn,
   statusOf,
@@ -215,6 +214,7 @@ export const LIMITS = {
   maxNextFilesLines: 20_000,
   maxNextFilesChars: 1_048_576,
   maxSavedSessions: 200,
+  maxListedTitleChars: 200,
   /** PATH_MAX (4,096), Linux's longest path. */
   maxLaunchFolderLength: 4096,
   /** PATH_MAX (4,096), as maxLaunchFolderLength. */
@@ -1325,6 +1325,17 @@ export type EnterOutputsResult = typeof EnterOutputsResult.Type
 export const CancelResult = Schema.Literals(["cancelled", "notRunning", "notAsked"])
 export type CancelResult = typeof CancelResult.Type
 
+const StepTally = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+export const StepProgress = Schema.Struct({
+  done: StepTally,
+  total: StepTally,
+  cantRun: StepTally,
+  /** The next step's title as the window shows it, or its id as written. */
+  next: Schema.optionalKey(Schema.String),
+})
+export type StepProgress = typeof StepProgress.Type
+
 export const SavedSessionSummary = Schema.Struct({
   session: SessionId,
   name: Schema.String,
@@ -1334,6 +1345,8 @@ export const SavedSessionSummary = Schema.Struct({
   finishedAt: Schema.optionalKey(Schema.DateTimeUtc),
   openedBy: Schema.optionalKey(Origin),
   runbookFound: Schema.Boolean,
+  title: Schema.optionalKey(Schema.String),
+  progress: Schema.optionalKey(StepProgress),
 })
 export type SavedSessionSummary = typeof SavedSessionSummary.Type
 
@@ -1672,6 +1685,8 @@ export class SessionsUnreadable extends Schema.TaggedError<SessionsUnreadable>()
 ) {}
 
 export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
+  /** Without `details`, only an open session has a title and progress, and nothing is decrypted. */
+  payload: { details: Schema.optionalKey(Schema.Boolean) },
   success: SavedSessions,
   error: Schema.Union([Forbidden, SessionsUnreadable]),
 }) {}

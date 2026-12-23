@@ -957,6 +957,7 @@ describe("resuming a session", () => {
     expect(resumed.deploy.status).toEqual({ _tag: "Idle" })
     expect(on.database.events().map(({ block, kind, version }) => [block, kind, version])).toEqual([
       ["form", "values", SAVED_SESSION_VERSION],
+      ["", "overview", SAVED_SESSION_VERSION],
     ])
   })
 
@@ -1102,7 +1103,7 @@ describe("resuming a session", () => {
       error: new TaskCancelled({}),
     })
 
-    const [saved] = on.database.events()
+    const saved = on.database.events().find((row) => row.kind === "run")
     if (saved === undefined) throw new Error("The run was not saved.")
     on.database.put({ ...saved, payload: testCiphertext('{"_tag":"Running"}') })
     expect(await start(on, statusNow)).toEqual({
@@ -2268,7 +2269,7 @@ const savedSession = Effect.gen(function* () {
 describe("the saved sessions", () => {
   const engineDo = <A, E>(use: (engine: Engine["Service"]) => Effect.Effect<A, E, Caller>) =>
     Effect.flatMap(Engine, use)
-  const list = engineDo((engine) => engine.listSavedSessions())
+  const list = engineDo((engine) => engine.listSavedSessions({}))
   const opens = engineDo((engine) => engine.listSessions)
   const FINISHING = `${FORM}\n\n<Wrap id="done" />`
 
@@ -7388,7 +7389,7 @@ describe("what a session the app cannot encrypt deletes", () => {
       .map((row) => `${row.block}:${row.kind}`)
       .sort()
   const UNSAVED = ":unsaved"
-  const EVERY = ["deploy:run", "form:run", "form:values", "other:run"]
+  const EVERY = [":overview", "deploy:run", "form:run", "form:values", "other:run"]
   type Rb = Effect.Success<typeof open>
 
   const saved = async (runbook = STEPS) => {
@@ -7832,9 +7833,9 @@ describe("what a session the app cannot encrypt deletes", () => {
         yield* fill(rb, "first")
       }),
     )
-    expect(rows(on)).toEqual(["ask:run", "ask:values"])
+    expect(rows(on)).toEqual([":overview", "ask:run", "ask:values"])
     await lockedly(on, (rb) => fill(rb, "second"))
-    expect(rows(on)).toEqual(["ask:run", "ask:values"])
+    expect(rows(on)).toEqual([":overview", "ask:run", "ask:values"])
     await lockedly(on, (rb) => Effect.andThen(fill(rb, "third"), rb.reset("ask")))
     expect(rows(on)).toEqual([UNSAVED])
   })
