@@ -102,6 +102,8 @@ variables:
 
 This generates a form with a text input for `ProjectName` and a dropdown for `Environment`.
 
+YAML anchors, aliases and merge keys (`<<`) work in a `boilerplate.yml` file, and Runbooks reads them as Boilerplate does: a key you write wins over a merged one, before or after it. A file the two would read differently is a configuration error at its line: one with a YAML tag such as `!!str`, a `%YAML` directive, a key in `{ }` with a `:` directly before a `,` or the `}`, an anchor's name with a character other than a letter, a digit, `-` or `_`, or a carriage return alone, U+0085, U+2028 or U+2029, each of which only Boilerplate takes as the end of a line.
+
 ### Variable properties
 
 Each variable supports these properties:

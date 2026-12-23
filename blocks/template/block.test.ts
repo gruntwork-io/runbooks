@@ -3203,6 +3203,28 @@ describe("a Template that takes files from outside the runbook's folder", () => 
     },
   )
 
+  it("refuses a dependency a merge key gives, where it is written", async () => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": `x: &b\n  dependencies:\n    - name: s\n      template-url: "${AT}/shared"\n      output-folder: d\n<<: *b\n`,
+    })
+    expect(errors.map((e) => [e.code, e.location.span.start.line, e.message])).toEqual([
+      ["badFile", 4, refused(`${AT}/shared`)],
+    ])
+  })
+
+  it("refuses a boilerplate.yml with a line only Boilerplate ends, at that line", async () => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": `variables: []\n# note\u2028dependencies: [{name: s, template-url: "${AT}/shared", output-folder: d}]\n`,
+    })
+    expect(errors.map((e) => [e.code, e.location.span.start.line, e.message])).toEqual([
+      [
+        "badProp",
+        2,
+        "The YAML in templates/t/boilerplate.yml isn't valid: It holds the character U+2028, which ends a line for Boilerplate and not for Runbooks: take it out, or write it as `\\u2028` in double quotes.",
+      ],
+    ])
+  })
+
   it("says which clone a dependency with no name reads", async () => {
     const errors = await errorsOn('<Template id="live" path="templates/t" />', {
       "templates/t/boilerplate.yml": `dependencies:\n  - template-url: "${AT}/shared"\n    output-folder: d\n`,
