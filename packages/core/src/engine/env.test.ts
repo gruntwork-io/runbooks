@@ -843,7 +843,7 @@ const toyHandle = (
 const NO_ROLES = new Map<string, string>()
 
 const gitLogin = (values: ReadonlyArray<CredentialValue>, block = GIT): EnvSource =>
-  credentialSource(block, TOY_REGISTRY.GitLogin.envNames, toyHandle(values), NO_ROLES)
+  credentialSource(block, TOY_REGISTRY.GitLogin, toyHandle(values), NO_ROLES)
 
 const build = (
   layers: Omit<RunEnvLayers, "sensitive"> & { readonly sensitive?: RunEnvLayers["sensitive"] },
@@ -1160,7 +1160,9 @@ describe("a credential source", () => {
     const expired = new CredentialError({ kind: "expired", message: "The token has expired." })
     const result = await build({
       base: new Map(),
-      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], expired), NO_ROLES)],
+      sources: [
+        credentialSource(GIT, { envNames: ["GITHUB_TOKEN"] }, toyHandle([], expired), NO_ROLES),
+      ],
       own: {},
     })
     expect(Result.isFailure(result) && result.failure).toMatchObject({
@@ -1175,7 +1177,9 @@ describe("a credential source", () => {
     const down = new CredentialError({ kind: "network", message: "The network is down." })
     const result = await build({
       base: new Map(),
-      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], down), NO_ROLES)],
+      sources: [
+        credentialSource(GIT, { envNames: ["GITHUB_TOKEN"] }, toyHandle([], down), NO_ROLES),
+      ],
       own: {},
     })
     expect(Result.isFailure(result) && result.failure).toMatchObject({
@@ -1192,7 +1196,9 @@ describe("a credential source", () => {
     })
     const result = await build({
       base: new Map(),
-      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], hostile), NO_ROLES)],
+      sources: [
+        credentialSource(GIT, { envNames: ["GITHUB_TOKEN"] }, toyHandle([], hostile), NO_ROLES),
+      ],
       own: {},
     })
     expect(Result.isFailure(result) && result.failure).toMatchObject({
@@ -1236,7 +1242,7 @@ describe("the layers", () => {
           ),
           credentialSource(
             GIT,
-            ["RUNBOOK_LOG", "TOKEN"],
+            { envNames: ["RUNBOOK_LOG", "TOKEN"] },
             toyHandle([value("RUNBOOK_LOG", "/credential/log"), value("TOKEN", "t")]),
             NO_ROLES,
           ),
@@ -1260,7 +1266,7 @@ describe("the layers", () => {
         sources: [
           credentialSource(
             GIT,
-            ["GITHUB_TOKEN"],
+            { envNames: ["GITHUB_TOKEN"] },
             toyHandle([value("GITHUB_TOKEN", "t")]),
             new Map([
               ["AZURE_TENANT_LANDING_ZONE", "tenant-1"],
@@ -1607,5 +1613,294 @@ describe("a block's own env, filled for a run", () => {
     expect(message).toContain("B in env: The `{{ }}` at character 1 is an if with no end")
     expect(message).toContain("C in env: `{{ .inputs.gone }}` names no field")
     expect(message).not.toContain("fake-secret-7f3a")
+  })
+})
+
+const SIGN_IN = blockId("cloud")
+const REGIONS = ["REGION", "DEFAULT_REGION", "HOME_REGION"] as const
+const CLOUD = { envNames: ["TOKEN", "PROFILE", ...REGIONS], envGroups: [REGIONS] }
+
+const cloudSource = (
+  given: Readonly<Record<string, string>>,
+  block = SIGN_IN,
+  shape: Parameters<typeof credentialSource>[1] = CLOUD,
+): EnvSource =>
+  credentialSource(
+    block,
+    shape,
+    toyHandle(Object.entries(given).map(([name, text]) => value(name, text))),
+    NO_ROLES,
+  )
+
+const held = (values: Readonly<Record<string, string>>) =>
+  new Map(Object.entries(values).map(([name, text]) => [name, Redacted.make(text)]))
+
+const task = (block: string, values: Readonly<Record<string, string>>): EnvSource =>
+  taskSource(blockId(block), held(values))
+
+const layered = (
+  sources: ReadonlyArray<EnvSource>,
+  own: Readonly<Record<string, string>> = {},
+  base: Readonly<Record<string, string>> = {},
+) =>
+  Effect.runPromise(
+    Effect.map(
+      buildRunEnv({
+        base: held(base),
+        sources,
+        own: Object.fromEntries(held(own)),
+        sensitive: new Set(),
+      }),
+      ({ env, conflicts, givenBy }) => ({
+        env: revealed(env),
+        conflicts,
+        givenBy: Object.fromEntries(givenBy),
+      }),
+    ),
+  )
+
+const everyRegion = (text: string) => Object.fromEntries(REGIONS.map((name) => [name, text]))
+const SIGNED_IN = { TOKEN: "t", ...everyRegion("signed") }
+
+describe("the names of a sign-in that hold one value", () => {
+  for (const name of [REGIONS[0], REGIONS[2]]) {
+    it(`all take what the block's env sets ${name} to, which gave them`, async () => {
+      const { env, givenBy, conflicts } = await layered([cloudSource(SIGNED_IN)], {
+        [name]: "own",
+      })
+      expect(env).toEqual({ TOKEN: "t", ...everyRegion("own") })
+      expect(givenBy).toEqual({ TOKEN: SIGN_IN, ...everyRegion(BLOCK_ENV) })
+      expect(conflicts).toEqual([])
+    })
+  }
+
+  it("all take what a later block in envFrom sets one to, which gave them, with a warning for that one alone", async () => {
+    const { env, givenBy, conflicts } = await layered([
+      cloudSource(SIGNED_IN),
+      task("later", { DEFAULT_REGION: "later" }),
+    ])
+    expect(env).toEqual({ TOKEN: "t", ...everyRegion("later") })
+    expect(givenBy).toEqual({ TOKEN: SIGN_IN, ...everyRegion("later") })
+    expect(conflicts).toEqual([
+      { name: "DEFAULT_REGION", earlier: SIGN_IN, later: blockId("later") },
+    ])
+  })
+
+  it("keep the values one layer gives two of them, and the rest take the first one's in the group's order", async () => {
+    const { env } = await layered([cloudSource(SIGNED_IN)], {
+      HOME_REGION: "third",
+      DEFAULT_REGION: "second",
+    })
+    expect(env).toEqual({
+      TOKEN: "t",
+      REGION: "second",
+      DEFAULT_REGION: "second",
+      HOME_REGION: "third",
+    })
+  })
+
+  it("take what the last layer that sets one of them sets, and warn of no value that had followed", async () => {
+    const sources = [
+      cloudSource(SIGNED_IN),
+      task("first", { REGION: "first" }),
+      task("second", { DEFAULT_REGION: "second" }),
+    ]
+    const { env, conflicts } = await layered(sources)
+    expect(env).toEqual({ TOKEN: "t", ...everyRegion("second") })
+    expect(conflicts).toEqual([{ name: "REGION", earlier: SIGN_IN, later: blockId("first") }])
+    expect((await layered(sources, { HOME_REGION: "own" })).env).toEqual({
+      TOKEN: "t",
+      ...everyRegion("own"),
+    })
+  })
+
+  it("are all empty where a layer sets one to the empty text", async () => {
+    const { env } = await layered([cloudSource(SIGNED_IN)], { DEFAULT_REGION: "" })
+    expect(env).toEqual({ TOKEN: "t", ...everyRegion("") })
+  })
+
+  it("are all set by one where the sign-in gave none of them a value", async () => {
+    for (const name of REGIONS) {
+      const { env } = await layered([cloudSource({ TOKEN: "t" })], { [name]: "own" }, {})
+      expect(env).toEqual({ TOKEN: "t", ...everyRegion("own") })
+    }
+  })
+
+  it("leave out a name the sign-in left out while it gave another, though that name leads the others", async () => {
+    const some = { REGION: "signed", DEFAULT_REGION: "signed" }
+    expect((await layered([cloudSource(some)], { REGION: "own" })).env).toEqual({
+      REGION: "own",
+      DEFAULT_REGION: "own",
+    })
+    expect((await layered([cloudSource(some)], { HOME_REGION: "own" })).env).toEqual(
+      everyRegion("own"),
+    )
+  })
+
+  it("go by the later of two sign-ins that have the group, for which of them were given", async () => {
+    const { env } = await layered(
+      [cloudSource(SIGNED_IN, blockId("one")), cloudSource({ REGION: "two" })],
+      { REGION: "own" },
+    )
+    expect(env).toEqual({ REGION: "own" })
+  })
+
+  it("leave out again a name a later sign-in leaves out, though a block between the two had set it", async () => {
+    const { env } = await layered(
+      [
+        cloudSource(SIGNED_IN, blockId("one")),
+        task("setup", { HOME_REGION: "setup" }),
+        cloudSource({ REGION: "two" }),
+      ],
+      { REGION: "own" },
+    )
+    expect(env).toEqual({ REGION: "own" })
+  })
+
+  it("are decided by a sign-in named after another block, whatever that block set", async () => {
+    const { env } = await layered([task("setup", { REGION: "setup" }), cloudSource(SIGNED_IN)])
+    expect(env).toEqual(SIGNED_IN)
+    const some = await layered([
+      cloudSource(SIGNED_IN, blockId("one")),
+      task("setup", { REGION: "setup" }),
+      cloudSource({ REGION: "two" }),
+    ])
+    expect(some.env).toEqual({ REGION: "two" })
+  })
+
+  it("are not tied to each other for a run that names no sign-in", async () => {
+    const { env } = await layered(
+      [task("setup", { REGION: "setup" })],
+      { HOME_REGION: "own" },
+      { DEFAULT_REGION: "person" },
+    )
+    expect(env).toEqual({ REGION: "setup", HOME_REGION: "own", DEFAULT_REGION: "person" })
+  })
+})
+
+describe("a name a sign-in leaves out of a run", () => {
+  const removed = (name: string, earlier: string) => ({
+    name,
+    earlier: blockId(earlier),
+    later: SIGN_IN,
+    removed: true as const,
+  })
+
+  it("is warned of, once, where an earlier block in envFrom set it", async () => {
+    const { env, conflicts, givenBy } = await layered([
+      task("target", { PROFILE: "target", OTHER: "kept" }),
+      cloudSource({ TOKEN: "t" }),
+    ])
+    expect(env).toEqual({ TOKEN: "t", OTHER: "kept" })
+    expect(givenBy).toEqual({ TOKEN: SIGN_IN, OTHER: blockId("target") })
+    expect(conflicts).toEqual([removed("PROFILE", "target")])
+  })
+
+  it("is not warned of where the person's own environment, a sign-in or a follower gave it", async () => {
+    const own = await layered([cloudSource({ TOKEN: "t" })], {}, { PROFILE: "person" })
+    expect(own.conflicts).toEqual([])
+    const signIns = await layered([
+      cloudSource({ PROFILE: "one" }, blockId("one")),
+      cloudSource({ TOKEN: "t" }),
+    ])
+    expect(signIns.conflicts).toEqual([])
+    const follower = await layered([
+      cloudSource({}, blockId("one")),
+      task("setup", { REGION: "setup" }),
+      cloudSource({ TOKEN: "t" }),
+    ])
+    expect(follower.conflicts).toEqual([removed("REGION", "setup")])
+  })
+})
+
+describe("the size of a value that follows", () => {
+  const HUGE = "v".repeat(140_000)
+  const over = (
+    sources: ReadonlyArray<EnvSource>,
+    own: Readonly<Record<string, string>>,
+    sensitive: ReadonlyArray<string>,
+  ) =>
+    Effect.runPromise(
+      Effect.flip(
+        buildRunEnv({
+          base: new Map(),
+          sources,
+          own: Object.fromEntries(held(own)),
+          sensitive: new Set(sensitive),
+        }),
+      ),
+    ).then(({ message }) => message)
+
+  it("is not told where the name it follows reads a sensitive value, and the error names the block's env for both", async () => {
+    const message = await over([cloudSource(SIGNED_IN)], { DEFAULT_REGION: HUGE }, [
+      "DEFAULT_REGION",
+    ])
+    for (const name of REGIONS)
+      expect(message).toContain(
+        `${name} in env is over the 131072 bytes a process can take for one variable, as NAME=value with its NUL. It reads a sensitive value, so its size is not told.`,
+      )
+    expect(message).not.toMatch(/1400\d\d/)
+  })
+
+  it("names the block that set the value it follows", async () => {
+    const message = await over([cloudSource(SIGNED_IN), task("later", { REGION: HUGE })], {}, [])
+    expect(message).toContain("DEFAULT_REGION from later is 140016 bytes")
+  })
+})
+
+describe("a run that sets no name of a sign-in's groups after it", () => {
+  const OTHER = { envNames: ["ZONE", "DEFAULT_ZONE", "KEY"], envGroups: [["ZONE", "DEFAULT_ZONE"]] }
+  const SHAPES = [CLOUD, OTHER]
+  const GROUPED = [...REGIONS, "ZONE", "DEFAULT_ZONE"]
+  const NAMES = [...CLOUD.envNames, ...OTHER.envNames, "PLAIN", "MORE"]
+  const CASES = 2000
+
+  it(`gets the environment, warnings and sources it got with no groups, over ${CASES} generated layers`, async () => {
+    let seed = 11
+    const next = (bound: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+      return Math.floor((seed / 2_147_483_648) * bound)
+    }
+    const some = (names: ReadonlyArray<string>, text: string) =>
+      Object.fromEntries(
+        names.filter(() => next(3) === 0).map((name) => [name, `${text}${next(3)}`]),
+      )
+    let ran = 0
+    let leftOut = 0
+    for (let at = 0; at < CASES; at++) {
+      let signedIn = false
+      let omits = false
+      const layers = Array.from({ length: 1 + next(5) }, (_, index) => {
+        if (next(2) === 0) {
+          const shape = SHAPES[next(SHAPES.length)]!
+          const given = some(shape.envNames, "signed")
+          signedIn = true
+          omits ||= shape.envNames.some((name) => given[name] === undefined)
+          const block = blockId(`in${next(3)}`)
+          return (groups: boolean) =>
+            cloudSource(given, block, groups ? shape : { ...shape, envGroups: [] })
+        }
+        const names = signedIn ? NAMES.filter((name) => !GROUPED.includes(name)) : NAMES
+        const given = some(names, `task${index}`)
+        const block = `task${next(3)}`
+        return () => task(block, given)
+      })
+      const own = some(signedIn ? NAMES.filter((name) => !GROUPED.includes(name)) : NAMES, "own")
+      const base = some(["PLAIN", "MORE", "OUTSIDE"], "base")
+      const [grouped, plain] = await Promise.all(
+        [true, false].map((groups) =>
+          layered(
+            layers.map((layer) => layer(groups)),
+            own,
+            base,
+          ),
+        ),
+      )
+      expect(grouped).toEqual(plain!)
+      ran++
+      if (omits) leftOut++
+    }
+    expect(ran).toBe(CASES)
+    expect(leftOut).toBeGreaterThan(CASES / 2)
   })
 })

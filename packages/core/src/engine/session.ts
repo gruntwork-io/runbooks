@@ -58,6 +58,7 @@ import type {
   ViewInput,
 } from "@runbooks/blocks-core/contract"
 import {
+  BLOCK_ENV,
   labelsOf,
   LookupFailed,
   nestedMarkdownKey,
@@ -83,14 +84,15 @@ import {
   viewDataOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import {
-  type Blocker,
+  Blocker,
   BlockStatus,
   finishesSessionWith,
   type Outcome,
 } from "@runbooks/blocks-core/status"
 import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
-import { CredentialAction, holdsRun, targetText } from "../credential/lifecycle.ts"
+import { CredentialAction, holdsRun, machineLogin, targetText } from "../credential/lifecycle.ts"
 import {
   holdContaining,
   holdDifferences,
@@ -100,7 +102,7 @@ import {
 } from "../credential/heldRequest.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { ShownState } from "../credential/shownState.ts"
-import type { CredentialEnv } from "../credential/provider.ts"
+import type { CredentialEnv, IdentityKind } from "../credential/provider.ts"
 import { type ConfigError, ConfigWarning, MAX_ERRORS, type Span } from "../document/configError.ts"
 import { type FoundError, FoundErrors } from "../document/foundErrors.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
@@ -187,6 +189,7 @@ import {
   type MarkdownTrees,
   type DocumentView,
   type EngineEvent,
+  type EnvVariable,
   EventEnvelope,
   type EventPage,
   FieldView,
@@ -294,9 +297,12 @@ import {
   credentialFailed,
   credentialSource,
   type EnvConflict,
+  type EnvLayer,
   type EnvSource,
+  layerEnv,
   ownEnv,
   type PathNotRead,
+  signInContribution,
   taskSource,
   withoutNames,
   withReserved,
@@ -884,6 +890,7 @@ const NEW: Before = { _tag: "New" }
 const RECORD_FIELDS = Object.keys(reloadedRecord(NEW, undefined))
 
 const sameStatus = Schema.toEquivalence(BlockStatus)
+const sameBlocker = Schema.toEquivalence(Blocker)
 const sameShown = Schema.toEquivalence(ShownView)
 const sameOverview = Schema.toEquivalence(SavedOverview)
 
@@ -908,7 +915,10 @@ export const runbookFolderOf = (
   placeOf: (file) => placeIn(path, nodePath.resolve(path, file)),
 })
 
-const withEnvPrefix = (request: CredentialRequest, prefix: string | undefined): CredentialRequest =>
+const withEnvPrefix = (
+  request: CredentialRequest,
+  prefix: EnvPrefix | undefined,
+): CredentialRequest =>
   prefix === undefined
     ? request
     : {
@@ -2800,7 +2810,6 @@ const openSession = Effect.fnUntraced(function* (
     readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
     readonly registry: Registry
     readonly stateFolder: string
-    readonly baseAtStart: BaseEnvironment
     readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
     readonly network: Effect.Effect<ProviderNetwork>
     readonly rereadTrust: Effect.Effect<void>
@@ -2815,8 +2824,8 @@ const openSession = Effect.fnUntraced(function* (
       variables: Readonly<Record<string, unknown>>,
       timeLimitMillis: number,
     ) => Effect.Effect<TimedRender>
-    readonly envPrefixes: ReadonlyMap<BlockId, string>
-    readonly servicePrincipalTenants: "check" | "ignore"
+    readonly envPrefixes: ReadonlyMap<BlockId, EnvPrefix>
+    readonly machineLoginTargets: "check" | "ignore"
     readonly agents: Effect.Effect<{ readonly access: boolean; readonly confirm: boolean }>
     readonly autoAccept: Effect.Effect<boolean>
     readonly instructionMode: Effect.Effect<boolean>
@@ -3044,12 +3053,11 @@ const openSession = Effect.fnUntraced(function* (
       const fields = new Set([target.formOutputs[condition.key]?.field])
       add(target.id, target.index, readFormAt(target.index), readFormAt, fields)
     }
-    const needed = rolesNeededBy(slot)
-    const state = needed === undefined ? undefined : credentials.stateOf(needed.signIn.index)
-    if (needed !== undefined && state?._tag === "Ready" && !ignoresTenantsOf(state)) {
-      const wanted = new Set(needed.wanted.map(roleKey))
-      for (const { role, id: roleId } of rolesOfCredential(needed.signIn)) {
-        if (roleId._tag !== "Pending" || !wanted.has(roleKey(role.role))) continue
+    for (const { signIn, wanted } of rolesNeededBy(slot)) {
+      if (credentials.stateOf(signIn.index)?._tag !== "Ready") continue
+      const names = new Set(wanted.map(roleKey))
+      for (const { role, id: roleId } of rolesOfCredential(signIn)) {
+        if (roleId._tag !== "Pending" || !names.has(roleKey(role.role))) continue
         // Only outputs: a sign-in whose own inputs render is Blocked itself.
         for (const { block, key } of outputsRead(role.id ?? "")) {
           const target = givingForm(blockIndices.get(block) ?? -1)
@@ -3892,20 +3900,14 @@ const openSession = Effect.fnUntraced(function* (
       .filter((wait) => !armTakesNoRead(slot, wait))
       .filter((wait) => !enteredInPlace(slot, wait))
       .map((wait) => wait.blocker)
-    const tenants = tenantBlockersOf(slot).filter(
-      (blocker) =>
-        blocker._tag !== "WaitingFor" ||
-        !waiting.some(
-          (held) => held.block === blocker.block && held.capability === blocker.capability,
-        ),
-    )
-    return [
+    const listed: ReadonlyArray<Blocker> = [
       ...(trust._tag === "Trusted" || decidingAsTrusted ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
-      ...tenants,
+      ...targetBlockersOf(slot),
       ...exclusiveOf(slot),
     ]
+    return Arr.dedupeWith(listed, sameBlocker)
   }
 
   const rolesOfCredential = (
@@ -3922,41 +3924,40 @@ const openSession = Effect.fnUntraced(function* (
 
   const rolesNeededBy = (
     slot: Slot,
-  ):
-    | { readonly signIn: ConfiguredCredential; readonly wanted: ReadonlyArray<string> }
-    | undefined => {
+  ): ReadonlyArray<{
+    readonly signIn: ConfiguredCredential
+    readonly wanted: ReadonlyArray<string>
+  }> => {
     const { node } = slot
-    if (node._tag === "Misconfigured" || node.class !== "task") return undefined
-    const needs = node.block.reaches
-    if (needs === undefined) return undefined
-    const wanted = needs.roles(node.props)
-    const signIn = slot.waits
-      .flatMap(({ target, blocker }) =>
-        blocker.capability === "env" ? [credentialSlotAt.get(target)] : [],
-      )
-      .find(
-        (credential) =>
-          credential?.block.scope === needs.scope && credential.block.reach !== undefined,
-      )
-    return signIn === undefined || wanted.length === 0 ? undefined : { signIn, wanted }
+    if (node._tag === "Misconfigured" || node.class !== "task") return []
+    return (node.shared.envFrom ?? []).flatMap(({ id: block, needs }) => {
+      const target = slots.find((candidate) => candidate.id === block)
+      const signIn = target === undefined ? undefined : credentialSlotAt.get(target.index)
+      return signIn === undefined || needs === undefined ? [] : [{ signIn, wanted: needs.names }]
+    })
   }
 
-  const ignoresTenantsOf = (state: { readonly identity: { readonly kind: string } }): boolean =>
-    options.servicePrincipalTenants === "ignore" && state.identity.kind === "servicePrincipal"
+  const ignoresTargetsOf = (state: {
+    readonly identity: { readonly kind: IdentityKind }
+  }): boolean =>
+    options.machineLoginTargets === "ignore" && machineLogin(state.identity.kind) !== undefined
 
-  const tenantBlockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
-    const needed = rolesNeededBy(slot)
-    if (needed === undefined) return []
-    const { signIn, wanted } = needed
+  const targetBlockersOf = (slot: Slot): ReadonlyArray<Blocker> =>
+    rolesNeededBy(slot).flatMap(({ signIn, wanted }) => unreachedIn(slot, signIn, wanted))
+
+  const unreachedIn = (
+    slot: Slot,
+    signIn: ConfiguredCredential,
+    wanted: ReadonlyArray<string>,
+  ): ReadonlyArray<Blocker> => {
     const state = credentials.stateOf(signIn.index)
     if (state?._tag !== "Ready") return []
-    if (ignoresTenantsOf(state)) return []
     const reads = rolesOfCredential(signIn)
     return wanted.flatMap((name): ReadonlyArray<Blocker> => {
       const read = reads.find(({ role }) => roleKey(role.role) === roleKey(name))
       if (read === undefined) return []
       const unreachable = {
-        _tag: "TenantUnreachable" as const,
+        _tag: "TargetUnreachable" as const,
         block: signIn.id,
         role: read.role.role,
       }
@@ -3981,6 +3982,7 @@ const openSession = Effect.fnUntraced(function* (
         }
         case "Own":
         case "Known": {
+          if (ignoresTargetsOf(state)) return []
           const row = (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(name))
           return row !== undefined && holdsRun(row.status) ? [unreachable] : []
         }
@@ -3988,18 +3990,19 @@ const openSession = Effect.fnUntraced(function* (
     })
   }
 
-  const recheckTenants = (slot: Slot): Effect.Effect<void> =>
+  const recheckTargets = (slot: Slot): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const needed = rolesNeededBy(slot)
-      if (
-        needed === undefined ||
-        notReady(slot) !== undefined ||
-        statusOf(slot)?._tag === "Running"
+      if (notReady(slot) !== undefined || statusOf(slot)?._tag === "Running") return Effect.void
+      return Effect.forEach(
+        rolesNeededBy(slot),
+        ({ signIn, wanted }) => {
+          const state = credentials.stateOf(signIn.index)
+          return state?._tag === "Ready" && ignoresTargetsOf(state)
+            ? Effect.void
+            : credentials.recheck(signIn.index, wanted)
+        },
+        { concurrency: "unbounded", discard: true },
       )
-        return Effect.void
-      const state = credentials.stateOf(needed.signIn.index)
-      if (state?._tag === "Ready" && ignoresTenantsOf(state)) return Effect.void
-      return credentials.recheck(needed.signIn.index, needed.wanted)
     })
 
   const notReady = (
@@ -5876,7 +5879,6 @@ const openSession = Effect.fnUntraced(function* (
       ),
     scope,
     stateFolder: options.stateFolder,
-    environment: () => options.baseAtStart,
     environmentNow: () => baseEnvironment,
     secrets: options.secrets,
     store,
@@ -6018,7 +6020,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
     const indices = new Set<number>()
-    for (const block of slot.node.shared.envFrom ?? []) {
+    for (const { id: block } of slot.node.shared.envFrom ?? []) {
       const from = slots.find((candidate) => candidate.id === block)
       if (from !== undefined) indices.add(from.index)
     }
@@ -6620,18 +6622,13 @@ const openSession = Effect.fnUntraced(function* (
     slot: Slot,
     roleIds: ReadonlyMap<BlockId, ReadonlyMap<string, string>>,
   ): Effect.Effect<ReadonlyArray<EnvSource>> =>
-    Effect.forEach(slot.node.shared.envFrom ?? [], (block) => {
+    Effect.forEach(slot.node.shared.envFrom ?? [], ({ id: block }) => {
       const target = slots.find((candidate) => candidate.id === block)
       const credential = target === undefined ? undefined : credentialSlotAt.get(target.index)
       const roles = roleIds.get(block)
       if (target !== undefined && credential !== undefined && roles !== undefined)
         return Effect.succeed(
-          credentialSource(
-            block,
-            credential.block.envNames,
-            credentials.handle(target.index),
-            roles,
-          ),
+          credentialSource(block, credential.block, credentials.handle(target.index), roles),
         )
       const state = target === undefined ? undefined : runAt(target.index)?.state
       return state?._tag === "Done"
@@ -6660,10 +6657,12 @@ const openSession = Effect.fnUntraced(function* (
     )
   }
 
-  const conflictWarning = (slot: Slot, { name, earlier, later }: EnvConflict) =>
+  const conflictWarning = (slot: Slot, { name, earlier, later, removed }: EnvConflict) =>
     new ConfigWarning({
       code: "envConflict",
-      message: `${name} is set by both ${earlier} and ${later} in envFrom. The run gets ${later}'s, the later one.`,
+      message: removed
+        ? `${name} from ${earlier} is left out, as ${later}, later in envFrom, sets its own login and gives no ${name}.`
+        : `${name} is set by both ${earlier} and ${later} in envFrom. The run gets ${later}'s, the later one.`,
       location: {
         file: document.file,
         span: slot.node.span,
@@ -6929,7 +6928,7 @@ const openSession = Effect.fnUntraced(function* (
       ),
       sensitive: sensitiveNames(slot.node.shared.env ?? {}, referenceReaderOf(slot)),
       roleIds: new Map(
-        (slot.node.shared.envFrom ?? []).flatMap((block) => {
+        (slot.node.shared.envFrom ?? []).flatMap(({ id: block }) => {
           const index = blockIndices.get(block)
           return index !== undefined && credentialSlotAt.has(index)
             ? [[block, credentials.roleEnv(index)] as const]
@@ -7231,11 +7230,52 @@ const openSession = Effect.fnUntraced(function* (
     })
   }
 
+  /** Only the names each source in `envFrom` sets: no value of a sign-in is read. */
+  const envLayersNamed = (slot: Slot): ReadonlyArray<EnvLayer<string>> => {
+    const named = (names: Iterable<string>) => new Map(Array.from(names, (name) => [name, name]))
+    return (slot.node.shared.envFrom ?? []).flatMap(({ id: block }): EnvLayer<string>[] => {
+      const target = slots.find((candidate) => candidate.id === block)
+      if (target === undefined) return []
+      const credential = credentialSlotAt.get(target.index)?.block
+      if (credential === undefined) {
+        const state = runAt(target.index)?.state
+        return state?._tag === "Done"
+          ? [{ block, set: named(state.env.keys()), unset: new Set() }]
+          : []
+      }
+      const signedIn = store.get(block)
+      const gave =
+        signedIn === undefined
+          ? undefined
+          : signInContribution(credential.envNames, signedIn.values)
+      return [
+        {
+          block,
+          groups: credential.envGroups ?? [],
+          set: named(gave?.set.keys() ?? []),
+          unset: gave?.unset ?? new Set(),
+        },
+      ]
+    })
+  }
+
+  /** Each written variable, then the names that take its value in a run. */
+  const withFollowers = (slot: Slot, written: ReadonlyArray<EnvVariable>) => {
+    const own = new Map(written.map(({ name }) => [name, name]))
+    const { given } = layerEnv(new Map(), envLayersNamed(slot), own)
+    return written.flatMap((variable) => [
+      variable,
+      ...Array.from(given).flatMap(([name, { from, follows }]) =>
+        from === BLOCK_ENV && follows === variable.name ? [{ ...variable, name }] : [],
+      ),
+    ])
+  }
+
   const withEnvExports = (slot: Slot, written: Instruction): Instruction => {
     const env = slot.node.shared.env
     if (env === undefined || Option.isNone(slot.runnable)) return written
     const drafted = draftEnv(env, referenceReaderOf(slot))
-    const exported = drafted === undefined ? undefined : envExports(drafted)
+    const exported = drafted === undefined ? undefined : envExports(withFollowers(slot, drafted))
     if (exported === undefined) return written
     const steps: Instruction = [
       { kind: "code", language: "bash", code: exported.code },
@@ -7292,6 +7332,7 @@ const openSession = Effect.fnUntraced(function* (
         ? credentials.shown(slot.index, credentials.stateOf(slot.index))
         : undefined
     const taken = credentialSlotAt.has(slot.index) ? credentials.taken(slot.index) : []
+    const noun = credentialSlotAt.get(slot.index)?.block.reach?.noun
     const instruction = instructionOf(slot)
     const labels = labelsFor(slot)
     const sections = form === undefined ? [] : sectionsOf(form)
@@ -7324,6 +7365,7 @@ const openSession = Effect.fnUntraced(function* (
           ...steps,
           ...published,
           ...(credential === undefined ? {} : { credential }),
+          ...(noun === undefined ? {} : { targetNoun: noun }),
           ...(checkingSavedLogin(slot) ? { checkingSavedLogin: true as const } : {}),
           ...(Arr.isReadonlyArrayNonEmpty(taken) ? { credentialActions: taken } : {}),
         }
@@ -8030,7 +8072,7 @@ const openSession = Effect.fnUntraced(function* (
             Deferred.await(wait.stopped),
           )
         }
-        if (stopped() === undefined) yield* recheckTenants(named)
+        if (stopped() === undefined) yield* recheckTargets(named)
         return yield* lock.withPermit(
           Effect.gen(function* () {
             yield* notClosing
@@ -8410,7 +8452,7 @@ const openSession = Effect.fnUntraced(function* (
         const run = waiting?.asked._tag === "run" ? waiting.asked : undefined
         if (waiting !== undefined && run !== undefined) {
           yield* rendersEnd(() => readsRendering(waiting.slot.id))
-          yield* recheckTenants(waiting.slot)
+          yield* recheckTargets(waiting.slot)
         }
         const answer = lock.withPermit(
           Effect.gen(function* () {

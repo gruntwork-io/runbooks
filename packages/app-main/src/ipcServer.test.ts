@@ -21,14 +21,13 @@ import {
   type WatchMode,
 } from "@runbooks/core/protocol"
 import type { GitClient } from "@runbooks/core/services/GitClient"
-import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
+import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
-import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { FROM_PAGE, MAX_PAGE_MESSAGE, TO_PAGE } from "./bridge.ts"
 import { DROPPED as DROP } from "./dropped.ts"
 import { appEngine } from "./engine.ts"
@@ -567,32 +566,14 @@ describe("the engine over IPC", () => {
   })
 })
 
-const unused = (name: string) => () => Effect.die(`${name} is not used by a refused source`)
-const NO_CREDENTIALS = {
-  enumerateGitHubHosts: () => Effect.succeed({ configHosts: [], defaultHost: "github.com" }),
-  detectProvider: unused("detectProvider"),
-  tokenForHost: unused("tokenForHost"),
-  detectGitHubEnv: unused("detectGitHubEnv"),
-  detectGitHubCli: unused("detectGitHubCli"),
-  detectGitLabEnv: unused("detectGitLabEnv"),
-  detectGitLabCli: unused("detectGitLabCli"),
-  validateDirect: unused("validateDirect"),
-  enumerateGitLabHosts: unused("enumerateGitLabHosts"),
-  cliStatus: unused("cliStatus"),
-}
-const noCredentials = Layer.succeed(VcsCredentials, NO_CREDENTIALS)
-
 const launchEngine = (
   launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
   {
     firstLaunch,
-    cloning = Layer.merge(
-      GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
-      noCredentials,
-    ),
+    cloning = GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
   }: {
     readonly firstLaunch?: LaunchNotices["service"]
-    readonly cloning?: Layer.Layer<GitClient | VcsCredentials>
+    readonly cloning?: Layer.Layer<GitClient>
   } = {},
 ) => {
   const engine = Layer.mergeAll(
@@ -625,7 +606,7 @@ const launchEngine = (
     NodeFileSystemLive,
     cloning,
     ChildProcessSpawnerLive,
-    ProcessEnvironmentLive,
+    makeTestEnvironment(),
   )
   return launchRunbook === undefined ? engine : Layer.merge(engine, launchRunbook)
 }
@@ -677,7 +658,7 @@ describe("a runbook the launch names", () => {
     watch?: WatchMode,
     launchedFrom?: string,
     remote?: string,
-    cloning?: Layer.Layer<GitClient | VcsCredentials>,
+    cloning?: Layer.Layer<GitClient>,
   ) =>
     Effect.runPromise(
       Effect.scoped(
@@ -760,19 +741,13 @@ describe("a runbook the launch names", () => {
 
   it("asks the engine to open the clone a launch that names a remote source makes as remote, with the source and not its credentials", async () => {
     const asked: unknown[] = []
-    const cloning = Layer.merge(
-      makeTestGitClient({
-        cloneSimple: (_url, dest) =>
-          Effect.sync(() => {
-            mkdirSync(path.join(dest, "rb"), { recursive: true })
-            writeFileSync(path.join(dest, "rb", "runbook.mdx"), "# Remote\n")
-          }),
-      }),
-      Layer.succeed(VcsCredentials, {
-        ...NO_CREDENTIALS,
-        detectProvider: () => Effect.succeed(undefined),
-      }),
-    )
+    const cloning = makeTestGitClient({
+      cloneSimple: (_url, dest) =>
+        Effect.sync(() => {
+          mkdirSync(path.join(dest, "rb"), { recursive: true })
+          writeFileSync(path.join(dest, "rb", "runbook.mdx"), "# Remote\n")
+        }),
+    })
     await listFirst(
       "git::ssh://git:not-a-password@git.example.com/org/repo.git//rb",
       recordingLaunches(asked),
@@ -1498,7 +1473,7 @@ describe("the session a launch shows", () => {
     first: Launch,
     later: ReadonlyArray<Launch> = [],
     shows = 0,
-    cloning?: Layer.Layer<GitClient | VcsCredentials>,
+    cloning?: Layer.Layer<GitClient>,
   ) =>
     Effect.runPromise(
       Effect.scoped(
@@ -1636,21 +1611,15 @@ describe("the session a launch shows", () => {
 
   describe("of a remote source", () => {
     const SOURCE = "git::ssh://git@git.example.com/org/repo.git//rb"
-    const cloning = Layer.merge(
-      makeTestGitClient({
-        cloneSimple: (_url, dest) =>
-          Effect.sync(() => {
-            for (const name of ["rb", "rb2"]) {
-              mkdirSync(path.join(dest, name), { recursive: true })
-              writeFileSync(path.join(dest, name, "runbook.mdx"), "# Remote\n")
-            }
-          }),
-      }),
-      Layer.succeed(VcsCredentials, {
-        ...NO_CREDENTIALS,
-        detectProvider: () => Effect.succeed(undefined),
-      }),
-    )
+    const cloning = makeTestGitClient({
+      cloneSimple: (_url, dest) =>
+        Effect.sync(() => {
+          for (const name of ["rb", "rb2"]) {
+            mkdirSync(path.join(dest, name), { recursive: true })
+            writeFileSync(path.join(dest, name, "runbook.mdx"), "# Remote\n")
+          }
+        }),
+    })
     const clones = () => path.join(folder, "user data", "v1", "clones")
     const fromUrl = (source: string) =>
       Effect.runPromise(
@@ -1663,7 +1632,7 @@ describe("the session a launch shows", () => {
             Layer.mergeAll(
               cloning,
               ChildProcessSpawnerLive,
-              ProcessEnvironmentLive,
+              makeTestEnvironment(),
               NodeFileSystemLive,
             ),
           ),
@@ -2177,13 +2146,7 @@ describe("Try again, once its dialog is closed", () => {
               return Effect.fail(new SessionBusy({ session: payload.session }))
             }),
           )
-          const cloning = Layer.merge(
-            makeTestGitClient({ cloneSimple: (_url, dest) => clone(dest) }),
-            Layer.succeed(VcsCredentials, {
-              ...NO_CREDENTIALS,
-              detectProvider: () => Effect.succeed(undefined),
-            }),
-          )
+          const cloning = makeTestGitClient({ cloneSimple: (_url, dest) => clone(dest) })
           yield* serveLaunch(protocol, launches).pipe(
             Effect.provide(
               launchEngine(recorded as Layer.Layer<Rpc.Handler<"LaunchRunbook">>, { cloning }),

@@ -38,6 +38,7 @@ import {
   type CredentialStateTag,
   MAX_ROW_NAME,
   type LevelChoice,
+  machineLogin,
   MAX_FORM_TARGETS,
   type MethodLookView,
   type MethodView,
@@ -91,7 +92,7 @@ import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { said } from "../domain/boilerplate/said.ts"
 import { namedWord } from "../domain/exec/blockEnv.ts"
-import { redactor, secretValues } from "../domain/vcs/redact.ts"
+import { redactor } from "../domain/vcs/redact.ts"
 import { LONE_SURROGATE, markedInvisible } from "../document/invisible.ts"
 import { blockMarkdownTree, textTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
@@ -133,7 +134,6 @@ export interface CredentialHost {
   ) => Effect.Effect<Exclude<SourceRun, { readonly _tag: "Pending" }>>
   readonly scope: Scope.Scope
   readonly stateFolder: string
-  readonly environment: () => ProviderConfig["environment"]
   readonly environmentNow: () => Effect.Effect<ProviderConfig["environment"]>
   readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
   readonly secretsRead: (block: BlockId) => ReadonlyArray<string>
@@ -1113,9 +1113,16 @@ const sensitiveSourceValues = (values: {
 const outputsIn = (
   slot: CredentialSlot,
   env: CredentialEnv,
-  masked: (text: string) => string,
-): ReadonlyMap<string, Held<string>> =>
-  new Map(
+  held: ReadonlyArray<string>,
+): ReadonlyMap<string, Held<string>> => {
+  const masked = redactor(
+    [
+      ...held,
+      ...env.values.flatMap(({ value, sensitive }) => (sensitive ? [Redacted.value(value)] : [])),
+    ],
+    { mark: MASK },
+  )
+  return new Map(
     env.values.flatMap((value) => {
       const decl = Object.hasOwn(slot.outputs, value.name) ? slot.outputs[value.name] : undefined
       if (decl === undefined || !value.to.includes("output")) return []
@@ -1128,6 +1135,7 @@ const outputsIn = (
       ]
     }),
   )
+}
 
 const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
 
@@ -1282,11 +1290,6 @@ export function makeCredentials(
   ]
 
   const secretsOf = (credential: Credential): ReadonlyArray<string> => [
-    ...secretValues(
-      Object.fromEntries(
-        Array.from(host.environment(), ([name, value]) => [name, Redacted.value(value)]),
-      ),
-    ),
     ...host.secrets.map((secret) => Redacted.value(secret)),
     ...readValuesOf(credential),
   ]
@@ -2585,9 +2588,8 @@ export function makeCredentials(
     state: Ready,
     role: string,
   ): { readonly row: FixableWithRealId } | { readonly offered: ReadonlyArray<string> } => {
-    // A service principal has no user to sign in again.
     const fixable =
-      state.identity.kind === "servicePrincipal"
+      machineLogin(state.identity.kind) !== undefined
         ? []
         : (state.reach ?? []).filter(isFixable).flatMap((row) => {
             const real = credential.reachIds.get(roleKey(row.role))
@@ -2638,7 +2640,7 @@ export function makeCredentials(
       if (run === undefined)
         return yield* new CredentialError({
           kind: "providerFailed",
-          message: `The ${credential.slot.block.provider} credential provider cannot sign in to a tenant. The app and the provider do not match: update the app.`,
+          message: `The ${credential.slot.block.provider} credential provider cannot sign in to a ${credential.slot.block.reach?.noun.one ?? level}. The app and the provider do not match: update the app.`,
         })
       let showing = shown
       const show = (prompt: Partial<Pick<SigningInTo, "url" | "code" | "waiting">>) => {
@@ -3818,25 +3820,19 @@ export function makeCredentials(
     outputs: (index) => {
       const credential = at(index)
       const env = host.store.get(credential.slot.id)
-      return env === undefined ? undefined : outputsIn(credential.slot, env, maskerOf(credential))
+      return env === undefined
+        ? undefined
+        : outputsIn(credential.slot, env, heldValuesOf(credential))
     },
 
     savedOutputs: (index, request) => {
       const credential = at(index)
       const saved = resuming.get(credential.slot.id)
       if (saved === undefined) return undefined
-      const { env } = savedReady(saved)
-      const masked = redactor(
-        [
-          ...heldValuesOf({ ...credential, request }),
-          ...(saved.sourceSecrets ?? []),
-          ...env.values.flatMap(({ value, sensitive }) =>
-            sensitive ? [Redacted.value(value)] : [],
-          ),
-        ],
-        { mark: MASK },
-      )
-      return outputsIn(credential.slot, env, masked)
+      return outputsIn(credential.slot, savedReady(saved).env, [
+        ...heldValuesOf({ ...credential, request }),
+        ...(saved.sourceSecrets ?? []),
+      ])
     },
   }
 }

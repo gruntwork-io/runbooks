@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import { GITHUB_ENTERPRISE_TOKEN_ENV_VARS, GITHUB_TOKEN_ENV_VARS } from "../git/github-host.ts"
-import { githubSessionEnv } from "../github/auth.ts"
 import { GITLAB_TOKEN_ENV_VARS } from "../git/gitlab-host.ts"
 import {
   cutHost,
@@ -17,8 +16,9 @@ import {
 describe("GitAuth's names", () => {
   it("cover every variable a GitHub login sets, on github.com and an enterprise server, and every one gh reads a token from", () => {
     const set = [
-      ...Object.keys(githubSessionEnv("github.com", "fake", "octocat")),
-      ...Object.keys(githubSessionEnv("ghes.example.com", "fake", "octocat")),
+      "GITHUB_USER",
+      "GITHUB_HOST",
+      "GH_HOST",
       ...GITHUB_TOKEN_ENV_VARS,
       ...GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
     ]

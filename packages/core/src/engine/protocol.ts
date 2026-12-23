@@ -9,6 +9,7 @@ import {
   MAX_CHOICE_KEY_CHARS,
   RunbookPath,
   ShowCondition,
+  TargetNoun,
   TaskLabels,
   TaskFold,
   TaskMessages,
@@ -65,7 +66,7 @@ export {
   type PlanUnit,
 } from "../domain/plan/summary.ts"
 
-export { BlockId, MachineEffect } from "@runbooks/blocks-core/contract"
+export { BlockId, MachineEffect, TargetNoun } from "@runbooks/blocks-core/contract"
 export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 export { PathKind } from "@runbooks/blocks-core/form"
 
@@ -98,7 +99,13 @@ export { MAX_TYPED_TARGET } from "../credential/provider.ts"
 
 export { providerWords } from "../credential/lifecycle.ts"
 
-export { MAX_UNMET_NAME, signInFixes, unmetName, whyUnreached } from "../credential/lifecycle.ts"
+export {
+  machineLogin,
+  MAX_UNMET_NAME,
+  signInFixes,
+  unmetName,
+  whyUnreached,
+} from "../credential/lifecycle.ts"
 
 export { canSignInWith } from "../credential/lifecycle.ts"
 
@@ -710,6 +717,7 @@ const viewKeys = {
   fields: Schema.optionalKey(Schema.Array(FieldView)),
   sections: Schema.optionalKey(Schema.Array(Section).annotate({ identifier: "Sections" })),
   credential: Schema.optionalKey(CredentialState),
+  targetNoun: Schema.optionalKey(TargetNoun),
   /** The login saved with the session is checked again, or waits for the sign-ins it reads to be. The block isn't signed in yet, and what needs it still waits. */
   checkingSavedLogin: Schema.optionalKey(Schema.Literal(true)),
   credentialActions: Schema.optionalKey(
@@ -785,6 +793,7 @@ export const BlockView = everyClass(
         "instruction",
         "outputs",
         "credential",
+        "targetNoun",
         "checkingSavedLogin",
         "credentialActions",
         "filesOnDisk",

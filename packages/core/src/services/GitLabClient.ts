@@ -2,8 +2,6 @@ import { Context, Effect } from "effect"
 import type { GitLabApiError } from "../errors/index.ts"
 import type { ForgeClientShape } from "./ForgeClient.ts"
 
-export type GitLabTokenType = "pat" | "oauth" | "unknown"
-
 export interface GitLabNamespace {
   readonly id: number
   readonly kind: "group" | "user"

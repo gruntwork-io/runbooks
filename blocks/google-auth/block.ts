@@ -59,6 +59,12 @@ const GOOGLE_NAMES = [
   "GCLOUD_PROJECT",
 ] as const
 
+const ENV_GROUPS = [
+  ["GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GOOGLE_PROJECT"],
+  ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"],
+  ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"],
+] as const satisfies ReadonlyArray<ReadonlyArray<(typeof GOOGLE_NAMES)[number]>>
+
 const IDENTITY_OUTPUTS = [
   "GOOGLE_CLOUD_PROJECT",
   "CLOUDSDK_CORE_PROJECT",
@@ -389,6 +395,7 @@ export const googleAuth = defineCredential({
   provider: "google",
   taskProp: { name: "googleAuthId" },
   envNames: GOOGLE_NAMES,
+  envGroups: ENV_GROUPS,
   outputs: () =>
     Object.fromEntries(
       [...IDENTITY_OUTPUTS, ...OUTPUT_ONLY].map((name) => [name, { sensitive: false }] as const),

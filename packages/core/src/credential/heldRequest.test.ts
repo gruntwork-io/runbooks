@@ -20,16 +20,24 @@ import {
 
 const TOKEN = "tok-Kx7aq2ZpkW9mR3tY"
 
-const request = (more: Partial<CredentialRequest> = {}): CredentialRequest => ({
-  detect: [],
-  pins: {},
-  requirements: [],
-  settings: {},
-  methods: Option.none(),
-  defaultMethod: Option.none(),
-  methodDefaults: {},
-  ...more,
-})
+type Texts = { readonly [name: string]: string }
+
+const request = (
+  more: Partial<Omit<CredentialRequest, "pins" | "settings">> & {
+    readonly pins?: Texts
+    readonly settings?: Texts
+  } = {},
+) =>
+  ({
+    detect: [],
+    pins: {},
+    requirements: [],
+    settings: {},
+    methods: Option.none(),
+    defaultMethod: Option.none(),
+    methodDefaults: {},
+    ...more,
+  }) as CredentialRequest
 
 const heldRequest = (more: Partial<HeldRequest> = {}): HeldRequest => ({
   ...request(),
@@ -230,15 +238,15 @@ describe("revealRequest, maskRequest and sensitiveValuesOf", () => {
 
   it("reveals each sensitive string as its value, and leaves the rest as they are", () => {
     const revealed = revealRequest(mixed)
-    expect(revealed.pins).toEqual({ account: TOKEN, role: "Admin" })
-    expect(revealed.settings).toEqual({ empty: "" })
+    expect<unknown>(revealed.pins).toEqual({ account: TOKEN, role: "Admin" })
+    expect<unknown>(revealed.settings).toEqual({ empty: "" })
     expect(revealed.methods).toEqual(Option.some(["hidden-method-1"]))
   })
 
   it("masks each sensitive string as <redacted>, an empty one as empty, and the rest as they are", () => {
     const masked = maskRequest(mixed)
-    expect(masked.pins).toEqual({ account: MASK, role: "Admin" })
-    expect(masked.settings).toEqual({ empty: "" })
+    expect<unknown>(masked.pins).toEqual({ account: MASK, role: "Admin" })
+    expect<unknown>(masked.settings).toEqual({ empty: "" })
     expect(masked.methods).toEqual(Option.some([MASK]))
     expect(firstLeak(JSON.stringify(masked), [TOKEN, "hidden-method-1"])).toBeUndefined()
   })

@@ -9,7 +9,6 @@ import {
   Option,
   Order,
   Random,
-  Redacted,
   Result,
   Schema,
   Scope,
@@ -20,6 +19,7 @@ import {
 import type { Rpc } from "effect/rpc"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
@@ -44,7 +44,6 @@ import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRen
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { said as shortened } from "@runbooks/core/domain/boilerplate/said"
-import { secretValues } from "@runbooks/core/domain/vcs/redact"
 import { cutText } from "@runbooks/core/cut-text"
 import { providerWords, whyUnreached } from "@runbooks/core/credential/lifecycle"
 import {
@@ -147,7 +146,7 @@ export interface CaseSession {
 
 type OpenCase<E, R> = (
   env: Readonly<Record<string, string>>,
-  envPrefixes: ReadonlyMap<BlockId, string>,
+  envPrefixes: ReadonlyMap<BlockId, EnvPrefix>,
 ) => Effect.Effect<Result.Result<CaseSession, string>, E, R | Scope.Scope>
 
 export interface Loaded {
@@ -235,8 +234,8 @@ function waitingFor(blocker: Blocker): string {
       return `a value for ${shortened(blocker.input)} in ${blocker.block}`
     case "Exclusive":
       return `${blocker.block} to finish`
-    case "TenantUnreachable":
-      return `${blocker.block} to reach its ${blocker.role} tenant`
+    case "TargetUnreachable":
+      return `${blocker.block} to reach its ${blocker.role} target`
     default: {
       const unhandled: never = blocker
       throw new Error(`runbooks test has no words for the blocker ${JSON.stringify(unhandled)}.`)
@@ -246,14 +245,15 @@ function waitingFor(blocker: Blocker): string {
 
 const waitingWords = (s: Session, blocker: Blocker) =>
   Effect.gen(function* () {
-    if (blocker._tag !== "TenantUnreachable") return waitingFor(blocker)
+    if (blocker._tag !== "TargetUnreachable") return waitingFor(blocker)
     const view = yield* s.client.GetBlock({ session: s.session, block: blocker.block })
     const state = view.class === "credential" ? view.credential : undefined
     const row =
       state?._tag === "Ready" ? state.reach?.find(({ role }) => role === blocker.role) : undefined
     const why = row === undefined ? undefined : whyUnreached(row.status)
     const said = row?.message === undefined ? "" : `: ${shown(row.message)}`
-    return `${blocker.block} to reach the ${row?.label ?? blocker.role} tenant${why === undefined ? "" : `, ${why}`}${said}`
+    const noun = (view.class === "credential" ? view.targetNoun?.one : undefined) ?? "target"
+    return `${blocker.block} to reach the ${row?.label ?? blocker.role} ${noun}${why === undefined ? "" : `, ${why}`}${said}`
   })
 
 function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
@@ -939,7 +939,7 @@ const checkAll = (s: Session, assertions: ReadonlyArray<Assertion>) =>
     return reports
   })
 
-function envPrefixesOf(test: TestCase): ReadonlyMap<BlockId, string> {
+function envPrefixesOf(test: TestCase): ReadonlyMap<BlockId, EnvPrefix> {
   return new Map(
     (test.steps ?? []).flatMap((step) => {
       const block = Option.getOrUndefined(decodeBlockId(step.block))
@@ -983,7 +983,7 @@ export const engineFor = <R extends Registry>(
   options: Pick<RunOptions<R>, "registry" | "appVersion" | "credentialProviders">,
   folder: string,
   environment: Readonly<Record<string, string>>,
-  envPrefixes: ReadonlyMap<BlockId, string>,
+  envPrefixes: ReadonlyMap<BlockId, EnvPrefix>,
 ) =>
   serveEngine({
     registry: options.registry,
@@ -991,11 +991,10 @@ export const engineFor = <R extends Registry>(
     workingFolders: path.join(folder, "working"),
     stateFolders: path.join(folder, "state"),
     processEnvironment: environment,
-    secrets: secretValues(environment).map((value) => Redacted.make(value)),
     blockTimeLimits: "ignore",
     formValues: "live",
     envPrefixes,
-    servicePrincipalTenants: "ignore",
+    machineLoginTargets: "ignore",
   }).pipe(
     Layer.provideMerge(DefaultSettings),
     Layer.provide(options.credentialProviders),
@@ -1218,7 +1217,7 @@ const caseClientOf = (client: EngineClient): CaseClient => ({
 
 const openInProcess =
   <R extends Registry>(options: RunOptions<R>, loaded: Loaded) =>
-  (env: Readonly<Record<string, string>>, envPrefixes: ReadonlyMap<BlockId, string>) =>
+  (env: Readonly<Record<string, string>>, envPrefixes: ReadonlyMap<BlockId, EnvPrefix>) =>
     Effect.gen(function* () {
       const folder = yield* temporaryFolder("runbooks-test-")
       const environment = { ...options.env, ...env }

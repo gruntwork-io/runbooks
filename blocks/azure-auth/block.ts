@@ -64,6 +64,11 @@ const AZURE_NAMES = [
   "ARM_OIDC_REQUEST_TOKEN",
 ] as const
 
+const ENV_GROUPS = [
+  ["AZURE_TENANT_ID", "ARM_TENANT_ID"],
+  ["AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID"],
+] as const satisfies ReadonlyArray<ReadonlyArray<(typeof AZURE_NAMES)[number]>>
+
 const IDENTITY_OUTPUTS = [
   "AZURE_TENANT_ID",
   "ARM_TENANT_ID",
@@ -79,6 +84,8 @@ const IDENTITY_OUTPUTS = [
   "AZURE_PRINCIPAL_TYPE",
   "AZURE_AUTH_TYPE",
 ] as const satisfies ReadonlyArray<(typeof AZURE_NAMES)[number]>
+
+const TENANTS = { one: "tenant", many: "tenants" }
 
 const TENANT_ENV = "AZURE_TENANT_"
 
@@ -215,7 +222,7 @@ const AzureAuthProps = Schema.Struct({
   tenants: Schema.optionalKey(
     Schema.Array(ReachRole).annotate({
       description:
-        "The tenants the runbook acts in, each by what it is for: `{ role, id?, label?, optional?, when? }`. A `Command` or `Check` names the roles it needs in `azureTenants`, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, the role in capitals with `_` between its words, such as `AZURE_TENANT_LANDING_ZONE`. A role with no `id` is the tenant the block signed in at. An `id` may read a value, `{{ .outputs.pick.BillingTenantId }}`. `optional` makes an empty `id` mean the runbook does not need the tenant, and `when` says in words when it does. The block shows each, checks the sign-in can get a token there, and offers a sign-in to one that needs it. Nothing waits for what `tenants` reads, and a change to it does not start the sign-in over; a step that needs a role waits for what that role's `id` reads. `id` and `name` are the block's own, so no role is named either.",
+        'The tenants the runbook acts in, each by what it is for: `{ role, id?, label?, optional?, when? }`. A block that runs a script names the roles it needs in its `envFrom`, as `envFrom={[{ id: "azure", tenants: ["landing zone"] }]}`, and gets each role\'s tenant ID in `AZURE_TENANT_<ROLE>`, the role in capitals with `_` between its words, such as `AZURE_TENANT_LANDING_ZONE`. A role with no `id` is the tenant the block signed in at. An `id` may read a value, `{{ .outputs.pick.BillingTenantId }}`. `optional` makes an empty `id` mean the runbook does not need the tenant, and `when` says in words when it does. The block shows each, checks the sign-in can get a token there, and offers a sign-in to one that needs it. Nothing waits for what `tenants` reads, and a change to it does not start the sign-in over; a step that needs a role waits for what that role\'s `id` reads. `id` and `name` are the block\'s own, so no role is named either.',
     }),
   ),
   defaultTab: Schema.optionalKey(methodTab(LABELS).annotate({ default: DEFAULT_TAB })),
@@ -233,6 +240,7 @@ const AzureAuthProps = Schema.Struct({
     ...methodsIssues(p, LABELS, TIES),
     ...reachRoleIssues(p.tenants ?? [], {
       env: TENANT_ENV,
+      noun: TENANTS,
       reserved: OWN_TENANT_KEYS,
       at: ["tenants"],
     }),
@@ -323,6 +331,7 @@ export const azureAuth = defineCredential({
   provider: "azure",
   taskProp: { name: "azureAuthId" },
   envNames: AZURE_NAMES,
+  envGroups: ENV_GROUPS,
   outputs: () =>
     Object.fromEntries(IDENTITY_OUTPUTS.map((name) => [name, { sensitive: false }] as const)),
   suggests: () => ({
@@ -346,8 +355,10 @@ export const azureAuth = defineCredential({
   reach: {
     prop: "tenants",
     level: TENANT_LEVEL,
+    noun: TENANTS,
     env: TENANT_ENV,
     roles: (p) => p.tenants ?? [],
     idProblem: tenantIdProblem,
+    taskPropBefore: "azureTenants",
   },
 })

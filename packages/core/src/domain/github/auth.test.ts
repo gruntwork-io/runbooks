@@ -1,13 +1,10 @@
+import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
 import {
-  cliScopes,
-  detectTokenType,
-  detectEnvCredentials,
   detectCliCredentials,
-  detectHostsYmlCredentials,
-  parseGhCliScopes,
-  parseGhHostsToken,
+  detectGhConfigHosts,
+  githubEnvCredentialForHost,
   resolveGhHostsPath,
 } from "./auth.ts"
 import { GH_ENV_OVERRIDES } from "../vcs/forgeCli.ts"
@@ -33,113 +30,57 @@ const stderrFlood: OutputLine[] = Array.from(
   }),
 )
 
-describe("detectTokenType", () => {
-  it("identifies classic PAT", () => {
-    expect(detectTokenType("ghp_abc123")).toBe("classic_pat")
-  })
-
-  it("identifies fine-grained PAT", () => {
-    expect(detectTokenType("github_pat_abc123")).toBe("fine_grained_pat")
-  })
-
-  it("identifies OAuth token", () => {
-    expect(detectTokenType("gho_abc123")).toBe("oauth")
-  })
-
-  it("identifies GitHub App installation token", () => {
-    expect(detectTokenType("ghs_abc123")).toBe("github_app")
-  })
-
-  it("identifies GitHub App user-to-server token", () => {
-    expect(detectTokenType("ghu_abc123")).toBe("github_app")
-  })
-
-  it("returns unknown for unrecognized prefix", () => {
-    expect(detectTokenType("random_token")).toBe("unknown")
-  })
-
-  it("returns unknown for empty string", () => {
-    expect(detectTokenType("")).toBe("unknown")
-  })
-})
-
-describe("detectEnvCredentials", () => {
-  // Precedence is GITHUB_TOKEN > GH_TOKEN, but gh prefers GH_TOKEN, so the divergence shows via shadowedVar.
-  it("returns GITHUB_TOKEN when set", async () => {
-    const layer = makeTestEnvironment({ GITHUB_TOKEN: "ghp_test123" })
-    const result = await Effect.runPromise(detectEnvCredentials().pipe(Effect.provide(layer)))
+describe("githubEnvCredentialForHost", () => {
+  it("returns GITHUB_TOKEN when set", () => {
+    const env = { GITHUB_TOKEN: "ghp_test123" }
+    const result = githubEnvCredentialForHost("github.com", env)
     expect(result).toEqual({ token: "ghp_test123", envVar: "GITHUB_TOKEN" })
   })
 
-  it("falls back to GH_TOKEN when GITHUB_TOKEN is missing", async () => {
-    const layer = makeTestEnvironment({ GH_TOKEN: "gho_fallback" })
-    const result = await Effect.runPromise(detectEnvCredentials().pipe(Effect.provide(layer)))
+  it("falls back to GH_TOKEN when GITHUB_TOKEN is missing", () => {
+    const env = { GH_TOKEN: "gho_fallback" }
+    const result = githubEnvCredentialForHost("github.com", env)
     expect(result).toEqual({ token: "gho_fallback", envVar: "GH_TOKEN" })
   })
 
-  it("prefers GITHUB_TOKEN over GH_TOKEN and flags the shadowed var", async () => {
-    const layer = makeTestEnvironment({
+  it("prefers GITHUB_TOKEN over GH_TOKEN", () => {
+    const env = {
       GITHUB_TOKEN: "ghp_primary",
       GH_TOKEN: "gho_secondary",
-    })
-    const result = await Effect.runPromise(detectEnvCredentials().pipe(Effect.provide(layer)))
-    expect(result?.token).toBe("ghp_primary")
-    expect(result?.envVar).toBe("GITHUB_TOKEN")
-    expect(result?.shadowedVar).toBe("GH_TOKEN")
+    }
+    const result = githubEnvCredentialForHost("github.com", env)
+    expect(result).toEqual({ token: "ghp_primary", envVar: "GITHUB_TOKEN" })
   })
 
-  it("does not flag shadowing when both vars hold the SAME token", async () => {
-    const layer = makeTestEnvironment({
-      GITHUB_TOKEN: "ghp_same",
-      GH_TOKEN: "ghp_same",
-    })
-    const result = await Effect.runPromise(detectEnvCredentials().pipe(Effect.provide(layer)))
-    expect(result?.shadowedVar).toBeUndefined()
-  })
-
-  it("returns undefined when neither is set", async () => {
-    const layer = makeTestEnvironment({})
-    const result = await Effect.runPromise(detectEnvCredentials().pipe(Effect.provide(layer)))
+  it("returns undefined when neither is set", () => {
+    const env = {}
+    const result = githubEnvCredentialForHost("github.com", env)
     expect(result).toBeUndefined()
   })
 })
 
-describe("detectEnvCredentials — {env:{prefix}} variant", () => {
-  it("looks up <PREFIX>GITHUB_TOKEN then <PREFIX>GH_TOKEN", async () => {
-    const layer = makeTestEnvironment({
+describe("githubEnvCredentialForHost — {env:{prefix}} variant", () => {
+  it("looks up <PREFIX>GITHUB_TOKEN then <PREFIX>GH_TOKEN", () => {
+    const env = {
       MYAPP_GH_TOKEN: "gho_prefixed",
       GITHUB_TOKEN: "ghp_ambient",
-    })
-    const result = await Effect.runPromise(
-      detectEnvCredentials("github.com", "MYAPP_").pipe(Effect.provide(layer)),
-    )
+    }
+    const result = githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))
     expect(result).toEqual({ token: "gho_prefixed", envVar: "MYAPP_GH_TOKEN" })
   })
 
-  it("prefers <PREFIX>GITHUB_TOKEN over <PREFIX>GH_TOKEN", async () => {
-    const layer = makeTestEnvironment({
+  it("prefers <PREFIX>GITHUB_TOKEN over <PREFIX>GH_TOKEN", () => {
+    const env = {
       MYAPP_GITHUB_TOKEN: "ghp_first",
       MYAPP_GH_TOKEN: "gho_second",
-    })
-    const result = await Effect.runPromise(
-      detectEnvCredentials("github.com", "MYAPP_").pipe(Effect.provide(layer)),
-    )
+    }
+    const result = githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))
     expect(result?.envVar).toBe("MYAPP_GITHUB_TOKEN")
   })
 
-  it("never falls back to the unprefixed vars", async () => {
-    const layer = makeTestEnvironment({ GITHUB_TOKEN: "ghp_ambient" })
-    const result = await Effect.runPromise(
-      detectEnvCredentials("github.com", "MYAPP_").pipe(Effect.provide(layer)),
-    )
-    expect(result).toBeUndefined()
-  })
-
-  it("treats an allowlist-violating prefix as absent (defense in depth)", async () => {
-    const layer = makeTestEnvironment({ lower_GITHUB_TOKEN: "ghp_x" })
-    const result = await Effect.runPromise(
-      detectEnvCredentials("github.com", "lower_").pipe(Effect.provide(layer)),
-    )
+  it("never falls back to the unprefixed vars", () => {
+    const env = { GITHUB_TOKEN: "ghp_ambient" }
+    const result = githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))
     expect(result).toBeUndefined()
   })
 })
@@ -201,35 +142,6 @@ describe("detectCliCredentials", () => {
   })
 })
 
-describe("cliScopes", () => {
-  it("reads the scopes gh prints on standard error, ahead of a flood of warnings there", async () => {
-    const { layer } = makeRecordingSpawner(() => ({
-      lines: [
-        { line: "github.com", source: "stderr" },
-        { line: "  - Token scopes: 'repo', 'workflow'", source: "stderr" },
-        ...stderrFlood,
-      ],
-      exitCode: 0,
-    }))
-    const result = await Effect.runPromise(
-      cliScopes().pipe(Effect.provide(Layer.merge(layer, makeTestEnvironment()))),
-    )
-    expect(result).toEqual(["repo", "workflow"])
-  })
-
-  it("runs gh with the hygiene env: no ambient token or host, prompts off", async () => {
-    const { layer, calls } = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
-    const ambient = Object.fromEntries(GH_READS.map((name) => [name, "ambient"]))
-    await Effect.runPromise(
-      cliScopes().pipe(
-        Effect.provide(Layer.merge(layer, makeTestEnvironment({ ...ambient, PATH: "/usr/bin" }))),
-      ),
-    )
-    expect(calls).toHaveLength(1)
-    expect(calls[0]!.env).toEqual({ PATH: "/usr/bin", ...GH_ENV_OVERRIDES.set })
-  })
-})
-
 describe("GH_ENV_OVERRIDES", () => {
   it("unsets each variable gh reads a token or a host from, and sets none of them", () => {
     for (const name of GH_READS) {
@@ -237,72 +149,6 @@ describe("GH_ENV_OVERRIDES", () => {
       expect(Object.keys(GH_ENV_OVERRIDES.set)).not.toContain(name)
     }
   })
-})
-
-describe("parseGhCliScopes (gh auth status output)", () => {
-  const cases: Array<{ name: string; input: string; expected: string[] | undefined }> = [
-    {
-      name: "standard output with multiple scopes",
-      input: `github.com
-  ✓ Logged in to github.com account josh-padnick (keyring)
-  - Active account: true
-  - Git operations protocol: https
-  - Token: gho_************************************
-  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'`,
-      expected: ["gist", "read:org", "repo", "workflow"],
-    },
-    {
-      name: "single scope",
-      input: `github.com
-  ✓ Logged in to github.com account user (keyring)
-  - Token scopes: 'repo'`,
-      expected: ["repo"],
-    },
-    {
-      name: "scopes without quotes",
-      input: `github.com
-  - Token scopes: repo, gist, read:org`,
-      expected: ["repo", "gist", "read:org"],
-    },
-    {
-      name: "singular Token scope (no s)",
-      input: `github.com
-  - Token scope: 'repo'`,
-      expected: ["repo"],
-    },
-    {
-      name: "no scopes line returns undefined",
-      input: `github.com
-  ✓ Logged in to github.com account user (keyring)
-  - Active account: true`,
-      expected: undefined,
-    },
-    { name: "empty input returns undefined", input: "", expected: undefined },
-    {
-      name: "scopes with double quotes",
-      input: `github.com
-  - Token scopes: "repo", "gist"`,
-      expected: ["repo", "gist"],
-    },
-    {
-      name: "mixed quotes",
-      input: `github.com
-  - Token scopes: 'repo', "gist", read:org`,
-      expected: ["repo", "gist", "read:org"],
-    },
-    {
-      name: "scopes with extra whitespace",
-      input: `github.com
-  - Token scopes:   'repo'  ,  'gist'  ,  'workflow'  `,
-      expected: ["repo", "gist", "workflow"],
-    },
-  ]
-
-  for (const tc of cases) {
-    it(tc.name, () => {
-      expect(parseGhCliScopes(tc.input)).toEqual(tc.expected)
-    })
-  }
 })
 
 describe("gh hosts.yml fallback", () => {
@@ -347,41 +193,24 @@ describe("gh hosts.yml fallback", () => {
         "/home/u/.config/gh/hosts.yml": `github.com:\n    oauth_token: gho_other_profile\n`,
       }),
     )
-    const result = await Effect.runPromise(detectHostsYmlCredentials().pipe(Effect.provide(layer)))
-    expect(result).toEqual({ entryExists: false })
+    const result = await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))
+    expect(result).toEqual([])
   })
 
-  it("parses the github.com oauth_token", () => {
-    const yaml = `github.com:\n    oauth_token: gho_disk_token\n    user: someone\n`
-    expect(parseGhHostsToken(yaml)).toEqual({ entryExists: true, token: "gho_disk_token" })
-  })
-
-  it("reports an entry with no token (gh keyring storage)", () => {
-    const yaml = `github.com:\n    user: someone\n    git_protocol: https\n`
-    expect(parseGhHostsToken(yaml)).toEqual({ entryExists: true })
-  })
-
-  it("reports a missing github.com entry", () => {
-    expect(parseGhHostsToken(`ghes.corp.example:\n    oauth_token: x\n`)).toEqual({
-      entryExists: false,
-    })
-    expect(parseGhHostsToken("")).toEqual({ entryExists: false })
-  })
-
-  it("reads the resolved hosts.yml's github.com entry", async () => {
+  it("reads the hosts of the resolved hosts.yml", async () => {
     const layer = Layer.merge(
       makeTestEnvironment({ HOME: "/home/u" }),
       makeTestFileSystem({
         "/home/u/.config/gh/hosts.yml": `github.com:\n    oauth_token: gho_from_disk\n`,
       }),
     )
-    const result = await Effect.runPromise(detectHostsYmlCredentials().pipe(Effect.provide(layer)))
-    expect(result).toEqual({ entryExists: true, token: "gho_from_disk" })
+    const result = await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))
+    expect(result).toEqual(["github.com"])
   })
 
-  it("returns entryExists false when no hosts.yml exists", async () => {
+  it("finds no host when no hosts.yml exists", async () => {
     const layer = Layer.merge(makeTestEnvironment({ HOME: "/home/u" }), makeTestFileSystem({}))
-    const result = await Effect.runPromise(detectHostsYmlCredentials().pipe(Effect.provide(layer)))
-    expect(result).toEqual({ entryExists: false })
+    const result = await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))
+    expect(result).toEqual([])
   })
 })

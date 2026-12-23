@@ -4490,7 +4490,13 @@ describe("resuming a credential", () => {
     outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
     request: () => TOY_REGISTRY.CloudLogin.request({}),
     instruction: () => [],
-    reach: { prop: "tenants", level: "tenant", env: "TENANT_", roles: (p) => p.tenants },
+    reach: {
+      prop: "tenants",
+      level: "tenant",
+      noun: { one: "tenant", many: "tenants" },
+      env: "TENANT_",
+      roles: (p) => p.tenants,
+    },
   })
   const WITH_TENANTS = { ...REGISTRY, HeldLogin: heldLogin }
   const namingTenant = (tenant: string) => (): ScriptedProvider => ({
@@ -4928,6 +4934,48 @@ describe("resuming a credential", () => {
         },
         echo: { account: { _tag: "Shown", value: "111" } },
       })
+    })
+  })
+
+  it("saves what a step is given of an unmarked output that holds a secret of the login as a secret", async () => {
+    const on = machine(
+      `${PINNED}\n\n<Run id="deploy" command="deploy" env={{ TARGET: "{{ .outputs.cloud.account }}" }} />`,
+    )
+    const naming = (): ScriptedProvider => ({
+      ...inEnvironment(),
+      env: Effect.succeed({
+        ...CLOUD_ENV,
+        values: [
+          ...CLOUD_ENV.values,
+          {
+            name: "account",
+            value: Redacted.make("acct tok-SECRET held"),
+            sensitive: false,
+            to: ["output"],
+            file: false,
+          },
+        ],
+      }),
+    })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("cloud", "Ready")
+        yield* engine.enterOutputs({
+          session: rb.view.session,
+          block: blockId("deploy"),
+          outputs: [{ block: blockId("cloud"), key: "account", value: "acct-TYPED" }],
+        })
+      }),
+      { providers: { cloud: naming } },
+    )
+    const saved = on.database.events().find((row) => row.kind === "entered")
+    if (saved === undefined) throw new Error("What the step was given was not saved.")
+    expect(JSON.parse(Option.getOrThrow(testPlaintext(saved.payload)))).toEqual({
+      outputs: { cloud: { account: { value: "acct-TYPED", sensitive: true } } },
     })
   })
 

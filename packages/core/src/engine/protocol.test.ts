@@ -1556,6 +1556,7 @@ describe("engine protocol", () => {
       | "instruction"
       | "credential"
       | "checkingSavedLogin"
+      | "targetNoun"
       | "credentialActions"
     >()
 

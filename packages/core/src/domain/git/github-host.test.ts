@@ -4,7 +4,6 @@ import {
   githubHostKind,
   isGitHubDotCom,
   isGheCloudHost,
-  isGitHubEnterpriseHost,
   githubWebBase,
   githubApiBase,
   githubEndpoints,
@@ -158,9 +157,6 @@ describe("host kinds", () => {
     expect(isGitHubDotCom("acme.ghe.com")).toBe(false)
     expect(isGheCloudHost("acme.ghe.com")).toBe(true)
     expect(isGheCloudHost("ghes.example.com")).toBe(false)
-    expect(isGitHubEnterpriseHost("github.com")).toBe(false)
-    expect(isGitHubEnterpriseHost("acme.ghe.com")).toBe(true)
-    expect(isGitHubEnterpriseHost("ghes.example.com")).toBe(true)
   })
 })
 

@@ -199,6 +199,8 @@ Google's client libraries and the OpenTofu `google` provider read `GOOGLE_APPLIC
 
 To impersonate a service account on top of the sign-in, set `GOOGLE_IMPERSONATE_SERVICE_ACCOUNT`, or `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` for `gcloud`, in the Command's [`env`](/authoring/blocks/command/#setting-variables-with-env). A variable there overrides the sign-in's and reaches the script, though Runbooks takes these variables out of the environment it started in.
 
+To run one Command in another project, region or zone, set `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_REGION` or `CLOUDSDK_COMPUTE_ZONE` in its [`env`](/authoring/blocks/command/#setting-variables-with-env): the other names the table gives for it get the same value. That holds after **None** too, or when the sign-in gave no region or zone.
+
 `googleAuthId="gcp"` still works, with a warning: it is `envFrom={["gcp"]}`.
 
 <Aside type="caution">
@@ -238,7 +240,7 @@ With `project`, the block uses only credentials that reach that project. Credent
 
 The project is the default project of the runbook's commands: the block sets `GOOGLE_CLOUD_PROJECT`, `CLOUDSDK_CORE_PROJECT` and `GOOGLE_PROJECT` to it (see [Block outputs](#block-outputs)). Pin `project` so every user's runs use the same one. A block that leaves it out lets each user choose, and a line under **Choose the Project:** says what the project is for.
 
-**None** signs in without a project: a run gets the credentials and the account, and none of the three project variables. `gcloud` then uses the project of the user's own active configuration, if it has one, which nobody chose in the runbook, and a tool that reads only these variables has no project. So a script that must act on one project passes `--project`, or the block pins `project`. **Other project…** takes the ID of a project the list doesn't show. The list holds at most 500. The block refuses an ID the login can't read.
+**None** signs in without a project: a run gets the credentials and the account, and none of the three project variables. `gcloud` then uses the project of the user's own active configuration, if it has one, which nobody chose in the runbook, and a tool that reads only these variables has no project. So a script that must act on one project passes `--project`, or its Command sets `GOOGLE_CLOUD_PROJECT` in `env`, or the GoogleAuth block pins `project`. **Other project…** takes the ID of a project the list doesn't show. The list holds at most 500. The block refuses an ID the login can't read.
 
 A login that can't read the project the block pins is refused, and the block names the account and the project. Without `project`, a project Google refuses to let the account read is still used, and the card warns that commands that use it may be refused, naming the account and the project. When Google can't answer, the project is used with no warning, pinned or not. Choosing another project drops the warning.
 
