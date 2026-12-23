@@ -982,7 +982,7 @@ test.describe("Command palette finds every chapter, section and step", () => {
     ),
     chapter("Prepare for production", "## Rollback plan", "```sh\nkubectl rollout undo\n```"),
     chapter("Launch in production", "## Go", command("launch", "Launch it")),
-    chapter(LONG, command("tidy", "Remove the temporary branches and close the tickets")),
+    chapter(LONG, command("tidy", "Remove the temporary branches and tickets")),
   ].join("\n\n")
   let app: ElectronApplication
   let page: Page
@@ -1066,7 +1066,7 @@ test.describe("Command palette finds every chapter, section and step", () => {
       "Rollback planPrepare for production",
       "GoLaunch in production",
       "Launch itLaunch in production",
-      `Remove the temporary branches and close the tickets${LONG}`,
+      `Remove the temporary branches and tickets${LONG}`,
     ])
   })
 
@@ -1088,7 +1088,7 @@ test.describe("Command palette finds every chapter, section and step", () => {
     await found.hover()
     await expect(found).toHaveAttribute(
       "title",
-      `Remove the temporary branches and close the tickets\n${LONG}`,
+      `Remove the temporary branches and tickets\n${LONG}`,
     )
   })
 })

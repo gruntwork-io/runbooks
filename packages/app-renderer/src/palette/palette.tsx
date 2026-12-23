@@ -126,7 +126,12 @@ function rank<T>(
       const { value, keywords = [] } = key(entry)
       const texts = [value, ...keywords].map((text) => text.toLowerCase())
       const hasWords = words.every((word) => texts.some((text) => text.includes(word)))
-      return { entry, score: defaultFilter(value, search, [...keywords]), hasWords }
+      // With its keywords, a name typed whole scores a little less than the name alone.
+      const score = Math.max(
+        defaultFilter(value, search),
+        defaultFilter(value, search, [...keywords]),
+      )
+      return { entry, score, hasWords }
     })
     .filter(({ score, hasWords }) => score >= MIN_SCORE || (hasWords && score > 0))
     .sort((a, b) => b.score - a.score)

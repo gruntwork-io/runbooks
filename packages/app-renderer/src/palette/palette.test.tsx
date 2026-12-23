@@ -1528,6 +1528,18 @@ describe("the runbook's rows for what is typed", () => {
     expect(rowsOf("Search")).toEqual(['Find "switch session" in runbook'])
   })
 
+  it("stand after a command of the same name that has search words", async () => {
+    const user = userEvent.setup()
+    const { commands } = await windowListing([sectionRow(0, "Documentation")])
+    await openBy(commands)
+    for (const typed of ["documentation", "doc"]) {
+      await user.clear(screen.getByRole("combobox"))
+      await user.keyboard(typed)
+      expect(groups().slice(0, 2)).toEqual(["Help", "In this runbook"])
+      expect(highlighted()).toEqual(["Documentation"])
+    }
+  })
+
   it("are at most 50, while the list of them has every one", async () => {
     const user = userEvent.setup()
     const rows = Array.from({ length: 60 }, (_, at) => sectionRow(at, `Part ${at + 1}`))
