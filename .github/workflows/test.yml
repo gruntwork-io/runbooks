@@ -208,6 +208,9 @@ jobs:
       - name: Check them against the lock
         run: just check-plugins linux-amd64
 
+      - name: Run them through the contract tests
+        run: just test-plugins
+
   test-boilerplate:
     name: Boilerplate Binaries
     needs: stack-tip

@@ -159,7 +159,7 @@ A bump is trust on first use: GitHub set each digest when the file was uploaded,
 
 ### Plugin binaries
 
-`resources/plugins.lock` pins the [runbooks-plugins](https://github.com/gruntwork-io/runbooks-plugins) release the app bundles, with one SHA-256 per binary, OS and architecture. Four recipes work from it:
+`resources/plugins.lock` pins the [runbooks-plugins](https://github.com/gruntwork-io/runbooks-plugins) release the app bundles, with one SHA-256 per binary, OS and architecture. Six recipes work from it:
 
 ```bash
 # Download the pinned binaries for this machine's platform, or another one, into resources/bin
@@ -178,6 +178,9 @@ just check-plugin-schemas
 
 # Check that every pin in the lock is the hash the release lists, on every platform
 just check-plugin-pins
+
+# Run the pinned binaries, for real but offline, through the credential contract tests
+just test-plugins
 ```
 
 `fetch-plugins` downloads into a temporary folder and moves the binaries into `resources/bin` only when every hash matches the lock. On a mismatch it prints the asset, the expected hash and the actual one, and exits non-zero. A download that fails, or that the release answers with an error status (GitHub answers 618 at times), is asked again up to three more times, 1, 2 then 4 seconds apart, unless part of the file has arrived; the error then says how many times it asked. `bump-plugins` reads the release's `SHA256SUMS` file and writes nothing if any hash in it differs from the digest GitHub's API gives for that asset.
@@ -186,7 +189,7 @@ The protocol schemas in `plugin/` are the ones the pinned release lists in its `
 
 CI also runs `check-plugin-pins`: every hash in the lock is the one the release's `SHA256SUMS` lists for that binary, on every platform, and the lock pins every binary the release lists for a platform the app knows. A lock edited by hand, rather than by `bump-plugins`, fails it, though CI fetches only the Linux binaries.
 
-CI fetches the Linux binaries and checks them in every run that tests, as above. The release workflow fetches and checks each platform's binaries before it packages that platform, then checks the `bin` folder of the app it built. On macOS, `mac.signIgnore` in `package.json` keeps electron-builder from signing the plugin binaries again: they are signed and notarized by their own release, and a new signature would change their hash.
+CI fetches the Linux binaries and checks them in every run that tests, as above. It then runs them with `just test-plugins`, which puts each through the credential contract tests and checks the limits the app and the plugins share. Nothing signs in: each sign-in is refused, or waits on a proxy that never answers. The release workflow fetches and checks each platform's binaries before it packages that platform, then checks the `bin` folder of the app it built. On macOS, `mac.signIgnore` in `package.json` keeps electron-builder from signing the plugin binaries again: they are signed and notarized by their own release, and a new signature would change their hash.
 
 ## Code quality
 

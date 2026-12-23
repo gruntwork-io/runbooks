@@ -54,6 +54,7 @@ Stop and report the first check that fails.
 
    ```bash
    just check-plugin-pins                                           # exit 0
+   just test-plugins                                                # exit 0
    grep '"version"' resources/plugins.lock | sort -u               # the pinned plugin version
    gh release list -R gruntwork-io/runbooks-plugins --exclude-drafts --limit 1
    ```

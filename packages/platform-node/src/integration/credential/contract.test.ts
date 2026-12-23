@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
-import { createServer, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Option, Redacted, Schema } from "effect"
@@ -15,37 +14,16 @@ import {
   type Reach,
 } from "@runbooks/core/test-utils/credentialProviderContract"
 import { binaryName } from "../../layers/NodePluginProcess.ts"
+import {
+  blackhole,
+  CASE_PATH,
+  credentialPins,
+  OFFLINE,
+  offlinePath,
+  PINNED,
+  pinnedPlugin,
+} from "./offline.ts"
 import { installBinary, installFake, PLATFORM, pluginProviders } from "./pluginBin.ts"
-
-const CASE_PATH = [
-  path.dirname(process.execPath),
-  "/usr/bin",
-  "/bin",
-  ...(process.env["RUNBOOKS_CONTRACT_PATH"] ?? "")
-    .split(path.delimiter)
-    .filter((dir) => dir !== ""),
-]
-
-const blackhole = async () => {
-  const sockets = new Set<Socket>()
-  const server = createServer((socket) => {
-    sockets.add(socket)
-    socket.on("close", () => sockets.delete(socket))
-  })
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve)
-  })
-  const address = server.address()
-  const port = typeof address === "object" && address !== null ? address.port : 0
-  return {
-    url: `http://127.0.0.1:${port}`,
-    close: () =>
-      new Promise<void>((resolve) => {
-        for (const socket of sockets) socket.destroy()
-        server.close(() => resolve())
-      }),
-  }
-}
 
 const subject =
   (
@@ -54,6 +32,7 @@ const subject =
     more: {
       readonly environment?: { readonly [name: string]: string }
       readonly settings?: { readonly [name: string]: string }
+      readonly path?: (root: string) => string
     } = {},
   ) =>
   async (reach: Reach): Promise<OpenedSubject> => {
@@ -65,7 +44,7 @@ const subject =
     mkdirSync(path.join(root, "home"))
     const proxy = reach === "offline" ? await blackhole() : undefined
     const environment = {
-      PATH: CASE_PATH.join(path.delimiter),
+      PATH: more.path?.(root) ?? CASE_PATH.join(path.delimiter),
       HOME: path.join(root, "home"),
       ...more.environment,
     }
@@ -111,84 +90,31 @@ credentialProviderContract("the fake with a level that checks targets, as a proc
   }),
 })
 
-const AWS_OFFLINE: ContractScenarios = {
-  invalidSignIns: [
-    { method: "credentials", fields: {} },
-    {
-      method: "credentials",
-      fields: { accessKeyId: "contract-test-key", secretAccessKey: "contract-test-secret" },
-      pins: { account: "not-an-account" },
-    },
-    { method: "sso", fields: { ssoStartUrl: "http://example.awsapps.com/start" } },
-  ],
-  waitingSignIn: {
-    method: "sso",
-    fields: { ssoStartUrl: "https://example.awsapps.com/start", ssoRegion: "us-east-1" },
-  },
-  giveUpAfterMillis: 2_000,
-}
-
-const GOOGLE_OFFLINE: ContractScenarios = {
-  invalidSignIns: [
-    { method: "service_account", fields: {} },
-    { method: "service_account", fields: { key: "not a service account key" } },
-    { method: "oauth", fields: { clientSecret: "contract-test-secret" } },
-    { method: "gcloud", fields: { configuration: "../outside" } },
-  ],
-  waitingSignIn: {
-    method: "oauth",
-    fields: {
-      clientId: "contract-test.apps.googleusercontent.com",
-      clientSecret: "contract-test-secret",
-    },
-  },
-  giveUpAfterMillis: 2_000,
-}
-
-const AZURE_OFFLINE: ContractScenarios = {
-  invalidSignIns: [
-    { method: "service_principal", fields: {} },
-    {
-      method: "service_principal",
-      fields: {
-        clientId: "00000000-0000-0000-0000-000000000001",
-        tenantId: "00000000-0000-0000-0000-000000000002",
-        clientSecret: "contract-test-secret",
-        clientCertificatePath: "/abs/path/cert.pem",
-      },
-    },
-    {
-      method: "service_principal",
-      fields: {
-        clientId: "00000000-0000-0000-0000-000000000001",
-        tenantId: "00000000-0000-0000-0000-000000000002",
-      },
-    },
-    { method: "cli", fields: { tenantId: "not a tenant" } },
-  ],
-  waitingSignIn: {
-    method: "device_code",
-    fields: { tenantId: "00000000-0000-0000-0000-000000000002" },
-  },
-  reach: {
-    level: "tenant",
-    id: "00000000-0000-0000-0000-000000000002",
-    notAnId: "not a tenant id",
-  },
-  giveUpAfterMillis: 2_000,
-}
-
-const OFFLINE: { readonly [plugin: string]: ContractScenarios } = {
-  aws: AWS_OFFLINE,
-  google: GOOGLE_OFFLINE,
-  azure: AZURE_OFFLINE,
-}
-
 const ScenariosFile = Schema.Struct({
   ...ContractScenarios.fields,
   environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   settings: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
+
+const contractOn = (
+  plugin: string,
+  binary: string,
+  sha256: string,
+  {
+    environment,
+    settings,
+    path: pathFor,
+    ...scenarios
+  }: typeof ScenariosFile.Type & { readonly path?: (root: string) => string },
+) =>
+  credentialProviderContract(`${plugin}, ${path.basename(binary)}`, {
+    scenarios,
+    open: subject(plugin, (binDir) => installBinary(binDir, plugin, binary, sha256), {
+      ...(environment === undefined ? {} : { environment }),
+      ...(settings === undefined ? {} : { settings }),
+      ...(pathFor === undefined ? {} : { path: pathFor }),
+    }),
+  })
 
 const binary = process.env["RUNBOOKS_CONTRACT_BINARY"]
 if (binary !== undefined) {
@@ -216,12 +142,15 @@ if (binary !== undefined) {
     throw new Error(
       `azure's waiting sign-in runs az: RUNBOOKS_CONTRACT_PATH must name the folder holding it. The case's PATH is ${CASE_PATH.join(path.delimiter)}.`,
     )
-  const { environment, settings, ...scenarios } = decoded as typeof ScenariosFile.Type
-  credentialProviderContract(`${plugin}, ${fileName}`, {
-    scenarios,
-    open: subject(plugin, (binDir) => installBinary(binDir, plugin, binary, sha256), {
-      ...(environment === undefined ? {} : { environment }),
-      ...(settings === undefined ? {} : { settings }),
-    }),
-  })
+  contractOn(plugin, binary, sha256, decoded as typeof ScenariosFile.Type)
+}
+
+if (PINNED) {
+  for (const pin of await credentialPins()) {
+    const { binary: file, sha256, scenarios } = pinnedPlugin(pin)
+    contractOn(pin.name, file, sha256, {
+      ...scenarios,
+      path: (root) => offlinePath(pin.name, root),
+    })
+  }
 }
