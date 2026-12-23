@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
 import {
   BlockId,
@@ -21,7 +21,10 @@ import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { DocumentBlock, EngineClient, SessionId } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
+import {
+  cloudFoundOnce,
+  testCredentialProviders,
+} from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -169,6 +172,7 @@ const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
   files: Record<string, string> = {},
+  providers = testCredentialProviders({}, []),
 ): Promise<A> => {
   const { echo, fill, runs, envs } = reader()
   const all = {
@@ -248,7 +252,7 @@ const withSession = <A>(
             processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
           }),
         ),
-        Effect.provide(testCredentialProviders({}, [])),
+        Effect.provide(providers),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(makeTestGitClient()),
@@ -1558,6 +1562,32 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
         expect(s.envs[0]?.filter((name) => name.startsWith("CLOUD_"))).toEqual([])
       }),
     )
+  })
+
+  it("gives a run none of the variables of a finished sign-in that only suggestFrom names, and all of them when envFrom names it", async () => {
+    for (const [props, names] of [
+      ['suggestFrom="signin"', []],
+      ['suggestFrom="signin" envFrom="signin"', ["CLOUD_TOKEN"]],
+    ] as const) {
+      const signedIn = Deferred.makeUnsafe<void>()
+      await withSession(
+        `<SignIn id="signin" />\n\n<Fill id="fill" ${props} />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(signedIn, undefined)
+            const signIn = { session: s.session, block: blockId("signin") }
+            yield* s.client.WaitForBlock({ ...signIn, timeoutMillis: 10_000 })
+            yield* s.client.ActOnCredential({ ...signIn, action: { _tag: "Confirm" } })
+            yield* s.client.WaitForBlock({ ...signIn, timeoutMillis: 10_000 })
+            expect((yield* s.status("signin"))?._tag).toBe("Done")
+            expect((yield* s.run("fill"))?._tag).toBe("Done")
+            expect(s.envs).toHaveLength(1)
+            expect(s.envs[0]?.filter((name) => name.startsWith("CLOUD_"))).toEqual([...names])
+          }),
+        {},
+        testCredentialProviders({ cloud: cloudFoundOnce(signedIn) }, []),
+      )
+    }
   })
 
   it("warns, as a setting that does nothing, of a field whose provider suggestFrom doesn't bind, at suggestFrom or at the block with none, and of a suggestFrom no field reads", async () => {
