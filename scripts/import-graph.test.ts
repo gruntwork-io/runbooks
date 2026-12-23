@@ -59,10 +59,16 @@ function loopsOf(
   files: ReadonlyArray<string>,
   graphOfFile: (file: string) => ImportGraph,
 ): string[] {
+  const read = new Map<string, ImportGraph>()
+  const graphAt = (file: string) => {
+    const graph = read.get(file) ?? graphOfFile(file)
+    read.set(file, graph)
+    return graph
+  }
   return files.flatMap((file) => {
-    const loaded = graphOfFile(file).files.filter(({ name }) => name !== file)
+    const loaded = graphAt(file).files.filter(({ name }) => name !== file)
     for (const other of loaded) {
-      const back = graphOfFile(other.name).files.find(({ name }) => name === file)
+      const back = graphAt(other.name).files.find(({ name }) => name === file)
       if (back !== undefined)
         return [[...other.via, other.name, ...back.via.slice(1), file].join(" -> ")]
     }
@@ -353,6 +359,10 @@ describe("each file of the window", () => {
       [...graphs.values()].flatMap((graph) => graph.modules.map(({ name }) => name)),
     )
     expect(Object.keys(WINDOW_MAY_LOAD).filter((name) => !loaded.has(name))).toEqual([])
+  })
+
+  it("loads no file of them that loads it in turn", () => {
+    expect(loopsOf(files, (file) => graphs.get(file) ?? importGraph(REPO, file))).toEqual([])
   })
 
   it("names no Node built-in", () => {

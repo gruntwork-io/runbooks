@@ -11,7 +11,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { FollowingContext, followingOf } = await import("./following.ts")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { NextStep } = await import("./nextStep.tsx")
 const { ProgressCount, useProgress } = await import("./progress.tsx")
 

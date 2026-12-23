@@ -17,7 +17,7 @@ import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { buttonVariants } = await import("@runbooks/ui/button")
 const { cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")

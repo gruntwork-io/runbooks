@@ -12,7 +12,6 @@ import {
 } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { findOpens } from "./find/matches.ts"
-import { BlockFrame } from "./frame.tsx"
 import { NO_TICKS, useInstructionMode, useShownViews, useTicking } from "./following.ts"
 import { FootnoteLink, PlaceLink, Unlinked } from "./links/placeLink.tsx"
 import { footnoteId, textOf } from "./palette/sections.ts"
@@ -250,7 +249,16 @@ interface Definition {
   readonly title?: string | null
 }
 
+type Frame = (props: {
+  readonly block: DocumentView["blocks"][number]
+  readonly runbook: string
+  readonly session: string
+  readonly onPage: ReadonlySet<string>
+  readonly children: ReactNode
+}) => ReactNode
+
 interface Walk {
+  readonly Frame: Frame | undefined
   readonly blocks: DocumentView["blocks"]
   readonly definitions: ReadonlyMap<string, Definition>
   /** The footnotes of a text that isn't the runbook's own, such as a field's description. */
@@ -317,8 +325,14 @@ function frameKeysOf(blocks: DocumentView["blocks"]): Walk["frameKeys"] {
   return keys
 }
 
-interface MarkdownProps {
-  readonly document: Pick<DocumentView, "tree" | "blocks">
+type Drawn =
+  | {
+      readonly document: Pick<DocumentView, "tree"> & { readonly blocks: readonly [] }
+      readonly Frame?: never
+    }
+  | { readonly document: Pick<DocumentView, "tree" | "blocks">; readonly Frame: Frame }
+
+export type MarkdownProps = Drawn & {
   readonly runbook: string
   readonly session: string
   readonly page?: ((index: number, frame: ReactNode, key: Key) => ReactNode) | undefined
@@ -334,6 +348,7 @@ const NO_TICK = () => {}
 
 export function drawMarkdown({
   document,
+  Frame,
   runbook,
   session,
   page,
@@ -348,6 +363,7 @@ export function drawMarkdown({
   readonly onTick?: Walk["onTick"]
 }) {
   const walk: Walk = {
+    Frame,
     blocks: document.blocks,
     definitions: definitionsIn(document.tree),
     ownNotes: NO_NOTES,
@@ -382,6 +398,7 @@ export function InlineMarkdown({
   readonly session: string
 }) {
   const walk: Walk = {
+    Frame: undefined,
     blocks: [],
     definitions: definitionsIn(tree),
     ownNotes: notesIn(tree),
@@ -405,6 +422,7 @@ export function CodeMarkdown({
   readonly inline?: boolean
 }) {
   const walk: Walk = {
+    Frame: undefined,
     blocks: [],
     definitions: definitionsIn(tree),
     ownNotes: NO_NOTES,
@@ -553,10 +571,16 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
       return element(tree, part.name, part.props, key, walk)
     case "block": {
       const block = walk.blocks[part.index]
-      if (block === undefined || walk.runbook === undefined || walk.session === undefined)
+      const { Frame } = walk
+      if (
+        block === undefined ||
+        Frame === undefined ||
+        walk.runbook === undefined ||
+        walk.session === undefined
+      )
         return <Fragment key={key}>{children(tree, walk)}</Fragment>
       return (
-        <BlockFrame
+        <Frame
           key={walk.frameKeys.get(part.index) ?? key}
           block={block}
           runbook={walk.runbook}
@@ -564,7 +588,7 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
           onPage={walk.framed}
         >
           {children(tree, walk)}
-        </BlockFrame>
+        </Frame>
       )
     }
     case "unknown":

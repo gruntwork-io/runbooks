@@ -21,7 +21,7 @@ afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { FollowingContext } = await import("./following.ts")
 const { useOptions } = await import("./fieldSlots.tsx")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { ViewsContext } = await import("./frame.tsx")
 afterEach(cleanup)
 

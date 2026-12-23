@@ -8,7 +8,7 @@ afterAll(uninstall)
 const { act, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { IssuesBar } = await import("./issues.tsx")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 
 afterEach(() => cleanup())
 

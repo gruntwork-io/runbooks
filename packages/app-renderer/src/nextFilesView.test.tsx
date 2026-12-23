@@ -29,7 +29,7 @@ import { SETTINGS } from "./test-utils/settings.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { updateOffer } = await import("./nextFilesView.tsx")
 const { cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
