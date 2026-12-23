@@ -987,13 +987,13 @@ describe("the MCP tools", () => {
         get_session: summary,
         open_session: summary,
         get_document: {
-          Span: 8,
-          Index: 9,
+          Span: 9,
+          Index: 11,
           MarkdownTrees: 5,
           ShowCondition: 2,
           Effects: 2,
           Page: 2,
-          ConfigErrors: 3,
+          ConfigErrors: 4,
         },
       }
       for (const [name, ids] of Object.entries(held)) {

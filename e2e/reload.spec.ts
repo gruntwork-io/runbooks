@@ -873,7 +873,7 @@ test.describe("Reload keeps your place", () => {
       await page.getByRole("menuitem", { name: "Switch Session…" }).click()
       await page
         .getByRole("dialog", { name: "Sessions" })
-        .getByRole("button", { name: new RegExp(`^${first}`) })
+        .locator(".sessions-row-open", { hasText: first })
         .click()
       await expect(name).toHaveText(first)
       await expect(barOf(page)).toContainText("Chapter 1 of 5")

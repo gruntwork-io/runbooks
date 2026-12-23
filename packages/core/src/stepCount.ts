@@ -8,7 +8,10 @@ import type {
 } from "./engine/protocol.ts"
 import { bugInRunbooksError } from "./errors/bug.ts"
 
-type Shown = BlockSummary | BlockView
+type Shown = Pick<BlockSummary | BlockView, "class"> & {
+  readonly status?: BlockStatus | undefined
+  readonly markedDone?: boolean | undefined
+}
 
 export function statusOf(shown: Shown | undefined): BlockStatus | undefined {
   if (shown === undefined) return undefined
@@ -20,7 +23,7 @@ export function statusOf(shown: Shown | undefined): BlockStatus | undefined {
     case "credential":
       return shown.status
     default: {
-      const unhandled: never = shown
+      const unhandled: never = shown.class
       throw bugInRunbooksError(`no status of ${JSON.stringify(unhandled)}`)
     }
   }

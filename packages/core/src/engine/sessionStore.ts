@@ -28,10 +28,12 @@ import {
   LIMITS,
   LogLine,
   type NotSaved,
+  type Origin,
   type ResumeProblem,
   type Resumed,
   SessionId,
   SessionsUnreadable,
+  StepProgress,
 } from "./protocol.ts"
 
 export const SAVED_SESSION_VERSION = 2
@@ -135,6 +137,12 @@ export const reviewedOf = (saved: SavedReview): ReadonlyMap<string, Seen> =>
 
 export const SavedTicks = Schema.Struct({ ticks: Schema.Record(TickKey, Schema.Boolean) })
 export type SavedTicks = typeof SavedTicks.Type
+
+export const SavedOverview = Schema.Struct({
+  title: Schema.optionalKey(Schema.String),
+  progress: Schema.optionalKey(StepProgress),
+})
+export type SavedOverview = typeof SavedOverview.Type
 
 export const SavedOutputs = Schema.Array(
   Schema.Struct({ key: Schema.String, value: Schema.String, sensitive: Schema.Boolean }),
@@ -292,6 +300,7 @@ export type Saved =
   | { readonly kind: "credential"; readonly payload: SavedCredential }
   | { readonly kind: "review"; readonly payload: SavedReview }
   | { readonly kind: "ticks"; readonly payload: SavedTicks }
+  | { readonly kind: "overview"; readonly payload: SavedOverview }
 export type SavedKind = Saved["kind"]
 
 const jsonOf = <S extends Schema.Top>(schema: S) =>
@@ -305,6 +314,7 @@ const ownedJson = jsonOf(SavedOwned)
 const credentialJson = jsonOf(SavedCredential)
 const reviewJson = jsonOf(SavedReview)
 const ticksJson = jsonOf(SavedTicks)
+const overviewJson = jsonOf(SavedOverview)
 
 function encodePayload(saved: Saved): string {
   switch (saved.kind) {
@@ -324,6 +334,8 @@ function encodePayload(saved: Saved): string {
       return Schema.encodeSync(reviewJson)(saved.payload)
     case "ticks":
       return Schema.encodeSync(ticksJson)(saved.payload)
+    case "overview":
+      return Schema.encodeSync(overviewJson)(saved.payload)
   }
 }
 
@@ -366,6 +378,11 @@ function decodePayload(kind: string, json: string): Option.Option<Saved> {
       }))
     case "ticks":
       return Option.map(Schema.decodeUnknownOption(ticksJson)(json), (payload): Saved => ({
+        kind,
+        payload,
+      }))
+    case "overview":
+      return Option.map(Schema.decodeUnknownOption(overviewJson)(json), (payload): Saved => ({
         kind,
         payload,
       }))
@@ -435,6 +452,13 @@ export function savedTicksIn(saved: SavedSession): ReadonlyMap<TickKey, boolean>
   return new Map()
 }
 
+export function savedOverviewIn(saved: SavedSession): SavedOverview {
+  for (const { block, content } of saved.events)
+    if (block === SESSION_STATES && content._tag === "Read" && content.saved.kind === "overview")
+      return content.saved.payload
+  return {}
+}
+
 export function savedTicksOf(ticks: ReadonlyMap<TickKey, boolean>): SavedTicks {
   return { ticks: Object.fromEntries(ticks) }
 }
@@ -447,6 +471,7 @@ export interface Resume {
   readonly owned: ReadonlyMap<BlockId, SavedOwned>
   readonly credentials: ReadonlyMap<BlockId, SavedCredential>
   readonly ticks: ReadonlyMap<TickKey, boolean>
+  readonly overview: SavedOverview
   readonly ownedAlone: ReadonlyMap<BlockId, SavedOwned>
   readonly resumed: Resumed
 }
@@ -550,6 +575,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
         break
       case "review":
       case "ticks":
+      case "overview":
         break
     }
   }
@@ -585,6 +611,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
     owned,
     credentials,
     ticks: savedTicksIn(saved),
+    overview: savedOverviewIn(saved),
     ownedAlone: new Map(Array.from(owned).filter(([block]) => !ran.has(block))),
     resumed: {
       lastUsed: DateTime.makeUnsafe(saved.usedAt),
@@ -615,6 +642,8 @@ export interface SessionSaver {
   ) => Effect.Effect<void, SessionDatabaseError>
   readonly review: (saved: SavedReview) => Effect.Effect<SaveOutcome, SessionDatabaseError>
   readonly ticks: (saved: SavedTicks) => Effect.Effect<SaveOutcome, SessionDatabaseError>
+  /** One that can't be encrypted now is deleted: an older one may count steps since lost. */
+  readonly overview: (saved: SavedOverview) => Effect.Effect<SaveOutcome, SessionDatabaseError>
   readonly trust: (hash: ContentHash) => Effect.Effect<void, SessionDatabaseError>
   readonly untrust: Effect.Effect<void, SessionDatabaseError>
   readonly runbookChanged: (hash: ContentHash) => Effect.Effect<void>
@@ -635,6 +664,7 @@ export interface SessionStoreShape {
     readonly firstSequence: number
     readonly finishedAt?: Option.Option<number>
     readonly launchedFrom?: Option.Option<string>
+    readonly opener: Origin
   }) => Effect.Effect<SessionSaver>
   readonly expired: Effect.Effect<ReadonlyArray<SessionId>>
   readonly forget: (id: SessionId) => Effect.Effect<void, SessionDatabaseError>
@@ -652,6 +682,10 @@ export interface SessionStoreShape {
   readonly saved: (
     id: SessionId,
   ) => Effect.Effect<Option.Option<SavedSession>, SessionDatabaseError>
+  /** A session whose overview can't be read is left out. */
+  readonly overviews: (
+    ids: ReadonlyArray<SessionId>,
+  ) => Effect.Effect<ReadonlyMap<string, SavedOverview>>
   readonly rememberedTrust: (runbook: string) => Effect.Effect<Option.Option<DocumentHash>>
   readonly rememberTrust: (runbook: string, hash: DocumentHash) => Effect.Effect<boolean>
   readonly forgetTrust: (runbook: string) => Effect.Effect<void, SessionDatabaseError>
@@ -776,6 +810,7 @@ const make = Effect.gen(function* () {
     firstSequence,
     finishedAt = Option.none(),
     launchedFrom = Option.none(),
+    opener,
   }) =>
     Effect.gen(function* () {
       let row: SessionRow = {
@@ -809,7 +844,8 @@ const make = Effect.gen(function* () {
       const drop = (block: string, kind: SavedKind) => db.deleteEvent(id, block, kind)
 
       if (locked) yield* warnUnencrypted
-      else yield* db.deleteEvent(id, SESSION_STATES, UNSAVED_KIND).pipe(Effect.catch(logStoreError))
+      else if (opener === "person")
+        yield* db.deleteEvent(id, SESSION_STATES, UNSAVED_KIND).pipe(Effect.catch(logStoreError))
 
       let markedUnsaved = false
       const markUnsaved = Effect.suspend(() =>
@@ -881,6 +917,14 @@ const make = Effect.gen(function* () {
           Object.keys(saved.ticks).length === 0
             ? Effect.as(drop(SESSION_STATES, "ticks"), "saved" as const)
             : put(SESSION_STATES, { kind: "ticks", payload: saved }, {}),
+        overview: (saved) =>
+          Object.keys(saved).length === 0
+            ? Effect.as(drop(SESSION_STATES, "overview"), "saved" as const)
+            : put(SESSION_STATES, { kind: "overview", payload: saved }, {}).pipe(
+                Effect.tap((outcome) =>
+                  outcome === "locked" ? drop(SESSION_STATES, "overview") : Effect.void,
+                ),
+              ),
         trust: (hash) => changeRow((saved) => ({ ...saved, trusted: Option.some(hash) })),
         untrust: rowWrites.withPermit(
           Effect.suspend(() => {
@@ -977,6 +1021,21 @@ const make = Effect.gen(function* () {
         ),
       )
 
+  const overviews: SessionStoreShape["overviews"] = (ids) =>
+    db.eventsOf(ids, SESSION_STATES, "overview").pipe(
+      Effect.flatMap((rows) =>
+        Effect.forEach(rows, (row) =>
+          Effect.map(readEvent(row), ({ content }) =>
+            content._tag === "Read" && content.saved.kind === "overview"
+              ? [[row.session, content.saved.payload] as const]
+              : [],
+          ),
+        ),
+      ),
+      Effect.map((found) => new Map(found.flat())),
+      Effect.catch((error) => Effect.as(logStoreError(error), new Map<string, SavedOverview>())),
+    )
+
   const rememberedTrust: SessionStoreShape["rememberedTrust"] = (runbook) =>
     db.rememberedTrust(runbook).pipe(
       Effect.flatMap((row): Effect.Effect<Option.Option<DocumentHash>> => {
@@ -1020,6 +1079,7 @@ const make = Effect.gen(function* () {
     find,
     lastLaunched,
     saved,
+    overviews,
     rememberedTrust,
     rememberTrust,
     forgetTrust: db.forgetTrust,
@@ -1044,6 +1104,7 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
       forsake: () => Effect.void,
       review: () => Effect.succeed("saved" as const),
       ticks: () => Effect.succeed("saved" as const),
+      overview: () => Effect.succeed("saved" as const),
       trust: () => Effect.void,
       untrust: Effect.void,
       runbookChanged: () => Effect.void,
@@ -1059,6 +1120,7 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
   find: () => Effect.succeedNone,
   lastLaunched: () => Effect.succeedNone,
   saved: () => Effect.succeedNone,
+  overviews: () => Effect.succeed(new Map()),
   rememberedTrust: () => Effect.succeedNone,
   rememberTrust: () => Effect.succeed(false),
   forgetTrust: () => Effect.void,

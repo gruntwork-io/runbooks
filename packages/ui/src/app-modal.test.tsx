@@ -282,7 +282,11 @@ describe("a key held as a dialog moves the focus", () => {
 
 describe("a dialog's scroll box", () => {
   const BOX = '[data-slot="dialog-body"]'
-  const shown = (props: { readonly ownLayout?: boolean; readonly bodyClassName?: string }) => {
+  const shown = (props: {
+    readonly ownLayout?: boolean
+    readonly bodyClassName?: string
+    readonly footer?: React.ReactNode
+  }) => {
     render(
       <AppModal onClose={() => {}} aria-describedby={undefined} {...props}>
         <DialogTitle>Settings</DialogTitle>
@@ -307,6 +311,24 @@ describe("a dialog's scroll box", () => {
     expect(document.activeElement).toBe(button("First"))
     await user.tab()
     expect(document.activeElement).toBe(close)
+  })
+
+  it("leaves a footer under it, between the content and the close button in the Tab order", async () => {
+    const content = shown({ footer: <button type="button">Done</button> })
+    const box = content.querySelector(BOX)!
+    expect(box.contains(button("Done"))).toBe(false)
+    expect(box.nextElementSibling?.contains(button("Done"))).toBe(true)
+
+    const user = userEvent.setup()
+    await settle()
+    await user.tab()
+    expect(document.activeElement).toBe(button("Done"))
+    await user.tab()
+    expect(document.activeElement).toBe(button("Close"))
+  })
+
+  it("draws nothing under it in a dialog with no footer", () => {
+    expect(shown({}).querySelector(BOX)?.nextElementSibling).toBeNull()
   })
 
   it("is left out of a dialog that lays itself out", () => {

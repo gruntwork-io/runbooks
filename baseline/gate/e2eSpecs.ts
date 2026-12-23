@@ -817,7 +817,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/sessions.spec.ts",
         test: "runs scripts in a directory of the session's own, and resumes it on the next launch",
-        asserts: "await expect(second.page.getByText(`Resumed session ${name}`)).toBeVisible()",
+        asserts:
+          "await expect(second.page.getByText(`Resumed session ${name}`, { exact: true })).toBeVisible()",
       },
       {
         file: "e2e/sessions.spec.ts",
@@ -857,8 +858,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/sessions.spec.ts",
         test: "finishing the runbook ends its session: the next launch starts a new one, which can switch back",
-        asserts:
-          "await expect(second.page.getByText(/You finished this runbook in it/)).toBeVisible()",
+        asserts: [
+          'await expect(second.page.locator(".session-notice")).toContainText(',
+          "/Last used .+\\. 2 of 4 steps done\\. You finished this runbook .+\\. Next time you open it, it starts a new session\\./,",
+          ")",
+        ].join("\n"),
       },
       {
         file: "e2e/sessions.spec.ts",

@@ -13,7 +13,7 @@ import { ignoreHeldKey } from "../heldKey.ts"
 import { ScriptText } from "../scriptText.tsx"
 import { ago } from "./ago.ts"
 import type { SessionRequests } from "./requests.ts"
-import { listing, resuming } from "./savedSessions.ts"
+import { listingRecent, resuming } from "./savedSessions.ts"
 
 type Listed =
   | { readonly _tag: "Loading" }
@@ -25,6 +25,18 @@ type Listed =
   | { readonly _tag: "Said"; readonly message: string }
 
 const ROWS = ".welcome-recent button"
+
+/** A list read again has no titles until its details come, so the rows keep the ones shown. */
+const keepingTitles = (
+  plain: ReadonlyArray<SavedSessionSummary>,
+  shown: ReadonlyArray<SavedSessionSummary>,
+): ReadonlyArray<SavedSessionSummary> => {
+  const titles = new Map(shown.map(({ session, title }) => [session, title]))
+  return plain.map((each) => {
+    const title = each.title ?? titles.get(each.session)
+    return title === undefined ? each : { ...each, title }
+  })
+}
 
 export const recentPlaceOf = (element: Element | null): number | undefined => {
   const at = [...document.querySelectorAll(ROWS)].findIndex((row) => row === element)
@@ -62,15 +74,17 @@ export function RecentSessionsList({
   useEffect(() => {
     const read = () =>
       Effect.runFork(
-        Effect.flatMap(listing(engine), (result) =>
-          Effect.sync(() => {
-            const now = Date.now()
-            setListed((before) => {
-              if (!("_tag" in result)) return { _tag: "Listed", sessions: result.sessions, now }
-              return before._tag === "Listed" ? before : result
-            })
-          }),
-        ),
+        listingRecent(engine, (result, plain) => {
+          const now = Date.now()
+          setListed((before) => {
+            if ("_tag" in result) return before._tag === "Listed" ? before : result
+            const sessions =
+              plain && before._tag === "Listed"
+                ? keepingTitles(result.sessions, before.sessions)
+                : result.sessions
+            return { _tag: "Listed", sessions, now }
+          })
+        }),
       )
     let fiber = read()
     const unlisten = requests.onSessionDeleted((deleted) => {
@@ -121,25 +135,28 @@ export function RecentSessionsList({
     <section className="welcome-recent" aria-labelledby="welcome-recent-heading">
       <h2 id="welcome-recent-heading">Recent sessions</h2>
       <ul>
-        {recent.map((session) => (
-          <li key={session.session} data-session={session.session}>
-            <button
-              type="button"
-              disabled={opening !== undefined}
-              title={`${markedOneLine(runbookNameOf(session.path))} (${session.name})\n${markedOneLine(session.path)}`}
-              onClick={() => open(session)}
-            >
-              <Clock aria-hidden />
-              <span className="welcome-recent-name">
-                <ScriptText text={runbookNameOf(session.path)} oneLine />
-                <span>{` (${session.name})`}</span>
-              </span>
-              <span className="welcome-recent-used">
-                {ago(DateTime.toEpochMillis(session.usedAt), listed.now)}
-              </span>
-            </button>
-          </li>
-        ))}
+        {recent.map((session) => {
+          const title = session.title ?? runbookNameOf(session.path)
+          return (
+            <li key={session.session} data-session={session.session}>
+              <button
+                type="button"
+                disabled={opening !== undefined}
+                title={`${markedOneLine(title)} (${session.name})\n${markedOneLine(session.path)}`}
+                onClick={() => open(session)}
+              >
+                <Clock aria-hidden />
+                <span className="welcome-recent-name">
+                  <ScriptText text={title} oneLine />
+                  <span>{` (${session.name})`}</span>
+                </span>
+                <span className="welcome-recent-used">
+                  {ago(DateTime.toEpochMillis(session.usedAt), listed.now)}
+                </span>
+              </button>
+            </li>
+          )
+        })}
       </ul>
       {said === undefined ? null : (
         <p role="alert" className="welcome-said">

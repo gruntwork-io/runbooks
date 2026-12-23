@@ -31,7 +31,7 @@ export function useProgress(opened: DocumentView): StepCount {
   return countSteps(document, views, (index) => shown?.get(index)?.hidden === true, instructionMode)
 }
 
-const progressText = ({ done, total }: StepCount) =>
+export const progressText = ({ done, total }: Pick<StepCount, "done" | "total">) =>
   `${done} of ${total} ${total === 1 ? "step" : "steps"} done`
 
 const cantRunText = ({ cantRun }: StepCount) => `${cantRun} can't run`

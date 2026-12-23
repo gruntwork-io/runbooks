@@ -2394,7 +2394,7 @@ const everyCommand = (agent: EngineClient, view: SessionView) => {
     TrustSession: agent.TrustSession({ session, hash: view.trust.hash, remember: true }),
     ForgetTrust: agent.ForgetTrust({ session }),
     RenameSession: agent.RenameSession({ session, name: "agent-session" }),
-    ListSavedSessions: agent.ListSavedSessions(),
+    ListSavedSessions: agent.ListSavedSessions({ details: true }),
     LaunchRunbook: agent.LaunchRunbook({}),
     GetSessionFolder: agent.GetSessionFolder({ session }),
     OpenSessionFolder: agent.OpenSessionFolder({ session }),

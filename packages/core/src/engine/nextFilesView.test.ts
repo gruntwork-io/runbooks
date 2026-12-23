@@ -5736,6 +5736,24 @@ describe("auto-accept", () => {
       expect<unknown>(await marksAfterChange(machine)).toEqual(marked("untracked", "wasThere"))
     })
 
+    it.each(["Done", "Reset"])(
+      "takes no file past a %s run's cut list for one that was there",
+      async (tag) => {
+        const machine = machineOf(RUNBOOK_TEXT)
+        await opening(machine, generate)
+        for (const row of machine.database.events()) {
+          if (row.block !== "gen") continue
+          if (row.kind === "owned") machine.database.drop(row)
+          if (row.kind !== "run") continue
+          const run = JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))
+          const files = run.files.filter(({ path }: { path: string }) => path.endsWith("main.txt"))
+          const cut = { ...run, _tag: tag, files, filesTruncated: true }
+          machine.database.put({ ...row, payload: testCiphertext(JSON.stringify(cut)) })
+        }
+        expect<unknown>(await marksAfterChange(machine)).toEqual(marked("untracked"))
+      },
+    )
+
     it.each([
       ["is of an older version", { version: 1 }],
       ["was saved before its script changed", { runbookHash: "another" }],
@@ -6089,7 +6107,8 @@ describe("auto-accept", () => {
         },
         stop: Effect.sync(() => {
           left = writes
-          database.refuseEvent(() => {
+          database.refuseEvent((row) => {
+            if (row.kind === "overview") return false
             left -= 1
             if (left === 0) {
               database.failing.add("putEvent")

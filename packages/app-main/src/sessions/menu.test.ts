@@ -125,6 +125,14 @@ describe("the Open Recent submenu", () => {
     ])
   })
 
+  it("lists a session with a title under it, its invisible characters marked and its ampersand doubled", () => {
+    const recent = [
+      { ...session("brave-badger", "/work/deploy/runbook.mdx"), title: "Build\u200B & ship" },
+    ]
+    const items = submenu("linux", { recent, openRecent: () => {} })
+    expect(items.map((item) => item.label)).toEqual(["Build[U+200B] && ship (brave-badger)"])
+  })
+
   it("opens the session of the item that was clicked", () => {
     const opened: string[] = []
     const first = session("brave-badger", "/work/deploy/runbook.mdx")

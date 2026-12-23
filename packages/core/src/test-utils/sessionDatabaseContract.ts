@@ -457,6 +457,30 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
       })
     })
 
+    it("reads the named sessions' events of one block and kind, and no others", async () => {
+      const read = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          for (const id of ["s1", "s2", "s3", "s4"]) yield* db.putSession(session(id))
+          yield* db.putEvent(event("s1", "", "overview", { payload: Uint8Array.of(1) }))
+          yield* db.putEvent(event("s1", "", "ticks"))
+          yield* db.putEvent(event("s1", "a", "overview"))
+          yield* db.putEvent(event("s2", "", "ticks"))
+          yield* db.putEvent(event("s3", "", "overview", { payload: Uint8Array.of(3) }))
+          yield* db.putEvent(event("s4", "", "overview"))
+          return {
+            found: yield* db.eventsOf(["s1", "s2", "s3", "none"], "", "overview"),
+            none: yield* db.eventsOf([], "", "overview"),
+          }
+        }),
+      )
+      expect([...read.found].sort((a, b) => a.session.localeCompare(b.session))).toEqual([
+        event("s1", "", "overview", { payload: Uint8Array.of(1) }),
+        event("s3", "", "overview", { payload: Uint8Array.of(3) }),
+      ])
+      expect(read.none).toEqual([])
+    })
+
     it(`reads at most ${MAX_SESSION_EVENTS} of a session's events`, async () => {
       const read = await withDatabase(
         Effect.gen(function* () {
