@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, labelsOf } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
@@ -34,6 +38,7 @@ import type {
 } from "@runbooks/core/services/ForgeClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { propsOf } from "@runbooks/core/test-utils/blockNode"
+import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
@@ -2367,6 +2372,64 @@ describe("GitPullRequest's run", () => {
     expect(replaced.failure).toBeUndefined()
     expect(replaced.steps.slice(0, 3)).toEqual(["delete add-vpc", "stage", "branch add-vpc"])
     expect(replaced.logs).toContain("Deleting the local branch add-vpc…")
+  })
+
+  const branchThereFailure = async (branch: string, current = "main") => {
+    const repo: Repo = { ...github(), current, branches: new Set(["main", branch]) }
+    const result = await run({}, { repo }, { values: { branchName: branch } })
+    return result.failure ?? ""
+  }
+
+  it("gives the command that checks out a branch of a usual name, and names it as it is written", async () => {
+    expect(await branchThereFailure("feature/x-1", "release/2.0")).toStartWith(
+      "feature/x-1 is already a branch in the repository, which is on release/2.0. To add changes to the pull request open from feature/x-1, as Git Push does, check out feature/x-1 in the repository (git switch feature/x-1), then run this block again.",
+    )
+  })
+
+  for (const shell of PASTE_SHELLS)
+    it.skipIf(spawnSync("sh", ["-c", `command -v ${shell}`]).status !== 0)(
+      `gives a command that runs git switch alone, with the branch as one word, in ${shell}`,
+      async () => {
+        for (const branch of ["a;b", "a|b", "a&b", "a$(b)", "a`b`", "a'b;b", "#b"]) {
+          const failure = await branchThereFailure(branch)
+          const command = /in the repository \((git switch .*)\), then run/.exec(failure)?.[1]
+          const home = mkdtempSync(join(tmpdir(), "git-switch-"))
+          try {
+            const bin = join(home, "bin")
+            mkdirSync(bin)
+            for (const name of ["git", "b"])
+              writeFileSync(
+                join(bin, name),
+                `#!/bin/sh\nprintf '%s\\0' ${name} "$@" >> "$HOME/ran"\n`,
+                { mode: 0o755 },
+              )
+            const proc = spawnSync(shell, ["-c", command ?? "exit 1"], {
+              cwd: home,
+              env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+            })
+            expect([branch, proc.status]).toEqual([branch, 0])
+            expect(readFileSync(join(home, "ran"), "utf8").split("\0")).toEqual([
+              "git",
+              "switch",
+              branch,
+              "",
+            ])
+          } finally {
+            rmSync(home, { recursive: true, force: true })
+          }
+        }
+      },
+    )
+
+  it("gives no command for a branch that holds a character nobody sees, and shows each by its code point", async () => {
+    const override = String.fromCodePoint(0x202e)
+    const failure = await branchThereFailure(`a${override}b`, `main${override}`)
+    expect(failure).toStartWith(
+      "a<U+202E>b is already a branch in the repository, which is on main<U+202E>. To add changes to the pull request open from a<U+202E>b, as Git Push does, check out a<U+202E>b in the repository, then run this block again.",
+    )
+    expect(failure).toContain("to delete a<U+202E>b first")
+    expect(failure).not.toContain("git switch")
+    expect(failure).not.toContain(override)
   })
 
   it("asks git through GitClient alone, so no git it runs gets the run's GITHUB_TOKEN", async () => {
