@@ -23,7 +23,7 @@ const { FollowingContext } = await import("./following.ts")
 const { ViewsContext } = await import("./frame.tsx")
 const { BlockLink } = await import("./blockLink.tsx")
 const { Runbook } = await import("./runbook.tsx")
-const { RunbookTitle, TitleBar } = await import("./titleBar.tsx")
+const { RunbookTitle } = await import("./titleBar.tsx")
 const { makeSessionRequests } = await import("./sessions/requests.ts")
 const { agentAccessOf } = await import("./agentAccess/control.ts")
 const { pageSources } = await import("./pageSources.ts")
@@ -76,11 +76,12 @@ const part = (index: number, title: string) => ({
   title,
   page: { noun: "part" },
 })
-const step = (index: number, id: string) => ({
+const step = (index: number, id: string, title?: string) => ({
   ...configured(index, "Step"),
   class: "task",
   id,
   step: true,
+  ...(title === undefined ? {} : { title }),
 })
 
 const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
@@ -96,7 +97,7 @@ const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
     ],
   },
   blocks: [
-    step(0, "check"),
+    step(0, "check", "Check the tools"),
     part(1, "One"),
     step(2, "configure"),
     part(3, "Two"),
@@ -112,7 +113,8 @@ const Drawn: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
 
 async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
   const live = makeLiveStore()
-  live.set({ blocks: new Map(), document: DOCUMENT, shown })
+  const trust = { trusted: true, hash: DOCUMENT.hash } as const
+  live.set({ blocks: new Map(), document: DOCUMENT, shown, trust })
   const following: Following = {
     live,
     settings: makeSettingsStore(undefined),
@@ -155,14 +157,13 @@ async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
   render(
     <WindowCommandsContext value={commands}>
       <FollowingContext value={following}>
-        <TitleBar commands={commands}>
-          <RunbookTitle
-            engine={engine}
-            session={session}
-            document={DOCUMENT}
-            requests={makeSessionRequests()}
-          />
-        </TitleBar>
+        <RunbookTitle
+          commands={commands}
+          engine={engine}
+          session={session}
+          document={DOCUMENT}
+          requests={makeSessionRequests()}
+        />
         <ViewsContext value={{ Part: Drawn, Step: Drawn }}>
           <Runbook session={session} document={DOCUMENT} />
         </ViewsContext>
@@ -176,7 +177,7 @@ async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
 }
 
 const regions = () =>
-  screen.queryAllByRole("status").filter((status) => status.closest(".title-bar-center") !== null)
+  screen.queryAllByRole("status").filter((status) => status.parentElement?.tagName === "HEADER")
 
 const said = () => regions().map((status) => status.textContent)
 
@@ -188,21 +189,29 @@ function jumpTo(commands: Awaited<ReturnType<typeof page>>["commands"], text: st
 }
 
 const heard = async (words: string) => {
-  await screen.findByText(words, { selector: ".title-bar-center [role='status']" })
+  await screen.findByText(words, { selector: "header > [role='status']" })
   expect(said()).toEqual([words])
 }
 
 describe("the step count, after a jump", () => {
   it("has its status region from the start, empty, before any jump", async () => {
     await page()
-    expect(screen.getByTestId("runbook-progress-count").textContent).toBe("0 of 4 steps done")
+    expect(
+      screen.getByTestId("runbook-progress-count").querySelector(".sr-only")?.textContent,
+    ).toBe("0 of 4 steps done")
     expect(said()).toEqual([""])
   })
 
   it("says where its own click went: at the step", async () => {
     await page()
-    await userEvent.setup().click(screen.getByTestId("runbook-progress-count"))
-    await heard("At step 1 of 4")
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Go to next step/ }))
+    await heard("At step 1 of 4: Check the tools")
+  })
+
+  it("names a step it lands on by the title the runbook's values give it", async () => {
+    await page(new Map([[0, { index: 0, title: "Check the\u202etools of prod" }]]))
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Go to next step/ }))
+    await heard("At step 1 of 4: Check the[U+202E]tools of prod")
   })
 
   it("says where Jump to section went: before the step the section leads to, or after the last", async () => {
@@ -219,7 +228,9 @@ describe("the step count, after a jump", () => {
     await page()
     const user = userEvent.setup()
     await user.click(
-      within(screen.getByRole("navigation", { name: "Part pages" })).getByRole("button"),
+      within(screen.getByRole("navigation", { name: "Previous and next part" })).getByRole(
+        "button",
+      ),
     )
     await screen.findByText("Part 2 of 2")
     await heard("Before step 3 of 4")
@@ -230,12 +241,14 @@ describe("the step count, after a jump", () => {
     await userEvent
       .setup()
       .click(within(screen.getByRole("navigation", { name: "Links" })).getByRole("link"))
-    await heard("At step 4 of 4")
+    await heard("At step 4 of 4: verify")
   })
 
   it("counts only the steps the engine shows: a step a ShowWhen hides is in neither number", async () => {
     const { commands } = await page(new Map([[0, { index: 0, hidden: true }]]))
-    expect(screen.getByTestId("runbook-progress-count").textContent).toBe("0 of 3 steps done")
+    expect(
+      screen.getByTestId("runbook-progress-count").querySelector(".sr-only")?.textContent,
+    ).toBe("0 of 3 steps done")
     jumpTo(commands, "Start")
     await heard("Before step 1 of 3")
     jumpTo(commands, "End")

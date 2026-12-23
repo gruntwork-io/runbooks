@@ -16,6 +16,9 @@ import {
   dialogPicks,
   sizeWindow,
   openFileEvent,
+  chooseInSessionMenu,
+  copiedBy,
+  standInForClipboard,
 } from "./fixtures.ts"
 
 const RUNBOOK = `# Session runbook
@@ -164,7 +167,7 @@ test.describe("Saved sessions", () => {
   }
 
   function sessionButton(dialog: Locator, name: string) {
-    return dialog.getByRole("button", { name: new RegExp(`^${name}`) })
+    return dialog.locator(".sessions-row-open", { hasText: name })
   }
 
   async function resetFromMenu(launched: Launched) {
@@ -172,7 +175,7 @@ test.describe("Saved sessions", () => {
       launched.app,
       ({ Menu }) => {
         const item = Menu.getApplicationMenu()?.getMenuItemById("reset-session")
-        if (!item) throw new Error("no Reset Session menu item")
+        if (!item) throw new Error("no Start New Session menu item")
         item.click()
       },
       undefined,
@@ -189,16 +192,16 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(first.page)
       name = await sessionName(first.page)
-      await expect(first.page).toHaveTitle(`${name} - runbook - Gruntwork Runbooks`)
+      await expect(first.page).toHaveTitle(`runbook (${name}) - Gruntwork Runbooks`)
       await expect(first.page.getByText(/^Resumed session/)).toHaveCount(0)
       sessionDir = await showSession(first.page, "unset")
       expect(path.dirname(sessionDir)).toBe(sessionDirs)
-      const folderButton = first.page.getByRole("button", { name: "Open session directory" })
-      await expect(folderButton).toHaveAttribute("title", /As written: /)
-      await folderButton.click({ button: "right" })
-      await first.page.getByRole("menuitem", { name: "Copy path", exact: true }).click()
-      await expect(first.page.getByText("Copied", { exact: true })).toBeAttached()
-      expect(await first.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(sessionDir)
+      await standInForClipboard(first.page)
+      await chooseInSessionMenu(first.page, "Copy Session Folder Path")
+      await expect(first.page.getByRole("group").getByText("Copied")).toBeVisible()
+      // The scratch userData folder has a space in its name, so the shell's form is quoted.
+      const quote = process.platform === "win32" ? '"' : "'"
+      expect(await copiedBy(first.page)).toBe(`${quote}${sessionDir}${quote}`)
       expect(path.basename(sessionDir)).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
       )
@@ -211,7 +214,7 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(second.page)
       expect(await sessionName(second.page)).toBe(name)
-      await expect(second.page.getByText(`Resumed session ${name}`)).toBeVisible()
+      await expect(second.page.getByText(`Resumed session ${name}`, { exact: true })).toBeVisible()
       await second.page.getByRole("button", { name: "Dismiss" }).click()
       expect(await showSession(second.page, "from-first-run")).toBe(sessionDir)
     } finally {
@@ -276,7 +279,7 @@ test.describe("Saved sessions", () => {
       sessionDir = await showSession(first.page, "unset")
       const field = first.page.getByRole("textbox", { name: "Session name" })
 
-      await first.page.getByTestId("session-name").click()
+      await chooseInSessionMenu(first.page, "Rename Session")
       await expect(field).toBeFocused()
       await first.page.keyboard.type("Prod Deploy")
       await expect(field).toHaveValue("prod deploy")
@@ -288,7 +291,7 @@ test.describe("Saved sessions", () => {
       await field.fill("prod-deploy")
       await first.page.keyboard.press("Enter")
       await expect(first.page.getByTestId("session-name")).toHaveText("prod-deploy")
-      await expect(first.page).toHaveTitle("prod-deploy - runbook - Gruntwork Runbooks")
+      await expect(first.page).toHaveTitle("runbook (prod-deploy) - Gruntwork Runbooks")
 
       await first.page.getByText("Menu", { exact: true }).click()
       await first.page.getByRole("menuitem", { name: "Rename Session" }).click()
@@ -372,11 +375,11 @@ test.describe("Saved sessions", () => {
       await expect(second.page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
       await expect(greet).toHaveAttribute("data-status", "Blocked")
       await expect(greet.locator(".block-blockers")).toHaveText(
-        "Waiting for you to trust this runbook.",
+        "Nothing runs until you trust this runbook. Go to the trust notice",
       )
       await expect(replyAgain).toHaveAttribute("data-status", "Blocked")
       await expect(replyAgain.locator(".block-blockers")).toContainText(
-        "Waiting for you to trust this runbook.",
+        "Nothing runs until you trust this runbook.",
       )
       await expect(replyAgain.locator(".block-blockers li")).toHaveText([
         "greet to run successfully",
@@ -552,7 +555,7 @@ test.describe("Saved sessions", () => {
       const notice = block.getByRole("region", { name: "This repository is on feature, not main" })
       await expect(notice).toBeVisible({ timeout: 30_000 })
       await expect(notice).toContainText(
-        "This session left it on main. Run git checkout main in the repository, or clone again.",
+        "When last saved, this session had checked out main. Run git checkout main in the repository, or clone again.",
       )
       await expect(block.locator(".block-status")).toHaveText("Done")
       await expect(
@@ -567,7 +570,7 @@ test.describe("Saved sessions", () => {
     }
   })
 
-  test("File > Reset Session starts over in a new directory, and is what the next launch resumes", async ({
+  test("File > Start New Session starts over in a new directory, and is what the next launch resumes", async ({
     launch,
   }) => {
     const launchApp = launcher(launch)
@@ -780,7 +783,10 @@ test.describe("Saved sessions", () => {
       await page.keyboard.press("Enter")
       const cancel = dialog.getByRole("button", { name: "Cancel" })
       await expect(cancel).toBeFocused()
-      await expect(cancel).toHaveAccessibleDescription("Delete it? Its files go to the trash.")
+      const bins = process.platform === "win32" ? "Recycle Bin" : "Trash"
+      await expect(cancel).toHaveAccessibleDescription(
+        `Delete ${second}? Its files and cloned repositories go to the ${bins}. Its progress and sign-ins are deleted for good.`,
+      )
       await page.keyboard.press("Enter")
       await expect(bin(second!)).toBeFocused()
 
@@ -823,7 +829,7 @@ test.describe("Saved sessions", () => {
         ["Switch Session…", "dialog", "Sessions"],
         ["Custom CA Certificate…", "dialog", "Custom CA Certificate"],
         ["AI Agent Access…", "dialog", "AI Agent Access"],
-        ["Reset Session", "alertdialog", "Stop the running script?"],
+        ["Start New Session", "alertdialog", "Stop the running script?"],
       ] as const) {
         const dialog = page.getByRole(role, { name: title })
         await menu.focus()
@@ -880,7 +886,7 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(page)
       const long = "w".repeat(63)
-      await page.getByTestId("session-name").click()
+      await chooseInSessionMenu(page, "Rename Session")
       const field = page.getByRole("textbox", { name: "Session name" })
       await field.fill(long)
       await field.press("Enter")
@@ -946,10 +952,10 @@ test.describe("Saved sessions", () => {
       await expectRunbook(second.page)
       newName = await sessionName(second.page)
       expect(newName).not.toBe(finishedName)
-      await expect(second.page.getByText(`New session ${newName}`)).toBeVisible()
-      await expect(
-        second.page.getByText(`You finished this runbook in session ${finishedName} (`),
-      ).toBeVisible()
+      await expect(second.page.getByText(`New session ${newName}`, { exact: true })).toBeVisible()
+      await expect(second.page.locator(".session-notice")).toContainText(
+        `You finished this runbook in session ${finishedName} (`,
+      )
       await expect(finishBlock(second.page)).toHaveAttribute("data-status", "Idle")
       expect(await showSession(second.page, "unset")).not.toBe(finishedDir)
 
@@ -958,8 +964,12 @@ test.describe("Saved sessions", () => {
       await expect(sessionButton(dialog, finishedName)).toContainText("Finished")
       await sessionButton(dialog, finishedName).click()
       await expect(second.page.getByTestId("session-name")).toHaveText(finishedName)
-      await expect(second.page.getByText(`Resumed session ${finishedName}`)).toBeVisible()
-      await expect(second.page.getByText(/You finished this runbook in it/)).toBeVisible()
+      await expect(
+        second.page.getByText(`Resumed session ${finishedName}`, { exact: true }),
+      ).toBeVisible()
+      await expect(second.page.locator(".session-notice")).toContainText(
+        /Last used .+\. 2 of 4 steps done\. You finished this runbook .+\. Next time you open the runbook, it won't come back to this session\./,
+      )
       const finish = finishBlock(second.page)
       await expect(finish.locator(".block-status")).toHaveText("Done")
       await expect(finish.getByText("Next: tell your team.")).toBeVisible()
@@ -973,9 +983,511 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(third.page)
       expect(await sessionName(third.page)).toBe(newName)
-      await expect(third.page.getByText(`Resumed session ${newName}`)).toBeVisible()
+      await expect(
+        third.page.getByText(`Resumed session ${newName}`, { exact: true }),
+      ).toBeVisible()
     } finally {
       await third.app.close()
+    }
+  })
+
+  const STEPS_RUNBOOK = `# Steps runbook
+
+<Command id="build" title="Build the release" path="build.sh" />
+
+<Command id="tag" title="Tag the release" command="echo tagged" />
+
+<Command id="announce" title="Announce it" command="echo announced" />
+`
+
+  function stepsRunbook(extra = ""): string {
+    const dir = path.join(tmpDir, "steps-runbook")
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir, "runbook.mdx"), `${STEPS_RUNBOOK}${extra}`)
+    fs.writeFileSync(path.join(dir, "build.sh"), "#!/bin/bash\necho built\n")
+    return dir
+  }
+
+  const noticeOf = (page: Page) => page.locator(".session-notice")
+  const countOf = (page: Page) => page.getByTestId("runbook-progress-count").locator(".sr-only")
+
+  test("the notice of a resumed session says how far you are, once, and not after a reload or from behind", async ({
+    launch,
+  }) => {
+    const launchApp = launcher(launch)
+    const steps = stepsRunbook()
+    const first = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(first.page, "Steps runbook")
+      await run(first.page, "build")
+    } finally {
+      await first.app.close()
+    }
+
+    const { app, page } = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(page, "Steps runbook")
+      await expect(noticeOf(page)).toContainText(/Last used .+\. 1 of 3 steps done\./)
+      await expect(noticeOf(page)).not.toContainText("as you left them")
+      await run(page, "tag")
+      await expect(noticeOf(page)).toContainText("2 of 3 steps done.")
+      await expect(countOf(page)).toHaveText("2 of 3 steps done")
+
+      const reloaded = page.waitForEvent("domcontentloaded")
+      await clickMenuItem(app, ["View", "Reload"])
+      await reloaded
+      await expect(countOf(page)).toHaveText("2 of 3 steps done")
+      await expect(noticeOf(page)).toHaveCount(0)
+
+      await openFileEvent(app, path.join(runbookDir, "runbook.mdx"))
+      await expect(runbookHeading(page, "Session runbook")).toBeVisible({ timeout: 60_000 })
+      await clickMenuItem(app, ["File", "Close Runbook"])
+      await expect(countOf(page)).toHaveText("2 of 3 steps done")
+      await expect(noticeOf(page)).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("the notice names by title the step that starts over after its script changed", async ({
+    launch,
+  }) => {
+    const launchApp = launcher(launch)
+    const steps = stepsRunbook()
+    const first = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(first.page, "Steps runbook")
+      await run(first.page, "build")
+      await run(first.page, "tag")
+    } finally {
+      await first.app.close()
+    }
+    fs.writeFileSync(path.join(steps, "build.sh"), "#!/bin/bash\necho rebuilt\n")
+
+    const second = await launchApp(terminalDir("project"), [steps])
+    try {
+      const { page } = second
+      await expect(page.getByRole("region", { name: "Trust this runbook" })).toBeVisible({
+        timeout: 60_000,
+      })
+      await expect(noticeOf(page).locator(".session-notice-title")).toHaveText(/^Resumed session /)
+      await expect(noticeOf(page).getByRole("listitem")).toHaveText([
+        "The runbook changed, so this step starts over: Build the release.",
+      ])
+    } finally {
+      await second.app.close()
+    }
+  })
+
+  test("the notice counts no step as done in a session that did none, and leaves out the steps that can't run", async ({
+    launch,
+  }) => {
+    const launchApp = launcher(launch)
+    const steps = stepsRunbook(`\n<Command id="broken" title="Never runs" />\n`)
+    const first = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(first.page, "Steps runbook")
+    } finally {
+      await first.app.close()
+    }
+
+    const second = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(second.page, "Steps runbook")
+      await expect(noticeOf(second.page)).toContainText("0 of 4 steps done.")
+      await run(second.page, "build")
+      await run(second.page, "tag")
+    } finally {
+      await second.app.close()
+    }
+
+    const third = await launchApp(terminalDir("project"), [steps])
+    try {
+      await expectRunbook(third.page, "Steps runbook")
+      await expect(noticeOf(third.page)).toContainText("2 of 4 steps done.")
+      await expect(
+        third.page.getByRole("button", { name: "1 can't run. Go to that step." }),
+      ).toBeVisible()
+    } finally {
+      await third.app.close()
+    }
+  })
+
+  const LAUNCH = "Launch a new service"
+  const LOCAL = "Set up dispatch-board for local work"
+
+  const titledRunbook = (title: string, steps: ReadonlyArray<readonly [string, string]>) =>
+    `---\ntitle: ${JSON.stringify(title)}\n---\n\n# Steps\n\n${steps
+      .map(
+        ([id, name]) =>
+          `<Command id="${id}" title="${name}" ${id === "wait" ? 'path="wait.sh"' : 'command="true"'} />`,
+      )
+      .join("\n\n")}\n`
+
+  const LAUNCH_RUNBOOK = titledRunbook(LAUNCH, [
+    ["create", "Create the repository"],
+    ["wait", "Staging manifests"],
+    ["tell", "Tell the team"],
+  ])
+
+  const LOCAL_RUNBOOK = titledRunbook(LOCAL, [
+    ["clone", "Clone it"],
+    ["start", "Start it"],
+  ])
+
+  function folderOf(name: string, runbook: string): string {
+    const dir = path.join(tmpDir, name)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, "runbook.mdx"), runbook)
+    fs.writeFileSync(path.join(dir, "wait.sh"), WAIT_SCRIPT)
+    return dir
+  }
+
+  async function openStepsRunbook({ app, page }: Launched, folder: string): Promise<string> {
+    const before = await page.getByTestId("session-name").innerText()
+    await openFileEvent(app, path.join(folder, "runbook.mdx"))
+    await expect(page.getByTestId("session-name")).not.toHaveText(before)
+    await expectRunbook(page, "Steps")
+    return sessionName(page)
+  }
+
+  const groupTitles = (dialog: Locator) => dialog.locator(".sessions-runbook")
+
+  const lineOf = (dialog: Locator, name: string) =>
+    sessionButton(dialog, name).locator(".sessions-row-name > span").first()
+
+  const sidewaysIn = (page: Page) =>
+    page.evaluate(() =>
+      [...document.querySelectorAll("*")]
+        .filter(
+          (element) =>
+            element.scrollWidth > element.clientWidth &&
+            /auto|scroll/.test(getComputedStyle(element).overflowX),
+        )
+        .map((element) => element.className),
+    )
+
+  test("a launch to the start screen decrypts no saved session before its window has been shown", async ({
+    launch,
+  }) => {
+    const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
+    const launchApp = launcher(launch)
+    const first = await launchApp(terminalDir("project"), [service])
+    try {
+      await expectRunbook(first.page, "Steps")
+      await clickMenuItem(first.app, ["File", "Close Runbook"])
+      await expect(first.page.getByRole("region", { name: "Recent sessions" })).toBeVisible()
+    } finally {
+      await first.app.close()
+    }
+    fs.renameSync(service, `${service}-moved`)
+
+    const second = await launch({
+      defaultUserData: { env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_SESSION_KEY } },
+      args: [`--user-data-dir=${userDataDir}`],
+      cwd: terminalDir("project"),
+      beforeStart: (app) =>
+        runInMain(
+          app,
+          ({ BrowserWindow, safeStorage }) => {
+            const drawn: boolean[] = []
+            Object.assign(globalThis, { windowShownAtDecrypt: drawn })
+            const decrypt = safeStorage.decryptString.bind(safeStorage)
+            safeStorage.decryptString = (saved) => {
+              drawn.push(BrowserWindow.getAllWindows().some((window) => window.isVisible()))
+              return decrypt(saved)
+            }
+          },
+          undefined,
+        ),
+    })
+    try {
+      await expect(
+        second.page.getByRole("region", { name: "Open a runbook to get started." }),
+      ).toBeVisible()
+      const shownAtDecrypt = () =>
+        readFromMain(
+          second.app,
+          () => Reflect.get(globalThis, "windowShownAtDecrypt") as boolean[],
+          undefined,
+        )
+      await expect.poll(async () => (await shownAtDecrypt()).length).toBeGreaterThan(0)
+      expect(await shownAtDecrypt()).not.toContain(false)
+    } finally {
+      await second.app.close()
+    }
+  })
+
+  test("Switch Session says each runbook's title and how far each session is, also after a restart, and filters by them", async ({
+    launch,
+  }) => {
+    const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
+    const local = folderOf("local-setup", LOCAL_RUNBOOK)
+    const launchApp = launcher(launch)
+    const first = await launchApp(terminalDir("project"), [service])
+    let serviceName: string
+    let localName: string
+    const lines = async (dialog: Locator) => {
+      await expect(lineOf(dialog, serviceName)).toHaveText(
+        "1 of 3 steps done · next: Staging manifests",
+      )
+      await expect(lineOf(dialog, localName)).toHaveText("2 of 2 steps done")
+      await expect(groupTitles(dialog)).toHaveText([LOCAL, LAUNCH])
+    }
+    try {
+      await expectRunbook(first.page, "Steps")
+      serviceName = await sessionName(first.page)
+      await run(first.page, "create")
+      localName = await openStepsRunbook(first, local)
+      await run(first.page, "clone")
+      await run(first.page, "start")
+      await lines(await openSessions(first.page))
+    } finally {
+      await first.app.close()
+    }
+
+    const second = await launchApp(terminalDir("project"), [local])
+    try {
+      await expectRunbook(second.page, "Steps")
+      const dialog = await openSessions(second.page)
+      await lines(dialog)
+      const filter = dialog.getByRole("searchbox", { name: "Filter sessions" })
+      for (const [typed, title] of [
+        ["launch a new", LAUNCH],
+        ["new-service", LAUNCH],
+        [localName, LOCAL],
+      ] as const) {
+        await filter.fill(typed)
+        await expect(groupTitles(dialog)).toHaveText([title])
+      }
+    } finally {
+      await second.app.close()
+    }
+  })
+
+  test("two copies of a runbook are two headings of one title, and show the ends of their paths", async ({
+    launch,
+  }) => {
+    const deep = "a-folder-with-a-name-long-enough-to-be-cut-in-the-dialog".repeat(2)
+    const one = folderOf(path.join(deep, "one"), LOCAL_RUNBOOK)
+    const two = folderOf(path.join(deep, "two"), LOCAL_RUNBOOK)
+    const launched = await launcher(launch)(terminalDir("project"), [one])
+    try {
+      await expectRunbook(launched.page, "Steps")
+      await openStepsRunbook(launched, two)
+      const dialog = await openSessions(launched.page)
+      await expect(groupTitles(dialog)).toHaveText([LOCAL, LOCAL])
+      const paths = dialog.locator(".sessions-path")
+      await expect(paths).toHaveText([path.join(two, "runbook.mdx"), path.join(one, "runbook.mdx")])
+      for (const shown of await paths.all()) {
+        const [cutAtStart, endShows] = await shown.evaluate((line) => {
+          const box = line.getBoundingClientRect()
+          const words = line.querySelector("bdi")!.getBoundingClientRect()
+          return [words.left < box.left, words.right <= box.right + 1]
+        })
+        expect([cutAtStart, endShows]).toEqual([true, true])
+      }
+    } finally {
+      await launched.app.close()
+    }
+  })
+
+  test("a runbook with steps that can't run says how many, and names no next one", async ({
+    launch,
+  }) => {
+    const broken = folderOf(
+      "webhook-key-rotation",
+      `---\ntitle: Rotate a webhook key\n---\n\n# Steps\n\n<Command id="create" command="true" />\n\n<Command id="publish" dependsOn="missing" command="true" />\n\n<Check id="deliver" path="missing.sh" />\n`,
+    )
+    const launched = await launcher(launch)(terminalDir("project"), [broken])
+    try {
+      await expectRunbook(launched.page, "Steps")
+      const name = await sessionName(launched.page)
+      const dialog = await openSessions(launched.page)
+      await expect(lineOf(dialog, name)).toHaveText("0 of 3 steps done · 2 can't run")
+    } finally {
+      await launched.app.close()
+    }
+  })
+
+  test("at the smallest window, long titles and names are cut, the bin's question shows whole, and nothing scrolls sideways", async ({
+    launch,
+  }) => {
+    const words = "w".repeat(300)
+    const listedWords = `${"w".repeat(200)}…`
+    const folder = folderOf("long", titledRunbook(words, [["create", words]]))
+    const launched = await launcher(launch)(terminalDir("project"), [folder])
+    const { app, page } = launched
+    const long = "n".repeat(63)
+    try {
+      await expectRunbook(page, "Steps")
+      await chooseInSessionMenu(page, "Rename Session")
+      const field = page.getByRole("textbox", { name: "Session name" })
+      await field.fill(long)
+      await field.press("Enter")
+      await expect(page.getByTestId("session-name")).toHaveText(long)
+      await clickMenuItem(app, ["File", "Close Runbook"])
+      const recent = page.getByRole("region", { name: "Recent sessions" }).getByRole("button")
+      await expect(recent).toHaveAttribute("title", new RegExp(`^${listedWords} \\(${long}\\)\n`))
+      await sizeWindow(app, page, 1024, 600)
+      expect(await sidewaysIn(page)).toEqual([])
+
+      await clickMenuItem(app, ["File", "Switch Session…"])
+      const dialog = page.getByRole("dialog", { name: "Sessions" })
+      await expect(groupTitles(dialog)).toHaveAttribute("title", listedWords)
+      await expect(lineOf(dialog, long)).toHaveAttribute(
+        "title",
+        `0 of 1 step done · next: ${listedWords}`,
+      )
+      const bin = dialog.getByRole("button", { name: `Delete ${long}` })
+      await expect(bin).toBeInViewport({ ratio: 1 })
+      expect(await sidewaysIn(page)).toEqual([])
+
+      await bin.click()
+      await expect(dialog.getByText(`Delete ${long}?`)).toBeInViewport({ ratio: 1 })
+      for (const button of ["Delete", "Cancel"])
+        await expect(dialog.getByRole("button", { name: button, exact: true })).toBeInViewport({
+          ratio: 1,
+        })
+      expect(await sidewaysIn(page)).toEqual([])
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("choosing another session with a script running asks about switching sessions, from the dialog and from Open Recent", async ({
+    launch,
+  }) => {
+    const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
+    const local = folderOf("local-setup", LOCAL_RUNBOOK)
+    const launched = await launcher(launch)(terminalDir("project"), [local])
+    const { app, page } = launched
+    try {
+      await expectRunbook(page, "Steps")
+      const localName = await sessionName(page)
+      await openStepsRunbook(launched, service)
+      await blockOf(page, "wait").getByRole("button", { name: "Run", exact: true }).click()
+      await expect(blockOf(page, "wait").getByLabel("Log output", { exact: true })).toContainText(
+        "waiting",
+        { timeout: 30_000 },
+      )
+      const asks = "A script is still running. Switching sessions stops it."
+
+      const sessions = await openSessions(page)
+      await sessionButton(sessions, localName).click()
+      const confirm = page.getByRole("alertdialog")
+      await expect(confirm).toContainText(asks)
+      await confirm.getByRole("button", { name: "Keep running" }).click()
+      await page.keyboard.press("Escape")
+
+      await runInMain(
+        app,
+        ({ dialog }) => {
+          const asked: string[] = []
+          Object.assign(globalThis, { stopAsked: asked })
+          dialog.showMessageBox = (async (...args: unknown[]) => {
+            asked.push((args.at(-1) as { detail: string }).detail)
+            return { response: 0, checkboxChecked: false }
+          }) as typeof dialog.showMessageBox
+        },
+        undefined,
+      )
+      const label = `${LOCAL} (${localName})`
+      await expect(() => clickMenuItem(app, ["File", "Open Recent", label])).toPass()
+      await expect
+        .poll(() =>
+          readFromMain(
+            app,
+            () => (globalThis as unknown as { stopAsked: string[] }).stopAsked,
+            undefined,
+          ),
+        )
+        .toEqual([asks])
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("the session menu lists the recent sessions, fits long names, and asks before switching from a running script", async ({
+    launch,
+  }) => {
+    const words = "w".repeat(300)
+    const listedWords = `${"w".repeat(200)}…`
+    const long = folderOf("long", titledRunbook(words, [["create", words]]))
+    const local = folderOf("local-setup", LOCAL_RUNBOOK)
+    const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
+    const launched = await launcher(launch)(terminalDir("project"), [long])
+    const { app, page } = launched
+    const longName = "n".repeat(63)
+    const session = page.locator(".title-bar-session")
+    const menu = page.getByRole("menu")
+    const recent = menu.getByRole("group", { name: "Recent" })
+    try {
+      await expectRunbook(page, "Steps")
+      await chooseInSessionMenu(page, "Rename Session")
+      const field = page.getByRole("textbox", { name: "Session name" })
+      await field.fill(longName)
+      await field.press("Enter")
+      await expect(page.getByTestId("session-name")).toHaveText(longName)
+      const localName = await openStepsRunbook(launched, local)
+      await run(page, "clone")
+      const serviceName = await openStepsRunbook(launched, service)
+      await sizeWindow(app, page, 1024, 600)
+
+      await session.focus()
+      await page.keyboard.down("Enter")
+      await page.keyboard.down("Enter")
+      const first = menu.getByRole("menuitem", { name: "Rename Session" })
+      await expect(first).toBeFocused()
+      await page.keyboard.down("Enter")
+      await page.keyboard.up("Enter")
+      await expect(first).toBeFocused()
+      await expect(recent.locator("span > span")).toHaveText([
+        LOCAL,
+        `1 of 2 steps done · ${localName}`,
+        listedWords,
+        `0 of 1 step done · ${longName}`,
+      ])
+      await expect(recent.getByTitle(listedWords, { exact: true })).toHaveCount(1)
+      await expect(recent.getByTitle(`0 of 1 step done · ${longName}`)).toHaveCount(1)
+      expect(
+        await menu.evaluate((element) => {
+          const right = element.getBoundingClientRect().right
+          return [
+            element.scrollWidth - element.clientWidth,
+            right <= window.innerWidth,
+            [...element.querySelectorAll("[role='menuitem']")].every(
+              (row) => row.getBoundingClientRect().right <= right,
+            ),
+          ]
+        }),
+      ).toEqual([0, true, true])
+      expect(await sidewaysIn(page)).toEqual([])
+      await page.keyboard.press("Escape")
+      await expect(menu).toHaveCount(0)
+
+      await blockOf(page, "wait").getByRole("button", { name: "Run", exact: true }).click()
+      await expect(blockOf(page, "wait").getByLabel("Log output", { exact: true })).toContainText(
+        "waiting",
+        { timeout: 30_000 },
+      )
+      const chooseLocal = async () => {
+        await session.click()
+        await recent.getByRole("menuitem", { name: localName }).click()
+      }
+      await chooseLocal()
+      const confirm = page.getByRole("alertdialog")
+      await expect(confirm).toContainText("A script is still running. Switching sessions stops it.")
+      await confirm.getByRole("button", { name: "Keep running" }).click()
+      await expect(session).toBeFocused()
+      await expect(page.getByTestId("session-name")).toHaveText(serviceName)
+
+      await chooseLocal()
+      await confirm.getByRole("button", { name: "Stop and switch" }).click()
+      await expect(page.getByTestId("session-name")).toHaveText(localName)
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+    } finally {
+      await app.close()
     }
   })
 
@@ -1108,7 +1620,7 @@ test("choosing a session open behind shows it, its script still running, by Open
       return dialog
     }
     let dialog = await openSessions()
-    const row = (name: string) => dialog.getByRole("button", { name: new RegExp(`^${name}`) })
+    const row = (name: string) => dialog.locator(".sessions-row-open", { hasText: name })
     const agentRow = dialog.getByRole("button", { name: /Open in an AI agent/ })
     await expect(agentRow).toBeDisabled()
     await expect(row(serviceName)).toContainText("On screen")
@@ -1121,8 +1633,7 @@ test("choosing a session open behind shows it, its script still running, by Open
     const bin = (name: string) => dialog.getByRole("button", { name: `Delete ${name}` })
     const agentName = await dialog
       .locator(".sessions-row", { hasText: "Open in an AI agent" })
-      .locator(".sessions-row-name > span")
-      .first()
+      .locator(".sessions-row-session")
       .innerText()
     for (const [name, title] of [
       [serviceName, "Switch to another session to delete this one"],

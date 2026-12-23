@@ -668,7 +668,7 @@ describe("the OS trust store's read, and the files main writes", () => {
       }))
       const coldRead: ColdRead = (store) =>
         Effect.suspend(() =>
-          coldReadSystemPems("/opt/Runbooks/runbooks", store).pipe(
+          coldReadSystemPems("/opt/Runbooks/runbooks", "/home/dev", store).pipe(
             Effect.provide(
               Layer.merge(
                 spawner.layer,

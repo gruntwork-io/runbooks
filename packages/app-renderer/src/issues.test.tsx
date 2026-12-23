@@ -39,6 +39,7 @@ const misconfigured = (index: number, id: string, errors: ReadonlyArray<unknown>
   class: "task",
   id,
   span: span(index + 3),
+  step: true,
   errors,
 })
 

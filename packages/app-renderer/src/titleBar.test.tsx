@@ -16,7 +16,7 @@ import { type Live, makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
+import { makeSessionFolderStore } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installClipboard, installDom } from "./testDom.ts"
@@ -43,6 +43,8 @@ const summary = Schema.decodeUnknownSync(SessionSummary)({
   blocks: 0,
   openedBy: "person",
 })
+
+const FOLDER = `/data/v1/sessions/${SESSION}`
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -76,10 +78,16 @@ const documentOf = (
 const barOf = async (
   main: FakeMain,
   live: Partial<Live> = {},
-  { path = summary.path, document = documentOf() }: { path?: string; document?: DocumentView } = {},
+  {
+    path = summary.path,
+    document = documentOf(),
+    folder = FOLDER,
+  }: { path?: string; document?: DocumentView; folder?: string | null } = {},
 ) => {
   const store = makeLiveStore()
   store.set({ blocks: new Map(), ...live })
+  const sessionFolder = makeSessionFolderStore()
+  if (folder !== null) sessionFolder.set(folder)
   const following: Following = {
     live: store,
     settings: makeSettingsStore(undefined),
@@ -87,7 +95,7 @@ const barOf = async (
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
     nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
+    sessionFolder,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
     markDone: () => Effect.succeed(undefined),
@@ -107,7 +115,6 @@ const barOf = async (
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   const engine = await clientOf(main)
-  const requests = makeSessionRequests()
   const commands = makeWindowCommands(
     engine,
     pageSources({
@@ -116,18 +123,24 @@ const barOf = async (
       version: "0.31.0",
     }),
   )
+  const requests = commands.sessions
+  commands.publish("navigation", {
+    sections: () => [],
+    jump: () => undefined,
+    pages: undefined,
+    showHidden: () => false,
+  })
   const shown = render(
     <WindowCommandsContext value={commands}>
       <PathCopyingContext value={pathCopying("linux")}>
         <FollowingContext value={following}>
-          <TitleBar commands={commands}>
-            <RunbookTitle
-              engine={engine}
-              session={{ ...summary, path }}
-              document={document}
-              requests={requests}
-            />
-          </TitleBar>
+          <RunbookTitle
+            commands={commands}
+            engine={engine}
+            session={{ ...summary, path }}
+            document={document}
+            requests={requests}
+          />
         </FollowingContext>
       </PathCopyingContext>
     </WindowCommandsContext>,
@@ -145,6 +158,22 @@ const renames = (main: FakeMain) =>
 
 const field = () => screen.getByRole("textbox", { name: "Session name" })
 const nameButton = () => screen.getByTestId("session-name")
+const sessionButton = () => screen.getByRole("button", { name: /^Session / })
+/** The menu opens once its recent sessions are listed. */
+const menuOpen = () => screen.findByRole("menuitem", { name: "Rename Session" })
+const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(sessionButton())
+  await menuOpen()
+}
+const choose = async (user: ReturnType<typeof userEvent.setup>, item: string) => {
+  await openMenu(user)
+  await user.click(screen.getByRole("menuitem", { name: item }))
+}
+const rename = async (user: ReturnType<typeof userEvent.setup>) => {
+  await choose(user, "Rename Session")
+  await waitFor(() => expect(document.activeElement).toBe(field()))
+}
+const closed = () => waitFor(() => expect(screen.queryByRole("textbox")).toBeNull())
 
 describe("the title bar", () => {
   const shown = () =>
@@ -159,17 +188,8 @@ describe("the title bar", () => {
 
   it("shows, left to right, the logo, the runbook's name, the session's, and the Menu", async () => {
     await barOf(renaming(), { name: "brave-badger" })
-    expect(shown()).toEqual([
-      "Gruntwork Runbooks",
-      "Copy runbook path",
-      "deploy",
-      "Session",
-      "Copy session name",
-      "Rename session brave-badger",
-      "Open session directory",
-      "Menu",
-    ])
-    expect(screen.getByRole("button", { name: "Rename session brave-badger" })).toBe(nameButton())
+    expect(shown()).toEqual(["Gruntwork Runbooks", "deploy", "Session brave-badger", "Menu"])
+    expect(sessionButton().contains(nameButton())).toBe(true)
   })
 
   it("names the runbook by its folder, which a name cut short shows whole in its tooltip, on Windows too", async () => {
@@ -216,7 +236,7 @@ describe("the title bar", () => {
       "U+200B ×3",
     ])
     expect(name.getAttribute("title")?.split("\n")[0]).toBe("a[U+0009 ×2]b[U+200B ×3]c")
-    expect(document.title).toBe("brave-badger - a[U+0009 ×2]b[U+200B ×3]c - Gruntwork Runbooks")
+    expect(document.title).toBe("a[U+0009 ×2]b[U+200B ×3]c (brave-badger) - Gruntwork Runbooks")
   })
 
   it("names the runbook by its front matter's title, with its folder and path in the tooltip, as the session's runbook changes", async () => {
@@ -256,11 +276,9 @@ describe("the title bar", () => {
     )
   })
 
-  it("shows no runbook name, copy button or divider for a runbook at the root with no title", async () => {
+  it("shows no runbook name for a runbook at the root with no title", async () => {
     await barOf(renaming(), { name: "brave-badger" }, { path: "/runbook.mdx" })
     expect(screen.queryByTestId("runbook-name")).toBeNull()
-    expect(screen.queryByRole("button", { name: "Copy runbook path" })).toBeNull()
-    expect(screen.getByRole("banner").querySelector(".title-bar-divider")).toBeNull()
     expect(screen.getByTestId("session-name").textContent).toBe("brave-badger")
     cleanup()
     await barOf(renaming(), {}, { path: "C:\\runbook.mdx" })
@@ -306,11 +324,11 @@ describe("the session's name", () => {
     document.title = "Gruntwork Runbooks"
     const { store, shown } = await barOf(renaming())
     expect(nameButton().textContent).toBe("brave-badger")
-    expect(nameButton().getAttribute("aria-label")).toBe("Rename session brave-badger")
-    expect(document.title).toBe("brave-badger - deploy - Gruntwork Runbooks")
+    expect(sessionButton().getAttribute("aria-label")).toBe("Session brave-badger")
+    expect(document.title).toBe("deploy (brave-badger) - Gruntwork Runbooks")
     act(() => store.set({ blocks: new Map(), name: "prod-deploy" }))
     expect(nameButton().textContent).toBe("prod-deploy")
-    expect(document.title).toBe("prod-deploy - deploy - Gruntwork Runbooks")
+    expect(document.title).toBe("deploy (prod-deploy) - Gruntwork Runbooks")
     act(() =>
       store.set({
         blocks: new Map(),
@@ -318,7 +336,7 @@ describe("the session's name", () => {
         document: { ...documentOf(), title: "Deploy the VPC" },
       }),
     )
-    expect(document.title).toBe("prod-deploy - Deploy the VPC - Gruntwork Runbooks")
+    expect(document.title).toBe("Deploy the VPC (prod-deploy) - Gruntwork Runbooks")
     shown.unmount()
     expect(document.title).toBe("Gruntwork Runbooks")
   })
@@ -329,28 +347,33 @@ describe("the session's name", () => {
       { name: "brave-badger" },
       { document: { ...documentOf(), title: "Up\u202Edown\nnext" } },
     )
-    expect(document.title).toBe("brave-badger - Up[U+202E]down[U+000A]next - Gruntwork Runbooks")
+    expect(document.title).toBe("Up[U+202E]down[U+000A]next (brave-badger) - Gruntwork Runbooks")
     cleanup()
     await barOf(renaming(), { name: "brave-badger" }, { path: "/runbook.mdx" })
     expect(document.title).toBe("brave-badger - Gruntwork Runbooks")
   })
 
-  it("says it renames the session, on hover", async () => {
+  it("says Session menu on hover, and the session's name once the header cuts or hides it", async () => {
     const user = userEvent.setup()
     await barOf(renaming(), { name: "brave-badger" })
-    await user.hover(nameButton())
-    expect((await screen.findByRole("tooltip")).textContent).toBe("Rename session")
-    // Closed before the test ends, so no tooltip work is left for after the page is gone.
-    await user.keyboard("{Escape}")
-    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
+    const hovered = async () => {
+      await user.unhover(sessionButton())
+      await user.hover(sessionButton())
+      return sessionButton().getAttribute("title")
+    }
+    expect(await hovered()).toBe("Session menu")
+    Object.defineProperty(nameButton(), "scrollWidth", { configurable: true, value: 200 })
+    expect(await hovered()).toBe("Session brave-badger")
+    Object.defineProperty(nameButton(), "scrollWidth", { configurable: true, value: 0 })
+    nameButton().style.display = "none"
+    expect(await hovered()).toBe("Session brave-badger")
   })
 
-  it("turns into a field on a click, lowercases what is typed, and refuses a name it can check without asking", async () => {
+  it("is renamed in a field, which lowercases what is typed, and refuses a name it can check without asking", async () => {
     const user = userEvent.setup()
     const main = renaming()
     await barOf(main, { name: "brave-badger" })
-    await user.click(nameButton())
-    expect(document.activeElement).toBe(field())
+    await rename(user)
     await user.keyboard("Prod Deploy")
     expect(field()).toHaveProperty("value", "prod deploy")
     await user.keyboard("{Enter}")
@@ -367,25 +390,50 @@ describe("the session's name", () => {
     const user = userEvent.setup()
     const main = renaming()
     await barOf(main, { name: "brave-badger" })
-    await user.click(nameButton())
+    await rename(user)
     await user.keyboard("prod-deploy{Enter}")
-    expect(await screen.findByTestId("session-name")).toBeDefined()
+    await closed()
+    expect(document.activeElement).toBe(sessionButton())
     expect(renames(main)).toEqual([{ session: SESSION, name: "prod-deploy" }])
+  })
+
+  it("gives the session's button the focus back though the new name shows before the engine answers", async () => {
+    const user = userEvent.setup()
+    let answer: (value: unknown) => void = () => {}
+    const { store } = await barOf(
+      renaming(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve
+          }),
+      ),
+      { name: "brave-badger" },
+    )
+    await rename(user)
+    await user.keyboard("prod-deploy{Enter}")
+    act(() => store.set({ blocks: new Map(), name: "prod-deploy" }))
+    await act(async () => answer({ _tag: "Renamed", name: "prod-deploy" }))
+    await closed()
+    expect(document.activeElement).toBe(sessionButton())
   })
 
   it("keeps the name on Escape, on a click elsewhere, and on Enter with the name unchanged, asking nothing", async () => {
     const user = userEvent.setup()
     const main = renaming()
     await barOf(main, { name: "brave-badger" })
-    await user.click(nameButton())
+    await rename(user)
     await user.keyboard("other{Escape}")
-    expect(nameButton().textContent).toBe("brave-badger")
-    await user.click(nameButton())
+    await closed()
+    expect(document.activeElement).toBe(sessionButton())
+    await rename(user)
     await user.keyboard("other")
     await user.click(document.body)
-    expect(nameButton().textContent).toBe("brave-badger")
-    await user.click(nameButton())
+    await closed()
+    expect(document.activeElement).not.toBe(sessionButton())
+    await rename(user)
     await user.keyboard("{Enter}")
+    await closed()
+    expect(document.activeElement).toBe(sessionButton())
     expect(nameButton().textContent).toBe("brave-badger")
     expect(renames(main)).toEqual([])
   })
@@ -401,7 +449,7 @@ describe("the session's name", () => {
       renaming((name) => answers[name]),
       { name: "brave-badger" },
     )
-    await user.click(nameButton())
+    await rename(user)
     for (const [name, said] of [
       ["prod-deploy", "Another session is already named prod-deploy."],
       ["x-y", "The engine's own reason."],
@@ -429,7 +477,7 @@ describe("the session's name", () => {
       ),
       { name: "brave-badger" },
     )
-    await user.click(nameButton())
+    await rename(user)
     await user.keyboard("prod-deploy{Enter}")
     await user.click(document.body)
     expect(document.activeElement).not.toBe(field())
@@ -451,135 +499,557 @@ describe("the session's name", () => {
     act(() => requests.renameSession())
     expect(screen.queryByRole("textbox")).toBeNull()
   })
+
+  it("opens its field under the Menu where the header hides the session's button, and gives the Menu the focus back", async () => {
+    const user = userEvent.setup()
+    const { requests } = await barOf(renaming(), { name: "brave-badger" })
+    sessionButton().style.display = "none"
+    act(() => requests.renameSession())
+    expect(document.activeElement).toBe(field())
+    await user.keyboard("{Escape}")
+    await closed()
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Menu" }))
+  })
 })
 
-describe("the copy buttons", () => {
-  const FOLDER = `/data/v1/sessions/${SESSION}`
+describe("the session menu", () => {
+  const items = () => screen.getAllByRole("menuitem")
+  const item = (name: string) => screen.getByRole("menuitem", { name })
 
-  const folderMain = (opened?: unknown) =>
-    fakeMain((tag) =>
-      tag === "GetSessionFolder"
-        ? { folder: FOLDER }
-        : tag === "OpenSessionFolder"
-          ? opened
-          : undefined,
+  it("says what a session is, then lists its commands in three groups", async () => {
+    const user = userEvent.setup()
+    await barOf(renaming(), { name: "brave-badger" })
+    await openMenu(user)
+    const menu = screen.getByRole("menu")
+    expect(document.getElementById(menu.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "A session is one run through a runbook, saved as you go.",
     )
-  const button = (name: string) => screen.getByRole("button", { name })
-  const saying = (name: string) => {
-    const tooltip = button(name).getAttribute("aria-describedby")
-    return tooltip === null ? undefined : document.getElementById(tooltip)?.textContent
-  }
-  const says = (name: string, text: string) => waitFor(() => expect(saying(name)).toBe(text))
-  const folderKnown = () =>
-    waitFor(() => expect(button("Open session directory").title).toContain("As written: "))
-  const asks = (main: FakeMain, tag: string) => main.asked.filter((each) => each.tag === tag)
-  const copyAs = async (name: string, item: string) => {
-    fireEvent.contextMenu(button(name))
-    await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: item })))
-  }
+    expect(
+      Array.from(menu.querySelectorAll("[role='menuitem'], [role='separator']"), (each) =>
+        each.getAttribute("role") === "separator" ? "-" : each.textContent,
+      ),
+    ).toEqual([
+      "Rename Session",
+      "Start New Session",
+      "-",
+      "Switch Session…",
+      "-",
+      "Copy Session Name",
+      "Open Session Folder",
+      "Copy Session Folder Path",
+      "Copy Runbook Path",
+    ])
+    expect(items().filter((each) => each.getAttribute("aria-disabled") === "true")).toEqual([])
+  })
 
-  it("copies the session's name, saying so for a moment", async () => {
+  it("greys the copy of the folder's path until the engine has said where the folder is", async () => {
+    const user = userEvent.setup()
+    await barOf(renaming(), { name: "brave-badger" }, { folder: null })
+    await openMenu(user)
+    expect(items().filter((each) => each.getAttribute("aria-disabled") === "true")).toEqual([
+      item("Copy Session Folder Path"),
+    ])
+  })
+
+  it.each([
+    ["Start New Session", "onResetSession"],
+    ["Switch Session…", "onSwitchSession"],
+  ] as const)("asks its window for %s", async (label, listen) => {
+    const user = userEvent.setup()
+    const { requests } = await barOf(renaming(), { name: "brave-badger" })
+    let asked = 0
+    requests[listen](() => asked++)
+    await choose(user, label)
+    await waitFor(() => expect(asked).toBe(1))
+  })
+
+  it("opens nothing more while the key that opened it, or that chose a row, is held", async () => {
+    const user = userEvent.setup()
+    const main = renaming()
+    await barOf(main, { name: "brave-badger" })
+    const repeat = () => fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })
+    act(() => sessionButton().focus())
+    await user.keyboard("{Enter>}")
+    repeat()
+    expect(screen.queryByRole("textbox")).toBeNull()
+    await user.keyboard("{/Enter}")
+    await waitFor(() => expect(document.activeElement).toBe(item("Rename Session")))
+    await user.keyboard("{Enter>}")
+    await waitFor(() => expect(document.activeElement).toBe(field()))
+    expect(repeat()).toBe(false)
+    await user.keyboard("{/Enter}")
+    await user.keyboard("{Enter>}")
+    await closed()
+    expect(document.activeElement).toBe(sessionButton())
+    expect(repeat()).toBe(false)
+    await user.keyboard("{/Enter}")
+    expect(screen.queryByRole("menu")).toBeNull()
+  })
+})
+
+describe("what the session menu copies and opens", () => {
+  const folderMain = (opened?: unknown) =>
+    fakeMain((tag) => (tag === "OpenSessionFolder" ? opened : undefined))
+  const box = () => screen.queryByRole("group")?.textContent
+  const says = (text: string | RegExp) =>
+    waitFor(() => expect(box()).toEqual(expect.stringMatching(text)))
+  const opens = (main: FakeMain) => main.asked.filter(({ tag }) => tag === "OpenSessionFolder")
+
+  it("copies the session's name, saying so under the button and to a screen reader, for a moment", async () => {
     const user = userEvent.setup()
     const written = installClipboard()
     await barOf(folderMain(), { name: "prod-deploy" })
-    act(() => button("Copy session name").focus())
-    await says("Copy session name", "Copy session name")
-    await user.click(button("Copy session name"))
-    await says("Copy session name", "Session name copied")
+    await choose(user, "Copy Session Name")
+    await says(/^Copied$/u)
     expect(written).toEqual(["prod-deploy"])
-    act(() => button("Copy session name").blur())
-    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), { timeout: 3_000 })
-  })
-
-  it("copies the runbook's path as a shell reads it on a click, saying so", async () => {
-    const user = userEvent.setup()
-    const written = installClipboard()
-    await barOf(folderMain())
-    await user.click(button("Copy runbook path"))
-    await waitFor(() => expect(screen.getByText("Copied")).toBeDefined())
-    expect(written).toEqual(["/work/deploy/runbook.mdx"])
-  })
-
-  it("quotes a runbook path that holds a space, and copies it as written from the right-click menu", async () => {
-    const user = userEvent.setup()
-    const written = installClipboard()
-    await barOf(folderMain(), {}, { path: "/work/my deploy/runbook.mdx" })
-    await user.click(button("Copy runbook path"))
-    await waitFor(() => expect(written).toEqual(["'/work/my deploy/runbook.mdx'"]))
-    await copyAs("Copy runbook path", "Copy path")
     await waitFor(() =>
-      expect(written).toEqual(["'/work/my deploy/runbook.mdx'", "/work/my deploy/runbook.mdx"]),
+      expect(screen.getAllByRole("status").map((each) => each.textContent)).toContain("Copied"),
     )
+    await waitFor(() => expect(box()).toBeUndefined(), { timeout: 3_000 })
   })
 
-  it("copies a runbook path with a control character only as written, saying why a click did not", async () => {
+  it.each([
+    ["Copy Runbook Path", "/work/deploy/runbook.mdx", "/work/deploy/runbook.mdx"],
+    ["Copy Runbook Path", "/work/my deploy/runbook.mdx", "'/work/my deploy/runbook.mdx'"],
+    ["Copy Session Folder Path", "/work/deploy/runbook.mdx", FOLDER],
+  ])("on %s of %s, copies it as a shell reads it", async (label, path, copied) => {
     const user = userEvent.setup()
     const written = installClipboard()
-    const path = "/work/dep\u001Bloy/runbook.mdx"
-    await barOf(folderMain(), {}, { path })
-    await user.click(button("Copy runbook path"))
-    await waitFor(() => expect(screen.getByText(/^Not copied: it holds U\+001B/u)).toBeDefined())
-    expect(written).toEqual([])
-    await copyAs("Copy runbook path", "Copy path")
-    await waitFor(() => expect(written).toEqual([path]))
+    const main = folderMain()
+    await barOf(main, {}, { path })
+    await choose(user, label)
+    await says(/^Copied$/u)
+    expect(written).toEqual([copied])
+    expect(opens(main)).toEqual([])
   })
 
-  it("opens the session's folder in the file manager on a click, and writes nothing to the clipboard", async () => {
+  it("says why it copied no path with a control character, and shows no raw one", async () => {
+    const user = userEvent.setup()
+    const written = installClipboard()
+    await barOf(folderMain(), {}, { path: "/work/dep\u001Bloy/runbook.mdx" })
+    await choose(user, "Copy Runbook Path")
+    await says(/^Not copied: it holds U\+001B/u)
+    expect(box()).not.toContain("\u001B")
+    expect(written).toEqual([])
+  })
+
+  it("opens the session's folder in the file manager, saying nothing and writing no clipboard", async () => {
     const user = userEvent.setup()
     const written = installClipboard()
     const main = folderMain()
     await barOf(main)
-    await folderKnown()
-    await user.click(button("Open session directory"))
-    await waitFor(() => expect(asks(main, "OpenSessionFolder")).toHaveLength(1))
-    expect(asks(main, "OpenSessionFolder")).toEqual([
-      { tag: "OpenSessionFolder", payload: { session: SESSION } },
-    ])
-    expect(written).toEqual([])
-    expect(screen.queryByText(/not opened/u)).toBeNull()
-  })
-
-  it("copies the session's folder, as a shell reads it or as written, from the right-click menu, once the engine has said where it is", async () => {
-    const written = installClipboard()
-    const main = folderMain()
-    await barOf(main)
-    await folderKnown()
-    await copyAs("Open session directory", "Copy path quoted for a shell")
-    await waitFor(() => expect(written).toEqual([FOLDER]))
-    await copyAs("Open session directory", "Copy path")
-    await waitFor(() => expect(written).toEqual([FOLDER, FOLDER]))
-    expect(asks(main, "OpenSessionFolder")).toEqual([])
-  })
-
-  it("says why the folder was not opened when the file manager refused, beside the button", async () => {
-    const user = userEvent.setup()
-    const message = "Runbooks could not open /x: the file manager did not answer in time"
-    await barOf(folderMain(fails({ _tag: "OpenFolderError", message })))
-    await folderKnown()
-    await user.click(button("Open session directory"))
-    await waitFor(() => expect(screen.getByText(message)).toBeDefined())
-  })
-
-  it("says why the folder was not opened when the session closed", async () => {
-    const user = userEvent.setup()
-    await barOf(folderMain(fails({ _tag: "UnknownSession", session: SESSION })))
-    await folderKnown()
-    await user.click(button("Open session directory"))
+    await choose(user, "Open Session Folder")
     await waitFor(() =>
-      expect(
-        screen.getByText(
-          "This session is closed, so the folder was not opened. Open it again with Switch Session.",
-        ),
-      ).toBeDefined(),
+      expect(opens(main)).toEqual([{ tag: "OpenSessionFolder", payload: { session: SESSION } }]),
     )
+    expect(written).toEqual([])
+    expect(box()).toBeUndefined()
+  })
+
+  it.each([
+    [
+      { _tag: "OpenFolderError", message: "Runbooks could not open /x: no\u202Eanswer" },
+      "Runbooks could not open /x: noU+202Eanswer",
+    ],
+    [
+      { _tag: "UnknownSession", session: SESSION },
+      "This session is closed, so the folder was not opened. Open it again with Switch Session.",
+    ],
+  ])("says under the button why the folder was not opened: %o", async (error, said) => {
+    const user = userEvent.setup()
+    await barOf(folderMain(fails(error)))
+    await choose(user, "Open Session Folder")
+    await waitFor(() => expect(box()?.replaceAll(/[[\]]/g, "")).toBe(said))
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(box()).toBeUndefined())
   })
 
   it("says why the clipboard did not take what it copied", async () => {
     const user = userEvent.setup()
     installClipboard(() => Promise.reject(new Error("Write permission denied.")))
     await barOf(folderMain())
-    await user.click(button("Copy session name"))
-    await says("Copy session name", "The session name was not copied: Write permission denied.")
+    await choose(user, "Copy Session Name")
+    await says(/^Not copied: .*Write permission denied\.$/u)
+  })
+})
+
+describe("both forms of a path, from the session menu", () => {
+  const PATH = "/work/my deploy/runbook.mdx"
+  const ROWS = [
+    ["Copy Runbook Path", PATH, `'${PATH}'`],
+    ["Copy Session Folder Path", FOLDER, FOLDER],
+  ] as const
+  type User = ReturnType<typeof userEvent.setup>
+  const row = (name: string) => screen.getByRole("menuitem", { name })
+  const rightClick = (user: User, name: string) =>
+    user.pointer({ keys: "[MouseRight]", target: row(name) })
+  const pressOn = async (user: User, name: string, keys: string) => {
+    act(() => row(name).focus())
+    await user.keyboard(keys)
+  }
+  const WAYS = {
+    "a right-click": rightClick,
+    "the menu key": (user: User, name: string) => pressOn(user, name, "{ContextMenu}"),
+    "Shift+F10": (user: User, name: string) => pressOn(user, name, "{Shift>}{F10}{/Shift}"),
+  }
+  const offered = async () => {
+    const menu = await screen.findByRole("menu", { name: "Copy path" })
+    await waitFor(() => expect(document.activeElement).toBe(row("Copy path")))
+    return menu
+  }
+  const gone = () => expect(screen.queryByRole("menu")).toBeNull()
+  const box = () => screen.queryByRole("group")?.textContent
+  const offer = async (user: User, name = "Copy Runbook Path") => {
+    await openMenu(user)
+    await rightClick(user, name)
+    return offered()
+  }
+
+  it.each(
+    ROWS.flatMap(([name]) =>
+      (Object.keys(WAYS) as (keyof typeof WAYS)[]).map((way) => [name, way] as const),
+    ),
+  )("on %s, %s puts them in the menu's place, copying nothing yet", async (name, way) => {
+    const user = userEvent.setup()
+    const written = installClipboard()
+    await barOf(renaming(), {}, { path: PATH })
+    await openMenu(user)
+    await WAYS[way](user, name)
+    const menu = await offered()
+    expect(screen.getAllByRole("menu")).toEqual([menu])
+    expect(screen.getAllByRole("menuitem").map((each) => each.textContent)).toEqual([
+      "Copy path",
+      "Copy path quoted for a shell",
+    ])
+    expect(screen.getByRole("banner").contains(menu)).toBe(false)
+    expect(menu.closest("[data-find-ignore]")).not.toBeNull()
+    expect([written, box()]).toEqual([[], undefined])
+  })
+
+  it.each(ROWS)(
+    "on %s, copies either form, says Copied, and gives the focus back to the session's button",
+    async (name, raw, quoted) => {
+      const user = userEvent.setup()
+      const written = installClipboard()
+      await barOf(renaming(), {}, { path: PATH })
+      for (const form of ["Copy path", "Copy path quoted for a shell"]) {
+        await offer(user, name)
+        await user.click(row(form))
+        gone()
+        await waitFor(() => expect(box()).toBe("Copied"))
+        expect(document.activeElement).toBe(sessionButton())
+      }
+      expect(written).toEqual([raw, quoted])
+      await waitFor(() =>
+        expect(screen.getAllByRole("status").map((each) => each.textContent)).toContain("Copied"),
+      )
+    },
+  )
+
+  it("says what the clipboard did not take", async () => {
+    const user = userEvent.setup()
+    installClipboard(() => Promise.reject(new Error("Write permission denied.")))
+    await barOf(renaming())
+    await offer(user)
+    await user.click(row("Copy path"))
+    await waitFor(() => expect(box()).toBe("Not copied: Write permission denied."))
+  })
+
+  it("says why a path with a hidden character can't be quoted, showing no raw one, and copies it as written", async () => {
+    const user = userEvent.setup()
+    const written = installClipboard()
+    const path = "/work/dep\u202Eloy/runbook.mdx"
+    await barOf(renaming(), {}, { path })
+    const why = /^Not copied: it holds U\+202E.*\. Right-click and choose Copy path\.$/u
+    await choose(user, "Copy Runbook Path")
+    await waitFor(() => expect(box()).toEqual(expect.stringMatching(why)))
+    await offer(user)
+    expect(box()).toBeUndefined()
+    await user.click(row("Copy path quoted for a shell"))
+    await waitFor(() => expect(box()).toEqual(expect.stringMatching(why)))
+    expect(box()).not.toContain("\u202E")
+    expect(written).toEqual([])
+    await offer(user)
+    await user.click(row("Copy path"))
+    await waitFor(() => expect(box()).toBe("Copied"))
+    expect(written).toEqual([path])
+    expect(document.body.textContent).not.toContain("\u202E")
+  })
+
+  it("closes on Escape, giving the focus to the session's button, or to the Menu where that button is hidden", async () => {
+    const user = userEvent.setup()
+    await barOf(renaming())
+    await offer(user)
+    await user.keyboard("{Escape}")
+    gone()
+    expect(document.activeElement).toBe(sessionButton())
+    await openMenu(user)
+    const session = sessionButton()
+    session.style.display = "none"
+    await pressOn(user, "Copy Runbook Path", "{ContextMenu}")
+    await offered()
+    await user.keyboard("{Escape}")
+    gone()
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Menu" }))
+  })
+
+  it("closes on a click elsewhere, leaving the focus where the click put it", async () => {
+    const user = userEvent.setup()
+    const written = installClipboard()
+    await barOf(renaming())
+    const elsewhere = document.body.appendChild(document.createElement("input"))
+    for (const target of [elsewhere, document.body]) {
+      await offer(user)
+      await user.click(target)
+      gone()
+      expect(document.activeElement).toBe(target)
+    }
+    elsewhere.remove()
+    expect(written).toEqual([])
+  })
+
+  it("goes on from the session's button with Tab", async () => {
+    const user = userEvent.setup()
+    await barOf(renaming())
+    await offer(user)
+    await user.tab()
+    gone()
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Menu" }))
+  })
+
+  it("does one thing for a held Shift+F10, and for a held Enter that chooses", async () => {
+    const user = userEvent.setup()
+    const written = installClipboard()
+    await barOf(renaming())
+    const repeat = (key: string, shiftKey = false) =>
+      fireEvent.keyDown(document.activeElement!, { key, shiftKey, repeat: true })
+    await openMenu(user)
+    act(() => row("Copy Runbook Path").focus())
+    await user.keyboard("{Shift>}{F10>}")
+    expect(repeat("F10", true)).toBe(false)
+    await offered()
+    expect(repeat("F10", true)).toBe(false)
+    await user.keyboard("{/F10}{/Shift}")
+    await user.keyboard("{Enter>}")
+    expect(document.activeElement).toBe(sessionButton())
+    expect(repeat("Enter")).toBe(false)
+    await user.keyboard("{/Enter}")
+    gone()
+    expect(written).toEqual(["/work/deploy/runbook.mdx"])
+  })
+
+  it("offers nothing on the grey row of a folder not yet known", async () => {
+    const user = userEvent.setup()
+    await barOf(renaming(), {}, { folder: null })
+    await openMenu(user)
+    const menu = screen.getByRole("menu")
+    fireEvent.contextMenu(row("Copy Session Folder Path"))
+    fireEvent.keyDown(row("Copy Session Folder Path"), { key: "ContextMenu" })
+    await act(() => Effect.runPromise(Effect.sleep(20)))
+    expect(screen.getAllByRole("menu")).toEqual([menu])
+    expect(screen.queryByRole("menuitem", { name: "Copy path" })).toBeNull()
+  })
+})
+
+describe("a path that can't be quoted for a shell, copied by a command", () => {
+  const HIDDEN = "/work/dep\u202Eloy"
+  const box = () => screen.queryByRole("group")?.textContent ?? ""
+
+  it.each([
+    ["copyRunbook", "Copy Runbook Path"],
+    ["copyFolder", "Copy Session Folder Path"],
+  ] as const)("says where the row for %s is, and copies nothing", async (action, row) => {
+    const written = installClipboard()
+    const { requests } = await barOf(
+      renaming(),
+      {},
+      { path: `${HIDDEN}/runbook.mdx`, folder: HIDDEN },
+    )
+    act(() => requests.actOnSession(action))
+    await waitFor(() => expect(box()).not.toBe(""))
+    expect(box()).toStartWith("Not copied: it holds U+202E")
+    expect(box()).toEndWith(
+      `or the window doesn't show. In the session menu, right-click ${row} and choose Copy path.`,
+    )
+    expect(written).toEqual([])
+  })
+
+  it.each(["Copy Runbook Path", "Copy Session Folder Path"])(
+    "keeps the short words on the menu's own %s row",
+    async (row) => {
+      const user = userEvent.setup()
+      const written = installClipboard()
+      await barOf(renaming(), {}, { path: `${HIDDEN}/runbook.mdx`, folder: HIDDEN })
+      await choose(user, row)
+      await waitFor(() => expect(box()).not.toBe(""))
+      expect(box()).toEndWith("or the window doesn't show. Right-click and choose Copy path.")
+      expect(written).toEqual([])
+    },
+  )
+})
+
+describe("the session menu's recent sessions", () => {
+  const savedAs = (at: number, name: string, fields: Record<string, unknown> = {}) => ({
+    session: `0199a5c2-7e3b-7c4d-9a1f-00000000000${at}`,
+    name,
+    path: `/work/${name}/runbook.mdx`,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    usedAt: "2026-01-01T00:00:00.000Z",
+    runbookFound: true,
+    ...fields,
+  })
+  const SHOWN = { ...savedAs(9, "brave-badger", { openedBy: "person" }), session: SESSION }
+  const SAVED = [
+    SHOWN,
+    savedAs(1, "calm-cedar", {
+      title: "Launch a new\u202E service",
+      progress: { done: 2, total: 6, cantRun: 1, next: "Staging" },
+    }),
+    savedAs(2, "lucky-comet", { openedBy: "agent" }),
+    savedAs(3, "swift-heron", { runbookFound: false }),
+    savedAs(4, "quiet-otter", { openedBy: "person", progress: { done: 0, total: 1, cantRun: 0 } }),
+    savedAs(5, "keen-kiwi"),
+    savedAs(6, "spry-ant"),
+  ]
+  const listOf = (answer: (details: boolean) => unknown) =>
+    fakeMain((tag, payload) =>
+      tag === "ListSavedSessions"
+        ? answer((payload as { details?: boolean }).details === true)
+        : undefined,
+    )
+  const listed = () => listOf(() => ({ sessions: SAVED, more: false }))
+  const texts = () =>
+    screen
+      .getAllByRole("menuitem")
+      .map((each) => Array.from(each.querySelectorAll("span > span"), (line) => line.textContent))
+      .filter((lines) => lines.length > 0)
+  const listings = (main: FakeMain) => main.asked.filter(({ tag }) => tag === "ListSavedSessions")
+
+  it("lists the three used last that can be chosen, under Recent and above Switch Session…", async () => {
+    const user = userEvent.setup()
+    const main = listed()
+    await barOf(main, { name: "brave-badger" })
+    expect(listings(main)).toEqual([])
+    await openMenu(user)
+    expect(texts()).toEqual([
+      ["Launch a newU+202E service", "2 of 6 steps done · calm-cedar"],
+      ["quiet-otter", "0 of 1 step done · quiet-otter"],
+      ["keen-kiwi", "keen-kiwi"],
+    ])
+    const group = screen.getByRole("group", { name: "Recent" })
+    expect(within(group).getAllByRole("menuitem")).toHaveLength(3)
+    expect(group.nextElementSibling?.textContent).toBe("Switch Session…")
+    expect(within(group).getByTitle("Launch a new[U+202E] service")).toBeTruthy()
+    expect(within(group).getByTitle("2 of 6 steps done · calm-cedar")).toBeTruthy()
+  })
+
+  it.each([
+    ["there is no other session", () => ({ sessions: [SHOWN], more: false })],
+    ["the sessions can't be listed", () => fails({ _tag: "SessionsUnreadable", message: "No." })],
+  ])("has no heading when %s", async (_, answer) => {
+    const user = userEvent.setup()
+    await barOf(listOf(answer))
+    await openMenu(user)
+    expect(screen.queryByText("Recent")).toBeNull()
+    expect(screen.queryByRole("group")).toBeNull()
+  })
+
+  it("asks its window to open the one chosen", async () => {
+    const user = userEvent.setup()
+    const { requests } = await barOf(listed())
+    const asked: string[] = []
+    requests.onOpenSession(({ name }) => asked.push(name))
+    await openMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: /quiet-otter/ }))
+    await waitFor(() => expect(asked).toEqual(["quiet-otter"]))
+  })
+
+  it.each([
+    ["the plain list", false],
+    ["no list", true],
+  ])("opens with %s when the rest is late, and a late answer changes nothing", async (_, all) => {
+    const user = userEvent.setup()
+    let answer = () => {}
+    const main = listOf((details) =>
+      details || all
+        ? new Promise((resolve) => {
+            answer = () => resolve({ sessions: [{ ...SAVED[1], title: "Too late" }], more: false })
+          })
+        : { sessions: SAVED, more: false },
+    )
+    await barOf(main)
+    await openMenu(user)
+    const shown = screen.getByRole("menu").textContent
+    expect(screen.queryByRole("group", { name: "Recent" }) === null).toBe(all)
+    await act(async () => {
+      answer()
+      await Effect.runPromise(Effect.sleep(20))
+    })
+    expect(screen.getByRole("menu").textContent).toBe(shown)
+    expect(main.interrupted).toContain("ListSavedSessions")
+  })
+
+  it("waits once for a button pressed twice", async () => {
+    const user = userEvent.setup()
+    const main = listOf(() => new Promise(() => {}))
+    await barOf(main)
+    await user.click(sessionButton())
+    await user.click(sessionButton())
+    await menuOpen()
+    expect(listings(main)).toHaveLength(1)
+  })
+
+  const stillClosed = async () => {
+    await act(() => Effect.runPromise(Effect.sleep(250)))
+    expect(screen.queryByRole("menu")).toBeNull()
+  }
+
+  it.each([
+    ["Escape", (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}")],
+    ["Tab", (user: ReturnType<typeof userEvent.setup>) => user.tab()],
+    [
+      "a press elsewhere",
+      (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByTestId("runbook-name")),
+    ],
+  ])("doesn't open after %s during the wait", async (_, leave) => {
+    const user = userEvent.setup()
+    await barOf(listOf(() => new Promise(() => {})))
+    act(() => sessionButton().focus())
+    await user.keyboard("{Enter}")
+    await leave(user)
+    await stillClosed()
+  })
+
+  it("doesn't open once it has gone from the window", async () => {
+    const user = userEvent.setup()
+    const main = listOf(() => new Promise(() => {}))
+    const { shown } = await barOf(main)
+    await user.click(sessionButton())
+    shown.unmount()
+    await stillClosed()
+    expect(main.interrupted).toContain("ListSavedSessions")
+  })
+
+  it("chooses nothing for an Enter held through the wait, while the arrows go on", async () => {
+    const user = userEvent.setup()
+    const { requests } = await barOf(listed())
+    let asked = 0
+    requests.onOpenSession(() => asked++)
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key, repeat: true })
+    act(() => sessionButton().focus())
+    await user.keyboard("{Enter>}")
+    expect(press("Enter")).toBe(false)
+    await menuOpen()
+    const first = screen.getByRole("menuitem", { name: "Rename Session" })
+    await waitFor(() => expect(document.activeElement).toBe(first))
+    expect(press("Enter")).toBe(false)
+    expect(screen.queryByRole("textbox")).toBeNull()
+    await user.keyboard("{/Enter}")
+    await user.keyboard("{ArrowDown}")
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Start New Session"))
+    press("ArrowDown")
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("calm-cedar"))
+    expect(asked).toBe(0)
   })
 })
 
@@ -616,6 +1086,7 @@ describe("the step count and the progress bar", () => {
         class: "task",
         id: "broken",
         span: SPAN,
+        step: true,
         errors: [
           {
             _tag: "ConfigError",
@@ -654,7 +1125,8 @@ describe("the step count and the progress bar", () => {
       ]),
     )
 
-  const count = () => screen.queryByTestId("runbook-progress-count")?.textContent
+  const count = () =>
+    screen.queryByTestId("runbook-progress-count")?.querySelector(".sr-only")?.textContent
   const bar = () => {
     const shown = screen.queryByRole("progressbar", { name: "Runbook progress" })
     return shown === null
@@ -667,10 +1139,51 @@ describe("the step count and the progress bar", () => {
         }
   }
 
-  it("counts a task, a sign-in and a form with its own Submit, and no form a task holds, nor a note or a misconfigured block", async () => {
+  it("counts a task, a sign-in, a form with its own Submit and a misconfigured step, and no form a task holds, nor a note", async () => {
     await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
-    expect(count()).toBe("0 of 6 steps done")
-    expect(bar()).toEqual({ now: "0", max: "6", text: "0 of 6 steps done", width: "0%" })
+    expect(count()).toBe("0 of 7 steps done")
+    expect(bar()).toEqual({
+      now: "0",
+      max: "7",
+      text: "0 of 7 steps done, 1 can't run",
+      width: "0%",
+    })
+  })
+
+  const cantRun = () => screen.queryByRole("button", { name: /^\d+ can't run/ })
+
+  it.each([
+    [1, "1 can't run", "1 can't run. Go to that step.", "Go to that step"],
+    [2, "2 can't run", "2 can't run. Go to the first one.", "Go to the first one"],
+  ])(
+    "says after the count how many steps can't run (%i), in a button of its own",
+    async (broken, words, name, tip) => {
+      const step = RUNBOOK.blocks[6]!
+      const document = documentOf(
+        Array.from({ length: broken }, (_, index) => ({ ...step, index })),
+      )
+      await barOf(renaming(), { blocks: viewsOf() }, { document })
+      const button = cantRun()!
+      expect([button.textContent, button.getAttribute("aria-label")]).toEqual([words, name])
+      expect(button.previousElementSibling).toBe(screen.getByTestId("runbook-progress-count"))
+      await userEvent.setup().hover(button)
+      expect((await screen.findByRole("tooltip")).textContent).toBe(tip)
+      await userEvent.setup().keyboard("{Escape}")
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
+    },
+  )
+
+  it("says nothing of steps that can't run where none is broken, or there is no step", async () => {
+    const one = documentOf([placed(0, { class: "task", id: "check", step: true })])
+    const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: one })
+    expect([cantRun(), bar()?.text]).toEqual([null, "0 of 1 step done"])
+    act(() =>
+      store.set({
+        ...store.get(),
+        document: documentOf([placed(0, { class: "display", id: "note", step: false })]),
+      }),
+    )
+    expect([cantRun(), count()]).toEqual([null, undefined])
   })
 
   it("counts a check that warned as done, and a step that finishes the session only after a clean success", async () => {
@@ -679,9 +1192,9 @@ describe("the step count and the progress bar", () => {
       { blocks: viewsOf({ check: WARNED, finish: WARNED }) },
       { document: RUNBOOK },
     )
-    expect(count()).toBe("1 of 6 steps done")
+    expect(count()).toBe("1 of 7 steps done")
     act(() => store.set({ ...store.get(), blocks: viewsOf({ check: WARNED, finish: DONE }) }))
-    expect(count()).toBe("2 of 6 steps done")
+    expect(count()).toBe("2 of 7 steps done")
   })
 
   it("counts a sign-in as done only while it is signed in, not once it is about to expire", async () => {
@@ -690,9 +1203,9 @@ describe("the step count and the progress bar", () => {
       { blocks: viewsOf({ login: DONE }) },
       { document: RUNBOOK },
     )
-    expect(count()).toBe("1 of 6 steps done")
+    expect(count()).toBe("1 of 7 steps done")
     act(() => store.set({ ...store.get(), blocks: viewsOf({ login: EXPIRED }) }))
-    expect(count()).toBe("0 of 6 steps done")
+    expect(count()).toBe("0 of 7 steps done")
   })
 
   it("counts a form with its own Submit once it is submitted, and a task with a form of its own once it ran", async () => {
@@ -701,7 +1214,7 @@ describe("the step count and the progress bar", () => {
       { blocks: viewsOf({ inputs: DONE, deploy: DONE, opts: DONE }) },
       { document: RUNBOOK },
     )
-    expect(count()).toBe("2 of 6 steps done")
+    expect(count()).toBe("2 of 7 steps done")
   })
 
   it("counts a step the engine hides in neither done nor total, until it shows, and in instruction mode, where nothing hides", async () => {
@@ -711,11 +1224,11 @@ describe("the step count and the progress bar", () => {
       { blocks: viewsOf({ later: DONE }), shown: hidden },
       { document: RUNBOOK },
     )
-    expect(count()).toBe("0 of 5 steps done")
+    expect(count()).toBe("0 of 6 steps done")
     act(() => store.set({ ...store.get(), instructionMode: true }))
-    expect(count()).toBe("1 of 6 steps done")
+    expect(count()).toBe("1 of 7 steps done")
     act(() => store.set({ ...store.get(), instructionMode: false, shown: new Map() }))
-    expect(count()).toBe("1 of 6 steps done")
+    expect(count()).toBe("1 of 7 steps done")
   })
 
   it("counts a step the person marked done in instruction mode, whatever its status, and no mark out of it, nor one on a block that is no step", async () => {
@@ -728,11 +1241,11 @@ describe("the step count and the progress bar", () => {
       ]),
     )
     const { store } = await barOf(renaming(), { blocks: marked }, { document: RUNBOOK })
-    expect(count()).toBe("0 of 6 steps done")
+    expect(count()).toBe("0 of 7 steps done")
     act(() => store.set({ ...store.get(), instructionMode: true }))
-    expect(count()).toBe("3 of 6 steps done")
+    expect(count()).toBe("3 of 7 steps done")
     act(() => store.set({ ...store.get(), instructionMode: false }))
-    expect(count()).toBe("0 of 6 steps done")
+    expect(count()).toBe("0 of 7 steps done")
   })
 
   it("fills the bar in proportion, and once every step is done says so in green, with a check", async () => {
@@ -740,9 +1253,10 @@ describe("the step count and the progress bar", () => {
     const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: one })
     expect(count()).toBe("0 of 1 step done")
     const counted = screen.getByTestId("runbook-progress-count")
-    expect([counted.hasAttribute("data-finished"), counted.querySelector("svg")]).toEqual([
+    const mark = "svg:not(.progress-count-arrow)"
+    expect([counted.hasAttribute("data-finished"), counted.querySelectorAll(mark).length]).toEqual([
       false,
-      null,
+      0,
     ])
     act(() => store.set({ ...store.get(), blocks: viewsOf({ check: DONE }) }))
     expect(count()).toBe("1 of 1 step done")
@@ -750,151 +1264,68 @@ describe("the step count and the progress bar", () => {
     const finished = screen.getByTestId("runbook-progress-count")
     expect(finished.hasAttribute("data-finished")).toBe(true)
     expect(finished.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
-    expect(finished.parentElement?.className).toBe("title-bar-steps")
-    expect(finished.parentElement?.previousElementSibling?.getAttribute("aria-label")).toBe(
-      "Open session directory",
-    )
+    expect(finished.previousElementSibling).toBe(screen.getByTestId("runbook-name"))
   })
 
-  describe("as a button to the next step not done", () => {
-    const scrolled: string[] = []
-    const drawFrames = (blocks: ReadonlyArray<string>) => {
-      for (const block of blocks) {
-        const frame = document.createElement("div")
-        frame.id = `runbook-block-${block}`
-        frame.scrollIntoView = (options) => {
-          scrolled.push(`${block} ${typeof options === "object" ? options.block : options}`)
-        }
-        document.body.append(frame)
-      }
-    }
-    afterEach(() => {
-      scrolled.length = 0
-      for (const frame of document.querySelectorAll("[id^='runbook-block-']")) frame.remove()
-    })
-    const STEPS = ["check", "finish", "inputs", "deploy", "login", "later"]
-    const button = () => screen.getByRole("button", { name: /steps? done$/ })
+  const failedButton = () => screen.queryByRole("button", { name: /^\d+ failed/ })
+  const FAILED = { _tag: "Failed", error: { _tag: "TaskFailed", message: "Exit 1.", exitCode: 1 } }
+  const STOPPED = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
 
-    it("goes to the next step not done at each click, after the one it went to last, and from the last back to the first", async () => {
-      const user = userEvent.setup()
-      drawFrames(STEPS)
+  it.each([
+    [{ check: FAILED }, "1 failed", "1 failed. Go to that step.", "Go to that step"],
+    [
+      { check: FAILED, login: EXPIRED, finish: STOPPED },
+      "2 failed",
+      "2 failed. Go to the first one.",
+      "Go to the first one",
+    ],
+  ])(
+    "says after the count, before what can't run, which steps failed, while any has (%#)",
+    async (statuses, words, name, tip) => {
       const { store } = await barOf(
         renaming(),
-        { blocks: viewsOf({ check: DONE, deploy: DONE }) },
+        { blocks: viewsOf(statuses) },
         { document: RUNBOOK },
       )
-      expect(button().textContent).toBe("2 of 6 steps done")
-      for (let click = 0; click < 5; click++) await user.click(button())
-      expect(scrolled.splice(0)).toEqual([
-        "finish center",
-        "inputs center",
-        "login center",
-        "later center",
-        "finish center",
-      ])
-      expect(document.activeElement).toBe(button())
-      act(() =>
-        store.set({ ...store.get(), blocks: viewsOf({ check: DONE, deploy: DONE, inputs: DONE }) }),
-      )
-      await user.keyboard("{Enter}")
-      expect(scrolled.splice(0)).toEqual(["login center"])
-      act(() =>
-        store.set({
-          ...store.get(),
-          shown: new Map<number, ShownView>([[8, { index: 8, hidden: true }]]),
-        }),
-      )
-      await user.click(button())
-      expect(scrolled.splice(0)).toEqual(["finish center"])
-    })
-
-    it("passes over a step the person marked done in instruction mode, whatever its status, and not out of that mode", async () => {
-      const user = userEvent.setup()
-      drawFrames(STEPS)
-      const views = new Map(
-        [...viewsOf({ check: DONE, finish: WARNED })].map(([id, shown]) => [
-          id,
-          ["finish", "inputs"].includes(id) ? { ...shown, markedDone: true as const } : shown,
-        ]),
-      )
-      const { store } = await barOf(renaming(), { blocks: views }, { document: RUNBOOK })
-      await user.click(button())
-      expect(scrolled.splice(0)).toEqual(["finish center"])
-
-      act(() => store.set({ ...store.get(), instructionMode: true }))
-      expect(button().textContent).toBe("3 of 6 steps done")
-      for (let click = 0; click < 4; click++) await user.click(button())
-      expect(scrolled.splice(0)).toEqual([
-        "deploy center",
-        "login center",
-        "later center",
-        "deploy center",
-      ])
-    })
-
-    it("shows the page the window hides that holds the step, as a link to it does, and scrolls to nothing itself", async () => {
-      const user = userEvent.setup()
-      drawFrames(STEPS)
-      const { commands } = await barOf(
-        renaming(),
-        { blocks: viewsOf({ check: DONE }) },
-        { document: RUNBOOK },
-      )
-      const shownPages: unknown[] = []
-      act(() =>
-        commands.publish("navigation", {
-          sections: () => [],
-          jump: () => undefined,
-          pages: undefined,
-          showHidden: (...asked) => {
-            shownPages.push(asked)
-            return true
-          },
-        }),
-      )
-      await user.click(button())
-      expect(shownPages).toEqual([["runbook-block-finish", "center", false]])
-      expect(scrolled).toEqual([])
-    })
-
-    it("says where it goes, on hover", async () => {
-      const user = userEvent.setup()
-      await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
-      await user.hover(button())
-      expect((await screen.findByRole("tooltip")).textContent).toBe("Go to the next step not done")
-      // Closed before the test ends, so no tooltip work is left for after the page is gone.
-      await user.keyboard("{Escape}")
+      const button = failedButton()!
+      expect([button.textContent, button.getAttribute("aria-label")]).toEqual([words, name])
+      expect(button.nextElementSibling).toBe(cantRun())
+      expect(bar()?.text).toBe(`0 of 7 steps done, ${words}, 1 can't run`)
+      await userEvent.setup().hover(button)
+      expect((await screen.findByRole("tooltip")).textContent).toBe(tip)
+      await userEvent.setup().keyboard("{Escape}")
       await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
-    })
+      act(() => store.set({ ...store.get(), blocks: viewsOf() }))
+      expect(failedButton()).toBeNull()
+    },
+  )
 
-    it("is no button once every step is done", async () => {
-      const { store } = await barOf(
-        renaming(),
-        { blocks: viewsOf({ check: DONE, finish: DONE, inputs: DONE, deploy: DONE, login: DONE }) },
-        { document: RUNBOOK },
-      )
-      expect(button().textContent).toBe("5 of 6 steps done")
-      act(() =>
-        store.set({
-          ...store.get(),
-          blocks: viewsOf({
-            check: DONE,
-            finish: DONE,
-            inputs: DONE,
-            deploy: DONE,
-            login: DONE,
-            later: DONE,
-          }),
-        }),
-      )
-      expect(count()).toBe("6 of 6 steps done")
-      expect(screen.queryByRole("button", { name: /steps? done$/ })).toBeNull()
-    })
+  it("shows a spinner and says how many steps run, in any chapter", async () => {
+    const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
+    const spinner = () =>
+      screen.getByTestId("runbook-progress-count").querySelector(".progress-spinner")
+    expect(spinner()).toBeNull()
+    act(() => store.set({ ...store.get(), blocks: viewsOf({ check: { _tag: "Running" } }) }))
+    expect(spinner()?.getAttribute("aria-hidden")).toBe("true")
+    expect(count()).toBe("0 of 7 steps done, 1 running")
+    expect(failedButton()).toBeNull()
+  })
+
+  it("shows the count's two forms to the eye only, and its whole text to a screen reader", async () => {
+    await barOf(renaming(), { blocks: viewsOf({ check: DONE }) }, { document: RUNBOOK })
+    const forms = [...screen.getByTestId("runbook-progress-count").querySelectorAll("span")].map(
+      (form) => [form.textContent, form.getAttribute("aria-hidden")],
+    )
+    expect(forms).toEqual([
+      ["1 of 7 steps done", "true"],
+      ["1/7", "true"],
+      ["1 of 7 steps done", null],
+    ])
   })
 
   it("counts the runbook as the session holds it once the window read it, and shows neither for one with no steps", async () => {
     const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
-    expect(count()).toBe("0 of 6 steps done")
+    expect(count()).toBe("0 of 7 steps done")
     act(() =>
       store.set({
         ...store.get(),

@@ -4,7 +4,12 @@ import { BlockView, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
-import { type GeneratedRead, makeGeneratedStore, readGenerated } from "./generatedFiles.ts"
+import {
+  countsOf,
+  type GeneratedRead,
+  makeGeneratedStore,
+  readGenerated,
+} from "./generatedFiles.ts"
 import { writesKey } from "./reread.ts"
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
@@ -50,6 +55,15 @@ describe("one read of the generated folder", () => {
         ),
       ).pipe(Effect.timeout("2 seconds")),
     )
+
+  it("counts a folder cut short as holding more", async () => {
+    expect(countsOf(await once({ ...read(["a.txt"]), truncated: true }))).toEqual({
+      files: 1,
+      unreviewed: 0,
+      more: true,
+    })
+    expect(countsOf(await once(read(["a.txt"])))).toEqual({ files: 1, unreviewed: 0 })
+  })
 
   it("gives what the engine read", async () => {
     expect(await once(read(["README.md"]))).toEqual({
@@ -360,8 +374,11 @@ describe("the generated folder read on a timer", () => {
     }
   })
 
-  it("is read again after a read that failed, saying whether it showed files before", async () => {
-    let answer: unknown = holding(text("a.txt"))
+  it("is read again after a read that failed, saying what it showed before", async () => {
+    let answer: unknown = holding(
+      { ...text("a.txt"), review: { _tag: "Added" as const } },
+      text("c.txt"),
+    )
     await following(
       () => answer,
       EVERY,
@@ -371,7 +388,11 @@ describe("the generated folder read on a timer", () => {
           answer = fails(UNREADABLE)
           yield* until(() => store.get()._tag === "Failed")
           const failed = store.get()
-          expect(failed).toEqual({ _tag: "Failed", message: UNREADABLE.message, hadFiles: true })
+          expect(failed).toEqual({
+            _tag: "Failed",
+            message: UNREADABLE.message,
+            had: { files: 2, unreviewed: 1 },
+          })
           const before = asked()
           yield* until(() => asked() >= before + 3)
           expect(store.get()).toBe(failed)
@@ -413,7 +434,11 @@ describe("the generated folder read on a timer", () => {
                 const shown = store.get()
                 return shown._tag === "Failed" && shown.message === message
               })
-              expect(store.get()).toEqual({ _tag: "Failed", message, hadFiles: true })
+              expect(store.get()).toEqual({
+                _tag: "Failed",
+                message,
+                had: { files: 1, unreviewed: 0 },
+              })
             }
             answer = holding()
             yield* until(() => filesShown(store.get())?.length === 0)

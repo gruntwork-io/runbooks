@@ -16,7 +16,7 @@ import {
 } from "@runbooks/core/protocol"
 import { type Launch, makeLaterLaunches } from "../launch.ts"
 import { testEngine } from "../test-utils/testEngine.ts"
-import { makeRecentChanges, openRecentSession } from "./recent.ts"
+import { keepRecentSessionsListed, makeRecentChanges, openRecentSession } from "./recent.ts"
 
 const OVERRIDE = String.fromCodePoint(0x202e)
 
@@ -180,13 +180,65 @@ describe("what the engine says opened", () => {
         const opened = yield* client.OpenSession({ path: runbook() })
         if (opened._tag !== "Opened") throw new Error("The runbook did not open.")
         yield* client.CloseSession({ session: opened.session.session })
-        const { sessions } = yield* client.ListSavedSessions()
+        const { sessions } = yield* client.ListSavedSessions({})
         const saved = sessions[0]
         if (saved === undefined) throw new Error("No session was saved.")
         yield* client.DeleteSavedSession({ session: saved.session })
       }),
     )
     expect(told.changed).toBe(2)
+  })
+})
+
+describe("the recent sessions kept for the menu", () => {
+  const until = async (done: () => boolean) => {
+    while (!done()) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 1)
+      })
+    }
+  }
+
+  it("are listed without details until the window is shown, then with them, at once and at each change", async () => {
+    const asked: unknown[] = []
+    const listed: unknown[] = []
+    const client = {
+      ListSavedSessions: (payload: unknown) =>
+        Effect.sync(() => {
+          asked.push(payload)
+          return { sessions: [], more: false }
+        }),
+    } as unknown as EngineClient
+    const changes = makeRecentChanges(
+      () => {},
+      () => {},
+      "/data/clones",
+    )
+    let show: () => void = () => {}
+    const shown = new Promise<void>((resolve) => {
+      show = resolve
+    })
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* keepRecentSessionsListed(client, {
+            shown,
+            recents: changes,
+            listed: (sessions) => void listed.push(sessions),
+            log: () => {},
+          })
+          yield* Effect.promise(() => until(() => listed.length === 1))
+          yield* changes.service.changed
+          yield* Effect.promise(() => until(() => listed.length === 2))
+          expect(asked).toEqual([{}, {}])
+          show()
+          yield* Effect.promise(() => until(() => listed.length === 3))
+          yield* changes.service.changed
+          yield* Effect.promise(() => until(() => listed.length === 4))
+        }),
+      ),
+    )
+    expect(asked).toEqual([{}, {}, { details: true }, { details: true }])
   })
 })
 
@@ -293,13 +345,13 @@ describe("Open Recent", () => {
     expect(logged).toEqual([])
   })
 
-  it("asks before it stops a running script, naming the session it switches to", async () => {
+  it("asks before it stops a running script, without naming the session it switches to", async () => {
     const { asked, launches } = await openRecent("running", 1)
     expect(asked).toHaveLength(1)
     expect(asked[0]).toMatchObject({
       type: "warning",
       message: "Stop the running script?",
-      detail: "A script is still running. Switching to brave-badger stops it.",
+      detail: "A script is still running. Switching sessions stops it.",
       buttons: ["Keep running", "Stop and switch"],
       defaultId: 0,
       cancelId: 0,
@@ -333,7 +385,7 @@ describe("Open Recent", () => {
       type: "warning",
       message: "Stop a script that may be running?",
       detail:
-        "Runbooks couldn't check whether a script is running. Switching to brave-badger stops one that is.",
+        "Runbooks couldn't check whether a script is running. Switching sessions stops one that is.",
       buttons: ["Keep running", "Stop and switch"],
       defaultId: 0,
       cancelId: 0,
@@ -347,7 +399,7 @@ describe("Open Recent", () => {
     expect(asked[0]).toMatchObject({
       message: "Stop a script that may be running?",
       detail:
-        "Runbooks couldn't check whether a script is running. Switching to brave-badger stops one that is.",
+        "Runbooks couldn't check whether a script is running. Switching sessions stops one that is.",
       buttons: ["Keep running", "Stop and switch"],
     })
     expect(launches).toEqual([SWITCH])

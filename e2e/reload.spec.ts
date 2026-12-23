@@ -102,7 +102,7 @@ const save = (folder: string, mdx: string) =>
   fs.writeFileSync(path.join(folder, "runbook.mdx"), mdx)
 
 const paneOf = (page: Page) => page.locator(".app-main")
-const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapter bar" })
+const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapters", exact: true })
 const shownChapter = (page: Page) => page.locator(".runbook-page:not([hidden])")
 const headingOf = (page: Page, name: string) =>
   page.locator(".runbook-body").getByRole("heading", { name, exact: true }).filter({
@@ -169,9 +169,10 @@ async function expectJustUnderTheBar(page: Page, target: Locator): Promise<void>
 async function expectChapterTop(page: Page, position: string): Promise<void> {
   await expect(barOf(page)).toContainText(position)
   await expect
-    .poll(async () =>
-      Math.abs(Math.round((await topOf(shownChapter(page))) - (await topOf(paneOf(page))))),
-    )
+    .poll(async () => {
+      const top = (await topOf(shownChapter(page))) - (await topOf(paneOf(page)))
+      return Math.abs(Math.round(top - (await barHeight(page)) - 8))
+    })
     .toBeLessThanOrEqual(1)
   await expect(shownChapter(page)).toBeFocused()
 }
@@ -210,6 +211,8 @@ async function goToChapter(page: Page, title: string): Promise<void> {
   await barOf(page).getByRole("button", { name: "Contents" }).click()
   await page.getByRole("menuitem", { name: new RegExp(title) }).click()
   await expect(barOf(page)).toContainText(title)
+  // The choice runs once the menu has closed, and would undo a scroll made before it.
+  await expect(shownChapter(page)).toBeFocused()
 }
 
 async function atRollbackPlan(page: Page): Promise<Locator> {
@@ -512,6 +515,8 @@ test.describe("Reload keeps your place", () => {
 
     await test.step("following a link with the notice in view drops the place", async () => {
       await editAndReload("fifth")
+      await page.getByRole("button", { name: "Introduction", exact: true }).click()
+      await expect(trustPrompt(page)).toBeInViewport()
       await page.getByRole("link", { name: "the sign-off" }).click()
       await expect(frameOf(page, "signoff")).toBeInViewport()
       await trustAndExpectTop()
@@ -672,13 +677,11 @@ test.describe("Reload keeps your place", () => {
     launch,
   }, testInfo) => {
     const { page, verify, heldFromVerify, ended } = await heldByStep(launch, testInfo)
-    const view = page.locator(".files-narrow-toggle")
-
     await heldFromVerify("second")
-    await view.getByRole("button", { name: "Code" }).click()
+    await page.locator(".header-files").click()
     await expect(paneOf(page)).toBeHidden()
     await ended()
-    await view.getByRole("button", { name: "Markdown" }).click()
+    await page.getByRole("button", { name: "Back to runbook" }).click()
     await expectJustUnderTheBar(page, verify)
   })
 
@@ -740,7 +743,7 @@ test.describe("Reload keeps your place", () => {
     const folder = written(testInfo.outputPath("chaptered"), chaptered())
     const { app, page } = await open(launch, folder, "Chaptered runbook")
     const rollback = await atRollbackPlan(page)
-    await page.locator(".files-narrow-toggle").getByRole("button", { name: "Code" }).click()
+    await page.locator(".header-files").click()
     await expect(paneOf(page)).toBeHidden()
     await reload(app, page)
     await expect(barOf(page)).toContainText("Chapter 4 of 5")
@@ -828,7 +831,7 @@ test.describe("Reload keeps your place", () => {
     await expect(files).toBeVisible()
     const away = testInfo.outputPath("made.txt")
     fs.renameSync(path.join(generated, "made.txt"), away)
-    await expect(files).toContainText("will appear here")
+    await expect(files).toContainText("clone, show here")
     fs.renameSync(away, path.join(generated, "made.txt"))
     await expect(files).toContainText("made.txt")
     await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
@@ -851,7 +854,7 @@ test.describe("Reload keeps your place", () => {
     const name = page.getByTestId("session-name")
     const first = await name.innerText()
 
-    await test.step("Reset Session after a reload that came back", async () => {
+    await test.step("Start New Session after a reload that came back", async () => {
       const rollback = await atRollbackPlan(page)
       await reload(app, page)
       await expectJustUnderTheBar(page, rollback)
@@ -870,7 +873,7 @@ test.describe("Reload keeps your place", () => {
       await page.getByRole("menuitem", { name: "Switch Session…" }).click()
       await page
         .getByRole("dialog", { name: "Sessions" })
-        .getByRole("button", { name: new RegExp(`^${first}`) })
+        .locator(".sessions-row-open", { hasText: first })
         .click()
       await expect(name).toHaveText(first)
       await expect(barOf(page)).toContainText("Chapter 1 of 5")
@@ -950,6 +953,64 @@ test.describe("Reload keeps your place", () => {
       await expect(renamed).toBeFocused()
     })
   })
+})
+
+const parted = (note = "first") =>
+  [
+    "# Parted runbook",
+    `The ${note} draft.`,
+    filler("getting ready", 20),
+    `<Command id="choose" title="Choose" command='echo "SIDE=left" >> "$RUNBOOK_OUTPUT"' outputs={["SIDE"]} />`,
+    '<ShowWhen output="choose.SIDE" equals="left" whenUnknown="hide">',
+    "## Only on the left",
+    filler("the left side", 20),
+    "</ShowWhen>",
+    "<details>\n<summary>\nMore\n</summary>",
+    "## Folded place",
+    filler("what is folded", 20),
+    "</details>",
+    filler("the rest", 20),
+  ].join("\n\n")
+
+test.describe("Reload comes back to a heading in a part", () => {
+  for (const args of [[], ["--watch"]]) {
+    const way =
+      args.length === 0 ? "as opened" : "with --watch, also after the runbook is read again"
+    test(`one that a part shows, and one in a <details>, ${way}`, async ({ launch }, testInfo) => {
+      const folder = written(testInfo.outputPath("parted"), parted())
+      const { app, page } = await launch({ args: [...args, folder] })
+      await resizeMainWindow(app, 1024, 600)
+      await expect(runbookHeading(page, "Parted runbook")).toBeVisible()
+      await trust(page)
+      await frameOf(page, "choose").getByRole("button", { name: "Run", exact: true }).click()
+      const left = headingOf(page, "Only on the left")
+      await expect(left).toBeAttached()
+
+      await scrollTo(page, left)
+      await reload(app, page)
+      await expectJustUnderTheBar(page, left)
+      await expect(left).toBeFocused()
+
+      if (args.length > 0) {
+        save(folder, parted("second"))
+        await expect(page.getByText("The second draft.")).toBeAttached()
+        await expect(trustPrompt(page)).toHaveCount(0)
+        await paneOf(page).dispatchEvent("wheel")
+        await scrollTo(page, left)
+        await reload(app, page)
+        await expectJustUnderTheBar(page, left)
+        await expect(left).toBeFocused()
+      }
+
+      await paneOf(page).dispatchEvent("wheel")
+      await page.getByText("More", { exact: true }).click()
+      const folded = headingOf(page, "Folded place")
+      await scrollTo(page, folded)
+      await reload(app, page)
+      await expectJustUnderTheBar(page, folded)
+      await expect(folded).toBeFocused()
+    })
+  }
 })
 
 const releaseSteps = (note: string, ...steps: ReadonlyArray<string>) =>

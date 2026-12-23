@@ -46,6 +46,7 @@ describe("OpenSessionFolder", () => {
   it("hands the folder GetSessionFolder gives to the app's opener, for a person", async () => {
     const handed: string[] = []
     const opener = FolderOpener.of({
+      ...FolderOpener.none,
       open: (target) => Effect.sync(() => void handed.push(target)),
     })
     const answered = await withEngine(opener, (person) =>
@@ -61,6 +62,7 @@ describe("OpenSessionFolder", () => {
 
   it("fails with the opener's error, which the window shows beside the button", async () => {
     const opener = FolderOpener.of({
+      ...FolderOpener.none,
       open: () => Effect.fail(new OpenFolderError({ message: "The file manager did not answer." })),
     })
     const error = await withEngine(opener, (person) =>
@@ -85,6 +87,7 @@ describe("OpenSessionFolder", () => {
   it("refuses a session that is not open", async () => {
     const handed: string[] = []
     const opener = FolderOpener.of({
+      ...FolderOpener.none,
       open: (target) => Effect.sync(() => void handed.push(target)),
     })
     const missing = Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
@@ -98,6 +101,7 @@ describe("OpenSessionFolder", () => {
   it("refuses an agent as personOnly, and opens nothing", async () => {
     const handed: string[] = []
     const opener = FolderOpener.of({
+      ...FolderOpener.none,
       open: (target) => Effect.sync(() => void handed.push(target)),
     })
     const error = await withEngine(opener, (person) =>

@@ -1,9 +1,11 @@
-import { Code } from "lucide-react"
+import { PanelRight } from "lucide-react"
 import type { CommandSource } from "../palette/commands.ts"
+import type { FilesBadge } from "./badge.ts"
 
 export interface GeneratedFilesShown {
   readonly shown: boolean
-  readonly toggle: () => void
+  readonly press: () => void
+  readonly badge: FilesBadge | undefined
   readonly revealRunbook: () => void
 }
 
@@ -15,9 +17,9 @@ export const filesCommands: CommandSource = ({ files }) =>
           _tag: "Action",
           id: "toggleGeneratedFiles",
           group: "Navigate",
-          label: files.shown ? "Hide generated files" : "Show generated files",
-          icon: Code,
-          keywords: ["artifacts", "panel", "code", "output"],
-          run: files.toggle,
+          label: files.shown ? "Hide Files" : "Show Files",
+          icon: PanelRight,
+          keywords: ["artifacts", "panel", "code", "output", "generated"],
+          run: files.press,
         },
       ]

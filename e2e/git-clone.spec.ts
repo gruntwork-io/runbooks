@@ -38,9 +38,12 @@ test.describe("GitClone in the window", () => {
     const missing = page.locator("#runbook-block-missing")
 
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    await expect(prompt.getByRole("listitem").filter({ hasText: "<GitClone>" })).toHaveText(
-      "<GitClone> may run commands and scripts on this computer, clone and change git repositories, connect over the network and push changes to remote repositories if you choose Create default branch.",
-    )
+    await expect(prompt.getByRole("listitem")).toHaveText([
+      "run commands and scripts on this computer (7 steps)",
+      "clone and change git repositories (4 steps)",
+      "connect over the network (4 steps)",
+      "push changes to remote repositories if you choose Create default branch (4 steps)",
+    ])
     await trust(page)
 
     const source = clone.getByRole("tablist", { name: "Repository source" })

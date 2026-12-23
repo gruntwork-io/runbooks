@@ -19,9 +19,7 @@ export type StopCheck = Exclude<ScriptCheck, "none">
 
 export const stopAsk = (switchingTo: string | undefined, check: StopCheck) => {
   const stops =
-    switchingTo === undefined
-      ? "Starting the runbook over stops"
-      : `Switching to ${switchingTo} stops`
+    switchingTo === undefined ? "Starting a new session stops" : "Switching sessions stops"
   return {
     title: check === "running" ? "Stop the running script?" : "Stop a script that may be running?",
     detail:
@@ -29,6 +27,6 @@ export const stopAsk = (switchingTo: string | undefined, check: StopCheck) => {
         ? `A script is still running. ${stops} it.`
         : `Runbooks couldn't check whether a script is running. ${stops} one that is.`,
     keep: "Keep running",
-    stop: switchingTo === undefined ? "Stop and start over" : "Stop and switch",
+    stop: switchingTo === undefined ? "Stop and start new session" : "Stop and switch",
   }
 }

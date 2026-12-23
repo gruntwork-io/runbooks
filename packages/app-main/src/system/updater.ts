@@ -64,6 +64,7 @@ export function startUpdater({
         message: `Runbooks ${info.version} is ready. Restart to use it now, or choose Later and it installs when you quit.`,
         buttons: ["Restart", "Later"],
         defaultId: 0,
+        cancelId: 1,
       })
       .then(({ response }) => {
         if (response === 0) updater.quitAndInstall()

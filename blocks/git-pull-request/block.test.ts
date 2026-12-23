@@ -1161,7 +1161,17 @@ describe("GitPullRequest's run", () => {
     expect(unnamed.failure).toContain(
       "is for no host, as script gave GITHUB_HOST and no block gave GITHUB_TOKEN",
     )
-    expect([...moved.pushes, ...unnamed.pushes, ...moved.opened, ...unnamed.opened]).toEqual([])
+    const server = await run(
+      {},
+      { repo: github() },
+      { env: { GH_HOST: "ghe.acme.dev" }, envSources: { GH_HOST: "script" } },
+    )
+    expect(server.failure).toBe(
+      "The GitHub token (GITHUB_TOKEN) is for no host, as script gave GH_HOST and no block gave GITHUB_TOKEN, but this repository's origin is on github.com. Give this block a token for github.com, with GITHUB_HOST=github.com, then run it again.",
+    )
+    expect(
+      [moved, unnamed, server].flatMap(({ pushes, opened }) => [...pushes, ...opened]),
+    ).toEqual([])
     const one = await run(
       {},
       { repo: { ...github(), remote: "https://ghe.acme.dev/acme/infra.git" } },
@@ -3498,6 +3508,18 @@ describe("a person's own forge token, under a host the block's own env names", (
         host: "other.ghe.com",
         person: { GITHUB_TOKEN: PERSON, GH_HOST: "acme.ghe.com" },
         own: { GH_HOST: "other.ghe.com" },
+      },
+      {
+        provider: "github",
+        host: "github.com",
+        person: { GITHUB_TOKEN: PERSON, GH_HOST: "acme.ghe.com" },
+        own: { GH_HOST: "ghe.other.dev" },
+      },
+      {
+        provider: "github",
+        host: "github.com",
+        person: { GITHUB_TOKEN: PERSON },
+        own: { GH_HOST: "ghe.other.dev" },
       },
       {
         provider: "gitlab",

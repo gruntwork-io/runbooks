@@ -159,9 +159,6 @@ function withLayout(ranges: readonly Range[], rects: readonly DOMRect[]): void {
   ranges.forEach((range, i) => Reflect.set(range, "getBoundingClientRect", () => rects[i]!))
 }
 
-/** Where the find bar floats, over the top right of jsdom's 1024x768 window. */
-const BAR = box(70, 600, 400, 35)
-
 describe("firstMatchInView", () => {
   it("starts at the first match without layout, and has none of none", () => {
     const root = mount("<p>needle</p><p>needle</p>")
@@ -181,13 +178,8 @@ describe("firstMatchInView", () => {
     return ranges
   }
 
-  it("passes over a match above the view, and one under the find bar for the next on screen", () => {
-    expect(firstMatchInView(matches(300), BAR)).toBe(2)
+  it("passes over a match above the view", () => {
     expect(firstMatchInView(matches(300))).toBe(1)
-  })
-
-  it("keeps the match under the find bar when the next is off screen", () => {
-    expect(firstMatchInView(matches(1000), BAR)).toBe(1)
   })
 
   it("counts a match above a pane that clips and scrolls as above the view", () => {
@@ -204,7 +196,7 @@ describe("firstMatchInView", () => {
 })
 
 describe("scrollRangeIntoView", () => {
-  function scrolledPane(left: number) {
+  function scrolledPane(top: number) {
     const root = mount('<div style="overflow-y: auto"><p>needle</p></div>')
     const pane = root.firstElementChild as HTMLElement
     let scrollTop = 500
@@ -222,21 +214,31 @@ describe("scrollRangeIntoView", () => {
     })
     Reflect.set(pane, "getBoundingClientRect", () => box(76, 0, 1000, 400))
     const range = findTextRanges(root, "needle")[0]!
-    Reflect.set(range, "getBoundingClientRect", () => box(80 + 500 - scrollTop, left, 50, 20))
+    Reflect.set(range, "getBoundingClientRect", () => box(top + 500 - scrollTop, 10, 50, 20))
     return { range, scrollTop: () => scrollTop }
   }
 
-  it("scrolls a match out from under the find bar, to the pane's middle", () => {
-    const { range, scrollTop } = scrolledPane(900)
-    scrollRangeIntoView(range, BAR)
+  it("scrolls a match that is out of view to the pane's middle", () => {
+    const { range, scrollTop } = scrolledPane(600)
+    scrollRangeIntoView(range)
     expect(range.getBoundingClientRect().top).toBe(76 + 200 - 10)
-    expect(scrollTop()).toBe(500 - 186)
+    expect(scrollTop()).toBe(500 + 334)
   })
 
   it("leaves a match on screen where it is", () => {
-    const { range, scrollTop } = scrolledPane(10)
-    scrollRangeIntoView(range, BAR)
+    const { range, scrollTop } = scrolledPane(80)
+    scrollRangeIntoView(range)
     expect(scrollTop()).toBe(500)
+  })
+
+  it("takes the room the pane's scroll padding keeps free as out of view, and centres under it", () => {
+    const { range, scrollTop } = scrolledPane(80)
+    const pane = range.startContainer.parentElement!.parentElement!
+    pane.style.scrollPaddingTop = "50px"
+    expect(firstMatchInView([range])).toBe(0)
+    scrollRangeIntoView(range)
+    expect(range.getBoundingClientRect().top).toBe(76 + 50 + 175 - 10)
+    expect(scrollTop()).toBe(500 - (76 + 50 + 175 - 10 - 80))
   })
 
   it("scrolls a match far along a line sideways into view", () => {

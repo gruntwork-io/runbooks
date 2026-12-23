@@ -37,8 +37,18 @@ function holdBackRepeats(event: React.KeyboardEvent): void {
   if (!event.repeat && (event.key === "Enter" || event.key === " ")) ignoreHeldKey()
 }
 
+// The content finds its trigger here, so that the menu can have a name of its own.
+const TriggerContext = React.createContext<React.RefObject<HTMLButtonElement | null>>({
+  current: null,
+})
+
 function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  const trigger = React.useRef<HTMLButtonElement>(null)
+  return (
+    <TriggerContext value={trigger}>
+      <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+    </TriggerContext>
+  )
 }
 
 function DropdownMenuPortal({
@@ -49,10 +59,17 @@ function DropdownMenuPortal({
 
 function DropdownMenuTrigger({
   onKeyDown,
+  ref,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
+  const triggerRef = React.useContext(TriggerContext)
   return (
     <DropdownMenuPrimitive.Trigger
+      ref={(node) => {
+        triggerRef.current = node
+        if (typeof ref === "function") ref(node)
+        else if (ref) ref.current = node
+      }}
       data-slot="dropdown-menu-trigger"
       onKeyDown={(event) => {
         onKeyDown?.(event)
@@ -75,21 +92,17 @@ function DropdownMenuContent({
   onEscapeKeyDown,
   onCloseAutoFocus,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
-  const content = React.useRef<HTMLDivElement | null>(null)
-  const onTrigger = (target: EventTarget | null): boolean => {
-    const label = content.current?.getAttribute("aria-labelledby")
-    const trigger = label == null ? null : document.getElementById(label)
-    return target instanceof Node && trigger?.contains(target) === true
-  }
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
+  /** As on Radix's own menu: prevent it to choose which row the menu opens on. */
+  onEntryFocus?: (event: Event) => void
+}) {
+  const triggerRef = React.useContext(TriggerContext)
+  const onTrigger = (target: EventTarget | null): boolean =>
+    target instanceof Node && triggerRef.current?.contains(target) === true
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
-        ref={(node) => {
-          content.current = node
-          if (typeof ref === "function") ref(node)
-          else if (ref) ref.current = node
-        }}
+        ref={ref}
         onPointerDownOutside={(event) => {
           onPointerDownOutside?.(event)
           if (onTrigger(event.target)) event.preventDefault()

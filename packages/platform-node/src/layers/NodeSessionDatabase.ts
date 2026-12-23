@@ -353,6 +353,17 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
             ).map(toEventRow),
           ),
 
+        eventsOf: (sessions, block, kind) =>
+          attempt("read the sessions' events", () =>
+            all(
+              `SELECT * FROM events WHERE session_id IN (SELECT value FROM json_each(?))
+                 AND block = ? AND kind = ?`,
+              JSON.stringify(sessions),
+              block,
+              kind,
+            ).map(toEventRow),
+          ),
+
         putEvent: (row) =>
           attempt("save a session event", () =>
             run(

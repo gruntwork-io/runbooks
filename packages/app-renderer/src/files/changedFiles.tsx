@@ -33,11 +33,7 @@ export function ChangedFiles({
   const [selected, setSelected] = useState<string | undefined>(undefined)
   const { files } = changes
   if (files.length === 0 && kept.length === 0)
-    return (
-      <p className="files-note">
-        No changes detected. Files changed in the repository will appear here.
-      </p>
-    )
+    return <p className="files-note">No changed files in this repository.</p>
   const tree = treeOf(files.map(({ path }) => path))
   const byPath = new Map(files.map((file) => [file.path, file]))
   const folded = (path: string) => cards.get(path) ?? files.length > FOLD_CARDS_OVER

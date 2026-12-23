@@ -19,7 +19,7 @@ export const SESSIONS_MENU: ReadonlyArray<MenuEntry> = [
     menu: "File",
     section: "session",
     command: "resetSession",
-    item: { id: "reset-session", label: "Reset Session" },
+    item: { id: "reset-session", label: "Start New Session" },
   },
 ]
 
@@ -31,7 +31,8 @@ export interface RecentSessionsMenu {
 export const NO_RECENT_SESSIONS: RecentSessionsMenu = { recent: [], openRecent: () => {} }
 
 const recentLabel = (platform: NodeJS.Platform, session: SavedSessionSummary): string => {
-  const label = `${markedOneLine(runbookNameOf(session.path))} (${session.name})`
+  const title = session.title ?? runbookNameOf(session.path)
+  const label = `${markedOneLine(title)} (${session.name})`
   return platform === "darwin" ? label : label.replaceAll("&", "&&")
 }
 

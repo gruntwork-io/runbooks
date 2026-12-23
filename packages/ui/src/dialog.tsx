@@ -68,11 +68,13 @@ function DialogContent({
   ownLayout = false,
   children,
   showCloseButton = true,
+  footer,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
   ownLayout?: boolean
   bodyClassName?: string
+  footer?: React.ReactNode
 }) {
   return (
     <DialogPortal data-slot="dialog-portal">
@@ -99,11 +101,17 @@ function DialogContent({
               }}
               className={cn(
                 "grid min-h-0 scroll-pt-12 scroll-pb-4 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto rounded-[inherit] p-6 outline-none",
+                footer !== undefined && "pb-4",
                 bodyClassName,
               )}
             >
               {children}
             </div>
+            {footer !== undefined && (
+              <div data-slot="dialog-pinned" className="shrink-0 px-6 pb-6">
+                {footer}
+              </div>
+            )}
           </div>
         )}
         {showCloseButton && (

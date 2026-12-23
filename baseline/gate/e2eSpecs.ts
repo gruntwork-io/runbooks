@@ -194,8 +194,9 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/command-palette.spec.ts",
-        test: "Find in page opens the find bar with focus",
-        asserts: 'await expect(page.getByRole("textbox", { name: "Find in page" })).toBeFocused()',
+        test: "Find in Runbook… opens the find bar with focus",
+        asserts:
+          'await expect(page.getByRole("textbox", { name: "Find in runbook" })).toBeFocused()',
       },
       {
         file: "e2e/command-palette.spec.ts",
@@ -272,8 +273,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/custom-ca.spec.ts",
         test: "trusts a custom CA chosen from the menu, keeps it across a relaunch, and removes it",
-        asserts:
-          "expect(await mainTrust(second.app)).toEqual({ trusted: true, gitCaInfo: bundle })",
+        asserts: "expect(await trusted(second.app)).toBe(true)",
+      },
+      {
+        file: "e2e/custom-ca.spec.ts",
+        test: "trusts a custom CA chosen from the menu, keeps it across a relaunch, and removes it",
+        asserts: "expect(await gitCaInfo(second.page, file)).toBe(bundle)",
       },
       {
         file: "e2e/custom-ca.spec.ts",
@@ -375,11 +380,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         file: "e2e/find-in-page.spec.ts",
         test: "searches maximized logs with Find…, where Escape closes the search first",
         asserts: "await expect(dialog).toBeVisible()",
-      },
-      {
-        file: "e2e/find-in-page.spec.ts",
-        test: "stays clear of the narrow layout's Markdown/Code toggle",
-        asserts: 'await expect(page.getByRole("search")).toBeVisible()',
       },
     ],
   },
@@ -816,7 +816,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/sessions.spec.ts",
         test: "runs scripts in a directory of the session's own, and resumes it on the next launch",
-        asserts: "await expect(second.page.getByText(`Resumed session ${name}`)).toBeVisible()",
+        asserts:
+          "await expect(second.page.getByText(`Resumed session ${name}`, { exact: true })).toBeVisible()",
       },
       {
         file: "e2e/sessions.spec.ts",
@@ -845,7 +846,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/sessions.spec.ts",
-        test: "File > Reset Session starts over in a new directory, and is what the next launch resumes",
+        test: "File > Start New Session starts over in a new directory, and is what the next launch resumes",
         asserts: "expect(secondDir).not.toBe(firstDir)",
       },
       {
@@ -856,8 +857,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/sessions.spec.ts",
         test: "finishing the runbook ends its session: the next launch starts a new one, which can switch back",
-        asserts:
-          "await expect(second.page.getByText(/You finished this runbook in it/)).toBeVisible()",
+        asserts: [
+          'await expect(second.page.locator(".session-notice")).toContainText(',
+          "/Last used .+\\. 2 of 4 steps done\\. You finished this runbook .+\\. Next time you open the runbook, it won't come back to this session\\./,",
+          ")",
+        ].join("\n"),
       },
       {
         file: "e2e/sessions.spec.ts",
@@ -903,14 +907,14 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         change: "localCheckout",
       },
       {
-        what: "the window's title as the session's name and the app's (:205, :303), now with the runbook's name between them",
+        what: "the window's title as the session's name and the app's (:205, :303), now the runbook's name, then the session's in brackets, and the app's",
         change: "windowTitle",
         cites: [
           {
             file: "e2e/sessions.spec.ts",
             test: "renames the session from the title bar, and keeps the name and the directory on the next launch",
             asserts:
-              'await expect(first.page).toHaveTitle("prod-deploy - runbook - Gruntwork Runbooks")',
+              'await expect(first.page).toHaveTitle("runbook (prod-deploy) - Gruntwork Runbooks")',
           },
         ],
       },

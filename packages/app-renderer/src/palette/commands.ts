@@ -1,10 +1,12 @@
 import {
+  ArrowRight,
   BookMarked,
   BookOpen,
   Bug,
   Clock,
   FileCode,
   Hash,
+  List,
   ListChecks,
   type LucideIcon,
   Monitor,
@@ -28,10 +30,12 @@ import {
   type SettingsChange,
 } from "@runbooks/core/protocol"
 import type { Pages } from "../blockLink.tsx"
+import type { Contents } from "../contents/rows.ts"
 import { filesCommands, type GeneratedFilesShown } from "../files/commands.ts"
 import { find, findInPage } from "../find/commands.ts"
 import { logsCommands, type SessionLogs } from "../logs/commands.ts"
 import type { PageMoves } from "../pages.tsx"
+import type { Destination } from "../step.ts"
 import type { SessionRequests } from "../sessions/requests.ts"
 import { sessionCommands } from "../sessions/windowCommands.ts"
 import { sendAppCommand, systemCommands } from "../system/commands.ts"
@@ -70,6 +74,8 @@ export interface Action extends Listed {
   readonly unlisted?: boolean
   readonly headerMenu?: HeaderMenuSection
   readonly run: () => void
+  /** For a row of the palette, where `run` reads where the focus is and a row shouldn't. */
+  readonly fromPalette?: () => void
 }
 
 export interface Choice {
@@ -106,6 +112,8 @@ export interface Navigation {
   readonly jump: (section: Section) => void
   readonly pages: PageMoves | undefined
   readonly showHidden: Pages["show"]
+  /** Where a block is, to land on it. */
+  readonly blockAt?: (index: number) => Destination
 }
 
 export interface Published {
@@ -113,6 +121,9 @@ export interface Published {
   readonly logs: SessionLogs | undefined
   readonly files: GeneratedFilesShown | undefined
   readonly trust: SessionTrust | undefined
+  readonly nextStep: { readonly run: (byShortcut: boolean) => void } | undefined
+  readonly sessionFolder: string | undefined
+  readonly contents: Contents | undefined
 }
 
 export interface CommandWindow extends Published {
@@ -123,6 +134,7 @@ export interface CommandWindow extends Published {
   readonly setPalette: (open: boolean) => void
   readonly togglePalette: () => void
   readonly openMenu: () => void
+  readonly showContents: () => void
   readonly setOpenFromUrl: (open: boolean) => void
   readonly openInBrowser: (url: string) => void
   readonly sessions: SessionRequests
@@ -258,6 +270,37 @@ const navigationCommands: CommandSource = ({ navigation, files }) => {
   return commands
 }
 
+const nextStepCommands: CommandSource = ({ nextStep }) =>
+  nextStep === undefined
+    ? []
+    : [
+        {
+          _tag: "Action",
+          id: "nextStep",
+          group: "Navigate",
+          label: "Go to Next Step",
+          icon: ArrowRight,
+          shortcut: shortcutOf("J"),
+          run: () => nextStep.run(false),
+        },
+      ]
+
+const contentsCommands: CommandSource = ({ contents, showContents }) =>
+  contents === undefined
+    ? []
+    : [
+        {
+          _tag: "Action",
+          id: "showContents",
+          group: "Navigate",
+          label: "Show Contents",
+          icon: List,
+          keywords: ["table of contents", "outline"],
+          shortcut: shortcutOf("B"),
+          run: showContents,
+        },
+      ]
+
 const findCommands: CommandSource = ({ navigation }) => {
   const runbookOpen = navigation !== undefined
   const moves = (["next", "previous"] as const).map((action): Action => ({
@@ -267,25 +310,29 @@ const findCommands: CommandSource = ({ navigation }) => {
     label: `Find ${capitalized(action)}`,
     icon: SearchIcon,
     unlisted: true,
+    disabled: !runbookOpen,
     run: () => find(action),
   }))
   const open: Action = {
     _tag: "Action",
     id: "find",
     group: "Navigate",
-    label: "Find in page…",
+    label: "Find in Runbook…",
     icon: SearchIcon,
     keywords: ["search"],
     shortcut: shortcutOf("F"),
     headerMenu: "Runbook",
+    disabled: !runbookOpen,
+    unlisted: !runbookOpen,
     run: () => find("open"),
+    fromPalette: () => findInPage(),
   }
   const typed: Search = {
     _tag: "Search",
     id: "findText",
     icon: SearchIcon,
     before: "Find",
-    after: "in page",
+    after: "in runbook",
     run: (text) => findInPage(text),
   }
   return runbookOpen ? [open, ...moves, typed] : [open, ...moves]
@@ -396,7 +443,9 @@ const helpCommands: CommandSource = ({ openInBrowser }) => [
 export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   windowCommands,
   systemCommands,
+  nextStepCommands,
   navigationCommands,
+  contentsCommands,
   findCommands,
   filesCommands,
   logsCommands,

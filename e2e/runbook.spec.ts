@@ -138,7 +138,7 @@ test.describe("a runbook given on the command line", () => {
     for (const id of ["covered", "hidden", "folded"]) {
       const waiting = page
         .locator(`#runbook-block-${id}`)
-        .getByText("Waiting for you to trust this runbook.")
+        .getByText("Nothing runs until you trust this runbook.")
       await expect(waiting).toBeVisible()
       under[id] = await waiting.evaluate((element) => {
         element.scrollIntoView({ block: "center" })

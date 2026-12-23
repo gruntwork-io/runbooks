@@ -21,6 +21,7 @@ import { FIND_BAR_WAITS } from "../find/findBar.tsx"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { ignoreHeldKey, sendKey } from "../heldKey.ts"
 import { type Choices, COMMAND_GROUPS, type PaletteCommand, type Search } from "./commands.ts"
+import { makeStore } from "../store.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
 export function CommandPalette({ commands }: { readonly commands: WindowCommands }) {
@@ -28,11 +29,17 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
   const [openings, setOpenings] = useState({ open, count: 0 })
   if (openings.open !== open) setOpenings({ open, count: openings.count + (open ? 1 : 0) })
   const pressRevealed = useRef(false)
+  const [chosen] = useState(() => makeStore<(() => void) | undefined>(undefined))
   return (
     <CommandDialog
       key={openings.count}
       open={open}
       onClose={() => commands.setPalette(false)}
+      onClosed={() => {
+        const then = chosen.get()
+        chosen.set(undefined)
+        then?.()
+      }}
       backdrop="palette-backdrop"
       showCloseButton={false}
       shouldFilter={false}
@@ -43,7 +50,7 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
       {...FIND_IGNORE}
       {...FIND_BAR_WAITS}
     >
-      <PaletteBody commands={commands} />
+      <PaletteBody commands={commands} chosen={chosen} />
     </CommandDialog>
   )
 }
@@ -81,6 +88,8 @@ interface Row {
   readonly key: string
   readonly icon: LucideIcon
   readonly content: ReactNode
+  /** The row's name, where its drawn parts don't read as one. */
+  readonly name?: string
   readonly trailing?: ReactNode
   readonly disabled?: boolean
   readonly depth?: number
@@ -121,7 +130,13 @@ const Current = () => (
 
 const prefixOf = (list: Choices): string => list.label.replace(/…$/, "")
 
-function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
+function PaletteBody({
+  commands,
+  chosen,
+}: {
+  readonly commands: WindowCommands
+  readonly chosen: ReturnType<typeof makeStore<(() => void) | undefined>>
+}) {
   const settings = useSyncExternalStore(commands.settings.subscribe, commands.settings.get)
   const published = useSyncExternalStore(commands.published.subscribe, commands.published.get)
   const zoomPercent = useSyncExternalStore(commands.zoomPercent.subscribe, commands.zoomPercent.get)
@@ -169,8 +184,9 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
 
   const closeThen = (action: () => void) => {
     ignoreHeldKey()
+    // Run sooner, the palette would take the focus back from what the command gave it.
+    chosen.set(action)
     commands.setPalette(false)
-    action()
   }
 
   const lists = all.filter((command): command is Choices => command._tag === "Choices")
@@ -220,7 +236,7 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
               <span className="ml-auto text-xs text-muted-foreground">{command.hint}</span>
             ) : undefined,
           disabled: command.disabled === true,
-          select: () => closeThen(command.run),
+          select: () => closeThen(command.fromPalette ?? command.run),
         }
       : {
           key: command.id,
@@ -259,10 +275,11 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
           .map((command): Row => ({
             key: command.id,
             icon: command.icon,
+            name: `${command.before} "${search}" ${command.after}`,
             content: (
-              <span>
-                <span className="text-muted-foreground">{command.before} </span>
-                <span>"{search}"</span>
+              <span className="flex min-w-0 whitespace-pre">
+                <span className="text-muted-foreground">{command.before} </span>"
+                <span className="truncate">{search}</span>"
                 <span className="text-muted-foreground"> {command.after}</span>
               </span>
             ),
@@ -322,6 +339,7 @@ function drawRow(row: Row) {
     <CommandItem
       key={row.key}
       value={row.key}
+      aria-label={row.name}
       disabled={row.disabled ?? false}
       onSelect={row.select}
       style={row.depth === undefined ? undefined : { paddingLeft: `${0.5 + row.depth}rem` }}

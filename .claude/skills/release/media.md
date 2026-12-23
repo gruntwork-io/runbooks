@@ -86,7 +86,7 @@ try {
   await frameOf(page, "project").getByLabel(/^Author/).fill("Ada")
   await runToDone(page, "project")
   // A run that writes files opens the Files panel, which narrows the runbook.
-  await page.getByRole("button", { name: "Hide files workspace" }).click()
+  await page.getByRole("button", { name: "Hide files", exact: true }).click()
   await page.waitForFunction(() => document.getAnimations().length === 0)
   console.log(await stillOf(page, "project", { file: "<scratch>/project.png", format: "png" }, refused))
 } finally {

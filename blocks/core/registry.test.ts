@@ -604,7 +604,7 @@ describe("registryProblems", () => {
       asWritten: ["text"],
       viewData: {
         schema: Schema.Struct({ file: Schema.String, template: Schema.String }),
-        does: "render the file its template shows",
+        does: "fill in a template from the runbook and show the result",
         templates: (p) => [p.text],
         read: (p) => Effect.succeed({ file: "snippet.txt", template: p.text }),
       },

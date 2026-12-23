@@ -22,7 +22,7 @@ const onPage = (ref: WeakRef<Element> | undefined): Element | undefined => {
 function inView(scroller: Element, element: Element, edge: Anchor["edge"]): boolean {
   if (!isDrawn(element)) return false
   const view = scroller.getBoundingClientRect()
-  const bar = element.parentElement?.closest("[data-runbook-page]")?.querySelector(".page-bar")
+  const bar = scroller.querySelector(".page-bar")
   const line = Math.max(view.top, bar?.getBoundingClientRect().bottom ?? view.top)
   const at = element.getBoundingClientRect()[edge]
   return edge === "top" ? at >= line && at < view.bottom : at > line && at <= view.bottom

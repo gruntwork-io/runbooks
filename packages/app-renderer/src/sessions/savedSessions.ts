@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { type Duration, Effect, Fiber, Option } from "effect"
 import type {
   EngineClient,
   OpenResult,
@@ -13,12 +13,19 @@ import type {
   SessionSummary,
   ShellPlatform,
 } from "@runbooks/core/protocol"
-import { markedInvisible, markedOneLine, scriptRunningIn } from "@runbooks/core/protocol"
+import {
+  markedInvisible,
+  markedOneLine,
+  runbookNameOf,
+  scriptRunningIn,
+} from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import { hostPlatform } from "../system/pathCopying.ts"
 
 export interface RunbookSessions {
   readonly path: string
+  /** The title saved by the session used last that has one, else the name of the runbook's folder. */
+  readonly title: string
   readonly sessions: ReadonlyArray<SavedSessionSummary>
 }
 
@@ -28,18 +35,27 @@ export function groupByRunbook(
   openPath: string | undefined,
 ): ReadonlyArray<RunbookSessions> {
   const needle = query.trim().toLowerCase()
+  const titles = new Map<string, string>()
+  for (const { path, title } of sessions)
+    if (title !== undefined && !titles.has(path)) titles.set(path, title)
+  const titleOf = (path: string) => titles.get(path) ?? runbookNameOf(path)
   const groups = new Map<string, SavedSessionSummary[]>()
   for (const session of sessions) {
     const matches =
       needle === "" ||
       session.name.toLowerCase().includes(needle) ||
-      session.path.toLowerCase().includes(needle)
+      session.path.toLowerCase().includes(needle) ||
+      titleOf(session.path).toLowerCase().includes(needle)
     if (!matches) continue
     const group = groups.get(session.path)
     if (group === undefined) groups.set(session.path, [session])
     else group.push(session)
   }
-  const ordered = Array.from(groups, ([path, of]) => ({ path, sessions: of }))
+  const ordered = Array.from(groups, ([path, of]) => ({
+    path,
+    title: titleOf(path),
+    sessions: of,
+  }))
   const open = ordered.findIndex(({ path }) => path === openPath)
   if (open > 0) ordered.unshift(...ordered.splice(open, 1))
   return ordered
@@ -58,6 +74,17 @@ export const rowState = ({ session, openedBy }: Row, onScreen: SessionId | undef
 
 export const canChoose = (state: RowState, runbookFound: boolean): boolean =>
   state === "behind" || (state === "closed" && runbookFound)
+
+/** The first three, in the order given, that can be chosen in place of the one on screen. */
+export const sessionMenuRecent = (
+  sessions: ReadonlyArray<SavedSessionSummary>,
+  onScreen: SessionId,
+): ReadonlyArray<SavedSessionSummary> =>
+  sessions
+    .filter(
+      (each) => each.session !== onScreen && canChoose(rowState(each, onScreen), each.runbookFound),
+    )
+    .slice(0, 3)
 
 export interface FocusTarget {
   readonly session: SessionId
@@ -93,8 +120,11 @@ const sessionsUnreadable = (error: SessionsUnreadable, so: string) =>
 
 const NOT_LISTED = failureLines(", so the sessions can't be listed")
 
-export const listing = (engine: EngineClient): Effect.Effect<SavedSessions | Said> =>
-  engine.ListSavedSessions().pipe(
+export const listing = (
+  engine: EngineClient,
+  details: boolean,
+): Effect.Effect<SavedSessions | Said> =>
+  engine.ListSavedSessions(details ? { details } : {}).pipe(
     Effect.catchTags({
       RpcClientError: (error) => Effect.succeed(said(NOT_LISTED.unanswered(error))),
       Forbidden: (error) => Effect.succeed(said(NOT_LISTED.refused(error.command))),
@@ -103,6 +133,26 @@ export const listing = (engine: EngineClient): Effect.Effect<SavedSessions | Sai
     }),
     catchUnlessInterrupted((cause) => Effect.succeed(said(NOT_LISTED.failed(cause)))),
   )
+
+/**
+ * The plain list first, which decrypts nothing, then the one with titles: a keychain that keeps
+ * the second one waiting leaves the names of the folders.
+ */
+export const listingRecent = (
+  engine: EngineClient,
+  draw: (result: SavedSessions | Said, plain: boolean) => void,
+  titlesWait: Duration.Input = "1 second",
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const plain = yield* listing(engine, false)
+    if ("_tag" in plain) return draw(plain, true)
+    const detailed = yield* Effect.forkChild(listing(engine, true))
+    const soon = yield* Fiber.join(detailed).pipe(Effect.timeoutOption(titlesWait))
+    if (Option.isNone(soon)) draw(plain, true)
+    const full = Option.isSome(soon) ? soon.value : yield* Fiber.join(detailed)
+    if (!("_tag" in full)) return draw(full, false)
+    if (Option.isSome(soon)) draw(plain, true)
+  })
 
 export const scriptRunning = (
   engine: EngineClient,
@@ -178,17 +228,17 @@ export const resuming = (
     )
 }
 
-const NOT_RESET = failureLines(", so the session was not reset")
+const NOT_RESET = failureLines(", so no new session was started")
 
 export const resetting = (engine: EngineClient, shown: Shown): Effect.Effect<Switched | Said> =>
   engine.ResetSession({ session: shown.session }).pipe(
-    Effect.map((result) => opened(result, ", so the session was not reset")),
+    Effect.map((result) => opened(result, ", so no new session was started")),
     Effect.catchTags({
       RpcClientError: (error) => Effect.succeed(said(NOT_RESET.unanswered(error))),
       UnknownSession: () => Effect.succeed(said(NOT_RESET.closed)),
       SessionBusy: () => Effect.succeed(busy(shown.name)),
       RunbookUnreadable: (error) =>
-        Effect.succeed(unreadable(error, ", so the session was not reset")),
+        Effect.succeed(unreadable(error, ", so no new session was started")),
       Forbidden: (error) => Effect.succeed(said(NOT_RESET.refused(error.command))),
     }),
     catchUnlessInterrupted((cause) => Effect.succeed(said(NOT_RESET.failed(cause)))),

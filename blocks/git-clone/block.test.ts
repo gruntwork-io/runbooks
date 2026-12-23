@@ -4732,6 +4732,15 @@ describe("the token a clone sends", () => {
       { sources: { GITHUB_HOST: "script" } },
     )
     expect(unnamed.sent).toBeUndefined()
+    const server = await cloneOf(
+      REPO_URL,
+      { GITHUB_TOKEN: TOKEN, GH_HOST: "ghe.acme.dev" },
+      { sources: { GH_HOST: "script" } },
+    )
+    expect(server.sent).toBeUndefined()
+    expect(server.logs).toContain(
+      "The clone sends no token: GITHUB_TOKEN is for no host, as script gave GH_HOST and no block gave GITHUB_TOKEN.",
+    )
     const gitlab = await cloneOf(
       EVIL,
       { GITLAB_TOKEN: TOKEN, GL_HOST: "evil.example" },
@@ -5456,6 +5465,16 @@ describe("a person's own forge token, under a host the block's own env names", (
         own: { GH_HOST: "other.ghe.com" },
       },
       {
+        url: REPO_URL,
+        person: { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" },
+        own: { GH_HOST: "ghe.other.dev" },
+      },
+      {
+        url: REPO_URL,
+        person: { GITHUB_TOKEN: TOKEN },
+        own: { GH_HOST: "ghe.other.dev" },
+      },
+      {
         url: "https://code.example.org/acme/infra.git",
         person: { GITLAB_TOKEN: TOKEN },
         own: { GITLAB_HOST: "code.example.org" },
@@ -5698,7 +5717,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
       notice: {
         heading: "This repository is on feature, not main",
         message:
-          "This session left it on main. Run git checkout main in the repository, or clone again.",
+          "When last saved, this session had checked out main. Run git checkout main in the repository, or clone again.",
       },
     })
     expect(await on("")).toEqual({
@@ -5706,11 +5725,11 @@ describe("a resumed GitClone's check (checkResumed)", () => {
       notice: {
         heading: "This repository is no longer on main",
         message:
-          "This session left it on main. Run git checkout main in the repository, or clone again.",
+          "When last saved, this session had checked out main. Run git checkout main in the repository, or clone again.",
       },
     })
     expect((await on("main", "release 1"))?.notice.message).toBe(
-      "This session left it on release 1. Run git checkout 'release 1' in the repository, or clone again.",
+      "When last saved, this session had checked out release 1. Run git checkout 'release 1' in the repository, or clone again.",
     )
     expect(await on("main", "main")).toBeUndefined()
   })

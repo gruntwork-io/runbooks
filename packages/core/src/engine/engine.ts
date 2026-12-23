@@ -797,6 +797,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             firstSequence,
             finishedAt,
             launchedFrom: launched,
+            opener,
           })
           const session = yield* makeSession({
             id,
@@ -1218,11 +1219,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return { folder: sessionRoots(found.summary().path, workingFolders, found.id).working }
           }),
 
-          listSavedSessions: Effect.fn("Engine.listSavedSessions")(function* () {
+          listSavedSessions: Effect.fn("Engine.listSavedSessions")(function* ({ details }) {
             yield* personOnly("ListSavedSessions")
             const { rows, more } = yield* store
               .list(LIMITS.maxSavedSessions)
               .pipe(Effect.mapError(sessionsUnreadable))
+            const overviews =
+              details === true
+                ? yield* store.overviews(
+                    rows.flatMap(({ id }) => (openOf(id) === undefined ? [id] : [])),
+                  )
+                : undefined
             const listed = yield* Effect.forEach(
               rows,
               (row) =>
@@ -1240,6 +1247,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                     }),
                     ...(open === undefined ? {} : { openedBy: open.opener }),
                     runbookFound,
+                    ...(open === undefined ? overviews?.get(row.id) : open.session.overview()),
                   }
                 }),
               { concurrency: 8 },

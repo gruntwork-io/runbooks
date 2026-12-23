@@ -98,6 +98,7 @@ const stdoutOf = (proc: SpawnedProcess, timeoutMs: number) =>
 /** Node reads the system store once per process, so only a fresh process sees a CA added since. */
 export const coldReadSystemPems = (
   execPath: string,
+  cwd: string,
   store: StoreLocation,
   timeoutMs: number = COLD_READ_TIMEOUT_MS,
 ): Effect.Effect<
@@ -110,7 +111,10 @@ export const coldReadSystemPems = (
     const app = yield* (yield* Environment).getAll()
     const { exitCode, stdout } = yield* Effect.scoped(
       Effect.flatMap(
-        spawner.spawn(execPath, ["-e", COLD_READ_SCRIPT], { env: coldReadChildEnv(app, store) }),
+        spawner.spawn(execPath, ["-e", COLD_READ_SCRIPT], {
+          cwd,
+          env: coldReadChildEnv(app, store),
+        }),
         (proc) => stdoutOf(proc, timeoutMs),
       ),
     )

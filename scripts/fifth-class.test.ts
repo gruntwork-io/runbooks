@@ -22,6 +22,7 @@ const PROJECTS = Object.values(PACKAGES).map(({ dir }) => dir)
 const CLIENTS = [
   `${PACKAGES.core.dir}/src/document/`,
   `${PACKAGES.core.dir}/src/engine/`,
+  `${PACKAGES.core.dir}/src/stepCount.ts`,
   `${PACKAGES.cli.dir}/src/`,
   `${PACKAGES["app-renderer"].dir}/src/`,
   `${PACKAGES["platform-node"].dir}/src/mcp/`,

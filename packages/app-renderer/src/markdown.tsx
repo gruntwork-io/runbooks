@@ -4,14 +4,18 @@ import { createElement, Fragment, type Key, type ReactNode } from "react"
 import {
   assetUrl,
   type DocumentView,
+  framedBlocksIn,
   MarkdownPart,
   markedInvisible,
   markedOneLine,
   type TickKey,
 } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { findOpens } from "./find/matches.ts"
 import { BlockFrame } from "./frame.tsx"
 import { NO_TICKS, useInstructionMode, useShownViews, useTicking } from "./following.ts"
+import { FootnoteLink, PlaceLink, Unlinked } from "./links/placeLink.tsx"
+import { footnoteId, textOf } from "./palette/sections.ts"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 
 type TreeNode = DocumentView["tree"]
@@ -158,6 +162,53 @@ function holdsBlock(tree: TreeNode): boolean {
   return (tree.children ?? []).some((child) => read(child).type === "block" || holdsBlock(child))
 }
 
+export interface Introduction {
+  /** The runs of the root's parts that fold, each from its first part to one past its last. */
+  readonly runs: ReadonlyArray<readonly [number, number]>
+  /** Whether one first-level heading is all that folds. */
+  readonly titleOnly: boolean
+  readonly headed: boolean
+  /** The text of its first first-level heading that has any. */
+  readonly title: string | undefined
+}
+
+function isTitle(tree: TreeNode): boolean {
+  const part = read(tree)
+  return part.type === "heading" ? part.depth === 1 : isElement(tree, "h1")
+}
+
+const titlesIn = (tree: TreeNode): TreeNode[] =>
+  isTitle(tree) ? [tree] : (tree.children ?? []).flatMap(titlesIn)
+
+/** The text above the first chapter's block, which later chapters fold away. */
+export function introductionOf(tree: TreeNode, chapter: number): Introduction {
+  const runs: Array<readonly [number, number]> = []
+  const drawn: TreeNode[] = []
+  let start = 0
+  let before = 0
+  for (const [index, child] of (tree.children ?? []).entries()) {
+    const part = read(child)
+    const block = part.type === "block"
+    if (!block && !holdsBlock(child)) {
+      const blank = part.type === "text" && part.value.trim() === ""
+      if (part.type !== "definition" && !blank) drawn.push(child)
+      continue
+    }
+    if (drawn.length > before) runs.push([start, index])
+    before = drawn.length
+    start = index + 1
+    if (block && part.index === chapter) break
+  }
+  const only = drawn.length === 1 ? drawn[0] : undefined
+  const titles = drawn.flatMap(titlesIn)
+  return {
+    runs,
+    titleOnly: only !== undefined && isTitle(only),
+    headed: titles.length > 0,
+    title: titles.map((title) => textOf(title).trim()).find((text) => text !== ""),
+  }
+}
+
 type Read = Part | { readonly type: "unknown"; readonly label: string }
 
 function read(tree: TreeNode): Read {
@@ -202,6 +253,8 @@ interface Definition {
 interface Walk {
   readonly blocks: DocumentView["blocks"]
   readonly definitions: ReadonlyMap<string, Definition>
+  /** The footnotes of a text that isn't the runbook's own, such as a field's description. */
+  readonly ownNotes: ReadonlySet<string>
   readonly runbook: string | undefined
   readonly session: string | undefined
   readonly framed: ReadonlySet<string>
@@ -224,24 +277,12 @@ function definitionsIn(tree: TreeNode): Walk["definitions"] {
   return found
 }
 
-export function framedBlocksIn(
-  tree: TreeNode,
-  blocks: DocumentView["blocks"],
-  hidden: (index: number) => boolean = () => false,
-): ReadonlyArray<DocumentView["blocks"][number]> {
-  const found: Array<DocumentView["blocks"][number]> = []
-  const visit = (node: TreeNode) => {
-    const part = read(node)
-    if (part.type === "block") {
-      if (hidden(part.index)) return
-      const block = blocks[part.index]
-      if (block !== undefined) found.push(block)
-      if (block?._tag === "Misconfigured" && block.class !== "display") return
-    }
-    node.children?.forEach(visit)
-  }
-  visit(tree)
-  return found
+const NO_NOTES: ReadonlySet<string> = new Set()
+
+function notesIn(tree: TreeNode): ReadonlySet<string> {
+  const part = read(tree)
+  const inside = (tree.children ?? []).flatMap((child) => [...notesIn(child)])
+  return new Set(part.type === "footnoteDefinition" ? [part.identifier, ...inside] : inside)
 }
 
 export function framedIn(
@@ -281,6 +322,7 @@ interface MarkdownProps {
   readonly runbook: string
   readonly session: string
   readonly page?: ((index: number, frame: ReactNode, key: Key) => ReactNode) | undefined
+  readonly arrange?: ((drawn: ReactNode[]) => ReactNode[]) | undefined
   readonly sections?: ReadonlyMap<TreeNode, string>
 }
 
@@ -295,6 +337,7 @@ export function drawMarkdown({
   runbook,
   session,
   page,
+  arrange = (drawn) => drawn,
   sections = new Map(),
   framed,
   ticks = NO_TICKS,
@@ -307,6 +350,7 @@ export function drawMarkdown({
   const walk: Walk = {
     blocks: document.blocks,
     definitions: definitionsIn(document.tree),
+    ownNotes: NO_NOTES,
     runbook,
     session,
     framed,
@@ -318,17 +362,14 @@ export function drawMarkdown({
     sections,
   }
   if (page === undefined) return render(document.tree, 0, walk)
-  return (
-    <>
-      {(document.tree.children ?? []).map((child, index) => {
-        const drawn = render(child, index, walk)
-        const part = read(child)
-        return part.type === "block"
-          ? page(part.index, drawn, walk.frameKeys.get(part.index) ?? index)
-          : drawn
-      })}
-    </>
-  )
+  const parts = (document.tree.children ?? []).map((child, index) => {
+    const drawn = render(child, index, walk)
+    const part = read(child)
+    return part.type === "block"
+      ? page(part.index, drawn, walk.frameKeys.get(part.index) ?? index)
+      : drawn
+  })
+  return <>{arrange(parts)}</>
 }
 
 export function InlineMarkdown({
@@ -343,6 +384,7 @@ export function InlineMarkdown({
   const walk: Walk = {
     blocks: [],
     definitions: definitionsIn(tree),
+    ownNotes: notesIn(tree),
     runbook,
     session,
     framed: new Set(),
@@ -365,6 +407,7 @@ export function CodeMarkdown({
   const walk: Walk = {
     blocks: [],
     definitions: definitionsIn(tree),
+    ownNotes: NO_NOTES,
     runbook: undefined,
     session: undefined,
     framed: new Set(),
@@ -466,13 +509,13 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
     case "table":
       return table(tree, part, key, walk)
     case "link":
-      return link(part.url, part.title, children(tree, walk), key, holdsBlock(tree))
+      return link(part.url, part.title, tree, key, walk)
     case "linkReference": {
       const definition = walk.definitions.get(part.identifier)
       return definition === undefined ? (
         <Fragment key={key}>{children(tree, walk)}</Fragment>
       ) : (
-        link(definition.url, definition.title, children(tree, walk), key, holdsBlock(tree))
+        link(definition.url, definition.title, tree, key, walk)
       )
     }
     case "image":
@@ -481,14 +524,21 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
       return image(part.alt, walk.definitions.get(part.identifier)?.url ?? "", key, walk)
     case "definition":
       return null
-    case "footnoteReference":
+    case "footnoteReference": {
+      const id = footnoteId(part.identifier)
+      const number = <ScriptText text={part.label ?? part.identifier} oneLine />
       return (
         <sup key={key}>
-          <a href={`#${footnoteId(part.identifier)}`}>
-            <ScriptText text={part.label ?? part.identifier} oneLine />
-          </a>
+          {walk.runbook === undefined ? (
+            <a href={`#${id}`}>{number}</a>
+          ) : (
+            <FootnoteLink id={id} own={walk.ownNotes.has(part.identifier)}>
+              {number}
+            </FootnoteLink>
+          )}
         </sup>
       )
+    }
     case "footnoteDefinition":
       return (
         <div key={key} className="footnote" id={footnoteId(part.identifier)}>
@@ -533,8 +583,6 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
     }
   }
 }
-
-const footnoteId = (identifier: string) => `user-content-fn-${markedOneLine(identifier)}`
 
 function list(
   tree: TreeNode,
@@ -632,32 +680,32 @@ function table(
 function link(
   url: string,
   title: string | null | undefined,
-  content: ReactNode,
+  tree: TreeNode,
   key: number,
-  holding: boolean,
+  walk: Walk,
 ): ReactNode {
-  const target = holding ? undefined : linkTarget(url)
-  if (target !== undefined)
+  const target = holdsBlock(tree) ? undefined : linkTarget(url)
+  const content = children(tree, walk)
+  if (target === undefined)
     return (
-      <a
-        key={key}
-        href={target}
-        title={typeof title === "string" ? markedInvisible(title) : undefined}
-      >
+      <Unlinked key={key} reason={url}>
         {content}
-      </a>
+      </Unlinked>
+    )
+  if (target.startsWith("#") && walk.runbook !== undefined)
+    return (
+      <PlaceLink key={key} href={target} title={title}>
+        {content}
+      </PlaceLink>
     )
   return (
-    <span key={key} className="unlinked">
+    <a
+      key={key}
+      href={target}
+      title={typeof title === "string" ? markedInvisible(title) : undefined}
+    >
       {content}
-      {url === "" ? null : (
-        <span className="unlinked-url">
-          {" ("}
-          <ScriptText text={url} oneLine />
-          {")"}
-        </span>
-      )}
-    </span>
+    </a>
   )
 }
 
@@ -774,13 +822,7 @@ function element(
   walk: Walk,
 ): ReactNode {
   if (name === "a")
-    return link(
-      stringProp(props, "href") ?? "",
-      stringProp(props, "title"),
-      children(tree, walk),
-      key,
-      holdsBlock(tree),
-    )
+    return link(stringProp(props, "href") ?? "", stringProp(props, "title"), tree, key, walk)
   if (AROUND_NO_BLOCK.has(name) && holdsBlock(tree))
     return <Fragment key={key}>{children(tree, walk)}</Fragment>
   const kind = MEDIA.get(name)
@@ -800,6 +842,7 @@ function element(
       kept[prop] = prop === "title" ? markedInvisible(value) : value
     else if (typeof value === "number" || typeof value === "boolean") kept[prop] = value
   }
+  if (name === "details") kept["ref"] = findOpens
   if (name === "details" && holding) kept["open"] = true
   const section = walk.sections.get(tree)
   if (section !== undefined) kept["id"] = section

@@ -31,7 +31,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { shapeOf } from "../test-utils/schemaShape.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { TickKey } from "../document/tree.ts"
-import { GeneratedHash, LIMITS, SessionId, SessionsUnreadable } from "./protocol.ts"
+import { GeneratedHash, LIMITS, type Origin, SessionId, SessionsUnreadable } from "./protocol.ts"
 import { MAX_RUN_LOG_CHARS } from "./session.ts"
 import {
   MAX_EXPIRED_PER_START,
@@ -65,6 +65,7 @@ import {
   savedLogOf,
   SavedReview,
   SavedTicks,
+  SavedOverview,
   savedReviewIn,
   savedReviewOf,
   savedTicksIn,
@@ -106,7 +107,7 @@ const withStore = async <A, E>(
 const resumable = (latest: LatestSession): Option.Option<SavedSession> =>
   latest._tag === "Resumable" ? Option.some(latest.session) : Option.none()
 
-const keep = (createdAt = 0, firstSequence = 0) =>
+const keep = (createdAt = 0, firstSequence = 0, opener: Origin = "person") =>
   Effect.flatMap(SessionStore, (store) =>
     store.keep({
       id: ID,
@@ -115,6 +116,7 @@ const keep = (createdAt = 0, firstSequence = 0) =>
       runbookHash: hashOf("a"),
       createdAt,
       firstSequence,
+      opener,
     }),
   )
 
@@ -390,6 +392,19 @@ describe("saving a session", () => {
     expect(Option.getOrUndefined(open.result.found)?.unsaved).toBe(true)
     expect(open.result.locked).toBe(false)
     expect(rows()).toEqual([["deploy", "run", true]])
+  })
+
+  it("keeps that mark when an agent opens the session, until a person does", async () => {
+    const database = memorySessionDatabase()
+    const blocks = () => database.events().map(({ block, kind }) => [block, kind])
+    await withStore(
+      Effect.flatMap(keep(), (saver) => saver.forsake("form", ["values"])),
+      { database, cipher: { available: false } },
+    )
+    await withStore(keep(0, 0, "agent"), { database })
+    expect(blocks()).toEqual([["", "unsaved"]])
+    await withStore(keep(), { database })
+    expect(blocks()).toEqual([])
   })
 
   it("saves a form's values at the most a form may hold (`LIMITS.maxValuesChars`)", async () => {
@@ -682,6 +697,7 @@ describe("a session's name", () => {
           runbookHash: hashOf("a"),
           createdAt: 0,
           firstSequence: 0,
+          opener: "person",
         })
         const saver = yield* keep()
         const refused = yield* Effect.flip(saver.rename("prod-deploy"))
@@ -748,6 +764,7 @@ describe("the saved sessions", () => {
         runbookHash: hashOf("a"),
         createdAt: n,
         firstSequence: 0,
+        opener: "person",
         ...(launchedFrom === undefined ? {} : { launchedFrom: Option.some(launchedFrom) }),
       }),
     )
@@ -784,6 +801,7 @@ describe("the saved sessions", () => {
           runbookHash: hashOf("a"),
           createdAt: 0,
           firstSequence: 0,
+          opener: "person",
           launchedFrom: Option.some("/work/odd"),
         })
         return { ...found, odd: yield* ask("/work/odd") }
@@ -823,6 +841,7 @@ describe("the saved sessions", () => {
           runbookHash: hashOf("a"),
           createdAt: 0,
           firstSequence: 0,
+          opener: "person",
         })
         return { page, all: yield* store.list(10), two: yield* store.list(2) }
       }),
@@ -880,6 +899,7 @@ describe("the saved sessions", () => {
           runbookHash: hashOf("a"),
           createdAt: 1,
           firstSequence: 0,
+          opener: "person",
           finishedAt: Option.some(1_500),
         })
         return {
@@ -952,6 +972,7 @@ describe("a finished session", () => {
         runbookHash: hashOf("a"),
         createdAt: 0,
         firstSequence: 0,
+        opener: "person",
       }),
     )
   const latest = Effect.flatMap(SessionStore, (store) => store.latest(RUNBOOK))
@@ -1040,6 +1061,7 @@ describe("the saved state's schemas", () => {
     credential: SavedCredential,
     review: SavedReview,
     ticks: SavedTicks,
+    overview: SavedOverview,
   }
   const SHAPES: Readonly<Record<number, { readonly [kind in SavedKind]: string }>> = {
     2: {
@@ -1051,6 +1073,7 @@ describe("the saved state's schemas", () => {
       credential: "135eab362c0ea5ee",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
+      overview: "2dab718181cf804d",
     },
   }
 
@@ -1391,6 +1414,14 @@ describe("the rows version 2 saved", () => {
         title: "three thousand items",
         json: `{"ticks":{${Array.from({ length: 3000 }, (_, n) => `"${n.toString(16).padStart(16, "0")}":${n % 2 === 0}`).join(",")}}}`,
       },
+    ],
+    overview: [
+      { title: "a title alone", json: '{"title":"Launch a new service"}' },
+      {
+        title: "progress with a next step, and the title",
+        json: '{"title":"T","progress":{"done":4,"total":15,"cantRun":0,"next":"Staging manifests"}}',
+      },
+      { title: "progress alone", json: '{"progress":{"done":0,"total":6,"cantRun":4}}' },
     ],
   }
 
@@ -1975,6 +2006,7 @@ describe("reading a saved session", () => {
           runbookHash: hashOf("a"),
           createdAt: 0,
           firstSequence: 0,
+          opener: "person",
         })
         return yield* store.latest(RUNBOOK)
       }),
@@ -2002,6 +2034,7 @@ describe("retention", () => {
             runbookHash: hashOf("a"),
             createdAt: 0,
             firstSequence: 0,
+            opener: "person",
           })
         }
         yield* TestClock.setTime(NOW)
@@ -2122,6 +2155,7 @@ describe("resuming a saved session", () => {
       ownedAlone: new Map(),
       credentials: new Map([[blockId("cloud"), LOGIN.payload]]),
       ticks: new Map(),
+      overview: {},
       resumed: { lastUsed: DateTime.makeUnsafe(86_400_000), problems: [] },
     })
   })

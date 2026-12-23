@@ -85,6 +85,7 @@
       "@runbooks/ui/dropdown-menu": ["./packages/ui/src/dropdown-menu.tsx"],
       "@runbooks/ui/lookup": ["./packages/ui/src/lookup.ts"],
       "@runbooks/ui/markdown-children": ["./packages/ui/src/markdown-children.tsx"],
+      "@runbooks/ui/openers": ["./packages/ui/src/openers.ts"],
       "@runbooks/ui/popover": ["./packages/ui/src/popover.tsx"],
       "@runbooks/ui/still-pointer": ["./packages/ui/src/still-pointer.ts"],
       "@runbooks/ui/test-dom": ["./packages/ui/src/test-utils/test-dom.ts"]

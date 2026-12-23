@@ -4,7 +4,8 @@ import { installDom } from "../testDom.ts"
 // jsdom's user agent isn't macOS's; a test sets one that is.
 const uninstall = installDom()
 afterAll(uninstall)
-const { shortcutOf } = await import("./shortcut.ts")
+const { shortcutOf, useShortcut } = await import("./shortcut.ts")
+const { cleanup, fireEvent, renderHook } = await import("@testing-library/react")
 
 const onMac = () => {
   Object.defineProperty(globalThis.navigator, "userAgent", {
@@ -26,5 +27,18 @@ describe("shortcutOf", () => {
   it("is Ctrl+ then the key elsewhere, with Shift+ between with Shift", () => {
     expect(shortcutOf("K")).toBe("Ctrl+K")
     expect(shortcutOf("W", { shift: true })).toBe("Ctrl+Shift+W")
+  })
+})
+
+describe("useShortcut", () => {
+  it("runs once for a press that is held, taking its repeats, and leaves composing alone", () => {
+    let runs = 0
+    renderHook(() => useShortcut("K", () => runs++))
+    const press = (more: KeyboardEventInit = {}) =>
+      !fireEvent.keyDown(document.body, { key: "k", ctrlKey: true, ...more })
+    expect([press(), runs]).toEqual([true, 1])
+    expect([press({ repeat: true }), runs]).toEqual([true, 1])
+    expect([press({ isComposing: true }), runs]).toEqual([false, 1])
+    cleanup()
   })
 })

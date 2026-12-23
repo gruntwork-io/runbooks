@@ -24,6 +24,7 @@ export interface TestCipherOptions {
   readonly key?: number
   readonly available?: boolean | (() => boolean)
   readonly yields?: (plaintext: string) => number
+  readonly onDecrypt?: () => void
 }
 
 export const testSessionCipher = (options: TestCipherOptions = {}): Layer.Layer<SessionCipher> => {
@@ -41,7 +42,10 @@ export const testSessionCipher = (options: TestCipherOptions = {}): Layer.Layer<
             : Option.some(testCiphertext(Redacted.value(plaintext), key))
         }),
       decrypt: (ciphertext) =>
-        Effect.sync(() => Option.map(testPlaintext(ciphertext, key), Redacted.make)),
+        Effect.sync(() => {
+          options.onDecrypt?.()
+          return Option.map(testPlaintext(ciphertext, key), Redacted.make)
+        }),
     }),
   )
 }

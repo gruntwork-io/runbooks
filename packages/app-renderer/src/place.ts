@@ -14,7 +14,12 @@ const At = Schema.Union([
 
 export type At = typeof At.Type
 
-const Place = Schema.Struct({ session: Schema.String, page: Count, at: At })
+const Place = Schema.Struct({
+  session: Schema.String,
+  page: Count,
+  at: At,
+  introduction: Schema.optional(Schema.Boolean),
+})
 
 export type Place = typeof Place.Type
 

@@ -205,6 +205,16 @@ function fakeShell(rcLines: string[]): string {
   return shell
 }
 
+const home = fs.realpathSync(os.homedir())
+
+function shellThatSaysWhere() {
+  const file = nodePath.join(tmpDir, "started-in")
+  return {
+    shell: fakeShell([`pwd -P > '${file}'`]),
+    startedIn: () => fs.readFileSync(file, "utf8").trim(),
+  }
+}
+
 describe.skipIf(process.platform === "win32")("populateShellEnv", () => {
   const rc = ["echo 'rc-file noise'", "export GITLAB_HOST=gitlab.from-rc", "export SHLVL=99"]
 
@@ -275,6 +285,15 @@ describe.skipIf(process.platform === "win32")("populateShellEnv", () => {
     await until(stuckGroupGone)
   }, 20_000)
 
+  it("starts the login shell in the home folder, and keeps the PWD the app was given", () => {
+    const { shell, startedIn } = shellThatSaysWhere()
+    const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", SHELL: shell, PWD: tmpDir }
+    populateShellEnv({ platform: "linux", env, log: () => {} })
+    expect(startedIn()).toBe(home)
+    expect(env.PWD).toBe(tmpDir)
+    expect(env.OLDPWD).toBeUndefined()
+  })
+
   it("does nothing on Windows, and says why when there is no shell to run", () => {
     const windows = { SHELL: fakeShell(rc), GITLAB_HOST: "gitlab.session" }
     populateShellEnv({ platform: "win32", env: windows, log: () => {} })
@@ -294,6 +313,12 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
     const { shell: used, path } = await readLoginShellPath({ platform: "linux", env })
     expect(used).toBe(shell)
     expect(path.split(":")[0]).toBe("/from/rc")
+  })
+
+  it("starts the login shell in the home folder", async () => {
+    const { shell, startedIn } = shellThatSaysWhere()
+    await readLoginShellPath({ platform: "linux", env: { PATH: "/usr/bin:/bin", SHELL: shell } })
+    expect(startedIn()).toBe(home)
   })
 
   it("leaves the environment alone", async () => {

@@ -550,6 +550,17 @@ class Parse {
         this.warn("notCopied", message, LINE_ONE, undefined, undefined)
     const order = byPlace(this.options.file)
     const { errors, more } = this.found.list()
+    const errorsOf = (index: number) => [
+      ...errors.filter((each) => each.index === index).map(({ error }) => error),
+      ...(more?.blocks.has(index) === true ? [more.error] : []),
+    ]
+    // A task whose own form has no id would run without its values, so it shares the id's error.
+    const idErrorsFor = (task: number) => {
+      const form = blocks.find((each) => each.nestedIn === task && each.id === undefined)
+      if (form === undefined) return []
+      const listed = errorsOf(form.index).filter(({ location }) => location.prop === "id")
+      return listed.length > 0 || more === undefined ? listed : [more.error]
+    }
     return {
       _tag: "Parsed",
       document: {
@@ -564,13 +575,9 @@ class Parse {
           nodeOf(
             walked,
             this.named.flatMap((named) => (named.index === walked.index ? [named.path] : [])),
-            [
-              ...errors
-                .filter(({ index }) => index === walked.index)
-                .map(({ error }) => error)
-                .sort(order),
-              ...(more?.blocks.has(walked.index) === true ? [more.error] : []),
-            ],
+            [...new Set([...errorsOf(walked.index), ...idErrorsFor(walked.index)])].sort(
+              (a, b) => Number(a === more?.error) - Number(b === more?.error) || order(a, b),
+            ),
             !this.unreadFiles.has(walked.index),
           ),
         ),
@@ -2172,8 +2179,9 @@ class Parse {
     if (block.class !== "task") return shared
     if (block.children.kind === "markdown" && block.children.ownForm === false) return shared
     const form = this.firstForm(children)
-    if (form?.id === undefined) return shared
+    if (form === undefined) return shared
     this.blocks[form.index] = { ...form, nestedIn: index }
+    if (form.id === undefined) return shared
     const named = shared.inputsId ?? []
     if (!named.includes(form.id))
       this.references.push({

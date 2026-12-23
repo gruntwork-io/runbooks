@@ -172,7 +172,7 @@ describe("a form's view data", () => {
           _tag: "Configured",
           class: "form",
           effects: [],
-          viewDataDoes: "list the folders under its root folder",
+          viewDataDoes: "list folders in the runbook's folder, or in a repository it uses",
         })
         yield* rb.set("pick", "prod")
         expect(yield* rb.viewData("pick")).toBeUndefined()

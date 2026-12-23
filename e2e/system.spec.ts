@@ -238,7 +238,7 @@ test.describe("the application menu", () => {
     await expectRunbook(page, "Dropped command")
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
     const hello = page.locator("#runbook-block-hello")
-    await expect(hello.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+    await expect(hello.getByText("Nothing runs until you trust this runbook.")).toBeVisible()
     await expect(hello.getByRole("button", { name: "Run" })).toBeDisabled()
   })
 
@@ -303,9 +303,7 @@ test.describe("the application menu", () => {
 
     await clickMenuItem(app, ["File", "Switch Session…"])
     const sessions = page.getByRole("dialog", { name: "Sessions" })
-    await expect(
-      sessions.getByRole("region", { name: path.join(dir, "runbook.mdx") }),
-    ).toBeVisible()
+    await expect(sessions.locator(".sessions-path")).toHaveText(path.join(dir, "runbook.mdx"))
     await page.keyboard.press("Escape")
     await expect(sessions).toBeHidden()
 

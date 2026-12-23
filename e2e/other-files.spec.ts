@@ -59,7 +59,7 @@ async function recordBoxes(app: ElectronApplication): Promise<() => Promise<stri
 }
 
 async function savedPaths(page: Page): Promise<ReadonlyArray<string>> {
-  const exit = (await call(page, "saved", "ListSavedSessions")) as {
+  const exit = (await call(page, "saved", "ListSavedSessions", {})) as {
     readonly _tag: string
     readonly value: { readonly sessions: ReadonlyArray<{ readonly path: string }> }
   }
@@ -223,7 +223,7 @@ test.describe("files that aren't runbooks", () => {
     await switchAway()
     await clickMenuItem(app, ["File", "Switch Session…"])
     const sessions = page.getByRole("dialog", { name: "Sessions" })
-    await sessions.getByRole("button", { name: new RegExp(`^${name}`) }).click()
+    await sessions.locator(".sessions-row-open", { hasText: name }).click()
     await expect(saved).toBeVisible()
 
     await runInMain(

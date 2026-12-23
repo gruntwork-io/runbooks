@@ -4,9 +4,11 @@ import type { View } from "@runbooks/blocks/viewMap"
 import {
   BlockView,
   DocumentView,
+  type EngineClient,
   ViewDataView,
   SessionSummary,
   type ShownView,
+  TrustState,
 } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
@@ -21,12 +23,13 @@ import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { ViewsContext } = await import("./frame.tsx")
 const { Runbook } = await import("./runbook.tsx")
 const { BlockLink } = await import("./blockLink.tsx")
+const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
 afterEach(cleanup)
 
 type TreeNode = DocumentView["tree"]
@@ -49,19 +52,20 @@ const at = (index: number, ...children: TreeNode[]): TreeNode => ({
   children,
 })
 
+const BAD_PROP = {
+  _tag: "ConfigError",
+  code: "badProp",
+  message: "<Part> needs the `title` prop.",
+  location: { file: RUNBOOK, span: SPAN },
+}
+
 const part = (index: number, title: string | undefined, configured = true) => ({
   ...(configured
     ? { _tag: "Configured", step: false, effects: [], props: { title } }
     : {
         _tag: "Misconfigured",
-        errors: [
-          {
-            _tag: "ConfigError",
-            code: "badProp",
-            message: "<Part> needs the `title` prop.",
-            location: { file: RUNBOOK, span: SPAN },
-          },
-        ],
+        step: false,
+        errors: [BAD_PROP],
       }),
   index,
   tag: "Part",
@@ -178,11 +182,13 @@ function page(
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   render(
-    <FollowingContext value={following}>
-      <ViewsContext value={{ Part: PartView, ...views }}>
-        <Runbook session={session} document={document} />
-      </ViewsContext>
-    </FollowingContext>,
+    <WindowCommandsContext value={makeWindowCommands({} as EngineClient, [])}>
+      <FollowingContext value={following}>
+        <ViewsContext value={{ Part: PartView, ...views }}>
+          <Runbook session={session} document={document} />
+        </ViewsContext>
+      </FollowingContext>
+    </WindowCommandsContext>,
     into === undefined ? undefined : { container: into },
   )
   return live
@@ -192,8 +198,27 @@ const pages = () => [...globalThis.document.querySelectorAll("[data-runbook-page
 
 const hidden = () => pages().map((each) => each.hasAttribute("hidden"))
 
-const bar = () => screen.getByRole("navigation", { name: "Part bar" })
+const start = () => globalThis.document.querySelector<HTMLElement>(".page-start")
+
+const inFocus = () => globalThis.document.activeElement
+
+const settled = () =>
+  act(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 50)
+      }),
+  )
+
+const bar = () => screen.getByRole("navigation", { name: "Parts" })
 const position = () => bar().querySelector(".page-position")?.textContent
+
+const chapterRows = () =>
+  within(screen.getByRole("menu", { name: "Contents" }))
+    .getAllByRole("menuitem")
+    .filter((item) => item.dataset["kind"] !== "step")
+
+const ticked = (item: Element | undefined) => item?.querySelector(".contents-tick") != null
 
 async function scrolls(during: () => Promise<void> | void) {
   const asked: Array<readonly [string, unknown]> = []
@@ -222,8 +247,8 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 1 of 3 · One")
     expect(screen.getByRole("region", { name: "One" })).toBeDefined()
     const [first] = pages()
-    expect(first?.firstElementChild?.getAttribute("aria-label")).toBe("Part bar")
-    expect(first?.lastElementChild?.getAttribute("aria-label")).toBe("Part pages")
+    expect(bar().closest("[data-runbook-page]")).toBeNull()
+    expect(first?.lastElementChild?.getAttribute("aria-label")).toBe("Previous and next part")
     expect(
       within(bar())
         .getAllByRole("button")
@@ -237,19 +262,118 @@ describe("a runbook's pages", () => {
       ["Next part: Part 2", false],
     ])
     expect(
-      within(screen.getByRole("navigation", { name: "Part pages" }))
+      within(screen.getByRole("navigation", { name: "Previous and next part" }))
         .getAllByRole("button")
         .map((button) => button.textContent),
     ).toEqual(["NextPart 2"])
   })
 
-  it("moves with the links, the bar's buttons and Contents, and puts focus on the page shown", async () => {
+  it("puts the bar first, above the line of an ended session, the trust prompt and the issues", () => {
+    const live = page()
+    const trust = Schema.decodeUnknownSync(TrustState)({ trusted: false, hash: THREE.hash })
+    const article = bar().closest("article")
+    const first = (count: number) =>
+      [...article!.children].slice(0, count).map((each) => each.classList[0])
+    act(() => live.set({ ...live.get(), trust }))
+    expect(first(4)).toEqual(["page-bar", "page-start", "trust", "issues"])
+    act(() => live.set({ ...live.get(), ended: "The session has ended." }))
+    expect(first(3)).toEqual(["page-bar", "page-start", "ended"])
+    act(() => live.set({ ...live.get(), instructionMode: true }))
+    expect(first(4)).toEqual(["page-bar", "page-start", "ended", "instruction-mode"])
+  })
+
+  it("names each page and where the focus goes by its place, and ‹ and › say where they go", async () => {
+    const user = userEvent.setup()
+    page()
+    expect(start()?.getAttribute("role")).toBe("group")
+    expect(start()?.getAttribute("tabindex")).toBe("-1")
+    expect(start()?.getAttribute("aria-label")).toBe("Part 1 of 3 · One")
+    expect(
+      pages().map((each) => [
+        each.getAttribute("role"),
+        each.ariaLabel ?? each.getAttribute("aria-label"),
+      ]),
+    ).toEqual([
+      ["group", "Part 1 of 3 · One"],
+      ["group", "Part 2 of 3 · Part 2"],
+      ["group", "Part 3 of 3 · Three"],
+    ])
+    const titles = () =>
+      within(bar())
+        .getAllByRole("button")
+        .slice(1)
+        .map((button) => button.getAttribute("title"))
+    expect(titles()).toEqual([null, "Next part: Part 2"])
+    await user.click(screen.getByRole("button", { name: "Next part: Part 2" }))
+    expect(titles()).toEqual(["Previous part: One", "Next part: Three"])
+    await user.click(screen.getByRole("button", { name: "Next part: Three" }))
+    expect(titles()).toEqual(["Previous part: Part 2", null])
+    expect(start()?.getAttribute("aria-label")).toBe("Part 3 of 3 · Three")
+  })
+
+  it("gives the bar's place its title as a tooltip only while it is cut", async () => {
+    const user = userEvent.setup()
+    page()
+    const place = bar().querySelector<HTMLElement>(".page-position")!
+    let needed = 300
+    Object.defineProperties(place, {
+      scrollWidth: { get: () => needed },
+      clientWidth: { get: () => 200 },
+    })
+    await user.hover(place)
+    expect(place.title).toBe("One")
+    await user.unhover(place)
+    needed = 200
+    await user.hover(place)
+    expect(place.title).toBe("")
+  })
+
+  it("keeps the focus on the page chosen in Contents once the menu is gone, and gives it back to Contents on Escape", async () => {
+    const user = userEvent.setup()
+    page()
+    const contents = screen.getByRole("button", { name: "Contents" })
+    const choose = async (number: number) => {
+      await user.click(contents)
+      await user.click(chapterRows()[number]!)
+      await settled()
+      expect(screen.queryByRole("menu")).toBeNull()
+    }
+    await choose(2)
+    expect(inFocus()).toBe(pages()[2] ?? null)
+    await user.click(contents)
+    // The pointer leaving an item focuses the menu, which is on its way out.
+    fireEvent.click(chapterRows()[1]!)
+    ;(inFocus() as HTMLElement).blur()
+    await settled()
+    expect(inFocus()).toBe(pages()[1] ?? null)
+    await choose(0)
+    expect(inFocus()).toBe(start())
+    await user.click(contents)
+    await user.keyboard("{Escape}")
+    await settled()
+    expect(inFocus()).toBe(contents)
+  })
+
+  it("swallows the repeats of a key held down on a move, and takes the next press", async () => {
+    const user = userEvent.setup()
+    page()
+    screen.getByRole("button", { name: "Next part: Part 2" }).focus()
+    await user.keyboard("{Enter}")
+    expect(position()).toBe("Part 2 of 3 · Part 2")
+    expect(fireEvent.keyDown(inFocus()!, { key: "Enter", repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(inFocus()!, { key: "Enter" })).toBe(true)
+  })
+
+  it("moves with the links, the bar's buttons and Contents, and puts focus on the page shown, or at the start of the first", async () => {
     const user = userEvent.setup()
     page()
     await user.click(
-      within(screen.getByRole("navigation", { name: "Part pages" })).getByRole("button", {
-        name: /Next/,
-      }),
+      within(screen.getByRole("navigation", { name: "Previous and next part" })).getByRole(
+        "button",
+        {
+          name: /Next/,
+        },
+      ),
     )
     expect(position()).toBe("Part 2 of 3 · Part 2")
     expect(hidden()).toEqual([true, false, true])
@@ -260,7 +384,7 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 3 of 3 · Three")
     expect(screen.getByRole("button", { name: "Next part" })).toHaveProperty("disabled", true)
     expect(
-      within(screen.getByRole("navigation", { name: "Part pages" }))
+      within(screen.getByRole("navigation", { name: "Previous and next part" }))
         .getAllByRole("button")
         .map((button) => button.textContent),
     ).toEqual(["PreviousPart 2"])
@@ -268,13 +392,12 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 2 of 3 · Part 2")
 
     await user.click(screen.getByRole("button", { name: "Contents" }))
-    const contents = screen.getByRole("menu", { name: "Contents" })
-    const items = within(contents).getAllByRole("menuitem")
-    expect(items.map((item) => item.getAttribute("aria-current"))).toEqual([null, "page", null])
+    const items = chapterRows()
+    expect(items.map((item) => item.getAttribute("aria-current"))).toEqual([null, "location", null])
     await user.click(items[0]!)
     expect(position()).toBe("Part 1 of 3 · One")
     expect(hidden()).toEqual([false, true, true])
-    expect(globalThis.document.activeElement).toBe(pages()[0] ?? null)
+    expect(globalThis.document.activeElement).toBe(start())
   })
 
   it("counts each page's steps done in Contents, with a mark on one whose steps are all done, and none on a page with none", async () => {
@@ -290,21 +413,47 @@ describe("a runbook's pages", () => {
       ]),
     )
     await user.click(screen.getByRole("button", { name: "Contents" }))
-    const items = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem")
+    const items = chapterRows()
     expect(items.map((item) => item.textContent)).toEqual(["One1/1", "2Part 20/1", "3Three1/2"])
-    expect(items.map((item) => within(item).queryByRole("img", { name: "Done" }) !== null)).toEqual(
-      [true, false, false],
-    )
-    expect(items.map((item) => item.hasAttribute("data-done"))).toEqual([true, false, false])
+    expect(items.map(ticked)).toEqual([true, false, false])
+    expect(items.map((item) => item.querySelector("[data-done]") !== null)).toEqual([
+      true,
+      false,
+      false,
+    ])
     cleanup()
 
     page(documentOf([at(0), at(4, at(5))]), new Map([["third", viewOf("third", done)]]))
     await user.click(screen.getByRole("button", { name: "Contents" }))
-    const listed = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem")
+    const listed = chapterRows()
     expect(listed.map((item) => item.textContent)).toEqual(["1One", "Three1/1"])
-    expect(
-      listed.map((item) => within(item).queryByRole("img", { name: "Done" }) !== null),
-    ).toEqual([false, true])
+    expect(listed.map(ticked)).toEqual([false, true])
+  })
+
+  it("gives a page with a step that can't run no mark, and tells a screen reader how many can't", async () => {
+    const user = userEvent.setup()
+    const done = { status: { _tag: "Done", outcome: "success" } }
+    const broken = {
+      _tag: "Misconfigured",
+      index: 6,
+      tag: "Example",
+      block: "Example",
+      class: "task",
+      id: "fourth",
+      span: SPAN,
+      step: true,
+      errors: [BAD_PROP],
+    }
+    const document = documentOf(
+      THREE_CHILDREN,
+      BLOCKS.map((block, index) => (index === 6 ? broken : block)),
+    )
+    page(document, new Map([["third", viewOf("third", done)]]))
+    await user.click(screen.getByRole("button", { name: "Contents" }))
+    const third = chapterRows()[2]!
+    expect(third.textContent).toBe("3Three1/2")
+    expect(third.getAttribute("aria-label")).toBe("Part 3: Three, 1 of 2 steps done, 1 can't run")
+    expect(ticked(third)).toBe(false)
   })
 
   it("counts a step the engine hides in neither done nor total until it shows, and in instruction mode, where nothing hides", async () => {
@@ -317,10 +466,7 @@ describe("a runbook's pages", () => {
     const fourthHidden = new Map<number, ShownView>([[6, { index: 6, hidden: true }]])
     const third = async () => {
       await user.click(screen.getByRole("button", { name: "Contents" }))
-      const item = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole(
-        "menuitem",
-      )[2]
-      return item?.textContent
+      return chapterRows()[2]?.textContent
     }
     page(THREE, views, fourthHidden)
     expect(await third()).toBe("Three1/1")
@@ -350,9 +496,7 @@ describe("a runbook's pages", () => {
       const live = page(THREE, views)
       act(() => live.set({ ...live.get(), instructionMode }))
       await user.click(screen.getByRole("button", { name: "Contents" }))
-      const listed = within(screen.getByRole("menu", { name: "Contents" }))
-        .getAllByRole("menuitem")
-        .map((item) => item.textContent)
+      const listed = chapterRows().map((item) => item.textContent)
       cleanup()
       return listed
     }
@@ -371,13 +515,8 @@ describe("a runbook's pages", () => {
     const contents = async (outcome: string) => {
       page(finishing, new Map([["first", viewOf("first", { status: { _tag: "Done", outcome } })]]))
       await user.click(screen.getByRole("button", { name: "Contents" }))
-      const first = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole(
-        "menuitem",
-      )[0]
-      const shown = {
-        text: first?.textContent,
-        mark: first !== undefined && within(first).queryByRole("img", { name: "Done" }) !== null,
-      }
+      const first = chapterRows()[0]
+      const shown = { text: first?.textContent, mark: ticked(first) }
       cleanup()
       return shown
     }
@@ -391,9 +530,7 @@ describe("a runbook's pages", () => {
     const styles = () => globalThis.document.querySelectorAll("style").length
     const before = styles()
     await user.click(screen.getByRole("button", { name: "Contents" }))
-    expect(
-      within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem"),
-    ).toHaveLength(3)
+    expect(chapterRows()).toHaveLength(3)
     expect(styles()).toBe(before)
   })
 
@@ -430,34 +567,45 @@ describe("a runbook's pages", () => {
     expect(screen.getByRole("region", { name: "One" })).toBeDefined()
   })
 
-  it("brings the next page's start to the top of the pane it scrolls in, when the move starts below that start, and moves nothing otherwise", async () => {
+  it("opens the first page at the top, and a later one too unless 100 px or more stand between the bar and its start", async () => {
     const user = userEvent.setup()
     const pane = globalThis.document.createElement("main")
     pane.style.overflowY = "auto"
+    let scrollTop = 0
+    Object.defineProperty(pane, "scrollTop", {
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value
+      },
+    })
     globalThis.document.body.append(pane)
     page(THREE, IDLE, new Map(), {}, pane)
-    let pageTop = -200
+    let pageTop = 239
     const prototype = globalThis.window.Element.prototype
     const ownRect = prototype.getBoundingClientRect
     const ownScroll = prototype.scrollIntoView
-    const scrolled: Array<readonly [string, unknown]> = []
+    const scrolled: Array<readonly [string | null, unknown, number]> = []
     prototype.getBoundingClientRect = function (this: Element) {
-      const top = this === pane ? 100 : this.hasAttribute("data-runbook-page") ? pageTop : 0
-      return DOMRect.fromRect({ y: top, width: 10, height: 10 })
+      const top = this.hasAttribute("data-runbook-page") ? pageTop : 100
+      return DOMRect.fromRect({ y: top, width: 10, height: 40 })
     }
     prototype.scrollIntoView = function (this: Element, options?: unknown) {
-      scrolled.push([this.getAttribute("data-runbook-page") ?? this.tagName, options])
+      scrolled.push([this.getAttribute("data-runbook-page"), options, scrollTop])
+    }
+    const press = async (name: string) => {
+      scrollTop = 500
+      scrolled.length = 0
+      await user.click(screen.getByRole("button", { name }))
     }
     try {
-      await user.click(screen.getByRole("button", { name: "Next part: Part 2" }))
-      expect(position()).toBe("Part 2 of 3 · Part 2")
-      expect(hidden()).toEqual([true, false, true])
-      expect(scrolled).toEqual([["1", { block: "start" }]])
-      pageTop = 150
-      scrolled.length = 0
-      await user.click(screen.getByRole("button", { name: "Next part: Three" }))
-      expect(position()).toBe("Part 3 of 3 · Three")
-      expect(scrolled).toEqual([])
+      await press("Next part: Part 2")
+      expect([scrolled, scrollTop]).toEqual([[], 0])
+      pageTop = 240
+      await press("Next part: Three")
+      expect(scrolled).toEqual([["2", { block: "start" }, 0]])
+      await press("Previous part: Part 2")
+      await press("Previous part: One")
+      expect([scrolled, scrollTop, inFocus()]).toEqual([[], 0, start()])
     } finally {
       prototype.getBoundingClientRect = ownRect
       prototype.scrollIntoView = ownScroll
@@ -465,14 +613,48 @@ describe("a runbook's pages", () => {
     }
   })
 
-  it("shows the page a fragment link goes to, then scrolls to its target, and leaves focus on the link", async () => {
-    const user = userEvent.setup()
+  it("scrolls a frame taller than the room under the bar to its top, not its middle", async () => {
+    const pane = globalThis.document.createElement("main")
+    pane.style.overflowY = "auto"
+    Object.defineProperty(pane, "clientHeight", { value: 500 })
+    globalThis.document.body.append(pane)
+    const live = page(THREE, IDLE, new Map(), {}, pane)
+    const prototype = globalThis.window.Element.prototype
+    const ownRect = prototype.getBoundingClientRect
+    let tall = 501
+    prototype.getBoundingClientRect = function () {
+      return DOMRect.fromRect({ width: 10, height: tall })
+    }
+    const ask = (block: string) => {
+      const approval = { block, approval: block, action: "run" }
+      const blocks = new Map([...IDLE, [block, viewOf(block, { approval })]])
+      return scrolls(() => act(() => live.set({ ...live.get(), blocks })))
+    }
+    try {
+      expect(await ask("second")).toEqual([
+        ["runbook-block-second", { behavior: "smooth", block: "start" }],
+      ])
+      tall = 500
+      expect(await ask("third")).toEqual([
+        ["runbook-block-third", { behavior: "smooth", block: "center" }],
+      ])
+    } finally {
+      prototype.getBoundingClientRect = ownRect
+      pane.remove()
+    }
+  })
+
+  it("shows the page a link in the text to a step goes to, then scrolls the step to the middle and focuses it", async () => {
     page()
     const link = screen.getByRole("link", { name: "To third" })
-    const asked = await scrolls(() => user.click(link))
+    const asked = await scrolls(() => {
+      fireEvent.click(link)
+    })
     expect(position()).toBe("Part 3 of 3 · Three")
-    expect(asked).toEqual([["runbook-block-third", { behavior: "smooth", block: "start" }]])
-    expect(globalThis.document.activeElement).toBe(link)
+    // As its chapter comes on screen, and again by the landing.
+    const middle = ["runbook-block-third", { behavior: "smooth", block: "center" }] as const
+    expect(asked).toEqual([middle, middle])
+    expect(inFocus()?.id).toBe("runbook-block-third")
   })
 
   it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle and focuses it, as the link's own page is hidden now", async () => {

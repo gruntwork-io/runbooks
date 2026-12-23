@@ -15,12 +15,28 @@ import { unmarked } from "./review.ts"
 export type GeneratedRead =
   | { readonly _tag: "Reading" }
   | { readonly _tag: "Read"; readonly generated: GeneratedFiles }
-  | { readonly _tag: "Failed"; readonly message: string; readonly hadFiles?: true }
+  | { readonly _tag: "Failed"; readonly message: string; readonly had?: GeneratedCounts }
 
-export const holdsFiles = (read: GeneratedRead): boolean =>
-  read._tag === "Read"
-    ? read.generated.files.length > 0
-    : read._tag === "Failed" && read.hadFiles === true
+export interface GeneratedCounts {
+  readonly files: number
+  readonly unreviewed: number
+  /** The folder holds more files than were read. */
+  readonly more?: true
+}
+
+/** What is there, or what was as of the last good read. */
+export const countsOf = (read: GeneratedRead): GeneratedCounts | undefined => {
+  if (read._tag === "Failed") return read.had
+  if (read._tag !== "Read" || read.generated.files.length === 0) return undefined
+  const { files, truncated } = read.generated
+  return {
+    files: files.length,
+    unreviewed: files.filter(({ review }) => review).length,
+    ...(truncated === true ? { more: true } : {}),
+  }
+}
+
+export const holdsFiles = (read: GeneratedRead): boolean => countsOf(read) !== undefined
 
 const wroteInto = (blocks: Live["blocks"], folder: string): boolean =>
   Array.from(blocks.values()).some(
@@ -38,7 +54,9 @@ const sameRead = (shown: GeneratedRead, next: GeneratedRead): boolean => {
     shown._tag === "Failed" &&
     next._tag === "Failed" &&
     shown.message === next.message &&
-    shown.hadFiles === next.hadFiles
+    shown.had?.files === next.had?.files &&
+    shown.had?.unreviewed === next.had?.unreviewed &&
+    shown.had?.more === next.had?.more
   )
 }
 
@@ -86,7 +104,10 @@ export const makeGeneratedStore = (
     if (next._tag === "Read") {
       hadFiles ||= holdsFiles(next) || wroteInto(live.get().blocks, next.generated.folder)
       next = { ...next, generated: Array.from(reviewing).reduce(unmarked, next.generated) }
-    } else if (next._tag === "Failed" && holdsFiles(shown)) next = { ...next, hadFiles: true }
+    } else if (next._tag === "Failed") {
+      const had = countsOf(shown)
+      if (had !== undefined) next = { ...next, had }
+    }
     return sameRead(shown, next) ? shown : next
   }
   const store = makeRereadStore<GeneratedRead>(

@@ -1,4 +1,5 @@
 /** Electron's webContents.findInPage counts the bar's own input as a match, and clears focus. */
+import { scrollPaddingTopOf } from "../scrolling.ts"
 
 export const FIND_MATCH_HIGHLIGHT = "runbooks-find-match"
 export const FIND_ACTIVE_HIGHLIGHT = "runbooks-find-active"
@@ -6,6 +7,60 @@ export const FIND_ACTIVE_HIGHLIGHT = "runbooks-find-active"
 const IGNORE_ATTRIBUTE = "data-find-ignore"
 
 export const FIND_IGNORE = { [IGNORE_ATTRIBUTE]: "" } as const
+
+/** A ref for a `<details>` that Find looks into, and opens to go to a match. */
+export function findOpens(details: Element | null): void {
+  details?.setAttribute("data-find-opens", "")
+}
+
+// What Find looks through though it is closed: a chapter, the page under Files, a `<details>` and a
+// folded introduction.
+const OPENABLE = ["[data-runbook-page]", ".runbook-column > .app-main", "[data-find-opens]"].join()
+
+const keptShut = (element: Element): boolean => {
+  const parent = element.parentElement
+  return (
+    parent?.tagName === "DETAILS" &&
+    element.tagName !== "SUMMARY" &&
+    !parent.hasAttribute("open") &&
+    !parent.matches(OPENABLE)
+  )
+}
+
+/** Whether it would be drawn with all that Find can open around it open. Opens nothing. */
+function makeShows(): (element: Element) => boolean {
+  const opened = new Map<Element, boolean>()
+  const inOpened = (element: Element): boolean => {
+    let result = opened.get(element)
+    if (result === undefined) {
+      let hides = false
+      if (!element.matches(OPENABLE)) {
+        const style = getComputedStyle(element)
+        hides =
+          element.hasAttribute("hidden") ||
+          style.display === "none" ||
+          style.contentVisibility === "hidden"
+      }
+      const parent = element.parentElement
+      result = !hides && !keptShut(element) && (parent === null || inOpened(parent))
+      opened.set(element, result)
+    }
+    return result
+  }
+  const shows = new Map<Element, boolean>()
+  return (element) => {
+    let result = shows.get(element)
+    if (result === undefined) {
+      result =
+        isDrawn(element) ||
+        (element.closest(OPENABLE) !== null &&
+          getComputedStyle(element).visibility === "visible" &&
+          inOpened(element))
+      shows.set(element, result)
+    }
+    return result
+  }
+}
 
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TEXTAREA", "SELECT"])
 
@@ -95,17 +150,10 @@ export function findTextRanges(root: Node, query: string): Range[] {
   if (!pattern) return []
   const doc = root.ownerDocument ?? document
 
-  const visible = new Map<Element, boolean>()
-  const isVisible = (el: Element): boolean => {
-    let result = visible.get(el)
-    if (result === undefined) {
-      result = isDrawn(el)
-      visible.set(el, result)
-    }
-    return result
-  }
+  const shows = makeShows()
   const drawsTextIn = (parent: Element): boolean =>
-    !(parent.tagName === "DETAILS" && !parent.hasAttribute("open")) && isVisible(parent)
+    !(parent.tagName === "DETAILS" && !parent.hasAttribute("open") && !parent.matches(OPENABLE)) &&
+    shows(parent)
   const containers = new Map<Element, Element | null>()
   const containerOf = (el: Element): Element | null => {
     let container = containers.get(el)
@@ -122,6 +170,7 @@ export function findTextRanges(root: Node, query: string): Range[] {
       if (
         SKIP_TAGS.has(node.tagName) ||
         node.hasAttribute("inert") ||
+        node.classList.contains("sr-only") ||
         node.hasAttribute(IGNORE_ATTRIBUTE)
       ) {
         return NodeFilter.FILTER_REJECT
@@ -165,6 +214,64 @@ export function findTextRanges(root: Node, query: string): Range[] {
   return ranges
 }
 
+export interface Match {
+  readonly range: Range
+  /** The chapter it is in, counted from the first, or none outside them. */
+  readonly chapter: number | null
+  readonly files: boolean
+  /** The section of the chapter whose title matches. */
+  readonly title: HTMLElement | null
+}
+
+const chapterOf = (node: Node): number | null => {
+  const element = node instanceof Element ? node : node.parentElement
+  const page = element?.closest("[data-runbook-page]")?.getAttribute("data-runbook-page")
+  return page == null ? null : Number(page)
+}
+
+const startsBefore = (one: Range, other: Range): boolean =>
+  one.compareBoundaryPoints(Range.START_TO_START, other) < 0
+
+function titlesIn(body: Element, query: string): Match[] {
+  const pattern = queryPattern(query)
+  if (!pattern) return []
+  const shows = makeShows()
+  return [...body.querySelectorAll<HTMLElement>("[data-runbook-page][data-runbook-titled]")]
+    .filter((section) => {
+      pattern.lastIndex = 0
+      const content = section.firstElementChild
+      return (
+        pattern.test(section.dataset["runbookName"] ?? "") && content !== null && shows(content)
+      )
+    })
+    .map((section) => {
+      const range = section.ownerDocument.createRange()
+      range.setStart(section, 0)
+      return { range, chapter: chapterOf(section), files: false, title: section }
+    })
+}
+
+/** The runbook's matches in the page's order, then those of Files while it is on screen. */
+export function findMatches(document: Document, query: string): Match[] {
+  const bodies = [...document.querySelectorAll(".runbook-body")]
+  const found: Match[] = []
+  for (const body of bodies.length > 0 ? bodies : [document.body]) {
+    const titles = titlesIn(body, query)
+    let next = 0
+    for (const range of findTextRanges(body, query)) {
+      while (next < titles.length && !startsBefore(range, titles[next]!.range))
+        found.push(titles[next++]!)
+      found.push({ range, chapter: chapterOf(range.startContainer), files: false, title: null })
+    }
+    found.push(...titles.slice(next))
+  }
+  const files = bodies.length > 0 ? document.querySelector(".files-panel") : null
+  if (files !== null && isDrawn(files))
+    for (const range of findTextRanges(files, query))
+      found.push({ range, chapter: null, files: true, title: null })
+  return found
+}
+
 export function indexAtOrAfter(ranges: readonly Range[], anchor: Range): number {
   if (ranges.length === 0) return -1
   for (const [i, range] of ranges.entries()) {
@@ -177,64 +284,47 @@ export function indexAtOrAfter(ranges: readonly Range[], anchor: Range): number 
   return ranges.length - 1
 }
 
-export interface Box {
-  readonly top: number
-  readonly bottom: number
-  readonly left: number
-  readonly right: number
-}
-
-function covered(rect: Box, obstruction: Box | undefined): boolean {
-  if (
-    !obstruction ||
-    obstruction.bottom <= obstruction.top ||
-    obstruction.right <= obstruction.left
-  )
-    return false
-  return (
-    rect.top < obstruction.bottom &&
-    rect.bottom > obstruction.top &&
-    rect.left < obstruction.right &&
-    rect.right > obstruction.left
-  )
-}
-
-interface Span {
-  readonly top: number
-  readonly bottom: number
-}
-
-function visibleSpan(el: Element | null, cache: Map<Element, Span>): Span {
-  if (!el) return { top: 0, bottom: window.innerHeight || document.documentElement.clientHeight }
+/** The height in the window above which a scrolling box around the element shows nothing. */
+function visibleTop(el: Element | null, cache: Map<Element, number>): number {
+  if (!el) return 0
   const cached = cache.get(el)
-  if (cached) return cached
-  const outer = visibleSpan(el.parentElement, cache)
-  let span = outer
+  if (cached !== undefined) return cached
+  let top = visibleTop(el.parentElement, cache)
   if (getComputedStyle(el).overflowY !== "visible") {
-    const top = el.getBoundingClientRect().top + el.clientTop
-    span = { top: Math.max(outer.top, top), bottom: Math.min(outer.bottom, top + el.clientHeight) }
+    const own = el.getBoundingClientRect().top + el.clientTop + scrollPaddingTopOf(el)
+    top = Math.max(top, own)
   }
-  cache.set(el, span)
-  return span
+  cache.set(el, top)
+  return top
 }
 
 function rectOf(range: Range): DOMRect | null {
   return typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : null
 }
 
-export function firstMatchInView(ranges: readonly Range[], obstruction?: Box): number {
+export function firstMatchInView(ranges: readonly Range[]): number {
   if (ranges.length === 0) return -1
-  const cache = new Map<Element, Span>()
-  let hidden = -1
+  const cache = new Map<Element, number>()
   for (const [i, range] of ranges.entries()) {
     const rect = rectOf(range)
     if (!rect) return 0
-    const span = visibleSpan(range.startContainer.parentElement, cache)
-    if (rect.bottom <= span.top) continue
-    if (!covered(rect, obstruction)) return hidden >= 0 && rect.top >= span.bottom ? hidden : i
-    if (hidden < 0) hidden = i
+    if (rect.bottom > visibleTop(range.startContainer.parentElement, cache)) return i
   }
-  return Math.max(hidden, 0)
+  return 0
+}
+
+/** Whether any of the box is where the person can see it. A page without layout counts what it draws. */
+export function inView(box: Range | Element): boolean {
+  const holder = box instanceof Element ? box : box.startContainer.parentElement
+  const rect = box instanceof Element ? box.getBoundingClientRect() : rectOf(box)
+  if (holder === null) return false
+  if (rect === null || (rect.width === 0 && rect.height === 0)) return isDrawn(holder)
+  const top = visibleTop(holder, new Map())
+  let bottom = window.innerHeight
+  for (let el: Element | null = holder; el; el = el.parentElement)
+    if (getComputedStyle(el).overflowY !== "visible")
+      bottom = Math.min(bottom, el.getBoundingClientRect().bottom)
+  return rect.bottom > top && rect.top < bottom
 }
 
 function scrolls(el: Element, axis: "x" | "y"): boolean {
@@ -244,7 +334,7 @@ function scrolls(el: Element, axis: "x" | "y"): boolean {
   return axis === "x" ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight
 }
 
-export function scrollRangeIntoView(range: Range, obstruction?: Box): void {
+export function scrollRangeIntoView(range: Range): void {
   const parent = range.startContainer.parentElement
   if (!rectOf(range)) {
     parent?.scrollIntoView({ block: "center", inline: "nearest" })
@@ -256,20 +346,19 @@ export function scrollRangeIntoView(range: Range, obstruction?: Box): void {
     if (!scrollY && !scrollX) continue
     const rect = range.getBoundingClientRect()
     const box = el.getBoundingClientRect()
-    const top = box.top + el.clientTop
+    const inset = scrollPaddingTopOf(el)
+    const top = box.top + el.clientTop + inset
+    const height = el.clientHeight - inset
     const left = box.left + el.clientLeft
-    if (
-      scrollY &&
-      (rect.top < top || rect.bottom > top + el.clientHeight || covered(rect, obstruction))
-    ) {
-      el.scrollTop += (rect.top + rect.bottom) / 2 - (top + el.clientHeight / 2)
+    if (scrollY && (rect.top < top || rect.bottom > top + height)) {
+      el.scrollTop += (rect.top + rect.bottom) / 2 - (top + height / 2)
     }
     if (scrollX && (rect.left < left || rect.right > left + el.clientWidth)) {
       el.scrollLeft += (rect.left + rect.right) / 2 - (left + el.clientWidth / 2)
     }
   }
   const rect = range.getBoundingClientRect()
-  if (rect.top < 0 || rect.bottom > window.innerHeight || covered(rect, obstruction)) {
+  if (rect.top < 0 || rect.bottom > window.innerHeight) {
     window.scrollBy({ top: (rect.top + rect.bottom) / 2 - window.innerHeight / 2 })
   }
 }

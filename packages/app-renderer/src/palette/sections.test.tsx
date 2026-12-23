@@ -11,7 +11,7 @@ import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
-import { sectionsOf } from "./sections.ts"
+import { sectionsOf, shownSections } from "./sections.ts"
 import { makeNotKeptStore } from "../hidden.ts"
 
 const uninstall = installDom()
@@ -87,13 +87,69 @@ const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
 })
 
 describe("the runbook's sections", () => {
-  it("are its headings outside every block but a page, in order, each with the page it is on", () => {
+  it("are its headings outside every block but a display one, in order, each with its page", () => {
     expect(sectionsOf(DOCUMENT).list).toEqual([
       { id: "runbook-section-0", level: 1, text: "Intro x" },
       { id: "runbook-section-1", level: 2, text: "Deploy", page: 0 },
+      { id: "runbook-section-part-0", level: 2, text: "Aside", page: 0, within: [1] },
       { id: "runbook-section-2", level: 3, text: "Verify", page: 3 },
       { id: "runbook-section-3", level: 2, text: "End" },
     ])
+  })
+
+  it("go by each block's class, and take a chapter inside another block for no page", () => {
+    const block = (index: number, blockClass: string) => ({ ...task(index), class: blockClass })
+    const mixed = Schema.decodeUnknownSync(DocumentView)({
+      ...Schema.encodeSync(DocumentView)(DOCUMENT),
+      tree: {
+        type: "root",
+        children: [
+          at(
+            0,
+            at(
+              1,
+              heading(2, text("In a part")),
+              at(2, element("h2", text("In two"))),
+              at(3, heading(2, text("In a step"))),
+            ),
+          ),
+          at(4, at(5, heading(2, text("Chapter in a part")))),
+          at(6, heading(2, text("In a form"))),
+          at(7, heading(2, text("In a credential block"))),
+          heading(2, text("After")),
+        ],
+      },
+      blocks: [
+        display(0, true),
+        display(1, false),
+        display(2, false),
+        task(3),
+        display(4, false),
+        display(5, true),
+        block(6, "form"),
+        block(7, "credential"),
+      ],
+    })
+    expect(sectionsOf(mixed).list).toEqual([
+      { id: "runbook-section-part-0", level: 2, text: "In a part", page: 0, within: [1] },
+      { id: "runbook-section-part-1", level: 2, text: "In two", page: 0, within: [1, 2] },
+      { id: "runbook-section-part-2", level: 2, text: "Chapter in a part", within: [4, 5] },
+      { id: "runbook-section-0", level: 2, text: "After" },
+    ])
+  })
+
+  it("show those of a hidden part only in instruction mode", () => {
+    const { list } = sectionsOf(DOCUMENT)
+    const texts = (hidden: ReadonlyArray<number>, instructionMode = false) =>
+      shownSections(
+        list,
+        new Map(hidden.map((index) => [index, { index, hidden: true as const }])),
+        instructionMode,
+      ).map((section) => section.text)
+    expect(texts([1])).toEqual(["Intro x", "Deploy", "Verify", "End"])
+    expect(texts([1], true)).toContain("Aside")
+    expect(texts([])).toContain("Aside")
+    expect(shownSections(list, undefined, false)).toEqual(list)
   })
 
   it("are none in a runbook with no headings", () => {
@@ -101,7 +157,39 @@ describe("the runbook's sections", () => {
       ...Schema.encodeSync(DocumentView)(DOCUMENT),
       tree: { type: "root", children: [{ type: "paragraph", children: [text("Text.")] }] },
     })
-    expect(sectionsOf(empty)).toEqual({ list: [], ids: new Map() })
+    const { list, all, ids } = sectionsOf(empty)
+    expect([list, all, ids]).toEqual([[], [], new Map()])
+  })
+
+  it("know every heading, those in steps too, with what is around each and each block", () => {
+    const nested = Schema.decodeUnknownSync(DocumentView)({
+      ...Schema.encodeSync(DocumentView)(DOCUMENT),
+      tree: {
+        type: "root",
+        children: [
+          at(
+            0,
+            at(
+              1,
+              at(2, heading(2, text("In a step")), {
+                type: "footnoteDefinition",
+                identifier: "a",
+              }),
+            ),
+          ),
+          heading(2, text("After")),
+        ],
+      },
+    })
+    const { list, all, blocks, footnotes } = sectionsOf(nested)
+    const spot = { page: 0, around: [0, 1, 2], steps: [2] }
+    expect(list.map(({ id }) => id)).toEqual(["runbook-section-0"])
+    expect(all).toEqual([
+      { id: "runbook-section-step-0", level: 2, text: "In a step", within: [1, 2], ...spot },
+      { id: "runbook-section-0", level: 2, text: "After", around: [], steps: [] },
+    ])
+    expect(blocks.get(2)).toEqual({ page: 0, around: [0, 1], steps: [] })
+    expect([...footnotes]).toEqual([["user-content-fn-a", spot]])
   })
 
   it("give each heading its id in the window, and no other heading an id", () => {
@@ -156,9 +244,9 @@ describe("the runbook's sections", () => {
     expect(headings.map((each) => [each.textContent, each.id])).toEqual([
       ["Intro x", "runbook-section-0"],
       ["Deploy", "runbook-section-1"],
-      ["Aside", ""],
+      ["Aside", "runbook-section-part-0"],
       ["  ", ""],
-      ["Its own", ""],
+      ["Its own", "runbook-section-step-0"],
       ["Verify", "runbook-section-2"],
       ["End", "runbook-section-3"],
     ])

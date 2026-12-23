@@ -20,7 +20,9 @@ function utilitiesOf(selector: string): string[] {
 describe("green words outside the blocks", () => {
   it.each([
     ".progress-count[data-finished]",
-    ".page-contents-item[data-done] .page-steps",
+    ".contents-tally[data-done]",
+    ".contents-number > .contents-tick",
+    '.contents-row > .contents-mark[data-mark="done"]',
     ".issues-copy[data-copied]",
     '.files-card-summary > [data-count="added"]',
     '.files-card-summary[data-change="Added"]',

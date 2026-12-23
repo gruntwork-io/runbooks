@@ -40,7 +40,7 @@ describe("the sessions package's menu entries", () => {
       "-",
       "Switch Session…",
       "Rename Session…",
-      "Reset Session",
+      "Start New Session",
       "Close Runbook",
       "-",
       undefined,
@@ -60,7 +60,7 @@ describe("the sessions package's menu entries", () => {
   it("send the window its command when clicked", () => {
     const sent: WindowCommand[] = []
     const items = fileMenu((command) => sent.push(command))
-    for (const label of ["Switch Session…", "Rename Session…", "Reset Session"]) {
+    for (const label of ["Switch Session…", "Rename Session…", "Start New Session"]) {
       const click = items.find((item) => item.label === label)?.click
       if (click === undefined) throw new Error(`${label} does nothing`)
       ;(click as () => void)()
@@ -123,6 +123,14 @@ describe("the Open Recent submenu", () => {
       "network (calm-crane)",
       "notes.md (keen-kiwi)",
     ])
+  })
+
+  it("lists a session with a title under it, its invisible characters marked and its ampersand doubled", () => {
+    const recent = [
+      { ...session("brave-badger", "/work/deploy/runbook.mdx"), title: "Build\u200B & ship" },
+    ]
+    const items = submenu("linux", { recent, openRecent: () => {} })
+    expect(items.map((item) => item.label)).toEqual(["Build[U+200B] && ship (brave-badger)"])
   })
 
   it("opens the session of the item that was clicked", () => {

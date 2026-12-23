@@ -10,7 +10,7 @@ export const markText = (review: GeneratedReview): string =>
     ? "Added since you last reviewed it"
     : "Modified since you last reviewed it"
 
-export const HOLDS_CHANGES = "Holds files changed since you last reviewed them"
+export const HOLDS_CHANGES = "Has files you haven't reviewed"
 
 export const marked = (files: ReadonlyArray<GeneratedFile>): ReadonlyMap<string, GeneratedReview> =>
   new Map(files.flatMap(({ path, review }) => (review === undefined ? [] : [[path, review]])))

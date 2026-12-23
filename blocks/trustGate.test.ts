@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { blocksOf, isAlias } from "@runbooks/blocks-core/registry"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
@@ -82,9 +82,11 @@ interface Opened {
   readonly after: SessionView
 }
 
-const openedUntrustedThenTrusted = (fixture: string): Promise<Opened | undefined> => {
-  const { files, folders } = filesOf(fixture)
-  return Effect.runPromise(
+const openedUntrustedThenTrusted = ({
+  files,
+  folders,
+}: ReturnType<typeof filesOf>): Promise<Opened | undefined> =>
+  Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person")
@@ -128,7 +130,6 @@ const openedUntrustedThenTrusted = (fixture: string): Promise<Opened | undefined
       Effect.provide(Layer.succeed(FileSystem, testFileSystem(files, folders))),
     ),
   )
-}
 
 const summaryOf = (view: SessionView, block: Configured): BlockSummary | undefined =>
   block.id === undefined ? undefined : view.blocks.find((summary) => summary.block === block.id)
@@ -174,7 +175,7 @@ const opening = new Map<string, Promise<Opened | undefined>>()
 const openedOf = (fixture: string) => {
   const known = opening.get(fixture)
   if (known !== undefined) return known
-  const opened = openedUntrustedThenTrusted(fixture)
+  const opened = openedUntrustedThenTrusted(filesOf(fixture))
   opening.set(fixture, opened)
   return opened
 }
@@ -203,4 +204,81 @@ describe("the blocks the trust prompt lists as waiting for trust (waitsForTrust)
       new Set(["display true", "display false", "form true", "task true", "credential true"]),
     )
   }, 120_000)
+})
+
+describe("the sign-in blocks said to look for sign-ins on this computer (findsSignIns)", () => {
+  const TAGS = Object.keys(registry).filter((tag) =>
+    blocksOf(registry, tag).some((block) => block.class === "credential"),
+  )
+  const TAKES_SOURCES = TAGS.filter((tag) =>
+    blocksOf(registry, tag).some(
+      ({ props }: { props: object }) =>
+        "fields" in props && Object.hasOwn(Object(props.fields), "detectCredentials"),
+    ),
+  )
+  const looksByDefault = (tag: string, name: string) =>
+    blocksOf(registry, tag).some(
+      (block) =>
+        block.class === "credential" &&
+        block
+          .request(Schema.decodeUnknownSync(block.props)({ id: "auth", title: "Sign in" }))
+          .detect.some((source) => source.kind === "named" && source.name === name),
+    )
+  const signInsFound = async (tag: string, detect: string) => {
+    const opened = await openedUntrustedThenTrusted({
+      files: {
+        [RUNBOOK]: `<${registry.Command.name} id="login" command="true" />\n\n<${tag} id="auth" title="Sign in" ${detect} />`,
+      },
+      folders: [ROOT, "/state", "/work"],
+    })
+    const found = opened?.blocks.find(({ id }) => id === "auth")
+    return found?.class === "credential" ? found.findsSignIns === true : undefined
+  }
+
+  it("are asked with each source of every tag whose frozen props list detectCredentials, not only of a toy", () => {
+    const frozen = JSON.parse(
+      readFileSync(path.join(REPO, "baseline/props.json"), "utf8"),
+    ) as Record<string, ReadonlyArray<string>>
+    const tags = Object.keys(frozen).filter((tag) => frozen[tag]?.includes("detectCredentials"))
+    expect(tags).not.toEqual([])
+    expect(tags.filter((tag) => !TAKES_SOURCES.includes(tag))).toEqual([])
+  })
+
+  it.each(TAGS)("say so of <%s> with the sources it has by default", async (tag) => {
+    expect(await signInsFound(tag, "")).toBe(true)
+  })
+
+  for (const tag of TAKES_SOURCES)
+    it.each([
+      ["with the environment", 'detectCredentials={["env"]}', true],
+      [
+        "with a prefix in the environment",
+        'detectCredentials={[{ env: { prefix: "CI_" } }]}',
+        true,
+      ],
+      [
+        "with a block's outputs before the environment",
+        'detectCredentials={[{ block: "login" }, "env"]}',
+        true,
+      ],
+      ["with only a block's outputs", 'detectCredentials={[{ block: "login" }]}', false],
+      ["with none", "detectCredentials={false}", false],
+    ])(`say so of <${tag}> %s: %s`, async (_, detect, finds) => {
+      expect(await signInsFound(tag, detect)).toBe(finds)
+    })
+
+  it.each(["cli", "adc", "gcloud"])(
+    "say so of the login a tool keeps on this computer, in each block that takes it: %s",
+    async (source) => {
+      const found = await Promise.all(
+        TAKES_SOURCES.map((tag) => signInsFound(tag, `detectCredentials={["${source}"]}`)),
+      )
+      const saying = (finds: boolean) => TAKES_SOURCES.filter((_, at) => found[at] === finds)
+      expect(saying(true)).not.toEqual([])
+      expect(saying(false)).toEqual([])
+      expect(
+        TAKES_SOURCES.filter((tag) => looksByDefault(tag, source) && !saying(true).includes(tag)),
+      ).toEqual([])
+    },
+  )
 })

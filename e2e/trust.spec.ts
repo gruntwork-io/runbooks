@@ -23,7 +23,7 @@ async function resetFromMenu(launched: Launched) {
     launched.app,
     ({ Menu }) => {
       const item = Menu.getApplicationMenu()?.getMenuItemById("reset-session")
-      if (!item) throw new Error("no Reset Session menu item")
+      if (!item) throw new Error("no Start New Session menu item")
       item.click()
     },
     undefined,
@@ -63,7 +63,7 @@ async function reopenedOnStoredTrust(
   return (await launch({ args: [folder] })).page
 }
 
-test.describe("the trust prompt", () => {
+test.describe("the trust notice", () => {
   test("lists a Command's effects, and once trusted the Command is Ready and offers Run, having run nothing", async ({
     launch,
     userDataDir,
@@ -73,15 +73,15 @@ test.describe("the trust prompt", () => {
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     const block = page.getByRole("region", { name: "<Command> block" })
     await expect(prompt.getByRole("listitem")).toHaveText([
-      "<Command> may run commands and scripts on this computer.",
+      "run commands and scripts on this computer (1 step)",
     ])
-    await expect(block.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+    await expect(block.getByText("Nothing runs until you trust this runbook.")).toBeVisible()
 
     await prompt.getByRole("button", { name: "I trust this runbook" }).click()
     await expect(prompt).toHaveCount(0)
     await expect(block).toHaveAttribute("data-status", "Idle")
     await expect(block.getByRole("button", { name: "Run" })).toBeVisible()
-    await expect(block.getByText("Waiting for you to trust this runbook.")).toHaveCount(0)
+    await expect(block.getByText("Nothing runs until you trust this runbook.")).toHaveCount(0)
 
     const ran = filesNamed(userDataDir, "ran-on-open")
     expect(ran).toEqual([])
@@ -94,12 +94,12 @@ test.describe("the trust prompt", () => {
     const { page } = await launch({ args: [runbook("previews")] })
     await expectCleanRunbook(page)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    const block = page.locator(".template-inline")
+    const block = page.getByRole("region", { name: "<TemplateInline> block" })
     await expect(prompt).toContainText(
-      "No block in it declares that it does anything to this computer or over the network. Once you do:",
+      "None of its steps says that it changes this computer or uses the network.",
     )
     await expect(prompt.getByRole("listitem")).toHaveText([
-      "<TemplateInline> may render the file its template shows.",
+      "fill in a template from the runbook and show the result",
     ])
     await expect(block).toHaveText("Trust this runbook to see this file rendered.")
 

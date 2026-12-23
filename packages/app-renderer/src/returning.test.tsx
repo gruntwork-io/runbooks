@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, jest, spyOn } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test"
 import { Effect, Schema } from "effect"
 import {
   BlockView,
@@ -24,8 +24,9 @@ const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { Runbook } = await import("./runbook.tsx")
-const { onJumped, tellJumped } = await import("./jumps.ts")
+const { onJumped, onSaid, tellJumped } = await import("./jumps.ts")
 const { find, findInPage } = await import("./find/commands.ts")
+const { landOnTrust } = await import("./step.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
 type Place = NonNullable<ReturnType<typeof takePlace>>
 
@@ -79,6 +80,17 @@ const BLOCKS = [
     step: true,
     effects: ["process"],
   })),
+  {
+    _tag: "Configured",
+    index: 8,
+    tag: "Note",
+    block: "Note",
+    class: "display",
+    span: SPAN,
+    step: false,
+    effects: [],
+    props: {},
+  },
 ]
 const [first, second, third, fourth, outside] = [3, 4, 5, 6, 7].map((index) => at(index))
 
@@ -90,7 +102,7 @@ const documentOf = (...children: TreeNode[]) =>
     warnings: [],
   })
 
-const intro = [heading("Welcome"), { type: "link", url: "#nowhere", children: [text("Elsewhere")] }]
+const intro = [heading("Welcome"), { type: "link", url: "#welcome", children: [text("Elsewhere")] }]
 const after = [heading("Notes"), heading("Notes"), outside!]
 const chapterOne = at(0, first!, heading("Notes"), heading("Notes"), second!)
 const chapterTwo = at(1, heading("Rollback plan"), third!)
@@ -100,7 +112,6 @@ const THREE = documentOf(...intro, chapterOne, chapterTwo, chapterThree, ...afte
 const SCROLLER = 100
 const BAR = 40
 const CHAPTER = 300
-const CHAPTER_END = 1500
 const offsets = new Map<string, number>()
 let covered = false
 let height = 3000
@@ -169,19 +180,15 @@ Object.assign(prototype, {
     if (covered) return DOMRect.fromRect({})
     if (this.matches(".trust, .reload-held"))
       return DOMRect.fromRect({ y: SCROLLER - scrollTop, height: 200 })
-    if (this.matches(".page-bar")) {
-      const chapter = this.closest("[data-runbook-page]")!
-      const bottom = SCROLLER + CHAPTER_END - scrollTop
-      const y = Math.min(Math.max(SCROLLER, topOf(chapter)), bottom - BAR)
-      return DOMRect.fromRect({ y, height: BAR })
-    }
+    if (this.matches(".page-bar")) return DOMRect.fromRect({ y: SCROLLER, height: BAR })
     return DOMRect.fromRect({ y: topOf(this), height: 20 })
   },
   scrollIntoView(this: Element) {
-    moveTo(offsetOf(this))
+    // The window's scroll padding, which a runbook with a chapter bar has.
+    moveTo(offsetOf(this) - (pane.querySelector(".page-bar") === null ? 0 : BAR + 8))
   },
   checkVisibility(this: Element) {
-    return !covered && this.closest("[hidden]") === null
+    return !covered && this.closest("[hidden], details:not([open]) > :not(summary)") === null
   },
 })
 afterAll(() => void Object.assign(prototype, own))
@@ -326,7 +333,7 @@ describe("a page loaded again comes back to where it was", () => {
     wheel()
     scroll(1850)
     expect(reload().place).toEqual(inChapter(titled("Notes", 1, true)))
-    expect([scrollTop, focused()]).toEqual([1800 - 8, "runbook-section-5"])
+    expect([scrollTop, focused()]).toEqual([under(1800), "runbook-section-5"])
   })
 
   it("counts a heading's turn in its own chapter, so one added to an earlier chapter shifts nothing", () => {
@@ -358,7 +365,16 @@ describe("a page loaded again comes back to where it was", () => {
     open()
     scroll(350)
     expect(reload().place).toEqual(inChapter(AT_CHAPTER))
-    expect([scrollTop, focused()]).toEqual([CHAPTER, "0"])
+    expect([scrollTop, focused()]).toEqual([under(CHAPTER), "0"])
+  })
+
+  it("keeps a chapter's start under the bar as the place, though a heading starts the chapter", () => {
+    offsets.set("runbook-section-1", CHAPTER)
+    open()
+    scroll(under(CHAPTER))
+    expect(leave()?.at).toEqual(AT_CHAPTER)
+    scroll(under(CHAPTER) + 10)
+    expect(leave()?.at).toEqual(titled("Notes"))
   })
 
   it("gives the page's top from the introduction, with the same chapter below and focus nowhere", async () => {
@@ -438,7 +454,7 @@ describe("what changed meanwhile", () => {
       step("first", true),
     ]) {
       open({ place: inChapter(where) })
-      expect([scrollTop, focused()]).toEqual([CHAPTER, "0"])
+      expect([scrollTop, focused()]).toEqual([under(CHAPTER), "0"])
       close()
     }
   })
@@ -446,7 +462,7 @@ describe("what changed meanwhile", () => {
   it("gives the chapter's top for a step hidden now, and never keeps a hidden one", () => {
     const hidden = new Map<number, ShownView>([[4, { index: 4, hidden: true }]])
     open({ place: inChapter(step("second")), live: { trust: trusted, shown: hidden } })
-    expect([scrollTop, focused()]).toEqual([CHAPTER, "0"])
+    expect([scrollTop, focused()]).toEqual([under(CHAPTER), "0"])
     scroll(1300)
     expect(leave()?.at).toEqual(titled("Notes", 1))
   })
@@ -461,7 +477,42 @@ describe("what changed meanwhile", () => {
       document: documentOf(...intro, chapterOne, chapterTwo),
       place: inChapter(titled("Rollback plan"), 2),
     })
-    expect([chapter(), scrollTop, focused()]).toEqual(["Part 2", CHAPTER, "1"])
+    expect([chapter(), scrollTop, focused()]).toEqual(["Part 2", under(CHAPTER), "1"])
+  })
+
+  const parted = documentOf(at(8, heading("In the part")), first!)
+  const inPart = inChapter(titled("In the part"))
+  const hiddenPart = new Map<number, ShownView>([[8, { index: 8, hidden: true }]])
+
+  it("comes back to a heading in a part once the session says that the part shows", () => {
+    offsets.set("runbook-section-part-0", 700)
+    const change = open({ document: parted, place: inPart, live: {} })
+    expect([scrollTop, focused()]).toEqual([0, undefined])
+    change({ trust: trusted, shown: new Map() })
+    expect([scrollTop, focused()]).toEqual([700 - 8, "runbook-section-part-0"])
+    expect(leave()).toEqual(inPart)
+  })
+
+  it("gives the page's top for a heading in a part that is hidden now", () => {
+    offsets.set("runbook-section-part-0", 700)
+    open({ document: parted, place: inPart, live: { trust: trusted, shown: hiddenPart } })
+    expect([scrollTop, focused()]).toEqual([0, undefined])
+  })
+
+  it("opens a closed <details> around the heading it comes back to", () => {
+    const folded = documentOf(
+      {
+        type: "mdxJsxFlowElement",
+        name: "details",
+        props: {},
+        children: [heading("Folded away")],
+      },
+      first!,
+    )
+    offsets.set("runbook-section-0", 700)
+    open({ document: folded, place: inChapter(titled("Folded away")) })
+    expect(pane.querySelector("details")?.open).toBe(true)
+    expect([scrollTop, focused()]).toEqual([700 - 8, "runbook-section-0"])
   })
 
   it("gives the page's top when the chapters are gone altogether", () => {
@@ -487,7 +538,7 @@ describe("what changed meanwhile", () => {
     const button = screen.getByRole("button", { name: "Contents" })
     button.focus()
     again({ trust: trusted })
-    expect(scrollTop).toBe(CHAPTER)
+    expect(scrollTop).toBe(under(CHAPTER))
     expect(globalThis.document.activeElement).toBe(button)
   })
 })
@@ -881,8 +932,8 @@ describe("the column resized after the page has gone back", () => {
   it.each<[string, Opening, number]>([
     ["a step", { place: inChapter(step("second")) }, under(1200)],
     ["a heading", { place: inChapter(titled("Notes", 1)) }, under(1000)],
-    ["a chapter's top", { place: inChapter(AT_CHAPTER) }, CHAPTER],
-    ["a heading that is gone", { place: inChapter(titled("Gone")) }, CHAPTER],
+    ["a chapter's top", { place: inChapter(AT_CHAPTER) }, under(CHAPTER)],
+    ["a heading that is gone", { place: inChapter(titled("Gone")) }, under(CHAPTER)],
     ["a runbook with no chapters", { document: flat, place: inChapter(titled("Notes")) }, 792],
   ])("keeps %s where it was put, with no focus or announcement again", (_, opening, top) => {
     const landed: Element[] = []
@@ -1039,5 +1090,199 @@ describe("loaded again before the column has resized", () => {
     wheel()
     scroll(under(800))
     expect(leave()?.at).toEqual(titled("Notes"))
+  })
+})
+
+describe("after you trust", () => {
+  const waits = () =>
+    new Map(
+      STEPS.map((id) => [
+        id,
+        viewOf(id, { status: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] } }),
+      ]),
+    )
+  const notTrusted: Partial<Live> = { trust: untrusted, blocks: waits() }
+  const button = () => screen.getByRole("button", { name: "I trust this runbook" })
+  const linkOf = (id: string) =>
+    globalThis.document.querySelector<HTMLButtonElement>(`#runbook-block-${id} .trust-link`)!
+
+  // The link's landing on the notice scrolls to it.
+  const toNotice = async (id: string) => {
+    await userEvent.setup().click(linkOf(id))
+    scroll(0)
+  }
+
+  async function trustNow(change: (next: Change) => void) {
+    change({ trust: trusted })
+    await act(async () => {})
+  }
+
+  let said: string[] = []
+  let landed: Array<readonly [string, string | undefined]> = []
+  let unhear: () => void
+  beforeEach(() => {
+    said = []
+    landed = []
+    const unsaid = onSaid((words) => said.push(words))
+    const unjumped = onJumped((element, before) => landed.push([element.id, before]))
+    unhear = () => {
+      unsaid()
+      unjumped()
+    }
+  })
+  afterEach(() => unhear())
+
+  it("puts the link on each step's line, and takes the page to the notice with it, telling no jump", async () => {
+    open({ live: notTrusted })
+    expect(screen.getAllByRole("button", { name: "Go to the trust notice" })).toHaveLength(3)
+    expect(linkOf("first").closest("p")?.textContent).toBe(
+      "Nothing runs until you trust this runbook. Go to the trust notice",
+    )
+    scroll(700)
+    await userEvent.setup().click(linkOf("first"))
+    expect(globalThis.document.activeElement?.getAttribute("aria-label")).toBe("Trust this runbook")
+    expect(landed).toEqual([])
+  })
+
+  it("has no line and no link once the session has ended", () => {
+    const change = open({ live: notTrusted })
+    change({ ended: "This session is closed." })
+    expect(screen.queryByRole("button", { name: "Go to the trust notice" })).toBeNull()
+    expect(pane.textContent).not.toContain("Nothing runs until you trust")
+  })
+
+  it("holds back a held key's repeats from the link and from the button", async () => {
+    open({ live: notTrusted })
+    const held = () => {
+      const again = new window.KeyboardEvent("keydown", {
+        key: "Enter",
+        repeat: true,
+        cancelable: true,
+      })
+      window.dispatchEvent(again)
+      return again.defaultPrevented
+    }
+    const release = () =>
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }))
+    release()
+    expect(held()).toBe(false)
+    await userEvent.setup().click(linkOf("first"))
+    expect(held()).toBe(true)
+    release()
+    expect(held()).toBe(false)
+    await userEvent.setup().click(button())
+    expect(held()).toBe(true)
+    release()
+  })
+
+  it("goes back to the step whose link was pressed, and says so ahead of where it landed", async () => {
+    const change = open({ live: notTrusted })
+    scroll(700)
+    await toNotice("second")
+    button().focus()
+    await trustNow(change)
+    expect(focused()).toBe("runbook-block-second")
+    expect(landed).toEqual([["runbook-block-second", "Runbook trusted"]])
+    expect(said).toEqual([])
+  })
+
+  it("goes to the place a reload left, and says so, when no link was pressed", async () => {
+    const change = open({ place: inChapter(step("second")), live: notTrusted })
+    button().focus()
+    await trustNow(change)
+    expect([scrollTop, focused()]).toEqual([under(1200), "runbook-block-second"])
+    expect(landed).toEqual([["runbook-block-second", "Runbook trusted"]])
+    expect(said).toEqual([])
+  })
+
+  it("goes to the step rather than the place a reload left, when there are both", async () => {
+    const change = open({ place: inChapter(step("second")), live: notTrusted })
+    await toNotice("first")
+    await trustNow(change)
+    expect(focused()).toBe("runbook-block-first")
+    expect(landed).toEqual([["runbook-block-first", "Runbook trusted"]])
+    expect(leave()?.at).not.toEqual(step("second"))
+  })
+
+  it("keeps the step when the notice is gone to again, as Next step goes to it", async () => {
+    const change = open({ live: notTrusted })
+    await toNotice("second")
+    landOnTrust({ files: undefined })
+    await trustNow(change)
+    expect(focused()).toBe("runbook-block-second")
+  })
+
+  it("keeps the step through a page loaded again", async () => {
+    open({ live: notTrusted })
+    await toNotice("second")
+    const { place } = reload({ live: notTrusted })
+    expect(place).toEqual(inChapter(step("second")))
+  })
+
+  it("otherwise leaves the page where it is, and puts the focus where the notice was", async () => {
+    const change = open({ live: notTrusted })
+    button().focus()
+    await trustNow(change)
+    expect(scrollTop).toBe(0)
+    expect(globalThis.document.activeElement?.className).toBe("trust-after")
+    expect(globalThis.document.activeElement?.nextElementSibling?.className).toBe("runbook-body")
+    expect(said).toEqual(["Runbook trusted"])
+    expect(landed).toEqual([])
+  })
+
+  it("leaves the focus with what has it outside the notice", async () => {
+    const change = open({ live: notTrusted })
+    const contents = screen.getByRole("button", { name: "Contents" })
+    contents.focus()
+    await trustNow(change)
+    expect(globalThis.document.activeElement).toBe(contents)
+    expect(said).toEqual(["Runbook trusted"])
+  })
+
+  it.each([
+    [
+      "another chapter is gone to",
+      async (): Promise<void> => {
+        await goTo("Two")
+        await userEvent.setup().click(screen.getByRole("button", { name: /Previous part/ }))
+      },
+    ],
+    [
+      "something else is jumped to",
+      async (): Promise<void> =>
+        act(() => tellJumped(globalThis.document.getElementById("runbook-section-1")!)),
+    ],
+    [
+      "a link within the page is followed",
+      async (): Promise<void> => {
+        await userEvent.setup().click(screen.getByRole("link", { name: "Elsewhere" }))
+      },
+    ],
+    ["the notice was scrolled past", async (): Promise<void> => scroll(1300)],
+  ] as const)("drops the step once %s", async (_, moveOn) => {
+    const change = open({ live: notTrusted })
+    await toNotice("second")
+    await moveOn()
+    landed = []
+    await trustNow(change)
+    expect(focused()).not.toBe("runbook-block-second")
+    expect(landed).toEqual([])
+    expect(said).toContain("Runbook trusted")
+  })
+
+  it("says the notice's title when it comes while the runbook is open, and not as the runbook is first drawn", () => {
+    const change = open({ live: notTrusted })
+    expect(said).toEqual([])
+    change({ trust: trusted })
+    said = []
+    change({ trust: untrusted })
+    expect(said).toEqual(["Make sure you trust this runbook"])
+  })
+
+  it("says nothing of trust for a runbook that opens trusted", () => {
+    open()
+    expect(said).toEqual([])
+    expect(landed).toEqual([])
+    expect(pane.querySelector(".trust-after")).toBeNull()
   })
 })
