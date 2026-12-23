@@ -2500,6 +2500,56 @@ describe("Template writes only when a person or an agent runs it", () => {
   })
 })
 
+describe("a value typed into a Template's own form that uses an output", () => {
+  const runbook = '<Publish id="make" />\n\n<Template id="files" path="templates/files" />'
+  const files = {
+    "templates/files/boilerplate.yml": "variables:\n  - name: Bucket\n    default: plain\n",
+    "templates/files/out.txt": "{{ .Bucket }}",
+  }
+  const values = { Bucket: "x-{{ .outputs.make.account }}" }
+  const waiting: BlockStatus = {
+    _tag: "Blocked",
+    by: [{ _tag: "WaitingFor", block: blockId("make"), capability: "run" }],
+  }
+
+  it("holds the Template until the output's block has run, and then fills it in", async () => {
+    const seen = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("files", values)
+          const before = statusOf(yield* s.view("files"))
+          const refused = yield* s.client.RunBlock({ session: s.session, block: blockId("files") })
+          const rendered = s.renders.length
+          yield* s.run("make")
+          yield* s.run("files")
+          const out = yield* s.fs.readFile(`/work/${s.session}/generated/out.txt`)
+          return { before, refused: refused._tag, rendered, out }
+        }),
+      { files },
+    )
+    expect(seen).toEqual({ before: waiting, refused: "Refused", rendered: 0, out: "x-1234" })
+  })
+
+  it("holds an agent's run of what the agent typed", async () => {
+    const seen = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const target = { session: s.session, block: blockId("files") }
+          yield* s.agent.SetValues({ ...target, values })
+          const ran = yield* s.agent.RunBlock(target)
+          return { ran, renders: s.renders.length }
+        }),
+      { files, settings: { agentAccess: true, confirmAgentRuns: false } },
+    )
+    expect(seen).toEqual({
+      ran: { _tag: "Refused", reason: waiting },
+      renders: 0,
+    } as typeof seen)
+  })
+})
+
 describe("Template's patterns compile once for the document", () => {
   it("compiles a pattern of its config once, though the parser reads the form for its ignored settings and the session for its fields", async () => {
     const compile = spyOn(RE2JS, "compile")
