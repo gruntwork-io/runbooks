@@ -1,4 +1,4 @@
-import { describe, it, expect, expectTypeOf, setSystemTime, afterEach, spyOn } from "bun:test"
+import { describe, it, expect, expectTypeOf, spyOn } from "bun:test"
 import { Effect, Layer, ManagedRuntime } from "effect"
 import {
   type DetectionResult,
@@ -19,10 +19,6 @@ import {
 } from "@runbooks/core/test-utils/TestLayer"
 import type { GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClientShape } from "@runbooks/core/services/GitLabClient"
-
-afterEach(() => {
-  setSystemTime()
-})
 
 const OCTOCAT = { login: "octocat", name: "Octo Cat" }
 const TANUKI = { login: "tanuki" }
@@ -493,41 +489,22 @@ describe("VcsCredentialsLive — cliStatus", () => {
   })
 })
 
-describe("VcsCredentialsLive — CLI read cache", () => {
-  it("caches a successful gh read for 5 minutes and re-reads after TTL", async () => {
-    setSystemTime(new Date("2030-01-01T00:00:00Z"))
+describe("VcsCredentialsLive — CLI reads", () => {
+  it("asks gh each time, so a login made a moment ago is used", async () => {
+    const tokens = ["gho_dead", "gho_new"]
     const harness = makeHarness({
       respond: respondWith({
-        "gh auth": () => ({ lines: [{ line: "gho_cli", source: "stdout" }], exitCode: 0 }),
-        "gh version": () => ghVersion,
+        "gh auth": () => ({
+          lines: [{ line: tokens.shift() ?? "", source: "stdout" }],
+          exitCode: 0,
+        }),
       }),
     })
-    await harness.use((vcs) => vcs.tokenForHost("github.com"))
-    await harness.use((vcs) => vcs.tokenForHost("github.com"))
-    const reads = () => harness.calls.filter((c) => c.command === "gh" && c.args[1] === "token")
-    expect(reads()).toHaveLength(1)
-
-    setSystemTime(new Date("2030-01-01T00:05:01Z"))
-    await harness.use((vcs) => vcs.tokenForHost("github.com"))
-    expect(reads()).toHaveLength(2)
+    expect(await harness.use((vcs) => vcs.tokenForHost("github.com"))).toBe("gho_dead")
+    expect(await harness.use((vcs) => vcs.tokenForHost("github.com"))).toBe("gho_new")
   })
 
-  it("invalidateCache() flushes immediately (Reload / Check again / host pick)", async () => {
-    setSystemTime(new Date("2030-01-01T00:00:00Z"))
-    const harness = makeHarness({
-      respond: respondWith({
-        "gh auth": () => ({ lines: [{ line: "gho_cli", source: "stdout" }], exitCode: 0 }),
-        "gh version": () => ghVersion,
-      }),
-    })
-    await harness.use((vcs) => vcs.tokenForHost("github.com"))
-    await harness.use((vcs) => vcs.invalidateCache())
-    await harness.use((vcs) => vcs.tokenForHost("github.com"))
-    expect(harness.calls.filter((c) => c.command === "gh" && c.args[1] === "token")).toHaveLength(2)
-  })
-
-  it("an auth failure flushes the relevant entry (terminal re-login is picked up on the next attempt)", async () => {
-    setSystemTime(new Date("2030-01-01T00:00:00Z"))
+  it("picks up a re-login made after an auth failure, on the next attempt", async () => {
     let valid = false
     const harness = makeHarness({
       respond: respondWith({
@@ -698,8 +675,7 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       expect(validated).toEqual([])
     })
 
-    it("the gh read cache is keyed per host: a github.com token is never served for a GHES host", async () => {
-      setSystemTime(new Date("2030-01-01T00:00:00Z"))
+    it("a github.com token is never served for a GHES host", async () => {
       const harness = makeHarness({
         env: { GH_CONFIG_DIR: "/cfg" },
         files: { "/cfg/hosts.yml": HOSTS_YML },
@@ -710,11 +686,10 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       expect(await harness.use((vcs) => vcs.tokenForHost("github.com"))).toBe("gho_dotcom")
       expect(await harness.use((vcs) => vcs.tokenForHost(GHES))).toBe("ghp_ghes")
       const reads = harness.calls.filter((c) => c.command === "gh" && c.args[1] === "token")
-      expect(reads.map((c) => c.args[3])).toEqual(["github.com", GHES])
+      expect(reads.map((c) => c.args[3])).toEqual(["github.com", GHES, "github.com", GHES])
     })
 
-    it("a GHES host gh isn't logged into gets nothing even when github.com is cached", async () => {
-      setSystemTime(new Date("2030-01-01T00:00:00Z"))
+    it("a GHES host gh isn't logged into gets nothing after github.com gave a token", async () => {
       const harness = makeHarness({
         env: { GH_CONFIG_DIR: "/cfg" },
         files: { "/cfg/hosts.yml": HOSTS_YML },
@@ -722,28 +697,6 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       })
       expect(await harness.use((vcs) => vcs.tokenForHost("github.com"))).toBe("gho_dotcom")
       expect(await harness.use((vcs) => vcs.tokenForHost(GHES))).toBeUndefined()
-    })
-
-    it("an auth failure on one host flushes only that host's entry", async () => {
-      setSystemTime(new Date("2030-01-01T00:00:00Z"))
-      const harness = makeHarness({
-        respond: ghPerHost({ "github.com": "gho_dotcom", [GHES]: "ghp_ghes" }),
-        github: {
-          validateToken: (_token, host) =>
-            host === GHES
-              ? Effect.fail(new GitHubApiError({ status: 401, message: "401" }))
-              : Effect.succeed({ user: OCTOCAT }),
-        },
-      })
-      await harness.use((vcs) => vcs.detectGitHubCli("github.com"))
-      await harness.use((vcs) => vcs.detectGitHubCli(GHES))
-      await harness.use((vcs) => vcs.detectGitHubCli("github.com"))
-      await harness.use((vcs) => vcs.detectGitHubCli(GHES))
-      const reads = harness.calls
-        .filter((c) => c.command === "gh" && c.args[1] === "token")
-        .map((c) => c.args[3])
-      expect(reads.filter((h) => h === "github.com")).toHaveLength(1)
-      expect(reads.filter((h) => h === GHES)).toHaveLength(2)
     })
 
     it("the invalid-CLI warning names the enterprise host", async () => {
