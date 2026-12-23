@@ -3,19 +3,9 @@ import * as React from "react"
 
 import { Dialog, DialogContent, DialogPortal } from "./dialog.tsx"
 import { ignoreHeldKey } from "./held-key.ts"
-
-const DIALOG = '[role="dialog"], [role="alertdialog"]'
+import { DIALOG, keepsFocus, onThePage, openerLeft, openersOf, setOpeners } from "./openers.ts"
 
 const inDialog = (element: Element | null): boolean => element?.closest(DIALOG) != null
-
-const inClosedDialog = (element: Element): boolean =>
-  element.closest(DIALOG)?.getAttribute("data-state") === "closed"
-
-const onThePage = (element: Element | null): boolean =>
-  element !== null && element !== document.body && element.isConnected
-
-// Where each dialog's focus goes back to, best first: a dialog under it may have closed.
-const openedFrom = new WeakMap<Element, ReadonlyArray<Element>>()
 
 let owed: ReadonlyArray<Element> | null = null
 
@@ -25,9 +15,7 @@ function openerNow(): ReadonlyArray<Element> {
   const left = owed !== null && (!onThePage(focused) || inDialog(focused)) ? owed : null
   owed = null
   if (left !== null) return left
-  if (focused === null) return []
-  const under = focused.closest(DIALOG)
-  return [focused, ...((under && openedFrom.get(under)) ?? [])]
+  return focused === null ? [] : openersOf(focused)
 }
 
 function AppModal({
@@ -77,7 +65,10 @@ function AppModal({
       <DialogContent
         aria-modal="true"
         {...props}
-        onFocus={(event) => openedFrom.set(event.currentTarget, opener.current)}
+        onFocus={(event) => {
+          const openers = opener.current
+          setOpeners(event.currentTarget, () => openers)
+        }}
         // Radix tells of focus leaving as it closes, too, while it fades out.
         onFocusOutside={() => {
           if (drawnOpen.current) focusLeft.current = true
@@ -87,11 +78,9 @@ function AppModal({
           if (onClosed !== undefined) queueMicrotask(onClosed)
           if (owed === opener.current) owed = null
           const focused = document.activeElement
-          if (inDialog(focused) || (onThePage(focused) && !focusLeft.current)) return
+          if (keepsFocus(focused) || (onThePage(focused) && !focusLeft.current)) return
           ignoreHeldKey()
-          const there = opener.current.find((each) => onThePage(each) && !inClosedDialog(each))
-          const from = there ?? opener.current[0]
-          const back = from instanceof HTMLElement ? from : null
+          const back = openerLeft(opener.current)
           if (onFocusBack !== undefined) onFocusBack(back)
           else back?.focus({ preventScroll: true })
         }}

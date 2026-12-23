@@ -29,6 +29,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
+import { KEEPS_FOCUS, setOpeners } from "@runbooks/ui/openers"
 import { Popover, PopoverAnchor, PopoverContent } from "@runbooks/ui/popover"
 import { StatusRegion } from "../announced.tsx"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
@@ -393,6 +394,13 @@ export function SessionMenu({
       <Popover open={naming || said !== undefined}>
         <PopoverAnchor virtualRef={anchor} />
         <PopoverContent
+          ref={(box) => {
+            if (box === null) return
+            setOpeners(box, () => {
+              const under = hangsFrom(button.current)
+              return under === null ? [] : [under]
+            })
+          }}
           // Next step's shortcut and Find treat a dialog as something over the page.
           role="group"
           align="start"
@@ -411,6 +419,7 @@ export function SessionMenu({
             if (!(event.target instanceof HTMLInputElement)) event.preventDefault()
           }}
           {...FIND_IGNORE}
+          {...KEEPS_FOCUS}
         >
           {naming ? (
             <NameField

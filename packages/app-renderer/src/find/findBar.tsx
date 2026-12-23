@@ -10,6 +10,7 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 import { Button } from "@runbooks/ui/button"
+import { KEEPS_FOCUS, openerLeft, openersOf } from "@runbooks/ui/openers"
 import { type Said, StatusRegion } from "../announced.tsx"
 import { useUserScrolls } from "../files/userScrolls.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
@@ -82,7 +83,7 @@ export function FindBar({
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   const bar = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const returnFocus = useRef<HTMLElement | null>(null)
+  const returnFocus = useRef<ReadonlyArray<Element>>([])
   // An Enter that went down before the field had the focus steps through nothing.
   const enterDown = useRef(false)
   const [{ page, finder }] = useState(() => {
@@ -104,7 +105,7 @@ export function FindBar({
     clearHighlights()
     setShown(NOTHING)
     setSaid(undefined)
-    returnFocus.current = null
+    returnFocus.current = []
   }
 
   const dismiss = () => {
@@ -114,7 +115,7 @@ export function FindBar({
 
   const close = () => {
     const hadFocus = bar.current?.contains(document.activeElement) === true
-    const back = returnFocus.current
+    const back = openerLeft(returnFocus.current)
     // The row goes first: the page follows its height, which would undo a scroll or a focus.
     flushSync(() => setOpen(false))
     const { match, arrived } = finder.close()
@@ -130,8 +131,7 @@ export function FindBar({
   const openBar = (text: string | undefined, goes: boolean) => {
     if (!open) {
       const active = document.activeElement
-      returnFocus.current =
-        active instanceof HTMLElement && active !== document.body ? active : null
+      returnFocus.current = active === null || active === document.body ? [] : openersOf(active)
       page.opening()
     }
     flushSync(() => {
@@ -235,6 +235,7 @@ export function FindBar({
       role="search"
       className="find-bar"
       {...FIND_IGNORE}
+      {...KEEPS_FOCUS}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return
         event.preventDefault()

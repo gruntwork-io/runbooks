@@ -127,6 +127,39 @@ test.describe("Find over the whole runbook", () => {
   const expectAt = (text: string) =>
     expect.poll(current).toEqual({ in: expect.stringContaining(text), shown: true })
 
+  test("opened over the palette, takes what is typed, and leaves a form's field as it was", async ({
+    launch,
+  }, testInfo) => {
+    const FORM = `# Fill it in
+
+<Inputs id="where">
+\`\`\`yaml
+variables:
+  - name: Region
+    type: string
+\`\`\`
+</Inputs>`
+    await open(launch, testInfo, FORM, "Fill it in")
+    await trust(page)
+    const region = page.locator("#runbook-block-where").getByRole("textbox", { name: "Region" })
+    await region.click()
+    await page.keyboard.type("staging")
+
+    await page.keyboard.press("ControlOrMeta+k")
+    const palette = page.getByRole("dialog", { name: "Command Palette" })
+    await expect(palette.getByRole("combobox")).toBeFocused()
+    await find()
+    await expect(palette).toHaveCount(0)
+    await page.keyboard.type("nowhere")
+    await expect(field()).toHaveValue("nowhere")
+    await expect(region).toHaveValue("staging")
+
+    await page.keyboard.press("Escape")
+    await expect(region).toBeFocused()
+    await page.keyboard.type("!")
+    await expect(region).toHaveValue("staging!")
+  })
+
   test("counts from where the person is through every chapter, and Enter goes on, back and round", async ({
     launch,
   }, testInfo) => {
