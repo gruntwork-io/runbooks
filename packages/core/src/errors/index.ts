@@ -1,4 +1,4 @@
-import { Data, Schema } from "effect"
+import { Data, Predicate, Schema } from "effect"
 import { MarkdownRefusal } from "../document/tree.ts"
 
 export class FileNotFoundError extends Data.TaggedError("FileNotFoundError")<{
@@ -9,6 +9,11 @@ export class FileReadError extends Data.TaggedError("FileReadError")<{
   readonly path: string
   readonly cause: unknown
 }> {}
+
+/** True also when a file has taken the place of one of the path's folders. */
+export const isMissing = (error: FileNotFoundError | FileReadError): boolean =>
+  error._tag === "FileNotFoundError" ||
+  (Predicate.hasProperty(error.cause, "code") && error.cause.code === "ENOTDIR")
 
 export class FileWriteError extends Data.TaggedError("FileWriteError")<{
   readonly path: string

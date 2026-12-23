@@ -159,6 +159,7 @@ import {
   onlyShows,
   pointSpan,
   isShownShared,
+  runbookHash,
   startParse,
 } from "../document/parse.ts"
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
@@ -243,6 +244,7 @@ import {
   type ReloadFilesResult,
   type ReloadHeld,
   type ResolveResult,
+  type RunbookOnDisk,
   type RunResult,
   type SessionId,
   type SessionName,
@@ -2473,7 +2475,14 @@ export type ReloadResult =
 export interface RunbookRead {
   readonly text: string | undefined
   readonly parsed: ParseResult | { readonly _tag: "Unreadable"; readonly message: string }
+  readonly missing?: true
 }
+
+/** What a look found at the runbook's path. `There` has no text to compare. */
+export type RunbookSeen =
+  | { readonly _tag: "Text"; readonly hash: ContentHash; readonly cut: boolean }
+  | { readonly _tag: "There" }
+  | { readonly _tag: "Gone" }
 
 export type ReloadFilesFrom = "read" | "held"
 
@@ -2830,7 +2839,16 @@ export interface Session {
     readonly reloadFolder: (
       folder: Effect.Effect<RunbookFolderRead>,
     ) => Effect.Effect<void, UnknownSession>
-    readonly unwatched: (message: string) => Effect.Effect<void, UnknownSession>
+    readonly runbookSeen: (
+      look: Effect.Effect<RunbookSeen | undefined>,
+    ) => Effect.Effect<void, UnknownSession>
+    readonly isGone: () => boolean
+    readonly refusedAsMissing: () => boolean
+    readonly refusedUnread: () => boolean
+    readonly unwatched: (
+      message: string,
+      of: "runbook" | "rest",
+    ) => Effect.Effect<void, UnknownSession>
   }
   readonly saveReview: (saved: SavedReview) => Effect.Effect<void>
   readonly reloadFiles: (
@@ -2944,6 +2962,10 @@ const openSession = Effect.fnUntraced(function* (
   let copyVersion = 0
   let source = options.runbook.source
   let lastRead: string | undefined = source
+  let lastReloadFoundNone = false
+  /** Undefined while nothing watches the runbook. */
+  let runbookSeen: RunbookSeen | undefined
+  let runbookOnDiskShown: RunbookOnDisk | undefined
   let heldFiles = options.runbook.files
   const disk = new Map<RunbookPath, FileFact>()
   let agentAsked = false
@@ -5423,6 +5445,33 @@ const openSession = Effect.fnUntraced(function* (
     ]
   }
 
+  const refusedAsMissing = () => lastReloadFoundNone && reloadHold?._tag === "Refused"
+
+  const refusedUnread = () =>
+    reloadHold?._tag === "Refused" && reloadHold.why._tag === "Unreadable" && !lastReloadFoundNone
+
+  const isAsHeld = (seen: RunbookSeen) =>
+    seen._tag === "Text" && !seen.cut && seen.hash === document.hash.runbook
+
+  const see = (seen: RunbookSeen) => {
+    if (seen._tag !== "There" || runbookSeen?._tag !== "Text") runbookSeen = seen
+    if (options.reloadsOnSave || reloadHold?._tag !== "Refused") return
+    if (refusedAsMissing() ? seen._tag !== "Gone" : isAsHeld(seen)) reloadHold = undefined
+  }
+
+  const runbookOnDiskNow = (): RunbookOnDisk | undefined => {
+    if (runbookSeen?._tag === "Gone") return { _tag: "Gone", path: document.file }
+    if (runbookSeen?._tag !== "Text" || options.reloadsOnSave) return undefined
+    return isAsHeld(runbookSeen) ? undefined : { _tag: "Changed", hash: runbookSeen.hash }
+  }
+
+  const runbookOnDiskChanges = (): ReadonlyArray<EngineEvent> => {
+    const now = runbookOnDiskNow()
+    if (JSON.stringify(now) === JSON.stringify(runbookOnDiskShown)) return []
+    runbookOnDiskShown = now
+    return [{ _tag: "RunbookOnDiskChanged", ...(now === undefined ? {} : { runbookOnDisk: now }) }]
+  }
+
   let reloading = false
 
   const startingOver = new Set<BlockId>()
@@ -6045,6 +6094,7 @@ const openSession = Effect.fnUntraced(function* (
             ...statusChanges(),
             ...finishedChanges(),
             ...heldChanges(),
+            ...runbookOnDiskChanges(),
           ]),
         )
         const dropped = unkept
@@ -8045,6 +8095,7 @@ const openSession = Effect.fnUntraced(function* (
       ...(previousFinished === undefined ? {} : { previousFinished }),
       ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
       ...(options.reloadsOnSave ? { reloadsOnSave: true as const } : {}),
+      ...(runbookOnDiskShown === undefined ? {} : { runbookOnDisk: runbookOnDiskShown }),
       ...(unwatched === undefined ? {} : { unwatched }),
       ...(notSaved === undefined ? {} : { notSaved }),
       ...(finishedBy === undefined ? {} : { finished: finishedBy.finished }),
@@ -8325,8 +8376,15 @@ const openSession = Effect.fnUntraced(function* (
       lastRead: () => lastRead,
 
       reload: (readDisk, files, by = "watcher") => {
-        const reloaded = readThenTake(readDisk, ({ text, parsed }) => {
+        const reloaded = readThenTake(readDisk, ({ text, parsed, missing }) => {
           lastRead = text
+          lastReloadFoundNone = missing === true
+          if (runbookSeen !== undefined && missing !== true)
+            see(
+              text === undefined
+                ? { _tag: "There" }
+                : { _tag: "Text", hash: runbookHash(text), cut: false },
+            )
           if (parsed._tag === "Parsed")
             for (const [named, fact] of parsed.files)
               if (heldFiles.has(named)) disk.set(named, fact)
@@ -8363,11 +8421,21 @@ const openSession = Effect.fnUntraced(function* (
               }),
         ),
 
-      unwatched: (message) =>
+      runbookSeen: (look) =>
+        readThenTake(look, (seen) => (seen === undefined ? Effect.void : update(() => see(seen)))),
+
+      isGone: () => runbookSeen?._tag === "Gone",
+
+      refusedAsMissing,
+
+      refusedUnread,
+
+      unwatched: (message, of) =>
         lock.withPermit(
           Effect.andThen(
             notClosing,
             update((emit) => {
+              if (of === "runbook") runbookSeen = undefined
               unwatched = { message }
               emit({ _tag: "Unwatched", message })
             }),
