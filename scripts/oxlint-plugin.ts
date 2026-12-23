@@ -1,4 +1,3 @@
-/** Core and layer code throws only bugInRunbooksError in Effect.sync, Effect.suspend or a generator. */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import path from "node:path"
@@ -1027,6 +1026,49 @@ const invisibleClassOutsideOwner = {
   },
 }
 
+const EFFECT_CALLBACKS: ReadonlySet<string> = new Set(["sync", "suspend"])
+
+const noThrowInEffect = {
+  meta: {
+    type: "problem",
+    docs: {
+      description: "Code an Effect runs in the core or the layers throws only bugInRunbooksError",
+    },
+    messages: {
+      thrown:
+        "A throw here ends the Effect with a defect, which a person reads as an unexpected error. Fail the Effect with a typed error, or, for a state the code rules out, throw bugInRunbooksError ({{owner}}).",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    const pkg = production(context)
+    if (pkg === undefined || !SAYS_BUG.has(pkg) || file === BUG_OWNER) return {}
+    const runsInAnEffect = (fn: Node & { parent?: Node; generator?: boolean }): boolean => {
+      if (fn.generator === true) return true
+      const call = fn.parent
+      return (
+        call?.type === "CallExpression" &&
+        call.callee?.type === "MemberExpression" &&
+        call.callee.object?.type === "Identifier" &&
+        /^(?:Effect|Stream|Layer)$/.test(call.callee.object.name ?? "") &&
+        EFFECT_CALLBACKS.has(calleeName(call.callee) ?? "")
+      )
+    }
+    return {
+      ThrowStatement: (node: Node & { parent?: Node; argument?: Node }) => {
+        const thrown = node.argument
+        if (thrown?.type === "CallExpression" && calleeName(thrown.callee) === "bugInRunbooksError")
+          return
+        let up: (Node & { parent?: Node }) | undefined = node.parent
+        while (up !== undefined && !/Function/.test(up.type)) up = up.parent
+        if (up !== undefined && runsInAnEffect(up))
+          context.report({ node, messageId: "thrown", data: { owner: BUG_OWNER } })
+      },
+    }
+  },
+}
+
 function registryLines(
   program: Node,
   context: Context,
@@ -1062,5 +1104,6 @@ export default {
     "clipboard-outside-owner": clipboardOutsideOwner,
     "invisible-class-outside-owner": invisibleClassOutsideOwner,
     "celebrate-outside-owner": celebrateOutsideOwner,
+    "no-throw-in-effect": noThrowInEffect,
   },
 }

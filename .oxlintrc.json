@@ -86,7 +86,8 @@
     "runbooks/no-focused-tests": "error",
     "runbooks/clipboard-outside-owner": "error",
     "runbooks/invisible-class-outside-owner": "error",
-    "runbooks/celebrate-outside-owner": "error"
+    "runbooks/celebrate-outside-owner": "error",
+    "runbooks/no-throw-in-effect": "error"
   },
   "overrides": [
     {

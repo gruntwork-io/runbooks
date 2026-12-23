@@ -34,6 +34,7 @@ const RULES = [
   "clipboard-outside-owner",
   "invisible-class-outside-owner",
   "celebrate-outside-owner",
+  "no-throw-in-effect",
 ]
 
 interface Finding {
@@ -1208,6 +1209,38 @@ describe("invisible-class-outside-owner", () => {
       [4, 7, 9, 19].map(
         (line) => `invisible-class-outside-owner packages/core/src/document/copy.ts:${line}`,
       ),
+    )
+  })
+})
+
+describe("no-throw-in-effect", () => {
+  it("reports a throw of anything but bugInRunbooksError in a generator or in an Effect's sync or suspend, in the core and the layers, and not in a function the callback calls, a test or another package", () => {
+    const code = [
+      "export const a = Effect.sync(() => { throw new Error() })",
+      "export const b = Effect.suspend(function () { if (x) throw new Error(); return y })",
+      "export const c = Effect.gen(function* () { throw new Error() })",
+      "export const d = Stream.suspend(() => { throw new Error() })",
+      "export const e = Effect.sync(() => { throw bugInRunbooksError('x') })",
+      "export const f = Effect.gen(function* () { throw bugInRunbooksError('x') })",
+      "export const g = Effect.try({ try: () => { throw new Error() }, catch: (e) => e })",
+      "export const h = Effect.sync(() => list.map(() => { throw new Error() }))",
+      "export function i() { throw new Error() }",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.ts": code,
+      "packages/platform-node/src/layers/a.ts": code,
+      "packages/core/src/errors/bug.ts": code,
+      "packages/core/src/a.test.ts": code,
+      "packages/core/src/test-utils/a.ts": code,
+      "packages/app-main/src/a.ts": code,
+    }).filter((f) => f.rule === "no-throw-in-effect")
+    expect(brief(found)).toEqual(
+      ["packages/core/src/a.ts", "packages/platform-node/src/layers/a.ts"].flatMap((file) =>
+        [1, 2, 3, 4].map((line) => `no-throw-in-effect ${file}:${line}`),
+      ),
+    )
+    expect(found[0]?.message).toBe(
+      "A throw here ends the Effect with a defect, which a person reads as an unexpected error. Fail the Effect with a typed error, or, for a state the code rules out, throw bugInRunbooksError (packages/core/src/errors/bug.ts).",
     )
   })
 })
