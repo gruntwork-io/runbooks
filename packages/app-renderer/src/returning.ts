@@ -14,7 +14,7 @@ import type { Sections } from "./palette/sections.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { type At, keepPlace, type Place } from "./place.ts"
 import { scrollParent } from "./scrolling.ts"
-import { landOnStep } from "./step.ts"
+import { landOnStep, openAround } from "./step.ts"
 import { TRUST_TITLE } from "./trustPrompt.tsx"
 
 const TRUSTED = "Runbook trusted"
@@ -178,10 +178,9 @@ function returnTo(
     scroller.scrollTop = 0
     return
   }
-  const found = landmarks.find(
-    (landmark) => matches(at, landmark.at, section !== null) && isDrawn(landmark.element),
-  )
-  if (found === undefined) {
+  const found = landmarks.find((landmark) => matches(at, landmark.at, section !== null))
+  if (found !== undefined) openAround(found.element)
+  if (found === undefined || !isDrawn(found.element)) {
     const chapter = toChapter(shown, before)
     return chapter && at._tag === "PageStart" ? { ...chapter, place } : chapter
   }

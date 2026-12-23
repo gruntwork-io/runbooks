@@ -638,7 +638,7 @@ test.describe("Chapter in the window", () => {
         await expect(runbookHeading(page, heading)).toBeVisible()
         await expect(barOf(page)).toHaveCount(0)
         await expect(page.locator(".page-start")).toHaveCount(0)
-        await expect(paneOf(page)).toHaveCSS("scroll-padding-top", "auto")
+        await expect(paneOf(page)).toHaveCSS("scroll-padding-top", "8px")
         await app.close()
       })
   })

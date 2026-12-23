@@ -2,14 +2,14 @@ import { useContext, useLayoutEffect, useRef } from "react"
 import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { PagesContext } from "./blockLink.tsx"
-import { useDocument, useEnded, useInstructionMode } from "./following.ts"
+import { useDocument, useEnded, useInstructionMode, useShownViews } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { IssuesBar } from "./issues.tsx"
 import { lendFocus } from "./lendFocus.ts"
 import { Markdown, unknownParts } from "./markdown.tsx"
 import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
-import { sectionsOf } from "./palette/sections.ts"
+import { sectionsOf, shownSections } from "./palette/sections.ts"
 import { usePublished, WindowCommandsContext } from "./palette/windowCommands.ts"
 import type { Place } from "./place.ts"
 import { useReturning } from "./returning.ts"
@@ -81,7 +81,8 @@ export function Runbook({
     unfolded: pages.unfolded,
     place,
   })
-  usePublished("navigation", navigationOf(sections.list, pages.moves, pages.pages))
+  const listed = shownSections(sections.list, useShownViews(), instructionMode)
+  usePublished("navigation", navigationOf(listed, pages.moves, pages.pages))
   return (
     <PagesContext value={pages.pages}>
       <article className="runbook markdown-body" ref={article}>

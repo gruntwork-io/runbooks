@@ -1,15 +1,28 @@
 import { flushSync } from "react-dom"
 import { elementOf } from "./blockLink.tsx"
+import { isDrawn } from "./find/matches.ts"
 import { flash } from "./issues.tsx"
 import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
+import type { PageMoves } from "./pages.tsx"
 import type { Published } from "./palette/commands.ts"
-import { bringIntoView } from "./scrolling.ts"
+import type { Section } from "./palette/sections.ts"
+import { bringIntoView, scrollParent } from "./scrolling.ts"
 
-function land(element: HTMLElement, tone: Parameters<typeof flash>[1], byShortcut: boolean): void {
-  bringIntoView(element, "center")
+function land(
+  element: HTMLElement,
+  tone: Parameters<typeof flash>[1],
+  byShortcut: boolean,
+  position: ScrollLogicalPosition = "center",
+): void {
+  bringIntoView(element, position)
   lendFocus(element, byShortcut)
   flash(element, tone)
+}
+
+export function openAround(element: Element): void {
+  for (let at = element.parentElement; at !== null; at = at.parentElement)
+    if (at.tagName === "DETAILS") at.setAttribute("open", "")
 }
 
 /**
@@ -27,10 +40,45 @@ export function landOnStep(
   flushSync(() => navigation?.showHidden(index, "center", false))
   const step = elementOf(globalThis.document, index)
   if (step === null) return
-  for (let at = step.parentElement; at !== null; at = at.parentElement)
-    if (at.tagName === "DETAILS") at.setAttribute("open", "")
+  openAround(step)
   land(step, tone, byShortcut)
   tellJumped(step, before)
+}
+
+/** Where a heading that isn't on the page leaves the reader: its chapter's start, or the top. */
+function toStartOf(moves: PageMoves | undefined, page: number | undefined): void {
+  const chapter = page === undefined ? -1 : (moves?.indices.indexOf(page) ?? -1)
+  if (chapter !== -1) {
+    flushSync(() => moves?.goTo(chapter))
+    return
+  }
+  const body = globalThis.document.querySelector<HTMLElement>(".runbook-body")
+  if (body === null) return
+  const scroller = scrollParent(body)
+  if (scroller !== null) scroller.scrollTop = 0
+  const start = body.parentElement?.querySelector<HTMLElement>(":scope > .page-start") ?? body
+  lendFocus(start)
+  tellJumped(start)
+}
+
+/** As `landOnStep`, for a heading. One that isn't drawn gives its chapter's start. */
+export function landOnHeading(
+  { files, navigation }: Pick<Published, "files" | "navigation">,
+  { id, page }: Section,
+  byShortcut = false,
+): void {
+  files?.revealRunbook()
+  flushSync(() => navigation?.showHidden(id, "start", false))
+  const heading = globalThis.document.getElementById(id)
+  if (heading !== null) {
+    openAround(heading)
+    if (isDrawn(heading)) {
+      land(heading, "info", byShortcut, "start")
+      tellJumped(heading)
+      return
+    }
+  }
+  toStartOf(navigation?.pages, page)
 }
 
 /** Tells no jump: the place kept for after trust would be forgotten. */

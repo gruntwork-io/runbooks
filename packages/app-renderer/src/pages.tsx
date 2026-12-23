@@ -82,6 +82,8 @@ export interface PageMoves {
   readonly names: ReadonlyArray<string>
   readonly current: number
   readonly shown: number
+  /** Each page's block, in the order of `names`. */
+  readonly indices: ReadonlyArray<number>
   readonly goTo: (page: number) => void
 }
 
@@ -293,6 +295,7 @@ export function usePages(
           names: entries.map(({ name }) => name),
           current,
           shown: shown.index,
+          indices: pages.map((page) => page.index),
           goTo,
         }
       : undefined

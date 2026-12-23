@@ -13,7 +13,7 @@ import { makeEngineClient } from "../engine.ts"
 import { dies, fakeMain, type FakeMain } from "../fakeMain.ts"
 import type { GeneratedFilesShown } from "../files/commands.ts"
 import type { Following } from "../following.ts"
-import { makeLiveStore } from "../live.ts"
+import { type Live, makeLiveStore } from "../live.ts"
 import { makeReloadingStore } from "../reload.ts"
 import { NO_NEXT_FILES } from "../nextFiles.ts"
 import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
@@ -447,7 +447,14 @@ describe("the window's commands", () => {
     const navigation: Navigation = {
       sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
       jump: () => {},
-      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      pages: {
+        noun: "part",
+        names: ["One", "Two"],
+        current: 0,
+        shown: 0,
+        indices: [0, 1],
+        goTo: () => {},
+      },
       showHidden: () => false,
     }
     const ids = commands.commands({ ...commands.now(), navigation }).map((command) => command.id)
@@ -473,6 +480,7 @@ describe("the window's commands", () => {
         names: ["One\u2066", "Two\u200B\u200B"],
         current: 0,
         shown: 0,
+        indices: [0, 1],
         goTo: () => {},
       },
       showHidden: () => false,
@@ -513,6 +521,7 @@ describe("the window's commands", () => {
         names: ["One", "Two"],
         current: 0,
         shown: 0,
+        indices: [0, 1],
         goTo: (page) => calls.push(`go to ${page}`),
       },
       showHidden: () => false,
@@ -788,16 +797,17 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     blocks: 2,
     openedBy: "person",
   })
-  return render(
+  const rendered = render(
     <WindowCommandsContext value={commands}>
       <FollowingContext value={following}>
-        <ViewsContext value={{ Part: PartView }}>
+        <ViewsContext value={{ Part: PartView, Note: PartView }}>
           <Runbook session={session} document={document} />
         </ViewsContext>
       </FollowingContext>
       <CommandPalette commands={commands} />
     </WindowCommandsContext>,
   )
+  return { ...rendered, live }
 }
 
 async function scrolled(during: () => Promise<void>) {
@@ -857,6 +867,31 @@ const FOLDED = Schema.decodeUnknownSync(DocumentView)({
     ],
   },
   blocks: [],
+  warnings: [],
+})
+
+const PARTED = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"2".repeat(64)}`,
+  tree: {
+    type: "root",
+    children: [
+      heading(2, "Before"),
+      { type: "block", index: 0, children: [heading(2, "In the note")] },
+    ],
+  },
+  blocks: [
+    {
+      _tag: "Configured",
+      index: 0,
+      tag: "Note",
+      block: "Note",
+      class: "display",
+      span: SPAN,
+      step: false,
+      effects: [],
+      props: {},
+    },
+  ],
   warnings: [],
 })
 
@@ -1179,32 +1214,46 @@ describe("the palette's places in a runbook", () => {
     expect(ids).toEqual(["runbook-section-3"])
   })
 
-  it("leaves out a heading find in page says isn't drawn, as in a closed <details>, until it shows", async () => {
+  it("lists a heading in a closed <details>, opens it, and gives the heading the focus though Enter is held", async () => {
     const user = userEvent.setup()
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands, FOLDED)
     await drawnAsChromium(async () => {
       await openBy(commands)
-      expect(rowsOf("Navigate")[0]).toBe("Jump to section…2 sections")
-      await user.keyboard("jump{Enter}")
-      expect(options()).toEqual(["Folded", "Shown step"])
-      await user.keyboard("{Escape}")
-      await waitFor(() => expect(palette()).toBeNull())
-
-      const details = globalThis.document.querySelector("details")
-      if (details === null) throw new Error("the runbook has no <details>")
-      details.open = true
-      await openBy(commands)
+      expect(rowsOf("Navigate")[0]).toBe("Jump to section…3 sections")
       await user.keyboard("jump{Enter}")
       expect(options()).toEqual(["Folded", "Hidden step", "Shown step"])
-      await user.keyboard("{Escape}")
+      await user.keyboard("hidden{Enter>}")
       await waitFor(() => expect(palette()).toBeNull())
+      const landed = screen.getByRole("heading", { name: "Hidden step" })
+      await waitFor(() => expect(globalThis.document.activeElement).toBe(landed))
+      expect(globalThis.document.querySelector("details")?.open).toBe(true)
+      expect(fireEvent.keyDown(landed, { key: "Enter", repeat: true })).toBe(false)
+      await user.keyboard("{/Enter}")
+    })
+  })
 
-      screen.getByRole("heading", { name: "Shown step" }).style.visibility = "hidden"
+  it("lists a heading of a part only while the part shows, or in instruction mode", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    const { live } = runbookIn(commands, PARTED)
+    const listed = async () => {
       await openBy(commands)
       await user.keyboard("jump{Enter}")
-      expect(options()).toEqual(["Folded", "Hidden step"])
-    })
+      const rows = options()
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(palette()).toBeNull())
+      return rows
+    }
+    const show = (next: Partial<Live>) => act(() => live.set({ ...live.get(), ...next }))
+    const hidden = new Map([[0, { index: 0, hidden: true as const }]])
+
+    show({ shown: hidden })
+    expect(await listed()).toEqual(["Before"])
+    show({ shown: new Map() })
+    expect(await listed()).toEqual(["Before", "In the note"])
+    show({ shown: hidden, instructionMode: true })
+    expect(await listed()).toEqual(["Before", "In the note"])
   })
 
   it("leaves the runbook's places when it closes", () => {
@@ -1366,7 +1415,14 @@ describe("the palette's highlighted row, when rows change and the text doesn't",
     const navigation: Navigation = {
       sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
       jump: () => {},
-      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      pages: {
+        noun: "part",
+        names: ["One", "Two"],
+        current: 0,
+        shown: 0,
+        indices: [0, 1],
+        goTo: () => {},
+      },
       showHidden: () => false,
     }
     await openBy(commands)
@@ -1418,7 +1474,14 @@ describe("the field of the palette", () => {
     const navigation: Navigation = {
       sections: () => [],
       jump: () => {},
-      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      pages: {
+        noun: "part",
+        names: ["One", "Two"],
+        current: 0,
+        shown: 0,
+        indices: [0, 1],
+        goTo: () => {},
+      },
       showHidden: () => false,
     }
     const publish = (published: Navigation | undefined) =>
@@ -1455,7 +1518,14 @@ describe("the field of the palette", () => {
     const navigation: Navigation = {
       sections: () => [],
       jump: () => {},
-      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      pages: {
+        noun: "part",
+        names: ["One", "Two"],
+        current: 0,
+        shown: 0,
+        indices: [0, 1],
+        goTo: () => {},
+      },
       showHidden: () => false,
     }
     const publish = (published: Navigation | undefined) =>

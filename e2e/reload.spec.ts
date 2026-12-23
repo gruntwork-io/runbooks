@@ -953,6 +953,64 @@ test.describe("Reload keeps your place", () => {
   })
 })
 
+const parted = (note = "first") =>
+  [
+    "# Parted runbook",
+    `The ${note} draft.`,
+    filler("getting ready", 20),
+    `<Command id="choose" title="Choose" command='echo "SIDE=left" >> "$RUNBOOK_OUTPUT"' outputs={["SIDE"]} />`,
+    '<ShowWhen output="choose.SIDE" equals="left" whenUnknown="hide">',
+    "## Only on the left",
+    filler("the left side", 20),
+    "</ShowWhen>",
+    "<details>\n<summary>\nMore\n</summary>",
+    "## Folded place",
+    filler("what is folded", 20),
+    "</details>",
+    filler("the rest", 20),
+  ].join("\n\n")
+
+test.describe("Reload comes back to a heading in a part", () => {
+  for (const args of [[], ["--watch"]]) {
+    const way =
+      args.length === 0 ? "as opened" : "with --watch, also after the runbook is read again"
+    test(`one that a part shows, and one in a <details>, ${way}`, async ({ launch }, testInfo) => {
+      const folder = written(testInfo.outputPath("parted"), parted())
+      const { app, page } = await launch({ args: [...args, folder] })
+      await resizeMainWindow(app, 1024, 600)
+      await expect(runbookHeading(page, "Parted runbook")).toBeVisible()
+      await trust(page)
+      await frameOf(page, "choose").getByRole("button", { name: "Run", exact: true }).click()
+      const left = headingOf(page, "Only on the left")
+      await expect(left).toBeAttached()
+
+      await scrollTo(page, left)
+      await reload(app, page)
+      await expectJustUnderTheBar(page, left)
+      await expect(left).toBeFocused()
+
+      if (args.length > 0) {
+        save(folder, parted("second"))
+        await expect(page.getByText("The second draft.")).toBeAttached()
+        await expect(trustPrompt(page)).toHaveCount(0)
+        await paneOf(page).dispatchEvent("wheel")
+        await scrollTo(page, left)
+        await reload(app, page)
+        await expectJustUnderTheBar(page, left)
+        await expect(left).toBeFocused()
+      }
+
+      await paneOf(page).dispatchEvent("wheel")
+      await page.getByText("More", { exact: true }).click()
+      const folded = headingOf(page, "Folded place")
+      await scrollTo(page, folded)
+      await reload(app, page)
+      await expectJustUnderTheBar(page, folded)
+      await expect(folded).toBeFocused()
+    })
+  }
+})
+
 const releaseSteps = (note: string, ...steps: ReadonlyArray<string>) =>
   ["# Release runbook", `The ${note} draft.`, ...steps].join("\n\n")
 

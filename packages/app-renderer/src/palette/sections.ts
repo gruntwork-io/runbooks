@@ -1,5 +1,5 @@
-import type { DocumentView } from "@runbooks/core/protocol"
-import { pageOf } from "../byClass.ts"
+import type { DocumentView, ShownView } from "@runbooks/core/protocol"
+import { holdsSections, pageOf } from "../byClass.ts"
 
 type TreeNode = DocumentView["tree"]
 
@@ -8,6 +8,8 @@ export interface Section {
   readonly level: number
   readonly text: string
   readonly page?: number
+  /** The display blocks around it, but for its chapter. */
+  readonly within?: ReadonlyArray<number>
 }
 
 export interface Sections {
@@ -41,28 +43,68 @@ export function textOf(node: TreeNode): string {
   return (node.children ?? []).map(textOf).join("")
 }
 
+interface Around {
+  readonly page?: number
+  readonly within: ReadonlyArray<number>
+  /** Whether a block that isn't a chapter is around, which gives an id of the other form. */
+  readonly inPart: boolean
+}
+
 export function sectionsOf(document: Pick<DocumentView, "tree" | "blocks">): Sections {
   const list: Section[] = []
   const ids = new Map<TreeNode, string>()
-  const visit = (node: TreeNode, page: number | undefined) => {
+  // Counted apart, so a heading in a part doesn't renumber the others.
+  let plain = 0
+  let parts = 0
+  const visit = (node: TreeNode, around: Around, atRoot: boolean) => {
     if (node.type === "block") {
       const index = node["index"]
       const block = typeof index === "number" ? document.blocks[index] : undefined
-      if (block !== undefined && pageOf(block) === undefined) return
-      for (const child of node.children ?? []) visit(child, block?.index ?? page)
+      let inside = around
+      if (block !== undefined) {
+        if (!holdsSections(block)) return
+        const chapter = pageOf(block) !== undefined
+        inside =
+          chapter && atRoot
+            ? { ...around, page: block.index }
+            : {
+                ...around,
+                within: [...around.within, block.index],
+                inPart: around.inPart || !chapter,
+              }
+      }
+      for (const child of node.children ?? []) visit(child, inside, false)
       return
     }
     const level = levelOf(node)
     if (level === undefined) {
-      for (const child of node.children ?? []) visit(child, page)
+      for (const child of node.children ?? []) visit(child, around, false)
       return
     }
     const text = textOf(node).trim()
     if (text === "") return
-    const id = sectionId(list.length)
-    list.push({ id, level, text, ...(page === undefined ? {} : { page }) })
+    const { page, within, inPart } = around
+    const id = inPart ? `runbook-section-part-${parts++}` : sectionId(plain++)
+    list.push({
+      id,
+      level,
+      text,
+      ...(page === undefined ? {} : { page }),
+      ...(within.length === 0 ? {} : { within }),
+    })
     ids.set(node, id)
   }
-  visit(document.tree, undefined)
+  const outside: Around = { within: [], inPart: false }
+  for (const child of document.tree.children ?? []) visit(child, outside, true)
   return { list, ids }
+}
+
+/** The headings whose part shows. A closed `<details>` and the folded introduction count as shown. */
+export function shownSections(
+  sections: ReadonlyArray<Section>,
+  shown: ReadonlyMap<number, ShownView> | undefined,
+  instructionMode: boolean,
+): ReadonlyArray<Section> {
+  if (instructionMode) return sections
+  return sections.filter(({ within }) => !within?.some((index) => shown?.get(index)?.hidden))
 }
