@@ -181,7 +181,7 @@ export function IssuesBar({
           className="issues-toggle"
           aria-expanded={!collapsed}
           aria-controls={listId}
-          aria-label={collapsed ? "Show errors and warnings" : "Hide errors and warnings"}
+          aria-label={collapsed ? "Show errors and warnings" : "Hide until the runbook changes"}
           title={collapsed ? "Show errors and warnings" : "Hide until the runbook changes"}
           onClick={() => setCollapsedFor(collapsed ? undefined : shown.hash)}
         >

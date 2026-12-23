@@ -41,7 +41,7 @@ interface Shown {
 }
 
 export function actionWords({ command, block }: AgentAction): string {
-  const named = block ?? "a block"
+  const named = block ?? "a step"
   switch (command) {
     case "OpenSession":
       return "Opened a runbook"
@@ -178,7 +178,7 @@ function Reached({ listener }: { readonly listener: AgentListenerView | undefine
   if (listener === undefined) return null
   switch (listener._tag) {
     case "NotListening":
-      return <p className="text-muted-foreground">Starting to listen for agents.</p>
+      return <p className="text-muted-foreground">Getting ready for agents to connect…</p>
     case "CannotListen":
       return <p className="text-destructive">No agent can reach the app: {listener.reason}</p>
     case "Listening":

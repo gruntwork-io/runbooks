@@ -44,10 +44,10 @@ const listRepositories = (engine: EngineClient, session: SessionId) =>
       RpcClientError: (error) =>
         Effect.succeed({ _tag: "Failed", message: NOT_LISTED.unanswered(error) } as const),
       UnknownSession: () => Effect.succeed({ _tag: "Failed", message: NOT_LISTED.closed } as const),
-      Forbidden: () =>
+      Forbidden: (error) =>
         Effect.succeed({
           _tag: "Failed",
-          message: NOT_LISTED.refused("a read of the repositories"),
+          message: NOT_LISTED.refused(error.command),
         } as const),
     }),
   )
@@ -64,10 +64,10 @@ export const readChanges = (
         Effect.succeed<ChangesRead>({ _tag: "Failed", message: NOT_READ.unanswered(error) }),
       UnknownSession: () =>
         Effect.succeed<ChangesRead>({ _tag: "Failed", message: NOT_READ.closed }),
-      Forbidden: () =>
+      Forbidden: (error) =>
         Effect.succeed<ChangesRead>({
           _tag: "Failed",
-          message: NOT_READ.refused("a read of a repository's changes"),
+          message: NOT_READ.refused(error.command),
         }),
       NoRepository: () => Effect.succeed<ChangesRead>({ _tag: "Failed", message: gone(block) }),
       RepositoryUnreadable: (error) =>
@@ -86,10 +86,10 @@ export const readInfo = (
       RpcClientError: (error) =>
         Effect.succeed<InfoRead>({ _tag: "Failed", message: NO_INFO.unanswered(error) }),
       UnknownSession: () => Effect.succeed<InfoRead>({ _tag: "Failed", message: NO_INFO.closed }),
-      Forbidden: () =>
+      Forbidden: (error) =>
         Effect.succeed<InfoRead>({
           _tag: "Failed",
-          message: NO_INFO.refused("a read of a repository's checkout"),
+          message: NO_INFO.refused(error.command),
         }),
       NoRepository: () => Effect.succeed<InfoRead>({ _tag: "Failed", message: gone(block) }),
       RepositoryUnreadable: (error) =>

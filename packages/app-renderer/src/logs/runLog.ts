@@ -152,7 +152,8 @@ export function makeRunLogStore(
         Effect.catchTags({
           UnknownSession: () => Effect.sync(() => set(block, failed(NOT_READ.closed))),
           UnknownBlock: () => Effect.sync(() => set(block, failed(NOT_READ.noBlock(block)))),
-          Forbidden: () => Effect.sync(() => set(block, failed(NOT_READ.refused("that")))),
+          Forbidden: (error) =>
+            Effect.sync(() => set(block, failed(NOT_READ.refused(error.command)))),
           RpcClientError: (error) =>
             Effect.sync(() => set(block, failed(NOT_READ.unanswered(error)))),
         }),

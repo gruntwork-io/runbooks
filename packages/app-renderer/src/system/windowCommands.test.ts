@@ -71,7 +71,7 @@ describe("following the window commands main sends", () => {
     expect(ended).toEqual(Exit.void)
     expect(ran).toEqual([])
     expect(logged).toEqual([
-      "The engine doesn't take WatchWindowCommands from this window, so the window runs no more of main's menu commands.",
+      "Runbooks can't do that from this window, so the window runs no more of main's menu commands. This is a fault in Runbooks: please report it. Details: WatchWindowCommands",
     ])
   })
 
@@ -83,7 +83,7 @@ describe("following the window commands main sends", () => {
       }),
     )
     expect(logged).toEqual([
-      "The engine failed, so the window runs no more of main's menu commands: the relay broke",
+      "Something in Runbooks failed, so the window runs no more of main's menu commands. Quit and open it again; if it happens again, report an issue. Details: the relay broke",
     ])
   })
 

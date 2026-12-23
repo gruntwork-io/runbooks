@@ -100,11 +100,11 @@ describe("one read of a repository's folder or file", () => {
     ],
     [
       { _tag: "Forbidden", command: "GetRepositoryFolder", origin: "person", reason: "personOnly" },
-      "The engine doesn't take a read of a repository's folders from this window, so the panel can't list the repository's files.",
+      "Runbooks can't do that from this window, so the panel can't list the repository's files. This is a fault in Runbooks: please report it. Details: GetRepositoryFolder",
     ],
     [
       { _tag: "UnknownSession", session: SESSION },
-      "This runbook's session closed, so the panel can't list the repository's files.",
+      "This session is closed, so the panel can't list the repository's files. Open it again with Switch Session.",
     ],
   ])("says why it has no folder when the engine refuses it: %o", async (error, message) => {
     expect(
@@ -140,7 +140,7 @@ describe("one read of a repository's folder or file", () => {
       (engine) => readFile(engine, SESSION, BLOCK, "main.tf"),
     )
     expect(died._tag === "Failed" ? died.message : "").toStartWith(
-      "The engine failed, so the panel can't show the file:",
+      "Something in Runbooks failed, so the panel can't show the file.",
     )
   })
 })

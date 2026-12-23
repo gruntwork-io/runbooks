@@ -44,6 +44,7 @@ type Shown =
       readonly document: DocumentView
       readonly settings: Settings
       readonly place?: Place | undefined
+      readonly opening?: number
     }
   | { readonly _tag: "Failed"; readonly message: string }
 
@@ -87,7 +88,7 @@ export function App({
       Effect.flatMap(ask(engine), (next) =>
         Effect.sync(() => {
           const place = takePlace(next._tag === "Runbook" ? next.session.session : undefined)
-          setShown(next._tag === "Runbook" ? { ...next, place } : next)
+          setShown(next._tag === "Runbook" ? { ...next, place, opening: asks } : next)
         }),
       ),
     )
@@ -164,6 +165,20 @@ export function App({
   )
 }
 
+function Opening() {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const fiber = Effect.runFork(
+      Effect.andThen(
+        Effect.sleep("500 millis"),
+        Effect.sync(() => setSlow(true)),
+      ),
+    )
+    return () => fiber.interruptUnsafe()
+  }, [])
+  return slow ? <p className="asking">Opening…</p> : null
+}
+
 function Content({
   engine,
   shown,
@@ -187,7 +202,7 @@ function Content({
 }) {
   switch (shown._tag) {
     case "Asking":
-      return <p className="asking">Asking the engine.</p>
+      return <Opening />
     case "Welcome":
       return (
         <Welcome
@@ -201,7 +216,7 @@ function Content({
     case "Runbook":
       return (
         <Followed
-          key={shown.session.session}
+          key={`${shown.session.session} ${shown.opening}`}
           engine={engine}
           session={shown.session}
           document={shown.document}

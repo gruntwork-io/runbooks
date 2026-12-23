@@ -89,11 +89,11 @@ describe("a form's Preview", () => {
       ),
     ).toEqual({
       _tag: "Failed",
-      said: "Couldn't preview: The engine doesn't take PreviewMarkdown from this window.",
+      said: "Couldn't preview: Runbooks can't do that from this window. This is a fault in Runbooks: please report it. Details: PreviewMarkdown",
     })
     expect(await failed(dies({ name: "Error", message: "main fell over" }))).toEqual({
       _tag: "Failed",
-      said: "Couldn't preview: The engine failed: main fell over",
+      said: "Couldn't preview: Something in Runbooks failed. Quit and open it again; if it happens again, report an issue. Details: main fell over",
     })
   })
 })

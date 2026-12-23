@@ -176,7 +176,7 @@ describe("entering a value in place of an output a task's env reads", () => {
     const unknown = await run(fails({ _tag: "UnknownBlock", session: SESSION, block: "use" }), "x")
     expect(unknown.said).toBe("The engine has no block use in this runbook's session.")
     const died = await run(dies({ name: "Error", message: "boom" }), "x")
-    expect(died.said).toStartWith("The engine failed")
+    expect(died.said).toStartWith("Something in Runbooks failed.")
     expect(died.said).toContain("boom")
   })
 
@@ -219,15 +219,17 @@ describe("marking a block done, as the person", () => {
       "The engine has no block deploy in this runbook's session.",
     )
     expect(await said(fails({ _tag: "UnknownSession", session: SESSION }))).toBe(
-      "This runbook's session closed.",
+      "This session is closed. Open it again with Switch Session.",
     )
     expect(
       await said(
         fails({ _tag: "Forbidden", command: "MarkDone", origin: "agent", reason: "personOnly" }),
       ),
-    ).toBe("The engine doesn't take that from this window.")
+    ).toBe(
+      "Runbooks can't do that from this window. This is a fault in Runbooks: please report it. Details: MarkDone",
+    )
     const died = await said(dies({ name: "Error", message: "boom" }))
-    expect(died).toStartWith("The engine failed")
+    expect(died).toStartWith("Something in Runbooks failed.")
     expect(died).toContain("boom")
   })
 })

@@ -69,7 +69,7 @@ export const askToTrust = (
     Effect.flatMap((result) => answered(engine, session, shown, result)),
     Effect.catchTags({
       UnknownSession: () => failed(NOT_TRUSTED.closed),
-      Forbidden: () => failed(NOT_TRUSTED.refused("trust")),
+      Forbidden: (error) => failed(NOT_TRUSTED.refused(error.command)),
       RpcClientError: (error) => failed(NOT_TRUSTED.unanswered(error)),
     }),
     catchUnlessInterrupted((cause) => failed(NOT_TRUSTED.failed(cause))),

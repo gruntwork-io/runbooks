@@ -481,7 +481,8 @@ describe("what a task's block says of its files, above its buttons", () => {
       expect(buttonNames()).toEqual([["Update", true]])
       cleanup()
     }
-    const line = "This runbook's session closed, so what the template would write can't be shown."
+    const line =
+      "This session is closed, so what the template would write can't be shown. Open it again with Switch Session."
     draw(following({ _tag: "Rendered", version: V1 }, storeShowing({ _tag: "Failed", line })))
     expect(frame().querySelector(".next-files-note")?.textContent).toBe(line)
     expect(buttonNames()).toEqual([["Update", true]])
@@ -662,7 +663,7 @@ describe("the window reading a task's next files", () => {
         while (follower.nextFiles.get(VPC, V1)?._tag !== "Failed") yield* Queue.take(changes)
         expect(follower.nextFiles.get(VPC, V1)).toEqual({
           _tag: "Failed",
-          line: "This runbook's session closed, so what the template would write can't be shown.",
+          line: "This session is closed, so what the template would write can't be shown. Open it again with Switch Session.",
         })
       }),
     )

@@ -733,7 +733,10 @@ describe("the trust prompt", () => {
     [
       "the window stopped following the session",
       [COMMAND],
-      { ended: "This runbook's session closed, so the window shows it as it was left." },
+      {
+        ended:
+          "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
+      },
     ],
     ["no block waits for trust", [NOTE, BROKEN], {}],
   ] as const)("is not shown when %s", (_, blocks, shown) => {
@@ -787,9 +790,9 @@ describe("the trust prompt", () => {
 
   it("says why nothing was trusted when the ask failed", () => {
     const line =
-      "The engine did not answer, so nothing was trusted: The engine bridge refused the message."
+      "Runbooks stopped responding, so nothing was trusted. Quit and open it again. Details: The window couldn't send its request."
     expect(page([COMMAND], { trusting: { failed: line } })).toContain(
-      `<p class="trust-failed">${line}</p>`,
+      `<p class="trust-failed">${line.replace("'", "&#x27;")}</p>`,
     )
   })
 })

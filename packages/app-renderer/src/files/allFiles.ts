@@ -49,10 +49,10 @@ export const readFolder = (
         Effect.succeed<FolderRead>({ _tag: "Failed", message: NO_FOLDER.unanswered(error) }),
       UnknownSession: () =>
         Effect.succeed<FolderRead>({ _tag: "Failed", message: NO_FOLDER.closed }),
-      Forbidden: () =>
+      Forbidden: (error) =>
         Effect.succeed<FolderRead>({
           _tag: "Failed",
-          message: NO_FOLDER.refused("a read of a repository's folders"),
+          message: NO_FOLDER.refused(error.command),
         }),
       NoRepository: () => Effect.succeed<FolderRead>({ _tag: "Failed", message: gone(block) }),
       RepositoryUnreadable: (error) =>
@@ -75,7 +75,7 @@ export const readFile = (
     Effect.catchTags({
       RpcClientError: (error) => failed(NO_FILE.unanswered(error)),
       UnknownSession: () => failed(NO_FILE.closed),
-      Forbidden: () => failed(NO_FILE.refused("a read of a repository's files")),
+      Forbidden: (error) => failed(NO_FILE.refused(error.command)),
       NoRepository: () => failed(gone(block)),
     }),
     catchUnlessInterrupted((cause) => failed(NO_FILE.failed(cause))),

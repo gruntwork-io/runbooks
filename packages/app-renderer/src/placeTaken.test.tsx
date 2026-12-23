@@ -115,7 +115,9 @@ async function windowOn(sessions: string[]) {
     }),
   )
   render(<App engine={engine} commands={commands} version="0.31.0" />)
-  await waitFor(() => expect(screen.queryByText("Asking the engine.")).toBeNull())
+  await waitFor(() =>
+    expect(document.querySelector("article.runbook, .welcome") !== null).toBe(true),
+  )
   return commands
 }
 

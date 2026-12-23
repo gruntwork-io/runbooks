@@ -77,7 +77,7 @@ describe("what the window shows", () => {
     expect(shown).toEqual({
       _tag: "Failed",
       message:
-        "The engine failed, so the window can't show the runbook: Maximum call stack size exceeded",
+        "Something in Runbooks failed, so the window can't show the runbook. Quit and open it again; if it happens again, report an issue. Details: Maximum call stack size exceeded",
     })
   })
 

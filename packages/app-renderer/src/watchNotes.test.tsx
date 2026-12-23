@@ -429,7 +429,8 @@ describe("what the page says of the runbook on disk", () => {
       held: { _tag: "Running", blocks: ["deploy"] },
       unwatched: { message: UNWATCHED },
       notSaved: { message: NOT_SAVED },
-      ended: "This runbook's session closed, so the window shows it as it was left.",
+      ended:
+        "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
     })
     expect(shown).not.toContain("reload-held")
     expect(shown).not.toContain("unwatched")

@@ -56,7 +56,7 @@ export const askToReload = (
     Effect.catchTags({
       UnknownSession: () => failed(NOT_RELOADED.closed),
       UnknownBlock: () => failed(NOT_RELOADED.noBlock(block)),
-      Forbidden: () => failed(NOT_RELOADED.refused("reloads")),
+      Forbidden: (error) => failed(NOT_RELOADED.refused(error.command)),
       RpcClientError: (error) => failed(NOT_RELOADED.unanswered(error)),
     }),
     catchUnlessInterrupted((cause) => failed(NOT_RELOADED.failed(cause))),

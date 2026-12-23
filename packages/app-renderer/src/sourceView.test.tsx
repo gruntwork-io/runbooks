@@ -65,9 +65,10 @@ describe("a block's source view", () => {
   })
 
   it("says why it shows no script when the window could not read it", () => {
-    const line = "This runbook's session closed, so its script files can't be shown."
+    const line =
+      "This session is closed, so its script files can't be shown. Open it again with Switch Session."
     expect(drawn(true, { _tag: "Failed", line })).toContain(
-      '<p class="source-view-note">This runbook&#x27;s session closed, so its script files can&#x27;t be shown.</p>',
+      '<p class="source-view-note">This session is closed, so its script files can&#x27;t be shown. Open it again with Switch Session.</p>',
     )
   })
 

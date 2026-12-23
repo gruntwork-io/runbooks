@@ -26,8 +26,11 @@ const REASONS = [
   "/bin/zsh didn't finish within 10 seconds.",
   "/bin/zsh printed more than 1048576 bytes, the most a read of PATH takes.",
 ].map((why) => `Runbooks couldn't read PATH again from your login shell: ${why}`)
+const TITLE = "Newly installed tools may not be found"
+const UNTIL_THEN =
+  "Until this works, scripts and checks use the PATH from before. Runbooks tries again each time you come back to this window."
 const NEEDS =
-  "To read PATH again, SHELL must name a login shell that is installed, and in a terminal $SHELL -ilc env must finish soon and print your environment, PATH among it, without much else: the reason above says which of these failed."
+  "Runbooks uses the shell that SHELL names, so SHELL must be set and that shell installed. To test it, run $SHELL -ilc env in a terminal. It should finish quickly and print your environment."
 
 const failure = (n: number, message = NO_PATH) => ({ _tag: "NotRead", failure: n, message })
 
@@ -60,7 +63,7 @@ const streamed = (main: FakeMain, ...values: ReadonlyArray<unknown>) =>
     await Bun.sleep(10)
   })
 
-const notice = () => screen.queryByRole("status", { name: "PATH wasn't read again" })
+const notice = () => screen.queryByRole("status", { name: TITLE })
 
 const dismiss = () =>
   userEvent.setup().click(within(notice()!).getByRole("button", { name: "Dismiss" }))
@@ -74,13 +77,8 @@ describe("the notice that main can't read PATH again", () => {
     const shownNotice = notice()
     expect(shownNotice).not.toBeNull()
     expect(shownNotice?.textContent).toContain(NO_PATH)
-    expect(shownNotice?.textContent).toContain(
-      "Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since.",
-    )
+    expect(shownNotice?.textContent).toContain(UNTIL_THEN)
     expect(shownNotice?.textContent).toContain(NEEDS)
-    expect(shownNotice?.textContent).toContain(
-      "Runbooks reads PATH again each time its window comes to the front, and before each Prerequisites check.",
-    )
   })
 
   it("says under each reason main gives what a read needs, and nothing else", async () => {
@@ -88,11 +86,7 @@ describe("the notice that main can't read PATH again", () => {
     for (const reason of REASONS) {
       await streamed(main, failure(1, reason))
       const paragraphs = [...(notice()?.querySelectorAll("p") ?? [])].map((p) => p.textContent)
-      expect(paragraphs).toEqual([
-        "PATH wasn't read again",
-        reason,
-        `Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since. ${NEEDS} Runbooks reads PATH again each time its window comes to the front, and before each Prerequisites check.`,
-      ])
+      expect(paragraphs).toEqual([TITLE, reason, UNTIL_THEN, NEEDS])
     }
   })
 
@@ -193,7 +187,7 @@ describe("the window's PATH notice", () => {
     await waitFor(() => expect(main.asked.map(({ tag }) => tag)).toContain("WatchLoginPath"))
     await streamed(main, failure(1))
     const pane = screen.getByRole("main")
-    expect(within(pane).getByRole("status", { name: "PATH wasn't read again" })).toBeDefined()
+    expect(within(pane).getByRole("status", { name: TITLE })).toBeDefined()
     await streamed(main, READ)
     expect(notice()).toBeNull()
   })

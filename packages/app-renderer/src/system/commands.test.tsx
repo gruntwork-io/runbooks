@@ -308,7 +308,7 @@ describe("Close Runbook", () => {
         expect(
           logged.some((line) =>
             line.includes(
-              "The engine doesn't take SendAppCommand from this window, so nothing was asked of Runbooks.",
+              "Runbooks can't do that from this window, so nothing was asked of Runbooks. This is a fault in Runbooks: please report it. Details: SendAppCommand",
             ),
           ),
         ).toBe(true),

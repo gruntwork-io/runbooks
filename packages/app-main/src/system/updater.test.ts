@@ -83,7 +83,8 @@ describe("the updater", () => {
       {
         type: "info",
         title: "Update Available",
-        message: "A new version (0.32.0) is available. It will be downloaded in the background.",
+        message:
+          "Runbooks 0.32.0 is available. It downloads in the background, and you'll be asked before the app restarts.",
         buttons: ["OK"],
       },
     ])
@@ -99,7 +100,8 @@ describe("the updater", () => {
       {
         type: "info",
         title: "Update Ready",
-        message: "Version 0.32.0 has been downloaded. Restart now to apply the update?",
+        message:
+          "Runbooks 0.32.0 is ready. Restart to use it now, or choose Later and it installs when you quit.",
         buttons: ["Restart", "Later"],
         defaultId: 0,
       },

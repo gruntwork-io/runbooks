@@ -209,6 +209,12 @@
   .ended {
     @apply mb-4 rounded-lg border border-border bg-muted px-4 py-3 text-sm text-foreground;
   }
+  .instruction-mode {
+    @apply flex items-center justify-between gap-3;
+  }
+  .instruction-mode > button {
+    @apply shrink-0;
+  }
   .unknown-parts,
   .not-saved,
   .unwatched,

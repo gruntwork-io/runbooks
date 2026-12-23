@@ -295,7 +295,9 @@ describe("a task's log", () => {
       async () => {
         await until(() => screen.queryByText(/can't be read/) !== null)
         expect(
-          screen.getByText("This runbook's session closed, so the whole log can't be read."),
+          screen.getByText(
+            "This session is closed, so the whole log can't be read. Open it again with Switch Session.",
+          ),
         ).toBeDefined()
         expect(screen.getByText("Lines 301 to 500 of 500.")).toBeDefined()
       },
@@ -460,7 +462,9 @@ describe("a task's log search", () => {
         await user.click(button("Search logs"))
         await until(() => screen.queryByText(/can't be read/) !== null)
         expect(
-          screen.getByText("This runbook's session closed, so the whole log can't be read."),
+          screen.getByText(
+            "This session is closed, so the whole log can't be read. Open it again with Switch Session.",
+          ),
         ).toBeDefined()
         await user.type(logInput(), "creat")
         expect(logStatus().textContent).toBe("4 of 4")
@@ -1291,7 +1295,9 @@ describe("a task's log download", () => {
         }
         expect(saved).toEqual([])
         expect(
-          screen.getAllByText("This runbook's session closed, so the whole log can't be read."),
+          screen.getAllByText(
+            "This session is closed, so the whole log can't be read. Open it again with Switch Session.",
+          ),
         ).toHaveLength(1)
       },
       { failure: fails({ _tag: "UnknownSession", session: SESSION }) },

@@ -306,12 +306,8 @@ describe("an agent's request in its block's frame", () => {
     expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", true)
     await user.click(screen.getByRole("button", { name: "Deny" }))
     expect(answered.map(({ approve }) => approve)).toEqual([true])
-    await act(() =>
-      Effect.runPromise(Deferred.succeed(answering, "The engine did not answer: it timed out.")),
-    )
-    expect(screen.getByText("The engine did not answer: it timed out.").className).toBe(
-      "block-approval-said",
-    )
+    await act(() => Effect.runPromise(Deferred.succeed(answering, "Runbooks stopped responding.")))
+    expect(screen.getByText("Runbooks stopped responding.").className).toBe("block-approval-said")
     expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", false)
     act(() =>
       live.set({
@@ -321,7 +317,7 @@ describe("an agent's request in its block's frame", () => {
       }),
     )
     expect(request()?.textContent).toContain("An AI agent asks to sign out of this login.")
-    expect(screen.queryByText("The engine did not answer: it timed out.")).toBeNull()
+    expect(screen.queryByText("Runbooks stopped responding.")).toBeNull()
   })
 
   it("shows on a block folded once done, which nothing else answers it in", () => {

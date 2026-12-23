@@ -357,7 +357,8 @@ describe("the notice's Reload script button", () => {
   })
 
   it("says why nothing was reloaded when the ask failed", () => {
-    const failed = "This runbook's session closed, so nothing was reloaded."
+    const failed =
+      "This session is closed, so nothing was reloaded. Open it again with Switch Session."
     expect(
       actionsOf(
         page({ files: [MODIFIED] }, placed(), {
@@ -366,7 +367,7 @@ describe("the notice's Reload script button", () => {
       ),
     ).toBe(
       `<div class="script-change-actions">${BUTTON}</div>` +
-        '<p class="script-change-said">This runbook&#x27;s session closed, so nothing was reloaded.</p></section>',
+        '<p class="script-change-said">This session is closed, so nothing was reloaded. Open it again with Switch Session.</p></section>',
     )
   })
 

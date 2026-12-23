@@ -4639,14 +4639,18 @@ describe("the window asking the engine for a block", () => {
           true,
         )
       ).said,
-    ).toBe("The engine doesn't take that from this window.")
+    ).toBe(
+      "Runbooks can't do that from this window. This is a fault in Runbooks: please report it. Details: ResolveApproval",
+    )
   })
 
   it("says the engine failed when the call dies, rather than saying nothing", async () => {
     const { said } = await asking(dies({ name: "Error", message: "the block's run threw" }), {
       _tag: "RunBlock",
     })
-    expect(said).toBe("The engine failed: the block's run threw")
+    expect(said).toBe(
+      "Something in Runbooks failed. Quit and open it again; if it happens again, report an issue. Details: the block's run threw",
+    )
   })
 
   it("says what failed when the engine refuses the call", async () => {

@@ -1028,13 +1028,13 @@ describe("the window following a session", () => {
             yield* next
             main.stream("Events", [event({ _tag: "SessionClosed" })])
             expect((yield* next).ended).toBe(
-              "This runbook's session closed, so the window shows it as it was left.",
+              "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
             )
             settings.set(settingsWith(true))
             const on = yield* next
             expect(on.instructionMode).toBe(true)
             expect(on.ended).toBe(
-              "This runbook's session closed, so the window shows it as it was left.",
+              "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
             )
           }),
         { settings },
@@ -1423,7 +1423,7 @@ describe("the window following a session", () => {
         expect((yield* next).ended).toBeUndefined()
         main.stream("Events", [event({ _tag: "SessionClosed" })])
         expect((yield* next).ended).toBe(
-          "This runbook's session closed, so the window shows it as it was left.",
+          "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
         )
       }),
     )
@@ -1436,7 +1436,7 @@ describe("the window following a session", () => {
         expect((yield* next).ended).toBeUndefined()
         main.end("Events")
         expect((yield* next).ended).toBe(
-          "This runbook's session closed, so the window shows it as it was left.",
+          "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
         )
       }),
     )
@@ -1451,7 +1451,7 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         expect((yield* next).ended).toBe(
-          "The engine failed, so the window stopped following this runbook: Maximum call stack size exceeded",
+          "Something in Runbooks failed, so the window stopped following this runbook. Quit and open it again; if it happens again, report an issue. Details: Maximum call stack size exceeded",
         )
       }),
     )
@@ -1495,7 +1495,7 @@ describe("the window following a session", () => {
         expect((yield* next).ended).toBeUndefined()
         main.end("Events", fails({ _tag: "UnknownSequence", session: SESSION, after: 4, next: 2 }))
         expect((yield* next).ended).toBe(
-          "The engine has logged no event 4 in this runbook's session, so the window stopped following it.",
+          "Something in Runbooks failed, so the window stopped following this runbook. Quit and open it again; if it happens again, report an issue. Details: The session's log has no event 4.",
         )
       }),
     )
@@ -1516,7 +1516,7 @@ describe("the window following a session", () => {
     await following(refusing, (next) =>
       Effect.gen(function* () {
         expect((yield* next).ended).toBe(
-          "The engine did not answer, so the window stopped following this runbook: The engine bridge refused the message.",
+          "Runbooks stopped responding, so the window stopped following this runbook. Quit and open it again. Details: The window couldn't send its request.",
         )
       }),
     )
@@ -1529,7 +1529,7 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         expect((yield* next).ended).toBe(
-          "This runbook's session closed, so the window shows it as it was left.",
+          "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
         )
       }),
     )

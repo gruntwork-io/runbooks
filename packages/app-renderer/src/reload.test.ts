@@ -117,7 +117,7 @@ describe("the window asking the engine to reload a block's files", () => {
     [
       "the session is gone",
       fails({ _tag: "UnknownSession", session: SESSION }),
-      "This runbook's session closed, so nothing was reloaded.",
+      "This session is closed, so nothing was reloaded. Open it again with Switch Session.",
     ],
     [
       "the engine has no such block",
@@ -127,12 +127,12 @@ describe("the window asking the engine to reload a block's files", () => {
     [
       "it takes this window for an agent",
       fails({ _tag: "Forbidden", command: "ReloadFiles", origin: "agent", reason: "personOnly" }),
-      "The engine doesn't take reloads from this window, so nothing was reloaded.",
+      "Runbooks can't do that from this window, so nothing was reloaded. This is a fault in Runbooks: please report it. Details: ReloadFiles",
     ],
     [
       "the call dies",
       dies({ name: "Error", message: "the files could not be parsed" }),
-      "The engine failed, so nothing was reloaded: the files could not be parsed",
+      "Something in Runbooks failed, so nothing was reloaded. Quit and open it again; if it happens again, report an issue. Details: the files could not be parsed",
     ],
   ])("says nothing was reloaded, and why, when %s", async (_, answer, line) => {
     const { kept } = await reloading(reloadingWith(answer))

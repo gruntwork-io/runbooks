@@ -52,7 +52,7 @@ describe("a view's lookup", () => {
     })
     expect(await said(fails({ _tag: "UnknownSession", session: SESSION }))).toEqual({
       _tag: "Failed",
-      said: "This runbook's session closed, so nothing was listed.",
+      said: "This session is closed, so nothing was listed. Open it again with Switch Session.",
     })
     expect(await said(fails({ _tag: "UnknownBlock", session: SESSION, block: "clone" }))).toEqual({
       _tag: "Failed",
@@ -64,11 +64,11 @@ describe("a view's lookup", () => {
       ),
     ).toEqual({
       _tag: "Failed",
-      said: "The engine doesn't take Lookup from this window, so nothing was listed.",
+      said: "Runbooks can't do that from this window, so nothing was listed. This is a fault in Runbooks: please report it. Details: Lookup",
     })
     expect(await said(dies({ name: "Error", message: "main fell over" }))).toEqual({
       _tag: "Failed",
-      said: "The engine failed, so nothing was listed: main fell over",
+      said: "Something in Runbooks failed, so nothing was listed. Quit and open it again; if it happens again, report an issue. Details: main fell over",
     })
   })
 })

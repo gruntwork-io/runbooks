@@ -174,17 +174,17 @@ describe("the window asking the engine to trust the session", () => {
     [
       "the session is gone",
       fails({ _tag: "UnknownSession", session: SESSION }),
-      "This runbook's session closed, so nothing was trusted.",
+      "This session is closed, so nothing was trusted. Open it again with Switch Session.",
     ],
     [
       "it takes this window for an agent",
       fails({ _tag: "Forbidden", command: "TrustSession", origin: "agent", reason: "personOnly" }),
-      "The engine doesn't take trust from this window, so nothing was trusted.",
+      "Runbooks can't do that from this window, so nothing was trusted. This is a fault in Runbooks: please report it. Details: TrustSession",
     ],
     [
       "the call dies",
       dies({ name: "Error", message: "the hash could not be read" }),
-      "The engine failed, so nothing was trusted: the hash could not be read",
+      "Something in Runbooks failed, so nothing was trusted. Quit and open it again; if it happens again, report an issue. Details: the hash could not be read",
     ],
   ])("says nothing was trusted, and why, when %s", async (_, answer, line) => {
     const { kept } = await asking(untrusted((tag) => (tag === "TrustSession" ? answer : undefined)))
@@ -286,7 +286,9 @@ describe("the window asking the engine to trust the session", () => {
     )
     expect(sent.map((payload) => (payload as { hash: string }).hash)).toEqual([SHOWN, NOW, NOW])
     expect<unknown>(kept[1]?.changed?.hash).toBe(NOW)
-    expect(kept[1]?.failed).toBe("This runbook's session closed, so nothing was trusted.")
+    expect(kept[1]?.failed).toBe(
+      "This session is closed, so nothing was trusted. Open it again with Switch Session.",
+    )
   })
 
   it("sends the hash of the runbook the page draws once the session reloaded it, not the trust's", async () => {
@@ -368,7 +370,10 @@ describe("the window asking the engine to trust the session", () => {
       ),
     )
     expect(kept).toEqual([
-      { failed: "The engine failed, so nothing was trusted: Maximum call stack size exceeded" },
+      {
+        failed:
+          "Something in Runbooks failed, so nothing was trusted. Quit and open it again; if it happens again, report an issue. Details: Maximum call stack size exceeded",
+      },
     ])
   })
 
@@ -388,7 +393,7 @@ describe("the window asking the engine to trust the session", () => {
     expect(kept).toEqual([
       {
         failed:
-          "The engine did not answer, so nothing was trusted: The engine bridge refused the message.",
+          "Runbooks stopped responding, so nothing was trusted. Quit and open it again. Details: The window couldn't send its request.",
       },
     ])
   })

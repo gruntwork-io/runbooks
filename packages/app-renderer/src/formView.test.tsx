@@ -1231,7 +1231,8 @@ describe("FormView's Write and Preview", () => {
     expect(await screen.findByText(refused)).toBeDefined()
     expect(screen.queryByRole("heading")).toBeNull()
     await user.click(tab("Write"))
-    const failed = "Couldn't preview: The engine did not answer: the connection closed"
+    const failed =
+      "Couldn't preview: Runbooks stopped responding. Quit and open it again. Details: the connection closed"
     engine.previews({ _tag: "Failed", said: failed })
     await user.click(tab("Preview"))
     expect((await screen.findByRole("alert")).textContent).toBe(failed)

@@ -538,7 +538,7 @@ const answered = <A>(
       UnknownBlock: () => Effect.succeed(failed(SAID.noBlock(block))),
       WrongClass: (error) =>
         Effect.succeed(failed(`The engine doesn't take that for a ${error.class} block.`)),
-      Forbidden: () => Effect.succeed(failed(SAID.refused("that"))),
+      Forbidden: (error) => Effect.succeed(failed(SAID.refused(error.command))),
       InstructionModeOn: () => Effect.succeed(failed(SAID.instructionModeOn)),
       UnknownApproval: () =>
         Effect.succeed(

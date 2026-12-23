@@ -404,7 +404,10 @@ describe("the session's name", () => {
     for (const [name, said] of [
       ["prod-deploy", "Another session is already named prod-deploy."],
       ["x-y", "The engine's own reason."],
-      ["gone", "This runbook's session closed, so the session keeps its name."],
+      [
+        "gone",
+        "This session is closed, so the session keeps its name. Open it again with Switch Session.",
+      ],
     ] as const) {
       await user.clear(field())
       await user.keyboard(`${name}{Enter}`)
@@ -563,7 +566,9 @@ describe("the copy buttons", () => {
     await user.click(button("Open session directory"))
     await waitFor(() =>
       expect(
-        screen.getByText("This runbook's session closed, so the folder was not opened."),
+        screen.getByText(
+          "This session is closed, so the folder was not opened. Open it again with Switch Session.",
+        ),
       ).toBeDefined(),
     )
   })

@@ -624,7 +624,7 @@ describe("the Files panel's repository", () => {
       repositories: fails({ _tag: "UnknownSession", session: SESSION }),
     })
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "This runbook's session closed, so the panel can't show the repositories.",
+      "This session is closed, so the panel can't show the repositories. Open it again with Switch Session.",
     )
     expect(screen.getByText("3 files generated")).toBeDefined()
   })

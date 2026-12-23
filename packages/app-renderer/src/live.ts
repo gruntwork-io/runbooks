@@ -361,9 +361,7 @@ export const follow = (
       UnknownSession: () => Effect.sync(() => show(CLOSED)),
       UnknownSequence: (error) =>
         Effect.sync(() =>
-          show(
-            `The engine has logged no event ${error.after} in this runbook's session, so the window stopped following it.`,
-          ),
+          show(STOPPED.failedBecause(`The session's log has no event ${error.after}.`)),
         ),
       Forbidden: (error) => Effect.sync(() => show(STOPPED.refused(error.command))),
       RpcClientError: (error) => Effect.sync(() => show(STOPPED.unanswered(error))),

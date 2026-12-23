@@ -155,7 +155,7 @@ describe("the AI Agent Access dialog", () => {
     await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
     act(() => control.open())
     await streamed(main, "WatchAgentListener", quiet({ _tag: "NotListening" }))
-    expect(dialog().textContent).toContain("Starting to listen for agents.")
+    expect(dialog().textContent).toContain("Getting ready for agents to connect…")
 
     await streamed(
       main,
@@ -307,7 +307,7 @@ describe("the AI Agent Access dialog", () => {
       "A newer Runbooks wrote the settings file (settings version 2), so this one doesn't change it.",
       "The settings file can't be read, so Runbooks doesn't change it: EACCES: permission denied",
       "The setting could not be saved, so it is as it was: ENOSPC: no space left",
-      "The engine doesn't take ChangeSettings from this window, so the setting is as it was.",
+      "Runbooks can't do that from this window, so the setting is as it was. This is a fault in Runbooks: please report it. Details: ChangeSettings",
     ])
     await user.click(enabled())
     await waitFor(() => expect(enabled().disabled).toBe(true))
@@ -396,6 +396,7 @@ describe("the agent access indicator", () => {
       "Reset greet",
       "Acted on greet",
     ])
+    expect(actionWords(ofGreet({ command: "RunBlock", block: null }))).toBe("Asked to run a step")
   })
 
   it("is not page text to find in page, nor is the dialog it opens", async () => {

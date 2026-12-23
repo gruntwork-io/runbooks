@@ -52,8 +52,8 @@ export type RowState = "onScreen" | "behind" | "agent" | "closed"
 const OPEN_AWAY: Readonly<Record<Origin, RowState>> = { person: "behind", agent: "agent" }
 
 export const rowState = ({ session, openedBy }: Row, onScreen: SessionId | undefined): RowState => {
-  if (session === onScreen) return "onScreen"
-  return openedBy === undefined ? "closed" : OPEN_AWAY[openedBy]
+  if (openedBy === undefined) return "closed"
+  return session === onScreen ? "onScreen" : OPEN_AWAY[openedBy]
 }
 
 export const canChoose = (state: RowState, runbookFound: boolean): boolean =>

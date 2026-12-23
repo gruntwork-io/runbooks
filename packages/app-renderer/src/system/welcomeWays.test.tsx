@@ -121,7 +121,7 @@ describe("the welcome screen's buttons", () => {
     await user.click(installButton())
     await until(() => screen.queryByRole("alert") !== null)
     expect(screen.getByRole("alert").textContent).toBe(
-      "The engine doesn't take InstallCli from this window, so nothing was installed.",
+      "Runbooks can't do that from this window, so nothing was installed. This is a fault in Runbooks: please report it. Details: InstallCli",
     )
   })
 
@@ -153,7 +153,7 @@ describe("the welcome screen's buttons", () => {
     await user.click(open)
     await until(() => screen.queryByRole("alert") !== null)
     expect(screen.getByRole("alert").textContent).toBe(
-      "The engine doesn't take SendAppCommand from this window, so nothing was asked of Runbooks.",
+      "Runbooks can't do that from this window, so nothing was asked of Runbooks. This is a fault in Runbooks: please report it. Details: SendAppCommand",
     )
     expect(open).toHaveProperty("disabled", false)
   })

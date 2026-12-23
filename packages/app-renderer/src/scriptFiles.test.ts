@@ -252,7 +252,7 @@ describe("the window reading a block's script files for its source view", () => 
     [
       "the session is gone",
       fails({ _tag: "UnknownSession", session: SESSION }),
-      "This runbook's session closed, so its script files can't be shown.",
+      "This session is closed, so its script files can't be shown. Open it again with Switch Session.",
     ],
     [
       "the engine has no such block",
@@ -260,9 +260,19 @@ describe("the window reading a block's script files for its source view", () => 
       "The engine has no block greet in this runbook's session, so its script files can't be shown.",
     ],
     [
+      "it takes this window for an agent",
+      fails({
+        _tag: "Forbidden",
+        command: "GetScriptFiles",
+        origin: "agent",
+        reason: "personOnly",
+      }),
+      "Runbooks can't do that from this window, so its script files can't be shown. This is a fault in Runbooks: please report it. Details: GetScriptFiles",
+    ],
+    [
       "the call dies",
       dies({ name: "Error", message: "the script could not be read" }),
-      "The engine failed, so its script files can't be shown: the script could not be read",
+      "Something in Runbooks failed, so its script files can't be shown. Quit and open it again; if it happens again, report an issue. Details: the script could not be read",
     ],
   ])("says why it shows no script files when %s", async (_when, answer, line) => {
     const main = mainFor({ document: documentOf(DRAWN), files: answer })

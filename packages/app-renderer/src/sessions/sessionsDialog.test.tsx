@@ -509,7 +509,9 @@ describe("the Sessions dialog", () => {
     await user.click(row("quiet-otter"))
     await says("quiet-otter is no longer saved, so it can't be opened.")
     await user.click(row("steady-heron"))
-    await says("This runbook's session closed, so the window shows the session it had.")
+    await says(
+      "This session is closed, so the window shows the session it had. Open it again with Switch Session.",
+    )
     await user.click(row("bold-falcon"))
     await says("An agent has bold-falcon open, so it can't be opened here.")
     expect(opened).toEqual([])
@@ -589,7 +591,7 @@ describe("the Sessions dialog", () => {
     })
     act(() => first.requests.switchSession())
     expect((await within(dialog()).findByRole("alert")).textContent).toBe(
-      "The engine doesn't take ListSavedSessions from this window, so the sessions can't be listed.",
+      "Runbooks can't do that from this window, so the sessions can't be listed. This is a fault in Runbooks: please report it. Details: ListSavedSessions",
     )
     cleanup()
     const none = await sessionsOf({ ListSavedSessions: () => ({ sessions: [], more: false }) })
@@ -741,6 +743,7 @@ describe("a row in the Sessions dialog", () => {
 
   it.each([
     ["on screen", SHOWN, { openedBy: "person" }, "On screen", false, false, ON_SCREEN],
+    ["closed while on screen", SHOWN, {}, "", true, true, "Delete session"],
     ["open behind", OTHER, { openedBy: "person" }, "", true, false, BEHIND],
     [
       "open behind with its runbook file gone",

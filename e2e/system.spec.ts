@@ -590,7 +590,7 @@ tools:
     await expectRunbook(page, "PATH notice")
     await trust(page)
     const block = page.locator("#runbook-block-tools")
-    const notice = page.getByRole("status", { name: "PATH wasn't read again" })
+    const notice = page.getByRole("status", { name: "Newly installed tools may not be found" })
     const said = (why: string) =>
       block
         .getByRole("region", { name: "The run used the PATH from before" })
@@ -607,9 +607,9 @@ tools:
       "Runbooks couldn't read PATH again from your login shell: /bin/bash printed no PATH.",
     )
     await expect(notice).toContainText(
-      "Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since.",
+      "Until this works, scripts and checks use the PATH from before.",
     )
-    await expect(notice).toContainText("$SHELL -ilc env must finish")
+    await expect(notice).toContainText("run $SHELL -ilc env in a terminal")
 
     fs.writeFileSync(profile, "")
     const again = block.getByRole("button", { name: "Check again", exact: true })

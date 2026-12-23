@@ -89,7 +89,7 @@ describe("the window's engine client", () => {
     }
     const failed = await withClient(bridge, (client) => Effect.flip(client.GetSettings()))
     expect(failed._tag).toBe("RpcClientError")
-    expect(failed.message).toContain("The engine bridge refused the message.")
+    expect(failed.message).toContain("The window couldn't send its request.")
   })
 
   it("drops what main sends that is not an answer, a chunk or a defect", async () => {

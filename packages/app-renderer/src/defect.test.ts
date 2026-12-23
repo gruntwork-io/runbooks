@@ -13,24 +13,24 @@ describe("the lines for a failed ask", () => {
     expect([
       lines.closed,
       lines.noBlock("greet"),
-      lines.refused("reloads"),
+      lines.refused("ReloadFiles"),
       lines.unanswered(unanswered),
       lines.failed(Cause.die(new Error("the files could not be parsed"))),
     ]).toEqual([
-      "This runbook's session closed, so nothing was reloaded.",
+      "This session is closed, so nothing was reloaded. Open it again with Switch Session.",
       "The engine has no block greet in this runbook's session, so nothing was reloaded.",
-      "The engine doesn't take reloads from this window, so nothing was reloaded.",
-      "The engine did not answer, so nothing was reloaded: it timed out.",
-      "The engine failed, so nothing was reloaded: the files could not be parsed",
+      "Runbooks can't do that from this window, so nothing was reloaded. This is a fault in Runbooks: please report it. Details: ReloadFiles",
+      "Runbooks stopped responding, so nothing was reloaded. Quit and open it again. Details: it timed out.",
+      "Something in Runbooks failed, so nothing was reloaded. Quit and open it again; if it happens again, report an issue. Details: the files could not be parsed",
     ])
   })
 
   it("say only the failure when nothing is said of what came of it", () => {
     const lines = failureLines("")
-    expect([lines.closed, lines.refused("that"), lines.failed(Cause.die("no"))]).toEqual([
-      "This runbook's session closed.",
-      "The engine doesn't take that from this window.",
-      "The engine failed: no",
+    expect([lines.closed, lines.refused("MarkDone"), lines.failed(Cause.die("no"))]).toEqual([
+      "This session is closed. Open it again with Switch Session.",
+      "Runbooks can't do that from this window. This is a fault in Runbooks: please report it. Details: MarkDone",
+      "Something in Runbooks failed. Quit and open it again; if it happens again, report an issue. Details: no",
     ])
   })
 })
