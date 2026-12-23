@@ -1024,6 +1024,27 @@ describe("reloading a session's runbook", () => {
       { scripts: SCRIPTS },
     ))
 
+  it.each([
+    ["added", "", "exclusive"],
+    ["taken out", "exclusive", ""],
+  ])("starts a block over when `exclusive` is %s", (_, before, now) =>
+    withEngine(
+      `<Run id="alone" command="kept" ${before} outputs={["out"]} />`,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("alone")
+        expect(yield* rb.status("alone")).toEqual(DONE)
+        expect(
+          yield* rb.save(`<Run id="alone" command="kept" ${now} outputs={["out"]} />`),
+        ).toEqual({ _tag: "Reloaded" })
+        const { outputs, status } = yield* rb.task("alone")
+        expect([status, outputs]).toEqual([{ _tag: "Idle" }, {}])
+      }),
+      { scripts: SCRIPTS },
+    ),
+  )
+
   it("shows a task's message as markdown with no other line that says so, and keeps its run when only that message and its own title change", () => {
     const announced = (title: string, done: string) =>
       runbookOf(

@@ -75,7 +75,6 @@ const reachLogin = {
     ),
   }),
   references: {},
-  cosmetic: [],
   reach: {
     prop: "tenants",
     level: "account",
@@ -92,7 +91,6 @@ const needy = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
   effects: ["process"],
   outputs: () => ({}),
   run: () =>
@@ -718,6 +716,139 @@ describe("what else ends a check with nothing run", () => {
         yield* answer("t1")
         expect((yield* Fiber.join(running))._tag).toBe("Started")
         expect(ran).toEqual(["gen"])
+      }),
+    ))
+})
+
+describe("two exclusive steps whose sign-ins are checked at once", () => {
+  const alone = (id: string, tenant: string) =>
+    `<Needy id="${id}" exclusive envFrom={[{ id: "${tenant}", tenants: ["billing"] }]} />`
+  const page = [
+    signIn("cloud", "t1"),
+    signIn("other", "t2"),
+    alone("gen", "cloud"),
+    alone("next", "other"),
+  ].join("\n\n")
+  const heldBy = (block: string) => ({
+    _tag: "Refused" as const,
+    reason: {
+      _tag: "Blocked" as const,
+      by: [{ _tag: "Exclusive", block: blockId(block), runsAlone: "running" }] as const,
+    },
+  })
+
+  for (const ending of ["cancel", "reset", "exit"] as const)
+    it(`start one, refuse the other by name, and let it start after the first's ${ending}`, () =>
+      run(
+        page,
+        Effect.gen(function* () {
+          const rb = yield* signedIn("cloud", "other")
+          const next = rb.engine.runBlock(rb.target("next"))
+          yield* hold("t1")
+          yield* hold("t2")
+          scriptEnds = yield* Deferred.make<void>()
+          const first = yield* forked(rb.run)
+          const second = yield* forked(next)
+          expect([first.pollUnsafe(), second.pollUnsafe(), ran]).toEqual([undefined, undefined, []])
+          yield* answer("t1")
+          expect((yield* Fiber.join(first))._tag).toBe("Started")
+          yield* answer("t2")
+          expect(yield* Fiber.join(second)).toEqual(heldBy("gen"))
+          expect(ran).toHaveLength(1)
+          if (ending === "exit") yield* Deferred.succeed(scriptEnds, undefined)
+          else yield* rb[ending]
+          yield* settle
+          const again = yield* forked(next)
+          expect((yield* Fiber.join(again))._tag).toBe("Started")
+          expect(ran).toHaveLength(2)
+        }),
+      ))
+
+  it("never start an agent's step that is approved while the other runs", () =>
+    run(
+      page,
+      Effect.gen(function* () {
+        const rb = yield* signedIn("cloud", "other")
+        const asked = yield* asAgent(rb.engine.runBlock(rb.target("next")))
+        if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+        scriptEnds = yield* Deferred.make<void>()
+        expect((yield* rb.run)._tag).toBe("Started")
+        yield* Effect.exit(rb.approve(asked.approval))
+        yield* settle
+        expect(ran).toHaveLength(1)
+        expect(yield* rb.cancel).toBe("cancelled")
+        expect((yield* rb.engine.runBlock(rb.target("next")))._tag).toBe("Started")
+        expect(ran).toHaveLength(2)
+      }),
+      { confirmAgentRuns: true },
+    ))
+})
+
+describe("an `exclusive` step beside a run whose sign-in is checked", () => {
+  const ALONE = '<Needy id="other" exclusive />'
+  const PLAIN = '<Needy id="other" />'
+  const exclusive = (page: string) => page.replace('id="gen"', 'id="gen" exclusive')
+  const heldBy = (block: string, runsAlone: "running" | "waiting") => ({
+    _tag: "Refused" as const,
+    reason: {
+      _tag: "Blocked" as const,
+      by: [{ _tag: "Exclusive", block: blockId(block), runsAlone }] as const,
+    },
+  })
+
+  for (const [what, page, runsAlone] of [
+    ["an exclusive step that started meanwhile", `${ONE}\n\n${ALONE}`, "running"],
+    [
+      "a step that started meanwhile, being exclusive itself",
+      exclusive(`${ONE}\n\n${PLAIN}`),
+      "waiting",
+    ],
+  ] as const)
+    it(`refuses the run once checked, naming ${what}`, () =>
+      run(
+        page,
+        Effect.gen(function* () {
+          const { rb, running } = yield* checking()
+          scriptEnds = yield* Deferred.make<void>()
+          expect((yield* rb.engine.runBlock(rb.target("other")))._tag).toBe("Started")
+          yield* settle
+          yield* answer("t1")
+          expect(yield* Fiber.join(running)).toEqual(heldBy("other", runsAlone))
+          expect(ran).toHaveLength(1)
+          yield* Deferred.succeed(scriptEnds, undefined)
+          yield* settle
+          expect((yield* rb.run)._tag).toBe("Started")
+        }),
+      ))
+
+  for (const [action, said] of STOPS)
+    it(`holds nothing back after a ${action}, though its check goes on`, () =>
+      run(
+        exclusive(`${ONE}\n\n${PLAIN}`),
+        Effect.gen(function* () {
+          const { rb, running } = yield* checking()
+          expect(yield* rb[action]).toBe(said)
+          expect(yield* Fiber.join(running)).toEqual(stopped(action))
+          expect((yield* rb.engine.runBlock(rb.target("other")))._tag).toBe("Started")
+          yield* settle
+          yield* answer("t1")
+          expect(ran).toHaveLength(1)
+        }),
+      ))
+
+  it("runs alone a step that a reload made exclusive during its check", () =>
+    run(
+      `${ONE}\n\n${PLAIN}`,
+      Effect.gen(function* () {
+        const { rb, running } = yield* checking()
+        const fs = yield* FileSystem
+        yield* fs.writeFile(RUNBOOK, exclusive(`${ONE}\n\n${PLAIN}`))
+        const reloads = yield* RunbookReloads
+        expect((yield* reloads.reload(rb.session, "read"))._tag).toBe("Reloaded")
+        scriptEnds = yield* Deferred.make<void>()
+        yield* answer("t1")
+        expect((yield* Fiber.join(running))._tag).toBe("Started")
+        expect(yield* rb.engine.runBlock(rb.target("other"))).toEqual(heldBy("gen", "running"))
       }),
     ))
 })

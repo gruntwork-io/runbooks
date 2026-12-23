@@ -242,7 +242,6 @@ const reachLogin = {
     tenants: Schema.optionalKey(Schema.Array(ReachRole)),
   }),
   references: {},
-  cosmetic: [],
   reach: {
     prop: "tenants",
     level: "account",
