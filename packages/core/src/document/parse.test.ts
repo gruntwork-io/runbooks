@@ -858,7 +858,10 @@ describe("parseRunbook", () => {
         name: "Fetch",
         since: "0.1.0",
         class: "task",
-        props: Schema.Struct({ hidden: Schema.optionalKey(Schema.Boolean) }),
+        props: Schema.Struct({
+          hidden: Schema.optionalKey(Schema.Boolean),
+          depth: Schema.optionalKey(Schema.Number),
+        }),
         children: { kind: "none" },
         references: {},
         runbookFiles: () => [],
@@ -950,6 +953,16 @@ describe("parseRunbook", () => {
           expect(found.errors.map((error) => error.suggestion)).toEqual([suggestion(refused)])
         },
       )
+
+      it("counts a helper with another prop wrong as a helper still, and suggests the listed clone", () => {
+        const found = checked(
+          `<Fetch id="clone-catalog" hidden={true} depth="one" />\n\n${LISTED}\n\n<Needs id="n" />`,
+        )
+        expect(found.errors.map((error) => [error.location.prop, error.suggestion])).toEqual([
+          ["depth", undefined],
+          ["repository", 'repository="clone-repo"'],
+        ])
+      })
 
       it("suggests a form any repository, a helper too", () => {
         const { warnings } = checked(

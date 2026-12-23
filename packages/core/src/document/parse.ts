@@ -702,10 +702,10 @@ class Parse {
   private roleSources(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
     const byIndex = new Map(blocks.map((node) => [node.index, node]))
     for (const reader of blocks) {
-      const { block, props } = reader
-      if (block.class !== "task" || block.reaches === undefined || props === undefined) continue
+      const { block, readable } = reader
+      if (block.class !== "task" || block.reaches === undefined || readable === undefined) continue
       const needs = block.reaches
-      const wanted = needs.roles(props)
+      const wanted = needs.roles(readable.props)
       if (wanted.length === 0) continue
       const span = this.rolesAt.get(reader.index) ?? reader.span
       const where = {
@@ -733,6 +733,20 @@ class Parse {
           : []
       })
       const [source, ...more] = sources
+      // A shared prop that is wrong leaves `envFrom` unread, so no edge says what it names.
+      const unread =
+        reader.shared.envFrom === undefined &&
+        this.envFromIds
+          .get(reader.index)
+          ?.some((id) =>
+            blocks.some(
+              (other) =>
+                other.id === id &&
+                other.block.class === "credential" &&
+                other.block.scope === needs.scope,
+            ),
+          ) === true
+      if (source === undefined && unread) continue
       if (source === undefined || more.length > 0) {
         const kinds = [
           ...new Set(
@@ -758,8 +772,8 @@ class Parse {
         continue
       }
       const { node, reach } = source
-      if (node.props === undefined) continue
-      const listed = reach.roles(node.props).map(({ role }) => role)
+      if (node.readable === undefined || node.readable.without.has(reach.prop)) continue
+      const listed = reach.roles(node.readable.props).map(({ role }) => role)
       for (const role of wanted) {
         if (listed.some((name) => roleKey(name) === roleKey(role))) continue
         const suggestion = nearest(role, listed)
@@ -934,7 +948,8 @@ class Parse {
 
   private ignoredSettings(walked: Walked, texts: RunbookTexts | undefined): void {
     const settingsOf = walked.block.ignoredSettings
-    if (settingsOf === undefined || walked.props === undefined) return
+    const { readable } = walked
+    if (settingsOf === undefined || readable === undefined) return
     const where = {
       tag: walked.tag,
       ...(walked.idAsWritten === undefined ? {} : { id: walked.idAsWritten }),
@@ -942,7 +957,7 @@ class Parse {
     const children = walked.block.children
     const childrenProp = children.kind === "yaml" ? children.prop : undefined
     const yaml = this.yamlRead.get(walked.index)
-    for (const setting of settingsOf(walked.props, texts ?? new Map())) {
+    for (const setting of settingsOf(readable.props, texts ?? new Map())) {
       if (setting._tag === "InFile") {
         this.warn(
           "ignoredSetting",
@@ -1552,7 +1567,7 @@ class Parse {
       }
     }
 
-    if (block.class === "task" && block.reaches !== undefined && Result.isSuccess(props))
+    if (block.class === "task" && block.reaches !== undefined && readable !== undefined)
       this.rolesAt.set(index, written.get(block.reaches.prop)?.span ?? span)
     this.blocks[index] = {
       index,
@@ -2055,11 +2070,11 @@ class Parse {
     )
     if (capability !== "repository") return providers
     const listed = providers.filter(
-      ({ block, props }) =>
+      ({ block, readable }) =>
         block.class !== "task" ||
         block.listsRepository === undefined ||
-        props === undefined ||
-        block.listsRepository(props),
+        readable === undefined ||
+        block.listsRepository(readable.props),
     )
     return listed.length > 0 ? listed : providers
   }

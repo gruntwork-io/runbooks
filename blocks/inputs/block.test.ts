@@ -414,6 +414,15 @@ describe("Inputs", () => {
     })
   })
 
+  it("warns of a setting the file holds that does nothing, beside a wrong prop", async () => {
+    const warnings = await withSession(
+      '<Inputs id="config" path="vpc" prefilledVariables={5} />',
+      (s) => Effect.succeed(s.warnings.map(({ code, location }) => [code, location.file])),
+      { "vpc/boilerplate.yml": "variables:\n  - name: a\n    x-schema-instance-label: Tag\n" },
+    )
+    expect(warnings).toEqual([["ignoredSetting", "/rb/vpc/boilerplate.yml"]])
+  })
+
   it("lists a file's first ignored settings, and then one warning that counts the rest", async () => {
     const over = 50
     const yaml = [
