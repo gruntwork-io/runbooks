@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import {
   BlockId,
@@ -20,6 +20,11 @@ import {
   testCredentialProviders,
 } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import {
+  makeHold,
+  type MemorySessionDatabase,
+  memorySessionDatabase,
+} from "../test-utils/TestSessionDatabase.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
@@ -33,6 +38,8 @@ import {
   type NextFilesState,
   type SettingsChange,
 } from "./protocol.ts"
+import { SessionWork } from "./session.ts"
+import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const UPPER = "{{ .Name | upper }}"
@@ -47,6 +54,11 @@ const previewed: Seen[] = []
 let question: Deferred.Deferred<void> | undefined
 let asking = 0
 let upstream: Deferred.Deferred<void> | undefined
+const folders: string[] = []
+let making: Deferred.Deferred<void> | undefined
+let stopped = 0
+let settingsRead: { readonly gate: Deferred.Deferred<void>; before: number } | undefined
+let scriptEnds: Deferred.Deferred<void> | undefined
 
 const value: {
   gate: Deferred.Deferred<void> | undefined
@@ -108,7 +120,14 @@ const got = defineTask({
     Effect.gen(function* () {
       const seen = seenOf(reads)
       renderedFrom.push(seen)
+      folders.push(into)
       const fs = yield* FileSystem
+      if (making !== undefined)
+        yield* Effect.onInterrupt(Deferred.await(making), () =>
+          Effect.sync(() => {
+            stopped += 1
+          }),
+        )
       yield* Effect.orDie(fs.writeFile(`${into}/got.txt`, JSON.stringify(seen)))
     }),
   run: (_p, input) =>
@@ -146,6 +165,8 @@ const ownGot = defineTask({
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
 })
 
+const inherits = defineTask({ ...ownGot, name: "Inherits", inheritsFields: true })
+
 const scripted = defineTask({
   name: "Scripted",
   since: "0.1.0",
@@ -162,7 +183,9 @@ const scripted = defineTask({
   run: (_p, input) =>
     Stream.suspend(() => {
       ran.push(seenOf(input, input.env))
-      return Stream.empty
+      return scriptEnds === undefined
+        ? Stream.empty
+        : Stream.fromEffectDrain(Deferred.await(scriptEnds))
     }),
   instruction: () => [],
 })
@@ -235,10 +258,53 @@ const peek = defineDisplay({
   },
 })
 
+const reachLogin = {
+  ...TOY_REGISTRY.CloudLogin,
+  name: "ReachLogin",
+  props: Schema.Struct({
+    tenants: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          role: Schema.String,
+          id: Schema.optionalKey(Schema.String),
+          optional: Schema.optionalKey(Schema.Boolean),
+        }),
+      ),
+    ),
+  }),
+  references: {},
+  cosmetic: [],
+  reach: {
+    prop: "tenants",
+    level: "account",
+    env: "TENANT_",
+    roles: (p: { readonly tenants?: ReadonlyArray<{ readonly role: string }> }) => p.tenants ?? [],
+  },
+} as never
+
+const needy = defineTask({
+  name: "Needy",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ roles: Schema.Array(Schema.String) }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({}),
+  reaches: { prop: "roles", scope: "aws", roles: (p) => p.roles },
+  run: (_p, input) => scripted.run({ command: "" }, input),
+  instruction: () => [],
+})
+
 const REGISTRY = {
   ...TOY_REGISTRY,
+  ReachLogin: reachLogin,
+  Needy: needy,
   Got: got,
   OwnGot: ownGot,
+  Inherits: inherits,
   Waits: waits,
   Scripted: scripted,
   Emit: emit,
@@ -290,12 +356,14 @@ interface Options {
   readonly settings?: SettingsChange
   readonly providers?: Readonly<Record<string, () => ScriptedProvider>>
   readonly calls?: ProviderCall[]
+  readonly database?: MemorySessionDatabase
+  readonly servicePrincipalTenants?: "ignore"
 }
 
 const withEngine = <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
-  { settings = {}, providers = {}, calls = [] }: Options = {},
+  program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+  { settings = {}, providers = {}, calls = [], database, ...engine }: Options = {},
 ): Promise<A> => {
   for (const log of [ran, renderedFrom, written, previewed]) log.length = 0
   value.gate = undefined
@@ -304,6 +372,11 @@ const withEngine = <A, E>(
   question = undefined
   asking = 0
   upstream = undefined
+  folders.length = 0
+  making = undefined
+  stopped = 0
+  settingsRead = undefined
+  scriptEnds = undefined
   return Effect.runPromise(
     program.pipe(
       Effect.provide(
@@ -313,11 +386,12 @@ const withEngine = <A, E>(
           workingFolders: "/work",
           stateFolders: "/state",
           processEnvironment: {},
+          ...engine,
         }),
       ),
       Effect.provide(testCredentialProviders(providers, calls)),
-      Effect.provide(testSettingsStore({ autoAccept: false, ...settings })),
-      Effect.provide(testSessionStore({})),
+      Effect.provide(heldSettings({ autoAccept: false, ...settings })),
+      Effect.provide(testSessionStore(database === undefined ? {} : { database })),
       Effect.provide(makeTestGitClient()),
       Effect.provide(renderer),
       Effect.provide(
@@ -328,6 +402,23 @@ const withEngine = <A, E>(
     ),
   )
 }
+
+/** The settings, of which one read waits at `settingsRead`'s gate, after `before` more. */
+const heldSettings = (settings: SettingsChange) =>
+  Layer.effect(
+    SettingsStore,
+    Effect.map(SettingsStore, (store) =>
+      SettingsStore.of({
+        ...store,
+        get: Effect.suspend(() => {
+          if (settingsRead === undefined || settingsRead.before-- > 0) return store.get
+          const { gate } = settingsRead
+          settingsRead = undefined
+          return Effect.andThen(Deferred.await(gate), store.get)
+        }),
+      }),
+    ),
+  ).pipe(Layer.provide(testSettingsStore(settings)))
 
 const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
@@ -609,7 +700,7 @@ const askedThenRendering = (way: Way) =>
         approve: true,
       }),
     )
-    return { rb, approve }
+    return { rb, approve, approval: asked.approval }
   })
 
 const AGENTS = { settings: { agentAccess: true, confirmAgentRuns: true } }
@@ -663,6 +754,399 @@ describe("an approved agent's run whose value renders again between the request 
     }
 })
 
+describe("an agent's request for a block that shows its env", () => {
+  it("is withdrawn as soon as a value in it renders again, with nobody answering", async () => {
+    await withEngine(
+      page(
+        PW,
+        source(true),
+        '<Scripted id="gen" command="echo" env={{ LABEL: "{{ .outputs.src.Label }}" }} />',
+      ),
+      Effect.gen(function* () {
+        const { rb } = yield* askedThenRendering(BY_OUTPUT)
+        expect([yield* rb.resolved, ran]).toEqual([[false], []])
+      }),
+      AGENTS,
+    )
+  })
+})
+
+const SIGN_IN_RENEWS_AT = 60_000
+const EXPIRY_WARNING = 5 * 60_000
+const gitAccount = { user: "web", expiresAt: 0 }
+
+const renewingGit = (): ScriptedProvider => ({
+  info: {
+    methods: [{ name: "token", label: "Token", fields: [] }],
+    levels: [{ name: "host", label: "Host", chosen: "beforeSignIn" }],
+    sources: [],
+    requirements: [],
+    names: ["GITHUB_TOKEN", "user"],
+  },
+  targets: () => Effect.succeed([{ id: "github.com", name: "GitHub" }]),
+  signIn: () =>
+    Stream.make({
+      _tag: "SignedIn",
+      identity: {
+        principal: "me",
+        kind: "user",
+        method: "token",
+        targets: { host: { id: "github.com", name: "GitHub" } },
+      },
+    }),
+  env: Effect.sync(() => ({
+    values: [
+      {
+        name: "user",
+        value: Redacted.make(gitAccount.user),
+        sensitive: false,
+        to: ["output"],
+        file: false,
+      },
+    ],
+    expiresAt: Option.some(DateTime.makeUnsafe(gitAccount.expiresAt)),
+  })),
+})
+
+const signedInPage = (
+  block: string,
+  reads = 'env={{ LABEL: "{{ .outputs.src.Label }}" }}',
+  ...above: ReadonlyArray<string>
+) =>
+  page(
+    '<Emit id="up" />',
+    '<GitLogin id="git" form />',
+    yaml('<Form id="src">', "</Form>", [
+      ...field("Name", ['  default: "{{ .outputs.git.user }}"']),
+      ...field("Label", [`  default: "${UPPER}"`]),
+    ]),
+    ...above,
+    `<${block} id="gen" ${reads} />`,
+  )
+
+const signedIn = Effect.gen(function* () {
+  gitAccount.user = "web"
+  gitAccount.expiresAt = EXPIRY_WARNING + SIGN_IN_RENEWS_AT
+  const rb = yield* opened()
+  yield* rb.engine.actOnCredential({
+    ...rb.target("git"),
+    action: { _tag: "SignIn", method: "token", fields: {}, targets: { host: "github.com" } },
+  })
+  yield* settle
+  yield* rb.run("src")
+  yield* settle
+  return rb
+})
+
+/** The sign-in renews with another user, whose label is still rendering. */
+const renews = Effect.gen(function* () {
+  yield* shut
+  gitAccount.user = "api"
+  gitAccount.expiresAt = EXPIRY_WARNING * 100
+  yield* TestClock.setTime(SIGN_IN_RENEWS_AT)
+  yield* settle
+})
+
+const roleFromSignIn = () =>
+  signedInPage(
+    "Got",
+    'envFrom={["cloud"]}',
+    `<ReachLogin id="cloud" tenants={[{ role: "billing", id: ${JSON.stringify(LABEL_ID)} }]} />`,
+  )
+
+const signedInToBoth = Effect.gen(function* () {
+  const rb = yield* signedIn
+  yield* rb.engine.actOnCredential({ ...rb.target("cloud"), action: { _tag: "Confirm" } })
+  yield* settle
+  return rb
+})
+
+describe("a sign-in that renews after a run was checked", () => {
+  for (const [name, runbook, ready, key] of [
+    ["by output", () => signedInPage("Got"), signedIn, "env.LABEL"],
+    ["by inputsId", () => signedInPage("Got", 'inputsId={["src"]}'), signedIn, "Label"],
+    ["by a role's id", roleFromSignIn, signedInToBoth, "env.TENANT_BILLING"],
+  ] as const)
+    it(`gives an approved run the value that was approved: ${name}`, async () => {
+      const database = memorySessionDatabase()
+      await withEngine(
+        runbook(),
+        Effect.gen(function* () {
+          const rb = yield* ready
+          yield* asAgent(rb.engine.confirmValues(rb.target("src")))
+          yield* settle
+          // A run that ends is saved with no session lock held, so an approval gets to its own save.
+          const ending = yield* Deferred.make<void>()
+          upstream = ending
+          yield* rb.run("up")
+          const asked = yield* asAgent(rb.run())
+          if (asked._tag !== "AwaitingApproval") throw new Error(`Not asked: ${asked._tag}`)
+          const saving = makeHold()
+          database.holding.set("putSession", saving)
+          database.holding.set("putEvent", saving)
+          yield* Deferred.succeed(ending, undefined)
+          yield* Deferred.await(saving.reached)
+          const approving = yield* Effect.forkChild(
+            rb.engine.resolveApproval({
+              session: rb.session,
+              approval: asked.approval,
+              approve: true,
+            }),
+          )
+          yield* eventually(rb.resolved, (resolved) => resolved.length > 0)
+          expect([yield* rb.resolved, approving.pollUnsafe(), ran]).toEqual([[true], undefined, []])
+          yield* renews
+          database.holding.clear()
+          yield* Deferred.succeed(saving.release, undefined)
+          yield* Fiber.join(approving)
+          yield* open
+          yield* rb.ended()
+          expect(valuesAt(ran, key)).toEqual(["WEB"])
+        }),
+        { ...AGENTS, providers: { git: renewingGit, cloud: reaching("user") }, database },
+      )
+    })
+
+  it("gives a person's run the role's id that was checked", async () => {
+    const database = memorySessionDatabase()
+    await withEngine(
+      roleFromSignIn(),
+      Effect.gen(function* () {
+        const rb = yield* signedInToBoth
+        const saving = makeHold()
+        database.holding.set("putSession", saving)
+        database.holding.set("putEvent", saving)
+        const running = yield* Effect.forkChild(rb.run())
+        yield* Deferred.await(saving.reached)
+        expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+        yield* renews
+        database.holding.clear()
+        yield* Deferred.succeed(saving.release, undefined)
+        expect((yield* Fiber.join(running))._tag).toBe("Started")
+        yield* rb.ended()
+        expect(valuesAt(ran, "env.TENANT_BILLING")).toEqual(["WEB"])
+      }),
+      { providers: { git: renewingGit, cloud: reaching("user") }, database },
+    )
+  })
+
+  it("refuses a person's run that was still checking its question", async () => {
+    await withEngine(
+      signedInPage("Waits"),
+      Effect.gen(function* () {
+        const rb = yield* signedIn
+        const asked = yield* Deferred.make<void>()
+        question = asked
+        // Near the renewal, so the question isn't given up on before it.
+        yield* TestClock.setTime(SIGN_IN_RENEWS_AT - 1_000)
+        const running = yield* Effect.forkChild(rb.run())
+        yield* settle
+        expect([asking, running.pollUnsafe()]).toEqual([1, undefined])
+        yield* renews
+        yield* Deferred.succeed(asked, undefined)
+        expect([yield* Fiber.join(running), ran]).toEqual([
+          { _tag: "Refused", reason: { _tag: "Blocked", by: [empty("src", "Label")] } },
+          [],
+        ])
+      }),
+      { providers: { git: renewingGit }, database: memorySessionDatabase() },
+    )
+  })
+})
+
+const reaching = (kind: "user" | "servicePrincipal") => (): ScriptedProvider => ({
+  info: {
+    methods: [{ name: "sso", label: "SSO", fields: [] }],
+    levels: [{ name: "account", label: "Account", chosen: "afterSignIn", reach: true }],
+    sources: [],
+    requirements: [],
+    names: ["CLOUD_TOKEN"],
+  },
+  detect: () =>
+    Effect.succeed(
+      Option.some({
+        identity: {
+          principal: "me",
+          kind,
+          method: "sso",
+          targets: { account: { id: "own", name: "own" } },
+        },
+        source: "env",
+      }),
+    ),
+  env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+  reach: (_level, ids) => Effect.succeed(ids.map((id) => ({ id, status: "reachable" }))),
+})
+
+const LABEL_ID = "{{ .outputs.src.Label }}"
+
+const needsRole = (optional: boolean, id = LABEL_ID, needed = "billing") =>
+  page(
+    source(),
+    `<ReachLogin id="cloud" tenants={[{ role: "billing", id: ${JSON.stringify(id)}, optional: ${optional} }, { role: "audit", id: "fixed" }]} />`,
+    `<Needy id="gen" envFrom={["cloud"]} roles={["${needed}"]} />`,
+  )
+
+const roleConfirmed = Effect.gen(function* () {
+  const rb = yield* opened(["src"])
+  yield* rb.engine.actOnCredential({ ...rb.target("cloud"), action: { _tag: "Confirm" } })
+  yield* settle
+  expect((yield* rb.run())._tag).toBe("Started")
+  yield* rb.ended()
+  ran.length = 0
+  return rb
+})
+
+const roleReady = Effect.gen(function* () {
+  const rb = yield* roleConfirmed
+  yield* shut
+  yield* rb.set("src", { Name: "api" })
+  // A sign-in reads submitted values: Submit again, which goes past a render that hasn't ended.
+  const submitted = yield* Effect.forkChild(rb.run("src"))
+  yield* turns
+  yield* TestClock.adjust(LIMITS.maxRenderWaitMillis)
+  yield* Fiber.join(submitted)
+  yield* settle
+  return rb
+})
+
+describe("a run that needs a role whose id renders", () => {
+  it("starts at once over an edit the sign-in doesn't read: not submitted yet", async () => {
+    await withEngine(
+      needsRole(false),
+      Effect.gen(function* () {
+        const rb = yield* roleConfirmed
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        const running = yield* Effect.forkChild(rb.run())
+        yield* settle
+        expect([running.pollUnsafe() !== undefined, ran.length]).toEqual([true, 1])
+      }),
+      { providers: { cloud: reaching("user") } },
+    )
+  })
+
+  it("waits for the submitted field, over an edit not submitted since", async () => {
+    await withEngine(
+      needsRole(false),
+      Effect.gen(function* () {
+        const rb = yield* roleReady
+        yield* rb.set("src", { Label: "typed" })
+        const running = yield* Effect.forkChild(rb.run())
+        yield* settle
+        expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+      }),
+      { providers: { cloud: reaching("user") } },
+    )
+  })
+
+  for (const optional of [false, true]) {
+    it(`waits, then starts, optional ${optional}`, async () => {
+      await withEngine(
+        needsRole(optional),
+        Effect.gen(function* () {
+          const rb = yield* roleReady
+          const running = yield* Effect.forkChild(rb.run())
+          yield* settle
+          expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+          yield* open
+          expect([(yield* Fiber.join(running))._tag, ran.length]).toEqual(["Started", 1])
+        }),
+        { providers: { cloud: reaching("user") } },
+      )
+    })
+
+    it(`is refused past the wait, naming the field, optional ${optional}`, async () => {
+      await withEngine(
+        needsRole(optional),
+        Effect.gen(function* () {
+          const rb = yield* roleReady
+          const running = yield* Effect.forkChild(rb.run())
+          yield* turns
+          yield* TestClock.adjust(LIMITS.maxRenderWaitMillis)
+          expect([yield* Fiber.join(running), ran]).toEqual([
+            { _tag: "Refused", reason: { _tag: "Blocked", by: [empty("src", "Label")] } },
+            [],
+          ])
+        }),
+        { providers: { cloud: reaching("user") } },
+      )
+    })
+  }
+
+  for (const [name, runbook, kind] of [
+    ["another role", needsRole(false, LABEL_ID, "audit"), "user"],
+    [
+      "a role whose id reads it only in an arm not taken",
+      needsRole(
+        false,
+        '{{ if eq .outputs.src.Other "o" }}fixed{{ else }}{{ .outputs.src.Label }}{{ end }}',
+      ),
+      "user",
+    ],
+    ["a service principal whose roles aren't checked", needsRole(false), "servicePrincipal"],
+  ] as const)
+    it(`starts at once: ${name}`, async () => {
+      await withEngine(
+        runbook,
+        Effect.gen(function* () {
+          const rb = yield* roleReady
+          const running = yield* Effect.forkChild(rb.run())
+          yield* settle
+          expect([running.pollUnsafe() !== undefined, ran.length]).toEqual([true, 1])
+        }),
+        { providers: { cloud: reaching(kind) }, servicePrincipalTenants: "ignore" },
+      )
+    })
+})
+
+describe("a run that reads a form nobody has submitted, while a field of it renders", () => {
+  const LATE = yaml('<Form id="late">', "</Form>", nameAndLabel(false))
+
+  it("is refused at once, as when nothing renders", async () => {
+    await withEngine(
+      page(LATE, reader("{{ .outputs.late.Label }}")),
+      Effect.gen(function* () {
+        const rb = yield* opened([], shut)
+        const running = yield* Effect.forkChild(rb.run())
+        yield* turns
+        expect(running.pollUnsafe()).toMatchObject({
+          value: {
+            _tag: "Refused",
+            reason: {
+              _tag: "Blocked",
+              by: [{ _tag: "WaitingFor", block: "late", capability: "run" }],
+            },
+          },
+        })
+      }),
+    )
+  })
+
+  it("is refused at once over a role id that reads it", async () => {
+    await withEngine(
+      needsRole(true),
+      Effect.gen(function* () {
+        const rb = yield* opened([], shut)
+        yield* rb.engine.actOnCredential({ ...rb.target("cloud"), action: { _tag: "Confirm" } })
+        yield* settle
+        const running = yield* Effect.forkChild(rb.run())
+        yield* turns
+        expect(running.pollUnsafe()).toMatchObject({
+          value: {
+            _tag: "Refused",
+            reason: {
+              _tag: "Blocked",
+              by: [{ _tag: "WaitingFor", block: "src", capability: "run" }],
+            },
+          },
+        })
+      }),
+      { providers: { cloud: reaching("user") } },
+    )
+  })
+})
+
 interface Unread {
   readonly name: string
   readonly runbook: string
@@ -674,6 +1158,21 @@ interface Unread {
 }
 
 const UNREAD: ReadonlyArray<Unread> = [
+  {
+    name: "a condition on a form not submitted yet, whose output nothing gives",
+    runbook: page(
+      source(),
+      yaml('<Form id="late">', "</Form>", [
+        ...field("Name", ['  default: "{{ .outputs.src.Name }}"']),
+        ...field("Label", [`  default: "${UPPER}"`]),
+      ]),
+      '<When of="late" key="Label" is={["WEB"]}>',
+      reader("fixed"),
+      "</When>",
+    ),
+    forms: ["src"],
+    env: "fixed",
+  },
   {
     name: "another output of the same form",
     runbook: page(source(), reader("{{ .outputs.src.Other }}")),
@@ -1231,6 +1730,55 @@ describe("a sign-in block whose prop reads an output that renders", () => {
       { providers: { cloud }, calls },
     )
   })
+
+  it("never signs in by the arm that a value not there yet would take", async () => {
+    calls.length = 0
+    await withEngine(
+      RUNBOOK_TEXT.replace(
+        'account="{{ .outputs.src.Label }}"',
+        'account="{{ if .outputs.src.Label }}full{{ else }}blank{{ end }}"',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened(["base", "src"])
+        yield* shut
+        yield* rb.set("base", { Name: "api" })
+        yield* rb.run("base")
+        yield* settle
+        yield* open
+        yield* settle
+        expect(new Set([...accounts(), ...selected()])).toEqual(new Set(["full"]))
+      }),
+      { providers: { cloud }, calls },
+    )
+  })
+
+  const BLANK = `<CloudLogin id="gen" region="{{ .outputs.src.Blank }}" note="{{ .outputs.src.Label }}" />`
+  const draftRenders = (login: string) =>
+    withEngine(
+      page(
+        yaml('<Form id="src">', "</Form>", [...nameAndLabel(false), ...field("Blank", [])]),
+        login,
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        return asCredential(yield* rb.block()).status
+      }),
+      { providers: { cloud }, calls },
+    )
+
+  it("has the error of its submitted values, not Blocked, while only a draft renders", async () => {
+    expect(await draftRenders(BLANK)).toMatchObject({ _tag: "Failed" })
+  })
+
+  it("is Blocked while the draft its show condition reads renders", async () => {
+    expect(
+      await draftRenders(
+        `<When id="cond" of="src" key="Label" is={["WEB"]}>\n\n${BLANK}\n\n</When>`,
+      ),
+    ).toEqual({ _tag: "Blocked", by: [empty("src", "Label")] })
+  })
 })
 
 describe("a run past the wait whose value renders again while it checks its question", () => {
@@ -1271,6 +1819,802 @@ describe("a run past the wait whose value renders again while it checks its ques
           { _tag: "Refused", reason: { _tag: "Blocked", by: [empty("src", "Label")] } },
           [],
         ])
+      }),
+    )
+  })
+})
+
+describe("the work a value's render makes", () => {
+  const readsWhileItRenders = async (readers: number) => {
+    let reads = 0
+    await withEngine(
+      page(
+        yaml('<Form id="base">', "</Form>", field("Name", ["  default: web"])),
+        yaml('<Form id="src">', "</Form>", [
+          ...field("Name", ['  default: "{{ .outputs.base.Name }}"']),
+          ...field("Label", [`  default: "${UPPER}"`]),
+        ]),
+        ...Array.from(
+          { length: readers },
+          (_, at) =>
+            `<Scripted id="r${at}" command="echo" env={{ LABEL: "{{ .outputs.src.Label }}" }} />`,
+        ),
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened(["base", "src"])
+        yield* shut
+        reads = 0
+        yield* rb.set("base", { Name: "api" })
+        expect(reads).toBeGreaterThan(0)
+      }).pipe(
+        Effect.provideService(SessionWork, {
+          decided: () => {},
+          read: () => {
+            reads++
+          },
+          reloaded: () => {},
+        }),
+      ),
+    )
+    return reads
+  }
+
+  it("doesn't grow with the number of blocks that read the value", async () => {
+    expect(await readsWhileItRenders(40)).toBeLessThan(2 * (await readsWhileItRenders(5)))
+  })
+})
+
+describe("a run stopped while it waits for a value that renders", () => {
+  const OWN = WAYS.find((way) => way.changed === "gen")!
+  const OTHER = '<Scripted id="other" command="echo" />'
+
+  const waitingIn = (way: Way, block = "gen") =>
+    Effect.gen(function* () {
+      const rb = yield* opened(way.forms)
+      yield* shut
+      yield* rb.set(way.changed, { Name: "api" })
+      const running = yield* Effect.forkChild(rb.run(block))
+      yield* turns
+      expect(running.pollUnsafe()).toBeUndefined()
+      return { rb, running }
+    })
+
+  const refused = (by: ReadonlyArray<Blocker>) => ({
+    value: { _tag: "Refused", reason: { _tag: "Blocked", by } },
+  })
+
+  for (const way of [BY_OUTPUT, BY_INPUTS_ID, OWN])
+    for (const command of ["cancelBlock", "resetBlock"] as const)
+      it(`ends at once and never starts, ${command}: ${way.name}`, async () => {
+        await withEngine(
+          way.runbook(),
+          Effect.gen(function* () {
+            const { rb, running } = yield* waitingIn(way)
+            const answer = yield* rb.engine[command](rb.target("gen"))
+            yield* turns
+            const ended = running.pollUnsafe()
+            expect<unknown>(answer).toBe(command === "cancelBlock" ? "cancelled" : undefined)
+            expect(ended).toMatchObject(refused(way.refused))
+            yield* open
+            yield* settle
+            expect(ran).toEqual([])
+            expect((yield* rb.run())._tag).toBe("Started")
+          }),
+        )
+      })
+
+  it("says what it was waiting for, to each run of the block", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingIn(BY_OUTPUT)
+        const second = yield* Effect.forkChild(rb.run())
+        yield* turns
+        expect(yield* rb.engine.cancelBlock(rb.target("gen"))).toBe("cancelled")
+        yield* turns
+        expect([running.pollUnsafe(), second.pollUnsafe()]).toMatchObject([
+          refused(BY_OUTPUT.refused),
+          refused(BY_OUTPUT.refused),
+        ])
+      }),
+    )
+  })
+
+  it("is a Submit, ended by the form's Reset", async () => {
+    await withEngine(
+      yaml('<Form id="gen">', "</Form>", nameAndLabel(false)),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingIn({ ...OWN, forms: [] })
+        yield* rb.engine.resetBlock(rb.target("gen"))
+        yield* turns
+        expect(running.pollUnsafe()).toMatchObject(refused([empty("gen", "Label")]))
+        yield* open
+        yield* settle
+        expect(yield* rb.block()).toMatchObject({ status: { _tag: "Idle" } })
+      }),
+    )
+  })
+
+  it("never starts, its wait over and itself queued behind the Stop", async () => {
+    await withEngine(
+      page(BY_OUTPUT.runbook(), '<Waits id="held" />'),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingIn(BY_OUTPUT)
+        const release = yield* Deferred.make<void>()
+        question = release
+        yield* Effect.forkChild(rb.run("held"))
+        yield* settle
+        expect(asking).toBe(1)
+        const stopping = yield* Effect.forkChild(rb.engine.cancelBlock(rb.target("gen")))
+        yield* turns
+        yield* open
+        yield* settle
+        expect([stopping.pollUnsafe(), running.pollUnsafe()]).toEqual([undefined, undefined])
+        yield* Deferred.succeed(release, undefined)
+        expect(yield* Fiber.join(stopping)).toBe("cancelled")
+        expect(yield* Fiber.join(running)).toMatchObject({ _tag: "Refused" })
+        yield* rb.ended("held")
+        expect(valuesAt(ran, BY_OUTPUT.key)).toEqual([undefined])
+      }),
+    )
+  })
+
+  it("goes on waiting over a Stop or a Reset of another block", async () => {
+    await withEngine(
+      page(BY_OUTPUT.runbook(), OTHER),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingIn(BY_OUTPUT)
+        expect(yield* rb.engine.cancelBlock(rb.target("other"))).toBe("notRunning")
+        yield* rb.engine.resetBlock(rb.target("other"))
+        yield* turns
+        expect(running.pollUnsafe()).toBeUndefined()
+        yield* open
+        expect((yield* Fiber.join(running))._tag).toBe("Started")
+      }),
+    )
+  })
+
+  it("leaves nothing to stop once it is interrupted", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingIn(BY_OUTPUT)
+        yield* Fiber.interrupt(running)
+        expect(yield* rb.engine.cancelBlock(rb.target("gen"))).toBe("notRunning")
+      }),
+    )
+  })
+})
+
+const choiceOf = (rest: ReadonlyArray<string>) => [
+  "- name: Choice",
+  "  type: enum",
+  "  options: { _tag: FromOutput, block: src, output: Label }",
+  ...rest,
+]
+
+const answered = (rb: Effect.Success<ReturnType<typeof opened>>, block = "gen") =>
+  Effect.gen(function* () {
+    const running = yield* Effect.forkChild(rb.run(block))
+    yield* settle
+    return running.pollUnsafe() !== undefined
+  })
+
+describe("what changes while a run waits for a value that renders", () => {
+  const waitingRun = Effect.gen(function* () {
+    const rb = yield* opened(["src"])
+    yield* shut
+    yield* rb.set("src", { Name: "api" })
+    const running = yield* Effect.forkChild(Effect.result(rb.run()))
+    yield* settle
+    expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+    return { rb, running }
+  })
+
+  it("starts one run of the two asked of the same block", async () => {
+    await withEngine(
+      page(
+        source(),
+        '<Scripted id="gen" command="echo" env={{ LABEL: "{{ .outputs.src.Label }}" }} />',
+      ),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingRun
+        const second = yield* Effect.forkChild(rb.run())
+        yield* settle
+        const ends = yield* Deferred.make<void>()
+        scriptEnds = ends
+        yield* open
+        expect(yield* Fiber.join(running)).toMatchObject({ success: { _tag: "Started" } })
+        expect(yield* Fiber.join(second)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "AlreadyRunning" },
+        })
+        yield* Deferred.succeed(ends, undefined)
+        yield* rb.ended()
+        expect(valuesAt(ran, "env.LABEL")).toEqual(["API"])
+      }),
+    )
+  })
+
+  it("runs the newest value only, and waits no longer in all for a value that keeps changing", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingRun
+        yield* rb.set("src", { Name: "bot" })
+        yield* open
+        expect(yield* Fiber.join(running)).toMatchObject({ success: { _tag: "Started" } })
+        yield* rb.ended()
+        expect(valuesAt(ran, BY_OUTPUT.key)).toEqual(["BOT"])
+
+        ran.length = 0
+        yield* shut
+        yield* rb.set("src", { Name: "a" })
+        const late = yield* Effect.forkChild(rb.run())
+        yield* turns
+        for (const name of ["b", "c", "d"]) {
+          yield* TestClock.adjust(LIMITS.maxRenderWaitMillis / 4)
+          yield* Effect.forkChild(
+            rb.engine.setValues({ ...rb.target("src"), values: { Name: name } }),
+          )
+          yield* turns
+          expect(late.pollUnsafe()).toBeUndefined()
+        }
+        yield* TestClock.adjust(LIMITS.maxRenderWaitMillis / 4)
+        yield* turns
+        expect(late.pollUnsafe()).toMatchObject({
+          value: { _tag: "Refused", reason: { _tag: "Blocked", by: BY_OUTPUT.refused } },
+        })
+        expect(ran).toEqual([])
+      }),
+    )
+  })
+
+  it("runs nothing for a session closed in the wait, and the reopened one's run waits for the value itself", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingRun
+        yield* rb.engine.closeSession({ session: rb.session })
+        yield* rb.engine.resumeSession({ session: rb.session })
+        yield* settle
+        const again = yield* Effect.forkChild(rb.run())
+        yield* settle
+        expect([again.pollUnsafe(), ran]).toEqual([undefined, []])
+        yield* open
+        expect((yield* Fiber.join(again))._tag).toBe("Started")
+        yield* TestClock.adjust(LIMITS.maxRenderWaitMillis)
+        expect(yield* Fiber.join(running)).toMatchObject({ failure: { _tag: "UnknownSession" } })
+        yield* settle
+        expect(valuesAt(ran, BY_OUTPUT.key)).toEqual(["API"])
+      }),
+    )
+  })
+})
+
+describe("what stops an approved agent's run in its wait for a value that renders", () => {
+  const change = (to: SettingsChange) =>
+    Effect.flatMap(SettingsStore, (settings) => settings.change(to))
+
+  for (const [name, stop] of [
+    ["agent access turned off", change({ agentAccess: false })],
+    ["instruction mode turned on", change({ instructionMode: true })],
+  ] as const)
+    it(`runs nothing after ${name}`, async () => {
+      await withEngine(
+        page(PW, BY_OUTPUT.runbook(true)),
+        Effect.gen(function* () {
+          const { approve } = yield* askedThenRendering(BY_OUTPUT)
+          const approving = yield* Effect.forkChild(approve)
+          yield* settle
+          expect(approving.pollUnsafe()).toBeUndefined()
+          yield* stop
+          yield* open
+          yield* Fiber.join(approving)
+          yield* settle
+          expect(ran).toEqual([])
+        }),
+        AGENTS,
+      )
+    })
+
+  it("runs nothing after a denial", async () => {
+    await withEngine(
+      page(PW, BY_OUTPUT.runbook(true)),
+      Effect.gen(function* () {
+        const { rb, approve, approval } = yield* askedThenRendering(BY_OUTPUT)
+        const approving = yield* Effect.forkChild(approve)
+        yield* settle
+        yield* rb.engine.resolveApproval({ session: rb.session, approval, approve: false })
+        yield* open
+        expect(yield* Fiber.join(approving)).toMatchObject({
+          failure: { _tag: "UnknownApproval" },
+        })
+        yield* settle
+        expect([yield* rb.resolved, ran]).toEqual([[false], []])
+      }),
+      AGENTS,
+    )
+  })
+})
+
+describe("a block that doesn't need the value that renders", () => {
+  it("is submitted at once: a form with a literal typed over the field that read it", async () => {
+    await withEngine(
+      page(source(), MID),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        yield* rb.set("mid", { Path: "literal" })
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        expect(yield* answered(rb, "mid")).toBe(true)
+      }),
+    )
+  })
+
+  it("runs at once: a block shown by another output of the same form", async () => {
+    await withEngine(
+      page(
+        source(),
+        '<When id="cond" of="src" key="Other" is={["o"]}>\n\n<Got id="gen" />\n\n</When>',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        expect([yield* answered(rb), ran.length]).toEqual([true, 1])
+      }),
+    )
+  })
+
+  it("runs at once: a hidden field's options come from it", async () => {
+    await withEngine(
+      page(
+        source(),
+        yaml('<Form id="mid">', "</Form>", [
+          ...field("Kind", ["  default: plain"]),
+          ...choiceOf(["  showWhen: { Kind: [picked] }"]),
+        ]),
+        '<Got id="gen" inputsId={["mid"]} />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src", "mid"])
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        expect([yield* answered(rb), valuesAt(ran, "Kind")]).toEqual([true, ["plain"]])
+      }),
+    )
+  })
+})
+
+describe("a run that waited for two forms with a field of the same name", () => {
+  it("is refused naming the field in each form", async () => {
+    await withEngine(
+      page(
+        source(),
+        yaml('<Form id="two">', "</Form>", nameAndLabel(false)),
+        reader("{{ .outputs.src.Label }}{{ .outputs.two.Label }}"),
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src", "two"])
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        yield* rb.set("two", { Name: "api" })
+        const running = yield* Effect.forkChild(rb.run())
+        yield* turns
+        yield* TestClock.adjust(LIMITS.maxRenderWaitMillis)
+        const answer = yield* Fiber.join(running)
+        expect(
+          answer._tag === "Refused" && answer.reason._tag === "Blocked"
+            ? sorted(answer.reason.by)
+            : answer,
+        ).toEqual([empty("src", "Label"), empty("two", "Label")])
+      }),
+    )
+  })
+})
+
+describe("an agent's run of a value of its own that renders past the wait, reading a form nobody submitted", () => {
+  it("is refused, naming the field that renders", async () => {
+    await withEngine(
+      page(
+        yaml('<Form id="plain">', "</Form>", field("Plain", ["  default: p"])),
+        yaml('<OwnGot id="gen" inputsId={["plain"]}>', "</OwnGot>", nameAndLabel(false)),
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* shut
+        yield* rb.set("gen", { Name: "api" })
+        const running = yield* Effect.forkChild(asAgent(rb.run()))
+        yield* turns
+        yield* TestClock.adjust(LIMITS.maxRenderWaitMillis)
+        expect(yield* Fiber.join(running)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [empty("gen", "Label")] },
+        })
+      }),
+      { settings: { agentAccess: true, confirmAgentRuns: false } },
+    )
+  })
+})
+
+describe("a value computed from an output that renders", () => {
+  it("renders too, and a run waits for it", async () => {
+    await withEngine(
+      page(
+        source(),
+        yaml(
+          '<OwnGot id="gen">',
+          "</OwnGot>",
+          field("Path", ['  default: "{{ .outputs.src.Label | lower }}"']),
+        ),
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        const path = Effect.map(rb.block(), (view) => {
+          const found = asTask(view).fields?.find(({ name }) => name === "Path")
+          return { error: found?.error, unresolved: found?.unresolved }
+        })
+        expect([yield* path, yield* answered(rb), ran.length]).toEqual([
+          { error: undefined, unresolved: [] },
+          false,
+          0,
+        ])
+      }),
+    )
+  })
+})
+
+describe("the next files of a value that renders while the last ones are held or made", () => {
+  const ready = Effect.gen(function* () {
+    const rb = yield* opened(["src"])
+    yield* rb.run()
+    yield* rb.ended()
+    yield* settle
+    return rb
+  })
+
+  it("are let go: their folder is there no more", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const rb = yield* ready
+        const fs = yield* FileSystem
+        yield* rb.set("src", { Name: "api" })
+        yield* eventually(rb.nextFiles, (state) => state?._tag === "Rendered")
+        yield* shut
+        yield* rb.set("src", { Name: "third" })
+        expect(yield* Effect.filter(folders, (folder) => fs.exists(folder))).toEqual([])
+      }),
+    )
+  })
+
+  it("stop being made", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const rb = yield* ready
+        making = yield* Deferred.make<void>()
+        yield* rb.set("src", { Name: "api" })
+        yield* eventually(
+          Effect.sync(() => valuesAt(renderedFrom, "src.Label")),
+          (seen) => seen.includes("API"),
+        )
+        yield* shut
+        yield* rb.set("src", { Name: "third" })
+        expect(stopped).toBe(1)
+      }),
+    )
+  })
+
+  it("are none in instruction mode", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const rb = yield* ready
+        const settings = yield* SettingsStore
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        expect((yield* rb.nextFiles)?._tag).toBe("Rendering")
+        yield* settings.change({ instructionMode: true })
+        yield* settle
+        expect(yield* rb.nextFiles).toBeUndefined()
+      }),
+    )
+  })
+})
+
+describe("a preview that reads more than the value that renders", () => {
+  const peekOf = (text: string) => `<Peek id="gen" text="${text}" />`
+  const shown = (rb: Effect.Success<ReturnType<typeof opened>>) =>
+    Effect.map(rb.shown("gen"), (at) => at?.viewData)
+
+  it("isn't read with a blank when the output it reads last is there", async () => {
+    await withEngine(
+      page(source(), peekOf("{{ .outputs.src.Label }} {{ .outputs.src.Other }}")),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        yield* eventually(shown(rb), (view) => view?._tag === "Read")
+        previewed.length = 0
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        expect(previewed).toEqual([])
+        yield* open
+        yield* settle
+        expect(valuesAt(previewed, "src.Label")).toEqual(["API"])
+      }),
+    )
+  })
+
+  it("says which block it waits for, and is Reading once that block is done", async () => {
+    await withEngine(
+      page(source(), '<Emit id="up" />', peekOf("{{ .outputs.src.Label }} {{ .outputs.up.v }}")),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        expect(yield* shown(rb)).toEqual({
+          _tag: "Waiting",
+          by: [{ _tag: "WaitingFor", block: blockId("up"), capability: "run" }],
+        })
+        yield* rb.run("up")
+        yield* rb.ended("up")
+        yield* settle
+        expect(yield* shown(rb)).toEqual({ _tag: "Reading" })
+      }),
+    )
+  })
+
+  it("isn't read again when the value comes back to what it was read with", async () => {
+    await withEngine(
+      page(source(), peekOf("{{ .outputs.src.Label }}")),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        yield* eventually(shown(rb), (view) => view?._tag === "Read")
+        previewed.length = 0
+        yield* shut
+        yield* rb.set("src", { Name: "Web" })
+        yield* open
+        yield* settle
+        expect([previewed, (yield* shown(rb))?._tag]).toEqual([[], "Read"])
+      }),
+    )
+  })
+})
+
+describe("a field shown by a field that renders, while it renders", () => {
+  it("isn't in its form until that is decided", async () => {
+    await withEngine(
+      yaml('<Form id="src">', "</Form>", [
+        ...nameAndLabel(false),
+        ...field("Extra", ["  default: dflt", "  showWhen: { Label: [API] }"]),
+      ]),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        const names = Effect.map(rb.block("src"), (view) =>
+          asForm(view).fields?.map(({ name }) => name),
+        )
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        expect(yield* names).toEqual(["Name", "Label"])
+        yield* open
+        yield* settle
+        expect(yield* names).toEqual(["Name", "Label", "Extra"])
+      }),
+    )
+  })
+})
+
+describe("what a page shows of an output that renders again", () => {
+  for (const [name, text, there] of [
+    ["the output", "{{ .outputs.src.Label }}", "WEB"],
+    ["a condition on it", "{{ if .outputs.src.Label }}yes{{ else }}no{{ end }}", "yes"],
+  ] as const)
+    it(`is what it showed before there was one: ${name}`, async () => {
+      await withEngine(
+        page(
+          source(),
+          `<Scripted id="gen" command="echo" title="${text}" env={{ LABEL: "${text}" }} />`,
+        ),
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const now = Effect.map(rb.shown("gen"), (at) => ({
+            props: at?.props,
+            env: at?.nextRun?.env,
+          }))
+          const before = yield* now
+          yield* rb.run("src")
+          yield* settle
+          expect((yield* now).props).toMatchObject({ title: there })
+          yield* shut
+          yield* rb.set("src", { Name: "api" })
+          expect(yield* now).toEqual(before)
+        }),
+      )
+    })
+})
+
+describe("a value a renewed sign-in renders again while a run that is checked reads a setting", () => {
+  const RENEWS_AT = 60_000
+  const WARNING = 5 * 60_000
+  const RUNBOOK_TEXT = page(
+    '<GitLogin id="git" form />',
+    yaml('<Form id="src">', "</Form>", [
+      ...field("Name", ['  default: "{{ .outputs.git.user }}"']),
+      ...field("Label", [`  default: "${UPPER}"`]),
+    ]),
+    '<Waits id="gen" env={{ LABEL: "{{ .outputs.src.Label }}" }} />',
+  )
+  const account = { name: "one", expiresAt: 0 }
+  const git = (): ScriptedProvider => ({
+    info: {
+      methods: [{ name: "token", label: "Token", fields: [] }],
+      levels: [{ name: "host", label: "Host", chosen: "beforeSignIn" }],
+      sources: [],
+      requirements: [],
+      names: ["GITHUB_TOKEN", "user"],
+    },
+    targets: () => Effect.succeed([{ id: "github.com", name: "GitHub" }]),
+    signIn: () =>
+      Stream.make({
+        _tag: "SignedIn",
+        identity: {
+          principal: "me",
+          kind: "user",
+          method: "token",
+          targets: { host: { id: "github.com", name: "GitHub" } },
+        },
+      }),
+    env: Effect.sync(() => ({
+      values: [
+        {
+          name: "user",
+          value: Redacted.make(account.name),
+          sensitive: false,
+          to: ["output"],
+          file: false,
+        },
+      ],
+      expiresAt: Option.some(DateTime.makeUnsafe(account.expiresAt)),
+    })),
+  })
+
+  /** Presses, holds one read of the settings that follows the question, and renews the sign-in. */
+  const pressedThroughSettings = (before: number, approved: boolean) =>
+    Effect.gen(function* () {
+      account.name = "one"
+      account.expiresAt = WARNING + RENEWS_AT
+      const rb = yield* opened()
+      yield* rb.engine.actOnCredential({
+        ...rb.target("git"),
+        action: { _tag: "SignIn", method: "token", fields: {}, targets: { host: "github.com" } },
+      })
+      yield* settle
+      yield* rb.run("src")
+      yield* asAgent(rb.engine.confirmValues(rb.target("src")))
+      yield* settle
+      const asked = approved ? yield* asAgent(rb.run()) : undefined
+      if (approved && asked?._tag !== "AwaitingApproval")
+        throw new Error(`Not asked: ${JSON.stringify(asked)}`)
+      yield* TestClock.setTime(RENEWS_AT - 1_000)
+      const met = yield* Deferred.make<void>()
+      asking = 0
+      question = met
+      const pressed = yield* Effect.forkChild(
+        asked?._tag === "AwaitingApproval"
+          ? rb.engine.resolveApproval({
+              session: rb.session,
+              approval: asked.approval,
+              approve: true,
+            })
+          : rb.run(),
+      )
+      yield* turns
+      expect(asking).toBe(1)
+      const gate = yield* Deferred.make<void>()
+      settingsRead = { gate, before }
+      yield* Deferred.succeed(met, undefined)
+      yield* turns
+      yield* shut
+      account.name = "two"
+      account.expiresAt = WARNING * 100
+      yield* TestClock.adjust(1_000)
+      yield* settle
+      const label = asForm(yield* rb.block("src")).outputs?.["Label"]
+      settingsRead = undefined
+      yield* Deferred.succeed(gate, undefined)
+      yield* Fiber.join(pressed)
+      yield* settle
+      expect(label).toBeUndefined()
+      const failed = (yield* rb.events).filter(
+        (event) => event._tag === "BlockStatusChanged" && event.status._tag === "Failed",
+      )
+      return { labels: valuesAt(ran, "env.LABEL"), failed }
+    })
+
+  for (const [who, approved] of [
+    ["a person's run", false],
+    ["an approved run", true],
+  ] as const)
+    it(`never starts without it: ${who}`, async () => {
+      for (const before of [0, 1, 2, 3, 4, 5, 6, 7]) {
+        const { labels, failed } = await withEngine(
+          RUNBOOK_TEXT,
+          pressedThroughSettings(before, approved),
+          {
+            settings: { agentAccess: true, confirmAgentRuns: true },
+            providers: { git },
+          },
+        )
+        expect({ blank: labels.filter((label) => label !== "ONE"), failed }).toEqual({
+          blank: [],
+          failed: [],
+        })
+      }
+    })
+})
+
+describe("a field a task takes from the form it reads", () => {
+  it("shows the options its own field lists", async () => {
+    const env = ["- name: Env", "  type: enum", "  options: { _tag: Listed, values: [dev, prod] }"]
+    await withEngine(
+      page(
+        yaml('<Form id="src">', "</Form>", [...env, "  default: prod"]),
+        yaml('<Inherits id="gen" inputsId={["src"]}>', "</Inherits>", [...env, "  default: dev"]),
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        const found = asTask(yield* rb.block()).fields?.find(({ name }) => name === "Env")
+        expect(found).toMatchObject({ type: "enum", value: shownText("prod") })
+        expect(found?.type === "enum" ? found.options?.length : found).toBe(2)
+      }),
+    )
+  })
+})
+
+describe("an accept whose value renders while it checks its question", () => {
+  it("is refused naming the field", async () => {
+    await withEngine(
+      page(
+        '<Emit id="up" />',
+        yaml('<Form id="src">', "</Form>", [
+          ...field("Name", ['  default: "{{ .outputs.up.v }}"']),
+          ...field("Label", [`  default: "${UPPER}"`]),
+          ...field("Other", ["  default: o"]),
+        ]),
+        '<Waits id="gen" env={{ LABEL: "{{ .outputs.src.Label }}{{ .outputs.src.Other }}" }} />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.run("up")
+        yield* rb.ended("up")
+        yield* settle
+        yield* rb.run("src")
+        yield* settle
+        yield* rb.run()
+        yield* rb.ended()
+        yield* rb.set("src", { Other: "p" })
+        const release = yield* Deferred.make<void>()
+        upstream = release
+        yield* rb.run("up")
+        yield* settle
+        yield* eventually(rb.nextFiles, (state) => state?._tag === "Rendered")
+        const next = yield* rb.engine.getNextFiles(rb.target("gen"))
+        question = yield* Deferred.make<void>()
+        const accepting = yield* Effect.forkChild(
+          rb.engine.runBlock({ ...rb.target("gen"), nextFilesVersion: next.version }),
+        )
+        yield* settle
+        yield* shut
+        yield* Deferred.succeed(release, undefined)
+        yield* settle
+        yield* Deferred.succeed(question, undefined)
+        expect(yield* Fiber.join(accepting)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [empty("src", "Label")] },
+        })
       }),
     )
   })

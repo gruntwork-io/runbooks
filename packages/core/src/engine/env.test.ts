@@ -801,7 +801,7 @@ const toyHandle = (
       : Effect.fail(error),
 })
 
-const NO_ROLES = () => new Map<string, string>()
+const NO_ROLES = new Map<string, string>()
 
 const gitLogin = (values: ReadonlyArray<CredentialValue>, block = GIT): EnvSource =>
   credentialSource(block, TOY_REGISTRY.GitLogin.envNames, toyHandle(values), NO_ROLES)
@@ -1222,11 +1222,10 @@ describe("the layers", () => {
             GIT,
             ["GITHUB_TOKEN"],
             toyHandle([value("GITHUB_TOKEN", "t")]),
-            () =>
-              new Map([
-                ["AZURE_TENANT_LANDING_ZONE", "tenant-1"],
-                ["AZURE_TENANT_BILLING", ""],
-              ]),
+            new Map([
+              ["AZURE_TENANT_LANDING_ZONE", "tenant-1"],
+              ["AZURE_TENANT_BILLING", ""],
+            ]),
           ),
         ],
         own: {},
