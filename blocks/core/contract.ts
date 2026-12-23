@@ -222,7 +222,11 @@ interface BlockBase<P> {
   readonly runbookFiles: (p: P) => ReadonlyArray<RunbookPath>
   /** The engine asks it again with the texts read so far, until it names no new file or the rounds run out (FURTHER_ROUNDS in parse.ts). */
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
-  readonly ignoredSettings?: (p: P, texts: RunbookTexts) => ReadonlyArray<IgnoredSetting>
+  readonly ignoredSettings?: (
+    p: P,
+    texts: RunbookTexts,
+    written: WrittenAt,
+  ) => ReadonlyArray<IgnoredSetting>
   readonly runbookFileNoun?: string
   readonly outputsProp?: (p: P) => (keyof P & string) | undefined
 }
@@ -235,17 +239,21 @@ export class PropError extends Schema.TaggedError<PropError>()("PropError", {
   at: Schema.optionalKey(Schema.Struct({ file: Schema.String, line: Place, column: Place })),
 }) {}
 
+export type WrittenAt = (path: ReadonlyArray<PropertyKey>) => string | undefined
+
 export type IgnoredSetting =
   | {
       readonly _tag: "InChildren"
       readonly path: ReadonlyArray<PropertyKey>
       readonly message: string
+      readonly code?: "numberDefault"
     }
   | {
       readonly _tag: "InFile"
       readonly prop: string
       readonly at: NonNullable<PropError["at"]>
       readonly message: string
+      readonly code?: "numberDefault"
     }
 
 export type PropErrors = Arr.NonEmptyReadonlyArray<PropError>
