@@ -623,7 +623,8 @@ class Parse {
   }
 
   private unusedSignIns(blocks: ReadonlyArray<Walked>): void {
-    const named = new Set([...this.envFromIds.values()].flat())
+    const suggesting = [...this.suggestAt.values()].flatMap((at) => [...idsAsWritten(at).keys()])
+    const named = new Set([...[...this.envFromIds.values()].flat(), ...suggesting])
     const others = new Set(
       blocks.flatMap(({ block, id }) =>
         block.class !== "credential" && id !== undefined ? [id] : [],
