@@ -86,6 +86,9 @@ const QUESTION_ANSWER =
 const UPDATE =
   "A run of a block that renders files (`nextFiles` in get_session's `shown`) after its first is an Update: it writes the files rendered for the version shown. While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged: run it again once `nextFiles` is `Rendered`, which a `Failed` one is only after something it reads changes. OutputChanged means nothing was written: a file it would write over or remove changed or was deleted since the block last wrote it, or the block didn't write it."
 
+const HELD_BACK =
+  "What an agent started, you stop or reset at once. Refused means the person wasn't asked: Hidden, as the block doesn't show, or QuestionOpen, as the question it asks is one the person's own run met."
+
 const WORDS: {
   readonly [S in ToolsServed]: {
     readonly trust: string
@@ -94,6 +97,8 @@ const WORDS: {
     readonly listingAfterApproval: string
     readonly question: string
     readonly heldQuestion: string
+    readonly stopWaits: string
+    readonly resetWaits: string
     readonly overChange: string
     readonly opensOnce: boolean
     readonly openAgain: string
@@ -110,6 +115,8 @@ const WORDS: {
     question:
       "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     heldQuestion: "",
+    stopWaits: ` AwaitingApproval means a person started the run: it goes on until they approve the stop in the window, or it ends. A person's run that still waits for a value goes on too, and isn't yours to end. ${HELD_BACK}`,
+    resetWaits: ` AwaitingApproval means the reset would drop what a person did: their run and its outputs, the form they submitted, or their mark that it is done. The block stays as it is until they approve the reset in the window. ${HELD_BACK}`,
     overChange:
       "Only the person writes over a change, once they see it, and they can accept it in the window's Pending tab.",
     opensOnce: false,
@@ -127,6 +134,8 @@ const WORDS: {
       "No window is open to answer, so you do: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or change the values that led to it, or withdraw the question with cancel_block.",
     heldQuestion:
       " No window is open to answer a block's question, so don't wait for an answer: give one with run_block, or withdraw the question with cancel_block.",
+    stopWaits: "",
+    resetWaits: "",
     overChange:
       "No window is open for the person to accept in: put the files back as the block wrote them and run it again, or open the runbook in the app.",
     opensOnce: true,
@@ -162,7 +171,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_session",
       title: "Show a session",
       description:
-        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class and the `actions` you may take now, and, once a run or the person's mark finished it, which block's and when (`finished`). Each block but a display one has its `status`; a task or credential block, the `approval` its run or action awaits. " +
+        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class and the `actions` you may take now, and, once a run or the person's mark finished it, which block's and when (`finished`). Each block but a display one has its `status`, and the `approval` an agent's request on it awaits. " +
         "Each action's tool: `run` run_block, `setValues` set_inputs, `confirmValues` confirm_inputs, `cancel` cancel_block, `reset` reset_block, `credential` act_on_block. " +
         `A \`hidden\` block ${HIDDEN_UNTIL} ` +
         MARKED_DONE +
@@ -182,7 +191,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_block",
       title: "Show a block",
       description:
-        "One block, with what its class has. A form, task or credential block has its status and its outputs, and a display block neither; a task or credential block, the approval its run or action awaits; a task, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them) and the files its run touched; a form, or a task with a form of its own, the fields with their values, defaults, validations and whether you reviewed them; and a credential block, its state, and the actions its state takes (`credentialActions`), absent while it takes none: an action not listed is refused NotAllowed, and a listed one can still be refused, such as NotOffered when the block offers no such level, method or target. " +
+        "One block, with what its class has. A form, task or credential block has its status and its outputs, and a display block neither; the approval an agent's request on it awaits; a task, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them) and the files its run touched; a form, or a task with a form of its own, the fields with their values, defaults, validations and whether you reviewed them; and a credential block, its state, and the actions its state takes (`credentialActions`), absent while it takes none: an action not listed is refused NotAllowed, and a listed one can still be refused, such as NotOffered when the block offers no such level, method or target. " +
         MARKED_DONE +
         " `hiddenBy` says what hides a hidden block, and `heldInView` that a task shows only while it runs. Present only while it holds: a task's `question`, the question it asks before its run, which run_block answers and cancel_block withdraws; and its `notices`, the warnings under its description, each a heading and a message, such as that its run used the PATH from before, until its next run starts or it is reset. A task's `fromEarlierRun` is true while its outputs are those of a run from an earlier session and the task read something that may have changed since, such as a sign-in or a repository, so the outputs may describe it as it no longer is, until it runs again; a field whose options or default read such outputs lists their blocks in its own `fromEarlierRun`. A field whose options are the output of a block that has not given it (it has not run, or its run failed or was reset, or it is a form whose field behind the output is still rendering) lists that block in its `optionsWaitFor` until it does, and has no `options` until then. Nothing waits for `fromEarlierRun`: the outputs are still published and the blocks that read them still run. Sensitive values are Hidden, except in the log: it is the script's output as printed, so it holds any secret the script printed. " +
         `A task whose script wrote OpenTofu or Terraform plans as JSON to \`$RUNBOOK_PLAN_DIR\` has its \`plan\` once the run ends, whatever its exit code: each unit's resources and outputs that change, most destructive first, with each resource's changed attributes, the unit's result from a Terragrunt run report, and the \`totals\`. Past ${LIMITS.maxPlanChars.toLocaleString("en-US")} characters as JSON it lists less from the last unit back, and counts what it left out (\`omittedAttributes\`, \`omittedResources\`, \`omittedOutputs\`, \`omittedUnits\`); \`unread\` says the folder held more than Runbooks reads. A value the plan marks sensitive, or one that holds such a value, is never in it: \`sensitive\` is true in its place. The plan's own \`fromEarlierRun\` marks one a resumed session took back, which describes the infrastructure as it was. Each character a reader doesn't see in a string of the plan, such as U+202E, is written as its code point, \`[U+202E]\`, as in \`data\` below, and the marks count toward that limit. ` +
@@ -224,15 +233,17 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "cancel_block",
       title: "Stop a block",
       description:
-        "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the question the block asks before its run (`question`), leaving the block as it was. A run that waits for a value to render is ended too: it is answered Refused and never starts. With `subject`, what that question is about, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
-      hints: ENTER,
+        "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the question the block asks before its run (`question`), leaving the block as it was. A run that waits for a value to render is ended too: it is answered Refused and never starts. With `subject`, what that question is about, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it." +
+        words.stopWaits,
+      hints: { ...ENTER, destructiveHint: true },
     },
     ResetBlock: {
       name: "reset_block",
       title: "Reset a block",
       description:
-        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and the question it asks before its run; a run or a Submit that waits for a value to render never starts. A block that renders files keeps what it wrote there, so its next run is an Update: checked against those files, and refused OutputChanged over one a person changed.",
-      hints: ENTER,
+        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and the question it asks before its run; a run or a Submit that waits for a value to render never starts. A block that renders files keeps what it wrote there, so its next run is an Update: checked against those files, and refused OutputChanged over one a person changed." +
+        words.resetWaits,
+      hints: { ...ENTER, destructiveHint: true },
     },
     WaitForBlock: {
       name: "wait_for_block",
@@ -259,14 +270,14 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "read_events",
       title: "Read a session's events",
       description:
-        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. NotSavedChanged, ReloadHeldChanged and Unwatched say what get_session's `notSaved`, `reloadHeld` and `unwatched` are now. QuestionChanged gives a task's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them. MarkedDoneChanged gives a block's `markedDone` as it is now, or none once it is cleared. TickChanged gives an item's `tick` and whether it is ticked now. ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`. SessionClosed is the last: the session is gone. A Warning is told only here. Each other event's `_tag` names what changed, and get_session and get_block show it as it is now.",
+        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it was not done, whether the person denied it or it was withdrawn. NotSavedChanged, ReloadHeldChanged and Unwatched say what get_session's `notSaved`, `reloadHeld` and `unwatched` are now. QuestionChanged gives a task's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them. MarkedDoneChanged gives a block's `markedDone` as it is now, or none once it is cleared. TickChanged gives an item's `tick` and whether it is ticked now. ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`. SessionClosed is the last: the session is gone. A Warning is told only here. Each other event's `_tag` names what changed, and get_session and get_block show it as it is now.",
       hints: READ,
     },
     GetSettings: {
       name: "get_settings",
       title: "Show settings",
       description:
-        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval), `instructionMode` and `autoAccept` (on by default; once a template's block has run, a person's change to what it reads writes its files at once; a change of yours never does, it waits for the person to accept it; nor does a change of account, which is written with the person's next change or their Accept, and once you have been at work since the session was opened waits for their Accept) and `editedFiles` (what auto-accept and the person's Accept do with a file the person changed or deleted since the block wrote it, or that was there before it wrote one, a whole output folder that is gone not counting: `template` writes the template's file over it, the default, `mine` keeps the person's file, `ask` holds it for the person to choose; your own Update is refused over such a file, unless your runs await the person's approval: then their approval writes as this says). While `instructionMode` is on, blocks show instructions and the app runs nothing: run_block, cancel_block, reset_block and act_on_block are refused with `InstructionModeOn` at once, with no approval asked, and only the person can turn it off. A run already going goes on, and a block already signed in stays signed in. set_inputs, confirm_inputs and the reads still work. A sign-in block not yet detected, role checks and next files wait until it is off. `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
+        "The app's settings, among them `confirmAgentRuns` (whether your runs, and your stop or reset of what the person started, await their approval), `instructionMode` and `autoAccept` (on by default; once a template's block has run, a person's change to what it reads writes its files at once; a change of yours never does, it waits for the person to accept it; nor does a change of account, which is written with the person's next change or their Accept, and once you have been at work since the session was opened waits for their Accept) and `editedFiles` (what auto-accept and the person's Accept do with a file the person changed or deleted since the block wrote it, or that was there before it wrote one, a whole output folder that is gone not counting: `template` writes the template's file over it, the default, `mine` keeps the person's file, `ask` holds it for the person to choose; your own Update is refused over such a file, unless your runs await the person's approval: then their approval writes as this says). While `instructionMode` is on, blocks show instructions and the app runs nothing: run_block, cancel_block, reset_block and act_on_block are refused with `InstructionModeOn` at once, with no approval asked, and only the person can turn it off. A run already going goes on, and a block already signed in stays signed in. set_inputs, confirm_inputs and the reads still work. A sign-in block not yet detected, role checks and next files wait until it is off. `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
       hints: READ,
     },
   }

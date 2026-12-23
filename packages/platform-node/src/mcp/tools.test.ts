@@ -714,7 +714,9 @@ describe("the MCP tools", () => {
         expect(tool.annotations?.destructiveHint).toBe(descriptor?.hints.destructiveHint)
       }
       const reset = tools.find((tool) => tool.name === "reset_block")
-      expect(reset?.outputSchema?.properties).toEqual({ result: { type: "null" } })
+      expect(JSON.stringify(reset?.outputSchema?.properties)).toContain('"enum":["reset"]')
+      for (const name of ["cancel_block", "reset_block"])
+        expect(tools.find((tool) => tool.name === name)?.annotations?.destructiveHint).toBe(true)
     })
   })
 
@@ -870,7 +872,7 @@ describe("the MCP tools", () => {
         },
       })
       expect((await call(mcp, "reset_block", { session, block: "greet" })).structured).toEqual({
-        result: null,
+        result: "reset",
       })
     })
   })

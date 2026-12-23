@@ -436,7 +436,15 @@ export const CredentialApproval = Schema.Struct({
   target: Schema.optionalKey(ApprovalTarget),
 })
 
-export const Approval = Schema.Union([RunApproval, CredentialApproval])
+const stopApproval = <A extends "cancel" | "reset">(action: A) =>
+  Schema.Struct({ approval: ApprovalId, block: BlockId, action: Schema.Literal(action) })
+
+const CancelApproval = stopApproval("cancel")
+const ResetApproval = stopApproval("reset")
+const TaskApproval = Schema.Union([RunApproval, CancelApproval, ResetApproval])
+export const isTaskApproval = Schema.is(TaskApproval)
+
+export const Approval = Schema.Union([...TaskApproval.members, CredentialApproval])
 export type Approval = typeof Approval.Type
 
 export const BlockAction = Schema.Literals([
@@ -553,6 +561,7 @@ const needsInput = {
 const FormSummary = Schema.Struct({
   ...summaryHead("form"),
   ...lifecycle,
+  approval: Schema.optionalKey(ResetApproval),
   ...needsInput,
   ...summaryTail,
 })
@@ -560,7 +569,7 @@ const FormSummary = Schema.Struct({
 const TaskSummary = Schema.Struct({
   ...summaryHead("task"),
   ...lifecycle,
-  approval: Schema.optionalKey(RunApproval),
+  approval: Schema.optionalKey(TaskApproval),
   question: Schema.optionalKey(QuestionView),
   ...needsInput,
   ...summaryTail,
@@ -1337,8 +1346,25 @@ export const EnterOutputsResult = Schema.Struct({
 })
 export type EnterOutputsResult = typeof EnterOutputsResult.Type
 
-export const CancelResult = Schema.Literals(["cancelled", "notRunning", "notAsked"])
+const StopRefusal = Schema.Union([
+  Schema.TaggedStruct("Hidden", {}),
+  Schema.TaggedStruct("QuestionOpen", {}),
+])
+export type StopRefusal = typeof StopRefusal.Type
+
+const stopAsked = [
+  Schema.TaggedStruct("AwaitingApproval", { approval: ApprovalId }),
+  Schema.TaggedStruct("Refused", { reason: StopRefusal }),
+] as const
+
+export const CancelResult = Schema.Union([
+  Schema.Literals(["cancelled", "notRunning", "notAsked"]),
+  ...stopAsked,
+])
 export type CancelResult = typeof CancelResult.Type
+
+export const ResetResult = Schema.Union([Schema.Literal("reset"), ...stopAsked])
+export type ResetResult = typeof ResetResult.Type
 
 const StepTally = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
@@ -1574,12 +1600,6 @@ export class SettingsNotSaved extends Schema.TaggedError<SettingsNotSaved>()("Se
 const SessionError = UnknownSession
 const BlockError = Schema.Union([UnknownSession, UnknownBlock])
 const ClassError = Schema.Union([UnknownSession, UnknownBlock, WrongClass])
-const RefusedInInstructionModeError = Schema.Union([
-  UnknownSession,
-  UnknownBlock,
-  WrongClass,
-  InstructionModeOn,
-])
 const StartError = Schema.Union([
   UnknownSession,
   UnknownBlock,
@@ -2363,12 +2383,13 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
     ),
   },
   success: CancelResult,
-  error: RefusedInInstructionModeError,
+  error: StartError,
 }) {}
 
 export class ResetBlock extends Rpc.make("ResetBlock", {
   payload: block,
-  error: RefusedInInstructionModeError,
+  success: ResetResult,
+  error: StartError,
 }) {}
 
 export class ReloadFiles extends Rpc.make("ReloadFiles", {

@@ -7,6 +7,8 @@ import type {
   ApprovalId,
   BlockView,
   CancelResult,
+  ResetResult,
+  StopRefusal,
   DocumentView,
   EditedFiles,
   EngineClient,
@@ -457,7 +459,7 @@ const ask = (
           cancelled,
         )
       case "ResetBlock":
-        return Effect.as(engine.ResetBlock({ session, block }), undefined)
+        return Effect.map(engine.ResetBlock({ session, block }), wasReset)
       case "SetValues": {
         const long = valuesTooLong(request.values, request.parts)
         if (long !== undefined) return Effect.succeed(long)
@@ -639,8 +641,35 @@ function cancelled(result: CancelResult): string | undefined {
       return "It wasn't running, so nothing was cancelled."
     case "notAsked":
       return "It no longer asked that question, so nothing was cancelled."
+    default:
+      return heldBack(result, "stop")
+  }
+}
+
+const wasReset = (result: ResetResult): string | undefined =>
+  result === "reset" ? undefined : heldBack(result, "reset")
+
+function heldBack(result: Exclude<ResetResult, "reset">, verb: "stop" | "reset"): string {
+  switch (result._tag) {
+    case "AwaitingApproval":
+      return `It ${verb}s once you approve it.`
+    case "Refused":
+      return `It didn't ${verb}: ${whyHeldBack(result.reason)}`
     default: {
       const unhandled: never = result
+      throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+function whyHeldBack(reason: StopRefusal): string {
+  switch (reason._tag) {
+    case "Hidden":
+      return "it was hidden by then."
+    case "QuestionOpen":
+      return "the question it asks is waiting for your answer."
+    default: {
+      const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
     }
   }

@@ -4493,6 +4493,22 @@ describe("the window asking the engine for a block", () => {
       "It didn't run: the question you answered had changed or gone by then, so it asks again.",
     ],
     ["notRunning", { _tag: "CancelBlock" }, "It wasn't running, so nothing was cancelled."],
+    ["reset", { _tag: "ResetBlock" }, undefined],
+    [
+      { _tag: "AwaitingApproval", approval: "a-1" },
+      { _tag: "CancelBlock" },
+      "It stops once you approve it.",
+    ],
+    [
+      { _tag: "Refused", reason: { _tag: "Hidden" } },
+      { _tag: "ResetBlock" },
+      "It didn't reset: it was hidden by then.",
+    ],
+    [
+      { _tag: "Refused", reason: { _tag: "QuestionOpen" } },
+      { _tag: "CancelBlock" },
+      "It didn't stop: the question it asks is waiting for your answer.",
+    ],
     [
       "notAsked",
       { _tag: "CancelBlock", subject: "/work/s/infra" },

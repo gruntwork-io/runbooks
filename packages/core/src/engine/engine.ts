@@ -1523,13 +1523,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           cancelBlock: Effect.fn("Engine.cancelBlock")(function* ({ session, block, subject }) {
-            const { found } = yield* askedOf(session)
-            return yield* found.cancelBlock(block, subject)
+            const { origin, found } = yield* askedOf(session)
+            return yield* found.cancelBlock(block, origin, subject)
           }),
 
           resetBlock: Effect.fn("Engine.resetBlock")(function* ({ session, block }) {
-            const { found } = yield* askedOf(session)
-            return yield* found.resetBlock(block)
+            const { origin, found } = yield* askedOf(session)
+            return yield* found.resetBlock(block, origin)
           }),
 
           reloadFiles: Effect.fn("Engine.reloadFiles")(function* ({ session, block, hash }) {
