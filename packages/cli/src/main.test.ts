@@ -675,3 +675,76 @@ wait
     expect(run.folders()).toEqual([])
   }, 60_000)
 })
+
+describe("runbooks test in a terminal that is closed", () => {
+  const FIXTURE_TO_STOP = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/stop")
+
+  it("stops in order while a script writes to the terminal: its report says Cancelled, and no process and no folder is left", async () => {
+    const runbook = path.join(folder.path, "runbook")
+    const tmp = path.join(folder.path, "tmp")
+    const pidsFile = path.join(folder.path, "pids")
+    const cleaned = path.join(folder.path, "cleaned")
+    const reportFile = path.join(folder.path, "report.json")
+    mkdirSync(tmp)
+    cpSync(FIXTURE_TO_STOP, runbook, { recursive: true })
+    writeFileSync(
+      path.join(runbook, "scripts/sleeps.sh"),
+      `#!/bin/bash
+trap 'sleep 0.5; echo cleaned > "$CLEANED_FILE"; exit' TERM
+sleep 300 &
+echo "$$ $!" > "$PIDS_FILE"
+while :; do echo "still running"; sleep 0.01; done
+`,
+    )
+    let shown = ""
+    const cli = Bun.spawn(
+      [
+        process.execPath,
+        MAIN,
+        "test",
+        runbook,
+        "--verbose",
+        "--output",
+        "json",
+        "--output-file",
+        reportFile,
+      ],
+      {
+        env: {
+          PATH: process.env["PATH"],
+          HOME: folder.path,
+          TMPDIR: tmp,
+          BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+          PIDS_FILE: pidsFile,
+          CLEANED_FILE: cleaned,
+        },
+        terminal: { data: (_terminal, chunk) => (shown += Buffer.from(chunk).toString()) },
+      },
+    )
+    const pids = () =>
+      existsSync(pidsFile)
+        ? readFileSync(pidsFile, "utf8").trim().split(/\s+/u).filter(Boolean).map(Number)
+        : []
+    const alive = (pid: number) => {
+      const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
+      return /^[^Z\s]/u.test(ps.stdout)
+    }
+    try {
+      for (const by = Date.now() + 30_000; !shown.includes("still running"); await Bun.sleep(10))
+        if (Date.now() > by) throw new Error(`The script wrote nothing in 30 s: ${shown}`)
+      cli.terminal!.close()
+      expect(await cli.exited).toBe(EXIT.failure)
+      const report = Schema.decodeUnknownSync(TestReport)(
+        JSON.parse(readFileSync(reportFile, "utf8")),
+      )
+      expect(report.failure).toEqual({ _tag: "Cancelled" })
+      expect(readFileSync(cleaned, "utf8")).toBe("cleaned\n")
+      expect(pids()).toHaveLength(2)
+      expect(pids().filter(alive)).toEqual([])
+      expect(readdirSync(tmp)).toEqual([])
+    } finally {
+      if (cli.exitCode === null) cli.kill("SIGKILL")
+      for (const pid of pids().filter(alive)) process.kill(pid, "SIGKILL")
+    }
+  }, 60_000)
+})

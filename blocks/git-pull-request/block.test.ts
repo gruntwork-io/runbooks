@@ -226,6 +226,18 @@ describe("branchProblem", () => {
   })
 })
 
+describe("branchProblem's words about a part", () => {
+  it("name each kind of character nobody sees, and cut a long part", () => {
+    for (const at of [0x85, 0xad, 0x200b, 0x200d, 0x2028, 0x2066, 0x2800, 0xfeff, 0xe0041]) {
+      const named = `<U+${at.toString(16).toUpperCase().padStart(4, "0")}>`
+      const hidden = String.fromCodePoint(at)
+      expect(branchProblem(`a/.b${hidden}c`)).toBe(`its part .b${named}c starts with .`)
+      expect(branchProblem(`a/b${hidden}.lock`)).toBe(`its part b${named}.lock ends with .lock`)
+    }
+    expect(branchProblem(`.${"x".repeat(300)}`)).toBe(`its part .${"x".repeat(79)}… starts with .`)
+  })
+})
+
 describe("GitPullRequest's form", () => {
   it("names its fields for the provider's noun, PR for GitHub and MR for GitLab", () => {
     const names = (p: Partial<GitPullRequestProps>) =>
@@ -1312,6 +1324,18 @@ describe("GitPullRequest's run", () => {
       ])
     })
 
+    it("adds no full stop after words of the host that were cut", async () => {
+      const result = await run(
+        { provider: "github" },
+        {
+          repo: github(),
+          github: () => Effect.fail(new GitHubApiError({ status: 401, message: "a".repeat(201) })),
+        },
+        { values: { branchName: "add-vpc" } },
+      )
+      expect(result.failure).toContain(`: ${"a".repeat(200)}… Where Runbooks started, set a new `)
+    })
+
     it("says the same of GitLab's 403, and that a rate limit takes no more requests for now, naming no block", async () => {
       const onGitLab = (error: GitLabApiError) =>
         run(
@@ -1449,7 +1473,33 @@ describe("GitPullRequest's run", () => {
       }
     })
 
-    it("names no block for a token no block gave, and says to give the block another, nor for a failure that isn't the token's", async () => {
+    it("says of a refused push where the person's own token is set, and of the block env's to give the block another", async () => {
+      const push = () =>
+        Effect.fail(
+          new GitError({
+            command: "git push -u origin add-vpc",
+            stderr: "fatal: Authentication failed for 'https://github.com/acme/infra.git/'",
+            exitCode: 128,
+          }),
+        )
+      const pushed = (envSources: Record<string, string>) =>
+        run(
+          { provider: "github" },
+          { repo: github(), push },
+          { envSources, values: { branchName: "add-vpc" } },
+        )
+      const own = await pushed({})
+      const env = await pushed({ GITHUB_TOKEN: BLOCK_ENV })
+      expect(own.failure).toEndWith(
+        "GitHub at github.com refused the token in GITHUB_TOKEN, which is set where Runbooks started. Set a new one there. Then start Runbooks again and run this block again with Branch Name add-vpc.",
+      )
+      expect(env.failure).toEndWith(
+        "GitHub at github.com refused access with this block's token. Give this block a new GITHUB_TOKEN, then run this block again with Branch Name add-vpc.",
+      )
+      expect([own, env].map((r) => r.failedFor)).toEqual([undefined, undefined])
+    })
+
+    it("names no block for a token no block gave, and says where to set another, nor for a failure that isn't the token's", async () => {
       const ownToken = await Promise.all(
         [401, 403].map((status) =>
           run(
@@ -1460,10 +1510,24 @@ describe("GitPullRequest's run", () => {
         ),
       )
       expect(ownToken.map((r) => r.failure)).toEqual([
+        "GitHub at github.com refused the token, so the pull request was not opened: Bad credentials. Where Runbooks started, set a new GITHUB_TOKEN. Then start Runbooks again and run this block again with Branch Name add-vpc.",
+        "GitHub at github.com refused the request, so the pull request was not opened: the token may not open one in acme/infra, or lacks a permission or scope it needs. GitHub said: Bad credentials. Where Runbooks started, set a GITHUB_TOKEN that may. Then start Runbooks again and run this block again with Branch Name add-vpc.",
+      ])
+      expect(ownToken.map((r) => r.failedFor)).toEqual([undefined, undefined])
+      const fromEnv = await Promise.all(
+        [401, 403].map((status) =>
+          run(
+            { provider: "github" },
+            { repo: github(), github: refusing(status) },
+            { envSources: { GITHUB_TOKEN: BLOCK_ENV }, values: { branchName: "add-vpc" } },
+          ),
+        ),
+      )
+      expect(fromEnv.map((r) => r.failure)).toEqual([
         "GitHub at github.com refused the token, so the pull request was not opened: Bad credentials. Give this block a new GITHUB_TOKEN, then run it again with Branch Name add-vpc.",
         "GitHub at github.com refused the request, so the pull request was not opened: the token may not open one in acme/infra, or lacks a permission or scope it needs. GitHub said: Bad credentials. Give this block a GITHUB_TOKEN that may, then run it again with Branch Name add-vpc.",
       ])
-      expect(ownToken.map((r) => r.failedFor)).toEqual([undefined, undefined])
+      expect(fromEnv.map((r) => r.failedFor)).toEqual([undefined, undefined])
       const notFound = await run(
         { provider: "github" },
         { repo: github(), github: refusing(404) },
@@ -1596,7 +1660,7 @@ describe("GitPullRequest's run", () => {
     )
     const neither = await run({}, { repo: corp }, { env: { GITLAB_TOKEN: GITLAB } })
     expect(neither.failure).toBe(
-      "Neither token is for git.acme.dev, the host of this repository's origin: GITHUB_TOKEN is for github.com, and GITLAB_TOKEN is for gitlab.com. Give this block a token for git.acme.dev, with GITHUB_HOST=git.acme.dev or GITLAB_HOST=git.acme.dev, then run it again.",
+      "Neither token is for git.acme.dev, the host of this repository's origin: GITHUB_TOKEN is for github.com, and GITLAB_TOKEN is for gitlab.com. If git.acme.dev is a GitHub Enterprise server, give this block a token for it, with GITHUB_HOST=git.acme.dev, or if it is a self-managed GitLab, with GITLAB_HOST=git.acme.dev, then run it again.",
     )
     const nowhere = await run(
       {},
@@ -2020,6 +2084,21 @@ describe("GitPullRequest's run", () => {
       "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks could not look it up, so this block has no outputs: Bad Gateway. Run this block again with Branch Name add-vpc to look again. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
     ])
     expect(result.outputs).toEqual({})
+  })
+
+  it("adds no full stop after the words of a failed lookup that were cut", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        github: alreadyThere,
+        open: () => Effect.fail(new GitHubApiError({ status: 502, message: "a".repeat(201) })),
+      },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.warnings.join()).toContain(
+      `: ${"a".repeat(200)}… Run this block again with Branch Name add-vpc to look again.`,
+    )
   })
 
   it("says it left the repository on the branch it pushed, after its warning, when the request already open isn't adopted, whether none was found or the lookup failed", async () => {
@@ -2562,11 +2641,14 @@ describe("GitPullRequest's run", () => {
     )
   })
 
+  const SWITCH_BRANCHES = ["a;b", "a|b", "a&b", "a$(b)", "a`b`", "a'b;b", "#b"]
+  const SWITCH_MS_PER_BRANCH = 2_000
+
   for (const shell of PASTE_SHELLS)
     it.skipIf(spawnSync("sh", ["-c", `command -v ${shell}`]).status !== 0)(
       `gives a command that runs git switch alone, with the branch as one word, in ${shell}`,
       async () => {
-        for (const branch of ["a;b", "a|b", "a&b", "a$(b)", "a`b`", "a'b;b", "#b"]) {
+        for (const branch of SWITCH_BRANCHES) {
           const failure = await branchThereFailure(branch)
           const command = /in the repository \((git switch .*)\), then run/.exec(failure)?.[1]
           const home = mkdtempSync(join(tmpdir(), "git-switch-"))
@@ -2595,6 +2677,7 @@ describe("GitPullRequest's run", () => {
           }
         }
       },
+      SWITCH_BRANCHES.length * SWITCH_MS_PER_BRANCH,
     )
 
   it("gives no command for a branch that holds a character nobody sees, and shows each by its code point", async () => {

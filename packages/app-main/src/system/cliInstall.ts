@@ -298,12 +298,18 @@ export async function checkCliInstall(host: CliHost): Promise<CliInstallStatus> 
   }
 }
 
-/** Only the PATH edit failed: runbooks.cmd was already written, or removed. */
 export class PathStepFailed extends Error {
+  readonly launcher: "written" | "removed" | "absent"
   readonly pathMayHaveChanged: boolean
 
-  constructor(message: string, pathMayHaveChanged: boolean, options?: ErrorOptions) {
+  constructor(
+    message: string,
+    launcher: PathStepFailed["launcher"],
+    pathMayHaveChanged: boolean,
+    options?: ErrorOptions,
+  ) {
     super(message, options)
+    this.launcher = launcher
     this.pathMayHaveChanged = pathMayHaveChanged
   }
 }
@@ -349,7 +355,7 @@ async function installWindows(
       ? `Runbooks can't tell whether that folder was added to your user PATH: ${reason}. Try again, or look yourself: open "Edit environment variables for your account" from the Start menu, and add ${installDir} to Path if it isn't there. Then open a new terminal.`
       : `that folder could not be added to your user PATH: ${reason}. Nothing in your PATH was changed. To add it yourself, open "Edit environment variables for your account" from the Start menu, add ${installDir} to Path, and open a new terminal.`
     const message = `runbooks.cmd was written to ${installDir}, but ${outcome}`
-    throw new PathStepFailed(message, unsure, { cause: error })
+    throw new PathStepFailed(message, "written", unsure, { cause: error })
   }
 
   return { ok: true as const, symlinkPath: launcherPath }
@@ -386,8 +392,11 @@ async function uninstallWindows(
     const outcome = unsure
       ? `Runbooks can't tell whether ${installDir} was taken out of your user PATH: ${reason}. Look yourself: open "Edit environment variables for your account" from the Start menu, and take ${installDir} out of Path if it is there.`
       : `${installDir} could not be taken out of your user PATH: ${reason}. Nothing in your PATH was changed. If it is there, you can take it out yourself: open "Edit environment variables for your account" from the Start menu.`
-    const message = `The 'runbooks' command is removed, but ${outcome}`
-    throw new PathStepFailed(message, unsure, { cause: error })
+    const start = removed
+      ? "The 'runbooks' command is removed, but"
+      : "There was no 'runbooks' command to remove, and"
+    const launcher = removed ? "removed" : "absent"
+    throw new PathStepFailed(`${start} ${outcome}`, launcher, unsure, { cause: error })
   }
 
   return { ok: true as const, removed }

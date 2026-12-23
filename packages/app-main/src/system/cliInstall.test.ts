@@ -796,6 +796,22 @@ describe("the Windows command and the user PATH", () => {
     expect(fs.existsSync(launcher)).toBe(false)
   })
 
+  it("says there was no command to remove when the folder could not be taken out", async () => {
+    const { host, folder } = windowsHost()
+
+    expect((await rejection(uninstallCli(host))).message).toBe(
+      `There was no 'runbooks' command to remove, and ${folder} could not be taken out of your user PATH: PowerShell could not start. Nothing in your PATH was changed. If it is there, you can take it out yourself: open "Edit environment variables for your account" from the Start menu.`,
+    )
+  })
+
+  it("says there was no command to remove when nobody knows whether the folder was taken out", async () => {
+    const { host, folder } = windowsHost()
+
+    expect((await rejection(uninstallCli(host, stopped))).message).toBe(
+      `There was no 'runbooks' command to remove, and Runbooks can't tell whether ${folder} was taken out of your user PATH: PowerShell was stopped before it finished. Look yourself: open "Edit environment variables for your account" from the Start menu, and take ${folder} out of Path if it is there.`,
+    )
+  })
+
   it.skipIf(isWindows)(
     "has PowerShell add the folder to the person's PATH, then take it out",
     async () => {

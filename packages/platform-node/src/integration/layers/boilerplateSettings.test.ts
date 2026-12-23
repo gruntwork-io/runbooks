@@ -1035,6 +1035,34 @@ describe("an unquoted default, as the form starts with it", () => {
     })
 })
 
+const UNQUOTED_ACTIONS = [
+  "{{ .N }}",
+  "{{ .N | default 'x' }}",
+  '{{ .N | default "x" }}',
+  `{{ .N | replaceAll "b" "it's" }}`,
+  '{{ regexReplaceAll "\\\\d" .N "" }}',
+  '{{ eq .N "a: b" }}',
+]
+
+describe("the copy an error gives of a `{{ }}` with no quotes", () => {
+  for (const action of UNQUOTED_ACTIONS)
+    it(`${action}: put in its place, it loads and renders what the action does`, () => {
+      const configWith = (line: string) =>
+        `variables:\n  - name: Value\n    ${line}\n  - name: N\n    default: abc\n`
+      const refused = readBoilerplateFile("boilerplate.yml", configWith(`default: ${action}`))
+      const message = Result.isFailure(refused) ? refused.failure[0].message : ""
+      const config = configWith(/, as `(default: .*)`\.$/.exec(message)?.[1] ?? "")
+      expect(startOf(config)).toBe(action)
+      const dir = template({ "boilerplate.yml": config, "out.txt": `{{ .Value }}\n${action}` })
+      expect(rendered(dir)).toBe(true)
+      const [value, direct] = readFileSync(
+        path.join(folder, `cli-${path.basename(dir)}`, "out.txt"),
+        "utf8",
+      ).split("\n")
+      expect(value).toBe(direct)
+    })
+})
+
 const AS_GO_YAML_READS = [
   [
     "a ] at the first column",

@@ -983,6 +983,14 @@ describe("a block's frame, as the engine has the block", () => {
     ])
   })
 
+  it.each([
+    ['[data-status="Running"]', "text-info"],
+    ['[data-status="Done"]', "text-success"],
+    ['[data-status="Done"][data-outcome="warning"]', "text-warning"],
+  ])("colours the status line of a block with %s as %s", (state, tone) => {
+    expect(appliedBy(`.block${state} > .block-status`).trim()).toBe(`@apply ${tone};`)
+  })
+
   it("says a block cancelled after a done run gives that run's outputs to the blocks that read it, and may have changed things", () => {
     const cancelled = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
     const shown = (fields: Record<string, unknown>) =>

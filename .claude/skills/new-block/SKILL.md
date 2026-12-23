@@ -64,6 +64,8 @@ Each file a block may have, and the block that shows it best:
 
 A task's buttons take their words from its `labels` (`TaskLabels` in `blocks/core/contract.ts`): `run` and `running` where "Run" doesn't say what it does (`running` ends in no dots: the window adds them), `done`, `warning` and `failure` where its status line should say more than "Done", "Done, with warnings" or the failure's message, and `reset` for a button that sends the engine's reset once a run has ended, as Command's "Reset" and GitClone's "Clone again". The window draws a reset only where the block names one; with none, only an agent or the CLI can reset it. Name one where a person needs to start over, and always for a task with `staysDone`: once it passes it offers no run until a reset, so without one its person has no way back. "every task a pass leaves done" in `blocks/index.test.ts` fails a task in your testdata that stays done and names none.
 
+The window shows the prop your `messages.failure` names, else your `labels.failure`, only for a `TaskFailed` that has an `exitCode` or `verdict: true`. For any other it shows the error's `message`, as the block didn't get to do its work. Set `verdict: true` when a run with no exit code did its work and the answer is a fail, as `blocks/prerequisites/check.ts` does.
+
 Check:
 
 ```bash
@@ -168,6 +170,7 @@ Skip this step for any other class.
 
 - Its `provider` is served one of two ways. A plugin from gruntwork-io/runbooks-plugins speaks the credential protocol (`plugin/credential.schema.json`, `plugin/base.schema.json`; the client is `packages/core/src/credential/plugin.ts`): its binary is pinned in `resources/plugins.lock` by `just bump-plugins <version>`, and the block adds `blocks/<name>/fake.ts` and its line in `blocks/fakes.ts`, which a run from source signs in against with `RUNBOOKS_FAKE_CREDENTIALS=1`. An in-process provider adds `blocks/<name>/inProcess.ts` (`InProcessForms` in `packages/core/src/credential/inProcess.ts`) and its line in `blocks/inProcess.ts`.
 - A sign-in block reads its text props with `given` or `givenOf` (`blocks/core/given.ts`) and its `detectCredentials` with `detectSources` (`packages/core/src/credential/detectSources.ts`): `blocks/index.test.ts` holds it to both.
+- A sign-in that gives one value under several of its `envNames`, such as `AWS_REGION` and `AWS_DEFAULT_REGION`, declares those names as a group in `envGroups`, so that a block that sets one of them sets them all (`blocks/aws-auth/block.ts`).
 - Does the provider use a login already on this computer as the block opens, with nothing to detect? If so, set `alwaysFindsSignIns`, so the trust notice says so.
 - The credential blocks stay consistent: AGENTS.md says a change to one is weighed for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/`. A new one is weighed against all of them: its methods, detection sources, pins, outputs and words match theirs unless the PR says why not. They share the auth view (`packages/app-renderer/src/authView.tsx`), the lifecycle (`packages/core/src/credential/lifecycle.ts`) and the engine's state machine for it (`packages/core/src/engine/credentialMachine.ts`).
 

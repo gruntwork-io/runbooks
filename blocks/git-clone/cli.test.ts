@@ -316,6 +316,39 @@ describe("runbooks test, on a clone the run's token isn't for", () => {
       await host.close()
     }
   })
+
+  it("says of the person's own refused token the variable it is in and where it is set, and not the token", async () => {
+    const host = await refusingHost()
+    try {
+      const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
+      nodeFs.writeFileSync(
+        nodePath.join(home, ".gitconfig"),
+        `[http]\n\tsslCAInfo = ${nodePath.join(TLS, "ca.pem")}\n`,
+      )
+      const runbook = nodeFs.mkdtempSync(nodePath.join(folder, "own-token-"))
+      nodeFs.writeFileSync(
+        nodePath.join(runbook, "runbook.mdx"),
+        `# Clone\n\n<GitClone id="clone" title="Clone" prefilledUrl="https://${host.forge}/acme/infra.git" />\n`,
+      )
+      nodeFs.writeFileSync(
+        nodePath.join(runbook, "runbook_test.yml"),
+        "version: 1\nsettings:\n  use_temp_working_dir: true\ntests:\n  - name: clone\n    steps:\n      - block: clone\n        expect: success\n",
+      )
+
+      const { code, out } = await runbooksTest(runbook, {
+        home,
+        env: [`GITHUB_TOKEN=${TOKEN}`, `GITHUB_HOST=${host.forge}`],
+      })
+      expect(out).toContain(
+        `GitHub at ${host.forge} refused the token in GITHUB_TOKEN, which is set where Runbooks started.`,
+      )
+      expect(out).not.toContain(TOKEN)
+      expect(code).not.toBe(0)
+      expect(host.authorizations).toContain(`Basic ${btoa(`x-access-token:${TOKEN}`)}`)
+    } finally {
+      await host.close()
+    }
+  })
 })
 
 describe("runbooks test, adopting a checkout whose own config is hostile", () => {

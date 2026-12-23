@@ -33,6 +33,9 @@ import { cn } from "./cn.ts"
 import { ignoreStillPointer } from "./still-pointer.ts"
 import { DialogDescription, DialogHeader, DialogTitle } from "./dialog.tsx"
 
+/** No row's value: cmdk trims each one. An empty value would highlight the first row. */
+const NO_ROW = " "
+
 function CommandRoot({ className, ...props }: React.ComponentProps<typeof CommandPrimitive>) {
   return (
     <CommandPrimitive
@@ -180,4 +183,5 @@ export {
   CommandItem,
   CommandShortcut,
   CommandSeparator,
+  NO_ROW,
 }

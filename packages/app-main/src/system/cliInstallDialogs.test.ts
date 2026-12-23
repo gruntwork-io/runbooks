@@ -132,10 +132,17 @@ describe("uninstalling the runbooks command", () => {
 describe("a failed PATH edit on Windows", () => {
   const AS_IT_WAS = true
   const UNKNOWN = false
+  const THERE = true
+  const NOT_THERE = false
 
-  async function boxAfter(action: "install" | "uninstall", pathUnchanged: boolean) {
+  async function boxAfter(action: "install" | "uninstall", pathUnchanged: boolean, there: boolean) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-path-edit-"))
     try {
+      if (there) {
+        const folder = path.join(tmp, "Runbooks", "bin")
+        fs.mkdirSync(folder, { recursive: true })
+        fs.writeFileSync(path.join(folder, "runbooks.cmd"), "")
+      }
       const failing = () => Promise.reject(new PathNotEdited("No reason", pathUnchanged))
       const { shown, dialogs } = showing({
         host: { ...PACKAGED, platform: "win32", env: { LOCALAPPDATA: tmp } },
@@ -156,31 +163,49 @@ describe("a failed PATH edit on Windows", () => {
     [
       "install",
       AS_IT_WAS,
+      NOT_THERE,
       "The runbooks command wasn't installed.",
       `runbooks.cmd was written to <folder>, but that folder could not be added to your user PATH: No reason. Nothing in your PATH was changed. To add it yourself, ${EDIT}, add <folder> to Path, and open a new terminal.`,
     ],
     [
       "install",
       UNKNOWN,
+      NOT_THERE,
       "The runbooks command may not be installed.",
       `runbooks.cmd was written to <folder>, but Runbooks can't tell whether that folder was added to your user PATH: No reason. Try again, or look yourself: ${EDIT}, and add <folder> to Path if it isn't there. Then open a new terminal.`,
     ],
     [
       "uninstall",
       AS_IT_WAS,
+      THERE,
       "The runbooks command is removed, but your PATH wasn't changed.",
       `The 'runbooks' command is removed, but <folder> could not be taken out of your user PATH: No reason. Nothing in your PATH was changed. If it is there, you can take it out yourself: ${EDIT}.`,
     ],
     [
       "uninstall",
       UNKNOWN,
+      THERE,
       "The runbooks command is removed, but its folder may still be on your PATH.",
       `The 'runbooks' command is removed, but Runbooks can't tell whether <folder> was taken out of your user PATH: No reason. Look yourself: ${EDIT}, and take <folder> out of Path if it is there.`,
     ],
+    [
+      "uninstall",
+      AS_IT_WAS,
+      NOT_THERE,
+      "The runbooks command isn't installed, and your PATH wasn't changed.",
+      `There was no 'runbooks' command to remove, and <folder> could not be taken out of your user PATH: No reason. Nothing in your PATH was changed. If it is there, you can take it out yourself: ${EDIT}.`,
+    ],
+    [
+      "uninstall",
+      UNKNOWN,
+      NOT_THERE,
+      "The runbooks command isn't installed, but its folder may still be on your PATH.",
+      `There was no 'runbooks' command to remove, and Runbooks can't tell whether <folder> was taken out of your user PATH: No reason. Look yourself: ${EDIT}, and take <folder> out of Path if it is there.`,
+    ],
   ] as const)(
-    "titles the %s box for what is known (PATH as it was: %p)",
-    async (action, pathUnchanged, title, text) => {
-      expect(await boxAfter(action, pathUnchanged)).toEqual([`error: ${title}\n${text}`])
+    "titles the %s box for what is known (PATH as it was: %p, command there: %p)",
+    async (action, pathUnchanged, there, title, text) => {
+      expect(await boxAfter(action, pathUnchanged, there)).toEqual([`error: ${title}\n${text}`])
     },
   )
 })

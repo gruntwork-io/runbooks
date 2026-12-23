@@ -127,6 +127,13 @@ describe("rateLimitText", () => {
       expect(rateLimitText(other, "GitHub at github.com", "Check again")).toBeUndefined()
   })
 
+  it("adds no full stop after words it cut", () => {
+    const long = new GitHubApiError({ status: 429, message: "a".repeat(201), rateLimited: true })
+    expect(rateLimitText(long, "GitHub at github.com", "Check again")).toBe(
+      `GitHub at github.com takes no more requests for now: ${"a".repeat(200)}… Wait, then Check again.`,
+    )
+  })
+
   it("says about how long to wait when the forge's headers did: under a minute, minutes up to an hour rounded up, then hours", () => {
     const waits = [
       undefined,

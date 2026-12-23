@@ -10,10 +10,10 @@ diff --git a/blocks/index.ts b/blocks/index.ts
 +export { toyAuth as ToyAuth } from "./toy-auth/block.ts"
 diff --git a/blocks/toy-auth/block.ts b/blocks/toy-auth/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6bf8087d3c8cfeaaa77593fac4d682608ef54d48
+index 0000000000000000000000000000000000000000..023ad8146a95902e044cef2191044f090c82c4cf
 --- /dev/null
 +++ b/blocks/toy-auth/block.ts
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,63 @@
 +/**
 + * ToyAuth: the baseline gate's credential block (baseline/gate/toyBlock.ts),
 + * added in this folder, its registry line and its provider's line in
@@ -24,31 +24,53 @@ index 0000000000000000000000000000000000000000..6bf8087d3c8cfeaaa77593fac4d68260
 + * toy shows. It names the in-process provider `toy` (./inProcess.ts),
 + * which reaches no network and holds no real credential: it takes a token
 + * from TOY_TOKEN at face value, and gives it to a block that names this
-+ * one in `envFrom` as TOY_TOKEN. It has no view of its own: the credential
-+ * class's view draws it.
++ * one in `envFrom` as TOY_TOKEN, with who it signed in as in TOY_USER. It
++ * has no view of its own: the credential class's view draws it.
 + */
 +import { Option, Schema } from "effect"
 +import { defineCredential } from "@runbooks/blocks-core/contract"
++import { givenOf } from "@runbooks/blocks-core/given"
++import {
++  detectFrom,
++  detectSources,
++  sourceBlocks,
++  sourceIssues,
++} from "@runbooks/core/credential/detectSources"
++
++const DEFAULT_SOURCES = ["env"] as const
++
++const ToyAuthProps = Schema.Struct({
++  user: Schema.optionalKey(
++    Schema.String.annotate({ description: "Who the toy signs in as.", default: "toy" }),
++  ),
++  detectCredentials: Schema.optionalKey(
++    detectSources([]).annotate({
++      description:
++        'Where the block looks for a token, in order: `"env"`, `TOY_TOKEN`; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
++      default: DEFAULT_SOURCES,
++    }),
++  ),
++}).check(Schema.makeFilter(sourceIssues))
 +
 +export const toyAuth = defineCredential({
 +  name: "ToyAuth",
 +  since: "0.1.0",
 +  class: "credential",
-+  props: Schema.Struct({}),
++  props: ToyAuthProps,
 +  children: { kind: "none" },
-+  references: {},
++  references: { detectCredentials: sourceBlocks },
 +  runbookFiles: () => [],
 +  provides: ["env"],
 +  effects: [],
 +  scope: "toy",
 +  provider: "toy",
-+  envNames: ["TOY_TOKEN"],
-+  outputs: () => ({}),
-+  request: () => ({
-+    detect: [{ kind: "env", prefix: Option.none() }],
++  envNames: ["TOY_TOKEN", "TOY_USER"],
++  outputs: () => ({ TOY_USER: { sensitive: false } }),
++  request: (p) => ({
++    detect: detectFrom(p.detectCredentials ?? DEFAULT_SOURCES),
 +    pins: {},
 +    requirements: [],
-+    settings: {},
++    settings: givenOf({ user: p.user }),
 +    methods: Option.none(),
 +    defaultMethod: Option.none(),
 +    methodDefaults: {},
@@ -57,10 +79,22 @@ index 0000000000000000000000000000000000000000..6bf8087d3c8cfeaaa77593fac4d68260
 +})
 diff --git a/blocks/toy-auth/configErrors.dropped.txt b/blocks/toy-auth/configErrors.dropped.txt
 new file mode 100644
-index 0000000000000000000000000000000000000000..b473fcdfc926778766ed116638d7fe3b80d5439a
+index 0000000000000000000000000000000000000000..0b999e90f49a0fbd122710e83bf514d5792721f8
 --- /dev/null
 +++ b/blocks/toy-auth/configErrors.dropped.txt
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,30 @@
++ToyAuth own user HTTPS
++ToyAuth own user HTTPS titled
++ToyAuth own user http
++ToyAuth own user http titled
++ToyAuth own user httpTemplateLong
++ToyAuth own user httpTemplateLong titled
++ToyAuth own user httpTemplateMarked
++ToyAuth own user httpTemplateMarked titled
++ToyAuth own user long
++ToyAuth own user long titled
++ToyAuth own user text
++ToyAuth own user text titled
 +ToyAuth shared description HTTPS
 +ToyAuth shared description HTTPS titled
 +ToyAuth shared description http
@@ -81,10 +115,10 @@ index 0000000000000000000000000000000000000000..b473fcdfc926778766ed116638d7fe3b
 +ToyAuth shared title text
 diff --git a/blocks/toy-auth/docs.mdx b/blocks/toy-auth/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c285ea106766d4995795d4aa3ab3b7575482a69a
+index 0000000000000000000000000000000000000000..1ca33ba8f0132175ee74c174936dd35bc56e99fb
 --- /dev/null
 +++ b/blocks/toy-auth/docs.mdx
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,31 @@
 +---
 +title: <ToyAuth>
 +---
@@ -92,12 +126,12 @@ index 0000000000000000000000000000000000000000..c285ea106766d4995795d4aa3ab3b757
 +The `<ToyAuth>` block is the baseline gate's own credential block. It is never shipped: the gate adds it, checks that the app, `runbooks test` and `runbooks mcp` run it, and takes it out again.
 +
 +```mdx
-+<ToyAuth id="toy" title="Sign in to the toy" />
++<ToyAuth id="toy" title="Sign in to the toy" user="someone" />
 +
-+<Command id="use" envFrom={["toy"]} command={`test -n "$TOY_TOKEN"`} />
++<Command id="use" envFrom={["toy"]} command={`test -n "$TOY_TOKEN" && test "$TOY_USER" = "someone"`} />
 +```
 +
-+Its provider, `toy`, runs in the app and reaches no network. It finds a token in `TOY_TOKEN` and takes it as it is. It offers no way to sign in: with no token found, the block waits. A block that names it in `envFrom` gets the token as `TOY_TOKEN`.
++Its provider, `toy`, runs in the app and reaches no network. It finds a token in `TOY_TOKEN` and takes it as it is. It offers no way to sign in: with no token found, the block waits. A block that names it in `envFrom` gets the token as `TOY_TOKEN`, and who it signed in as in `TOY_USER`. `TOY_USER` is also the block's output.
 +
 +## Props
 +
@@ -106,6 +140,8 @@ index 0000000000000000000000000000000000000000..c285ea106766d4995795d4aa3ab3b757
 +| Prop | Type | Required | Default | Shown | Description |
 +| --- | --- | --- | --- | --- | --- |
 +| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `user` | `string` | No | `"toy"` | No | Who the toy signs in as. |
++| `detectCredentials` | `false \| ("env" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env"]` | No | Where the block looks for a token, in order: `"env"`, `TOY_TOKEN`; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
 +| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 +| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 +| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
@@ -116,18 +152,19 @@ index 0000000000000000000000000000000000000000..c285ea106766d4995795d4aa3ab3b757
 +{/* End of the props table. */}
 diff --git a/blocks/toy-auth/inProcess.ts b/blocks/toy-auth/inProcess.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e547e99c97779c84bf4850c4e62361dbd194311
+index 0000000000000000000000000000000000000000..25f098f036d05dd1d81fddb3839bf807fd197630
 --- /dev/null
 +++ b/blocks/toy-auth/inProcess.ts
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,96 @@
 +/**
 + * ToyAuth's `toy` provider, served in process (`blocks/inProcess.ts`). It
 + * reaches no network and holds no real credential: it finds a token in
-+ * TOY_TOKEN, takes it at face value, and gives it to a run as TOY_TOKEN.
++ * TOY_TOKEN, takes it at face value, and gives it to a run as TOY_TOKEN, with
++ * who it signed in as in TOY_USER, which is an output too.
 + * It offers no sign-in method, which the engine and the view take: with no
 + * token found, the block waits.
 + */
-+import { Effect, Option, type Redacted, Ref, Stream } from "effect"
++import { Effect, Option, Redacted, Ref, Stream } from "effect"
 +import { CredentialError } from "@runbooks/blocks-core/contract"
 +import type { InProcessForms, InProcessProvider } from "@runbooks/core/credential/inProcess"
 +import type { CredentialProvider, Identity } from "@runbooks/core/credential/provider"
@@ -135,33 +172,35 @@ index 0000000000000000000000000000000000000000..5e547e99c97779c84bf4850c4e62361d
 +/** The variable it reads and the run gets. */
 +const NAME = "TOY_TOKEN"
 +
-+/** Who a toy token signs in as, found in the environment. */
-+const IDENTITY: Identity = { principal: "toy", kind: "user", method: "env", targets: {} }
++/** Who it signed in as, for the run and the block's output. */
++const USER = "TOY_USER"
 +
 +const notSignedIn = new CredentialError({ kind: "notSignedIn", message: "Not signed in." })
 +
 +const toyProvider: InProcessProvider = (config) =>
 +  Effect.gen(function* () {
 +    const token = yield* Ref.make(Option.none<Redacted.Redacted<string>>())
++    const principal = config.settings["user"] ?? "toy"
++    const identity: Identity = { principal, kind: "user", method: "env", targets: {} }
 +    const provider: CredentialProvider = {
 +      describe: Effect.succeed({
 +        methods: [],
 +        levels: [],
 +        sources: [],
 +        requirements: [],
-+        names: [NAME],
++        names: [NAME, USER],
 +      }),
-+      // An env source only: the engine gives a block's values only to resume
-+      // a login, and detects afresh when they find none.
 +      detect: (sources) =>
 +        Effect.gen(function* () {
 +          for (const source of sources) {
-+            if (source.kind !== "env") continue
-+            const prefix = Option.getOrElse(source.prefix, () => "")
-+            const value = config.environment.get(`${prefix}${NAME}`)
++            if (source.kind === "named") continue
++            const value =
++              source.kind === "values"
++                ? source.values[NAME]?.value
++                : config.environment.get(`${Option.getOrElse(source.prefix, () => "")}${NAME}`)
 +            if (value === undefined) continue
 +            yield* Ref.set(token, Option.some(value))
-+            return Option.some({ identity: IDENTITY, source: "env" })
++            return Option.some({ identity, source: source.kind === "values" ? source.from : "env" })
 +          }
 +          return Option.none()
 +        }),
@@ -176,7 +215,7 @@ index 0000000000000000000000000000000000000000..5e547e99c97779c84bf4850c4e62361d
 +      select: () =>
 +        Ref.get(token).pipe(
 +          Effect.flatMap((held) =>
-+            Option.isSome(held) ? Effect.succeed(IDENTITY) : Effect.fail(notSignedIn),
++            Option.isSome(held) ? Effect.succeed(identity) : Effect.fail(notSignedIn),
 +          ),
 +        ),
 +      env: Ref.get(token).pipe(
@@ -185,6 +224,13 @@ index 0000000000000000000000000000000000000000..5e547e99c97779c84bf4850c4e62361d
 +            ? Effect.succeed({
 +                values: [
 +                  { name: NAME, value: held.value, sensitive: true, to: ["env"], file: false },
++                  {
++                    name: USER,
++                    value: Redacted.make(principal),
++                    sensitive: false,
++                    to: ["env", "output"],
++                    file: false,
++                  },
 +                ],
 +                expiresAt: Option.none(),
 +              })
@@ -208,20 +254,20 @@ index 0000000000000000000000000000000000000000..5e547e99c97779c84bf4850c4e62361d
 +} satisfies InProcessForms<never>
 diff --git a/blocks/toy-auth/testdata/signs-in/runbook.mdx b/blocks/toy-auth/testdata/signs-in/runbook.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f3b1f62159a667cb0fb04cf99b276c69e1da6ea
+index 0000000000000000000000000000000000000000..e6b82d196523f40f16d0ff2469fe84c03bde8d9a
 --- /dev/null
 +++ b/blocks/toy-auth/testdata/signs-in/runbook.mdx
 @@ -0,0 +1,11 @@
 +# ToyAuth
 +
-+The baseline gate's credential block. `use` waits for `toy` to sign in, and gets its token through `envFrom`. Its script spells the token in two pieces, so the token itself is nowhere in this runbook.
++The baseline gate's credential block. `use` waits for `toy` to sign in, and gets its token and its user through `envFrom`. Its script spells the token in two pieces, so the token itself is nowhere in this runbook.
 +
-+<ToyAuth id="toy" title="Sign in to the toy" />
++<ToyAuth id="toy" title="Sign in to the toy" user="toy-user" />
 +
 +<Command
 +  id="use"
 +  envFrom={["toy"]}
-+  command={`test "$TOY_TOKEN" = "toy-""token-0001" || exit 7`}
++  command={`test "$TOY_TOKEN" = "toy-""token-0001" || exit 7; test "$TOY_USER" = "toy-user" || exit 8`}
 +/>
 diff --git a/blocks/toy-auth/testdata/signs-in/runbook_test.yml b/blocks/toy-auth/testdata/signs-in/runbook_test.yml
 new file mode 100644

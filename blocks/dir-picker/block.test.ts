@@ -1042,7 +1042,7 @@ describe("DirPicker", () => {
       expect(found(runbook)).toEqual([
         [
           "unknownProp",
-          '<DirPicker> has no `gitCloneId` prop, so it is ignored. With `repository="repo"` in its place, <DirPicker> has this error: set `rootDir` or `repository`, not both: `repository` makes the block wait for that block\'s repository',
+          '<DirPicker> has no `gitCloneId` prop, so it is ignored. With `repository="repo"` in its place, <DirPicker> has this error: set `rootDir` or `repository`, not both: `repository` makes the block wait for that block\'s repository.',
           undefined,
         ],
       ])

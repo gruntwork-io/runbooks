@@ -2180,6 +2180,28 @@ describe("the project after Google Sign-In", () => {
     expect(asCredential(after).credential?._tag).toBe("ChoosingTarget")
   })
 
+  it("changes from None to a typed project and back, and holds None as the current choice in between", async () => {
+    const [first, typed, last] = await trusted(BLOCK, (s) =>
+      Effect.gen(function* () {
+        const change = () => act(s, "google", { _tag: "ChangeTarget", level: "project" })
+        yield* atProjects(s)
+        yield* choose(s, null)
+        yield* once(s, "google", "Ready")
+        yield* change()
+        const asked = yield* once(s, "google", "ChoosingTarget")
+        yield* choose(s, "flaky-9999")
+        const other = yield* once(s, "google", "Ready")
+        yield* change()
+        yield* once(s, "google", "ChoosingTarget")
+        yield* choose(s, null)
+        return [asked, other, yield* once(s, "google", "Ready")] as const
+      }),
+    )
+    expect(first.credential).toMatchObject({ current: null })
+    expect(typed.outputs).toEqual(shown(projectOutputs("flaky-9999", "")))
+    expect(last.outputs).toEqual(shown({ ...userOutputs, GOOGLE_CLOUD_PROJECT_NAME: "" }))
+  })
+
   it("asks nothing where the block pins the project", async () => {
     const { ready, methods } = await trusted(
       BLOCK.replace(" />", ' project="fake-project-dev" />'),

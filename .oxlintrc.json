@@ -893,6 +893,14 @@
           {
             "property": "trim",
             "message": "A plugin trims as Rust does, and String.trim doesn't: it removes U+FEFF and keeps U+0085. Use given, givenOf or trimLikeRust from @runbooks/blocks-core/given."
+          },
+          {
+            "property": "trimStart",
+            "message": "A plugin trims as Rust does, and String.trim doesn't: it removes U+FEFF and keeps U+0085. Use given, givenOf or trimLikeRust from @runbooks/blocks-core/given."
+          },
+          {
+            "property": "trimEnd",
+            "message": "A plugin trims as Rust does, and String.trim doesn't: it removes U+FEFF and keeps U+0085. Use given, givenOf or trimLikeRust from @runbooks/blocks-core/given."
           }
         ]
       }

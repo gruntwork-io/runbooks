@@ -497,11 +497,11 @@ describe("the common auth view", () => {
       ["us-west-2US West (Oregon)", "false"],
       ["eu-west-1Europe (Ireland)", "true"],
     ])
-    const last = screen.getByRole("option", { name: "eu-west-1 Europe (Ireland)" })
-    const still = createEvent.pointerMove(last)
+    const other = screen.getByRole("option", { name: "us-west-2 US West (Oregon)" })
+    const still = createEvent.pointerMove(other)
     Object.defineProperties(still, { movementX: { value: 0 }, movementY: { value: 0 } })
-    fireEvent(last, still)
-    expect(last.getAttribute("aria-selected")).toBe("false")
+    fireEvent(other, still)
+    expect(other.getAttribute("aria-selected")).toBe("false")
     await user.type(search, "oregon")
     expect(options()).toEqual([["us-west-2US West (Oregon)", "false"]])
     await user.clear(search)
@@ -968,7 +968,7 @@ describe("the common auth view", () => {
       await user.click(list())
       await user.click(screen.getByRole("option", { name: /^stage/ }))
       await user.click(list())
-      await user.keyboard("{ArrowDown}{Enter}")
+      await user.keyboard("{Home}{ArrowDown}{Enter}")
       expect(screen.queryByRole("dialog")).toBeNull()
       expect(list().textContent).toBe("No configuration")
       await click("Authenticate")
@@ -1056,6 +1056,265 @@ describe("the common auth view", () => {
       expect(described()).toEqual(["RU+2066"])
       expect(document.body.textContent).not.toMatch(/[\u200B\u202E\u2066]/u)
     })
+
+    it("moves over its rows with the arrow keys, Home and End, tells a screen reader which one it is on, and Escape leaves the picked row", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(DETAILED)],
+        defaultMethod: "gcloud",
+      })
+      list().focus()
+      await user.keyboard("{Enter}")
+      const on = () => {
+        const row = document.getElementById(search().getAttribute("aria-activedescendant") ?? "")
+        expect(row?.getAttribute("aria-selected")).toBe("true")
+        return row?.getAttribute("aria-label")
+      }
+      const steps: Array<string | null | undefined> = []
+      for (const key of ["{End}", "{ArrowUp}", "{Home}", "{ArrowDown}"]) {
+        await user.keyboard(key)
+        steps.push(on())
+      }
+      expect(steps).toEqual([
+        "stage, Project acme-staging-dev",
+        `prod, Project acme-prod, ${OPS}`,
+        "dev (active), Project acme-dev · us-central1",
+        "No configuration",
+      ])
+      await user.keyboard("staging")
+      expect(names()).toEqual(["stage, Project acme-staging-dev"])
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(document.activeElement).toBe(list())
+      expect(list().textContent).toBe("dev (active)Project acme-dev · us-central1")
+      expect(sent).toEqual([])
+    })
+
+    it("doesn't sign in on Enter in the search, with a row found or none", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(DETAILED)],
+        defaultMethod: "gcloud",
+      })
+      await user.click(list())
+      await user.type(search(), "nowhere{Enter}")
+      expect(screen.getByRole("dialog").textContent).toContain("Nothing matches.")
+      await user.clear(search())
+      await user.type(search(), "staging{Enter}")
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(list().textContent).toBe("stageProject acme-staging-dev")
+      expect(sent).toEqual([])
+    })
+
+    it("tells apart two rows that read alike, and takes a search's quotes and brackets as they are", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [
+          gcloud([
+            { value: "a", label: "same", detail: "Project p" },
+            { value: "b", label: "same", detail: "Project p" },
+            { value: 'q"[.*]\\', label: 'q"[.*]\\', detail: "Project p" },
+          ]),
+        ],
+        defaultMethod: "gcloud",
+      })
+      await user.click(list())
+      await user.click(screen.getAllByRole("option", { name: "same, Project p" })[1] as HTMLElement)
+      await user.click(list())
+      expect(
+        screen.getAllByRole("option").map((option) => option.getAttribute("aria-checked")),
+      ).toEqual(["false", "false", "true", "false"])
+      await user.type(search(), ".*")
+      expect(names()).toEqual(['q"[.*]\\, Project p'])
+      await user.clear(search())
+      await user.type(search(), '"[[.')
+      await user.keyboard("{Enter}")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: 'q"[.*]\\' }])
+    })
+
+    it("keeps a picked row picked over a sign-in that is refused", async () => {
+      const user = userEvent.setup()
+      const form = { _tag: "SignedOut", methods: [gcloud(DETAILED)], defaultMethod: "gcloud" }
+      const { sent, move } = lived(form)
+      await user.click(list())
+      await user.click(screen.getByRole("option", { name: /^prod/ }))
+      await click("Authenticate")
+      move({ _tag: "SigningIn", method: "gcloud", waiting: false })
+      move({
+        ...form,
+        lastError: { _tag: "CredentialError", kind: "notSignedIn", message: "Refused." },
+      })
+      expect(list().textContent).toBe("prodProject acme-prod")
+      expect(described()).toEqual([OPS])
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "prod" }, { configuration: "prod" }])
+    })
+  })
+
+  describe("a list with a search", () => {
+    type Kind = "picker" | "choices"
+    const DEEP = [
+      { value: "dev", label: "dev" },
+      { value: "", label: "No configuration" },
+      { value: "prod", label: "prod" },
+      { value: "stage", label: "stage", detail: "d" },
+    ]
+    const method = (kind: Kind, value: string | undefined) =>
+      kind === "picker"
+        ? {
+            ...CREDENTIALS,
+            fields: CREDENTIALS.fields.filter((field) => field.name === "defaultRegion"),
+            defaults: value === undefined ? {} : { defaultRegion: value },
+            look: {
+              help: [],
+              fields: { defaultRegion: { placeholder: "Select region...", picker: PICKER } },
+            },
+          }
+        : {
+            name: "gcloud",
+            label: "gcloud Config",
+            fields: [
+              {
+                name: "configuration",
+                label: "gcloud configuration",
+                required: false,
+                secret: false,
+                choices: DEEP,
+              },
+            ],
+            defaults: value === undefined ? {} : { configuration: value },
+          }
+    const opened = (kind: Kind, value?: string) => {
+      const sent = drawn({ _tag: "SignedOut", methods: [method(kind, value)] })
+      const field = screen.getByRole("combobox", {
+        name: kind === "picker" ? /^Default Region/ : /^gcloud configuration/,
+      })
+      return { sent, field }
+    }
+    const searching = () => screen.getByRole("combobox", { name: /^Search / })
+    const highlighted = () =>
+      screen
+        .queryAllByRole("option", { selected: true })
+        .map((option) => option.getAttribute("aria-label"))
+    const named = () => {
+      const id = searching().getAttribute("aria-activedescendant") ?? ""
+      return document.getElementById(id)?.getAttribute("aria-label")
+    }
+    const sentFields = async (sent: ReadonlyArray<ViewRequest>) => {
+      await click("Authenticate")
+      const [request] = sent
+      if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+        throw new Error("No sign-in was sent.")
+      return Object.fromEntries(
+        Object.entries(request.action.fields).map(([name, field]) => [name, Redacted.value(field)]),
+      )
+    }
+
+    it.each([
+      ["picker", "its first row", "us-east-1", ["us-east-1 US East (N. Virginia)"]],
+      ["picker", "a row further down", "eu-west-1", ["eu-west-1 Europe (Ireland)"]],
+      ["picker", "nothing", undefined, []],
+      ["picker", "a value no row has", "ap-nowhere-9", []],
+      ["choices", "its first row", undefined, ["dev"]],
+      ["choices", "a row further down", "stage", ["stage, d"]],
+    ] as const)(
+      "%s with %s picked highlights that on opening, and Enter changes nothing",
+      async (kind, _case, value, expected) => {
+        const user = userEvent.setup()
+        const { sent, field } = opened(kind, value)
+        const before = field.textContent
+        await user.click(field)
+        expect(highlighted()).toEqual([...expected])
+        await user.keyboard("{Enter}")
+        expect(field.textContent).toBe(before)
+        expect(screen.queryByRole("dialog") === null).toBe(expected.length > 0)
+        await user.keyboard("{Escape}")
+        const name = kind === "picker" ? "defaultRegion" : "configuration"
+        expect((await sentFields(sent))[name]).toBe(
+          kind === "picker" || value !== undefined ? value : undefined,
+        )
+      },
+    )
+
+    it.each([
+      ["picker", "eu-west-1", "eu-west-1 Europe (Ireland)"],
+      ["choices", "stage", "stage, d"],
+    ] as const)(
+      "%s opens on ArrowDown, its picked row highlighted, without scrolling the page",
+      async (kind, value, row) => {
+        const { field } = opened(kind, value)
+        field.focus()
+        const press = createEvent.keyDown(field, { key: "ArrowDown" })
+        await inReact(async () => {
+          fireEvent(field, press)
+        })
+        expect(press.defaultPrevented).toBe(true)
+        expect(highlighted()).toEqual([row])
+      },
+    )
+
+    it.each([
+      ["picker", "eu-west-1", "us"],
+      ["choices", "stage", "d"],
+    ] as const)(
+      "%s picks the first match on Enter once something is typed",
+      async (kind, value, typed) => {
+        const user = userEvent.setup()
+        const { field } = opened(kind, value)
+        await user.click(field)
+        await user.type(searching(), typed)
+        const first = screen.getAllByRole("option")[0] as HTMLElement
+        const text = first.textContent
+        expect(first.getAttribute("aria-selected")).toBe("true")
+        await user.keyboard("{Enter}")
+        expect(field.textContent).toBe(text)
+      },
+    )
+
+    it.each(["picker", "choices"] as const)(
+      "%s says that nothing matches in a status line that is there from the start",
+      async (kind) => {
+        const user = userEvent.setup()
+        await user.click(opened(kind).field)
+        const status = within(screen.getByRole("dialog")).getByRole("status")
+        expect(status.textContent).toBe("")
+        await user.type(searching(), "zzzz")
+        expect(within(screen.getByRole("dialog")).getByRole("status")).toBe(status)
+        expect(status.textContent).toBe(kind === "picker" ? "No region found." : "Nothing matches.")
+        await user.clear(searching())
+        expect(status.textContent).toBe("")
+      },
+    )
+
+    it.each([
+      ["picker", "eu-west-1", "us"],
+      ["choices", "stage", "d"],
+    ] as const)(
+      "%s names the highlighted row to the search field, on opening and as it changes",
+      async (kind, value, typed) => {
+        const user = userEvent.setup()
+        await user.click(opened(kind, value).field)
+        const same = () => {
+          expect(highlighted()).toHaveLength(1)
+          expect(named()).toBe(highlighted()[0])
+        }
+        same()
+        await user.type(searching(), typed)
+        same()
+        await user.clear(searching())
+        same()
+        const before = named()
+        await user.keyboard("{ArrowDown}")
+        expect(named()).not.toBe(before)
+        same()
+        await user.type(searching(), "zzzz")
+        expect(searching().getAttribute("aria-activedescendant")).toBeFalsy()
+      },
+    )
   })
 
   it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {

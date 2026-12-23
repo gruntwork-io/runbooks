@@ -897,6 +897,26 @@ describe("the tenants a task names in envFrom, checked against the block that li
       },
     )
 
+    const STEP = `<Needy id="a" azureAuthId="az-one" azureTenants={[
+      "landing zone",
+      /* for the invoices */ 'billing',
+    ]} />`
+
+    it.each([
+      ["the sign-in is further down the page", [STEP, CLOUD], []],
+      [
+        "the sign-in has a wrong prop of its own",
+        [CLOUD.replace('title="t"', "title={5}"), STEP],
+        ["title"],
+      ],
+    ])("gives it when %s, from names on several lines", (_, page, others) => {
+      const errors = errorsIn(...page)
+      expect(errors.map(({ prop }) => prop)).toEqual([...others, "azureTenants"])
+      expect(errors.at(-1)?.message).toBe(
+        '`azureTenants` is part of `envFrom` now. In place of `azureAuthId` and `azureTenants`, write envFrom={[{ id: "az-one", tenants: ["landing zone", "billing"] }]}.',
+      )
+    })
+
     const NAME_IT =
       '`azureTenants` is part of `envFrom` now. Name the <AzureAuth> block that lists them in an entry of `envFrom`, with the names beside its id: { id: "<its id>", tenants: ["billing"] }.'
 
@@ -4598,6 +4618,168 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       expect(seen.asked.credential).not.toHaveProperty("needsSignIn")
       expect(seen.asked.credential).toMatchObject({ note: expect.stringContaining("choose again") })
       expect(seen.ready.outputs).toEqual(shown({ ...AS_USER, ...IN_CONTOSO }))
+    },
+  )
+
+  const CLOSED = new CredentialError({ kind: "accessDenied", message: "The page was closed." })
+  const NOT_SET = new CredentialError({
+    kind: "internal",
+    message: 'az account set failed: "The subscription could not be set".',
+  })
+
+  const defaultMoved =
+    (how: {
+      readonly signInTo: Stream.Stream<never, CredentialError>
+      readonly env: CredentialError
+      readonly backOnceFound?: true
+      readonly foundIn?: string
+    }) =>
+    (provider: CredentialProvider): CredentialProvider => {
+      let moved = false
+      return {
+        ...provider,
+        signInTo: () => {
+          moved = true
+          return how.signInTo
+        },
+        env: Effect.suspend(() => (moved ? Effect.fail(how.env) : provider.env)),
+        detect: (sources, constraints) =>
+          Effect.suspend(() => {
+            if (how.backOnceFound === true) moved = false
+            const { foundIn } = how
+            return Effect.map(provider.detect(sources, constraints), (found) =>
+              foundIn === undefined
+                ? found
+                : Option.map(found, (login) => ({
+                    ...login,
+                    identity: {
+                      ...login.identity,
+                      targets: { tenant: { id: foundIn, name: foundIn }, subscription: null },
+                    },
+                  })),
+            )
+          }),
+      }
+    }
+
+  const signingInToBilling = <A>(
+    how: Parameters<typeof defaultMoved>[0],
+    then: (s: Opened, before: Effect.Success<ReturnType<typeof once>>) => Effect.Effect<A, unknown>,
+  ) =>
+    trusted(
+      `${ROWS_NEEDING_BILLING}\n<Probe id="probe" envFrom={["azure"]} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "azure", "SignedOut")
+          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+          yield* choose(s, "azure", "tenant", CONTOSO)
+          yield* choose(s, "azure", "subscription", MANAGEMENT)
+          const before = yield* once(s, "azure", "Ready")
+          yield* ran(s, "pick")
+          yield* viewWhen(
+            s,
+            "azure",
+            asCredential,
+            (view) =>
+              view.credential?._tag === "Ready" &&
+              view.credential.reach?.[1]?.status === "needsMfa",
+          )
+          yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+          return yield* then(s, before)
+        }),
+      {},
+      undefined,
+      AZURE_FAKE,
+      defaultMoved(how),
+    )
+
+  it.each([
+    ["with its choice", undefined],
+    ["in the other tenant", FABRIKAM],
+  ])(
+    "keeps the choice and gives a run its subscription when the sign-in to a tenant fails, the default can't be put back, and the login is found again %s",
+    async (_, foundIn) => {
+      const seen = await signingInToBilling(
+        {
+          signInTo: Stream.fail(CLOSED),
+          env: NOT_SET,
+          backOnceFound: true,
+          ...(foundIn === undefined ? {} : { foundIn }),
+        },
+        (s, before) =>
+          Effect.gen(function* () {
+            const after = yield* once(s, "azure", "Ready")
+            return { before, after, probe: yield* ran(s, "probe") }
+          }),
+      )
+      expect(seen.after.credential).toMatchObject({
+        identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: MANAGEMENT } } },
+        reach: [
+          {},
+          {
+            status: "needsMfa",
+            message: "Signing in to it did not finish: The page was closed.",
+          },
+        ],
+      })
+      expect(seen.after.outputs).toEqual(seen.before.outputs)
+      expect(seen.probe.outputs).toMatchObject(shown({ TENANT: CONTOSO, SUBSCRIPTION: MANAGEMENT }))
+    },
+  )
+
+  it("goes back to the choice on Cancel when the default can't be put back until the login is found again", async () => {
+    const seen = await signingInToBilling(
+      { signInTo: Stream.never, env: NOT_SET, backOnceFound: true },
+      (s, before) =>
+        Effect.gen(function* () {
+          yield* once(s, "azure", "SigningInTo")
+          yield* act(s, "azure", { _tag: "Cancel" })
+          return { before, after: yield* once(s, "azure", "Ready") }
+        }),
+    )
+    expect(seen.after.credential).toMatchObject({
+      identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: MANAGEMENT } } },
+    })
+    expect(seen.after.outputs).toEqual(seen.before.outputs)
+  })
+
+  it("asks for the choice and starts no run while the default can't be put back after a failed sign-in to a tenant, then signs out saying why when the choice can't be set either", async () => {
+    const seen = await signingInToBilling({ signInTo: Stream.fail(CLOSED), env: NOT_SET }, (s) =>
+      Effect.gen(function* () {
+        const asked = yield* once(s, "azure", "ChoosingTarget")
+        const run = yield* s.client.RunBlock({ session: s.session, block: blockId("probe") })
+        yield* choose(s, "azure", "tenant", CONTOSO)
+        yield* choose(s, "azure", "subscription", MANAGEMENT)
+        return { asked, run, after: yield* once(s, "azure", "SignedOut") }
+      }),
+    )
+    expect(seen.asked.credential).toMatchObject({
+      level: { name: "tenant" },
+      chosen: {},
+      note: expect.stringContaining("choose again"),
+    })
+    expect(seen.asked.outputs).toEqual({})
+    expect(seen.run).toMatchObject({ _tag: "Refused" })
+    expect(seen.after.credential).toMatchObject({
+      lastError: { kind: "internal", message: NOT_SET.message },
+    })
+  })
+
+  it.each(["expired", "accessDenied"] as const)(
+    "signs out, and doesn't look for the login again, when it is %s after a sign-in to a tenant",
+    async (kind) => {
+      const seen = await signingInToBilling(
+        {
+          signInTo: Stream.empty,
+          env: new CredentialError({ kind, message: "The login has ended." }),
+          backOnceFound: true,
+        },
+        (s) => once(s, "azure", "SignedOut"),
+      )
+      expect(seen.credential).toMatchObject({
+        lastError: { kind, message: "The login has ended." },
+      })
+      expect(seen.outputs).toEqual({})
     },
   )
 })
