@@ -17,6 +17,7 @@
 generated/*
 coverage.out
 *.test
+!.env.test
 dist/
 testdata/**/output
 testdata/**/generated
