@@ -33,43 +33,52 @@ export function RunbookColumn({
   const { known, late } = useOpening()
   const page = useRef<HTMLElement>(null)
   const above = useRef(0)
-  // The browser may move the scroll as the page's height changes, before this can measure.
-  const scrolledTo = useRef(0)
+  /** The page's scroll as last seen, and the height from there to the page's end. */
+  const seen = useRef({ top: 0, below: 0 })
   const noticeBox = <div className="runbook-column-notice">{notice}</div>
 
-  /** Keeps each line where it is on the screen as what stands above it gets taller or lower. */
+  const look = ({ scrollTop, scrollHeight, clientHeight }: HTMLElement) => {
+    if (clientHeight > 0) seen.current = { top: scrollTop, below: scrollHeight - scrollTop }
+  }
+
+  /**
+   * Keeps each line where it is on the screen as what stands above the page gets taller or lower.
+   * The browser does so for what changes in the page, but cuts the scroll off at the page's end.
+   */
   const follow = () => {
     const scroller = page.current
     const column = scroller?.parentElement
     if (!scroller || !column || scroller.clientHeight === 0) return
-    const inPage = scroller.querySelector(":scope > .runbook-column-notice")
-    const now =
-      scroller.getBoundingClientRect().top -
-      column.getBoundingClientRect().top +
-      (inPage?.getBoundingClientRect().height ?? 0)
+    const now = scroller.getBoundingClientRect().top - column.getBoundingClientRect().top
     const by = now - above.current
     above.current = now
     if (by === 0) return
     // At the very top nothing is shifted: the page's text moves with what comes and goes.
-    if (scrolledTo.current !== 0) {
-      scroller.scrollTop = scrolledTo.current + by
-      scrolledTo.current = scroller.scrollTop
+    if (seen.current.top !== 0) {
+      const { scrollTop, scrollHeight, clientHeight } = scroller
+      const atEnd = scrollTop + clientHeight >= scrollHeight - 1
+      const from = atEnd ? Math.max(scrollTop, scrollHeight - seen.current.below) : scrollTop
+      scroller.scrollTop = from + by
+      look(scroller)
       shiftHold(scroller, by)
     }
     resumeLanding(scroller)
   }
 
   const followResize = useEffectEvent(follow)
+  const lookAgain = useEffectEvent(look)
   useLayoutEffect(() => followResize())
   useEffect(() => onRunbookShown(() => followResize()), [])
   useLayoutEffect(() => {
-    const sizes = new ResizeObserver(() => followResize())
-    const scroller = page.current!
-    sizes.observe(scroller)
-    const inPage = scroller.querySelector(":scope > .runbook-column-notice")
-    if (inPage !== null) sizes.observe(inPage)
+    const main = page.current!
+    // What is in the page can get taller with no scroll.
+    const sizes = new ResizeObserver(() => {
+      followResize()
+      lookAgain(main)
+    })
+    for (const each of [main, ...main.children]) sizes.observe(each)
     return () => sizes.disconnect()
-  }, [low])
+  }, [])
 
   return (
     <div className="runbook-column" data-opening={known || late ? undefined : ""}>
@@ -77,14 +86,7 @@ export function RunbookColumn({
       <div className="runbook-column-find">
         <FindBar words={findWords} onRow={follow} />
       </div>
-      <main
-        ref={page}
-        className="app-main"
-        onScroll={(event) => {
-          const { clientHeight, scrollTop } = event.currentTarget
-          if (clientHeight > 0) scrolledTo.current = scrollTop
-        }}
-      >
+      <main ref={page} className="app-main" onScroll={({ currentTarget }) => look(currentTarget)}>
         {low ? noticeBox : null}
         {children}
       </main>

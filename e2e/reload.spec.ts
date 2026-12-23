@@ -148,6 +148,14 @@ async function scrollTo(page: Page, target: Locator): Promise<void> {
   await nextFrame(page)
 }
 
+/** As a person does, which ends the hold on the place that a reload came back to. */
+async function wheelTo(page: Page, target: Locator): Promise<void> {
+  await paneOf(page).hover()
+  const by = (await topOf(target)) - (await topOf(paneOf(page))) - (await barHeight(page)) - 8
+  await page.mouse.wheel(0, by)
+  await expectJustUnderTheBar(page, target)
+}
+
 async function scrollPane(page: Page, top: number): Promise<void> {
   await paneOf(page).evaluate((pane, to) => {
     pane.scrollTop = to
@@ -187,6 +195,23 @@ async function expectHeldAtTop(page: Page, notice: Locator, position: string): P
   await nextFrame(page)
   expect(await scrolled(page)).toBe(0)
   await expectNothingFocused(page)
+}
+
+/** A reload held back says so above the page, which is back at its place meanwhile. */
+async function expectHeldAbove(page: Page, place: Locator): Promise<void> {
+  await expect(heldNotice(page)).toBeInViewport()
+  expect(await topOf(heldNotice(page))).toBeLessThan(await topOf(paneOf(page)))
+  await expect(barOf(page)).toContainText("Chapter 4 of 5")
+  await expectJustUnderTheBar(page, place)
+  await expect(place).toBeFocused()
+}
+
+/** What makes a notice above the page go moves nothing on the screen. */
+async function staysPut(page: Page, target: Locator, change: () => Promise<unknown>) {
+  const before = await topOf(target)
+  await change()
+  await nextFrame(page)
+  expect(Math.abs((await topOf(target)) - before)).toBeLessThanOrEqual(1)
 }
 
 async function reload(app: ElectronApplication, page: Page, item = "Reload"): Promise<void> {
@@ -258,7 +283,7 @@ async function heldByStep(
     await scrollTo(page, verify)
     save(folder, known)
     await reload(app, page)
-    await expectHeldAtTop(page, heldNotice(page), "Chapter 4 of 5")
+    await expectHeldAbove(page, verify)
   }
   const ended = async () => {
     fs.writeFileSync(go, "")
@@ -522,19 +547,25 @@ test.describe("Reload keeps your place", () => {
       await trustAndExpectTop()
     })
 
-    await test.step("a reload held by a running step keeps the place until the step ends and the runbook is trusted", async () => {
+    await test.step("a reload held by a running step is back at the place at once, and stays there as the step ends and trust is asked for, and trusting leaves the page at the notice", async () => {
       await goToChapter(page, "Operate")
       await runningWait(page)
       await scrollTo(page, rollback)
       save(folder, chaptered({ note: "sixth" }))
       await reload(app, page)
-      await expectHeldAtTop(page, heldNotice(page), "Chapter 4 of 5")
-      fs.writeFileSync(go, "")
-      await expect(heldNotice(page)).toHaveCount(0)
-      await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
-      await trust(page)
-      await expectJustUnderTheBar(page, rollback)
+      await expectHeldAbove(page, rollback)
+      await staysPut(page, rollback, async () => {
+        fs.writeFileSync(go, "")
+        await expect(heldNotice(page)).toHaveCount(0)
+        await expect(trustPrompt(page)).toHaveCount(1)
+      })
+      await expect(
+        page.getByRole("status").filter({ hasText: "Make sure you trust this runbook" }),
+      ).toHaveCount(1)
       await expect(rollback).toBeFocused()
+      await expect(trustPrompt(page)).not.toBeInViewport()
+      await trustAndExpectTop()
+      await expect(page.locator(".trust-after")).toBeFocused()
     })
   })
 
@@ -560,7 +591,7 @@ test.describe("Reload keeps your place", () => {
       await atRollbackPlan(page)
       save(folder, chaptered({ restore: step("restore").replace(" />", "") }))
       await reload(app, page)
-      await expectHeldAtTop(page, heldNotice(page), "Chapter 4 of 5")
+      await expectHeldAbove(page, rollback)
       await mendAndReload("mended")
     })
 
@@ -569,7 +600,7 @@ test.describe("Reload keeps your place", () => {
       fs.chmodSync(file, 0o000)
       try {
         await reload(app, page)
-        await expectHeldAtTop(page, heldNotice(page), "Chapter 4 of 5")
+        await expectHeldAbove(page, rollback)
       } finally {
         fs.chmodSync(file, 0o644)
       }
@@ -631,28 +662,53 @@ test.describe("Reload keeps your place", () => {
     })
   })
 
-  test("a notice that goes by itself brings the place back, unless the person scrolled past it", async ({
+  test("a held reload that goes through leaves the page where it is, at the place or where the person scrolled since", async ({
     launch,
   }, testInfo) => {
     const { page, verify, heldFromVerify, ended } = await heldByStep(launch, testInfo)
     const rollback = headingOf(page, "Rollback plan")
 
-    await test.step("waiting at the top: the step is at the top again once the script ends", async () => {
+    await test.step("at the place: the step stays where it is once the script ends", async () => {
       await heldFromVerify("second")
-      await ended()
-      await expectJustUnderTheBar(page, verify)
+      await staysPut(page, verify, ended)
       await expect(verify).toBeFocused()
     })
 
-    await test.step("scrolled past the notice: the page stays where it is, with focus nowhere", async () => {
+    await test.step("scrolled away: the page stays where it is, and the focus too", async () => {
       await heldFromVerify("third")
-      await scrollTo(page, rollback)
-      await expect(heldNotice(page)).not.toBeInViewport()
-      const before = await topOf(rollback)
-      await ended()
-      expect(Math.abs((await topOf(rollback)) - before)).toBeLessThanOrEqual(1)
-      await expectNothingFocused(page)
+      await wheelTo(page, rollback)
+      await expect(heldNotice(page)).toBeInViewport()
+      await staysPut(page, rollback, ended)
+      await expect(verify).toBeFocused()
     })
+  })
+
+  test("the notice of a session come back to is behind the one about the file, and the next step stays where it is", async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(testInfo.outputPath("chaptered"), chaptered())
+    const first = await open(launch, folder, "Chaptered runbook")
+    const outline = frameOf(first.page, "outline")
+    await outline.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(outline).toHaveAttribute("data-status", "Done")
+    await first.app.close()
+
+    const { app, page } = await launch({ args: [folder] })
+    await resizeMainWindow(app, 1024, 600)
+    const restore = frameOf(page, "restore")
+    const titles = page.locator(".session-notice-title")
+    await expect(restore).toBeFocused()
+    await expect(titles).toHaveText("Resumed at your next step")
+    await nextFrame(page)
+    await staysPut(page, restore, async () => {
+      save(folder, chaptered({ note: "second" }))
+      await expect(titles).toHaveText("Runbook changed")
+    })
+    await staysPut(page, restore, async () => {
+      save(folder, chaptered())
+      await expect(titles).toHaveText("Resumed at your next step")
+    })
+    await expect(restore).toBeFocused()
   })
 
   test("a notice that goes while a field has the focus leaves the page where it is", async ({
@@ -678,11 +734,14 @@ test.describe("Reload keeps your place", () => {
   }, testInfo) => {
     const { page, verify, heldFromVerify, ended } = await heldByStep(launch, testInfo)
     await heldFromVerify("second")
-    await page.locator(".header-files").click()
-    await expect(paneOf(page)).toBeHidden()
-    await ended()
-    await page.getByRole("button", { name: "Back to runbook" }).click()
-    await expectJustUnderTheBar(page, verify)
+    // The running step's own frame gets shorter as it ends, so its top is what holds still.
+    await staysPut(page, frameOf(page, "wait"), async () => {
+      await page.locator(".header-files").click()
+      await expect(paneOf(page)).toBeHidden()
+      await ended()
+      await page.getByRole("button", { name: "Back to runbook" }).click()
+      await expect(verify).toBeInViewport()
+    })
   })
 
   test("with --watch, a reload soon after an update comes back to where the person has scrolled since", async ({
@@ -697,10 +756,7 @@ test.describe("Reload keeps your place", () => {
 
     save(folder, chaptered({ note: "second" }))
     await expect(page.getByText("The second draft.")).toBeAttached()
-    await paneOf(page).hover()
-    const on = (await topOf(verify)) - (await topOf(paneOf(page))) - (await barHeight(page)) - 8
-    await page.mouse.wheel(0, on)
-    await expectJustUnderTheBar(page, verify)
+    await wheelTo(page, verify)
     await reload(app, page)
     await expect(barOf(page)).toContainText("Chapter 4 of 5")
     await expectJustUnderTheBar(page, verify)
@@ -772,10 +828,13 @@ test.describe("Reload keeps your place", () => {
 
     await goToChapter(page, "Operate")
     await runningWait(page)
+    const verify = frameOf(page, "verify")
+    await scrollTo(page, verify)
     save(folder, chaptered({ note: "second" }))
     await fromMenu()
-    await expectHeldAtTop(page, heldNotice(page), "Chapter 4 of 5")
+    await expectHeldAbove(page, verify)
     await repeatThenRelease()
+    await expect(verify).toHaveAttribute("data-status", "Idle")
 
     fs.writeFileSync(go, "")
     await expect(page.locator(".reload-held")).toHaveCount(0)
@@ -1130,7 +1189,7 @@ test.describe("A held reload that waits to be asked for", () => {
       "This runbook changed on disk. It reloads once this step stops running:",
     )
     await expect(heldNotice(page).getByRole("listitem")).toHaveText(["wait"])
-    await expect(heldNotice(page).getByRole("button")).toHaveCount(0)
+    await expect(heldNotice(page).getByRole("button", { name: "Reload" })).toHaveCount(0)
 
     fs.writeFileSync(go, "")
     await expect(page.getByText("The second draft.")).toBeVisible()

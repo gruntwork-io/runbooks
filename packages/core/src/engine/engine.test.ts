@@ -1982,6 +1982,26 @@ describe("Engine", () => {
     )
   })
 
+  it("says there is no file at a path below a file", async () => {
+    const below = Layer.succeed(FileSystem, {
+      ...testFileSystem({ [RUNBOOK]: "" }),
+      readFileUpTo: (path: string) => {
+        const cause = Object.assign(new Error("ENOTDIR: not a directory"), { code: "ENOTDIR" })
+        return Effect.fail(new FileReadError({ path, cause }))
+      },
+    })
+    const program = Effect.gen(function* () {
+      const engine = yield* Engine
+      return yield* Effect.flip(engine.openSession({ path: "/rb/file/runbook.mdx" }))
+    })
+    const refused = await withEngine("", {}, program, "person", undefined, {}, undefined, below)
+    expect(refused).toMatchObject({
+      message: "There is no file at /rb/file/runbook.mdx.",
+      missing: true,
+    })
+    expect(refused).not.toHaveProperty("said")
+  })
+
   it("does not open a runbook the parser refuses", async () => {
     await withEngine(
       "<NoSuchBlock />",
