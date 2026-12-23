@@ -879,6 +879,19 @@ export function prefillWaits(
   return { fields, blocks: [...blocks] }
 }
 
+export function typedWaits(form: Form, sources: FormSources): ReadonlyArray<BlockId> {
+  if (!form.some((entry) => holdsOf(entry) === "typed")) return []
+  const blocks = new Set<BlockId>()
+  for (const { template, value, gives } of check(form, sources)) {
+    if (template !== "typed" || gives._tag !== "Waiting") continue
+    const namedBesidePrefill =
+      gives.prefill === undefined ? undefined : outputsReadBy(reveal(value!))
+    for (const block of gives.outputs.keys())
+      if (namedBesidePrefill?.has(block) !== false) blocks.add(block)
+  }
+  return [...blocks]
+}
+
 export function fieldsReading(form: Form, names: ReadonlySet<string>): ReadonlySet<string> {
   const reads = form.map(
     (entry) =>
