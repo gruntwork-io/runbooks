@@ -302,6 +302,22 @@ export function clickMenuItem(app: ElectronApplication, labels: readonly string[
   )
 }
 
+/** The event macOS emits when Finder opens a file with the app; a click in Finder shows only in a packaged app. */
+export async function openFileEvent(app: ElectronApplication, file: string): Promise<void> {
+  await runInMain(
+    app,
+    ({ app: electronApp }, opened) => {
+      const event = new Event("open-file", { cancelable: true })
+      electronApp.emit("open-file", event, opened)
+      const earlier: unknown = Reflect.get(globalThis, "openFilePrevented")
+      Object.assign(globalThis, {
+        openFilePrevented: [...(Array.isArray(earlier) ? earlier : []), event.defaultPrevented],
+      })
+    },
+    file,
+  )
+}
+
 /** getByRole's `name` matches any heading whose name holds it, so a note or prompt outside the body could match. */
 export const runbookHeading = (page: Page, name: string): Locator =>
   page.locator(".runbook-body").getByRole("heading", { name })

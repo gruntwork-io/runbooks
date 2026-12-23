@@ -1,11 +1,17 @@
-import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
+import type { ElectronApplication, Page } from "@playwright/test"
 import { readFromMain, runInMain } from "./main-process.ts"
 import { call } from "./bridge.ts"
-import { expect, expectCleanRunbook, test, INSECURE_SESSION_KEY } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  openFileEvent,
+  test,
+  INSECURE_SESSION_KEY,
+} from "./fixtures.ts"
+import { githubOnDisk } from "./github-on-disk.ts"
 
 const RUNBOOK_FOLDER = path.resolve(
   import.meta.dirname,
@@ -30,22 +36,6 @@ async function openSessions(
 
 async function openRunbooks(page: Page): Promise<ReadonlyArray<string>> {
   return (await openSessions(page)).map((session) => session.path)
-}
-
-/** The event macOS emits when Finder opens a file with the app; a click in Finder shows only in a packaged app. */
-async function openFileEvent(app: ElectronApplication, file: string): Promise<void> {
-  await runInMain(
-    app,
-    ({ app: electron }, opened) => {
-      const event = new Event("open-file", { cancelable: true })
-      electron.emit("open-file", event, opened)
-      const earlier: unknown = Reflect.get(globalThis, "openFilePrevented")
-      Object.assign(globalThis, {
-        openFilePrevented: [...(Array.isArray(earlier) ? earlier : []), event.defaultPrevented],
-      })
-    },
-    file,
-  )
 }
 
 function openFilesPrevented(app: ElectronApplication): Promise<ReadonlyArray<boolean>> {
@@ -78,53 +68,6 @@ async function watchFocus(app: ElectronApplication): Promise<() => Promise<numbe
       () => (Reflect.get(globalThis, "focused") as ReadonlyArray<string>).length,
       undefined,
     )
-}
-
-interface GitHubOnDisk {
-  readonly env: Readonly<Record<string, string>>
-  readonly token: string
-}
-
-function githubOnDisk(testInfo: TestInfo): GitHubOnDisk {
-  const root = testInfo.outputPath("github")
-  const remotes = path.join(root, "remotes")
-  const repo = path.join(remotes, "acme", "runbooks.git")
-  fs.mkdirSync(path.join(repo, "walk"), { recursive: true })
-  fs.copyFileSync(path.join(WALK, "runbook.mdx"), path.join(repo, "walk", "runbook.mdx"))
-  const home = path.join(root, "home")
-  fs.mkdirSync(home)
-  const gitconfig = path.join(root, "gitconfig")
-  fs.writeFileSync(gitconfig, `[url "file://${remotes}/"]\n\tinsteadOf = https://github.com/\n`)
-  // Built at runtime so secret scanners don't flag the fixture.
-  const token = ["e2e", "not", "a", "real", "token"].join("-")
-  const env = {
-    HOME: home,
-    XDG_CONFIG_HOME: path.join(home, ".config"),
-    GH_CONFIG_DIR: path.join(home, ".config", "gh"),
-    GIT_CONFIG_GLOBAL: gitconfig,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_ALLOW_PROTOCOL: "file",
-    GH_HOST: "github.com",
-    GITHUB_TOKEN: token,
-    GH_TOKEN: token,
-  }
-  const git = (...args: string[]) =>
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.email=e2e@example.com",
-        "-c",
-        "user.name=E2E",
-        "-c",
-        "commit.gpgsign=false",
-      ].concat(args),
-      { cwd: repo, stdio: "pipe", env: { ...process.env, ...env } },
-    )
-  git("init", "-b", "main")
-  git("add", ".")
-  git("commit", "-m", "The walk runbook")
-  return { env, token }
 }
 
 function leftInClones(userDataDir: string): string[] {

@@ -18,6 +18,7 @@ import {
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient } from "@runbooks/core/services/GitClient"
 import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
+import { isRunbookFile, NOT_A_RUNBOOK } from "./runbookFile.ts"
 import { LAYOUT_FOLDER } from "./system/userData.ts"
 
 /** A GHES host can have any name: only the user's configuration, `provider`, can place it. */
@@ -255,6 +256,9 @@ export const resolveRemoteRunbook = (
           url: shown,
           message: `"${inRepo}" in ${repoLabel} points outside the repository`,
         })
+      }
+      if (!isRunbookFile(runbook)) {
+        return yield* new RemoteSourceError({ url: shown, message: NOT_A_RUNBOOK })
       }
       return runbook
     }).pipe(

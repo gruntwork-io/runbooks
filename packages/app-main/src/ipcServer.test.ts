@@ -1290,11 +1290,110 @@ describe("a runbook a later launch names", () => {
       {
         type: "error",
         message: `Runbooks could not open ${notes}`,
-        detail: "It isn't a runbook. Drop a .mdx or .md file, or a folder that holds runbook.mdx.",
+        detail: REFUSED,
       },
     ])
-    expect(logged).toEqual([
-      `Runbooks could not open ${notes}: it isn't a runbook. Drop a .mdx or .md file, or a folder that holds runbook.mdx.`,
+    expect(logged).toEqual([`Runbooks could not open ${notes}: ${REFUSED}`])
+  })
+
+  const REFUSED =
+    "This isn't a runbook. A runbook is a .mdx or .md file, or a folder that has a runbook.mdx."
+
+  const refusal = (file: string) => ({
+    type: "error" as const,
+    message: `Runbooks could not open ${file}`,
+    detail: REFUSED,
+  })
+
+  it.each([
+    ["a file the running app is given by the system", { startedIn: undefined }],
+    ["File > Open Runbook…", { startedIn: undefined, inPlace: true }],
+    ["a second start's arguments", { startedIn: "" }],
+  ])("refuses, for %s, a file that isn't a runbook, and saves no session", async (_way, launch) => {
+    const notes = path.join(folder, "todo.txt")
+    writeFileSync(notes, "# Todo\n")
+    const { sessions, shown } = await serveLater(
+      FIXTURE,
+      [{ argument: notes, ...launch }],
+      () => told.length === 1,
+    )
+    expect(sessions).toEqual([path.join(FIXTURE, "runbook.mdx")])
+    expect(shown).toEqual([])
+    expect(told).toEqual([refusal(notes)])
+  })
+
+  it("refuses a file that isn't a runbook when the app starts with it, keeping the words for the window", async () => {
+    const notes = path.join(folder, "todo.txt")
+    writeFileSync(notes, "# Todo\n")
+    const { sessions } = await serveLater(notes, [], () => kept.length === 1)
+    expect(sessions).toEqual([])
+    expect(kept).toEqual([refusal(notes)])
+  })
+
+  it("refuses the first of several dropped files that isn't a runbook, and says only that one was tried", async () => {
+    const notes = path.join(folder, "todo.txt")
+    writeFileSync(notes, "# Todo\n")
+    await serveLater(
+      FIXTURE,
+      [{ argument: notes, startedIn: undefined, inPlace: true, dropped: { files: 2 } }],
+      () => told.length === 1,
+    )
+    expect(told[0]?.detail).toBe(
+      `${REFUSED}\nRunbooks opens one runbook at a time, so it tried only the first of the 2 files dropped.`,
+    )
+  })
+
+  it("goes by the name it is given: capitals in the ending, a folder, and a symbolic link", async () => {
+    const file = (name: string, text = "# A runbook\n") => {
+      const at = path.join(folder, name)
+      mkdirSync(path.dirname(at), { recursive: true })
+      writeFileSync(at, text)
+      return at
+    }
+    const link = (name: string, to: string) => {
+      const at = path.join(folder, name)
+      symlinkSync(to, at)
+      return at
+    }
+    const upper = file("NOTES.MD")
+    const inFolder = file("notes.txt.d/runbook.mdx")
+    const linked = link("linked.mdx", file("real/linked.mdx"))
+    const toOtherKind = link("other.mdx", file("plain.txt"))
+    const toRunbook = link("linked.txt", file("real/target.mdx"))
+    const { sessions } = await serveLater(
+      undefined,
+      [upper, path.dirname(inFolder), linked, toOtherKind, toRunbook].map((argument) => ({
+        argument,
+        startedIn: undefined,
+      })),
+      () => told.length === 1,
+    )
+    expect(sessions).toEqual([upper, inFolder, linked, toOtherKind])
+    expect(told).toEqual([refusal(toRunbook)])
+  })
+
+  it("names a refused file with each character a reader doesn't see as its code point", async () => {
+    const notes = path.join(folder, "to\u202Edo.txt")
+    writeFileSync(notes, "# Todo\n")
+    await serveLater(FIXTURE, [{ argument: notes, startedIn: undefined }], () => told.length === 1)
+    expect(told).toEqual([refusal(path.join(folder, "to[U+202E]do.txt"))])
+  })
+
+  it("says of a file that isn't there, or can't be read, that and not that it is no runbook", async () => {
+    const gone = path.join(folder, "gone.txt")
+    const loop = path.join(folder, "loop.txt")
+    symlinkSync("loop.txt", loop)
+    const empty = path.join(folder, "empty.mdx")
+    mkdirSync(empty)
+    await serveLater(
+      FIXTURE,
+      [gone, loop, empty].map((argument) => ({ argument, startedIn: undefined })),
+      () => told.length === 3,
+    )
+    expect(told.map(({ detail }) => detail)).toEqual([
+      "There is no file or folder there.",
+      expect.stringMatching(/^It can't be read: ELOOP/),
+      "The folder has no runbook.mdx.",
     ])
   })
 

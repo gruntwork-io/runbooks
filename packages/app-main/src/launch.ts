@@ -31,14 +31,8 @@ import type { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
 import { DROPPED, type Dropped } from "./dropped.ts"
 import { isAppPage, serveEngineToPage, type WindowContents } from "./ipcServer.ts"
 import { resolveRemoteRunbook } from "./remoteRunbook.ts"
+import { isRunbookFile, NOT_A_RUNBOOK, RUNBOOK_FILE } from "./runbookFile.ts"
 import { type DesktopFolders, launchFolder } from "./sessions/launchFolder.ts"
-
-export const RUNBOOK_FILE = "runbook.mdx"
-
-export const RUNBOOK_EXTENSIONS = ["mdx", "md"] as const
-
-const isRunbookFile = (file: string): boolean =>
-  RUNBOOK_EXTENSIONS.some((extension) => path.extname(file).toLowerCase() === `.${extension}`)
 
 export function launchArgument(
   argv: ReadonlyArray<string>,
@@ -219,10 +213,7 @@ const failureOf = (failure: LaunchFailure): NotOpened => {
     case "Unreadable":
       return notOpened(failure.path, `it can't be read: ${failure.message}`)
     case "NotARunbook":
-      return notOpened(
-        failure.path,
-        `it isn't a runbook. Drop a ${RUNBOOK_EXTENSIONS.map((extension) => `.${extension}`).join(" or ")} file, or a folder that holds ${RUNBOOK_FILE}.`,
-      )
+      return notOpened(failure.path, NOT_A_RUNBOOK)
     case "UnknownFolder":
       return notOpened(
         failure.argument,
@@ -510,7 +501,7 @@ const openLaunch = (
   return Effect.gen(function* () {
     const runbook =
       argument === undefined ? undefined : yield* runbookOf(argument, launch.startedIn, clones)
-    if (launch.dropped !== undefined && runbook !== undefined && !isRunbookFile(runbook))
+    if (runbook !== undefined && !isRunbookFile(runbook))
       return yield* Effect.fail<LaunchProblem>({ _tag: "NotARunbook", path: runbook })
     const client = yield* makeInProcessClient("person")
     const shownBefore = shownSession(yield* client.ListSessions())
