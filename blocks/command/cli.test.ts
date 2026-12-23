@@ -131,7 +131,8 @@ describe("runbooks test, on a runbook of commands", () => {
 
   it("times out a command that never stops printing", () => {
     const { code, out } = runbooksTest("flooding", {
-      "runbook.mdx": '<Command id="c" command="while :; do echo hello; done" />',
+      // It ends by itself: a command killed for not answering leaves its script running.
+      "runbook.mdx": '<Command id="c" command="while [ $SECONDS -lt 90 ]; do echo hello; done" />',
       "runbook_test.yml":
         "version: 1\nsettings:\n  timeout: 2s\ntests:\n  - name: flood\n    steps:\n      - block: c\n        expect: success\n",
     })
