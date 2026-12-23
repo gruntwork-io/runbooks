@@ -20,13 +20,13 @@ const APPROVAL = Schema.decodeSync(ApprovalId)("a-1")
 const OPENED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,
   tree: { type: "root", children: [] },
-  blocks: ["config", "a", "b", "c", "d", "e", "f", "g", "h"].map((id, index) => ({
+  blocks: ["config", "size", "a", "b", "c", "d", "e", "f", "g", "h"].map((id, index) => ({
     _tag: "Configured",
     index,
     id,
     tag: "Example",
     block: "Example",
-    class: id === "config" ? "form" : "task",
+    class: id === "config" || id === "size" ? "form" : "task",
     span: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } },
     step: true,
     effects: [],
@@ -169,6 +169,18 @@ describe("what a request of the window waits for", () => {
         yield* answer("RunBlock config")
         yield* answer("SetValues config")
         expect(sent().slice(3)).toEqual(["RunBlock a", "ResolveApproval"])
+      }),
+    ))
+
+  it("sends a Submit only once a Submit before it on another step is answered", () =>
+    withEngine(({ following, sent, answer, ask }) =>
+      Effect.gen(function* () {
+        yield* ask(run(following, "config"))
+        yield* ask(run(following, "size"))
+        yield* SETTLE
+        expect(sent()).toEqual(["RunBlock config"])
+        yield* answer("RunBlock config")
+        expect(sent()).toEqual(["RunBlock config", "RunBlock size"])
       }),
     ))
 
