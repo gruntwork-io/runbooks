@@ -510,6 +510,43 @@ ${step("{ type: output_equals, block: mint, output: name, value: dev }")}
     expect(stdout).not.toContain("s3cret-token")
   })
 
+  it("finds an output named `constructor` only where a step wrote it, and none of a block named `constructor` that isn't there", async () => {
+    const reads = (name: string, block: string, output: string) => `  - name: ${name}
+    steps:
+      - block: ${block}
+        assertions:
+          - { type: output_exists, block: ${output} }
+`
+    runbook(
+      [
+        '<Script id="mint" outputs={["name=dev"]} />',
+        '<Script id="wrote" outputs={["constructor=here"]} />',
+        '<Script id="never" outputs={["ran=yes"]} />',
+        '<Script id="needs" env={{ A: "{{ .outputs.never.ran }}" }} />',
+      ].join("\n\n"),
+      `version: 1
+tests:
+${reads("not written", "mint", "mint, output: constructor")}${reads("no such block", "mint", "constructor, output: name")}${reads("written", "wrote", "wrote, output: constructor")}  - name: expected missing
+    steps:
+      - block: mint
+      - block: needs
+        expect: blocked
+        missing_outputs: [outputs.mint.constructor, outputs.constructor.name]
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(1)
+    const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(
+      tests.map((test) => [test.name, test.outcome, test.steps[0]!.assertions[0]?.message]),
+    ).toEqual([
+      ["not written", "failed", "mint has no output constructor."],
+      ["no such block", "failed", "constructor has no output name."],
+      ["written", "passed", undefined],
+      ["expected missing", "passed", undefined],
+    ])
+  })
+
   it("counts for files_generated only the files the named block generated", async () => {
     runbook(
       `${BUILD}\n\n<Script id="clean" write="new.txt" removes="old.txt" />`,
@@ -1000,7 +1037,7 @@ tests:
 
   it("cuts a long field name in the reason a step fails or waits, and in why a test's input isn't taken", async () => {
     const [missing, listed, unknown, empty] = ["m", "l", "u", "e"].map((letter) =>
-      letter.repeat(200),
+      letter.repeat(100),
     )
     const cut = (letter: string) => `${letter.repeat(60)}…`
     runbook(
@@ -1034,7 +1071,7 @@ tests:
       ...script,
       fields: () =>
         Effect.succeed(
-          toyFormSpec([{ name: "t".repeat(200), type: "string" as const, required: true }]),
+          toyFormSpec([{ name: "t".repeat(100), type: "string" as const, required: true }]),
         ),
     }
     const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
@@ -1059,7 +1096,7 @@ tests:
 
   it("cuts a long field name in why a form the test doesn't name is left as it is", async () => {
     runbook(
-      `<Form id="cfg">\n\`\`\`yaml\n- name: ${"m".repeat(200)}\n  type: string\n  required: true\n\`\`\`\n</Form>`,
+      `<Form id="cfg">\n\`\`\`yaml\n- name: ${"m".repeat(100)}\n  type: string\n  required: true\n\`\`\`\n</Form>`,
       "version: 1\ntests:\n  - name: left\n",
     )
     const { stdout } = await runTest(["rb", "--output", "json"])

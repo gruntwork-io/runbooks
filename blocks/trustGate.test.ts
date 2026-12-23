@@ -14,6 +14,7 @@ import {
   waitsForTrust,
 } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { shrinkOnly } from "@runbooks/core/test-utils/shrinkOnly"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -137,6 +138,11 @@ const summaryOf = (view: SessionView, block: Configured): BlockSummary | undefin
 const viewDataOf = (view: SessionView, block: Configured) =>
   view.shown.find((shown) => shown.index === block.index)?.viewData
 
+const readDataOf = (view: SessionView, block: Configured) => {
+  const viewData = viewDataOf(view, block)
+  return viewData?._tag === "Read" && viewData.passed === true ? undefined : viewData
+}
+
 const heldForTrust = (view: SessionView, block: Configured): boolean => {
   const summary = summaryOf(view, block)
   return (
@@ -149,7 +155,7 @@ const heldForTrust = (view: SessionView, block: Configured): boolean => {
 
 const engineWaitsForTrust = ({ before, after }: Opened, block: Configured): boolean =>
   block.class === "display"
-    ? viewDataOf(before, block) === undefined && viewDataOf(after, block) !== undefined
+    ? readDataOf(before, block) === undefined && readDataOf(after, block) !== undefined
     : heldForTrust(before, block) && !heldForTrust(after, block)
 
 const disagreements = (fixture: string, opened: Opened): ReadonlyArray<string> =>
@@ -157,19 +163,24 @@ const disagreements = (fixture: string, opened: Opened): ReadonlyArray<string> =
     const named = `${fixture} <${block.tag}> #${block.index} (${block.class})`
     const says = waitsForTrust(block)
     const waits = engineWaitsForTrust(opened, block)
-    const readBefore = viewDataOf(opened.before, block) !== undefined
-    const readAfter = viewDataOf(opened.after, block) !== undefined
+    const givenBefore = viewDataOf(opened.before, block) !== undefined
+    const readAfter = readDataOf(opened.after, block) !== undefined
     const does = "viewDataDoes" in block ? block.viewDataDoes : undefined
     return [
       ...(says === waits
         ? []
         : [`${named}: waitsForTrust says ${says}, the engine ${waits ? "waits" : "doesn't wait"}`]),
-      ...(readBefore ? [`${named}: the engine read its view data before trust`] : []),
+      ...(givenBefore ? [`${named}: the engine gave it view data before trust`] : []),
       ...(readAfter === (does !== undefined)
         ? []
         : [`${named}: viewDataDoes is ${does}, and after trust it read ${readAfter}`]),
     ]
   })
+
+const PASSED_BUT_NOT_IN_THE_PROMPT = {
+  [registry.Iframe.name]:
+    "its page, a file of the runbook's own, loads only at a click on a card that says to load it only if you trust the runbook",
+}
 
 const opening = new Map<string, Promise<Opened | undefined>>()
 const openedOf = (fixture: string) => {
@@ -204,6 +215,21 @@ describe("the blocks the trust prompt lists as waiting for trust (waitsForTrust)
       new Set(["display true", "display false", "form true", "task true", "credential true"]),
     )
   }, 120_000)
+
+  it("leave out the displays that are passed a form's values, each named here with its reason", () => {
+    const passed = Object.keys(registry)
+      .flatMap((tag) => blocksOf(registry, tag))
+      .filter(
+        (block) =>
+          block.class === "display" && block.viewData !== undefined && "passes" in block.viewData,
+      )
+      .map(({ name }) => name)
+    expect(new Set(passed)).toEqual(
+      new Set(shrinkOnly(Object.keys(PASSED_BUT_NOT_IN_THE_PROMPT), 1)),
+    )
+    for (const reason of Object.values(PASSED_BUT_NOT_IN_THE_PROMPT))
+      expect(reason.trim()).not.toBe("")
+  })
 })
 
 describe("the sign-in blocks said to look for sign-ins on this computer (findsSignIns)", () => {
@@ -228,10 +254,18 @@ describe("the sign-in blocks said to look for sign-ins on this computer (findsSi
     blocksOf(registry, tag).some(
       (block) => block.class === "credential" && block.alwaysFindsSignIns === true,
     )
+  const LOGIN_OUTPUTS = [
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "GOOGLE_CREDENTIALS",
+    "AZURE_CONFIG_DIR",
+    "GITHUB_TOKEN",
+    "GITLAB_TOKEN",
+  ]
   const signInsFound = async (tag: string, detect: string) => {
     const opened = await openedUntrustedThenTrusted({
       files: {
-        [RUNBOOK]: `<${registry.Command.name} id="login" command="true" />\n\n<${tag} id="auth" title="Sign in" ${detect} />`,
+        [RUNBOOK]: `<${registry.Command.name} id="login" command="true" outputs={${JSON.stringify(LOGIN_OUTPUTS)}} />\n\n<${tag} id="auth" title="Sign in" ${detect} />`,
       },
       folders: [ROOT, "/state", "/work"],
     })

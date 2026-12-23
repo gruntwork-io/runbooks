@@ -24,6 +24,7 @@ import {
   LIMITS,
   type SessionId,
   type SettingsChange,
+  type ShownView,
   TickKey,
   ValidationView,
 } from "@runbooks/core/protocol"
@@ -313,6 +314,23 @@ const GAUGES_TEXT = [
   '<Gauge id="small" value="1" size={2} fill={"a\\u202e"} />',
   `<Gauge id="large" value="2" size={${MAX_MARKS}} fill={"a\\u200b${"x".repeat(519)}"} />`,
 ].join("\n\n")
+
+const SHARING = "/rb/sharing.mdx"
+const SHARING_TEXT = [
+  '<Form id="config">',
+  "```yaml",
+  "- name: environment",
+  "  type: string",
+  '  default: "stag\\u202eing"',
+  "- name: token",
+  "  type: string",
+  "  sensitive: true",
+  "  default: shared-token",
+  "```",
+  "</Form>",
+  "",
+  '<Ask id="page" question="Region?" inputsId="config" shares />',
+].join("\n")
 
 const ASKING = "/rb/asking.mdx"
 
@@ -609,6 +627,7 @@ const FILES = () =>
       [FINISHING]: '<Wrap id="done" />',
       [LEGIT]: LEGIT_TEXT,
       [GAUGES]: GAUGES_TEXT,
+      [SHARING]: SHARING_TEXT,
       [HOSTILE]: HOSTILE_TEXT,
       [HOSTILE_SCRIPT]: `echo ${h("script_text")}`,
       [HOSTILE_CONFIG]: HOSTILE_CONFIG_TEXT,
@@ -1574,7 +1593,9 @@ describe("the MCP tools", () => {
         expect(schema).not.toContain('"preview"')
       }
       const getBlock = tools.find((tool) => tool.name === "get_block")?.description
-      expect(getBlock).toContain("has `viewData` once the session is trusted")
+      expect(getBlock).toContain(
+        "has `viewData` once the session is trusted, and the values in instruction mode too:",
+      )
       expect(getBlock).toContain(
         "the block's own, given under View data on its page: https://runbooks.gruntwork.io/authoring/blocks/ and the block's tag in lower case",
       )
@@ -1694,6 +1715,37 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("gives an agent the values a block's view is passed in get_block once the runbook is trusted, marked and a sensitive one redacted, and only their state in get_session", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const page = async (session: string) => {
+        const view = await call(mcp, "get_session", { session })
+        const block = await call(mcp, "get_block", { session, block: "page" })
+        for (const { text } of [view, block]) expect(text).not.toContain("shared-token")
+        return {
+          shown: view.structured?.result.shown.map(({ viewData }: ShownView) => viewData),
+          viewData: block.structured?.result.viewData,
+        }
+      }
+      const { session, trust } = await person((client) =>
+        Effect.gen(function* () {
+          const result = yield* client.OpenSession({ path: SHARING })
+          if (result._tag !== "Opened") throw new Error("the runbook did not open")
+          return result.session
+        }),
+      )
+      expect(await page(session)).toEqual({ shown: [], viewData: undefined })
+      await person((client) => client.TrustSession({ session, hash: trust.hash }))
+      expect(await page(session)).toEqual({
+        shown: [{ _tag: "Read" }],
+        viewData: {
+          _tag: "Read",
+          data: { environment: "stag[U+202E]ing", token: "<redacted>" },
+          passed: true,
+        },
+      })
+    })
+  })
+
   describe("a run's plan, which a script writes", () => {
     const runPlan = async (mcp: Client, session: string, block: string) => {
       await call(mcp, "run_block", { session, block })
@@ -1792,7 +1844,7 @@ describe("the MCP tools", () => {
         "ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`.",
       )
       expect(toolOf("get_block")?.description).toContain(
-        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data that marks take past 524,288 characters as JSON; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`, when the read failed.",
+        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data past 524,288 characters as JSON with its marks, or 1,048,576 for forms' values; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`.",
       )
     })
   })

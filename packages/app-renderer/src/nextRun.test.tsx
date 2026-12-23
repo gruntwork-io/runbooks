@@ -16,6 +16,7 @@ import { makeReloadingStore } from "./reload.ts"
 import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES, type ScriptFilesShown, type ScriptFilesStore } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
+import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { copyFired } from "./test-utils/copy.ts"
@@ -26,7 +27,7 @@ import { makeNotKeptStore } from "./hidden.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { FollowingContext } = await import("./following.ts")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { ScriptText } = await import("./scriptText.tsx")
 const {
   act: inReact,
@@ -113,6 +114,7 @@ const following = (
     scriptFiles: NO_SCRIPT_FILES,
     nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
+    pressed: NOTHING_PRESSED,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     enterOutput: () => Effect.succeed(undefined),

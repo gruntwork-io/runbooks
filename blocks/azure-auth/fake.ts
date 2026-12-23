@@ -171,6 +171,7 @@ const LOGINS: ReadonlyArray<AzureLogin> = [
     access: { tenant: [CONTOSO] },
     roles: ["Owner", "Reader"],
     targets: { tenant: CONTOSO },
+    values: { clientId: CLIENT_ID, armTenant: CONTOSO },
   },
   {
     token: FEDERATED_TOKEN,
@@ -276,6 +277,10 @@ export const AZURE_FAKE: FakeScript = {
     principal: "AZURE_PRINCIPAL_NAME",
     ...IDENTITY_NAMES,
   },
+  sourceNeeds: {
+    names: [IDENTITY_NAMES.clientId[0], IDENTITY_NAMES.armTenant],
+    unlessValuesHold: IDENTITY_NAMES.objectId,
+  },
   settings: { cloud: CLOUD_NAMES },
   settingDefaults: { cloud: "public" },
   choices: {
@@ -337,6 +342,8 @@ export const AZURE_FAKE: FakeScript = {
     idPattern:
       "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$",
     badId: `not ${TENANT_EXPECTED}`,
+    ownNeedsMfaWords:
+      'az account get-access-token failed: "AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication".',
   },
   pinnedByName: ["subscription"],
   requirements: ["roles"],

@@ -17,6 +17,7 @@ import {
   defineLookup,
   defineTask,
   endWithExitCode,
+  ifClass,
   ONLY_MARKS_DONE,
   LookupBadRequest,
   LookupFailed,
@@ -30,10 +31,12 @@ import {
   type GitCredentialRef,
   type NestedReference,
   type Notice,
+  type PassedViewData,
   type PropError,
   type PropErrors,
   type Question,
   type QuestionInput,
+  type ReadViewData,
   type References,
   type RepositoryRef,
   type ResumedCheck,
@@ -49,7 +52,6 @@ import {
   type TaskReads,
   type TaskValues,
   type Templates,
-  type ViewData,
   type ViewInput,
   writtenTrue,
 } from "./contract.ts"
@@ -100,6 +102,39 @@ describe("BlockId", () => {
       expect(() => decode(written)).toThrow("an id is letters, digits, `-` and `_`")
     },
   )
+})
+
+describe("ifClass", () => {
+  type Block =
+    | DisplayBlock<unknown>
+    | FormBlock<unknown>
+    | TaskBlock<unknown, never, never>
+    | CredentialBlock<unknown>
+
+  it("gives a value of that class as it is, and nothing for another class or for no value", () => {
+    const given = (value: { readonly class: BlockClass } | undefined) => [
+      ifClass(value, "task"),
+      ifClass(value, "form"),
+    ]
+    const task = { class: "task" } as const
+    expect(given(task)[0]).toBe(task)
+    expect(given(task)).toStrictEqual([task, undefined])
+    expect(given(undefined)).toStrictEqual([undefined, undefined])
+  })
+
+  it("types it as that class alone, so a member of another class can't be read", () => {
+    const reads = (block: Block) => [
+      ifClass(block, "task")?.effects,
+      // @ts-expect-error A form declares no effects.
+      ifClass(block, "form")?.effects,
+    ]
+    const never = (form: Extract<Block, { readonly class: "form" }>) =>
+      // @ts-expect-error A form is never a task.
+      ifClass(form, "task")
+    const ofTwo = (block: { readonly class: "form" | "credential" }) => ifClass(block, "form")
+    expectTypeOf<NonNullable<ReturnType<typeof ofTwo>>["class"]>().toEqualTypeOf<"form">()
+    expect([reads, never, ofTwo]).toHaveLength(3)
+  })
 })
 
 describe("CredentialError's checked targets", () => {
@@ -972,11 +1007,13 @@ describe("what the compiler rejects", () => {
     expectTypeOf<"viewData">().toExtend<keyof TaskBlock<object, never, never>>()
     expectTypeOf<"viewData">().not.toExtend<keyof CredentialBlock<object>>()
     type Of = NonNullable<FormBlock<object, never, Listed, Disk>["viewData"]>
-    expectTypeOf<Of>().toEqualTypeOf<ViewData<object, Listed, Disk>>()
+    expectTypeOf<Of>().toEqualTypeOf<
+      ReadViewData<object, Listed, Disk> | PassedViewData<object, Listed>
+    >()
     expectTypeOf<
       NonNullable<TaskBlock<object, never, Disk, never, never, never, string, Listed>["viewData"]>
-    >().toEqualTypeOf<Of>()
-    type Read = Of["read"]
+    >().toEqualTypeOf<ReadViewData<object, Listed, Disk>>()
+    type Read = ReadViewData<object, Listed, Disk>["read"]
     const listed = { folders: ["prod"] }
     expectTypeOf<() => Effect.Effect<Listed, never, Disk>>().toExtend<Read>()
     expectTypeOf<() => Effect.Effect<Listed>>().toExtend<Read>()
@@ -989,7 +1026,7 @@ describe("what the compiler rejects", () => {
     expectTypeOf(Effect.succeed(listed)).toExtend<ReturnType<Read>>()
     expectTypeOf(Schema.Struct({ folders: Schema.Array(Schema.String) })).toExtend<Of["schema"]>()
     expectTypeOf(Schema.Struct({ at: Schema.Date })).not.toExtend<
-      ViewData<object, { readonly at: Date }, never>["schema"]
+      ReadViewData<object, { readonly at: Date }, never>["schema"]
     >()
   })
 
@@ -1002,12 +1039,16 @@ describe("what the compiler rejects", () => {
     expectTypeOf<ViewInput>().not.toHaveProperty("env")
   })
 
-  it("a display with view data that does not name the props it keeps as written, if only as []", () => {
+  it("a display that reads its view data and does not name the props it keeps as written, if only as []", () => {
     type Props = { readonly text: string; readonly file: string }
     type Base = Omit<DisplayBlock<Props>, "viewData" | "templates">
     type Reads = Base & {
-      readonly viewData: ViewData<Props, { readonly text: string }, never>
+      readonly viewData: ReadViewData<Props, { readonly text: string }, never>
     }
+    type Passes = Base & {
+      readonly viewData: PassedViewData<Props, { readonly text: string }>
+    }
+    expectTypeOf<Passes>().toExtend<DisplayBlock<Props, { readonly text: string }>>()
     expectTypeOf<Reads>().not.toExtend<DisplayBlock<Props, { readonly text: string }>>()
     expectTypeOf<Reads & { readonly templates: {} }>().toExtend<
       DisplayBlock<Props, { readonly text: string }>

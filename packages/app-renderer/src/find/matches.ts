@@ -1,5 +1,5 @@
 /** Electron's webContents.findInPage counts the bar's own input as a match, and clears focus. */
-import { scrollPaddingTopOf } from "../scrolling.ts"
+import { scrollPaddingTopOf } from "../scrollPadding.ts"
 
 export const FIND_MATCH_HIGHLIGHT = "runbooks-find-match"
 export const FIND_ACTIVE_HIGHLIGHT = "runbooks-find-active"

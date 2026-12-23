@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { LIMITS, ViewDataView } from "@runbooks/core/protocol"
-import { MAX_PREVIEW_CHARS, RenderedFile } from "./block.ts"
+import { MAX_PREVIEW_CHARS, RenderedFile } from "./shape.ts"
 import { TemplateInlineView } from "./View.tsx"
 
 const decodeView = Schema.decodeUnknownSync(ViewDataView)

@@ -1,10 +1,13 @@
 import { Cause, Effect, Queue, Schema, Stream } from "effect"
 import {
+  approvalOf,
   type BlockView,
   type DocumentView,
   type EngineClient,
   type EngineEvent,
+  instructionOf,
   LIMITS,
+  logOf,
   type NotSaved,
   type ReloadHeld,
   type RunbookOnDisk,
@@ -16,7 +19,6 @@ import {
   type Unwatched,
 } from "@runbooks/core/protocol"
 import { celebrate } from "@runbooks/ui/celebrate"
-import { approvalOf, instructionOf, logOf } from "./byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { instructionModeOf, type SettingsStore } from "./settings.ts"
 import { makeStore, type Store } from "./store.ts"
@@ -30,6 +32,7 @@ export interface Live {
   readonly document?: DocumentView
   readonly instructionMode?: boolean
   readonly shown?: ReadonlyMap<number, ShownView>
+  readonly generated?: ReadonlySet<string>
   readonly trust?: TrustState
   readonly reloadHeld?: ReloadHeld
   readonly reloadsOnSave?: true
@@ -226,6 +229,14 @@ export const follow = (
   let shown: ReadonlyMap<number, ShownView> = new Map()
   let trust: TrustState | undefined
   let document = opened
+  let generated: ReadonlySet<string> = new Set()
+  const rememberGenerated = (views: Iterable<ShownView>) => {
+    for (const { index, nextFiles } of views) {
+      const id = document.blocks[index]?.id
+      if (nextFiles !== undefined && id !== undefined && !generated.has(id))
+        generated = new Set(generated).add(id)
+    }
+  }
   let held: ReloadHeld | undefined
   let reloadsOnSave: true | undefined
   let runbookOnDisk: RunbookOnDisk | undefined
@@ -253,6 +264,7 @@ export const follow = (
       document,
       instructionMode,
       shown,
+      ...(generated.size === 0 ? {} : { generated }),
       ...(trust === undefined ? {} : { trust }),
       ...(held === undefined ? {} : { reloadHeld: held }),
       ...(reloadsOnSave === undefined ? {} : { reloadsOnSave }),
@@ -275,6 +287,7 @@ export const follow = (
     }
     let finished = view.finished !== undefined || view.resumed?.finishedAt !== undefined
     document = yield* engine.GetDocument({ session })
+    rememberGenerated(view.shown)
     yield* read(withLifecycle(view))
     const events = yield* Queue.bounded<Stream.Success<Events>, Stream.Error<Events> | Cause.Done>(
       EVENTS_AHEAD,
@@ -331,9 +344,11 @@ export const follow = (
           document = yield* engine.GetDocument({ session })
           blocks.clear()
           take(now)
+          rememberGenerated(now.shown)
           stale.finished ||= now.finished !== undefined
           yield* read(withLifecycle(now))
         } else {
+          rememberGenerated(stale.shown)
           for (const one of stale.shown) {
             const id = document.blocks[one.index]?.id
             if (

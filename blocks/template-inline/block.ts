@@ -57,6 +57,7 @@ import { LIMITS } from "@runbooks/core/protocol"
 import { hasUpPart, isAbsoluteAnywhere } from "@runbooks/core/relative-path"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { MAX_PREVIEW_CHARS, previewShape, RenderedFile } from "./shape.ts"
 
 export const DEFAULT_FILE = "template.txt"
 
@@ -109,7 +110,7 @@ const onlyWithGenerate = (prop: string) =>
 const DEFAULT_TARGET = "generated"
 
 const DisplayProps = Schema.Struct({
-  template: Schema.String,
+  ...previewShape.props.fields,
   outputPath: Schema.optionalKey(OutputPath),
   generateFile: Schema.optionalKey(
     Schema.Literals([false, "false"]).annotate({
@@ -162,23 +163,7 @@ export type TaskProps = typeof TaskProps.Type
 
 const templateOf = (p: DisplayProps | TaskProps): string => `${p.template}\n`
 
-export const MAX_PREVIEW_CHARS = 262_144
 const MAX_FILE_CHARS = 4_096
-
-const PreviewText = Schema.String.check(Schema.isMaxLength(MAX_PREVIEW_CHARS))
-
-export const RenderedFile = Schema.Union([
-  Schema.TaggedStruct("Rendered", {
-    file: Schema.String,
-    text: PreviewText,
-    cut: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-    raw: Schema.optionalKey(PreviewText),
-  }),
-  Schema.TaggedStruct("Failed", { file: Schema.String, message: PreviewText }),
-  Schema.TaggedStruct("TookTooLong", { file: Schema.String }),
-  Schema.TaggedStruct("TooLarge", { file: Schema.String }),
-])
-export type RenderedFile = typeof RenderedFile.Type
 
 type Shown = { readonly text: string; readonly cut?: number; readonly raw?: string }
 

@@ -17,7 +17,7 @@ import {
   SubscriptionRef,
 } from "effect"
 import type { Rpc } from "effect/rpc"
-import { BlockId } from "@runbooks/blocks-core/contract"
+import { type BlockClass, BlockId, ifClass } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
@@ -28,17 +28,21 @@ import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type BlockView,
+  credentialOf,
   type DocumentBlock,
   type DocumentView,
   type EngineClient,
   type EngineCommand,
   type EventEnvelope,
+  fieldsOf,
   Forbidden,
   LIMITS,
   type LogLine,
-  type LogPage,
+  logOf,
+  outputsOf,
   type RunId,
   type SessionId,
+  statusOf,
 } from "@runbooks/core/protocol"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
@@ -247,21 +251,21 @@ const waitingWords = (s: Session, blocker: Blocker) =>
   Effect.gen(function* () {
     if (blocker._tag !== "TargetUnreachable") return waitingFor(blocker)
     const view = yield* s.client.GetBlock({ session: s.session, block: blocker.block })
-    const state = view.class === "credential" ? view.credential : undefined
+    const state = credentialOf(view)
     const row =
       state?._tag === "Ready" ? state.reach?.find(({ role }) => role === blocker.role) : undefined
     const why = row === undefined ? undefined : whyUnreached(row.status)
     const said = row?.message === undefined ? "" : `: ${shown(row.message)}`
-    const noun = (view.class === "credential" ? view.targetNoun?.one : undefined) ?? "target"
+    const noun = ifClass(view, "credential")?.targetNoun?.one ?? "target"
     return `${blocker.block} to reach the ${row?.label ?? blocker.role} ${noun}${why === undefined ? "" : `, ${why}`}${said}`
   })
 
 function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
-  if (view.class === "display")
-    return errors.length > 0
-      ? { actual: "config_error", message: errors[0], view }
-      : { actual: "success", view }
-  return endedWith(view.status, view, errors)
+  const status = statusOf(view)
+  if (status !== undefined) return endedWith(status, view, errors)
+  return errors.length > 0
+    ? { actual: "config_error", message: errors[0], view }
+    : { actual: "success", view }
 }
 
 function endedWith(status: BlockStatus, view: BlockView, errors: ReadonlyArray<string>): Ended {
@@ -317,7 +321,7 @@ type InvalidInputs = ReadonlyMap<BlockId, ReadonlyArray<string>>
 
 function withInvalidInputs(ended: Ended, block: BlockId, invalid: InvalidInputs): Ended {
   const { view } = ended
-  const status = view === undefined || view.class === "display" ? undefined : view.status
+  const status = statusOf(view)
   const forms =
     status?._tag === "NeedsInput"
       ? [block]
@@ -384,12 +388,6 @@ interface Settled {
   readonly why: "timedOut" | "stopped" | undefined
 }
 
-const credentialOf = (view: BlockView) =>
-  view.class === "credential" ? view.credential : undefined
-
-const logOfView = (view: BlockView): LogPage | undefined =>
-  view.class === "task" ? view.log : undefined
-
 const settleCredential = (s: Session, block: BlockId) =>
   Effect.gen(function* () {
     const outcome = yield* waitFor(s, block, CREDENTIAL_WAIT_MILLIS)
@@ -428,7 +426,7 @@ function credentialFailure(error: CredentialFailure): string {
 const shown = (words: string): string => markedInvisible(providerWords(words))
 
 function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
-  const credential = ended.view === undefined ? undefined : credentialOf(ended.view)
+  const credential = credentialOf(ended.view)
   if (ended.actual !== "success" || credential?._tag !== "Ready") return ended
   const found = `It found a login: ${shown(credential.identity.principal)}, from ${shown(credential.source)}.`
   return {
@@ -449,6 +447,29 @@ function noLogin(view: BlockView): Ended {
   return { actual: "skip", message: `No login was found to sign in with.${why}`, view }
 }
 
+function runsNothing(kind: BlockClass): boolean {
+  switch (kind) {
+    case "display":
+      return true
+    case "form":
+    case "task":
+    case "credential":
+      return false
+  }
+}
+
+function mayHaveLog(kind: BlockClass | undefined): boolean {
+  switch (kind) {
+    case "task":
+    case undefined:
+      return true
+    case "display":
+    case "form":
+    case "credential":
+      return false
+  }
+}
+
 const isExternal = (node: DocumentBlock): boolean =>
   node._tag === "Configured" && externalBecause(node.effects) !== undefined
 
@@ -462,7 +483,7 @@ const runBlock = (
     const expect = step.expect ?? DEFAULT_EXPECT
     const block = toBlockId(step.block)
     const errors = s.configErrors.get(node.index) ?? []
-    if (node.class === "credential") {
+    if (ifClass(node, "credential") !== undefined) {
       const looked = yield* settleCredential(s, block)
       const state = credentialOf(looked.view)?._tag
       if (state === "Found") {
@@ -481,10 +502,11 @@ const runBlock = (
       return signedIn(credentialEnded(looked, errors), expect)
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
-    if (node.class === "display")
+    if (runsNothing(node.class))
       return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
+    const task = ifClass(node, "task")
     if (isExternal(node)) {
-      const shows = node.class === "task" ? yield* showing(s, node, block, expect) : undefined
+      const shows = task === undefined ? undefined : yield* showing(s, task, block, expect)
       return shows ?? readiness(yield* s.client.GetBlock({ session: s.session, block }), errors)
     }
     if (step.set_outputs !== undefined) {
@@ -505,8 +527,8 @@ const runBlock = (
           message: refused.map(([name, why]) => `set_outputs.${name}: ${why}`).join("; "),
         } satisfies Ended
     }
-    if (node.class === "task") {
-      const shows = yield* showing(s, node, block, expect)
+    if (task !== undefined) {
+      const shows = yield* showing(s, task, block, expect)
       if (shows !== undefined) return shows
     }
     const result = yield* s.client
@@ -531,7 +553,7 @@ const runBlock = (
         return { actual: "fail", message: "The run waits for an approval no one can give." }
       case "Asked": {
         const view = yield* s.client.GetBlock({ session: s.session, block })
-        const question = view.class === "task" ? view.question : undefined
+        const question = ifClass(view, "task")?.question
         const given = (question?.choices ?? []).flatMap((choice) =>
           "effects" in choice && choice.effects !== undefined ? [] : [choice.key],
         )
@@ -643,7 +665,7 @@ const showing = (s: Session, node: DocumentBlock, block: BlockId, expect: Expect
   })
 
 function whyShown(document: DocumentView, node: DocumentBlock, view: BlockView): string {
-  if (view.class === "task" && view.heldInView === true) return "It shows only while it runs."
+  if (ifClass(view, "task")?.heldInView === true) return "It shows only while it runs."
   if ("showWhen" in node && node.showWhen !== undefined)
     return `It shows only when ${describeShowCondition(node.showWhen)}, and that holds now.`
   return enclosingConditions(document).has(node.index)
@@ -671,7 +693,7 @@ const inputLines = (
     const entries: Array<readonly [string, string]> = []
     for (const [id, { as, values }] of answers) {
       const view = yield* client.GetBlock({ session, block: id, logLimit: 0 })
-      const fields = view.class === "form" || view.class === "task" ? (view.fields ?? []) : []
+      const fields = fieldsOf(view)
       for (const [name, value] of Object.entries(values))
         entries.push([
           `${as}.${name}`,
@@ -689,9 +711,9 @@ const inputLines = (
     ]
   })
 
-const logOf = (s: Session, block: BlockId) =>
+const logLinesOf = (s: Session, block: BlockId) =>
   Effect.gen(function* () {
-    const log = logOfView(yield* s.client.GetBlock({ session: s.session, block, logLimit: 0 }))
+    const log = logOf(yield* s.client.GetBlock({ session: s.session, block, logLimit: 0 }))
     const total = log?.total ?? 0
     if (total === 0) return undefined
     const page = yield* s.client.GetBlock({
@@ -700,7 +722,7 @@ const logOf = (s: Session, block: BlockId) =>
       logOffset: Math.max(0, total - REPORTED_LOG_LINES),
       logLimit: REPORTED_LOG_LINES,
     })
-    return (logOfView(page)?.lines ?? []).map((line) => line.text).join("\n")
+    return (logOf(page)?.lines ?? []).map((line) => line.text).join("\n")
   })
 
 function verdict(
@@ -728,6 +750,15 @@ function verdict(
 }
 
 const OUTPUT_REFERENCE = /^outputs\.([^.]+)\.(.+)$/u
+
+function outputOf<A>(
+  outputs: Readonly<Record<string, Readonly<Record<string, A>>>>,
+  block: string,
+  key: string,
+): A | undefined {
+  const written = Object.hasOwn(outputs, block) ? outputs[block] : undefined
+  return written !== undefined && Object.hasOwn(written, key) ? written[key] : undefined
+}
 
 const nodeNamed = (document: DocumentView, written: string): DocumentBlock | undefined => {
   const id = decodeBlockId(written)
@@ -759,8 +790,7 @@ const runStep = (
         ...(ended.exitCode === undefined ? {} : { exitCode: ended.exitCode }),
         durationMillis,
         ...(message === undefined ? {} : { message }),
-        outputs:
-          ended.view === undefined || ended.view.class === "display" ? {} : ended.view.outputs,
+        outputs: outputsOf(ended.view),
         ...(log === undefined ? {} : { log }),
         assertions: [],
       }))
@@ -770,17 +800,18 @@ const runStep = (
         false,
         `The runbook has no block with the id "${step.block}".`,
       )
-    if (implicit && node.class === "form" && !s.named.has(toBlockId(step.block))) {
+    if (implicit && ifClass(node, "form") !== undefined && !s.named.has(toBlockId(step.block))) {
       const view = yield* s.client.GetBlock({
         session: s.session,
         block: toBlockId(step.block),
         logLimit: 0,
       })
-      if (view.class === "form" && view.status._tag === "NeedsInput")
+      const status = ifClass(view, "form")?.status
+      if (status?._tag === "NeedsInput")
         return yield* report(
           { actual: "skip", view },
           true,
-          `Left as it is: the test's inputs don't name it, and it needs ${namesOf(view.status.fields)}. A block that reads it waits for it.`,
+          `Left as it is: the test's inputs don't name it, and it needs ${namesOf(status.fields)}. A block that reads it waits for it.`,
         )
     }
     const named = expect === "config_error" ? nodesNamed(s.document, step.block) : [node]
@@ -800,7 +831,7 @@ const runStep = (
       const present = step.missing_outputs.filter((reference) => {
         const [, block, key] = OUTPUT_REFERENCE.exec(reference) ?? []
         const id = block === undefined ? undefined : Option.getOrUndefined(decodeBlockId(block))
-        return id !== undefined && key !== undefined && outputs[id]?.[key] !== undefined
+        return id !== undefined && key !== undefined && outputOf(outputs, id, key) !== undefined
       })
       if (present.length > 0) {
         passed = false
@@ -808,9 +839,11 @@ const runStep = (
       }
     }
     const ran = ended.actual !== "skip" && ended.actual !== "missing"
-    const hasLog = ended.view === undefined || ended.view.class === "task"
+    const hasLog = mayHaveLog(ended.view?.class)
     const log =
-      ran && hasLog && (verbose || !passed) ? yield* logOf(s, toBlockId(step.block)) : undefined
+      ran && hasLog && (verbose || !passed)
+        ? yield* logLinesOf(s, toBlockId(step.block))
+        : undefined
     return yield* report(ended, passed, message, log)
   })
 
@@ -841,7 +874,9 @@ const check = (s: Session, a: Assertion) =>
         }),
       )
     const output = (block: string, key: string) =>
-      Effect.map(s.client.GetOutputs({ session: s.session }), (all) => all[toBlockId(block)]?.[key])
+      Effect.map(s.client.GetOutputs({ session: s.session }), (all) =>
+        outputOf(all, toBlockId(block), key),
+      )
     switch (a.type) {
       case "file_exists": {
         const found = yield* statOf(a.path)
@@ -921,7 +956,7 @@ const check = (s: Session, a: Assertion) =>
         const files = yield* s.client
           .GetBlock({ session: s.session, block: toBlockId(a.block), logLimit: 0 })
           .pipe(
-            Effect.map((view) => Option.some(view.class === "task" ? (view.files ?? []) : [])),
+            Effect.map((view) => Option.some(ifClass(view, "task")?.files ?? [])),
             Effect.catchTag("UnknownBlock", () => Effect.succeedNone),
           )
         if (Option.isNone(files))
@@ -1114,7 +1149,7 @@ export const streamLogs = (
             }),
           )
           if (Result.isFailure(read)) return yield* countTo(block, printed, to, unreadNote)
-          const page = logOfView(read.success)
+          const page = logOf(read.success)
           if (page?.run !== printed.run) return yield* countTo(block, printed, to, droppedNote)
           const kept = Math.min(page.offset, to)
           yield* countTo(block, printed, kept, droppedNote)
@@ -1152,12 +1187,16 @@ export const streamLogs = (
     const catchUp = Effect.gen(function* () {
       const view = yield* client.GetSession({ session })
       for (const summary of view.blocks) {
-        if (summary.class === "display") continue
-        const { block, status } = summary
+        if (!mayHaveLog(summary.class)) continue
+        const { block } = summary
         const read = yield* Effect.result(client.GetBlock({ session, block, logLimit: 0 }))
-        const log = Result.isSuccess(read) ? logOfView(read.success) : undefined
+        const log = Result.isSuccess(read) ? logOf(read.success) : undefined
         if (log === undefined) continue
-        held.set(block, { run: log.run, total: log.total, running: status._tag === "Running" })
+        held.set(block, {
+          run: log.run,
+          total: log.total,
+          running: statusOf(summary)?._tag === "Running",
+        })
       }
       const { sequence } = view
       if (sequence === undefined) return

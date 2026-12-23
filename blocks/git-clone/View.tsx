@@ -11,6 +11,7 @@ import { Destination } from "./Destination.tsx"
 import { previewOf } from "./cloneFolder.ts"
 import type { CloneFindings } from "./findings.ts"
 import { RepositoryBrowser } from "./RepositoryBrowser.tsx"
+import { gitCloneShape } from "./shape.ts"
 import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
 import { useListing } from "./useListing.ts"
 
@@ -24,6 +25,7 @@ export function GitCloneView({
   lookup,
   slot,
   fields,
+  locked = false,
   children,
 }: {
   readonly status: BlockStatus | undefined
@@ -41,6 +43,7 @@ export function GitCloneView({
     content: { readonly node?: ReactNode; readonly placeholder?: string },
   ) => ReactNode
   readonly fields?: ReadonlyArray<FieldView>
+  readonly locked?: boolean
   readonly children?: ReactNode
 }) {
   const found = foldedFindings(status, findings)
@@ -83,14 +86,14 @@ export function GitCloneView({
                   forge={forge.forge}
                   host={forge.host}
                   url={textOf("gitUrl", "value") ?? ""}
-                  disabled={status?._tag === "Running"}
+                  locked={locked}
                   onUseHttps={(url) => set({ gitUrl: url })}
                 />
                 <RepositoryBrowser
                   key={`${forge.forge} ${forge.host}`}
                   forge={forge.forge}
                   lookup={lookup}
-                  disabled={status?._tag === "Running"}
+                  locked={locked}
                   seed={seedOf(textOf("gitUrl", "default"), forge.host)}
                   named={seedOf(gitUrl, forge.host)}
                   onRepository={(url) => set({ gitUrl: url })}
@@ -127,13 +130,13 @@ function SshUrlNote({
   forge,
   host,
   url,
-  disabled,
+  locked,
   onUseHttps,
 }: {
   readonly forge: Forge
   readonly host: string
   readonly url: string
-  readonly disabled: boolean
+  readonly locked: boolean
   readonly onUseHttps: (url: string) => void
 }) {
   const ssh = sshRemoteForSignIn(url, host)
@@ -147,9 +150,9 @@ function SshUrlNote({
           type="button"
           variant="outline"
           size="sm"
-          className="h-6 px-2 text-xs"
-          onClick={() => onUseHttps(ssh.httpsUrl ?? "")}
-          disabled={disabled}
+          className="h-6 px-2 text-xs in-data-gray:cursor-not-allowed in-data-gray:opacity-50 in-data-gray:hover:bg-background in-data-gray:hover:text-muted-foreground in-data-gray:active:translate-y-0 in-data-gray:active:shadow-none dark:in-data-gray:hover:bg-input/30"
+          onClick={() => (locked ? undefined : onUseHttps(ssh.httpsUrl ?? ""))}
+          aria-disabled={locked || undefined}
         >
           Use HTTPS URL
         </Button>
@@ -219,3 +222,5 @@ function RunSummary({
     </div>
   )
 }
+
+GitCloneView.shapes = [gitCloneShape] as const

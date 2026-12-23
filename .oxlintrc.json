@@ -93,7 +93,10 @@
     "runbooks/forge-cli-outside-owner": "error",
     "runbooks/template-action-outside-owner": "error",
     "runbooks/temporary-folder-outside-owner": "error",
-    "runbooks/shell-quote-outside-owner": "error"
+    "runbooks/shell-quote-outside-owner": "error",
+    "runbooks/import-outside-package-reads": "error",
+    "runbooks/object-guard-outside-predicate": "error",
+    "runbooks/class-choice-names-every-class": "error"
   },
   "overrides": [
     {
@@ -424,6 +427,14 @@
               {
                 "name": "@radix-ui/react-dialog",
                 "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-popover",
+                "message": "The kit has the window's popover (@runbooks/ui/popover): it leaves the Escape of an unfinished composition to the input method, and gives every list one look. Open a list with it."
+              },
+              {
+                "name": "@radix-ui/react-dropdown-menu",
+                "message": "The kit has the window's menu (@runbooks/ui/dropdown-menu): it gives every menu one look. Draw a menu with it."
               }
             ]
           }
@@ -483,6 +494,14 @@
               {
                 "name": "@radix-ui/react-dialog",
                 "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-popover",
+                "message": "The kit has the window's popover (@runbooks/ui/popover): it leaves the Escape of an unfinished composition to the input method, and gives every list one look. Open a list with it."
+              },
+              {
+                "name": "@radix-ui/react-dropdown-menu",
+                "message": "The kit has the window's menu (@runbooks/ui/dropdown-menu): it gives every menu one look. Draw a menu with it."
               },
               {
                 "name": "@runbooks/ui/test-dom",
@@ -767,6 +786,14 @@
               {
                 "name": "@radix-ui/react-dialog",
                 "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-popover",
+                "message": "The kit has the window's popover (@runbooks/ui/popover): it leaves the Escape of an unfinished composition to the input method, and gives every list one look. Open a list with it."
+              },
+              {
+                "name": "@radix-ui/react-dropdown-menu",
+                "message": "The kit has the window's menu (@runbooks/ui/dropdown-menu): it gives every menu one look. Draw a menu with it."
               },
               {
                 "name": "@runbooks/ui/test-dom",
@@ -1154,6 +1181,14 @@
               {
                 "name": "@radix-ui/react-dialog",
                 "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-popover",
+                "message": "The kit has the window's popover (@runbooks/ui/popover): it leaves the Escape of an unfinished composition to the input method, and gives every list one look. Open a list with it."
+              },
+              {
+                "name": "@radix-ui/react-dropdown-menu",
+                "message": "The kit has the window's menu (@runbooks/ui/dropdown-menu): it gives every menu one look. Draw a menu with it."
               }
             ],
             "patterns": [
@@ -1307,6 +1342,86 @@
             "allow": ["error", "warn"]
           }
         ]
+      }
+    },
+    {
+      "files": ["packages/**", "blocks/**"],
+      "excludeFiles": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "packages/*/src/test-utils/**",
+        "packages/*/src/integration/**",
+        "packages/app-renderer/src/fakeMain.ts",
+        "packages/app-renderer/src/testDom.ts",
+        "**/testdata/**"
+      ],
+      "rules": {
+        "typescript/no-unsafe-argument": "error",
+        "typescript/no-unsafe-assignment": "error",
+        "typescript/no-unsafe-call": "error",
+        "typescript/no-unsafe-member-access": "error",
+        "typescript/no-unsafe-return": "error",
+        "typescript/no-unsafe-type-assertion": "error"
+      }
+    },
+    {
+      "files": [
+        "blocks/core/registry.ts",
+        "blocks/git-clone/run.ts",
+        "blocks/iframe/View.tsx",
+        "blocks/viewMap.ts",
+        "packages/app-main/src/system/cliInstall.ts",
+        "packages/app-main/src/system/folderOpener.ts",
+        "packages/app-renderer/src/files/filesPanel.tsx",
+        "packages/app-renderer/src/find/opening.ts",
+        "packages/app-renderer/src/formView.tsx",
+        "packages/app-renderer/src/lendFocus.ts",
+        "packages/app-renderer/src/logs/terminalText.tsx",
+        "packages/app-renderer/src/progress.tsx",
+        "packages/app-renderer/src/titleBar.tsx",
+        "packages/cli/src/testFile.ts",
+        "packages/core/src/credential/heldRequest.ts",
+        "packages/core/src/credential/plugin.ts",
+        "packages/core/src/credential/shownState.ts",
+        "packages/core/src/document/fill.ts",
+        "packages/core/src/document/graph.ts",
+        "packages/core/src/document/markdown.ts",
+        "packages/core/src/document/mdx.ts",
+        "packages/core/src/document/parse.ts",
+        "packages/core/src/document/yamlData.ts",
+        "packages/core/src/domain/boilerplate/formSpec.ts",
+        "packages/core/src/domain/boilerplate/goAliases.ts",
+        "packages/core/src/domain/boilerplate/showWhen.ts",
+        "packages/core/src/domain/gitlab/auth.ts",
+        "packages/core/src/domain/plan/summary.ts",
+        "packages/core/src/domain/prerequisites/version.ts",
+        "packages/core/src/domain/system/customCa.ts",
+        "packages/core/src/domain/tls/system-ca.ts",
+        "packages/core/src/domain/vcs/forgeCli.ts",
+        "packages/core/src/engine/engine.ts",
+        "packages/core/src/engine/linked.ts",
+        "packages/core/src/engine/session.ts",
+        "packages/core/src/engine/settings.ts",
+        "packages/core/src/plugin/memory.ts",
+        "packages/core/src/remote-source.ts",
+        "packages/platform-node/src/layers/GitHubHttpClient.ts",
+        "packages/platform-node/src/layers/GitLabHttpClient.ts",
+        "packages/platform-node/src/layers/NodeFileSystem.ts",
+        "packages/platform-node/src/layers/forgeHttp.ts",
+        "packages/platform-node/src/layers/wasmLoad.ts",
+        "packages/platform-node/src/mcp/agentViews.ts",
+        "packages/platform-node/src/mcp/forward.ts",
+        "packages/platform-node/src/mcp/listener.ts",
+        "packages/platform-node/src/mcp/tools.ts",
+        "packages/ui/src/app-modal.tsx"
+      ],
+      "rules": {
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-unsafe-type-assertion": "off"
       }
     }
   ],

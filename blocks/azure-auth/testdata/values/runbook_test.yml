@@ -6,6 +6,8 @@ tests:
   # The secret in the environment is a service principal's in the tenant the form gives.
   - name: the form's tenant
     env:
+      ARM_CLIENT_ID: 00000000-0000-0000-0000-0000000a9901
+      ARM_TENANT_ID: 00000000-0000-0000-0000-0000000c0501
       ARM_CLIENT_SECRET: fake-azure-secret-0001
     steps:
       - block: where
@@ -19,6 +21,8 @@ tests:
     inputs:
       where.Tenant: 00000000-0000-0000-0000-0000000fab01
     env:
+      ARM_CLIENT_ID: 00000000-0000-0000-0000-0000000a9901
+      ARM_TENANT_ID: 00000000-0000-0000-0000-0000000c0501
       ARM_CLIENT_SECRET: fake-azure-secret-0001
     steps:
       - block: where
@@ -32,6 +36,8 @@ tests:
     inputs:
       where.Role: User Access Administrator
     env:
+      ARM_CLIENT_ID: 00000000-0000-0000-0000-0000000a9901
+      ARM_TENANT_ID: 00000000-0000-0000-0000-0000000c0501
       ARM_CLIENT_SECRET: fake-azure-secret-0001
     steps:
       - block: where

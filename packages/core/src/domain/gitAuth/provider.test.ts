@@ -768,6 +768,21 @@ describe("the git provider's detection", () => {
     expect(github.seen.checks).toEqual([])
   })
 
+  it("finds nothing in a block's values that name no token, whatever else they name", async () => {
+    const { provider, seen } = await open()
+
+    expect(
+      await found(provider, [
+        values("mint", {
+          GITHUB_HOST: "github.com",
+          GITHUB_USER: "octocat",
+          GITLAB_HOST: "gitlab.com",
+        }),
+      ]),
+    ).toBe("none")
+    expect(seen.checks).toEqual([])
+  })
+
   it("takes no token from a block's values for a GitLab instance over http://, in any case of the scheme, but at the instance the block pins", async () => {
     const token = "fake-gitlab-token-0001"
     for (const host of [

@@ -1,20 +1,14 @@
 import { type ComponentType, createElement, type ReactNode } from "react"
-import { Option, Schema } from "effect"
+import { type Array as Arr, Option, Schema } from "effect"
 import type { Rpc } from "effect/rpc"
-import {
-  type AnyBlock,
-  type BlockTags,
-  type FindingsOf,
-  type PropsOf,
-  type Registry,
-  isAlias,
-  isChooser,
-  findingsSchemaOf,
-  type TagsOfClass,
-  type ViewDataOf,
-  viewDataOf,
-  type ViewPropsOf,
-  viewPropsSchema,
+import type {
+  BlockTags,
+  FindingsOf,
+  PropsOf,
+  Registry,
+  TagsOfClass,
+  ViewDataOf,
+  ViewPropsOf,
 } from "@runbooks/blocks-core/registry"
 import type { BlockClass, NestedMarkdownKey, StringPropOf } from "@runbooks/blocks-core/contract"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
@@ -28,11 +22,10 @@ import type {
   ResetBlock,
   RunBlock,
   SetValues,
-  ShownView,
   ViewDataDecoded,
 } from "@runbooks/core/protocol"
 import type { Lookup } from "@runbooks/ui/lookup"
-import * as registry from "./index.ts"
+import type * as registry from "./index.ts"
 import * as ownViews from "./views.ts"
 
 type ViewRpc =
@@ -82,7 +75,7 @@ export interface ViewProps<P, F = never, V = never> {
   readonly sectionSlot: (section: string, content: { readonly node?: ReactNode }) => ReactNode
   readonly hidden: Hidden
   readonly fields?: ReadonlyArray<FieldView>
-  readonly values?: ShownView["values"]
+  readonly locked?: boolean
   readonly viewData?: ViewDataDecoded<V>
   readonly blockers?: (by: ReadonlyArray<Blocker>) => ReactNode
   readonly oneLine: (text: string) => ReactNode
@@ -94,41 +87,61 @@ export interface ViewProps<P, F = never, V = never> {
 
 export type View<P, F = never, V = never> = ComponentType<ViewProps<P, F, V>>
 
+export interface ViewShape {
+  readonly class: BlockClass
+  readonly props: Schema.Codec<any, unknown>
+  readonly findings?: Schema.Codec<any, unknown>
+  readonly viewData?: Schema.Codec<any, unknown>
+}
+
+type Shapes = Arr.NonEmptyReadonlyArray<ViewShape>
+
+export interface Shaped<L extends Shapes = Shapes> {
+  readonly shapes: L
+}
+
+type PropsRead<S> = S extends { readonly props: Schema.Codec<infer P, unknown> } ? P : never
+type FindingsRead<S> = S extends { readonly findings: Schema.Codec<infer F, unknown> } ? F : never
+type ViewDataRead<S> = S extends { readonly viewData: Schema.Codec<infer V, unknown> } ? V : never
+
+type KeysOf<P> = P extends unknown ? keyof P : never
+type PropsTaken<C> = C extends (given: infer G) => ReactNode
+  ? G extends { readonly props?: infer P }
+    ? P
+    : never
+  : never
+type NothingBeside<K> = [K] extends [never] ? unknown : { readonly itsShapeLacks: K }
+
+type TakesItsShapes<O> = {
+  readonly [T in keyof O]: O[T] extends Shaped<infer L>
+    ? View<PropsRead<L[number]>, FindingsRead<L[number]>, ViewDataRead<L[number]>> &
+        NothingBeside<Exclude<KeysOf<PropsTaken<O[T]>>, KeysOf<PropsRead<L[number]>>>>
+    : never
+}
+
 export type ViewsFor<R extends Registry> = {
-  readonly [T in TagsOfClass<R, "display">]: View<PropsOf<R[T]>, never, ViewDataOf<R[T]>>
+  readonly [T in TagsOfClass<R, "display">]: Shaped & View<PropsOf<R[T]>, never, ViewDataOf<R[T]>>
 } & {
-  readonly [T in Exclude<BlockTags<R>, TagsOfClass<R, "display">>]?: View<
-    ViewPropsOf<R[T]>,
-    FindingsOf<R[T]>,
-    ViewDataOf<R[T]>
-  >
+  readonly [T in Exclude<BlockTags<R>, TagsOfClass<R, "display">>]?: Shaped &
+    View<ViewPropsOf<R[T]>, FindingsOf<R[T]>, ViewDataOf<R[T]>>
 }
 
 type JsonView = View<Schema.Json, Schema.Json, Schema.Json>
 
 const unread = (what: string) => createElement("p", { className: "block-no-view" }, what)
 
-interface Codecs<P, F, V> {
-  readonly props: Schema.Codec<P, unknown>
-  readonly findings: Schema.Codec<F, unknown> | undefined
-  readonly viewData: Schema.Codec<V, unknown> | undefined
-}
-
-const decodedOf = <K extends string, A>(
-  key: K,
+const decodedOf = (
   json: unknown,
-  decode: ((json: unknown) => Option.Option<A>) | undefined,
-): Option.Option<{ readonly [_ in K]?: A }> =>
-  json === undefined || decode === undefined
-    ? Option.some({})
-    : Option.map(decode(json), (value) => ({ [key]: value }) as { readonly [_ in K]?: A })
+  decode: ((json: unknown) => Option.Option<unknown>) | undefined,
+): Option.Option<unknown> =>
+  json === undefined || decode === undefined ? Option.some(undefined) : decode(json)
 
-function fromJson<P, F, V>(tag: string, codecs: Codecs<P, F, V>, Own: View<P, F, V>): JsonView {
-  const decode = Schema.decodeUnknownOption(codecs.props)
+function fromJson(tag: string, shape: ViewShape, Own: View<any, any, any>): JsonView {
+  const decode = Schema.decodeUnknownOption(shape.props)
   const decodeFindings =
-    codecs.findings === undefined ? undefined : Schema.decodeUnknownOption(codecs.findings)
+    shape.findings === undefined ? undefined : Schema.decodeUnknownOption(shape.findings)
   const decodeData =
-    codecs.viewData === undefined ? undefined : Schema.decodeUnknownOption(codecs.viewData)
+    shape.viewData === undefined ? undefined : Schema.decodeUnknownOption(shape.viewData)
   return function Decoded({
     props,
     findings: found,
@@ -137,23 +150,22 @@ function fromJson<P, F, V>(tag: string, codecs: Codecs<P, F, V>, Own: View<P, F,
   }: ViewProps<Schema.Json, Schema.Json, Schema.Json>) {
     const decoded = decode(props)
     if (Option.isNone(decoded)) return unread(`The window can't read the props of <${tag}>.`)
-    const findings = decodedOf("findings", found, decodeFindings)
+    const findings = decodedOf(found, decodeFindings)
     if (Option.isNone(findings))
       return unread(`The window can't read what <${tag}>'s latest run found.`)
     const read = viewData?._tag === "Read" ? viewData.data : undefined
-    const data = decodedOf("data", read, decodeData)
+    const data = decodedOf(read, decodeData)
     if (Option.isNone(data)) return unread(`The window can't read what <${tag}> read for its view.`)
-    const { data: decodedData } = data.value
-    const shown: ViewDataDecoded<V> | undefined =
+    const shown: ViewDataDecoded<unknown> | undefined =
       viewData?._tag !== "Read"
         ? viewData
-        : decodedData === undefined
+        : data.value === undefined
           ? undefined
-          : { _tag: "Read", data: decodedData }
+          : { _tag: "Read", data: data.value }
     return createElement(Own, {
       ...rest,
       props: decoded.value,
-      ...findings.value,
+      ...(findings.value === undefined ? {} : { findings: findings.value }),
       ...(shown === undefined ? {} : { viewData: shown }),
     })
   }
@@ -166,37 +178,16 @@ export const variantViewKey = (block: {
   readonly class: BlockClass
 }): string => `${block.block} ${block.class}`
 
-export function viewsFromJson<R extends Registry>(blocks: R, own: ViewsFor<R>): JsonViews {
-  return Object.fromEntries(
-    Object.entries<View<any, any, any>>(own).flatMap(([tag, Own]) => {
-      const entry = Object.hasOwn(blocks, tag) ? blocks[tag] : undefined
-      if (entry === undefined || isAlias(entry)) return []
-      const drawn = (key: string, block: AnyBlock): ReadonlyArray<readonly [string, JsonView]> => {
-        const schema = viewPropsSchema(block)
-        return schema === undefined
-          ? []
-          : [
-              [
-                key,
-                fromJson(
-                  tag,
-                  {
-                    props: schema,
-                    findings: findingsSchemaOf(block),
-                    viewData: viewDataOf(block)?.schema,
-                  },
-                  Own,
-                ),
-              ],
-            ]
-      }
-      return isChooser(entry)
-        ? entry.variants.flatMap((variant) =>
-            drawn(variantViewKey({ block: tag, class: variant.class }), variant),
-          )
-        : drawn(tag, entry)
-    }),
+export const viewsFromJson = <O extends Readonly<Record<string, Shaped>>>(
+  own: O & TakesItsShapes<O>,
+): JsonViews =>
+  Object.fromEntries(
+    Object.entries(own as Record<string, Shaped & View<any, any, any>>).flatMap(([tag, Own]) =>
+      Own.shapes.map((shape) => [
+        Own.shapes.length === 1 ? tag : variantViewKey({ block: tag, class: shape.class }),
+        fromJson(tag, shape, Own),
+      ]),
+    ),
   )
-}
 
-export const views = viewsFromJson(registry, ownViews)
+export const views = viewsFromJson(ownViews satisfies ViewsFor<typeof registry>)

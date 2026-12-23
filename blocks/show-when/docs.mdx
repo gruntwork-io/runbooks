@@ -89,7 +89,7 @@ Write exactly one of `equals`, `notEquals` and `in`.
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
 | `output` | `string` | Yes |  | Yes | The block and the output to read, as `<id>.<KEY>`, such as `git_auth.GIT_PROVIDER`, which reads what `{{ .outputs.git_auth.GIT_PROVIDER }}` does. A hyphen in the id may be written as `-` or `_`. An output its block doesn't declare, or declares sensitive, is a configuration error. |
-| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | No |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `equals` | `string` | No |  | Yes | Show the content while the output is this value, compared as text, exactly. |
 | `notEquals` | `string` | No |  | Yes | Show the content while the output is anything but this value. |
 | `in` | `string[]` | No |  | Yes | Show the content while the output is one of these values, one or more, such as `in={["github", "gitlab"]}`. |

@@ -722,7 +722,12 @@ describe("runbooks mcp, AzureAuth", () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [MAIN, "mcp", name],
-      env: { ...ENV(), ARM_CLIENT_SECRET: "fake-azure-secret-0001" },
+      env: {
+        ...ENV(),
+        ARM_CLIENT_ID: "00000000-0000-0000-0000-0000000a9901",
+        ARM_TENANT_ID: "00000000-0000-0000-0000-0000000c0501",
+        ARM_CLIENT_SECRET: "fake-azure-secret-0001",
+      },
       cwd: folder.path,
       stderr: "pipe",
     })

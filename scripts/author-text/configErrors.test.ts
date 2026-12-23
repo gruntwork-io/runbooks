@@ -9,8 +9,9 @@ import { ContentHash } from "@runbooks/core/document/contentHash"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import type { ParseResult } from "@runbooks/core/document/document"
 import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invisible"
+import { MAX_NAME_CHARS } from "@runbooks/core/document/nameLimit"
 import { parseRunbook, type WrittenProp, writtenProps } from "@runbooks/core/document/parse"
-import { SAID_CHARS, SAID_PATH_CHARS } from "@runbooks/core/domain/boilerplate/said"
+import { said, SAID_CHARS, SAID_PATH_CHARS } from "@runbooks/core/domain/boilerplate/said"
 import { shrinkOnly } from "@runbooks/core/test-utils/shrinkOnly"
 import frozenProps from "../../baseline/props.json"
 
@@ -19,6 +20,8 @@ const MAX_CHARACTERS = 2_000
 const LONG = 10_000
 
 const long = (character: string): string => character.repeat(LONG)
+
+const longest = (character: string): string => character.repeat(MAX_NAME_CHARS)
 
 const MARK = String.fromCodePoint(0x202e, 0x200b, 0x0a, 0x09)
 
@@ -82,7 +85,6 @@ const propCases = (tag: string, props: ReadonlyArray<WrittenProp>): ReadonlyArra
   )
 
 const otherCases = (tag: string): ReadonlyArray<Case> => [
-  // Twice, so the parser lists the id as taken: one alone lists nothing for a block with no required prop.
   {
     name: "long id",
     runbook: runbook(`<${tag} id="${long("b")}" />`, `<${tag} id="${long("b")}" />`),
@@ -230,8 +232,11 @@ const check = (tag: string, test: Listed): void => {
   if (bad.length > 0) throw new Error(`${bad.join("\n")}\n${FIX}`)
 }
 
+const isOfLongId = ({ code, location }: Problem): boolean =>
+  code === "badProp" && location.prop === "id"
+
 const reachesMessage = ({ problems }: Listed): boolean =>
-  problems instanceof Error || problems.length > 0
+  problems instanceof Error || problems.some((problem) => !isOfLongId(problem))
 
 const LIST = "configErrors.dropped.txt"
 
@@ -386,13 +391,18 @@ describe("a dependency on the web", () => {
 describe("a sign-in no block names", () => {
   it("cuts the long ids of the sign-in and the script", () => {
     const source = runbook(
-      `<AwsAuth id="${long("a")}" title="t" />`,
-      `<Command id="${long("c")}" command="ls" />`,
+      `<AwsAuth id="${longest("a")}" title="t" />`,
+      `<Command id="${longest("c")}" command="ls" />`,
     )
     const problems = problemsOf(
       parseRunbook(source, registry, { file: "/rb/runbook.mdx", appVersion: "9.9.9" }),
     )
-    expect(problems.map((problem) => problem.code)).toContain("unusedSignIn")
+    expect(problems.map((problem) => problem.code)).toEqual(["unusedSignIn"])
+    const [{ message } = { message: "" }] = problems
+    for (const letter of ["a", "c"]) {
+      expect(message).toContain(`"${letter.repeat(SAID_CHARS)}…"`)
+      expect(message).not.toContain(letter.repeat(SAID_CHARS + 1))
+    }
     check("AwsAuth", { name: "unnamed sign-in", problems })
   })
 })
@@ -414,12 +424,14 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
     ])
     const source = runbook(
       '<GitClone id="g" title="t" />',
-      `<Command id="${long("c")}" path={${JSON.stringify(path)}} />`,
+      `<Command id="${longest("c")}" path={${JSON.stringify(path)}} />`,
     )
     const problems = problemsOf(
       parseRunbook(source, registry, { file: "/rb/runbook.mdx", appVersion: "9.9.9" }, files),
     )
-    expect(problems.map((problem) => problem.code)).toContain("unnamedRepository")
+    const found = problems.find((problem) => problem.code === "unnamedRepository")
+    expect(found?.message).toContain(`"${"c".repeat(SAID_CHARS)}…"`)
+    expect(found?.message).not.toContain("c".repeat(SAID_CHARS + 1))
     check("Command", { name: "unnamed repository", problems })
   })
 })
@@ -473,7 +485,7 @@ describe("cases that list no message", () => {
     const tagOf = (line: string) => line.slice(0, line.indexOf(" "))
     shrinkOnly(
       FOLDERS.flatMap(listIn).filter((line) => Object.hasOwn(frozenProps, tagOf(line))),
-      290,
+      289,
     )
   })
 })
@@ -487,12 +499,13 @@ describe("the limits of a message", () => {
 
 describe("a number default in the YAML inside a block", () => {
   it("quotes it and its field's name marked and cut", () => {
+    const name = `n${MARK}${"n".repeat(90)}`
     const source = runbook(
       [
         '<Inputs id="b">',
         "```yaml",
         "variables:",
-        `  - name: ${JSON.stringify(marked("n"))}`,
+        `  - name: ${JSON.stringify(name)}`,
         `    default: 1.${"0".repeat(LONG)}`,
         "```",
         "</Inputs>",
@@ -501,7 +514,8 @@ describe("a number default in the YAML inside a block", () => {
     const problems = problemsOf(
       parseRunbook(source, registry, { file: "/rb/runbook.mdx", appVersion: "9.9.9" }),
     )
-    expect(problems.map((problem) => problem.code)).toContain("numberDefault")
+    const found = problems.find((problem) => problem.code === "numberDefault")
+    expect(found?.message).toContain(`"${said(name)}"`)
     check("Inputs", { name: "number default", problems })
   })
 })

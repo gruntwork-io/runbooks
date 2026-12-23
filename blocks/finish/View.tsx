@@ -1,10 +1,7 @@
 import type { ReactNode } from "react"
 import { MarkdownChildren } from "@runbooks/ui/markdown-children"
 import { type BlockStatus, finishesSessionWith } from "@runbooks/blocks-core/status"
-import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
-import type { finish } from "./block.ts"
-
-type Props = ViewPropsOf<typeof finish>
+import { finishShape } from "./shape.ts"
 
 export const FINISHED = "You finished this runbook!"
 
@@ -17,7 +14,7 @@ export function FinishView({
   status,
   children,
 }: {
-  readonly props: Props
+  readonly props: typeof finishShape.props.Type
   readonly markdown: { readonly successMessage?: ReactNode }
   readonly status: BlockStatus | undefined
   readonly children?: ReactNode
@@ -34,3 +31,5 @@ export function FinishView({
     </div>
   )
 }
+
+FinishView.shapes = [finishShape] as const

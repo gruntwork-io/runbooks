@@ -9,6 +9,7 @@ import {
   EngineEvent,
   EventEnvelope,
   EventPage,
+  ifClass,
   LIMITS,
   Opened,
   OpenResult,
@@ -19,6 +20,7 @@ import {
   SessionView,
   ShownChanged,
   ShownView,
+  viewDataFits,
   ViewDataRead,
   ViewDataView,
 } from "@runbooks/core/protocol"
@@ -102,10 +104,8 @@ const planForAgent = (plan: PlanView): PlanView => ({
 
 const viewDataForAgent = (viewData: ViewDataView): ViewDataView => {
   if (viewData._tag !== "Read") return viewData
-  const data = markedJson(viewData.data) as Schema.Json
-  return JSON.stringify(data).length <= LIMITS.maxViewDataChars
-    ? { _tag: "Read", data }
-    : { _tag: "TooLarge" }
+  const marked = { ...viewData, data: markedJson(viewData.data) as Schema.Json }
+  return viewDataFits(marked) ? marked : { _tag: "TooLarge" }
 }
 
 const blockForAgent = (block: BlockView): BlockView => {
@@ -132,10 +132,12 @@ const blockForAgent = (block: BlockView): BlockView => {
   }
 }
 
-const summaryForAgent = (summary: BlockSummary): BlockSummary =>
-  summary.class === "credential" && summary.approval !== undefined
-    ? { ...summary, approval: credentialApprovalForAgent(summary.approval) }
-    : summary
+function summaryForAgent(summary: BlockSummary): BlockSummary {
+  const credential = ifClass(summary, "credential")
+  return credential?.approval === undefined
+    ? summary
+    : { ...credential, approval: credentialApprovalForAgent(credential.approval) }
+}
 
 const sessionForAgent = (session: SessionView): SessionView => ({
   ...session,

@@ -44,12 +44,11 @@ import {
   shownPreview,
   DEFAULT_FILE,
   filePathProblem,
-  MAX_PREVIEW_CHARS,
-  RenderedFile,
   renderFile,
   templateInline,
   templateInlineFile,
 } from "./block.ts"
+import { MAX_PREVIEW_CHARS, RenderedFile } from "./shape.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)

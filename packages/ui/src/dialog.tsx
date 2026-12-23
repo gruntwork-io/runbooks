@@ -29,6 +29,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 
 import { cn } from "./cn.ts"
+import { unlessComposing } from "./composing.ts"
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -69,6 +70,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   footer,
+  onEscapeKeyDown,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -86,6 +88,7 @@ function DialogContent({
           ownLayout ? "grid gap-4 p-6" : "flex max-h-[calc(100dvh-2rem)] flex-col",
           className,
         )}
+        onEscapeKeyDown={unlessComposing(onEscapeKeyDown)}
         {...props}
       >
         {ownLayout ? (

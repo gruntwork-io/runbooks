@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import path from "node:path"
 import { CHECKED_TEST_SUPPORT } from "./checked-test-support.ts"
-import { PACKAGES, packageOf, type PackageName } from "./packages.ts"
+import { isPackage, PACKAGES, packageOf, type PackageName } from "./packages.ts"
 
 const REPO = path.resolve(import.meta.dirname, "..")
 
@@ -79,6 +79,12 @@ interface Node {
   readonly init?: Node | null
   readonly left?: Node
   readonly right?: Node
+  readonly operator?: string
+  readonly expression?: Node
+  readonly argument?: Node
+  readonly test?: Node
+  readonly consequent?: Node
+  readonly alternate?: Node | null
   readonly arguments?: ReadonlyArray<Node>
   readonly elements?: ReadonlyArray<Node | null>
   readonly expressions?: ReadonlyArray<Node>
@@ -197,24 +203,30 @@ const noImportBetweenBlocks = {
 
 const REACT = /^react(-dom)?(\/|$)/
 
+const declaresABlock = (file: string): boolean =>
+  packageOf(file) === "blocks" && /^blocks\/[^/]+\/(?:block|shape)\.ts$/.test(file)
+
 const noReactInBlockTs = {
   meta: {
     type: "problem",
-    docs: { description: "A block's block.ts may not import React or a view" },
+    docs: { description: "A block's block.ts or shape.ts may not import React or a view" },
     messages: {
       react:
-        "block.ts imports {{spec}}. The engine and the CLI load block.ts, so it imports no React: the view goes in View.tsx and a line in blocks/views.ts.",
+        "{{file}} imports {{spec}}. The engine and the CLI load {{file}}, so it imports no React: the view goes in View.tsx and a line in blocks/views.ts.",
     },
     schema: ROOT_OPTION,
   },
   create(context: Context) {
     const { file } = fileOf(context)
-    const folder = blockFolderOf(file)
-    if (folder === undefined || file !== `blocks/${folder}/block.ts`) return {}
+    if (!declaresABlock(file)) return {}
     return imports((node) => {
       const spec = specOf(node)
       if (spec === undefined || !(REACT.test(spec) || spec.endsWith(".tsx"))) return
-      context.report({ node: node.source, messageId: "react", data: { spec } })
+      context.report({
+        node: node.source,
+        messageId: "react",
+        data: { spec, file: path.basename(file) },
+      })
     })
   },
 }
@@ -226,20 +238,23 @@ const isNodeBuiltin = (spec: string) =>
 const noNodeInBlockTs = {
   meta: {
     type: "problem",
-    docs: { description: "A block's block.ts may not import a Node built-in" },
+    docs: { description: "A block's block.ts or shape.ts may not import a Node built-in" },
     messages: {
-      node: "block.ts imports {{spec}}. Every client loads block.ts, the renderer included, so it imports no Node built-in: it reaches the OS through the services its run gets, and pure helpers go in packages/core.",
+      node: "{{file}} imports {{spec}}. A block does no I/O of its own, and the window loads its shape.ts, so neither imports a Node built-in: the block reaches the OS through the services its run gets, and pure helpers go in packages/core.",
     },
     schema: ROOT_OPTION,
   },
   create(context: Context) {
     const { file } = fileOf(context)
-    const folder = blockFolderOf(file)
-    if (folder === undefined || file !== `blocks/${folder}/block.ts`) return {}
+    if (!declaresABlock(file)) return {}
     return imports((node) => {
       const spec = specOf(node)
       if (spec === undefined || !isNodeBuiltin(spec)) return
-      context.report({ node: node.source, messageId: "node", data: { spec } })
+      context.report({
+        node: node.source,
+        messageId: "node",
+        data: { spec, file: path.basename(file) },
+      })
     })
   },
 }
@@ -526,12 +541,10 @@ const isTestSupport = (file: string): boolean =>
 const MORE_TEST_SUPPORT = /\/testdata\/|^packages\/app-renderer\/src\/(?:fakeMain|testDom)\.ts$/
 
 /** The file's package, and undefined for a test and for test support that no rule checks. */
-const production = (context: Context): PackageName | undefined => {
-  const { file } = fileOf(context)
-  return isTest(file) || isTestSupport(file) || MORE_TEST_SUPPORT.test(file)
-    ? undefined
-    : packageOf(file)
-}
+export const productionOf = (file: string): PackageName | undefined =>
+  isTest(file) || isTestSupport(file) || MORE_TEST_SUPPORT.test(file) ? undefined : packageOf(file)
+
+const production = (context: Context): PackageName | undefined => productionOf(fileOf(context).file)
 
 const TEST_MODULE = /(^|\/)[^/]+\.(test|spec)(\.[cm]?[jt]sx?)?$/
 
@@ -1336,6 +1349,151 @@ const shellQuoteOutsideOwner = {
   },
 }
 
+const PACKAGE_EXPORT = /^@runbooks\/([a-z-]+)(?:\/(.+))?$/
+
+const importOutsidePackageReads = {
+  meta: {
+    type: "problem",
+    docs: { description: "A package imports only the exports scripts/packages.ts says it reads" },
+    messages: {
+      unread:
+        '{{from}} lists no {{spec}} among what it reads. Import an export it reads already, or add "{{sub}}" under {{to}} in the reads of {{from}} in scripts/packages.ts, where a reviewer sees what the package now depends on.',
+      forbidden:
+        "{{from}} may import nothing from {{to}} by name: scripts/packages.ts lists what it reads of each package it may import.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const from = production(context)
+    if (from === undefined) return {}
+    const { reads } = PACKAGES[from]
+    const check = (node: Node) => {
+      const spec = specOf(node)
+      const [, to = "", sub = "."] = PACKAGE_EXPORT.exec(spec ?? "") ?? []
+      if (spec === undefined || !isPackage(to) || reads[to]?.includes(sub) === true) return
+      context.report({
+        node: node.source,
+        messageId: reads[to] === undefined ? "forbidden" : "unread",
+        data: { from, to, spec, sub },
+      })
+    }
+    return { ...imports(check), TSImportType: check }
+  },
+}
+
+const EQUALITY: ReadonlySet<string> = new Set(["===", "!==", "==", "!="])
+
+const SANDBOXED_GUARD = "packages/core/src/document/embedMessages.ts"
+
+const objectGuardOutsidePredicate = {
+  meta: {
+    type: "problem",
+    docs: { description: "An object is told from other values by Effect's Predicate" },
+    messages: {
+      guard:
+        'typeof is "object" for null and for an array too. Ask Predicate.isObject (an object that is no array), Predicate.isObjectOrArray, Predicate.hasProperty(value, "key") or a schema.',
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    if (production(context) === undefined || fileOf(context).file === SANDBOXED_GUARD) return {}
+    const isTypeof = (node: Node | undefined) =>
+      node?.type === "UnaryExpression" && node.operator === "typeof"
+    return {
+      BinaryExpression: (node: Node) => {
+        if (!EQUALITY.has(node.operator ?? "")) return
+        if (
+          (isTypeof(node.left) && plainText(node.right) === "object") ||
+          (isTypeof(node.right) && plainText(node.left) === "object")
+        )
+          context.report({ node, messageId: "guard" })
+      },
+    }
+  },
+}
+
+const CLASSES: ReadonlySet<string> = new Set(["display", "form", "task", "credential"])
+
+const readsAClass = (node: Node | undefined): boolean => {
+  const read = node?.type === "ChainExpression" ? node.expression : node
+  return read?.type === "MemberExpression"
+    ? keyName(read.property, read.computed) === "class"
+    : read?.type === "Identifier" && /(?:^class|Class)$/.test(read.name ?? "")
+}
+
+const asksForAClass = (node: Node | undefined): boolean => {
+  if (node === undefined) return false
+  switch (node.type) {
+    case "CallExpression":
+      return nameOf(node.callee) === "ifClass"
+    case "UnaryExpression":
+      return node.operator === "!" && asksForAClass(node.argument)
+    case "BinaryExpression":
+      return (
+        EQUALITY.has(node.operator ?? "") && (asksForAClass(node.left) || asksForAClass(node.right))
+      )
+    case "LogicalExpression":
+      return node.operator !== "??" && (asksForAClass(node.left) || asksForAClass(node.right))
+    default:
+      return false
+  }
+}
+
+const givesNothing = (node: Node | undefined): boolean => {
+  if (node === undefined) return false
+  switch (node.type) {
+    case "Identifier":
+      return node.name === "undefined"
+    case "Literal":
+      return node.value === null || node.value === false
+    case "ArrayExpression":
+      return node.elements?.length === 0
+    case "ObjectExpression":
+      return node.properties?.length === 0
+    default:
+      return false
+  }
+}
+
+const classChoiceNamesEveryClass = {
+  meta: {
+    type: "problem",
+    docs: { description: "A choice by a block's class names every class" },
+    messages: {
+      one: "This compares a block's class with one class, so a fifth class takes the other side unseen. Read what only that class has through ifClass (@runbooks/blocks-core/contract, or @runbooks/core/protocol in the window). Where both sides do something, write a switch that names every class.",
+      either:
+        "This asks for one class and does something either way, so every class but one gets the same answer and a fifth class gets it unseen. Write a switch that names every class.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    if (production(context) === undefined) return {}
+    const isClass = (node: Node | undefined) => CLASSES.has(plainText(node) ?? "")
+    return {
+      BinaryExpression: (node: Node) => {
+        if (!EQUALITY.has(node.operator ?? "")) return
+        if (
+          (isClass(node.left) && readsAClass(node.right)) ||
+          (isClass(node.right) && readsAClass(node.left))
+        )
+          context.report({ node, messageId: "one" })
+      },
+      ConditionalExpression: (node: Node) => {
+        if (
+          asksForAClass(node.test) &&
+          !givesNothing(node.consequent) &&
+          !givesNothing(node.alternate ?? undefined)
+        )
+          context.report({ node: node.test, messageId: "either" })
+      },
+      IfStatement: (node: Node) => {
+        if (asksForAClass(node.test) && node.alternate)
+          context.report({ node: node.test, messageId: "either" })
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: "runbooks" },
   rules: {
@@ -1363,5 +1521,8 @@ export default {
     "template-action-outside-owner": templateActionOutsideOwner,
     "temporary-folder-outside-owner": temporaryFolderOutsideOwner,
     "shell-quote-outside-owner": shellQuoteOutsideOwner,
+    "import-outside-package-reads": importOutsidePackageReads,
+    "object-guard-outside-predicate": objectGuardOutsidePredicate,
+    "class-choice-names-every-class": classChoiceNamesEveryClass,
   },
 }

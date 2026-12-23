@@ -44,6 +44,11 @@ const ENV_GROUPS = [["AWS_REGION", "AWS_DEFAULT_REGION"]] as const satisfies Rea
   ReadonlyArray<(typeof AWS_NAMES)[number]>
 >
 
+const NEEDS_ONE_OF = [
+  ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
+  ["AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE"],
+] as const satisfies ReadonlyArray<ReadonlyArray<(typeof AWS_NAMES)[number]>>
+
 const IDENTITY_OUTPUTS = [
   "AWS_REGION",
   "AWS_DEFAULT_REGION",
@@ -202,7 +207,7 @@ export const awsAuth = defineCredential({
   class: "credential",
   props: AwsAuthProps,
   children: { kind: "none" },
-  references: { detectCredentials: sourceBlocks },
+  references: { detectCredentials: sourceBlocks(() => NEEDS_ONE_OF) },
   effects: ["network", "browser"],
   scope: "aws",
   provider: "aws",

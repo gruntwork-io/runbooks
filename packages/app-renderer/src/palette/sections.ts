@@ -1,5 +1,10 @@
-import { type DocumentView, markedOneLine, type ShownView } from "@runbooks/core/protocol"
-import { holdsSections, pageOf } from "../byClass.ts"
+import {
+  type DocumentView,
+  holdsSections,
+  markedOneLine,
+  pageOf,
+  type ShownView,
+} from "@runbooks/core/protocol"
 
 type TreeNode = DocumentView["tree"]
 

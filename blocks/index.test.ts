@@ -11,6 +11,7 @@ import {
   cosmeticPropsOf,
   folderOf,
   isAlias,
+  passedViewDataOf,
   registryProblems,
   rolesPropOf,
   staysDoneOf,
@@ -194,6 +195,23 @@ const namesOf = (classes: ReadonlyArray<AnyBlock["class"]>) =>
 
 const INSTRUCTED = namesOf(["task", "credential"])
 
+describe("every tag's id", () => {
+  it("has at most 100 characters", () => {
+    const idErrors = (tag: string, id: string) =>
+      configErrors(
+        parseRunbook(`<${tag} id="${id}" />`, registry, { file: "r.mdx", appVersion: "0.31.0" }),
+      )
+        .filter(({ location }) => location.prop === "id")
+        .map(({ message }) => message)
+    for (const tag of Object.keys(registry)) {
+      expect(idErrors(tag, "n".repeat(100)), tag).toEqual([])
+      expect(idErrors(tag, "n".repeat(101)), tag).toEqual([
+        `the id "${"n".repeat(60)}…" of <${tag}> is 101 characters long, and can have at most 100.`,
+      ])
+    }
+  })
+})
+
 describe("every block's instruction", () => {
   it("shows no value it reads, for each task and credential block in each block's testdata", async () => {
     const seen = new Set<string>()
@@ -265,7 +283,7 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
       return {
         ...common,
         fields: Effect.runSyncExit(block.fields(p, files)),
-        viewValues: block.viewValues?.(p),
+        passes: passedViewDataOf(block)?.passes(p),
       }
     case "task":
       return {

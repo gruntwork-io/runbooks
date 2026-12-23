@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect"
 import {
   type EngineClient,
   GeneratedFiles,
+  ifClass,
   type ReviewedFile,
   type SessionId,
 } from "@runbooks/core/protocol"
@@ -41,8 +42,7 @@ export const holdsFiles = (read: GeneratedRead): boolean => countsOf(read) !== u
 const wroteInto = (blocks: Live["blocks"], folder: string): boolean =>
   Array.from(blocks.values()).some(
     (view) =>
-      view.class === "task" &&
-      view.files?.some(({ path }) => within(folder, path) !== undefined) === true,
+      ifClass(view, "task")?.files?.some(({ path }) => within(folder, path) !== undefined) === true,
   )
 
 const sameGenerated = Schema.toEquivalence(GeneratedFiles)

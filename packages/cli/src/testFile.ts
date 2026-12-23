@@ -1,10 +1,10 @@
-import { Effect, Option, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
+import { Effect, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
 import { isMap, isScalar, isSeq, type LineCounter, type Node } from "yaml"
-import { BlockId, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
+import { BlockId, ifClass, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import { EnvPrefix } from "@runbooks/blocks-core/given"
-import { type AnyBlock, effectsOf } from "@runbooks/blocks-core/registry"
+import { type AnyBlock, effectsOf, outputDeclsOf } from "@runbooks/blocks-core/registry"
 import type { RunbookDocument } from "@runbooks/core/document/document"
 import { nearest } from "@runbooks/core/document/nearest"
 import { errorMessage } from "@runbooks/core/errors/message"
@@ -338,16 +338,12 @@ export function targetsOf(document: RunbookDocument): Map<BlockId, Target> {
     seen.add(node.id)
     const { block } = node
     const outputs =
-      node._tag === "Misconfigured" || node.class === "display"
-        ? undefined
-        : Object.keys(node.block.outputs(node.props))
+      node._tag === "Misconfigured" ? undefined : Object.keys(outputDeclsOf(node.block, node.props))
     const external = externalBecause(effectsOf(block))
-    const outputFields =
-      node._tag === "Configured" && node.class === "form"
-        ? Object.entries(node.block.outputs(node.props)).map(
-            ([key, { field }]) => [key, field] as const,
-          )
-        : []
+    const form = node._tag === "Configured" ? ifClass(node, "form") : undefined
+    const outputFields = Object.entries(form?.block.outputs(form.props) ?? {}).map(
+      ([key, { field }]) => [key, field] as const,
+    )
     const target: Target = {
       tag: node.tag,
       kind: kindOf(block),
@@ -530,7 +526,7 @@ function located(
   lines: LineCounter,
 ): string[] {
   const issues = formatIssue(issue).issues.map(({ path, message }) => ({
-    keys: (path ?? []).map((key) => (typeof key === "object" ? key.key : key)),
+    keys: (path ?? []).map((key) => (Predicate.hasProperty(key, "key") ? key.key : key)),
     message,
   }))
   const isUnder = (keys: ReadonlyArray<PropertyKey>, prefix: ReadonlyArray<PropertyKey>) =>

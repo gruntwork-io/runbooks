@@ -127,6 +127,6 @@ export function parseOutputOptions(
 function describeJson(value: unknown): string {
   if (value === null) return "null"
   if (Array.isArray(value)) return "an array"
-  if (typeof value === "object") return "an object without a string value"
+  if (Predicate.isObject(value)) return "an object without a string value"
   return `a ${typeof value}`
 }

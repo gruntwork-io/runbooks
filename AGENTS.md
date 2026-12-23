@@ -6,7 +6,7 @@
 
 ## Layout
 
-The packages are TypeScript projects, not bun workspaces. `scripts/packages.ts` lists their folders and imports, `tsconfig.packages.json` maps their exports, and one imports another as `@runbooks/<package>/<export>`.
+The packages are TypeScript projects, not bun workspaces. `scripts/packages.ts` lists their folders and what each imports, `tsconfig.packages.json` maps their exports, and one imports another as `@runbooks/<package>/<export>`.
 
 | Folder | Package | Holds | May import |
 |---|---|---|---|
@@ -35,13 +35,15 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 ## Conventions
 
 - The core and the blocks do no I/O and import no SDK: Effect services reach the OS, their layers in `packages/platform-node/src/layers/` (`no-restricted-imports`, `no-restricted-globals`, `scripts/import-graph.test.ts`).
-- Only `packages/app-main/` imports Electron (`no-restricted-imports`); the window and the kit load no Node built-in or SDK (`scripts/import-graph.test.ts`, over each non-test window file and what it loads; `packages/ui/` also compiles with no Node types, by the typecheck).
+- Only `packages/app-main/` imports Electron (`no-restricted-imports`); the window and the kit load no Node built-in or SDK (`scripts/import-graph.test.ts`, over each non-test window file and what it loads; `packages/ui/` also compiles with no Node types, by the typecheck). The window loads no service, parser or engine of the core but `packages/core/src/engine/protocol.ts` and what it needs, and no `blocks/<name>/block.ts` (`scripts/import-graph.test.ts` names the way to each).
 - A command only a person may send is marked with `PersonOnlyMiddleware` where `packages/core/src/engine/protocol.ts` declares it, and no other code refuses it (`packages/core/src/engine/inProcess.test.ts`).
 - What the engine calls before trust (`BEFORE_TRUST` in `blocks/core/contract.ts`) gets no services, so nothing reads or runs before a person trusts the runbook (the typecheck).
-- A package imports only what `scripts/packages.ts` allows (the compiler, `scripts/packages.test.ts`, `no-relative-import-across-packages`); `blocks/core/` imports `effect` only (`blocks-core-imports-only-effect`).
-- A block imports no other block and not the registry; shared code goes in `blocks/core/` or `packages/core/` (`no-import-between-blocks`, `scripts/import-graph.test.ts`). No code names a block outside its folder and its one line in each registry file (`block-name-outside-its-folder`).
-- `blocks/<name>/block.ts` imports no React, view or Node built-in (`no-react-in-block-ts`, `no-node-in-block-ts`); the core and the blocks use no computed `import()` or `import.meta` (`no-computed-import`, `no-import-meta-in-core-or-blocks`). Only a test and its support import test code (`no-test-import-outside-tests`).
+- A package's own code, its tests aside, imports only the exports `scripts/packages.ts` lists for it (`import-outside-package-reads`, `scripts/packages.test.ts`), and its tests only the packages listed there (the compiler, `no-relative-import-across-packages`); `blocks/core/` imports `effect` only (`blocks-core-imports-only-effect`).
+- A block imports no other block and not the registry; shared code goes in `blocks/core/` or `packages/core/` (`no-import-between-blocks`, `scripts/import-graph.test.ts`). No code names a block outside its folder and its one line in each registry file (`block-name-outside-its-folder`), and the core writes no word of one sign-in block, such as its scope, its shown name, what it reaches or, but for GitAuth's, its variables: it asks the block (`scripts/source/provider-words.test.ts`).
+- A view reads its block through `blocks/<name>/shape.ts`, which its component carries as `shapes` (the typecheck, `blocks/views.test.ts`).
+- `blocks/<name>/block.ts` and `blocks/<name>/shape.ts` import no React, view or Node built-in (`no-react-in-block-ts`, `no-node-in-block-ts`); the core and the blocks use no computed `import()` or `import.meta` (`no-computed-import`, `no-import-meta-in-core-or-blocks`). Only a test and its support import test code (`no-test-import-outside-tests`).
 - A block's `.ts` code never throws: it fails an Effect or returns a Result (`no-throw-in-blocks`).
+- An object is told from other values by Effect's `Predicate` or a schema, not by `typeof` (`object-guard-outside-predicate`), but in `packages/core/src/document/embedMessages.ts`, which a sandboxed preload loads with no package.
 - In the core and the layers an Effect dies only through `bugInRunbooks` (`packages/core/src/errors/bug.ts`, with `bugInRunbooksError` where no Effect is returned), and a promise goes through `neverRejects` or `Effect.tryPromise`, never `Effect.promise` (`die-outside-bug-in-runbooks`). Code an Effect runs throws only `bugInRunbooksError` (`no-throw-in-effect`; it doesn't see a throw in a function that code calls).
 - The core orders text by code unit, with Effect's `Order.String`, not by the machine's language (`no-locale-order-in-core`; `packages/core/src/domain/plan/summary.ts` aside, whose list a person reads).
 - Only the engine's own values take a sensitive value as it is: a view, an event and a block get it through `visible` or `shownValue` in `packages/core/src/engine/held.ts` (`held-value-revealed-outside-engine-values`).
@@ -51,8 +53,9 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - Only `packages/core/src/document/valueTemplate.ts` finds the `{{ }}` actions in a text (`template-action-outside-owner`; `packages/app-main/` aside, which fills its own launcher).
 - A scrubber leaves no 8-character run of a secret it is given in its output, bar the exemptions in `packages/core/src/test-utils/secretLeaks.ts` (`packages/core/src/domain/vcs/secretScrubbers.test.ts`, `packages/core/src/domain/gitAuth/failureText.test.ts`).
 - An exemption list only shrinks (`packages/core/src/test-utils/shrinkOnly.ts` holds each to its ceiling).
+- Production code takes no `any` and narrows no type by a cast the checker can't follow (`no-unsafe-type-assertion` and the five other `no-unsafe-*` rules), but where `scripts/source/unsafe-casts.txt` lists it (`scripts/source/unsafe-casts.test.ts`). The rules report neither a `!` nor a function typed `x is Foo` that returns true for anything.
 - A runbook's own text is drawn through `markedOneLine` or `markedInvisible`, so each character a reader doesn't see shows as its code point (`scripts/author-text/guard.test.ts`); a configuration error quotes it marked and cut (`scripts/author-text/configErrors.test.ts`, `packages/core/src/cutProperties.test.ts`), and a prop whose bad value gives no message is named in `blocks/<name>/configErrors.dropped.txt`.
-- Classes are a closed set: a choice by class is a `switch` naming every class, so a fifth class fails the typecheck (`scripts/fifth-class.test.ts`, which holds `providesOf` and `suggestsOf` in `blocks/core/registry.ts` among them).
+- Classes are a closed set: a choice by class is a `switch` naming every class, so a fifth class fails the typecheck, and what only one class has is read through `ifClass` (`class-choice-names-every-class`; it doesn't see `includes`, a `Set`, a lookup table with a fallback, a cast of the class, a class destructured or held under another name, an `if` that returns with no `else`, an answer of `ifClass` kept under a name, or `configuredAs`). A new choice goes in the list `scripts/fifth-class.test.ts` checks, which holds `providesOf` and `suggestsOf` in `blocks/core/registry.ts` among them. A choice over what the engine sends is in `packages/core/src/engine/byClass.ts`, for the window and the test runner alike.
 - Nothing memoizes by hand, the React Compiler does (`no-restricted-imports` bans `useMemo`, `useCallback` and `memo`; `react-compiler` rules keep components compilable); the window runs its effects with `Effect.runFork` (`no-restricted-properties`).
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
 - Only `packages/core/src/domain/exec/blockEnv.ts` quotes a word for a shell (`shell-quote-outside-owner`).
@@ -90,16 +93,16 @@ Five channels carry what a block shows or asks beyond its class, run alike by th
 - `findings`: what a task's run found, for its view and its next run.
 - `question`: what a task's run asks before it starts, with its choices; a person-only choice may declare `effects` (`push` only), which the trust notice names.
 - notices: a warning under a block (`Notice`), posted from `checkResumed` or `freshPath`.
-- `viewData`: what a display, form or task block reads for its view, after trust.
+- `viewData`: what a display, form or task block reads for its view, after trust, or what a display or form is passed of its forms' values, in instruction mode too.
 - `lookup`: what a person asks a task for while its form is open, never an agent.
 
-Other blocks name a block by what its class gives, what a task `provides` beyond having run, a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.
+Other blocks name a block by what its class gives, what a task `provides` beyond having run, a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block; `blocks/oneUserMembers.test.ts` lists each member one block alone sets, with its next user or why it has none.
 
 The credential blocks must stay consistent: a change to one is evaluated for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/` (with its aliases GitHubAuth and GitLabAuth), not just its nearest neighbour. `blocks/index.test.ts` holds each to one rule for a blank or padded text prop, a prefix and a second `{ block }` source. They share `packages/app-renderer/src/authView.tsx`, `packages/core/src/credential/lifecycle.ts` and `packages/core/src/engine/credentialMachine.ts`.
 
 ### Adding a block
 
-Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixtures and tests, and changes outside its folder only its registry lines, `e2e/<name>.spec.ts`, its docs entries, a "New Features" entry in `.github/release-notes/unreleased.md`, and for a credential block its provider's line (`blocks/fakes.ts` and `resources/plugins.lock`, or `blocks/inProcess.ts`); `just gate-toy-block-count` and `just gate-toy-block` hold each class's toy block to that.
+Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixtures and tests, and changes outside its folder only its registry lines, the lines of `blocks/oneUserMembers.test.ts` it makes true or false, `e2e/<name>.spec.ts`, its docs entries, in `scripts/packages.ts` an export no block imported yet, a "New Features" entry in `.github/release-notes/unreleased.md`, and for a credential block its provider's line (`blocks/fakes.ts` and `resources/plugins.lock`, or `blocks/inProcess.ts`); `just gate-toy-block-count` and `just gate-toy-block` hold each class's toy block to that.
 
 ## Testing
 

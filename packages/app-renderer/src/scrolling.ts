@@ -1,5 +1,6 @@
 import { scrollsByKey } from "./files/userScrolls.ts"
 import { isDrawn } from "./find/matches.ts"
+import { scrollPaddingTopOf } from "./scrollPadding.ts"
 
 export function scrollParent(element: HTMLElement): HTMLElement | null {
   const view = element.ownerDocument.defaultView
@@ -9,11 +10,6 @@ export function scrollParent(element: HTMLElement): HTMLElement | null {
   }
   return null
 }
-
-export const scrollPaddingTopOf = (element: Element): number =>
-  Number.parseFloat(
-    element.ownerDocument.defaultView?.getComputedStyle(element).scrollPaddingTop ?? "",
-  ) || 0
 
 /** Of the marks that are drawn, the lowest whose top is at or above the line. */
 export function lastReached<T extends { readonly element: Element }>(

@@ -4,7 +4,7 @@ import {
   MAX_FILES_LISTED,
   MAX_NESTED_LISTED,
   MAX_NESTED_PATH_CHARS,
-} from "@runbooks/core/domain/files/changes"
+} from "@runbooks/core/domain/files/changeLimits"
 
 export const MAX_LABELS = 1_000
 

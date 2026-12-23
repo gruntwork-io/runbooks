@@ -2,6 +2,7 @@ import { Result, SchemaAST } from "effect"
 import { inlineCode } from "@runbooks/blocks-core/contract"
 import { type AnyBlock, blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { SharedProps } from "@runbooks/core/document/document"
+import { MAX_NAME_CHARS } from "@runbooks/core/document/nameLimit"
 import { onlyShows, type WrittenProp, writtenProps } from "@runbooks/core/document/parse"
 
 export interface PropRow {
@@ -46,8 +47,7 @@ export function problemMessage(problem: PropsProblem): string {
   }
 }
 
-const ID_DESCRIPTION =
-  "The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it."
+const ID_DESCRIPTION = `The block's id: at most ${MAX_NAME_CHARS} letters, digits, \`-\` and \`_\`. Other blocks and the runbook's tests name the block by it.`
 
 const deprecatedDescription = (readAs: string): string =>
   readAs === "envFrom"

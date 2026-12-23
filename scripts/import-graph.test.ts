@@ -59,10 +59,16 @@ function loopsOf(
   files: ReadonlyArray<string>,
   graphOfFile: (file: string) => ImportGraph,
 ): string[] {
+  const read = new Map<string, ImportGraph>()
+  const graphAt = (file: string) => {
+    const graph = read.get(file) ?? graphOfFile(file)
+    read.set(file, graph)
+    return graph
+  }
   return files.flatMap((file) => {
-    const loaded = graphOfFile(file).files.filter(({ name }) => name !== file)
+    const loaded = graphAt(file).files.filter(({ name }) => name !== file)
     for (const other of loaded) {
-      const back = graphOfFile(other.name).files.find(({ name }) => name === file)
+      const back = graphAt(other.name).files.find(({ name }) => name === file)
       if (back !== undefined)
         return [[...other.via, other.name, ...back.via.slice(1), file].join(" -> ")]
     }
@@ -234,7 +240,8 @@ const VIEWS_MAY_LOAD: Readonly<Record<string, string>> = {
 }
 
 const WINDOW_MAY_LOAD: Readonly<Record<string, string>> = {
-  ...Object.fromEntries(Object.entries(CORE_MAY_LOAD).filter(([name]) => !isBuiltin(name))),
+  effect: "data types, schemas and the runtime, in the page",
+  "effect/rpc": "the protocol's schemas and the window's client of the engine",
   ...VIEWS_MAY_LOAD,
   "react-dom": "draws React's tree into the page",
   "react-dom/client": "starts the window's React tree in the page",
@@ -356,6 +363,10 @@ describe("each file of the window", () => {
     expect(Object.keys(WINDOW_MAY_LOAD).filter((name) => !loaded.has(name))).toEqual([])
   })
 
+  it("loads no file of them that loads it in turn", () => {
+    expect(loopsOf(files, (file) => graphs.get(file) ?? importGraph(REPO, file))).toEqual([])
+  })
+
   it("loads the colouring worker without the whole of effect, which slows its start", () => {
     const { modules } = importGraph(REPO, "packages/app-renderer/src/files/syntaxWorker.ts")
     expect(modules.map(({ name }) => name)).toContain("effect/Predicate")
@@ -375,6 +386,99 @@ describe("each file of the window", () => {
     expect(unnamedIn(WINDOW_MAY_LOAD, graph)).toEqual([
       "a.tsx -> node:fs",
       "a.tsx -> @aws-sdk/client-sts",
+    ])
+  })
+})
+
+const WINDOW_ENGINE: ReadonlySet<string> = new Set(
+  ["protocol", "byClass", "label", "envLimits", "stopAsk"].map(
+    (name) => `packages/core/src/engine/${name}.ts`,
+  ),
+)
+const NOT_THE_WINDOWS =
+  /^(?:packages\/(?:platform-node|app-main|cli)\/|packages\/core\/src\/(?:services\/|engine\/|document\/(?:parse|mdx)\.ts$)|blocks\/[^/]+\/(?:block|run)\.ts$)/
+
+const notTheWindows = ({ files }: ImportGraph) =>
+  files.filter(({ name }) => NOT_THE_WINDOWS.test(name) && !WINDOW_ENGINE.has(name)).map(chain)
+
+describe("what the window loads", () => {
+  const entries = [
+    "packages/app-renderer/src/main.tsx",
+    "packages/app-renderer/src/files/syntaxWorker.ts",
+  ]
+
+  it("starts at its page's script and at each worker it starts", () => {
+    const pages = [...new Bun.Glob("packages/app-renderer/**/*.html").scanSync({ cwd: REPO })]
+    const text = (file: string) => readFileSync(path.join(REPO, file), "utf8")
+    const code = ["packages/{app-renderer,ui}/src/**/*.{ts,tsx}", "blocks/**/*.{ts,tsx}"]
+      .flatMap((glob) => [...new Bun.Glob(glob).scanSync({ cwd: REPO })])
+      .filter((file) => !/\.test\.tsx?$|\/test-utils\//.test(file))
+    const beside = (file: string, target: string) =>
+      path.posix.join(path.posix.dirname(file), target)
+    const scripts = pages.flatMap((page) =>
+      Array.from(text(page).matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g), ([, to = ""]) =>
+        beside(page, to),
+      ),
+    )
+    const workers = code.flatMap((file) =>
+      Array.from(
+        text(file).matchAll(/\bnew (?:Shared)?Worker\((?:\s*new URL\(\s*"([^"]+)")?/g),
+        ([, to]) =>
+          to === undefined ? `${file}: a worker with no literal path` : beside(file, to),
+      ),
+    )
+    expect([...scripts, ...workers].sort()).toEqual([...entries].sort())
+  })
+
+  it.each(entries)(
+    "%s loads no service, parser or engine, no other program and no block's block.ts or run.ts",
+    (entry) => {
+      expect(notTheWindows(importGraph(REPO, entry))).toEqual([])
+    },
+  )
+
+  it("allows only the engine files it loads", () => {
+    const loaded = new Set(
+      entries.flatMap((entry) => importGraph(REPO, entry).files.map(({ name }) => name)),
+    )
+    expect([...WINDOW_ENGINE].filter((file) => !loaded.has(file))).toEqual([])
+  })
+
+  it("names the way to each of those, and leaves a type-only import and the protocol alone", () => {
+    const entry = "packages/app-renderer/src/a.tsx"
+    const engine = (name: string) => `packages/core/src/engine/${name}.ts`
+    const graph = graphOf(
+      {
+        [entry]: [
+          'import "./b.ts"',
+          'import type { S } from "../../core/src/engine/session.ts"',
+          'import "../../core/src/engine/protocol.ts"',
+          'import "../../core/src/engine/credentialMachine.ts"',
+          'import "../../core/src/document/parse.ts"',
+          'import "../../../blocks/command/run.ts"',
+          'import "../../../blocks/command/View.tsx"',
+        ].join("\n"),
+        "packages/app-renderer/src/b.ts": 'import "../../core/src/services/FileSystem.ts"\n',
+        ...Object.fromEntries(
+          [
+            engine("session"),
+            engine("protocol"),
+            engine("credentialMachine"),
+            "packages/core/src/document/parse.ts",
+            "packages/core/src/services/FileSystem.ts",
+            "blocks/command/run.ts",
+            "blocks/command/View.tsx",
+          ].map((file) => [file, ""]),
+        ),
+      },
+      {},
+      entry,
+    )
+    expect(notTheWindows(graph).sort()).toEqual([
+      `${entry} -> blocks/command/run.ts`,
+      `${entry} -> packages/app-renderer/src/b.ts -> packages/core/src/services/FileSystem.ts`,
+      `${entry} -> packages/core/src/document/parse.ts`,
+      `${entry} -> ${engine("credentialMachine")}`,
     ])
   })
 })

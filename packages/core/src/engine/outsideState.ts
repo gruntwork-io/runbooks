@@ -1,4 +1,5 @@
 import { Function } from "effect"
+import { ifClass } from "@runbooks/blocks-core/contract"
 import type { BlockNode, EdgeSource, RunbookDocument } from "../document/document.ts"
 
 const standsForOutsideState = (node: BlockNode): boolean => {
@@ -16,7 +17,7 @@ const standsForOutsideState = (node: BlockNode): boolean => {
 }
 
 const isScriptTask = (node: BlockNode): boolean =>
-  node._tag === "Configured" && node.class === "task" && node.block.scripts !== undefined
+  node._tag === "Configured" && ifClass(node, "task")?.block.scripts !== undefined
 
 function givesWhatIsRead(source: EdgeSource): boolean {
   switch (source._tag) {

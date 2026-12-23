@@ -324,7 +324,7 @@ export function fillEncodedProps<P>(
 const refusedBy = (error: Schema.SchemaError): RefusedProp => {
   const [first] = formatIssue(error.issue).issues
   const [head] = first?.path ?? []
-  const prop = typeof head === "object" ? head.key : head
+  const prop = Predicate.hasProperty(head, "key") ? head.key : head
   return { prop: prop === undefined ? "" : String(prop), message: first?.message ?? error.message }
 }
 

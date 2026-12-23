@@ -1,4 +1,4 @@
-import { Option, Redacted, Result, Schema } from "effect"
+import { Option, Predicate, Redacted, Result, Schema } from "effect"
 import {
   type Alias,
   type CredentialRequest,
@@ -52,6 +52,7 @@ import {
   DEFAULT_GITLAB_BASE_URL,
   tryNormalizeGitLabHost,
 } from "@runbooks/core/domain/git/gitlab-host"
+import { TOKEN_NAMES } from "@runbooks/core/domain/git/token-host"
 import {
   CLI_SOURCE,
   DEFAULT_HOSTS,
@@ -470,8 +471,7 @@ const GitAuthProps = Schema.Struct({
     const start = startOf(p)
     const instanceUrl = given(p.instanceUrl)
     const host = given(p.host)
-    const clientHosts =
-      typeof p.oauthClientId === "object" ? Object.keys(p.oauthClientId) : ([] as string[])
+    const clientHosts = Predicate.isObject(p.oauthClientId) ? Object.keys(p.oauthClientId) : []
     return [
       ...sourceIssues(p),
       ...(instanceUrl !== undefined && p.provider === "github"
@@ -713,7 +713,11 @@ export const gitAuth = defineCredential({
   props: GitAuthProps,
   writtenChecks: [Schema.makeFilter((p: GitAuthProps) => httpsPinIssues(p))],
   children: { kind: "none" },
-  references: { detectCredentials: sourceBlocks },
+  references: {
+    detectCredentials: sourceBlocks((p: GitAuthProps) =>
+      providersOf(p).flatMap((provider) => TOKEN_NAMES[provider].map((name) => [name] as const)),
+    ),
+  },
   effects: ["network", "browser"],
   scope: "git",
   provider: "git",

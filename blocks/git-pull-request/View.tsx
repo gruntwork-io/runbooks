@@ -11,18 +11,15 @@ import {
 } from "lucide-react"
 import { Option, Schema } from "effect"
 import { Fragment, type ReactNode, useState } from "react"
-import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 import { type BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { type Listing, type Lookup, useReply } from "@runbooks/ui/lookup"
 import { ChangesReply, LabelsReply, MAX_LABELS, type PullRequestAsk, StateReply } from "./asks.ts"
-import { COMMIT_SECTION, type gitPullRequest } from "./block.ts"
-import { fieldsFor, formNoun, NOUN } from "./fields.ts"
+import { COMMIT_SECTION, fieldsFor, formNoun, NOUN } from "./fields.ts"
 import type { PullRequestFindings } from "./findings.ts"
+import { gitPullRequestShape } from "./shape.ts"
 import { usePolled, useSettled } from "./useLookup.ts"
-
-type Props = ViewPropsOf<typeof gitPullRequest>
 
 const LOADING = "Loading labels..."
 const SELECT = "Select labels..."
@@ -89,7 +86,7 @@ export function GitPullRequestView({
   slot,
   sectionSlot,
 }: {
-  readonly props: Props
+  readonly props: typeof gitPullRequestShape.props.Type
   readonly status: BlockStatus | undefined
   readonly findings?: PullRequestFindings
   readonly act: (request: Request) => void
@@ -141,12 +138,11 @@ export function GitPullRequestView({
   const labels = useReply(lookup, asks && opened === undefined ? LABELS : undefined, LabelsReply, {
     attempt,
   })
-  const summarized = asks && status._tag !== "Running"
   const base = useSettled(baseOf(fields), BASE_SETTLE_MILLIS)
+  const unfolded =
+    opened === undefined ? open : status?._tag !== "Running" && pushOpen && pushOffered
   const asked =
-    !summarized || !(opened === undefined ? open : pushOpen && pushOffered)
-      ? undefined
-      : changesAsk(opened === undefined ? base : opened.branch)
+    !asks || !unfolded ? undefined : changesAsk(opened === undefined ? base : opened.branch)
   const changes = usePolled(lookup, asked, ChangesReply)
   if (opened !== undefined)
     return (
@@ -193,7 +189,7 @@ export function GitPullRequestView({
   return (
     <>
       {labelsSlot(labels, { slot, oneLine, tryAgain: () => setAttempt(attempt + 1) })}
-      {summarized
+      {asks
         ? sectionSlot(COMMIT_SECTION, {
             node: (
               <Disclosure label={DISCLOSURE} open={open} onToggle={() => setOpen(!open)}>
@@ -642,3 +638,5 @@ function Listed({
     </ul>
   )
 }
+
+GitPullRequestView.shapes = [gitPullRequestShape] as const

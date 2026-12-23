@@ -1,5 +1,5 @@
 /** A template renders as boilerplate renders it, with boilerplate's functions. */
-import { Result, Schema } from "effect"
+import { Predicate, Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import {
   type Field,
@@ -294,7 +294,7 @@ export function shapeOf(value: FieldValue): Shape {
             ),
           }
         : { _tag: "Plain", value: at }
-    if (typeof at !== "object") return { _tag: "Plain", value: at }
+    if (!Predicate.isObjectOrArray(at)) return { _tag: "Plain", value: at }
     if (Array.isArray(at)) return { _tag: "List", items: at.map(of) }
     return {
       _tag: "Map",

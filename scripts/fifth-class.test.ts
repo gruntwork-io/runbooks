@@ -32,10 +32,18 @@ const TEST_SUPPORT = /\.test\.tsx?$|\/test-utils\//
 const isTestSupport = (file: string): boolean =>
   TEST_SUPPORT.test(file) && !CHECKED_TEST_SUPPORT.has(file)
 
-/** Each choice by class, by its file and declaration: no check finds one that leaves the rest to an else, so each is listed by hand. */
+/** Each choice by class, by its file and declaration: a fifth class must fail the typecheck in each. */
 const CHOICES = [
   ["packages/core/src/document/parse.ts", "classTakes"],
+  ["packages/core/src/document/parse.ts", "onlyShows"],
+  ["packages/core/src/document/parse.ts", "nodeOf"],
+  ["packages/core/src/document/parse.ts", "showConditionOf"],
+  ["packages/core/src/document/parse.ts", "wantsPageRepository"],
+  ["packages/core/src/document/parse.ts", "isSignIn"],
+  ["packages/core/src/stepCount.ts", "saysIfDone"],
   ["packages/cli/src/testFile.ts", "asksOf"],
+  ["packages/cli/src/testRun.ts", "runsNothing"],
+  ["packages/cli/src/testRun.ts", "mayHaveLog"],
   ["blocks/core/registry.ts", "shownPropsOf"],
   ["blocks/core/registry.ts", "markdownPropsOf"],
   ["blocks/core/registry.ts", "cosmeticPropsOf"],
@@ -43,7 +51,36 @@ const CHOICES = [
   ["blocks/core/registry.ts", "providesOf"],
   ["blocks/core/registry.ts", "effectsOf"],
   ["blocks/core/registry.ts", "suggestsOf"],
+  ["blocks/core/registry.ts", "outputDeclsOf"],
+  ["blocks/core/registry.ts", "ownFieldsOf"],
+  ["blocks/core/registry.ts", "viewDataOf"],
+  ["blocks/core/registry.ts", "viewPropsSchema"],
   ["packages/core/src/engine/protocol.ts", "waitsForTrust"],
+  ["packages/core/src/engine/byClass.ts", "runNeedsInputOf"],
+  ["packages/core/src/engine/byClass.ts", "logOf"],
+  ["packages/core/src/engine/byClass.ts", "instructionOf"],
+  ["packages/core/src/engine/byClass.ts", "approvalOf"],
+  ["packages/core/src/engine/byClass.ts", "pageOf"],
+  ["packages/core/src/engine/byClass.ts", "holdsSections"],
+  ["packages/core/src/engine/byClass.ts", "viewDataDoesOf"],
+  ["packages/core/src/engine/byClass.ts", "credentialOf"],
+  ["packages/core/src/engine/byClass.ts", "outputsOf"],
+  ["packages/core/src/engine/byClass.ts", "fieldsOf"],
+  ["packages/core/src/engine/byClass.ts", "drawsChildrenWithErrors"],
+  ["packages/core/src/engine/session.ts", "drawsOwnDescription"],
+  ["packages/core/src/engine/session.ts", "formReaderOf"],
+  ["packages/core/src/engine/session.ts", "submittedOrLive"],
+  ["packages/core/src/engine/session.ts", "heldByInputs"],
+  ["packages/core/src/engine/session.ts", "showingOf"],
+  ["packages/core/src/engine/session.ts", "filledProps"],
+  ["packages/core/src/engine/session.ts", "statusOf"],
+  ["packages/core/src/engine/session.ts", "decideStatus"],
+  ["packages/core/src/engine/session.ts", "documentViewOf"],
+  ["packages/core/src/engine/session.ts", "summaryOf"],
+  ["packages/app-renderer/src/frame.tsx", "drawsOwnViewAlone"],
+  ["packages/app-renderer/src/frame.tsx", "showsBlockersAtActions"],
+  ["packages/app-renderer/src/following.ts", "runKindOf"],
+  ["packages/app-renderer/src/opening.ts", "notSignIn"],
 ] as const
 
 const FIFTH_CLASS_CONTRACT: ReadonlyArray<readonly [string, string, string]> = [
@@ -205,14 +242,42 @@ function typeErrors(dir: string): ReadonlyArray<CheckError> {
 
 function linesOf(text: string, name: string): { readonly from: number; readonly to: number } {
   const lines = text.split("\n")
-  const declares = new RegExp(`^(?:export )?(?:function\\*? |const )${name}\\b`)
-  const from = lines.findIndex((line) => declares.test(line))
-  if (from === -1) return { from: 0, to: -1 }
+  const declares = new RegExp(`^( *)(?:export )?(?:function\\*? |const )${name}\\b`)
+  const [declared, ...more] = lines.flatMap((line, from) => {
+    const indent = declares.exec(line)?.[1]
+    return indent === undefined ? [] : [{ from, indent }]
+  })
+  if (declared === undefined || more.length > 0) return { from: 0, to: -1 }
+  const { from, indent } = declared
+  const noDeeper = new RegExp(`^ {0,${indent.length}}\\S`)
   const after = lines.findIndex(
-    (line, index) => index > from && /^\S/.test(line) && !/^\)\s*[:{]/.test(line),
+    (line, index) => index > from && noDeeper.test(line) && !/^ *\)\s*(?:[:{]|=>)/.test(line),
   )
   return { from: from + 1, to: after === -1 ? lines.length : after + 1 }
 }
+
+describe("linesOf", () => {
+  it("finds a declaration inside another function, up to its own end, and none declared twice", () => {
+    const text = [
+      "const outer = () => {",
+      "  const inner = (",
+      "    kind: string,",
+      "  ): string | undefined => {",
+      "    return kind",
+      "  }",
+      "",
+      "  const next = () => {",
+      "    const twice = 1",
+      "  }",
+      "}",
+      "const twice = 2",
+    ].join("\n")
+    expect(linesOf(text, "inner")).toEqual({ from: 2, to: 6 })
+    expect(linesOf(text, "outer")).toEqual({ from: 1, to: 11 })
+    expect(linesOf(text, "twice")).toEqual({ from: 0, to: -1 })
+    expect(linesOf(text, "absent")).toEqual({ from: 0, to: -1 })
+  })
+})
 
 describe("copyProjects", () => {
   it("copies the files git tracks or doesn't ignore, and not one it ignores or the work tree no longer has", () => {
@@ -378,7 +443,10 @@ describe("a fifth class", () => {
     expect(
       unfound,
       unfound
-        .map((at) => `${at} is not declared there: CHOICES names each choice by its file and name`)
+        .map(
+          (at) =>
+            `${at} is not declared there once: CHOICES names each choice by its file and name`,
+        )
         .join("\n"),
     ).toEqual([])
     expect(wrongEdits, "the edits that add a fifth class do not typecheck as written").toEqual([])

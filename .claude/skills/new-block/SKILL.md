@@ -52,6 +52,7 @@ Each file a block may have, and the block that shows it best:
 | File | Holds | Read |
 |---|---|---|
 | `block.ts` | The definition: props schema (each prop `.annotate({ description })`), class, `since`, `references`, `effects`, outputs, and the class's functions (a task's `run`, a form's `fields`, a credential block's request). No React, no Node, no `throw`. | your class's model |
+| `shape.ts` | What its view reads: the block's class and, with their schemas, its props, findings and view data. Only beside a `View.tsx`. | `blocks/finish/shape.ts` |
 | helper modules beside it | Code `block.ts` calls when it is long. There is no separate driver file: the engine drives every block. | `blocks/prerequisites/check.ts` |
 | `View.tsx` | What it draws beyond its class's view. A display block always has one. | `blocks/admonition/View.tsx` |
 | `fake.ts` | A plugin-served credential block's fake provider (step 8) | `blocks/aws-auth/fake.ts` |
@@ -75,13 +76,16 @@ Check:
 ```bash
 bun check                      # the typecheck; `references` left out of a task fails here
 bun run lint                   # no-throw-in-blocks, no-node-in-block-ts, no-react-in-block-ts, ...
+                               # import-outside-package-reads names an export no block imports yet: add it to blocks in scripts/packages.ts
 ```
 
 ## 3. Write the view, if it has one
 
-A display block always has one; another class has one only if it draws more than its class's view. Write it before the registry lines: a display block registered with no view fails the typecheck at `blocks/viewMap.ts`.
+A display block always has one; another class has one only if it draws more than its class's view. Write it before the registry lines: a display block registered with no view fails the typecheck at `blocks/viewMap.ts`, and so does a view that carries no shape.
 
-A display block's view takes the block's props; another class's takes `ViewPropsOf<typeof <block>>` from `@runbooks/blocks-core/registry`, the props it `shown`s. `blocks/viewMap.ts` fails the typecheck on a mismatch once the view is registered. Draw the runbook's own text (a title, a prop) through `markedOneLine` or `markedInvisible` from `@runbooks/core/protocol`, or `scripts/author-text/guard.test.ts` fails it.
+What the view reads of the block is declared in its `shape.ts`, as `<camelName>Shape`: the block's `class`, the `props` the view reads, and the block's `findings` and `viewData` schemas if it has them. The window loads this file, so it imports nothing the block runs. `block.ts` spreads `...<camelName>Shape.props.fields` into its own props, so each is written once, and a block that isn't a display names them in `shown`, which is what the engine sends.
+
+The view's props are `typeof <camelName>Shape.props.Type`, and `View.tsx` ends with `<Tag>View.shapes = [<camelName>Shape] as const`; a chooser's view has one shape for each class (`blocks/iframe/View.tsx`). Once the view is registered, `blocks/viewMap.ts` fails the typecheck on a view that reads a prop its shape lacks, and `blocks/views.test.ts` fails on a shape with another schema than its block's, or with a prop the engine doesn't send. Draw the runbook's own text (a title, a prop) through `markedOneLine` or `markedInvisible` from `@runbooks/core/protocol`, or `scripts/author-text/guard.test.ts` fails it.
 
 Check: `bun check` passes.
 
@@ -98,6 +102,8 @@ Outside code, a block also changes:
 - `.github/release-notes/unreleased.md`: an entry under `## ✨ New Features`, written with the block, as the file's comment says: a line under `### Also new`, or a `### ` section of its own with the smallest snippet that shows it, for a block an author will want shown. The release skill's Format section (`.claude/skills/release/SKILL.md`) gives the shape, and the entry links the docs page, `https://runbooks.gruntwork.io/authoring/blocks/<tag in lower case>/`.
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `messages`, or `cosmetic` props. Its own `title` and `description` need no line in `cosmetic`, and neither does a prop its `messages` names.
 - `docs/cspell.json`: new words its docs page uses.
+- `blocks/oneUserMembers.test.ts`, which lists the members of the contract one block alone sets: a line for a member the block is the first to set, with the next block to use it or why there is none, and no line any more for one it is the second to set.
+- `scripts/packages.ts`: under `blocks`, each export of another package that no block's own code imported before. The lint rule `import-outside-package-reads` names the line to add.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
 
 Check:
@@ -105,11 +111,12 @@ Check:
 ```bash
 bun check                               # with the view registered, blocks/viewMap.ts checks its props
 bun run lint                            # exit 0: no block-name-outside-its-folder, so the tag collides with nothing
-bun test --isolate blocks/index.test.ts blocks/views.test.ts
+bun test --isolate blocks/index.test.ts blocks/oneUserMembers.test.ts blocks/views.test.ts
                                         # fails only the tests below, each until its step
 ```
 
 - "every block in the registry > ships docs.mdx, and testdata ...": until steps 5 and 6.
+- "names each member of the block contract only one block sets ...": until its lines above are there. It prints each.
 - A task or credential block: "every block's instruction > shows no value it reads, for each task and credential block in each block's testdata": until step 6 gives it a fixture with the block written well-formed.
 - A block with `cosmetic` props: "every block's cosmetic props > change nothing its functions give, for each block in each block's testdata": until step 6 too. If they go beyond its own `title` and `description`, "every block's cosmetic props > are the watch mode page's table, but title and description ...": until the row in `watch.mdx` above is there.
 
@@ -232,7 +239,7 @@ just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes|oneUserMembers\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|scripts/packages\.ts$|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 

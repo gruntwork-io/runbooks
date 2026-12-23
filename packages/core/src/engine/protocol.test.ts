@@ -913,6 +913,7 @@ describe("engine protocol", () => {
       { _tag: "Waiting", by: [{ _tag: "EmptyInput", block: config, input: "region" }] },
       { _tag: "Reading" },
       { _tag: "Read", data: levels },
+      { _tag: "Read", data: levels, passed: true },
       { _tag: "TooLarge" },
       { _tag: "SessionFull" },
       { _tag: "Unencodable" },
@@ -947,6 +948,15 @@ describe("engine protocol", () => {
         viewData: read(note(LIMITS.maxViewDataChars + 1)),
       }),
     ).toThrow(/at \["viewData"\]/)
+    const passed = (chars: number) =>
+      Schema.decodeUnknownSync(view)({
+        ...base,
+        viewData: { ...read(note(chars)), passed: true },
+      })
+    expect(passed(LIMITS.maxValuesChars)).toMatchObject({ viewData: { passed: true } })
+    expect(() => passed(LIMITS.maxValuesChars + 1)).toThrow(
+      `Expected view data of at most ${LIMITS.maxValuesChars} characters as JSON.`,
+    )
     expect(() =>
       Schema.decodeUnknownSync(view)({ ...base, viewData: { _tag: "Waiting", by: [] } }),
     ).toThrow(/at \["viewData"\]/)
@@ -3480,30 +3490,6 @@ describe("engine protocol", () => {
     const { props: _, ...treesAlone } = view
     expect(() => Schema.decodeUnknownSync(shown)(treesAlone)).toThrow(
       /Expected markdown trees only with the props they are of/,
-    )
-  })
-
-  it("carries the values a block's view is sent, each a field's value, through JSON, alone or beside its props", () => {
-    const shown = Schema.toCodecJson(ShownView)
-    const values = {
-      greeting: "hello",
-      replicas: 2,
-      public: true,
-      zones: ["a", "b"],
-      tags: { team: "core" },
-      token: "<redacted>",
-    }
-    for (const view of [
-      { index: 3, values },
-      { index: 3, title: "To eu", props: { title: "To eu" }, values },
-    ]) {
-      const wire = JSON.parse(
-        JSON.stringify(Schema.encodeSync(shown)(Schema.decodeUnknownSync(shown)(view))),
-      )
-      expect(wire).toEqual(view)
-    }
-    expect(() => Schema.decodeUnknownSync(shown)({ index: 3, values: { gone: null } })).toThrow(
-      /at \["values"\]\["gone"\]/,
     )
   })
 

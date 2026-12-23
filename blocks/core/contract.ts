@@ -6,6 +6,22 @@ import type { EnvPrefix, GivenText } from "./given.ts"
 export const BlockClass = Schema.Literals(["display", "form", "task", "credential"])
 export type BlockClass = typeof BlockClass.Type
 
+type OfClass<B, C extends BlockClass> = B extends { readonly class: infer K }
+  ? C extends K
+    ? B & { readonly class: C }
+    : never
+  : never
+
+const isOfClass = <B extends { readonly class: BlockClass }, C extends BlockClass>(
+  block: B | undefined,
+  only: C,
+): block is OfClass<B, C> => block?.class === only
+
+export const ifClass = <B extends { readonly class: BlockClass }, C extends B["class"]>(
+  block: B | undefined,
+  only: C,
+): OfClass<B, C> | undefined => (isOfClass(block, only) ? block : undefined)
+
 export const Capability = Schema.Literals(["values", "run", "env", "git-credential", "repository"])
 export type Capability = typeof Capability.Type
 
@@ -128,9 +144,12 @@ export interface WrittenName<P> extends NameText {
 
 export type ReferenceValue = BlockId | ReadonlyArray<BlockId>
 
-export interface NestedReference<V> {
+export type OutputNames = readonly [string, ...ReadonlyArray<string>]
+
+export interface NestedReference<V, P = any> {
   readonly capability: Exclude<Capability, ResolvedCapability>
   readonly ids: (value: V) => ReadonlyArray<BlockId>
+  readonly needsOneOf?: (props: P) => ReadonlyArray<OutputNames>
 }
 
 type ReferenceValueProps<P> = {
@@ -148,13 +167,13 @@ type CapabilityFor<V extends ReferenceValue> = V extends BlockId
 type OptionalReferences<P> = {
   readonly [K in keyof P & string]?:
     | (NonNullable<P[K]> extends ReferenceValue ? CapabilityFor<NonNullable<P[K]>> : never)
-    | NestedReference<NonNullable<P[K]>>
+    | NestedReference<NonNullable<P[K]>, P>
 }
 
 export type References<P> = {
   readonly [K in ReferenceValueProps<P>]:
     | CapabilityFor<NonNullable<P[K]> & ReferenceValue>
-    | NestedReference<NonNullable<P[K]>>
+    | NestedReference<NonNullable<P[K]>, P>
 } & OptionalReferences<P>
 
 export type ScriptSource<P> =
@@ -556,11 +575,19 @@ export interface ViewInput {
 /** What fills in the `{{ }}` of each prop that is a template: Boilerplate, which renders the text as a file's, so no view draws it filled, or Runbooks, which puts each value in its place. View data waits for what they read. */
 export type Templates<P> = { readonly [K in StringPropOf<P>]?: "boilerplate" | "runbooks" }
 
-export interface ViewData<P, V, R> {
+export interface ReadViewData<P, V, R> {
   readonly schema: Schema.Codec<V, Schema.Json>
   readonly does: string
   readonly read: (p: P, input: ViewInput) => Effect.Effect<V, never, R>
 }
+
+export interface PassedViewData<P, V> {
+  readonly schema: Schema.Codec<V, Schema.Json>
+  readonly passes: (p: P) => boolean
+  readonly pass: (p: P, values: Readonly<Record<string, FieldValue>>) => V
+}
+
+export type ViewData<P, V, R> = ReadViewData<P, V, R> | PassedViewData<P, V>
 
 export interface LookupInput {
   readonly gitCredential: Option.Option<GitCredentialRef>
@@ -609,11 +636,11 @@ export type DisplayBlock<P, V = never, R = never> = DisplayBase<P> & DisplayView
 
 type DisplayViewData<P, V, R> =
   | {
-      readonly viewData?: never
+      readonly viewData?: PassedViewData<P, V>
       readonly templates?: Templates<P>
     }
   | {
-      readonly viewData: ViewData<P, V, R>
+      readonly viewData: ReadViewData<P, V, R>
       readonly templates: Templates<P>
     }
 
@@ -622,7 +649,6 @@ interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
   readonly references: OptionalReferences<P>
   readonly shown?: { readonly markdown?: ReadonlyArray<StringPropOf<P>> }
   readonly page?: { readonly noun: string }
-  readonly viewValues?: (p: P) => boolean
   readonly showWhen?: (p: P) => ShowCondition
 }
 
@@ -658,7 +684,6 @@ export interface FormBlock<
   readonly shown?: ShownProps<P, S>
   readonly cosmetic?: CosmeticProps<P>
   readonly viewData?: ViewData<P, V, R>
-  readonly viewValues?: (p: P) => boolean
 }
 
 export type TaskCapability = Exclude<Capability, "run" | "git-credential" | "repository">
@@ -724,7 +749,7 @@ export interface TaskBlock<
   readonly shown?: ShownProps<P, S>
   readonly messages?: TaskMessagesOf<P>
   readonly cosmetic?: CosmeticProps<P>
-  readonly viewData?: ViewData<P, V, R>
+  readonly viewData?: ReadViewData<P, V, R>
   readonly lookup?: Lookup<P, R>
 }
 
@@ -1028,7 +1053,8 @@ type EachClass =
   | TaskQuestion<unknown, string, string, AskedServices>
   | TaskScripts<unknown>
   | TaskRepository<unknown, string, string>
-  | ViewData<unknown, unknown, AskedServices>
+  | ReadViewData<unknown, unknown, AskedServices>
+  | PassedViewData<unknown, unknown>
   | Lookup<unknown, AskedServices>
   | CredentialBlock<unknown>
   | Reach<unknown>
@@ -1083,7 +1109,8 @@ export const BEFORE_TRUST = {
   ask: false,
   read: false,
   answer: false,
-  viewValues: true,
+  passes: true,
+  pass: true,
   showWhen: true,
   instruction: true,
   request: true,

@@ -8,6 +8,7 @@ import { makeReloadingStore } from "./reload.ts"
 import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
+import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
@@ -19,7 +20,7 @@ afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 afterEach(cleanup)
 
 const placed = (kind: "form" | "task") =>
@@ -86,6 +87,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     scriptFiles: NO_SCRIPT_FILES,
     nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
+    pressed: NOTHING_PRESSED,
     act: (_, request) => Effect.sync(() => (asked.push(request), undefined)),
     enterOutput: () => Effect.succeed(undefined),
     markDone: () => Effect.succeed(undefined),

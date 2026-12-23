@@ -11,6 +11,7 @@ import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
+import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
@@ -21,7 +22,7 @@ afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { FollowingContext } = await import("./following.ts")
 const { useOptions } = await import("./fieldSlots.tsx")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { ViewsContext } = await import("./frame.tsx")
 afterEach(cleanup)
 
@@ -86,6 +87,7 @@ function drawn(
     scriptFiles: NO_SCRIPT_FILES,
     notKept: makeNotKeptStore(),
     sessionFolder: NO_SESSION_FOLDER,
+    pressed: NOTHING_PRESSED,
     nextFiles: NO_NEXT_FILES,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),

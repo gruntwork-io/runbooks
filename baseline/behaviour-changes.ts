@@ -72,7 +72,11 @@ export type BehaviourChange =
   | "cliTokenFiles"
   | "signInPrefix"
   | "signInIds"
+  | "signInSourceOutputs"
   | "envFromTargets"
+  | "boilerplateBin"
+  | "nameLimit"
+  | "iframeValuesAfterTrust"
 
 interface Change {
   readonly before: string
@@ -522,6 +526,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     unpinned:
       "No baseline fixture or old e2e spec writes another kind: testdata/ has PROD_, CI_ and RUNBOOKS_TEST_. blocks/index.test.ts tests each sign-in block, and packages/cli/src/testFile.test.ts env_prefix.",
   },
+  signInSourceOutputs: {
+    before:
+      "A block declared no outputs: a sign-in block with a { block } source took whatever name=value lines that block's script wrote. When they held no login, or the block never gives one, such as a GitClone, it went on to the next source in its list",
+    after:
+      "A source block that doesn't declare the outputs the sign-in needs is a configuration error when the runbook opens, and so is one that never gives a login. Both also stop a runbook that signs in today through another source in the same list: taking the block out of the list is enough there",
+    unpinned:
+      "No baseline fixture or old e2e spec has such a source: the block sources in testdata/feature-demos/aws-auth and testdata/feature-demos/google-auth declare names that sign in. packages/core/src/document/graph.test.ts and each sign-in block's block.test.ts test it.",
+  },
   signInIds: {
     before:
       "A wrong ssoAccountId or tenantId, such as an account ID with a digit missing, fails as the person signs in. An ssoAccountId is ignored without ssoRoleName, and in any login but an AWS SSO one",
@@ -538,6 +550,27 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     unpinned:
       "No baseline fixture or old e2e spec writes azureTenants. blocks/azure-auth/block.test.ts tests the error and the envFrom it gives.",
     removes: ["Command.azureTenants", "Check.azureTenants"],
+  },
+  boilerplateBin: {
+    before:
+      "The app sets BOILERPLATE_BIN, and so every script gets it, to the Boilerplate program that ships in the app",
+    after:
+      "A script gets BOILERPLATE_BIN only if your own environment has it, so a script that runs it fails, or finds no program: name boilerplate in a <Prerequisites> block, and call it by name",
+    unpinned:
+      "No baseline fixture or old e2e spec names BOILERPLATE_BIN or runs boilerplate in a script.",
+  },
+  nameLimit: {
+    before: "A block's id, an output's name and a form field's name can be of any length",
+    after:
+      "One of more than 100 characters is a configuration error when the runbook opens, at the id, at outputs or at the field's line",
+    unpinned:
+      "No baseline fixture or old e2e spec has one: the longest names in this repository's runbooks are an id of 49 characters, an output's of 27 and a field's of 30. blocks/index.test.ts tests each tag's id, packages/core/src/document/parse.test.ts outputs, and blocks/inputs/block.test.ts fields.",
+  },
+  iframeValuesAfterTrust: {
+    before:
+      "A page from assets/ gets the values of the forms its Iframe's inputsId names as soon as a person loads it, before the runbook is trusted too",
+    after:
+      "It gets them once the runbook is trusted, one already loaded at that click, and in instruction mode with no trust, as before",
   },
 }
 

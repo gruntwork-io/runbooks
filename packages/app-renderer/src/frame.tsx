@@ -21,7 +21,6 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
-  useEffect,
   useRef,
   useState,
 } from "react"
@@ -34,28 +33,36 @@ import {
   views,
 } from "@runbooks/blocks/viewMap"
 import {
+  approvalOf,
   type BlockStatus,
   assetUrl,
   type BlockAction,
   type BlockId,
   type BlockView,
+  credentialOf,
   didYouMean,
   type DocumentBlock,
+  drawsChildrenWithErrors,
   fieldLabel,
   type IconName,
+  ifClass,
   type Instruction,
+  instructionOf,
   type LogPage,
   markedIn,
   markedOneLine,
   type NextRun,
   type OutputView,
+  pageOf,
   place,
   type PlanView,
   type QuestionView,
+  runNeedsInputOf,
   type ShownView,
   describeShowCondition,
   statusOf,
   takenInInstructionMode,
+  viewDataDoesOf,
   whyUnreached,
   foldedFindings,
 } from "@runbooks/core/protocol"
@@ -67,13 +74,14 @@ import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
-import { approvalOf, instructionOf, pageOf, runNeedsInputOf, viewDataDoesOf } from "./byClass.ts"
 import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import {
   STOPPED_LINE,
   type Following,
   FollowingContext,
+  formLocked,
   useBlockView,
+  useFormLocked,
   useHidden,
   useInstructionMode,
   useNextFiles,
@@ -103,6 +111,7 @@ import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { landOnTrust } from "./step.ts"
 import { TrustAskedContext } from "./trustPrompt.tsx"
 import type { SuggestAsk } from "./suggest.ts"
+import { useSlow } from "./useSlow.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
@@ -184,7 +193,7 @@ const FRAME_STYLE = { ...FRAME_LAYER, ...FRAME_TEXT } as const
 const UNSEEN = { visibility: "hidden" } as const
 
 function holdsSize(block: Configured): boolean {
-  return block.class === "task" && block.folds?.includes("log") === true
+  return ifClass(block, "task")?.folds?.includes("log") === true
 }
 
 function drawsItself(kind: DocumentBlock["class"]): boolean {
@@ -198,6 +207,36 @@ function drawsItself(kind: DocumentBlock["class"]): boolean {
     default: {
       const unhandled: never = kind
       throw new Error(`The frame has no drawing for the class ${String(unhandled)}.`)
+    }
+  }
+}
+
+function drawsOwnViewAlone(kind: DocumentBlock["class"]): boolean {
+  switch (kind) {
+    case "display":
+    case "credential":
+      return true
+    case "form":
+    case "task":
+      return false
+    default: {
+      const unhandled: never = kind
+      throw new Error(`The frame has no view for the class ${String(unhandled)}.`)
+    }
+  }
+}
+
+function showsBlockersAtActions(kind: DocumentBlock["class"]): boolean {
+  switch (kind) {
+    case "task":
+      return true
+    case "display":
+    case "form":
+    case "credential":
+      return false
+    default: {
+      const unhandled: never = kind
+      throw new Error(`The frame has no place for the blockers of the class ${String(unhandled)}.`)
     }
   }
 }
@@ -249,9 +288,10 @@ export function BlockFrame({
   const block = filled(written, shown)
   const view = useBlockView(block.id)
   const status = statusOf(view)
-  const task = view?.class === "task" ? view : undefined
-  const withForm = view?.class === "form" || view?.class === "task" ? view : undefined
+  const task = ifClass(view, "task")
+  const withForm = task ?? ifClass(view, "form")
   const following = useContext(FollowingContext)
+  const locked = useFormLocked(block.id)
   const instructionMode = useInstructionMode()
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
@@ -283,6 +323,7 @@ export function BlockFrame({
       ? Effect.void
       : Effect.asVoid(sayingAnswer(block.id, read(request)))
   const act = (request: ViewRequest) => {
+    if (request._tag === "SetValues" && formLocked(following, block.id)) return
     if (request._tag === "RunBlock") {
       const held = runNeedsInputOf(view) && answeredView
       setRevealed(held ? HELD : PRESSED)
@@ -320,29 +361,30 @@ export function BlockFrame({
     const id = block.id
     if (id === undefined) return Effect.succeed(undefined)
     return Effect.suspend(() => {
+      if (formLocked(following, id)) return Effect.succeed(undefined)
       setEntering((before) => ({ ...before, waiting: before.waiting + 1 }))
-      return following.enter(id, values, parts)
-    }).pipe(
-      Effect.onExit((exit) =>
-        Effect.sync(() =>
-          setEntering((before) => ({
-            waiting: before.waiting - 1,
-            answered: Exit.isSuccess(exit)
-              ? laterOf(before.answered, exit.value.sequence)
-              : before.answered,
-          })),
+      return following.enter(id, values, parts).pipe(
+        Effect.onExit((exit) =>
+          Effect.sync(() =>
+            setEntering((before) => ({
+              waiting: before.waiting - 1,
+              answered: Exit.isSuccess(exit)
+                ? laterOf(before.answered, exit.value.sequence)
+                : before.answered,
+            })),
+          ),
         ),
-      ),
-      Effect.flatMap((entered) =>
-        Effect.sync(() => {
-          setSaid(entered.said)
-          return entered.sequence
-        }),
-      ),
-    )
+        Effect.flatMap((entered) =>
+          Effect.sync(() => {
+            setSaid(entered.said)
+            return entered.sequence
+          }),
+        ),
+      )
+    })
   }
   const foldedFor = useFoldedFor(
-    block._tag === "Configured" && block.class === "task" && block.folds?.includes("form") === true,
+    block._tag === "Configured" && ifClass(block, "task")?.folds?.includes("form") === true,
     task?.status,
     task?.findings,
   )
@@ -364,6 +406,7 @@ export function BlockFrame({
           )
         }
         fields={withForm.fields}
+        locked={locked}
         sections={withForm.sections ?? []}
         sequence={withForm.sequence}
         enter={enter}
@@ -377,7 +420,7 @@ export function BlockFrame({
     )
   const id = block.id
   const onOutput =
-    id === undefined || status?._tag === "Running"
+    id === undefined || locked || status?._tag === "Running"
       ? undefined
       : (output: Parameters<Following["enterOutput"]>[1], value: string | null) => {
           Effect.runFork(
@@ -402,12 +445,12 @@ export function BlockFrame({
     approval.nextRunVersion !== undefined &&
     approval.nextRunVersion === shown?.nextRun?.version
   const nextRun = drawn === undefined || approving ? null : nextRunView(drawn, onOutput)
-  const nested = block._tag === "Configured" && block.class === "form" && "nestedIn" in block
+  const formBlock = block._tag === "Configured" ? ifClass(block, "form") : undefined
+  const nested = formBlock !== undefined && "nestedIn" in formBlock
   const drawsState =
     block._tag === "Configured" &&
-    block.class === "credential" &&
-    view?.class === "credential" &&
-    view.credential !== undefined
+    ifClass(block, "credential") !== undefined &&
+    credentialOf(view) !== undefined
   const bare = block._tag === "Configured" && drawsItself(block.class)
   const done = status?._tag === "Done"
   const marks =
@@ -471,11 +514,7 @@ export function BlockFrame({
       {nested || bare ? null : (
         <>
           <header className="block-header">
-            <StatusIcon
-              kind={block.class}
-              icon={block.class === "task" ? block.icon : undefined}
-              status={status}
-            />
+            <StatusIcon kind={block.class} icon={ifClass(block, "task")?.icon} status={status} />
             {block.title === undefined ? null : (
               <span className="block-title">{oneLine(block.title)}</span>
             )}
@@ -513,8 +552,8 @@ export function BlockFrame({
           nextRun={
             approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun, undefined) : null
           }
-          switching={view.class === "credential" && view.credential?._tag === "Switching"}
-          noun={view.class === "credential" ? view.targetNoun : undefined}
+          switching={credentialOf(view)?._tag === "Switching"}
+          noun={ifClass(view, "credential")?.targetNoun}
           say={setSaid}
         />
       )}
@@ -547,14 +586,14 @@ export function BlockFrame({
                   </li>
                 ))}
               </ul>
-              {block.class === "display" ? children : null}
+              {drawsChildrenWithErrors(block.class) ? children : null}
             </>
           ) : (
             <>
               {status === undefined || instructed || nested || drawsState ? null : (
                 <Status
                   status={status}
-                  blockersAtActions={block.class === "task"}
+                  blockersAtActions={showsBlockersAtActions(block.class)}
                   holdsRoom={block._tag === "Configured" && holdsSize(block)}
                   onPage={onPage}
                   words={runWords(task)}
@@ -574,7 +613,7 @@ export function BlockFrame({
                   instruction={instructionOf(view)}
                   fields={fields}
                   drawnAbove={
-                    block.class === "task" && shown?.viewData !== undefined ? (
+                    ifClass(block, "task") !== undefined && shown?.viewData !== undefined ? (
                       <InstructedView
                         block={block}
                         view={view}
@@ -584,7 +623,6 @@ export function BlockFrame({
                         onPage={onPage}
                         runbook={runbook}
                         session={session}
-                        values={shown.values}
                         viewData={shown.viewData}
                       />
                     ) : null
@@ -606,6 +644,7 @@ export function BlockFrame({
                     cancel={cancel}
                     hidden={hidden}
                     fields={fields}
+                    locked={locked}
                     foldedFor={foldedFor}
                     held={
                       revealed._tag === "Held" && runNeedsInputOf(view) ? (
@@ -617,7 +656,6 @@ export function BlockFrame({
                     onPage={onPage}
                     runbook={runbook}
                     session={session}
-                    values={shown?.values}
                     viewData={shown?.viewData}
                     nextFiles={shown?.nextFiles}
                   >
@@ -735,7 +773,7 @@ function messageOf(
   runbook: string,
   session: string,
 ): ReactNode | undefined {
-  const messages = block.class === "task" ? block.messages : undefined
+  const messages = ifClass(block, "task")?.messages
   const prop = messages === undefined ? undefined : messagePropFor(messages, status)
   const { props } = block
   if (prop === undefined || !Predicate.isObjectOrArray(props)) return undefined
@@ -918,21 +956,6 @@ interface Waiting {
 }
 
 type Cancel = (block: BlockView["block"]) => void
-
-const CHECK_SHOWN_AFTER_MILLIS = 300
-
-function useSlow(running: boolean): boolean {
-  const [slow, setSlow] = useState(false)
-  useEffect(() => {
-    if (!running) return
-    const timer = setTimeout(() => setSlow(true), CHECK_SHOWN_AFTER_MILLIS)
-    return () => {
-      clearTimeout(timer)
-      setSlow(false)
-    }
-  }, [running])
-  return slow
-}
 
 function TaskWaits({
   view: { status, checkingSignIns },
@@ -1132,11 +1155,11 @@ function TargetWaited({
   readonly role: string
 }) {
   const view = useBlockView(block)
-  const state = view?.class === "credential" ? view.credential : undefined
+  const state = credentialOf(view)
   const row =
     state?._tag === "Ready" ? state.reach?.find((candidate) => candidate.role === role) : undefined
   const why = row === undefined ? undefined : whyUnreached(row.status)
-  const noun = (view?.class === "credential" ? view.targetNoun?.one : undefined) ?? "target"
+  const noun = ifClass(view, "credential")?.targetNoun?.one ?? "target"
   return `to reach the ${row?.label ?? role} ${noun}${why === undefined ? "" : `, ${why}`}`
 }
 
@@ -1172,12 +1195,12 @@ function Foot({
 }) {
   const { id } = block
   const logs = useRef<LogViewHandle>(null)
-  const scriptFiles = block.class === "task" ? (block.scriptFiles ?? []) : []
-  const task = block.class === "task" && view?.class === "task" ? view : undefined
+  const taskBlock = ifClass(block, "task")
+  const scriptFiles = taskBlock?.scriptFiles ?? []
+  const task = taskBlock === undefined ? undefined : ifClass(view, "task")
   const log =
-    block.class === "task" &&
     task !== undefined &&
-    (block.effects.includes("process") || (task.log?.total ?? 0) > 0)
+    (taskBlock?.effects.includes("process") === true || (task.log?.total ?? 0) > 0)
   if (task === undefined && (id === undefined || scriptFiles.length === 0)) return null
   const quiet = holdsSize(block)
   return (
@@ -1199,7 +1222,7 @@ function Foot({
       {task === undefined ? null : (
         <Outputs
           outputs={task.outputs}
-          startsFolded={block.class === "task" && block.folds?.includes("outputs") === true}
+          startsFolded={taskBlock?.folds?.includes("outputs") === true}
           holdsRoom={quiet}
           fromEarlierRun={task.fromEarlierRun === true}
         />
@@ -1262,6 +1285,7 @@ function Body({
   cancel,
   hidden,
   fields,
+  locked,
   foldedFor,
   held,
   nextRun,
@@ -1269,7 +1293,6 @@ function Body({
   onPage,
   runbook,
   session,
-  values,
   viewData,
   nextFiles,
   children,
@@ -1283,6 +1306,7 @@ function Body({
   readonly cancel: Cancel | undefined
   readonly hidden: Hidden
   readonly fields: ReactNode
+  readonly locked: boolean
   readonly foldedFor: Schema.Json | undefined
   readonly held: ReactNode
   readonly nextRun: ReactNode
@@ -1290,7 +1314,6 @@ function Body({
   readonly onPage: ReadonlySet<string>
   readonly runbook: string
   readonly session: string
-  readonly values: ShownView["values"]
   readonly viewData: ShownView["viewData"]
   readonly nextFiles: ShownView["nextFiles"]
   readonly children: ReactNode
@@ -1314,11 +1337,7 @@ function Body({
   const sectionSlotOf: ViewProps<Schema.Json>["sectionSlot"] = (section, { node }) => (
     <SectionSlot section={section} {...(node === undefined ? {} : { node })} />
   )
-  if (
-    Own !== undefined &&
-    (block.class === "display" || block.class === "credential") &&
-    block.props !== undefined
-  )
+  if (Own !== undefined && drawsOwnViewAlone(block.class) && block.props !== undefined)
     return (
       <div className="block-body">
         <Own
@@ -1335,15 +1354,14 @@ function Body({
           oneLine={oneLine}
           instructionMode={instructionMode}
           {...(sessionFolder === undefined ? {} : { sessionFolder })}
-          {...(values === undefined ? {} : { values })}
           {...(viewData === undefined ? {} : { viewData })}
         >
           {children}
         </Own>
       </div>
     )
-  const form = view?.class === "form" ? view : undefined
-  const task = view?.class === "task" ? view : undefined
+  const form = ifClass(view, "form")
+  const task = ifClass(view, "task")
   const ownFields = form?.fields ?? task?.fields
   const findings = task?.findings ?? foldedFor
   const own =
@@ -1364,9 +1382,9 @@ function Body({
         oneLine={oneLine}
         instructionMode={instructionMode}
         {...(sessionFolder === undefined ? {} : { sessionFolder })}
-        {...(values === undefined ? {} : { values })}
         {...(viewData === undefined ? {} : { viewData })}
         {...(ownFields === undefined ? {} : { fields: ownFields })}
+        locked={locked}
         {...(findings === undefined ? {} : { findings })}
       >
         {children}
@@ -1425,7 +1443,7 @@ function Body({
       )
     }
     case "credential": {
-      const credential = view?.class === "credential" ? view : undefined
+      const credential = ifClass(view, "credential")
       return (
         <div className="block-body">
           {children}
@@ -1984,7 +2002,6 @@ function InstructedView({
   onPage,
   runbook,
   session,
-  values,
   viewData,
 }: {
   readonly block: Configured
@@ -1995,7 +2012,6 @@ function InstructedView({
   readonly onPage: ReadonlySet<string>
   readonly runbook: string
   readonly session: string
-  readonly values: ShownView["values"]
   readonly viewData: NonNullable<ShownView["viewData"]>
 }) {
   const drawn = useContext(ViewsContext)
@@ -2019,7 +2035,6 @@ function InstructedView({
       instructionMode
       viewData={viewData}
       {...(sessionFolder === undefined ? {} : { sessionFolder })}
-      {...(values === undefined ? {} : { values })}
     />
   )
 }

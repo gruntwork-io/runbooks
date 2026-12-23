@@ -4,10 +4,10 @@ import {
   type BlockView,
   type EngineClient,
   LIMITS,
+  logOf,
   type LogPage,
   type SessionId,
 } from "@runbooks/core/protocol"
-import { logOf } from "../byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import type { LiveStore } from "../live.ts"
 import { makeListeners } from "../store.ts"

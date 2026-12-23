@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it, jest } from "bun:test"
 import { Effect, Schema } from "effect"
 import { useState, useSyncExternalStore } from "react"
 import {
@@ -67,15 +67,22 @@ const field = <T extends FieldView["type"]>(name: string, type: T, rest: Rest<T>
   )
 const shown = (value: FieldValue) => ({ _tag: "Shown" as const, value })
 
+const OFFERED = {
+  _tag: "Items" as const,
+  more: false,
+  items: [{ value: "eu-west-1", label: "eu-west-1" }],
+}
+
 function lateEngine(
   first: ReadonlyArray<FieldView>,
   sections: ReadonlyArray<Section> = [],
   onPage: ReadonlySet<string> = new Set(),
 ) {
-  let view: { readonly fields: ReadonlyArray<FieldView>; readonly sequence: number | undefined } = {
-    fields: first,
-    sequence: undefined,
-  }
+  let view: {
+    readonly fields: ReadonlyArray<FieldView>
+    readonly sequence: number | undefined
+    readonly locked: boolean
+  } = { fields: first, sequence: undefined, locked: false }
   let logged = 0
   const listeners = new Set<() => void>()
   const sent: Array<Readonly<Record<string, FieldValue>>> = []
@@ -124,6 +131,8 @@ function lateEngine(
         enter={enter}
         pick={pick}
         preview={preview}
+        locked={now.locked}
+        suggest={() => Effect.succeed(OFFERED)}
         runbook="/work/runbook.mdx"
         session="00000000-0000-7000-8000-000000000001"
         onPage={onPage}
@@ -161,6 +170,11 @@ function lateEngine(
       return close
     },
     page: (asked = false) => render(<Page asked={asked} />),
+    lock: (locked: boolean) =>
+      act(() => {
+        view = { ...view, locked }
+        for (const listener of listeners) listener()
+      }),
     answer: () =>
       act(async () => {
         logged += 1
@@ -174,7 +188,7 @@ function lateEngine(
       }),
     show: (next: ReadonlyArray<FieldView>, sequence?: number) =>
       act(async () => {
-        view = { fields: next, sequence }
+        view = { ...view, fields: next, sequence }
         for (const listener of listeners) listener()
         await settle()
       }),
@@ -1363,7 +1377,10 @@ describe("FormView's lists and maps", () => {
     engine.page()
     const entry = screen.getByPlaceholderText("Type an entry and press Enter...")
     expect(screen.getByLabelText("Allowed IPs")).toBe(entry)
-    await user.type(entry, " 10.1.0.0/16 {Enter}")
+    await user.type(entry, " 10.1.0.0/16 ")
+    fireEvent.keyDown(entry, { key: "Enter", isComposing: true })
+    expect(engine.sent).toEqual([])
+    await user.keyboard("{Enter}")
     expect(engine.sent).toEqual([{ AllowedIPs: ["10.0.0.0/8", "10.1.0.0/16"] }])
     await user.type(entry, "   ")
     await user.click(screen.getByRole("button", { name: "Add" }))
@@ -1411,6 +1428,10 @@ describe("FormView's lists and maps", () => {
 
     await user.click(picker)
     const dialog = screen.getByRole("dialog", { name: "Allowed Regions" })
+    expect(dialog.className.split(" ").filter((each) => each.includes(":animate-"))).toEqual([
+      "data-[state=closed]:animate-none",
+      "data-[state=open]:animate-none",
+    ])
     const search = screen.getByRole("combobox", { name: "Search Allowed Regions" })
     expect(document.activeElement).toBe(search)
     expect(search.getAttribute("placeholder")).toBe("Search options...")
@@ -1490,6 +1511,11 @@ describe("FormView's lists and maps", () => {
     expect(screen.getByRole("option", { name: "eu-west-1" }).getAttribute("aria-checked")).toBe(
       "true",
     )
+    const search = screen.getByRole("combobox", { name: "Search Allowed Regions" })
+    fireEvent.keyDown(search, { key: "Escape", isComposing: true })
+    expect(screen.getByRole("combobox", { name: "Search Allowed Regions" })).toBe(search)
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 
   it("stores an option that holds invisible characters as it is written when it is picked, in a list with x-options", async () => {
@@ -2462,6 +2488,32 @@ describe("FormView's templates as chips", () => {
     expect(engine.sent.at(-1)).toEqual({ BucketName: BUCKET })
   })
 
+  it("keeps what is typed over a part on the Escape or the Enter of an unfinished composition", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([bucket(ready("acme"))])
+    engine.page()
+    await user.click(
+      inside(group("Bucket Name")).getByRole("button", { name: "Project Name: acme" }),
+    )
+    const typing = box("Value for Project Name")
+    await user.keyboard("web")
+    for (const key of ["Escape", "Enter"]) {
+      fireEvent.keyDown(typing, { key, isComposing: true })
+      expect(document.activeElement).toBe(typing)
+      expect(typing).toHaveProperty("value", "web")
+    }
+    expect(engine.partsSent).toEqual([])
+    await user.keyboard("{Enter}")
+    expect(engine.partsSent).toEqual([
+      { BucketName: [{ key: "inputs.ProjectName", value: "web" }] },
+    ])
+    const again = box("Value for Project Name")
+    await user.clear(again)
+    await user.keyboard("api{Escape}")
+    expect(engine.partsSent).toHaveLength(1)
+    expect(document.activeElement).not.toBe(again)
+  })
+
   it("draws a list's items and a map's entries a line each, and a part that reads a secret as its label, typed over in a box that starts empty", async () => {
     const user = userEvent.setup()
     lateEngine([
@@ -2859,5 +2911,940 @@ describe("FormView's templates as chips", () => {
     expect(screen.queryByRole("button", { name: "Clear linked value" })).toBeNull()
     expect(chips("Region (locked)")).toEqual([["linked", "eu-west-1"]])
     expect(inside(group("Region (locked)")).queryByRole("button")).toBeNull()
+  })
+})
+
+describe("FormView while its step runs", () => {
+  type Engine = ReturnType<typeof lateEngine>
+  type User = ReturnType<typeof userEvent.setup>
+  interface Way {
+    readonly way: string
+    readonly does: "sends" | "redraws"
+    readonly prepare?: (user: User) => Promise<void>
+    readonly tries: (user: User, engine: Engine) => Promise<void>
+  }
+  interface Kind {
+    readonly kind: string
+    readonly fields: ReadonlyArray<FieldView>
+    readonly ways: ReadonlyArray<Way>
+  }
+
+  const the = (role: "textbox" | "button" | "combobox" | "checkbox" | "tab", name: string) =>
+    screen.getByRole(role, { name })
+  const numberBox = (name: string) => screen.getByRole("spinbutton", { name })
+  const focus = (element: Element) => act(async () => (element as HTMLElement).focus())
+  const settle = () => act(() => Bun.sleep(5))
+
+  const clicks = (
+    way: string,
+    find: () => Element,
+    does: Way["does"] = "sends",
+    prepare?: Way["prepare"],
+  ): Way => ({
+    way: `${way}, by mouse`,
+    does,
+    ...(prepare === undefined ? {} : { prepare }),
+    tries: (user) => user.click(find()),
+  })
+  const keys = (
+    way: string,
+    find: () => Element,
+    typed: string,
+    does: Way["does"] = "sends",
+    prepare?: Way["prepare"],
+  ): Way => ({
+    way: `${way}, by keyboard (${typed})`,
+    does,
+    ...(prepare === undefined ? {} : { prepare }),
+    tries: async (user) => {
+      await focus(find())
+      await user.keyboard(typed)
+    },
+  })
+  const pressed = (
+    way: string,
+    find: () => Element,
+    does: Way["does"] = "sends",
+    prepare?: Way["prepare"],
+  ): ReadonlyArray<Way> => [
+    clicks(way, find, does, prepare),
+    keys(way, find, "{Enter}", does, prepare),
+    keys(way, find, " ", does, prepare),
+  ]
+  const typedInto = (
+    way: string,
+    find: () => Element,
+    text: string,
+    does: Way["does"] = "sends",
+    prepare?: Way["prepare"],
+  ): ReadonlyArray<Way> => [
+    {
+      way: `${way}, typed after a click`,
+      does,
+      ...(prepare === undefined ? {} : { prepare }),
+      tries: (user) => user.type(find(), text),
+    },
+    {
+      way: `${way}, pasted from the keyboard`,
+      does,
+      ...(prepare === undefined ? {} : { prepare }),
+      tries: async (user) => {
+        await focus(find())
+        await user.paste(text)
+      },
+    },
+  ]
+  const cleared = (way: string, find: () => Element): Way => ({
+    way: `${way}, cleared from the keyboard`,
+    does: "sends",
+    tries: async (user) => {
+      await focus(find())
+      ;(find() as HTMLInputElement).select()
+      await user.keyboard("{Backspace}")
+    },
+  })
+  const selects = (
+    way: string,
+    name: string,
+    option: string,
+    does: Way["does"] = "sends",
+    prepare?: Way["prepare"],
+  ): Way => ({
+    way: `${way}, picked by mouse`,
+    does,
+    ...(prepare === undefined ? {} : { prepare }),
+    tries: (user) => user.selectOptions(the("combobox", name), option),
+  })
+
+  const part = (name: string, state: object) => ({
+    _tag: "Part",
+    key: `inputs.${name}`,
+    label: name,
+    written: `{{ .${name} }}`,
+    sensitive: false,
+    state,
+  })
+  const ready = { _tag: "Ready", value: { _tag: "Shown", value: "acme" } }
+  const entered = { _tag: "Entered", value: { _tag: "Shown", value: "me" } }
+  const linkedText = (name: string, state: object) => {
+    const written = "x-{{ .Project }}"
+    return field(name, "string", {
+      default: written,
+      linkedDefault: true,
+      value: shown(written),
+      parts: Schema.decodeUnknownSync(Schema.Array(ValueLine))([
+        { value: [part("Project", state)] },
+      ]),
+    })
+  }
+  const linkedList = field("Repos", "list", {
+    default: ["{{ .Project }}"],
+    linkedDefault: true,
+    value: shown(["{{ .Project }}"]),
+    parts: Schema.decodeUnknownSync(Schema.Array(ValueLine))([{ value: [part("Project", ready)] }]),
+  })
+  const linkedMap = field("Tags", "map", {
+    default: { team: "{{ .Project }}" },
+    linkedDefault: true,
+    value: shown({ team: "{{ .Project }}" }),
+    parts: Schema.decodeUnknownSync(Schema.Array(ValueLine))([
+      { key: [{ _tag: "Text", text: "team" }], value: [part("Project", ready)] },
+    ]),
+  })
+  const overChip = (name: string): ReadonlyArray<Way> => [
+    {
+      way: `${name}, by mouse`,
+      does: "sends",
+      tries: async (user) => {
+        await user.click(the("button", name))
+        await user.keyboard("web{Enter}")
+      },
+    },
+    {
+      way: `${name}, by keyboard`,
+      does: "sends",
+      tries: async (user) => {
+        await focus(the("button", name))
+        await user.keyboard("{Enter}")
+        await user.keyboard("web{Enter}")
+      },
+    },
+  ]
+  const clears = pressed("Clear linked value", () => the("button", "Clear linked value"))
+
+  const SUGGEST = {
+    suggest: { block: BlockId.make("login"), list: "region", value: "id" as const },
+  }
+  const pickSuggestion = (find: () => Element): ReadonlyArray<Way> => [
+    {
+      way: "a suggestion, by mouse",
+      does: "sends",
+      tries: async (user) => {
+        await user.click(find())
+        await settle()
+        const option = screen.queryByRole("option", { name: "eu-west-1" })
+        if (option !== null) await user.click(option)
+      },
+    },
+    {
+      way: "a suggestion, by keyboard",
+      does: "sends",
+      tries: async (user) => {
+        await focus(find())
+        await user.keyboard("{ArrowDown}")
+        await settle()
+        await user.keyboard("{ArrowDown}{Enter}")
+      },
+    },
+  ]
+
+  const SCHEMA = { account: "string", count: "int", public: "bool" } as const
+  const entriesMap = field("accounts", "map", {
+    schema: SCHEMA,
+    value: shown({ old: { account: "1" } }),
+  })
+  const opened = async (user: User) => {
+    await user.click(inside(screen.getByTestId("field-accounts")).getByText("Add"))
+    await user.type(screen.getByRole("textbox", { name: /^Entry name/ }), "dev")
+  }
+
+  const mapFilled = async (user: User) => {
+    await user.type(screen.getByPlaceholderText("Key"), "env")
+    await user.type(screen.getByPlaceholderText("Value"), "dev")
+  }
+  const listFilled = (user: User) =>
+    user.type(screen.getByRole("textbox", { name: "Ips" }), "10.2.0.0")
+
+  const KINDS: Record<FieldView["type"], ReadonlyArray<Kind>> = {
+    string: [
+      {
+        kind: "a text field",
+        fields: [field("Name", "string", { value: shown("web") })],
+        ways: [
+          ...typedInto("typing", () => the("textbox", "Name"), "zz"),
+          cleared("the text", () => the("textbox", "Name")),
+        ],
+      },
+      {
+        kind: "a box of several lines",
+        fields: [field("Notes", "string", { multiline: true, value: shown("a\nb") })],
+        ways: [
+          ...typedInto("typing", () => the("textbox", "Notes"), "zz"),
+          cleared("the text", () => the("textbox", "Notes")),
+        ],
+      },
+      {
+        kind: "a Markdown box",
+        fields: [field("Body", "string", { multiline: true, markdown: true, value: shown("# a") })],
+        ways: [
+          ...typedInto("typing", () => the("textbox", "Body"), "zz"),
+          cleared("the text", () => the("textbox", "Body")),
+        ],
+      },
+      {
+        kind: "a secret",
+        fields: [field("Token", "string", { sensitive: true, value: { _tag: "Hidden" } })],
+        ways: typedInto("typing", () => screen.getByLabelText("Token"), "zz"),
+      },
+      {
+        kind: "a path with Browse…",
+        fields: [field("Dir", "string", { browse: { kind: "folder" } })],
+        ways: pressed("Browse…", () => the("button", "Browse for Dir")),
+      },
+      {
+        kind: "a field with Reset",
+        fields: [field("Name", "string", { default: "web", value: shown("api") })],
+        ways: pressed("Reset", () => the("button", "Reset Name to its default")),
+      },
+      {
+        kind: "a text field with suggestions",
+        fields: [field("Region", "string", SUGGEST)],
+        ways: [
+          ...typedInto("typing", () => the("combobox", "Region"), "zz"),
+          ...pickSuggestion(() => the("combobox", "Region")),
+        ],
+      },
+      {
+        kind: "a linked value",
+        fields: [linkedText("Bucket", ready)],
+        ways: [...overChip("Project: acme"), ...clears],
+      },
+      {
+        kind: "a linked value typed over",
+        fields: [linkedText("Bucket", entered)],
+        ways: [
+          ...typedInto("its box", () => the("textbox", "Value for Project"), "zz{Enter}").slice(
+            0,
+            1,
+          ),
+          ...pressed("Reset", () => the("button", "Reset Project")),
+          ...clears,
+        ],
+      },
+      {
+        kind: "a linked value that waits for a block",
+        fields: [linkedText("Bucket", { _tag: "Waiting", block: "make_id", key: "id" })],
+        ways: [...overChip("Enter a value in place of Project"), ...clears],
+      },
+    ],
+    int: [
+      {
+        kind: "a whole number",
+        fields: [field("Count", "int", { value: shown(3) })],
+        ways: [
+          ...typedInto("typing", () => numberBox("Count"), "5"),
+          cleared("the number", () => numberBox("Count")),
+        ],
+      },
+    ],
+    float: [
+      {
+        kind: "a decimal number",
+        fields: [field("Ratio", "float", { value: shown(1.5) })],
+        ways: [
+          ...typedInto("typing", () => numberBox("Ratio"), "5"),
+          cleared("the number", () => numberBox("Ratio")),
+        ],
+      },
+    ],
+    bool: [
+      {
+        kind: "a check box",
+        fields: [field("Public", "bool", { value: shown(false) })],
+        ways: [
+          clicks("ticking", () => the("checkbox", "Public")),
+          clicks("ticking on its label", () => screen.getByText("Public")),
+          keys("ticking", () => the("checkbox", "Public"), " "),
+        ],
+      },
+    ],
+    enum: [
+      {
+        kind: "a drop-down",
+        fields: [field("Size", "enum", { options: ["s", "m"], value: shown("s") })],
+        ways: [selects("another option", "Size", "m")],
+      },
+      {
+        kind: "tabs",
+        fields: [
+          field("Source", "enum", {
+            options: ["clone", "local"],
+            tabs: { icons: {} },
+            value: shown("clone"),
+          }),
+        ],
+        ways: pressed("the other tab", () => the("tab", "local")),
+      },
+    ],
+    list: [
+      {
+        kind: "a list",
+        fields: [field("Ips", "list", { value: shown(["10.0.0.0"]) })],
+        ways: [
+          clicks("Add", () => the("button", "Add"), "sends", listFilled),
+          keys("Add", () => the("button", "Add"), "{Enter}", "sends", listFilled),
+          keys("its box", () => the("textbox", "Ips"), "{Enter}", "sends", listFilled),
+          ...typedInto("typing", () => the("textbox", "Ips"), "zz", "redraws"),
+          ...pressed("removing an entry", () => the("button", "Remove 10.0.0.0")),
+        ],
+      },
+      {
+        kind: "a list with options",
+        fields: [
+          field("Regions", "list", {
+            items: { _tag: "Choices", options: ["us-east-1", "eu-west-1"] },
+            value: shown(["us-east-1"]),
+          }),
+        ],
+        ways: [
+          {
+            way: "an option, by mouse",
+            does: "sends",
+            tries: async (user) => {
+              await user.click(the("combobox", "Regions"))
+              const option = screen.queryByRole("option", { name: "eu-west-1" })
+              if (option !== null) await user.click(option)
+            },
+          },
+          keys("an option", () => the("combobox", "Regions"), "{Enter}{Enter}"),
+          ...pressed("removing an entry", () => the("button", "Remove us-east-1")),
+        ],
+      },
+      {
+        kind: "a list with suggestions",
+        fields: [field("Zones", "list", SUGGEST)],
+        ways: [
+          ...typedInto("typing", () => the("combobox", "Zones"), "zz", "redraws"),
+          ...pickSuggestion(() => the("combobox", "Zones")),
+          clicks(
+            "Add",
+            () => the("button", "Add"),
+            "sends",
+            (user) => user.type(the("combobox", "Zones"), "zz"),
+          ),
+        ],
+      },
+      {
+        kind: "a tuple",
+        fields: [
+          field("Triple", "list", {
+            items: { _tag: "Tuple", schema: { "0": "int", "1": "bool", "2": "string" } },
+            value: shown([1, false, "a"]),
+          }),
+        ],
+        ways: [
+          ...typedInto("its number", () => numberBox("Enter an integer"), "5"),
+          selects("its choice", "Enter a boolean", "true"),
+          ...typedInto("its text", () => the("textbox", "Enter a string"), "zz"),
+        ],
+      },
+      {
+        kind: "a list of linked values",
+        fields: [linkedList],
+        ways: [...overChip("Project: acme"), ...clears],
+      },
+    ],
+    map: [
+      {
+        kind: "a map",
+        fields: [field("Tags", "map", { value: shown({ team: "a" }) })],
+        ways: [
+          ...pressed("Add", () => the("button", "Add"), "sends", mapFilled),
+          ...typedInto("its key", () => screen.getByPlaceholderText("Key"), "zz", "redraws"),
+          ...typedInto("its value", () => screen.getByPlaceholderText("Value"), "zz", "redraws"),
+          ...pressed("removing an entry", () => the("button", "Remove team")),
+        ],
+      },
+      {
+        kind: "a map with a schema",
+        fields: [entriesMap],
+        ways: [
+          ...pressed("Add", () => the("button", "Add"), "redraws"),
+          ...pressed("removing an entry", () => the("button", "Remove old")),
+          ...pressed("Save Entry", () => the("button", "Save Entry"), "sends", opened),
+          ...pressed("Cancel", () => the("button", "Cancel"), "redraws", opened),
+          ...typedInto(
+            "the entry's name",
+            () => screen.getByRole("textbox", { name: /^Entry name/ }),
+            "zz",
+            "redraws",
+            opened,
+          ),
+          ...typedInto(
+            "the entry's text",
+            () => the("textbox", "account (string)"),
+            "zz",
+            "redraws",
+            opened,
+          ),
+          ...typedInto(
+            "the entry's number",
+            () => numberBox("count (int)"),
+            "5",
+            "redraws",
+            opened,
+          ),
+          selects("the entry's choice", "public (bool)", "true", "redraws", opened),
+        ],
+      },
+      {
+        kind: "a map of linked values",
+        fields: [linkedMap],
+        ways: [...overChip("Project: acme"), ...clears],
+      },
+    ],
+  }
+
+  const form = () => document.querySelector<HTMLElement>(".form")!
+  const onScreen = () => [
+    form().textContent,
+    Array.from(form().querySelectorAll("input, textarea, select"), (each) => [
+      (each as HTMLInputElement).value,
+      (each as HTMLInputElement).checked,
+    ]),
+    Array.from(form().querySelectorAll("[aria-selected], [aria-checked]"), (each) => [
+      each.getAttribute("aria-selected"),
+      each.getAttribute("aria-checked"),
+    ]),
+  ]
+  const STILL_WORKS = ".form-tip, .form-section-folds button, .form-markdown-tabs button"
+  const open = () =>
+    Array.from(form().querySelectorAll<HTMLInputElement>("input, textarea, select, button"))
+      .filter((each) => !each.matches(STILL_WORKS))
+      .filter(
+        (each) =>
+          each.disabled ||
+          !(each.readOnly === true || each.getAttribute("aria-disabled") === "true"),
+      )
+      .map((each) => each.outerHTML)
+
+  const CASES = Object.values(KINDS)
+    .flat()
+    .flatMap(({ kind, fields, ways }) =>
+      ways.map((way) => [`${kind}: ${way.way}`, fields, way] as const),
+    )
+
+  it.each(CASES)("changes nothing until the run ends, in %s", async (_, fields, way) => {
+    const user = userEvent.setup()
+    const engine = lateEngine(fields)
+    engine.picks({ _tag: "Picked", text: "/work/repo" })
+    engine.page()
+    await way.prepare?.(user)
+    const calls = () => engine.sent.length + engine.partsSent.length + engine.browsed.length
+    engine.lock(true)
+    const before = onScreen()
+    expect(open()).toEqual([])
+    await way.tries(user, engine)
+    await settle()
+    expect(calls()).toBe(0)
+    expect(onScreen()).toEqual(before)
+    expect(open()).toEqual([])
+    engine.lock(false)
+    await way.tries(user, engine)
+    await settle()
+    switch (way.does) {
+      case "sends":
+        expect(calls()).toBeGreaterThan(0)
+        break
+      case "redraws":
+        expect(onScreen()).not.toEqual(before)
+        break
+    }
+  })
+
+  it("leaves a drop-down's own keys and clicks doing nothing, in a form and in a new entry, but still lets the person tab away and copy", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("Size", "enum", { options: ["s", "m"], value: shown("s") }),
+      field("Pair", "list", {
+        items: { _tag: "Tuple", schema: { "0": "bool" } },
+        value: shown([false]),
+      }),
+      entriesMap,
+    ])
+    engine.page()
+    await opened(user)
+    const all = () => [
+      the("combobox", "Size"),
+      the("combobox", "Enter a boolean"),
+      the("combobox", "public (bool)"),
+    ]
+    const stopped = (select: Element) => ({
+      mouse: !fireEvent.mouseDown(select),
+      keys: ["Enter", " ", "s", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].map(
+        (key) => !fireEvent.keyDown(select, { key }),
+      ),
+      free: [{ key: "Tab" }, { key: "c", metaKey: true }, { key: "c", ctrlKey: true }].map(
+        (key) => !fireEvent.keyDown(select, key),
+      ),
+    })
+    engine.lock(true)
+    for (const select of all()) {
+      expect(stopped(select)).toEqual({
+        mouse: true,
+        keys: Array.from({ length: 9 }, () => true),
+        free: [false, false, false],
+      })
+      expect(document.activeElement).toBe(select)
+    }
+    engine.lock(false)
+    for (const select of all())
+      expect(stopped(select)).toEqual({
+        mouse: false,
+        keys: Array.from({ length: 9 }, () => false),
+        free: [false, false, false],
+      })
+  })
+
+  const regions = () =>
+    field("Regions", "list", {
+      items: { _tag: "Choices", options: ["us-east-1", "eu-west-1"] },
+      value: shown(["us-east-1"]),
+    })
+  const picker = () => the("combobox", "Regions")
+  const options = () => screen.queryAllByRole("option")
+
+  it.each([
+    ["a click", null],
+    ["Enter", "{Enter}"],
+    ["Space", " "],
+    ["Arrow Down", "{ArrowDown}"],
+  ])("keeps the choices of a list shut to %s", async (_, key) => {
+    const user = userEvent.setup()
+    const engine = lateEngine([regions()])
+    engine.page()
+    engine.lock(true)
+    if (key === null) await user.click(picker())
+    else {
+      await focus(picker())
+      await user.keyboard(key)
+    }
+    expect(options()).toEqual([])
+    expect(picker().getAttribute("aria-expanded")).toBe("false")
+    engine.lock(false)
+    expect(options()).toEqual([])
+    await user.click(picker())
+    expect(options()).toHaveLength(2)
+  })
+
+  it("shuts the open choices when the run starts, leaves them shut when it ends, then opens and picks as before", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([regions()])
+    engine.page()
+    await user.click(picker())
+    expect(options()).toHaveLength(2)
+    engine.lock(true)
+    expect(options()).toEqual([])
+    expect(picker().getAttribute("aria-expanded")).toBe("false")
+    engine.lock(false)
+    expect(options()).toEqual([])
+    expect(picker().getAttribute("aria-expanded")).toBe("false")
+    expect(engine.sent).toEqual([])
+    await user.click(picker())
+    await user.click(screen.getByRole("option", { name: "eu-west-1" }))
+    expect(engine.sent).toEqual([{ Regions: ["us-east-1", "eu-west-1"] }])
+  })
+
+  const FOCUSED: ReadonlyArray<
+    readonly [string, FieldView, () => Element, readonly [number, number] | undefined]
+  > = [
+    [
+      "a text box",
+      field("Name", "string", { value: shown("webapp") }),
+      () => the("textbox", "Name"),
+      [1, 4],
+    ],
+    [
+      "a box of several lines",
+      field("Notes", "string", { multiline: true, value: shown("one\ntwo") }),
+      () => the("textbox", "Notes"),
+      [2, 5],
+    ],
+    [
+      "a number box",
+      field("Count", "int", { value: shown(3) }),
+      () => numberBox("Count"),
+      undefined,
+    ],
+    [
+      "a drop-down",
+      field("Size", "enum", { options: ["s"] }),
+      () => the("combobox", "Size"),
+      undefined,
+    ],
+    ["a check box", field("Public", "bool"), () => the("checkbox", "Public"), undefined],
+    [
+      "a tab",
+      field("Source", "enum", { options: ["clone"], tabs: { icons: {} } }),
+      () => the("tab", "clone"),
+      undefined,
+    ],
+    ["a list's choices button", regions(), picker, undefined],
+    [
+      "Browse…",
+      field("Dir", "string", { browse: { kind: "folder" } }),
+      () => the("button", "Browse for Dir"),
+      undefined,
+    ],
+    ["Add", field("Ips", "list"), () => the("button", "Add"), undefined],
+    [
+      "a value typed over a linked one",
+      linkedText("Bucket", { _tag: "Entered", value: { _tag: "Shown", value: "mine" } }),
+      () => the("textbox", "Value for Project"),
+      [1, 3],
+    ],
+  ]
+
+  it.each(FOCUSED)(
+    "leaves the focus and the selection where they were, on %s",
+    async (_, one, find, range) => {
+      const engine = lateEngine([one])
+      engine.page()
+      const element = find() as HTMLInputElement
+      await focus(element)
+      if (range !== undefined) element.setSelectionRange(...range)
+      const held = () => {
+        expect(element.isConnected).toBe(true)
+        expect(document.activeElement).toBe(element)
+        if (range !== undefined)
+          expect([element.selectionStart, element.selectionEnd]).toEqual([...range])
+      }
+      engine.lock(true)
+      held()
+      await act(() => Bun.sleep(320))
+      held()
+      engine.lock(false)
+      held()
+    },
+  )
+
+  it("keeps text typed and not yet added, in a list, a map and a new entry", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([field("Ips", "list"), field("Tags", "map"), entriesMap])
+    engine.page()
+    const within = (name: string) => inside(screen.getByTestId(`field-${name}`))
+    await user.type(screen.getByRole("textbox", { name: "Ips" }), "10.0")
+    await mapFilled(user)
+    await opened(user)
+    await user.type(the("textbox", "account (string)"), "42")
+    const typed = () => Array.from(document.querySelectorAll("input"), (each) => each.value)
+    const before = typed()
+    expect(before).toEqual(["10.0", "env", "dev", "dev", "42", ""])
+    engine.lock(true)
+    expect(typed()).toEqual(before)
+    engine.lock(false)
+    expect(typed()).toEqual(before)
+    await user.click(within("Ips").getByRole("button", { name: "Add" }))
+    expect(engine.sent).toEqual([{ Ips: ["10.0"] }])
+  })
+
+  const chipBox = () => the("textbox", "Value for Project") as HTMLInputElement
+  const sentValue = (value: string) => ({ Bucket: [{ key: "inputs.Project", value }] })
+
+  async function halfTyped() {
+    const user = userEvent.setup()
+    const engine = lateEngine([linkedText("Bucket", entered)])
+    engine.page()
+    await user.clear(chipBox())
+    await user.type(chipBox(), "web")
+    engine.lock(true)
+    return { user, engine }
+  }
+
+  it("leaves a half-typed value over a linked one as it is while it is focused, then sends it when left after the run", async () => {
+    const { user, engine } = await halfTyped()
+    expect([chipBox().value, document.activeElement === chipBox()]).toEqual(["web", true])
+    await user.keyboard("zz")
+    engine.lock(false)
+    expect(chipBox().value).toBe("web")
+    expect(engine.partsSent).toEqual([])
+    await user.tab()
+    expect(engine.partsSent).toEqual([sentValue("web")])
+  })
+
+  it.each([
+    ["by tabbing away", "tab"],
+    ["by Enter", "enter"],
+  ])(
+    "sends nothing for a half-typed value left %s during the run, and sends it once when the run ends",
+    async (_, how) => {
+      const { user, engine } = await halfTyped()
+      if (how === "tab") await user.tab()
+      else await user.keyboard("{Enter}")
+      expect(engine.partsSent).toEqual([])
+      expect(chipBox().value).toBe("web")
+      engine.lock(false)
+      expect(engine.partsSent).toEqual([sentValue("web")])
+      engine.lock(true)
+      engine.lock(false)
+      expect(engine.partsSent).toEqual([sentValue("web")])
+    },
+  )
+
+  it("drops a half-typed value left with Escape during the run, and sends nothing", async () => {
+    const { user, engine } = await halfTyped()
+    await user.keyboard("{Escape}")
+    engine.lock(false)
+    expect(chipBox().value).toBe("me")
+    expect(engine.partsSent).toEqual([])
+  })
+
+  it("keeps a value dropped with Escape dropped when its box is focused again before the run ends", async () => {
+    const { user, engine } = await halfTyped()
+    await user.keyboard("{Escape}")
+    await focus(chipBox())
+    engine.lock(false)
+    await user.tab()
+    expect(engine.partsSent).toEqual([])
+    expect(chipBox().value).toBe("me")
+  })
+
+  it("changes nothing when a value typed over a linked one is focused and left during the run", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([linkedText("Bucket", entered)])
+    engine.page()
+    engine.lock(true)
+    const before = onScreen()
+    await user.click(chipBox())
+    expect(onScreen()).toEqual(before)
+    await user.tab()
+    engine.lock(false)
+    expect(onScreen()).toEqual(before)
+    expect(engine.partsSent).toEqual([])
+  })
+
+  const EVERY_FIELD = Object.values(KINDS)
+    .flat()
+    .flatMap(({ fields }) => fields)
+    .map((one, index) => ({ ...one, name: `${one.name}_${index}` }))
+
+  const gray = () => form().hasAttribute("data-gray")
+  const wait = (millis: number) =>
+    act(() => {
+      jest.advanceTimersByTime(millis)
+    })
+
+  it("grays the values 0.3 seconds into a run and not before, ends the gray at once, and never grays a shorter run", () => {
+    jest.useFakeTimers()
+    try {
+      const engine = lateEngine([field("Name", "string", { value: shown("web") })])
+      engine.page()
+      for (const _ of ["a short run", "and another right after"]) {
+        engine.lock(true)
+        wait(299)
+        expect(gray()).toBe(false)
+        engine.lock(false)
+        wait(1000)
+        expect(gray()).toBe(false)
+      }
+      engine.lock(true)
+      wait(299)
+      expect(gray()).toBe(false)
+      wait(1)
+      expect(gray()).toBe(true)
+      engine.lock(false)
+      expect(gray()).toBe(false)
+      engine.lock(true)
+      expect(gray()).toBe(false)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it("moves nothing and adds no (locked) mark: the same elements before, during and after the run", () => {
+    jest.useFakeTimers()
+    try {
+      const engine = lateEngine(EVERY_FIELD)
+      engine.page()
+      const markup = () => {
+        const copy = form().cloneNode(true) as HTMLElement
+        for (const each of [copy, ...copy.querySelectorAll("*")])
+          for (const name of ["data-gray", "aria-disabled", "readonly"]) each.removeAttribute(name)
+        return copy.outerHTML
+      }
+      const before = markup()
+      engine.lock(true)
+      expect(markup()).toBe(before)
+      wait(300)
+      expect(gray()).toBe(true)
+      expect(markup()).toBe(before)
+      expect(form().textContent).not.toContain("(locked)")
+      engine.lock(false)
+      expect(markup()).toBe(before)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it("grays no value by fading it, and resizes nothing, by the classes the gray form carries", () => {
+    jest.useFakeTimers()
+    try {
+      const engine = lateEngine(EVERY_FIELD)
+      engine.page()
+      engine.lock(true)
+      wait(300)
+      const whileGray = Array.from(form().querySelectorAll("*"), (element) => ({
+        element,
+        utilities: (element.getAttribute("class") ?? "")
+          .split(/\s+/)
+          .filter((name) => name.startsWith("in-data-gray:"))
+          .map((name) => name.split(":").at(-1)!),
+      }))
+      expect(whileGray.some(({ utilities }) => utilities.length > 0)).toBe(true)
+      const faded = whileGray.filter(
+        ({ element, utilities }) =>
+          utilities.some((name) => name.startsWith("opacity-")) &&
+          (!element.matches("button") || element.matches("[data-state], [role='tab']")),
+      )
+      expect(faded.map(({ element }) => element.outerHTML)).toEqual([])
+      const SIZES =
+        /^-?(?:[mp][trblxy]?-|(?:min-|max-)?[wh]-|size-|gap-|space-|leading-|font-|text-(?:xs|sm|base|lg|\d?xl)$|border(?:-[trblxy])?(?:-\d+)?$)/
+      expect(
+        whileGray.flatMap(({ utilities }) => utilities).filter((name) => SIZES.test(name)),
+      ).toEqual([])
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it("still folds a section, previews Markdown and shows a tip", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine(
+      [
+        field("Body", "string", { multiline: true, markdown: true, value: shown("# a") }),
+        field("Name", "string", {
+          section: "More",
+          description: described("What it is called."),
+          descriptionAsTip: true,
+        }),
+      ],
+      [{ name: "More", collapsed: true }],
+    )
+    engine.page()
+    engine.lock(true)
+    await user.click(the("button", "More"))
+    expect(the("textbox", "Name")).toBeDefined()
+    await user.hover(the("button", "More information about Name"))
+    expect((await screen.findByRole("tooltip")).textContent).toContain("What it is called.")
+    await user.click(the("button", "More"))
+    expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull()
+    await user.click(the("tab", "Preview"))
+    expect(screen.queryByRole("textbox", { name: "Body" })).toBeNull()
+    await waitFor(() => expect(engine.previewed).toEqual(["# a"]))
+    await user.click(the("tab", "Write"))
+    expect(the("textbox", "Body")).toBeDefined()
+  })
+
+  it("still goes to another block from its link", async () => {
+    const user = userEvent.setup()
+    const block = document.createElement("div")
+    block.id = "runbook-block-make_id"
+    block.tabIndex = -1
+    document.body.append(block)
+    try {
+      const engine = lateEngine(
+        [linkedText("Bucket", { _tag: "Waiting", block: "make_id", key: "id" })],
+        [],
+        new Set(["make_id"]),
+      )
+      engine.page()
+      engine.lock(true)
+      await user.click(screen.getByRole("link", { name: "Project: Waiting for make_id to run." }))
+      expect(document.activeElement).toBe(block)
+    } finally {
+      block.remove()
+    }
+  })
+
+  it.each([
+    ["a text box", field("Name", "string", { readOnly: "locked", value: shown("web") })],
+    ["a check box", field("Public", "bool", { readOnly: "locked", value: shown(true) })],
+    ["a drop-down", field("Size", "enum", { readOnly: "locked", options: ["s"] })],
+    [
+      "tabs",
+      field("Source", "enum", { readOnly: "locked", options: ["clone"], tabs: { icons: {} } }),
+    ],
+    ["a list", field("Ips", "list", { readOnly: "locked", value: shown(["10.0.0.0"]) })],
+    ["a path", field("Dir", "string", { readOnly: "locked", browse: { kind: "folder" } })],
+  ])("draws a locked field as it always did, run or no run: %s", async (_, one) => {
+    const user = userEvent.setup()
+    const engine = lateEngine([one])
+    engine.page()
+    const controls = () =>
+      Array.from(
+        form().querySelectorAll<HTMLInputElement>("input, textarea, select, button"),
+        (each) => each.disabled,
+      )
+    const text = form().textContent
+    const before = controls()
+    expect(before).toEqual(before.map(() => true))
+    engine.lock(true)
+    expect(controls()).toEqual(before)
+    expect(form().textContent).toBe(text)
+    for (const each of form().querySelectorAll("input, button")) await user.click(each)
+    engine.lock(false)
+    expect(controls()).toEqual(before)
+    expect([engine.sent, engine.browsed]).toEqual([[], []])
+    if (one.type !== "enum" || one.tabs === undefined) expect(text).toContain("(locked)")
   })
 })

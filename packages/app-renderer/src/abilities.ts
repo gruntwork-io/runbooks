@@ -1,5 +1,4 @@
-import { type DocumentBlock, MachineEffect } from "@runbooks/core/protocol"
-import { viewDataDoesOf } from "./byClass.ts"
+import { type DocumentBlock, MachineEffect, viewDataDoesOf } from "@runbooks/core/protocol"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 

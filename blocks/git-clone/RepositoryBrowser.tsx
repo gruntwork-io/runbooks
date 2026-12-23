@@ -95,6 +95,7 @@ function Picker({
   label,
   trigger,
   disabled,
+  locked,
   searchPlaceholder,
   search,
   onSearch,
@@ -107,6 +108,7 @@ function Picker({
   readonly label: string
   readonly trigger: ReactNode
   readonly disabled: boolean
+  readonly locked: boolean
   readonly searchPlaceholder: string
   readonly search: string
   readonly onSearch: (text: string) => void
@@ -122,6 +124,7 @@ function Picker({
   // Chosen as the list opens: it would change sides as its rows do if Radix chose.
   const [place, setPlace] = useState<ReturnType<typeof placeAt>>()
   const change = (next: boolean) => {
+    if (next && locked) return
     if (next && button.current !== null) setPlace(placeAt(button.current.getBoundingClientRect()))
     onOpen(next)
   }
@@ -135,7 +138,7 @@ function Picker({
         {label}
       </label>
       <Popover
-        open={open}
+        open={open && !locked}
         onOpenChange={(next) => {
           change(next)
           if (!next) onSearch("")
@@ -148,7 +151,8 @@ function Picker({
             role="combobox"
             aria-expanded={open}
             aria-labelledby={`${id}-label ${id}-value`}
-            className="w-full justify-between font-normal bg-card border-input hover:bg-accent"
+            className="w-full justify-between font-normal bg-card border-input hover:bg-accent in-data-gray:cursor-not-allowed in-data-gray:bg-muted in-data-gray:text-muted-foreground in-data-gray:hover:bg-muted in-data-gray:hover:text-muted-foreground in-data-gray:active:translate-y-0 in-data-gray:active:shadow-none dark:in-data-gray:bg-muted dark:in-data-gray:hover:bg-muted in-data-gray:[&_span]:text-muted-foreground"
+            aria-disabled={locked || undefined}
             disabled={disabled}
             onKeyDown={(event) => {
               if (event.key !== "ArrowDown" || disabled) return
@@ -190,7 +194,7 @@ const muted = (text: string) => <span className="text-muted-foreground">{text}</
 export function RepositoryBrowser({
   forge,
   lookup,
-  disabled,
+  locked,
   seed,
   named,
   onRepository,
@@ -198,7 +202,7 @@ export function RepositoryBrowser({
 }: {
   readonly forge: Forge
   readonly lookup: Lookup
-  readonly disabled: boolean
+  readonly locked: boolean
   readonly seed: string | undefined
   readonly named: string | undefined
   readonly onRepository: (url: string) => void
@@ -215,6 +219,15 @@ export function RepositoryBrowser({
   const [repository, setRepository] = useState(seed ?? "")
   const [pickedDefault, setPickedDefault] = useState("")
   const [chosenRef, setChosenRef] = useState<string | undefined>(undefined)
+  const listUsed =
+    ownerOpen || repositoryOpen || `${ownerSearch}${repositorySearch}${refSearch}` !== ""
+  if (locked && listUsed) {
+    setOwnerOpen(false)
+    setRepositoryOpen(false)
+    setOwnerSearch("")
+    setRepositorySearch("")
+    setRefSearch("")
+  }
 
   const owners = useSearched(
     lookup,
@@ -258,10 +271,20 @@ export function RepositoryBrowser({
     pickedDefault !== "" &&
     listedRefs.some(({ type, name }) => type === "branch" && name === pickedDefault)
   const selectedRef = chosenRef ?? (defaultListed ? pickedDefault : "")
-  const takeDefault = useEffectEvent(() => onRef(pickedDefault))
+  const owesDefault = useRef(false)
+  const takeDefault = useEffectEvent(() => {
+    owesDefault.current = locked
+    if (!locked) onRef(pickedDefault)
+  })
   useEffect(() => {
     if (defaultListed) takeDefault()
   }, [defaultListed, repository])
+  const takeOwedDefault = useEffectEvent(() => {
+    if (owesDefault.current) takeDefault()
+  })
+  useEffect(() => {
+    if (!locked) takeOwedDefault()
+  }, [locked])
 
   const pickOwner = (next: Owner) => {
     setOwnerOpen(false)
@@ -297,12 +320,9 @@ export function RepositoryBrowser({
     <div className="mt-1.5">
       <button
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        disabled={disabled}
-        className={cn(
-          "flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors cursor-pointer",
-          disabled && "opacity-50 cursor-not-allowed",
-        )}
+        onClick={() => (locked ? undefined : setIsOpen(!isOpen))}
+        aria-disabled={locked || undefined}
+        className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors cursor-pointer in-data-gray:cursor-not-allowed in-data-gray:opacity-50 in-data-gray:hover:text-muted-foreground"
       >
         <Icon className="size-4" />
         <span>{words.browse}</span>
@@ -316,7 +336,8 @@ export function RepositoryBrowser({
               label={words.owner}
               open={ownerOpen}
               onOpen={setOwnerOpen}
-              disabled={disabled || (owners.listing._tag === "Loading" && !owners.onServer)}
+              locked={locked}
+              disabled={owners.listing._tag === "Loading" && !owners.onServer}
               searchPlaceholder={`Search ${words.owners}...`}
               search={ownerSearch}
               onSearch={setOwnerSearch}
@@ -374,8 +395,8 @@ export function RepositoryBrowser({
               label={words.repository}
               open={repositoryOpen}
               onOpen={setRepositoryOpen}
+              locked={locked}
               disabled={
-                disabled ||
                 owner === undefined ||
                 (repositories.listing._tag === "Loading" && !repositories.onServer)
               }
@@ -449,7 +470,7 @@ export function RepositoryBrowser({
               listing={refs.listing}
               selected={selectedRef}
               defaultBranch={pickedDefault === "" ? chosen?.defaultBranch : pickedDefault}
-              disabled={disabled}
+              locked={locked}
               cut={refs.cut}
               onServer={refs.onServer}
               search={refSearch}
@@ -468,7 +489,7 @@ function RefPicker({
   listing,
   selected,
   defaultBranch,
-  disabled,
+  locked,
   cut,
   onServer,
   search,
@@ -479,7 +500,7 @@ function RefPicker({
   readonly listing: Listing<unknown>
   readonly selected: string
   readonly defaultBranch: string | undefined
-  readonly disabled: boolean
+  readonly locked: boolean
   readonly cut: boolean
   readonly onServer: boolean
   readonly search: string
@@ -487,6 +508,7 @@ function RefPicker({
   readonly onSelect: (ref: string) => void
 }) {
   const [open, setOpen] = useState(false)
+  if (locked && open) setOpen(false)
   const branches = refs.filter((each) => each.type === "branch")
   const tags = refs.filter((each) => each.type === "tag")
   const selectedRef = refs.find((each) => each.name === selected)
@@ -503,7 +525,8 @@ function RefPicker({
         label="Ref"
         open={open}
         onOpen={setOpen}
-        disabled={disabled || (listing._tag === "Loading" && !onServer)}
+        locked={locked}
+        disabled={listing._tag === "Loading" && !onServer}
         searchPlaceholder="Search branches and tags..."
         search={search}
         onSearch={onSearch}

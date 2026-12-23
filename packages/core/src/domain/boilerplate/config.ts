@@ -406,7 +406,7 @@ function readerOf<S extends Schema.Decoder<unknown>>(schema: S) {
   return (data: unknown): Result.Result<S["Type"], Arr.NonEmptyReadonlyArray<ConfigProblem>> =>
     Result.mapError(decode(data ?? {}, { errors: "all" }), ({ issue }) => {
       const problems = problemsOf(issue).issues.map(({ path = [], message }) => ({
-        path: path.map((key) => (typeof key === "object" ? key.key : key)),
+        path: path.map((key) => (Predicate.hasProperty(key, "key") ? key.key : key)),
         message,
       }))
       if (!Arr.isReadonlyArrayNonEmpty(problems))

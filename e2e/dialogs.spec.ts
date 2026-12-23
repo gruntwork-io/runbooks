@@ -321,6 +321,7 @@ test.describe("a dialog taller than the window", () => {
     await expect(dialog).toBeHidden()
     await openAgentAccess(page)
     await zoomTo200(app, page)
+    await expectToFill(page, dialog)
     const box = bodyOf(dialog)
     await expect.poll(() => scrolls(box)).toBe(true)
     await expectTabOrder(page, [...AGENT_ORDER, ...AGENT_ORDER])

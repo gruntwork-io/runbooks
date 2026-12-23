@@ -583,6 +583,9 @@ describe("the --verbose flag the launcher passes on", () => {
 })
 
 describe("renderWindowsLauncher", () => {
+  const ENDS_WITH_ITS_CODE =
+    ' & call set "runbooks_code=%%ERRORLEVEL%%" & setlocal EnableDelayedExpansion & exit /b !runbooks_code!'
+
   it("starts the executable by absolute path with CRLF line endings", () => {
     const text = renderWindowsLauncher(
       "C:\\Program Files\\Runbooks\\Runbooks.exe",
@@ -603,15 +606,15 @@ describe("renderWindowsLauncher", () => {
         "shift",
         "goto scan",
         ":verbose",
-        '"C:\\Program Files\\Runbooks\\Runbooks.exe" %* & exit /b',
-        "exit /b",
+        '"C:\\Program Files\\Runbooks\\Runbooks.exe" %*' + ENDS_WITH_ITS_CODE,
+        "exit /b %ERRORLEVEL%",
         ":program",
         'if exist "C:\\Program Files\\Runbooks\\resources\\bin\\runbooks-test.exe" goto run',
         `>&2 echo runbooks: Runbooks was not found at "C:\\Program Files\\Runbooks\\resources\\bin\\runbooks-test.exe". If you moved or reinstalled it, open Runbooks and install the 'runbooks' command again.`,
         "exit /b 127",
         ":run",
-        '"C:\\Program Files\\Runbooks\\resources\\bin\\runbooks-test.exe" %* & exit /b',
-        "exit /b",
+        '"C:\\Program Files\\Runbooks\\resources\\bin\\runbooks-test.exe" %*' + ENDS_WITH_ITS_CODE,
+        "exit /b %ERRORLEVEL%",
         ":detach",
         'set "ELECTRON_NO_ATTACH_CONSOLE=1"',
         'start "" "C:\\Program Files\\Runbooks\\Runbooks.exe" %*',
@@ -637,15 +640,15 @@ describe("renderWindowsLauncher", () => {
         "shift",
         "goto scan",
         ":verbose",
-        `${exe} %* & exit /b`,
-        "exit /b",
+        `${exe} %*${ENDS_WITH_ITS_CODE}`,
+        "exit /b %ERRORLEVEL%",
         ":program",
         `if exist ${program} goto run`,
         `>&2 echo runbooks: Runbooks was not found at ${program}. If you moved or reinstalled it, open Runbooks and install the 'runbooks' command again.`,
         "exit /b 127",
         ":run",
-        `${program} %* & exit /b`,
-        "exit /b",
+        `${program} %*${ENDS_WITH_ITS_CODE}`,
+        "exit /b %ERRORLEVEL%",
         ":detach",
         'set "ELECTRON_NO_ATTACH_CONSOLE=1"',
         `start "" ${exe} %*`,
@@ -660,14 +663,14 @@ describe("renderWindowsLauncher", () => {
       "C:\\Users\\José\\AppData\\Local",
     )
     expect(text).toContain(
-      '\r\n"%LOCALAPPDATA%\\Programs\\100%%\\resources\\bin\\runbooks-test.exe" %* & exit /b\r\n',
+      `\r\n"%LOCALAPPDATA%\\Programs\\100%%\\resources\\bin\\runbooks-test.exe" %*${ENDS_WITH_ITS_CODE}\r\n`,
     )
     expect(text).not.toContain("José")
   })
 
   it("doubles a literal percent sign so cmd.exe does not expand it", () => {
     const text = renderWindowsLauncher("C:\\100%done\\Runbooks.exe")
-    expect(text).toContain('\r\n"C:\\100%%done\\Runbooks.exe" %* & exit /b\r\n')
+    expect(text).toContain(`\r\n"C:\\100%%done\\Runbooks.exe" %*${ENDS_WITH_ITS_CODE}\r\n`)
     expect(text).toContain('\r\nstart "" "C:\\100%%done\\Runbooks.exe" %*\r\n')
   })
 

@@ -35,10 +35,10 @@ An Iframe with `outputs` needs an `id`, which later blocks read its outputs by, 
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
 | `src` | `string` | Yes |  | Yes | The page to load, as written: an `https://` URL, an `http://` URL on `localhost` or `127.0.0.1`, such as a local dev server, or a path that starts with `./assets/`, for a file in the runbook's `assets/` folder. A `{{ }}` in it is a configuration error: a value can't choose the page. |
-| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | No |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | No |  | Yes | The label in the frame's title bar, which also names the frame to a screen reader. The title bar shows the page's host, or its `./assets/` path, next to it. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `height` | `number \| string` | No | `500` | Yes | The frame's height, greater than 0: a number of pixels, as `height={600}` or `height="600"`, or a number and a CSS unit, such as `height="70vh"`: `px`, `em`, `rem`, `ex`, `ch`, `lh`, `vh`, `vw`, `vmin`, `vmax`, `svh`, `lvh`, `dvh`, `cm`, `mm`, `in`, `pt`, `pc` or `%`. |
-| `outputs` | `[string, ...string[]]` | No |  | Yes | The names of the values a page from `assets/` sets, such as `outputs={["region"]}`, which later blocks read as `{{ .outputs.<id>.<name> }}`. A name is letters, digits and `_`, doesn't start with a digit, and is written once. A site's page sets none, so with outputs `src` is a `./assets/` path. `outputs={[]}` is the same as none. |
+| `outputs` | `[string, ...string[]]` | No |  | Yes | The names of the values a page from `assets/` sets, such as `outputs={["region"]}`, which later blocks read as `{{ .outputs.<id>.<name> }}`. A name is at most 100 letters, digits and `_`, doesn't start with a digit, and is written once. A site's page sets none, so with outputs `src` is a `./assets/` path. `outputs={[]}` is the same as none. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
@@ -47,7 +47,7 @@ An Iframe with `outputs` needs an `id`, which later blocks read its outputs by, 
 
 {/* End of the props table. */}
 
-A page from `assets/` gets the values of the blocks `inputsId` names, a sensitive one as `<redacted>`. An external site gets none of them. Without outputs, an Iframe needs an `id` only for a [runbook test](/authoring/testing/) to name it. More on [values in the title](#values-in-the-title) (`title`, `inputsId`) and [exchanging values with a page](#exchanging-values-with-a-page) (`inputsId`, `outputs`).
+A page from `assets/` gets the values of the blocks `inputsId` names, a sensitive one as `<redacted>`, once the runbook is trusted. An external site gets none of them. Without outputs, an Iframe needs an `id` only for a [runbook test](/authoring/testing/) to name it. More on [values in the title](#values-in-the-title) (`title`, `inputsId`) and [exchanging values with a page](#exchanging-values-with-a-page) (`inputsId`, `outputs`).
 
 The frame always fills the width of the runbook. Nothing written inside an `<Iframe>` shows, so a block written inside one is a configuration error at that block.
 
@@ -120,7 +120,7 @@ Runbooks loads the page as a top-level page rather than a frame, so a site that 
 
 ## Exchanging values with a page
 
-A page from the runbook's `assets/` folder can get the values of the Inputs blocks its `inputsId` names, and set the outputs its `outputs` names, which later blocks read. An external site does neither.
+A page from the runbook's `assets/` folder can get the values of the Inputs blocks its `inputsId` names, once the runbook is [trusted](/authoring/opening-runbooks/#trusting-a-runbook), and set the outputs its `outputs` names, which later blocks read. An external site does neither.
 
 ````mdx
 <Inputs id="deploy_config">
@@ -150,19 +150,20 @@ parent.postMessage({ type: "runbooks:set-outputs", outputs: { region: "us-east-1
 // Ask for the Inputs values.
 parent.postMessage({ type: "runbooks:get-inputs" }, "*")
 
-// Get them: once the page has loaded, whenever they change, and when it asks.
+// Get them: once the page has loaded and the runbook is trusted, whenever they change, and when it asks.
 window.addEventListener("message", (event) => {
   if (event.source !== parent) return
   if (event.data?.type === "runbooks:inputs") console.log(event.data.inputs)
 })
 ```
 
-- **Values:** `inputs` holds each field of the Inputs blocks `inputsId` names, by name, a later block's field winning. A sensitive field's value is `<redacted>`, so the page never sees a secret. A field that holds no value is left out.
+- **Values:** `inputs` holds each field of the Inputs blocks `inputsId` names, by name, a later block's field winning. A sensitive field's value is `<redacted>`, so the page never sees a secret. A field that holds no value is left out. Values over 1,048,576 characters as JSON aren't sent, and the block says so under the page.
+- **When:** the page can be loaded before the runbook is trusted, but it gets no values until then. A page already loaded gets them at the click on **I trust this runbook**, with no reload. In [instruction mode](/intro/instruction-mode/), which never asks for trust, it gets them at once.
 - **Outputs:** an Iframe with outputs is a step of the runbook's progress. Below the page, it lists the outputs the page has set, as a Command lists its outputs under **View Outputs**, and its status says which outputs it still needs. Once the page has set every one, the block submits them by itself, and later blocks can read them. The block has no **Submit** or **Undo Submit**, and its outputs are not fields to type in. A page that sets an output again changes it at once.
 - **Refused messages:** a `runbooks:set-outputs` message is taken whole or not at all. Runbooks refuses one that sets an output `outputs` doesn't list, sets one to anything but a string, or sets one to more than 65,536 characters. It also refuses a `runbooks:` message of any other type. Runbooks shows why under the page. An empty string isn't a value: the block still needs that output.
 - **Only the page:** messages from a frame inside the page are ignored, and so are messages whose `type` doesn't start with `runbooks:`, so a page can use `postMessage` for its own purposes.
 - **Saved:** the outputs are saved with the session, so they're still there when Runbooks resumes it. **Reload** withdraws them until the page sets every output again.
-- **Agents:** an AI agent sees the block as a step that needs input, but it can't set the outputs. Only the page can, in the runbook's window.
+- **Agents:** an AI agent sees the block as a step that needs input, but it can't set the outputs. Only the page can, in the runbook's window. The agent can read the values the page gets: see [View data](#view-data).
 
 ## Testing
 
@@ -210,3 +211,9 @@ If you wrote runbooks for an earlier version of Runbooks:
 :::tip[See it in action]
 The [Iframe feature demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/iframe) shows an external site, a frame sized to the window, a local page, and a page that exchanges values with the runbook.
 :::
+
+## View data
+
+An [AI agent](/commands/mcp/) reads the values a page from `assets/` gets in `get_block`'s `viewData`, once the session is trusted, or in instruction mode. The block has it only when `inputsId` names a form. Its `data` holds each value by its field's name, such as `{ "environment": "staging", "token": "<redacted>" }`, and `passed` is `true`.
+
+When the page gets no values, `viewData` says why, as [the MCP page](/commands/mcp/#tools) lists: `TooLarge`, when they take over 1,048,576 characters as JSON, or `SessionFull`, when the runbook's other blocks hold all the data a session keeps.

@@ -587,6 +587,8 @@ describe("the common auth view", () => {
     await user.click(picker)
     await user.type(search(), "oregon")
     expect(rows()).toBe(1)
+    fireEvent.keyDown(search(), { key: "Escape", isComposing: true })
+    expect([search().value, rows()]).toEqual(["oregon", 1])
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("dialog")).toBeNull()
     await user.click(picker)
@@ -2418,6 +2420,19 @@ describe("the common auth view", () => {
       const field = screen.getByRole("textbox", { name: "Host" }) as HTMLInputElement
       expect(field.value).toBe("")
       expect(field.getAttribute("aria-invalid")).toBe("false")
+    })
+
+    it("keeps what is typed on the Escape of an unfinished composition", async () => {
+      lived(HOST)
+      const user = userEvent.setup()
+      await user.click(screen.getByRole("button", { name: "Other instance…" }))
+      const field = screen.getByRole("textbox", { name: "Host" })
+      await user.type(field, "gitlab.acme.dev")
+      fireEvent.keyDown(field, { key: "Escape", isComposing: true })
+      expect(screen.getByRole("textbox", { name: "Host" })).toBe(field)
+      expect(field).toHaveProperty("value", "gitlab.acme.dev")
+      await user.keyboard("{Escape}")
+      expect(screen.queryByRole("textbox")).toBeNull()
     })
 
     it("opens the next level closed, with nothing typed at the last one", async () => {

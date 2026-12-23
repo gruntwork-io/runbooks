@@ -1,3 +1,4 @@
+import { Predicate } from "effect"
 import type { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
@@ -18,7 +19,7 @@ export const fillReferences = (text: string): ReadonlyArray<Reference> =>
 
 export function stringsIn(value: FieldValue): ReadonlyArray<string> {
   if (typeof value === "string") return [value]
-  if (typeof value !== "object") return []
+  if (!Predicate.isObjectOrArray(value)) return []
   return Array.isArray(value)
     ? value.flatMap(stringsIn)
     : Object.entries(value).flatMap(([key, inner]) => [key, ...stringsIn(inner)])

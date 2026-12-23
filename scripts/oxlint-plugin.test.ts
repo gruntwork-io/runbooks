@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import plugin, { THROWING_CALLS, THROWING_NEWS } from "./oxlint-plugin.ts"
-import { PACKAGES } from "./packages.ts"
+import { PACKAGES, type PackageName } from "./packages.ts"
 
 const REPO = path.resolve(import.meta.dirname, "..")
 const OXLINT = path.join(REPO, "node_modules", ".bin", "oxlint")
@@ -41,6 +41,9 @@ const RULES = [
   "template-action-outside-owner",
   "temporary-folder-outside-owner",
   "shell-quote-outside-owner",
+  "import-outside-package-reads",
+  "object-guard-outside-predicate",
+  "class-choice-names-every-class",
 ]
 
 interface Finding {
@@ -186,7 +189,7 @@ describe("no-import-between-blocks", () => {
         'export const load = () => import("../check/View.tsx")',
       ].join("\n"),
       "blocks/index.ts": 'export { command as Command } from "./command/block.ts"\n',
-    })
+    }).filter((f) => f.rule === "no-import-between-blocks")
     expect(brief(found)).toEqual([
       "no-import-between-blocks blocks/command/View.tsx:1",
       "no-import-between-blocks blocks/command/View.tsx:2",
@@ -203,7 +206,7 @@ describe("no-import-between-blocks", () => {
 })
 
 describe("no-react-in-block-ts", () => {
-  it("reports React or a .tsx file in block.ts, and not in the block's view", () => {
+  it("reports React or a .tsx file in block.ts and shape.ts, and not in the block's view", () => {
     const react = [
       'export * from "react"',
       'export * from "react-dom/client"',
@@ -211,12 +214,14 @@ describe("no-react-in-block-ts", () => {
     ]
     const found = lint({
       "blocks/command/block.ts": [...react, 'export * from "./reactive.ts"'].join("\n"),
+      "blocks/command/shape.ts": react.slice(0, 1).join("\n"),
       "blocks/command/View.tsx": react.slice(0, 2).join("\n"),
     })
     expect(brief(found)).toEqual([
       "no-react-in-block-ts blocks/command/block.ts:1",
       "no-react-in-block-ts blocks/command/block.ts:2",
       "no-react-in-block-ts blocks/command/block.ts:3",
+      "no-react-in-block-ts blocks/command/shape.ts:1",
     ])
     expect(found[2]?.message).toBe(
       "block.ts imports ./View.tsx. The engine and the CLI load block.ts, so it imports no React: the view goes in View.tsx and a line in blocks/views.ts.",
@@ -225,7 +230,7 @@ describe("no-react-in-block-ts", () => {
 })
 
 describe("no-node-in-block-ts", () => {
-  it("reports a Node built-in in block.ts, with or without node:, and not in its tests", () => {
+  it("reports a Node built-in in block.ts and shape.ts, with or without node:, and not in its tests", () => {
     const node = [
       'export * from "node:path"',
       'export * from "path"',
@@ -238,6 +243,7 @@ describe("no-node-in-block-ts", () => {
         'export * from "effect"',
         'export * from "./pathy.ts"',
       ].join("\n"),
+      "blocks/command/shape.ts": node.slice(0, 1).join("\n"),
       "blocks/command/block.test.ts": node.join("\n"),
     })
     expect(brief(found)).toEqual([
@@ -245,9 +251,10 @@ describe("no-node-in-block-ts", () => {
       "no-node-in-block-ts blocks/command/block.ts:2",
       "no-node-in-block-ts blocks/command/block.ts:3",
       "no-node-in-block-ts blocks/command/block.ts:4",
+      "no-node-in-block-ts blocks/command/shape.ts:1",
     ])
     expect(found[0]?.message).toBe(
-      "block.ts imports node:path. Every client loads block.ts, the renderer included, so it imports no Node built-in: it reaches the OS through the services its run gets, and pure helpers go in packages/core.",
+      "block.ts imports node:path. A block does no I/O of its own, and the window loads its shape.ts, so neither imports a Node built-in: the block reaches the OS through the services its run gets, and pure helpers go in packages/core.",
     )
   })
 })
@@ -498,7 +505,7 @@ describe("celebrate-outside-owner", () => {
       "packages/app-renderer/src/frame.tsx": 'export { celebrate } from "@runbooks/ui/celebrate"\n',
       "packages/app-renderer/src/later.ts":
         'export const a = () => import("@runbooks/ui/celebrate")\n',
-    })
+    }).filter((f) => f.rule === "celebrate-outside-owner")
     expect(brief(found)).toEqual([
       "celebrate-outside-owner blocks/finish/View.tsx:1",
       "celebrate-outside-owner packages/app-renderer/src/frame.tsx:1",
@@ -1500,6 +1507,167 @@ describe("shell-quote-outside-owner", () => {
   })
 })
 
+describe("import-outside-package-reads", () => {
+  const found = (files: Record<string, string>) =>
+    lint(files).filter((f) => f.rule === "import-outside-package-reads")
+
+  it("reports an export its package doesn't list, and a package it lists nothing of, and nothing it lists, in each package", () => {
+    const names = Object.keys(PACKAGES) as PackageName[]
+    const files = names.map((name) => {
+      const { dir, reads } = PACKAGES[name]
+      const listed = Object.entries(reads).flatMap(([to, subs]) =>
+        subs.map((sub) => (sub === "." ? `@runbooks/${to}` : `@runbooks/${to}/${sub}`)),
+      )
+      const others = names.map((to) => `@runbooks/${to}/zz`)
+      const text = [...others, ...listed].map((spec) => `export type * from "${spec}"`).join("\n")
+      return { file: `${dir}/zz.ts`, name, reads, text }
+    })
+    const all = found(Object.fromEntries(files.map(({ file, text }) => [file, text])))
+    expect(brief(all).sort()).toEqual(
+      files
+        .flatMap(({ file }) =>
+          names.map((_, at) => `import-outside-package-reads ${file}:${at + 1}`),
+        )
+        .sort(),
+    )
+    for (const { file, name, reads } of files)
+      expect(all.filter((f) => f.file === file).map((f) => f.message.split(". ")[0])).toEqual(
+        names.map((to) =>
+          reads[to] === undefined
+            ? `${name} may import nothing from ${to} by name: scripts/packages.ts lists what it reads of each package it may import.`
+            : `${name} lists no @runbooks/${to}/zz among what it reads`,
+        ),
+      )
+  })
+
+  it("reports every form of an import, a package's name alone too, says the line to add, and leaves tests, their support and other modules alone", () => {
+    const code = [
+      'import { a } from "@runbooks/core/zz"',
+      'import type { B } from "@runbooks/core"',
+      'export { c } from "@runbooks/core/zz"',
+      'export const d = () => import("@runbooks/core/zz")',
+      'export type E = typeof import("@runbooks/core/zz")',
+      'import { f } from "@runbooks/corex/zz"',
+      'import { g } from "effect"',
+      'import { h } from "./zz.ts"',
+    ].join("\n")
+    const all = found({
+      "packages/cli/src/a.ts": code,
+      "packages/cli/src/a.test.ts": code,
+      "packages/cli/src/test-utils/a.ts": code,
+      "packages/platform-node/src/test-utils/pluginStub.ts": code,
+      "packages/app-renderer/src/testDom.ts": code,
+      "blocks/command/testdata/a.ts": code,
+      "scripts/a.ts": code,
+    })
+    expect(brief(all)).toEqual(
+      ["packages/cli/src/a.ts", "packages/platform-node/src/test-utils/pluginStub.ts"].flatMap(
+        (file) => [1, 2, 3, 4, 5].map((line) => `import-outside-package-reads ${file}:${line}`),
+      ),
+    )
+    expect(all.slice(0, 2).map((f) => f.message)).toEqual([
+      'cli lists no @runbooks/core/zz among what it reads. Import an export it reads already, or add "zz" under core in the reads of cli in scripts/packages.ts, where a reviewer sees what the package now depends on.',
+      'cli lists no @runbooks/core among what it reads. Import an export it reads already, or add "." under core in the reads of cli in scripts/packages.ts, where a reviewer sees what the package now depends on.',
+    ])
+  })
+})
+
+describe("object-guard-outside-predicate", () => {
+  it('reports typeof compared with "object", either way round, and not another type, the sandboxed preload\'s file or a test', () => {
+    const code = [
+      'export const a = (x: unknown) => typeof x === "object" && x !== null',
+      'export const b = (x: unknown) => x !== null && "object" == typeof x',
+      "export const c = (x: unknown) => typeof x !== `object`",
+      'export const d = (x: unknown) => typeof x === "string"',
+      'export const e = (x: { kind: string }) => x.kind === "object"',
+      "export const f = (x: unknown) => Predicate.isObject(x)",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.ts": code,
+      "packages/app-renderer/src/a.tsx": code,
+      "blocks/iframe/messages.ts": code,
+      "packages/core/src/document/embedMessages.ts": code,
+      "packages/core/src/a.test.ts": code,
+      "packages/core/src/test-utils/a.ts": code,
+      "scripts/a.ts": code,
+    }).filter((f) => f.rule === "object-guard-outside-predicate")
+    expect(brief(found)).toEqual(
+      [
+        "blocks/iframe/messages.ts",
+        "packages/app-renderer/src/a.tsx",
+        "packages/core/src/a.ts",
+      ].flatMap((file) =>
+        [1, 2, 3].map((line) => `object-guard-outside-predicate ${file}:${line}`),
+      ),
+    )
+  })
+})
+
+describe("class-choice-names-every-class", () => {
+  it("reports a block's class compared with one class, however it is read, and not a switch, another property, a name that is no class or a test", () => {
+    const code = [
+      'export const a = (b: any) => b.class === "task"',
+      'export const b = (b: any) => "form" !== b?.block.class',
+      'export const c = (b: any) => b["class"] == `credential`',
+      'export const d = (blockClass: string) => blockClass !== "display"',
+      'export const e = (b: any) => { switch (b.class) { case "task": return 1; default: return 2 } }',
+      'export const f = (b: any) => b.kind === "task"',
+      'export const g = (b: any) => b.class === "toolbar"',
+      "export const h = (b: any, c: any) => b.class === c.class",
+      'export const i = (b: any) => ifClass(b, "task")?.outputs',
+    ].join("\n")
+    const found = lint({
+      "packages/app-renderer/src/a.tsx": code,
+      "blocks/core/registry.ts": code,
+      "packages/app-renderer/src/a.test.tsx": code,
+      "packages/core/src/test-utils/a.ts": code,
+      "scripts/a.ts": code,
+    }).filter((f) => f.rule === "class-choice-names-every-class")
+    expect(brief(found)).toEqual(
+      ["blocks/core/registry.ts", "packages/app-renderer/src/a.tsx"].flatMap((file) =>
+        [1, 2, 3, 4].map((line) => `class-choice-names-every-class ${file}:${line}`),
+      ),
+    )
+  })
+
+  it("reports an either-or that asks ifClass itself, and not one with nothing on a side, a member read, ??, a filter, an if with no else or a test", () => {
+    const task = 'ifClass(b, "task")'
+    const reported = [
+      `export const a = (b: any) => ${task} !== undefined ? "run" : "submit"`,
+      `export const b = (b: any) => ${task} === undefined ? "submit" : "run"`,
+      `export const c = (b: any) => ${task} ? "run" : "submit"`,
+      `export const d = (b: any) => !${task} ? "submit" : "run"`,
+      `export const e = (b: any, more: any) => ${task} && more ? "run" : "submit"`,
+      `export const f = (b: any, more: any) => more || (${task} !== undefined) ? "run" : "submit"`,
+      `export const g = (b: any) => ${task} ? true : "submit"`,
+      `export const h = (b: any) => ${task} ? "run" : run(b)`,
+      `export function i(b: any) { if (${task}) return "run"; else return "submit" }`,
+    ]
+    const nothing = ["undefined", "null", "false", "[]", "{}"].flatMap((side, i) => [
+      `export const j${i} = (b: any) => ${task} ? ${side} : "submit"`,
+      `export const k${i} = (b: any) => ${task} ? "run" : ${side}`,
+    ])
+    const allowed = [
+      ...nothing,
+      `export const l = (b: any) => ${task}?.scripts !== undefined ? "run" : "submit"`,
+      `export const m = (b: any) => ${task} ?? ifClass(b, "form")`,
+      `export const n = (b: any) => (${task} ?? ifClass(b, "form")) ? "run" : "submit"`,
+      `export const o = (blocks: any[]) => blocks.filter((b) => ${task} !== undefined)`,
+      `export function p(b: any) { if (${task}) return "run"; return "submit" }`,
+    ]
+    const code = [...reported, ...allowed].join("\n")
+    const found = lint({
+      "packages/app-renderer/src/a.tsx": code,
+      "packages/app-renderer/src/a.test.tsx": code,
+    }).filter((f) => f.rule === "class-choice-names-every-class")
+    expect(brief(found)).toEqual(
+      reported.map(
+        (_, i) => `class-choice-names-every-class packages/app-renderer/src/a.tsx:${i + 1}`,
+      ),
+    )
+  })
+})
+
 describe(".oxlintrc.json", () => {
   const reported = (rule: string, files: Record<string, string>) =>
     diagnose(files, repoConfig()).filter((f) => f.rule === rule)
@@ -1700,6 +1868,30 @@ describe(".oxlintrc.json", () => {
     )
     expect(found.find(({ line }) => line === 1)?.message).toContain(
       "'Dialog' import from '@runbooks/ui/dialog' is restricted",
+    )
+  })
+
+  it("keeps the window and the blocks to the kit's popover and menu, their tests too, and not ui, which draws them", () => {
+    const code = [
+      'import { Root } from "@radix-ui/react-popover"',
+      'import * as Menu from "@radix-ui/react-dropdown-menu"',
+      'import { Popover } from "@runbooks/ui/popover"',
+      'import { DropdownMenu } from "@runbooks/ui/dropdown-menu"',
+      "export const x = [Root, Menu, Popover, DropdownMenu]",
+    ].join("\n")
+    const files = {
+      "packages/app-renderer/src/list.tsx": code,
+      "packages/app-renderer/src/list.test.tsx": code,
+      "blocks/command/View.tsx": code,
+      "blocks/command/View.test.tsx": code,
+      "packages/ui/src/list.tsx": code,
+    }
+    const found = reported("eslint(no-restricted-imports)", files)
+    expect(brief(found)).toEqual(
+      Object.keys(files)
+        .filter((file) => !file.startsWith("packages/ui/"))
+        .sort()
+        .flatMap((file) => [1, 2].map((line) => `eslint(no-restricted-imports) ${file}:${line}`)),
     )
   })
 

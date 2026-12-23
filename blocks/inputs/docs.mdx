@@ -38,7 +38,7 @@ The form's variables are in one of two places: a ` ```yaml ` code fence inside t
 
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
-| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `path` | `string` | No |  | No | A boilerplate config, relative to the runbook's folder, such as `templates/vpc/variables.yml`, or the folder that holds one: its `boilerplate.yml`, or else its `boilerplate.yaml`. A path that leaves the folder, such as `../shared`, is a configuration error. Write `path` or the variables in a YAML code fence inside the block, not both. |
 | `prefilledVariables` | `{ [key: string]: string \| number \| boolean \| unknown[] \| { [key: string]: unknown } }` | No |  | No | Starting values of the form's fields, by variable name, over the config's `default`s, such as `prefilledVariables={{ AwsRegion: "us-west-2" }}`: what a field starts with, and what its Reset puts back. A value is a string, a number, a boolean, or a list or map of them. A name the form doesn't have is a configuration error. |
 | `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |

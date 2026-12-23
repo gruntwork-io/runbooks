@@ -1,7 +1,6 @@
 import { Effect } from "effect"
 import JSZip from "jszip"
-import type { BlockView } from "@runbooks/core/protocol"
-import { logOf } from "../byClass.ts"
+import { type BlockView, logOf } from "@runbooks/core/protocol"
 import type { LiveStore } from "../live.ts"
 import { downloadBlob, type LogFormat, logFile } from "./download.ts"
 import type { RunLogStore } from "./runLog.ts"
