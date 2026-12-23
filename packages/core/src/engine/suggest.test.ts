@@ -2060,33 +2060,33 @@ describe("an ask while the sign-in works on its own", () => {
       yield* until("SigningInTo")
     })
 
-  it("waits through a sign-in to a target, with no call, and then gets the list", () => {
+  it("is told to sign in at once while a sign-in to a target waits for a person", () => {
     const { gate, script } = roleBehindSignIn()
     return withPage(script, (page) =>
       Effect.gen(function* () {
         yield* signingInTo(page)
         const before = listCalls(page.calls).length
-        const asked = yield* Effect.forkChild(page.asks("Region"))
-        yield* settle
-        expect(asked.pollUnsafe()).toBeUndefined()
+        expect(yield* page.asks("Region")).toEqual(SIGN_IN)
         expect(listCalls(page.calls)).toHaveLength(before)
         yield* Deferred.succeed(gate, undefined)
-        expect(yield* Fiber.join(asked)).toMatchObject({ _tag: "Items" })
+        yield* page.until("Ready")
+        expect(yield* page.asks("Region")).toMatchObject({ _tag: "Items" })
         expect(listCalls(page.calls).slice(before)).toEqual([["choices", "region", null]])
       }),
     )
   })
 
-  it("is told to sign in where the sign-in to the target fails", () => {
+  it("is told to sign in while the sign-in to the target lasts, and after it fails", () => {
     const { gate, script } = roleBehindSignIn(true)
     return withPage(script, (page) =>
       Effect.gen(function* () {
         yield* signingInTo(page)
-        const asked = yield* Effect.forkChild(page.asks("Region"))
-        yield* settle
-        expect(asked.pollUnsafe()).toBeUndefined()
+        const before = listCalls(page.calls).length
+        expect(yield* page.asks("Region")).toEqual(SIGN_IN)
         yield* Deferred.succeed(gate, undefined)
-        expect(yield* Fiber.join(asked)).toEqual(SIGN_IN)
+        yield* settle
+        expect(yield* page.asks("Region")).toEqual(SIGN_IN)
+        expect(listCalls(page.calls)).toHaveLength(before)
       }),
     )
   })
