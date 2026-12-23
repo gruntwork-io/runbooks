@@ -85,7 +85,7 @@ import {
 } from "@runbooks/blocks-core/registry"
 import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import {
-  type Blocker,
+  Blocker,
   BlockStatus,
   finishesSessionWith,
   type Outcome,
@@ -884,6 +884,7 @@ const NEW: Before = { _tag: "New" }
 const RECORD_FIELDS = Object.keys(reloadedRecord(NEW, undefined))
 
 const sameStatus = Schema.toEquivalence(BlockStatus)
+const sameBlocker = Schema.toEquivalence(Blocker)
 const sameShown = Schema.toEquivalence(ShownView)
 const sameOverview = Schema.toEquivalence(SavedOverview)
 
@@ -3851,20 +3852,14 @@ const openSession = Effect.fnUntraced(function* (
       .filter((wait) => !armTakesNoRead(slot, wait))
       .filter((wait) => !enteredInPlace(slot, wait))
       .map((wait) => wait.blocker)
-    const targets = targetBlockersOf(slot).filter(
-      (blocker) =>
-        blocker._tag !== "WaitingFor" ||
-        !waiting.some(
-          (held) => held.block === blocker.block && held.capability === blocker.capability,
-        ),
-    )
-    return [
+    const listed: ReadonlyArray<Blocker> = [
       ...(trust._tag === "Trusted" || decidingAsTrusted ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
-      ...targets,
+      ...targetBlockersOf(slot),
       ...exclusiveOf(slot),
     ]
+    return Arr.dedupeWith(listed, sameBlocker)
   }
 
   const rolesOfCredential = (

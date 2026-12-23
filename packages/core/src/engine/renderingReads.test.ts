@@ -1170,6 +1170,93 @@ describe("a run that needs a role the sign-in can't reach, where a machine login
   })
 })
 
+describe("what a step that needs tenants is blocked by", () => {
+  const FROM_SETUP = "{{ .outputs.setup.v }}"
+  const SETUP = '<Run id="setup" outputs={["v"]} />'
+
+  const signIn = (id: string, tenants: Readonly<Record<string, string>>) => {
+    const listed = Object.entries(tenants).map(([role, tenant]) => ({ role, id: tenant }))
+    return `<ReachLogin id="${id}" tenants={${JSON.stringify(listed)}} />`
+  }
+
+  const blockedBy = async (
+    runbook: string,
+    signIns: ReadonlyArray<string>,
+    status: ReachStatus,
+  ) => {
+    let result: unknown
+    await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        for (const id of signIns)
+          yield* rb.engine.actOnCredential({ ...rb.target(id), action: { _tag: "Confirm" } })
+        yield* settle
+        const found = yield* rb.block()
+        result = "status" in found ? found.status : undefined
+      }),
+      {
+        providers: Object.fromEntries(signIns.map((id) => [id, reaching("user", status)])),
+      },
+    )
+    return result
+  }
+
+  const setup = { _tag: "WaitingFor", block: blockId("setup"), capability: "run" }
+
+  it("lists a block once that two ids of one sign-in read", async () => {
+    const runbook = page(
+      SETUP,
+      signIn("cloud", { billing: FROM_SETUP, audit: FROM_SETUP }),
+      '<Needy id="gen" envFrom={[{ id: "cloud", tenants: ["billing", "audit"] }]} />',
+    )
+    expect(await blockedBy(runbook, ["cloud"], "reachable")).toEqual({
+      _tag: "Blocked",
+      by: [setup],
+    })
+  })
+
+  it("lists a block once that the ids of two sign-ins read", async () => {
+    const runbook = page(
+      SETUP,
+      signIn("first", { audit: FROM_SETUP }),
+      signIn("cloud", { billing: FROM_SETUP }),
+      '<Needy id="gen" envFrom={[{ id: "first", tenants: ["audit"] }, { id: "cloud", tenants: ["billing"] }]} />',
+    )
+    expect(await blockedBy(runbook, ["first", "cloud"], "reachable")).toEqual({
+      _tag: "Blocked",
+      by: [setup],
+    })
+  })
+
+  it("lists each tenant of one sign-in it can't reach, in the order the step names them", async () => {
+    const runbook = page(
+      signIn("cloud", { billing: "111", audit: "222" }),
+      '<Needy id="gen" envFrom={[{ id: "cloud", tenants: ["audit", "billing"] }]} />',
+    )
+    const unreached = { _tag: "TargetUnreachable", block: blockId("cloud") }
+    expect(await blockedBy(runbook, ["cloud"], "noAccess")).toEqual({
+      _tag: "Blocked",
+      by: [
+        { ...unreached, role: "audit" },
+        { ...unreached, role: "billing" },
+      ],
+    })
+  })
+
+  it("lists a block it waits for in two ways once for each", async () => {
+    const runbook = page(
+      SETUP,
+      signIn("cloud", { billing: FROM_SETUP }),
+      '<Needy id="gen" envFrom={["setup", { id: "cloud", tenants: ["billing"] }]} />',
+    )
+    expect(await blockedBy(runbook, ["cloud"], "reachable")).toEqual({
+      _tag: "Blocked",
+      by: [{ ...setup, capability: "env" }, setup],
+    })
+  })
+})
+
 describe("a run that reads a form nobody has submitted, while a field of it renders", () => {
   const LATE = yaml('<Form id="late">', "</Form>", nameAndLabel(false))
 
