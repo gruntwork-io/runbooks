@@ -176,9 +176,9 @@ If a job fails, read `gh run view <run id> --log-failed` and report the failing 
 
 ### Not proven before a release
 
-Before it uploads, the release job starts the packaged macOS app (Apple silicon only, signed when the certificate secret is set) and the packaged Windows app on its runners: each trusts a runbook, renders a file and writes one (`just check-packaged-app`). CI's Windows job does the same with a folder package (`electron-builder --dir`) of its own, and CI's Packaged E2E Tests runs the `@packaged` specs against a Linux one. A green build doesn't prove these:
+Before it uploads, the release job starts the packaged macOS app (Apple silicon only, signed when the certificate secret is set) and the packaged Windows app on its runners: each trusts a runbook, renders a file and writes one (`just check-packaged-app`). CI's Windows job does the same with a folder package (`electron-builder --dir`) of its own, and CI's Packaged E2E Tests runs the `@packaged` specs against a Linux one, then installs a `.deb` made from it and runs its `runbooks` command. A green build doesn't prove these:
 
-- The installers: nothing installs from the dmg, zip, AppImage, deb or nsis.
+- The installers: nothing installs the release's dmg, zip, AppImage, deb or nsis.
 - The Intel Mac's app and CLI, which nothing runs (the release's checks run on the arm64 pass only). The CLI's cross-compiled signature is valid only once electron-builder signs it.
 - Anything only a person's own machine shows, such as Gatekeeper's check of a downloaded app, or Windows' warning about an unsigned installer.
 

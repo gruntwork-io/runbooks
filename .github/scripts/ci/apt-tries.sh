@@ -5,7 +5,7 @@ set -uo pipefail
 # apt has no overall time limit, not even on a download that keeps trickling in.
 
 TRIES=3
-TRY_SECONDS=120
+TRY_SECONDS="${APT_TRY_SECONDS:-120}"
 KILL_AFTER_SECONDS=10
 MIRRORS="${APT_MIRRORS_FILE:-/etc/apt/apt-mirrors.txt}"
 
