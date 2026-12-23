@@ -18,6 +18,8 @@ import { Popover, PopoverAnchor, PopoverContent } from "@runbooks/ui/popover"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import { type Said, StatusRegion } from "./announced.tsx"
 import { goToBlock, PagesContext } from "./blockLink.tsx"
+import { useListBasis } from "./following.ts"
+import { ignoreHeldKey } from "./heldKey.ts"
 import { ScriptText } from "./scriptText.tsx"
 import type { Suggested } from "./suggest.ts"
 
@@ -27,6 +29,14 @@ const TALLEST = 300
 /** The panel's `min-w`. */
 const NARROWEST = 288
 const EDGE = 8
+const CARET_KEYS: ReadonlySet<string> = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+])
 
 type Item = Extract<Suggested, { readonly _tag: "Items" }>["items"][number]
 type SignIn = Extract<Suggested, { readonly _tag: "SignIn" }>
@@ -35,6 +45,8 @@ type Row = { readonly _tag: "Item"; readonly item: Item } | { readonly _tag: "Re
 
 export interface Suggesting {
   readonly name: string
+  readonly field: string
+  readonly signIn: string
   readonly ask: (query: string, refresh: boolean) => Effect.Effect<Suggested>
   readonly onPage: ReadonlySet<string>
 }
@@ -82,7 +94,7 @@ function answered(
         rows: [...reply.items.map((item) => ({ _tag: "Item", item }) as const), REFRESH],
         notes: [
           ...(reply.note === undefined ? [] : [reply.note]),
-          ...(reply.items.length === 0 ? [none] : []),
+          ...(reply.items.length === 0 && !reply.more ? [none] : []),
           ...(reply.more ? ["Not all are listed. Type to find others, or enter your own."] : []),
         ],
       }
@@ -153,7 +165,7 @@ function RowText({ row }: { readonly row: Row }): ReactNode {
 }
 
 export function SuggestInput({
-  suggesting: { name, ask, onPage },
+  suggesting: { name, field: fieldName, signIn, ask, onPage },
   chosen,
   stays = false,
   onText,
@@ -180,6 +192,19 @@ export function SuggestInput({
   const [place, setPlace] = useState<ReturnType<typeof placeAt>>()
   const field = useRef<HTMLInputElement>(null)
   const away = useRef(false)
+
+  const basis = useListBasis(asked !== undefined, fieldName, signIn)
+  const [readUnder, setReadUnder] = useState(basis)
+  // While it renders, so that no row of a list read under something else can be picked.
+  if (basis !== readUnder) {
+    setReadUnder(basis)
+    if (basis !== "" && readUnder !== "" && asked !== undefined) {
+      setAsked({ query: asked.query })
+      setGiven(undefined)
+      setMark(undefined)
+      setSlow(true)
+    }
+  }
 
   const answer = useEffectEvent(({ query, typed, refresh }: Asked) =>
     Effect.gen(function* () {
@@ -251,6 +276,8 @@ export function SuggestInput({
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const modified = event.metaKey || event.ctrlKey || event.shiftKey
     const adds = event.key === "Enter" && onEnter !== undefined
+    if (keyed !== undefined && !event.nativeEvent.isComposing && CARET_KEYS.has(event.key))
+      setMark(undefined)
     if (event.nativeEvent.isComposing || (modified && !adds)) return
     switch (event.key) {
       case "ArrowDown":
@@ -274,6 +301,7 @@ export function SuggestInput({
         const row = modified || keyed === undefined ? undefined : rows[keyed]
         if (row !== undefined) {
           event.preventDefault()
+          ignoreHeldKey()
           choose(row)
         } else if (onEnter !== undefined) {
           event.preventDefault()
@@ -335,6 +363,9 @@ export function SuggestInput({
           style={{ maxHeight: place?.height }}
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey) event.preventDefault()
+          }}
           onInteractOutside={(event) => {
             if (event.target === field.current) event.preventDefault()
           }}

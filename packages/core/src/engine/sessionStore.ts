@@ -62,6 +62,8 @@ export const SavedValues = Schema.Struct({
     Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
   ),
   unedited: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The names in `parts` whose value is the link of their `prefill`. */
+  prefilled: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type SavedValues = typeof SavedValues.Type
 

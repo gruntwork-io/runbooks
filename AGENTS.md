@@ -65,7 +65,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - A runbook's fixtures are LF in every checkout (`scripts/source/fixture-line-endings.test.ts`).
 - No file comes back to electron, src, cli, web or test at the repository's root (`scripts/source/old-tree-gone.test.ts`).
 - No test is left focused with `only` (`no-focused-tests`, Playwright's `forbidOnly`).
-- A test's git reads neither the person's git settings nor the machine's: `.env.test` turns both off, for `bun test` and for `e2e/playwright.config.ts`, and holds nothing else (`scripts/source/git-settings-in-tests.test.ts`, which misses a test that sets either variable itself, and the person's own ignore file, which git reads all the same).
+- A test's git reads neither the person's git settings nor the machine's: `.env.test` turns both off, for `bun test` and for `e2e/playwright.config.ts`, and holds nothing else (`scripts/source/git-settings-in-tests.test.ts`, which misses a test that sets either variable itself, and the person's own ignore and attributes files, which git reads all the same).
 - A test step expects `skip` only of a credential block (`scripts/test-files/skips.test.ts`).
 - Each block's docs page holds the props table its schema gives (`scripts/docs/coverage.test.ts`; `just props-tables` writes it).
 - An example in the docs opens with no error but a block or a file it leaves out. A page links to nothing in this repository that isn't there, and shows or links to no runbook that a patch in `baseline/behaviour-changes/` rewrites (`scripts/docs/examples.test.ts`).

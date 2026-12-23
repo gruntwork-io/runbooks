@@ -702,8 +702,8 @@ describe("registryProblems", () => {
 
 describe("folderOf", () => {
   it("is the block's name in kebab case, as blocks/ names its folders", () => {
-    expect(["Toy", "DeployApp", "SignInAgain", "S3Bucket"].map(folderOf)).toEqual([
-      "toy",
+    expect(["Greeting", "DeployApp", "SignInAgain", "S3Bucket"].map(folderOf)).toEqual([
+      "greeting",
       "deploy-app",
       "sign-in-again",
       "s3-bucket",

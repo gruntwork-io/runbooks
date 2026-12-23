@@ -565,6 +565,12 @@ const runBlock = (
             }
           case "AlreadyRunning":
             return { actual: "fail", message: "The block is already running.", view }
+          case "Stopped":
+            return {
+              actual: "fail",
+              message: `The run was stopped before it started: a ${reason.action} came while its sign-ins were checked.`,
+              view,
+            }
           case "AlreadyDone":
             return endedAs(view, errors)
           case "Hidden":
