@@ -155,11 +155,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           process.kill(-pid, signal)
         } catch {
           // Windows has no process groups, and the group may be gone: signal the direct child.
-          try {
-            proc.kill(signal)
-          } catch {
-            /* kill throws only for a signal the system refuses. */
-          }
+          proc.kill(signal)
         }
       }
 
