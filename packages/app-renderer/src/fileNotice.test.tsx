@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
+import { History } from "lucide-react"
 import { DocumentView, SessionSummary, SessionView } from "@runbooks/core/protocol"
 import { type Following, FollowingContext } from "./following.ts"
 import { makeNotKeptStore } from "./hidden.ts"
@@ -15,6 +16,7 @@ import { makeTrustingStore } from "./trust.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { RunbookFileNotice } = await import("./fileNotice.tsx")
+const { SessionNotice } = await import("./sessions/notices.tsx")
 const { WindowCommandsContext, makeWindowCommands } = await import("./palette/windowCommands.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
@@ -98,12 +100,18 @@ const invalid = (count: 1 | 2) => ({
 
 function show(
   shown: Shown = {},
-  { path = RUNBOOK, remote }: { readonly path?: string; readonly remote?: true } = {},
+  {
+    path = RUNBOOK,
+    remote,
+    resumed = false,
+  }: { readonly path?: string; readonly remote?: true; readonly resumed?: boolean } = {},
 ) {
   const store = makeLiveStore()
   store.set(liveOf(shown))
   const reloads: Array<"reload"> = []
   const jumps: unknown[] = []
+  /** What was pressed on the notice behind the one about the file. */
+  const behind: Array<"started" | "dismissed"> = []
   const following: Following = {
     live: store,
     settings: makeSettingsStore(undefined),
@@ -151,7 +159,23 @@ function show(
         <RunbookFileNotice document={document} session={session}>
           {(notice) => (
             <div className="runbook-column">
-              <div data-testid="above">{notice ?? <p data-notice="opened">Resumed</p>}</div>
+              <div data-testid="above">
+                {notice ??
+                  (!resumed ? (
+                    <p data-notice="opened">Resumed</p>
+                  ) : (
+                    <SessionNotice
+                      of="opened"
+                      icon={History}
+                      title="Resumed"
+                      text="Next: step 0."
+                      action={{ label: "Start new session", run: () => behind.push("started") }}
+                      onDismiss={() => behind.push("dismissed")}
+                    >
+                      {null}
+                    </SessionNotice>
+                  ))}
+              </div>
               <main className="app-main">
                 <div className="runbook-body">
                   <div data-block-index={0}>step 0</div>
@@ -166,6 +190,7 @@ function show(
   return {
     reloads,
     jumps,
+    behind,
     becomes: (next: Shown) => act(() => store.set(liveOf(next))),
   }
 }
@@ -351,6 +376,21 @@ describe("the × of the notice", () => {
   })
 })
 
+describe("a double click in the notice", () => {
+  it.each([
+    ["Dismiss", "Dismiss", GONE],
+    ["Reload", "Start new session", changed(1)],
+  ])("on %s does one thing, and nothing to the notice behind it", (first, second, onDisk) => {
+    const { becomes, behind } = show({ runbookOnDisk: onDisk }, { resumed: true })
+    fireEvent.click(button(first), { detail: 1 })
+    becomes({})
+    fireEvent.click(button(second), { detail: 2 })
+    expect(behind).toEqual([])
+    fireEvent.click(button(second), { detail: 1 })
+    expect(behind).toHaveLength(1)
+  })
+})
+
 describe("the keyboard in the notice", () => {
   const focused = () => {
     const active = globalThis.document.activeElement
@@ -383,6 +423,19 @@ describe("the keyboard in the notice", () => {
     button("Reload").focus()
     becomes({})
     await waitFor(() => expect(focused()).toBe("step 0"))
+  })
+
+  it("goes to what is in view when the notice takes the place of the one behind it", async () => {
+    const { becomes, behind } = show({}, { resumed: true })
+    button("Start new session").focus()
+    becomes({ runbookOnDisk: GONE })
+    await waitFor(() => expect(focused()).toBe("step 0"))
+    expect(nameNow()).toBe(IS_GONE)
+
+    button("Dismiss").focus()
+    becomes({})
+    await waitFor(() => expect(focused()).toBe("step 0"))
+    expect(behind).toEqual([])
   })
 
   it("goes to the × when only the button with the focus goes", async () => {

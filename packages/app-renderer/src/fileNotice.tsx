@@ -136,6 +136,7 @@ export function RunbookFileNotice({
       {children(
         shown === undefined || words === undefined ? undefined : (
           <SessionNotice
+            key="file"
             of="file"
             tone={changed ? "info" : "warning"}
             icon={changed ? RefreshCw : AlertTriangle}

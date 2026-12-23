@@ -1,6 +1,13 @@
 import { DateTime } from "effect"
 import { Flag, History, type LucideIcon, X } from "lucide-react"
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
+import {
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import {
   type DocumentView,
   markedOneLine,
@@ -355,6 +362,11 @@ export function SessionNotice({
   )
 }
 
+/** The second click of a double click may be on the notice behind the one that the first took away. */
+function pressed({ detail }: MouseEvent, run: () => void): void {
+  if (detail <= 1) run()
+}
+
 function Action({ label, run, primary = false }: NoticeAction) {
   const button = useRef<HTMLButtonElement>(null)
   // The cross takes the focus of a button that goes while its notice stays.
@@ -374,7 +386,7 @@ function Action({ label, run, primary = false }: NoticeAction) {
       variant={primary ? "default" : "outline"}
       size="sm"
       className={cn("shrink-0", primary && "bg-info text-info-foreground hover:bg-info/90")}
-      onClick={run}
+      onClick={(event) => pressed(event, run)}
     >
       {label}
     </Button>
@@ -388,7 +400,7 @@ export function Dismiss({ onDismiss }: { readonly onDismiss: () => void }) {
       className="session-notice-dismiss"
       aria-label="Dismiss"
       title="Dismiss"
-      onClick={onDismiss}
+      onClick={(event) => pressed(event, onDismiss)}
     >
       <X aria-hidden />
     </button>
