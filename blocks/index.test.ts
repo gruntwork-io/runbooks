@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { inspect } from "node:util"
 import { Effect, Layer, Redacted, Result, Schema } from "effect"
-import { type BlockId, type Instruction, labelsOf } from "@runbooks/blocks-core/contract"
+import { type BlockId, type Instruction } from "@runbooks/blocks-core/contract"
 import { SUGGEST_PRINCIPAL } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
@@ -19,6 +19,7 @@ import {
 } from "@runbooks/blocks-core/registry"
 import type { ConfiguredNode } from "@runbooks/core/document/document"
 import type { TreeNode } from "@runbooks/core/document/tree"
+import { IDENTIFIER } from "@runbooks/core/document/envName"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { markdownTree } from "@runbooks/core/document/markdown"
@@ -259,7 +260,7 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         exclusive: block.exclusive?.(p),
         rendered: templateTexts(block, p, "boilerplate"),
         filled: templateTexts(block, p, "runbooks"),
-        labels: labelsOf(block, p, new Map()),
+        labels: block.labels?.(p, new Map()),
         instruction: block.instruction(p, {
           values: new Map(),
           outputs: new Map(),
@@ -287,7 +288,7 @@ describe("every task a pass leaves done", () => {
     for (const { runbook, node, block } of await testdataBlocks()) {
       if (block.class !== "task" || !staysDoneOf(block, node.props)) continue
       seen.add(`${runbook}: ${node.tag} ${node.id}`)
-      const reset = labelsOf(block, node.props, new Map())?.reset
+      const reset = block.labels?.(node.props, new Map()).reset
       expect(reset?.trim() ?? "", `${runbook}: ${node.tag} ${node.id}`).not.toBe("")
     }
     expect(seen.size).toBeGreaterThan(0)
@@ -297,13 +298,30 @@ describe("every task a pass leaves done", () => {
     const seen = new Set<string>()
     for (const { runbook, node, block } of await testdataBlocks()) {
       if (block.class !== "task") continue
-      const labels = labelsOf(block, node.props, new Map())
+      const labels = block.labels?.(node.props, new Map())
       if (labels === undefined) continue
       seen.add(`${runbook}: ${node.tag} ${node.id}`)
       for (const word of [labels.run, labels.running, labels.again, labels.reset])
         expect(word ?? "", `${runbook}: ${node.tag} ${node.id}`).not.toMatch(/(\.|\u2026)\s*$/u)
     }
     expect(seen.size).toBeGreaterThan(0)
+  })
+})
+
+describe("every output a block declares", () => {
+  it("is an identifier, as a template reads it, for each block in each block's testdata", async () => {
+    const declared = (await testdataBlocks()).flatMap(({ runbook, node, block }) =>
+      block.class === "display"
+        ? []
+        : Object.keys(block.outputs(node.props)).map((name) => ({
+            name,
+            where: `${runbook}: ${node.tag}'s ${name}`,
+          })),
+    )
+    expect(declared.length).toBeGreaterThan(0)
+    expect(declared.flatMap(({ name, where }) => (IDENTIFIER.test(name) ? [] : [where]))).toEqual(
+      [],
+    )
   })
 })
 

@@ -52,6 +52,6 @@ export const command = defineTask({
   run: runScript,
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this command:", file: "Run this script:" }),
-  labels: { run: "Run", running: "Running", reset: "Reset" },
+  labels: () => ({ run: "Run", running: "Running", reset: "Reset" }),
   messages: { success: "successMessage", failure: "failMessage", running: "runningMessage" },
 })

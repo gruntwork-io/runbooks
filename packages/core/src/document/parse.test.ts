@@ -12,6 +12,7 @@ import {
   defineTask,
   PropError,
   RunbookPath,
+  PermissionBits,
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
@@ -1792,7 +1793,7 @@ describe("parseRunbook", () => {
     const found = (text: string, path = "scripts/use.sh"): FileFact => ({
       _tag: "Found",
       hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-      texts: [{ path, text, bytes: Buffer.from(text), mode: 0o644 }],
+      texts: [{ path, text, bytes: Buffer.from(text), mode: PermissionBits.make(0o644) }],
     })
     const withScripts = (source: string, script?: string) =>
       parseRunbook(
@@ -2401,7 +2402,7 @@ describe("parseRunbook", () => {
             {
               _tag: "Found",
               hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-              texts: [{ path: "files/t.txt", text, bytes, mode: 0o644 }],
+              texts: [{ path: "files/t.txt", text, bytes, mode: PermissionBits.make(0o644) }],
             },
           ],
         ]),
@@ -2715,7 +2716,7 @@ describe("parseRunbook", () => {
                   path: `${folder}/t${index}.txt`,
                   text,
                   bytes: Buffer.from(text),
-                  mode: 0o644,
+                  mode: PermissionBits.make(0o644),
                 })),
               },
             ]),
@@ -3915,7 +3916,14 @@ describe("parseRunbook", () => {
             {
               _tag: "Found",
               hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-              texts: [{ path: "vars.txt", text, bytes: Buffer.from(text), mode: 0o644 }],
+              texts: [
+                {
+                  path: "vars.txt",
+                  text,
+                  bytes: Buffer.from(text),
+                  mode: PermissionBits.make(0o644),
+                },
+              ],
             },
           ],
         ]),
@@ -4383,7 +4391,14 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
         {
           _tag: "Found",
           hash: toHash(`sha256:${"0".repeat(64)}`),
-          texts: [{ path: "run.sh", text, bytes: new TextEncoder().encode(text), mode: 0o755 }],
+          texts: [
+            {
+              path: "run.sh",
+              text,
+              bytes: new TextEncoder().encode(text),
+              mode: PermissionBits.make(0o755),
+            },
+          ],
         },
       ],
     ])

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { Schema } from "effect"
-import { RunbookPath } from "@runbooks/blocks-core/contract"
+import { RunbookPath, PermissionBits } from "@runbooks/blocks-core/contract"
 import * as registry from "@runbooks/blocks"
 import { type Entry, folderOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { ContentHash } from "@runbooks/core/document/contentHash"
@@ -329,7 +329,7 @@ describe("a dependency in a cloned repository", () => {
       {
         _tag: "Found" as const,
         hash: Schema.decodeSync(ContentHash)(`sha256:${"0".repeat(64)}`),
-        texts: [{ path: file, text: config, bytes, mode: 0o644 }],
+        texts: [{ path: file, text: config, bytes, mode: PermissionBits.make(0o644) }],
       },
     ],
   ])
@@ -364,7 +364,7 @@ describe("a dependency on the web", () => {
       {
         _tag: "Found" as const,
         hash: Schema.decodeSync(ContentHash)(`sha256:${"0".repeat(64)}`),
-        texts: [{ path: file, text: config, bytes, mode: 0o644 }],
+        texts: [{ path: file, text: config, bytes, mode: PermissionBits.make(0o644) }],
       },
     ],
   ])
@@ -408,7 +408,7 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
         {
           _tag: "Found" as const,
           hash: Schema.decodeSync(ContentHash)(`sha256:${"0".repeat(64)}`),
-          texts: [{ path, text, bytes, mode: 0o755 }],
+          texts: [{ path, text, bytes, mode: PermissionBits.make(0o755) }],
         },
       ],
     ])

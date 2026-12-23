@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect, Layer } from "effect"
-import { ONLY_MARKS_DONE, defineTask } from "@runbooks/blocks-core/contract"
+import { ONLY_MARKS_DONE, defineTask, PermissionBits } from "@runbooks/blocks-core/contract"
 import { configErrors } from "./configErrors.ts"
 import {
   readRunbookFolder,
@@ -672,11 +672,11 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
       })
       expect(copied(result)).toEqual({
         files: {
-          "empty.txt": { text: "", mode: 0o644 },
-          "keys/key.pem": { text: "fake-key\n", mode: 0o600 },
-          "runbook.mdx": { text: "# Deploy\n", mode: 0o644 },
-          "scripts/lib.sh": { text: "lib\n", mode: 0o644 },
-          "scripts/run.sh": { text: "echo hi\n", mode: 0o755 },
+          "empty.txt": { text: "", mode: PermissionBits.make(0o644) },
+          "keys/key.pem": { text: "fake-key\n", mode: PermissionBits.make(0o600) },
+          "runbook.mdx": { text: "# Deploy\n", mode: PermissionBits.make(0o644) },
+          "scripts/lib.sh": { text: "lib\n", mode: PermissionBits.make(0o644) },
+          "scripts/run.sh": { text: "echo hi\n", mode: PermissionBits.make(0o755) },
         },
         leftOut: [],
       })
@@ -732,8 +732,8 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
       })
       expect(copied(result)).toEqual({
         files: {
-          "runbook.mdx": { text: "# Deploy\n", mode: 0o644 },
-          "scripts/lib.sh": { text: "lib\n", mode: 0o644 },
+          "runbook.mdx": { text: "# Deploy\n", mode: PermissionBits.make(0o644) },
+          "scripts/lib.sh": { text: "lib\n", mode: PermissionBits.make(0o644) },
         },
         leftOut: [
           { path: "lib.sh", why: "link" },
@@ -759,7 +759,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         pipe: { kind: "special" },
       })
       expect(copied(result)).toEqual({
-        files: { "runbook.mdx": { text: "# Deploy\n", mode: 0o644 } },
+        files: { "runbook.mdx": { text: "# Deploy\n", mode: PermissionBits.make(0o644) } },
         leftOut: [{ path: "pipe", why: "special" }],
       })
       expect(bytesRead(calls).filter((call) => call.args[0] === path.join(folder, "pipe"))).toEqual(
@@ -779,7 +779,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         swappedUnder(["lib.sh"]),
       )
       expect(copied(result)).toEqual({
-        files: { "runbook.mdx": { text: "# Deploy\n", mode: 0o644 } },
+        files: { "runbook.mdx": { text: "# Deploy\n", mode: PermissionBits.make(0o644) } },
         leftOut: [{ path: "lib.sh", why: "link" }],
       })
     })
@@ -793,7 +793,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
           swappedUnder(["pipe"], measured),
         )
         expect(copied(result)).toEqual({
-          files: { "runbook.mdx": { text: "# Deploy\n", mode: 0o644 } },
+          files: { "runbook.mdx": { text: "# Deploy\n", mode: PermissionBits.make(0o644) } },
           leftOut: [{ path: "pipe", why: "special" }],
         })
       }
@@ -807,7 +807,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         locked: { kind: "folder", mode: 0o000 },
       })
       expect(copied(result)).toEqual({
-        files: { "runbook.mdx": { text: "# Deploy\n", mode: 0o644 } },
+        files: { "runbook.mdx": { text: "# Deploy\n", mode: PermissionBits.make(0o644) } },
         leftOut: [
           { path: "locked", why: "unreadable" },
           { path: "secret.txt", why: "unreadable" },

@@ -9,6 +9,7 @@ import {
   RunbookPath,
   type RunbookFolder,
   TaskFailed,
+  PermissionBits,
 } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -1472,7 +1473,7 @@ describe("Template's Generate", () => {
     const calls: ServiceCall[] = []
     const fs = recordFileSystem(testFileSystem({ "/away/t/a.txt": "kept" }), calls)
     const { shape, calls: renders } = renderer(fs)
-    const read = { bytes: new TextEncoder().encode("x"), mode: 0o644 }
+    const read = { bytes: new TextEncoder().encode("x"), mode: PermissionBits.make(0o644) }
     const failure = await Effect.runPromise(
       Effect.scoped(
         Effect.flip(

@@ -67,7 +67,8 @@ import {
   type EnvFromEntry,
   type FilledTemplate,
   type FrontMatter,
-  type NodeFields,
+  type NodeName,
+  type NodePlace,
   type WrittenInput,
   type ParseResult,
   type ReadableProps,
@@ -383,7 +384,7 @@ interface FieldsSeen {
   readonly whole: boolean
 }
 
-type Walked = Omit<NodeFields, "files"> & GraphBlock & { readonly readable?: ReadableProps }
+type Walked = Omit<NodePlace, "files"> & GraphBlock & { readonly readable?: ReadableProps }
 
 interface Sensitivity {
   readonly formOf: (walked: Walked) => FormAt
@@ -2654,15 +2655,24 @@ function nodeOf(
   [first, ...rest]: ReadonlyArray<ConfigError>,
   filesRead: boolean,
 ): BlockNode {
-  const placed = { ...fields, ...bound(block), files }
-  return first === undefined
-    ? { ...placed, _tag: "Configured", props }
-    : {
-        ...placed,
-        _tag: "Misconfigured",
-        errors: [first, ...rest],
-        ...(readable === undefined || !filesRead ? {} : { readable }),
-      }
+  const placed = { ...fields, files }
+  if (first !== undefined)
+    return {
+      ...placed,
+      ...bound(block),
+      _tag: "Misconfigured",
+      errors: [first, ...rest],
+      ...(readable === undefined || !filesRead ? {} : { readable }),
+    }
+  const configured = { ...placed, _tag: "Configured" as const, props }
+  if (block.class === "display") return { ...configured, class: block.class, block }
+  return { ...configured, ...bound(block), ...nameOf(fields) }
+}
+
+function nameOf({ tag, id, idAsWritten }: Pick<Walked, "tag" | "id" | "idAsWritten">): NodeName {
+  if (id === undefined || idAsWritten === undefined)
+    throw bugInRunbooksError(`<${tag}> has no id and no error that says so`)
+  return { id, idAsWritten }
 }
 
 function withoutWrongProps(

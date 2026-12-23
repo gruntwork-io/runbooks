@@ -185,7 +185,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     Probe: defineTask({
       ...TOY_REGISTRY.Run,
       name: "Probe",
-      labels: { run: "Probe", running: "Probing", again: "Probe again", size: "default" },
+      labels: () => ({ run: "Probe", running: "Probing", again: "Probe again", size: "default" }),
     }),
     Deploys: defineTask({
       ...TOY_REGISTRY.Run,

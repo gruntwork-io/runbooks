@@ -258,12 +258,14 @@ export interface FilledTemplate {
   readonly mode: EvaluateMode
 }
 
-export interface NodeFields {
+export interface NodeName {
+  readonly id: BlockId
+  readonly idAsWritten: string
+}
+
+export interface NodePlace {
   readonly index: number
   readonly tag: string
-  /** Absent only for a display block written without one. */
-  readonly id?: BlockId
-  readonly idAsWritten?: string
   readonly shared: SharedProps
   readonly inputs: ReadonlyArray<WrittenInput>
   readonly templates: ReadonlyArray<FilledTemplate>
@@ -273,13 +275,19 @@ export interface NodeFields {
   readonly files: ReadonlyArray<RunbookPath>
 }
 
-export type ConfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
-  BoundBlock<C> & {
-    readonly _tag: "Configured"
-    readonly props: unknown
-  }
+type NameOf<C extends BlockClass> = C extends "display" ? Partial<NodeName> : NodeName
 
-export type MisconfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
+export type ConfiguredNode<C extends BlockClass = BlockClass> = C extends BlockClass
+  ? NodePlace &
+      NameOf<C> &
+      BoundBlock<C> & {
+        readonly _tag: "Configured"
+        readonly props: unknown
+      }
+  : never
+
+export type MisconfiguredNode<C extends BlockClass = BlockClass> = NodePlace &
+  Partial<NodeName> &
   BoundBlock<C> & {
     readonly _tag: "Misconfigured"
     readonly errors: Arr.NonEmptyReadonlyArray<ConfigError>

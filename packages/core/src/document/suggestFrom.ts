@@ -1,10 +1,10 @@
 import type { BlockId } from "@runbooks/blocks-core/contract"
 import { type Field, SUGGEST_PRINCIPAL, suggestOf } from "@runbooks/blocks-core/form"
 import { type AnyBlock, suggestsOf } from "@runbooks/blocks-core/registry"
-import type { NodeFields, ReadableProps, SharedProps } from "./document.ts"
+import type { NodeName, ReadableProps, SharedProps } from "./document.ts"
 import type { Reference } from "./valueTemplate.ts"
 
-interface Named extends Pick<NodeFields, "id" | "idAsWritten"> {
+interface Named extends Partial<NodeName> {
   readonly block: AnyBlock
   readonly props?: unknown
   readonly readable?: ReadableProps

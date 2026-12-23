@@ -1,5 +1,5 @@
 import type { Array as Arr, Option, Redacted, Result, SchemaAST } from "effect"
-import { Effect, Predicate, Schema, SchemaGetter, Stream } from "effect"
+import { Effect, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec, IconName, PathKind } from "./form.ts"
 import type { EnvPrefix, GivenText } from "./given.ts"
 
@@ -39,16 +39,6 @@ export const Notice = Schema.Struct({
   message: Schema.String,
 })
 export type Notice = typeof Notice.Type
-
-export type TaskLabelsOf<P> = TaskLabels | ((p: P, values: TaskValues) => TaskLabels)
-
-/** Each reader of a task's labels calls this, so none branches on their static or function form. */
-export const labelsOf = <P>(
-  block: { readonly labels?: TaskLabelsOf<P> },
-  props: P,
-  values: TaskValues,
-): TaskLabels | undefined =>
-  Predicate.isFunction(block.labels) ? block.labels(props, values) : block.labels
 
 export const TaskMessages = Schema.Struct({
   running: Schema.optionalKey(Schema.String),
@@ -99,10 +89,15 @@ export type RunbookPath = typeof RunbookPath.Type
 
 export type RunbookTexts = ReadonlyMap<string, string>
 
+/** A file's mode with the bits for its type left out. */
+export const PermissionBits = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: 0o777 }),
+).pipe(Schema.brand("PermissionBits"))
+export type PermissionBits = typeof PermissionBits.Type
+
 export interface RunbookFile {
   readonly bytes: Uint8Array
-  /** Its permission bits, at most `0o777`, and `0o644` where the file system keeps none. */
-  readonly mode: number
+  readonly mode: PermissionBits
 }
 
 export type RunbookFiles = ReadonlyMap<string, RunbookFile>
@@ -713,7 +708,7 @@ export interface TaskBlock<
     : never
   readonly findings?: Schema.Codec<F, Schema.Json>
   readonly instruction: (p: P, reads: TaskReads, view?: InstructionView) => Instruction
-  readonly labels?: TaskLabelsOf<P>
+  readonly labels?: (p: P, values: TaskValues) => TaskLabels
   readonly finishesSession?: true
   readonly folds?: ReadonlyArray<TaskFold>
   readonly checkResumed?: (
@@ -1063,6 +1058,7 @@ export const BEFORE_TRUST = {
   outputsProp: true,
   fields: true,
   paths: true,
+  labels: true,
   writtenNames: true,
   sources: true,
   language: true,

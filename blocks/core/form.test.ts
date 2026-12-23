@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Cause, Exit, Option, Schema } from "effect"
 import {
+  emptyValueOf,
   Field,
   FieldType,
   FieldValue,
@@ -324,6 +325,14 @@ describe("Validation", () => {
     expect(long("go", MAX_PATTERN_CHARS + 1)).not.toBe("decoded")
     expect(Option.isSome(regexRule("a".repeat(MAX_PATTERN_CHARS)))).toBe(true)
     expect(Option.isNone(regexRule("a".repeat(MAX_PATTERN_CHARS + 1)))).toBe(true)
+  })
+})
+
+describe("emptyValueOf", () => {
+  it("gives each type of field the empty value it submits", () => {
+    expect(
+      Object.fromEntries(FieldType.literals.map((type) => [type, emptyValueOf(type)])),
+    ).toEqual({ string: "", int: "", float: "", bool: false, list: [], map: {}, enum: "" })
   })
 })
 

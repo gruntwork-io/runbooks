@@ -59,7 +59,6 @@ import type {
 } from "@runbooks/blocks-core/contract"
 import {
   BLOCK_ENV,
-  labelsOf,
   LookupFailed,
   nestedMarkdownKey,
   PropError,
@@ -7371,7 +7370,7 @@ const openSession = Effect.fnUntraced(function* (
       ),
     )
     const { block, props } = slot.runnable.value.node
-    return labelsOf(block, props, values)
+    return block.labels?.(props, values)
   }
 
   const pathsOf = (slot: Slot): ReadonlyArray<RunbookPath> => slot.node.files

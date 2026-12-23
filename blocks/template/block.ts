@@ -15,6 +15,7 @@ import {
   type TaskInput,
   type TaskReads,
   type TaskValues,
+  PermissionBits,
 } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { templateVariables, withoutSensitiveValues } from "@runbooks/blocks-core/template"
@@ -109,7 +110,7 @@ function templateFiles(
   return all
 }
 
-const DEFAULT_MODE = 0o644
+const DEFAULT_MODE = PermissionBits.make(0o644)
 
 interface Located extends FileProblem {
   readonly file: string
@@ -332,11 +333,11 @@ export const template = defineTask({
   renderOutput: renderTemplate,
   run: write,
   instruction: (p, reads) => instruction(p, reads.values),
-  labels: {
+  labels: () => ({
     run: "Generate",
     running: "Generating",
     again: "Update",
     done: "Up to date",
     size: "default",
-  },
+  }),
 })

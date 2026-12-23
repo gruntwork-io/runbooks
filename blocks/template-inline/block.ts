@@ -398,7 +398,7 @@ export const templateInlineFile = defineTask({
   renderOutput: renderGenerated,
   run: write,
   instruction,
-  labels: { run: "Generate", running: "Generating", again: "Update" },
+  labels: () => ({ run: "Generate", running: "Generating", again: "Update" }),
   viewData,
 })
 

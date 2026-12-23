@@ -80,14 +80,14 @@ export const prerequisites = defineTask({
   run: (p, input) => runCheck(p.yaml, input),
   findings: CheckFindings,
   instruction: (p) => instruction(p.yaml),
-  labels: {
+  labels: () => ({
     run: "Check the tools",
     running: "Checking the tools",
     again: "Check again",
     done: "The tools this runbook needs are installed.",
     warning: "The required tools are installed. Some optional ones are missing or out of date.",
     failure: "Install or update the tools marked below, then check again.",
-  },
+  }),
   folds: ["log", "outputs"],
   shown: {
     props: ["yaml"],

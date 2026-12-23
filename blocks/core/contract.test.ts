@@ -17,10 +17,10 @@ import {
   defineLookup,
   defineTask,
   endWithExitCode,
-  labelsOf,
   ONLY_MARKS_DONE,
   LookupBadRequest,
   LookupFailed,
+  PermissionBits,
   MAX_CHECKED_TARGETS,
   MAX_TARGET_CHARS,
   type NestedMarkdownKey,
@@ -161,51 +161,6 @@ describe("requiredTitle", () => {
 
   it("refuses a title that is not a string", () => {
     expect(Result.isFailure(decode(42))).toBe(true)
-  })
-})
-
-describe("labelsOf", () => {
-  const pullRequest: TaskLabels = {
-    run: "Create Pull Request",
-    running: "Creating Pull Request",
-  }
-  const mergeRequest: TaskLabels = {
-    run: "Create Merge Request",
-    running: "Creating Merge Request",
-  }
-  type Props = { readonly provider?: "github" | "gitlab" }
-  const NO_VALUES: TaskValues = new Map()
-  const local: TaskValues = new Map([["source", Redacted.make<FieldValue>("local")]])
-
-  it("gives a block's static words as they are, whatever its props and values", () => {
-    const words = { run: "Probe", running: "Probing", again: "Probe again" }
-    expect(labelsOf<Props>({ labels: words }, {}, NO_VALUES)).toBe(words)
-    expect(labelsOf<Props>({ labels: words }, { provider: "gitlab" }, local)).toBe(words)
-  })
-
-  it("gives what a block's function of its props gives for these props", () => {
-    const block = {
-      labels: (p: Props) => (p.provider === "gitlab" ? mergeRequest : pullRequest),
-    }
-    expect(labelsOf(block, {}, NO_VALUES)).toEqual(pullRequest)
-    expect(labelsOf(block, { provider: "gitlab" }, NO_VALUES)).toEqual(mergeRequest)
-  })
-
-  it("gives what a block's function of its values gives for the values it reads now", () => {
-    const block = {
-      labels: (_p: Props, values: TaskValues) => {
-        const source = values.get("source")
-        return source !== undefined && Redacted.value(source) === "local"
-          ? { run: "Use This Repo", running: "Selecting" }
-          : { run: "Clone", running: "Cloning" }
-      },
-    }
-    expect(labelsOf(block, {}, NO_VALUES)).toEqual({ run: "Clone", running: "Cloning" })
-    expect(labelsOf(block, {}, local)).toEqual({ run: "Use This Repo", running: "Selecting" })
-  })
-
-  it("gives none for a block without words of its own", () => {
-    expect(labelsOf<Props>({}, { provider: "gitlab" }, local)).toBeUndefined()
   })
 })
 
@@ -471,6 +426,9 @@ describe("what the compiler rejects", () => {
     expectTypeOf<"labels">().toExtend<keyof TaskBlock<object, never, never>>()
     expectTypeOf<"labels">().not.toExtend<keyof FormBlock<object>>()
     expectTypeOf<"labels">().not.toExtend<keyof CredentialBlock<object>>()
+    type Labels = TaskBlock<object, never, never>["labels"]
+    expectTypeOf<() => { run: "Probe"; running: "Probing" }>().toExtend<Labels>()
+    expectTypeOf<{ run: "Probe"; running: "Probing" }>().not.toExtend<Labels>()
     expectTypeOf<{ run: "Probe" }>().not.toExtend<TaskLabels>()
     expectTypeOf<{ run: "Probe"; again: "Probe again" }>().not.toExtend<TaskLabels>()
     expectTypeOf<{ run: "Probe"; running: "Probing" }>().toExtend<TaskLabels>()
@@ -1239,6 +1197,14 @@ describe("closed sets", () => {
     expect(Schema.decodeUnknownSync(BlockClass)("task")).toBe("task")
     expect(() => Schema.decodeUnknownSync(BlockClass)("workspace")).toThrow()
     expectTypeOf<BlockClass>().toEqualTypeOf<"display" | "form" | "task" | "credential">()
+  })
+})
+
+describe("PermissionBits", () => {
+  it("holds a mode's permissions and refuses the bits for its type", () => {
+    expect(Number(PermissionBits.make(0o777))).toBe(0o777)
+    expect(() => PermissionBits.make(0o1000)).toThrow()
+    expect(() => PermissionBits.make(-1)).toThrow()
   })
 })
 

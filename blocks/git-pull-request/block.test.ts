@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BLOCK_ENV, BlockId, labelsOf } from "@runbooks/blocks-core/contract"
+import { BLOCK_ENV, BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
@@ -376,7 +376,7 @@ describe("GitPullRequest's form in a session", () => {
 describe("GitPullRequest's words for its run", () => {
   it("are the button's: Create Pull Request, or Create Merge Request on GitLab", () => {
     const words = (p: Partial<GitPullRequestProps>) =>
-      labelsOf(gitPullRequest, decodeProps({ title: "Open", repository: "infra", ...p }), new Map())
+      gitPullRequest.labels?.(decodeProps({ title: "Open", repository: "infra", ...p }), new Map())
     const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request" }
     expect(words({})).toEqual(pullRequest)
     expect(words({ provider: "github" })).toEqual(pullRequest)
@@ -389,8 +389,7 @@ describe("GitPullRequest's words for its run", () => {
   it("name no Reset: a pull request that was opened is run again for an update", () => {
     for (const provider of ["github", "gitlab"] as const)
       expect(
-        labelsOf(
-          gitPullRequest,
+        gitPullRequest.labels?.(
           decodeProps({ title: "Open", repository: "infra", provider }),
           new Map(),
         ),
@@ -400,8 +399,7 @@ describe("GitPullRequest's words for its run", () => {
   it("draw its run at the frame's small size: they declare no size", () => {
     for (const provider of ["github", "gitlab"] as const)
       expect(
-        labelsOf(
-          gitPullRequest,
+        gitPullRequest.labels?.(
           decodeProps({ title: "Open", repository: "infra", provider }),
           new Map(),
         ),
