@@ -64,6 +64,11 @@ const AZURE_NAMES = [
   "ARM_OIDC_REQUEST_TOKEN",
 ] as const
 
+const ENV_GROUPS = [
+  ["AZURE_TENANT_ID", "ARM_TENANT_ID"],
+  ["AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID"],
+] as const satisfies ReadonlyArray<ReadonlyArray<(typeof AZURE_NAMES)[number]>>
+
 const IDENTITY_OUTPUTS = [
   "AZURE_TENANT_ID",
   "ARM_TENANT_ID",
@@ -326,6 +331,7 @@ export const azureAuth = defineCredential({
   provider: "azure",
   taskProp: { name: "azureAuthId" },
   envNames: AZURE_NAMES,
+  envGroups: ENV_GROUPS,
   outputs: () =>
     Object.fromEntries(IDENTITY_OUTPUTS.map((name) => [name, { sensitive: false }] as const)),
   suggests: () => ({
