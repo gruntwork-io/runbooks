@@ -26,7 +26,6 @@ import {
   detectHostsYmlCredentials,
   detectGhConfigHosts,
   cliScopes as detectGhCliScopes,
-  GH_ENV_OVERRIDES,
 } from "@runbooks/core/domain/github/auth"
 import {
   detectEnvCredentials as detectGitLabEnvCredentials,
@@ -36,14 +35,12 @@ import {
   readGlabTokenForHost,
   mayAutoSendEnvToken,
   mayAutoSendGlabToken,
-  GLAB_ENV_OVERRIDES,
 } from "@runbooks/core/domain/gitlab/auth"
 import {
   probeGhStatus,
   probeGlabStatus,
   probeGitSslBackend,
 } from "@runbooks/core/domain/vcs/cli-status"
-import { buildCliEnv } from "@runbooks/core/domain/git/cli-token"
 import { isSafeShellWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import {
   DEFAULT_GITLAB_HOST,
@@ -156,10 +153,9 @@ export const VcsCredentialsLive = Layer.effect(
 
     const cliStatus = (): Effect.Effect<VcsCliStatusInfo> =>
       Effect.gen(function* () {
-        const allEnv = yield* environment.getAll()
         const probes = {
-          gh: run(probeGhStatus(buildCliEnv(allEnv, GH_ENV_OVERRIDES))),
-          glab: run(probeGlabStatus(buildCliEnv(allEnv, GLAB_ENV_OVERRIDES))),
+          gh: run(probeGhStatus()),
+          glab: run(probeGlabStatus()),
         }
         const status: VcsCliStatusInfo =
           process.platform === "win32"

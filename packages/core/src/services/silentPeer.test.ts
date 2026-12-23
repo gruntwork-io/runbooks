@@ -169,20 +169,20 @@ const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone 
 const OTHER_CALLS: Readonly<Record<string, GivesUp>> = {
   "detectCliCredentials (gh auth token)": givesUp(
     detectCliCredentials(),
-    "packages/core/src/domain/git/cli-token.ts",
+    "packages/core/src/domain/vcs/forgeCli.ts",
   ),
   "probeGhStatus (gh version)": givesUp(
     probeGhStatus(),
-    "packages/core/src/domain/vcs/cli-status.ts",
+    "packages/core/src/domain/vcs/forgeCli.ts",
   ),
   "probeGlabStatus (glab version)": givesUp(
     probeGlabStatus(),
-    "packages/core/src/domain/vcs/cli-status.ts",
+    "packages/core/src/domain/vcs/forgeCli.ts",
   ),
-  "cliScopes (gh auth status)": givesUp(cliScopes(), "packages/core/src/domain/github/auth.ts"),
+  "cliScopes (gh auth status)": givesUp(cliScopes(), "packages/core/src/domain/vcs/forgeCli.ts"),
   "detectCliCredentialsForHost (glab config get token)": givesUp(
     detectCliCredentialsForHost("gitlab.com"),
-    "packages/core/src/domain/gitlab/auth.ts",
+    "packages/core/src/domain/vcs/forgeCli.ts",
   ),
   "readGlabTokenForHost, its login expired (glab auth status, then glab config get token)": givesUp(
     readGlabTokenForHost("gitlab.com").pipe(
@@ -199,7 +199,7 @@ const OTHER_CALLS: Readonly<Record<string, GivesUp>> = {
         ),
       ),
     ),
-    "packages/core/src/domain/gitlab/auth.ts",
+    "packages/core/src/domain/vcs/forgeCli.ts",
   ),
   "coldReadSystemPems (a fresh node reading the trust store)": givesUp(
     coldReadSystemPems("/opt/runbooks/node", {}),

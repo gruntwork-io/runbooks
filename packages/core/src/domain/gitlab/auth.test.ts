@@ -3,7 +3,6 @@ import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import {
   detectTokenType,
-  GLAB_ENV_OVERRIDES,
   detectEnvCredentials,
   detectCliCredentialsForHost,
   readGlabTokenForHost,
@@ -18,6 +17,7 @@ import {
   mayAutoSendEnvToken,
   mayAutoSendGlabToken,
 } from "./auth.ts"
+import { GLAB_ENV_OVERRIDES } from "../vcs/forgeCli.ts"
 import { envTokenHost } from "../git/gitlab-host.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeControlledSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
