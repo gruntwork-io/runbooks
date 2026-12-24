@@ -341,6 +341,8 @@ describe("the rows of the contents list", () => {
     expect(why(blocked("build", "build"))).toBe("Waits for Build it")
     expect(why(blocked("vars", "push"))).toBe("Waits for push")
     expect(why(blocked("push", "build", "vars"))).toBe("Waits for push and 1 more")
+    const unsubmitted = { _tag: "Blocked", by: [{ _tag: "Unsubmitted", block: "build" }] }
+    expect(why(viewOf("deploy", unsubmitted))).toBe("Waits for Build it")
   })
 
   it("leaves out what a hidden part holds until it shows, and nothing in instruction mode", () => {

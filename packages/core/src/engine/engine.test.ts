@@ -3296,9 +3296,14 @@ describe("Engine values", () => {
         yield* rb.set("config", { count: 5 })
         yield* rb.run("config")
         yield* rb.set("extra", { region: "ap-south-1" })
+        expect(yield* rb.run("deploy")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [{ _tag: "Unsubmitted", block: blockId("extra") }] },
+        })
+        yield* rb.run("extra")
         yield* rb.run("deploy")
         yield* rb.wait("deploy")
-        expect(seen).toEqual([{ region: "eu-west-1", count: 5, tier: "silver" }])
+        expect(seen).toEqual([{ region: "ap-south-1", count: 5, tier: "silver" }])
       }),
     )
   })
@@ -5680,9 +5685,13 @@ describe("a form's readers", () => {
         const says = (markdown: string) =>
           ({ kind: "text", markdown, tree: expect.anything() }) as const
 
+        yield* deploy
         yield* rb.set("config", { region: "eu-west-1" })
         expect(yield* shown).toEqual(says("region=us-east-1 count=3"))
-        yield* deploy
+        expect(yield* rb.run("deploy")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [{ _tag: "Unsubmitted", block: blockId("config") }] },
+        })
 
         expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
         expect(yield* shown).toEqual(says("region=eu-west-1 count=3"))
@@ -5754,7 +5763,7 @@ describe("an agent's run of a block that reads a form not yet Submitted", () => 
     },
   })
 
-  it("is refused, naming the form, while a person's runs with the form's starting values", async () => {
+  it("is refused, naming the form, and a person's is too, for the changes not submitted", async () => {
     const { script, seen } = recorder()
     await withEngine(
       `${CONFIG}\n\n<Run id="deploy" command="record" inputsId={["config"]} />`,
@@ -5765,15 +5774,18 @@ describe("an agent's run of a block that reads a form not yet Submitted", () => 
         yield* asAgent(rb.set("config", { region: "eu-west-1" }))
         yield* asAgent(rb.confirm("config"))
         expect(yield* asAgent(rb.run("deploy"))).toEqual(notSubmitted("config"))
-        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
-        expect((yield* rb.run("deploy"))._tag).toBe("Started")
-        yield* rb.wait("deploy")
-        expect(seen.map((values) => values.region)).toEqual(["us-east-1"])
+        const changed = {
+          _tag: "Blocked",
+          by: [{ _tag: "Unsubmitted", block: blockId("config") }],
+        } as const
+        expect(yield* rb.status("deploy")).toEqual(changed)
+        expect(yield* rb.run("deploy")).toEqual({ _tag: "Refused", reason: changed })
+        expect(seen).toEqual([])
 
         expect(yield* asAgent(rb.run("config"))).toEqual({ _tag: "Submitted" })
         expect((yield* asAgent(rb.run("deploy")))._tag).toBe("Started")
         yield* rb.wait("deploy")
-        expect(seen.map((values) => values.region)).toEqual(["us-east-1", "eu-west-1"])
+        expect(seen.map((values) => values.region)).toEqual(["eu-west-1"])
       }),
       "person",
       memorySessionDatabase(),

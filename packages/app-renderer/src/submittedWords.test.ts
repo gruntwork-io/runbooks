@@ -191,6 +191,16 @@ describe("what the window says of a request behind a Submit that didn't go throu
     ).toBe(WAITING)
   })
 
+  it("says it is waiting where the step, read again, waits for that form's changes to be submitted", async () => {
+    expect(
+      await lineFor(RUN, {
+        submits: ONE_UNSAID,
+        answer: refused(blockedBy(waitingFor("config"))),
+        step: stepView("a", blockedBy({ _tag: "Unsubmitted", block: "config" })),
+      }),
+    ).toBe(WAITING)
+  })
+
   it("says it is waiting where the read of the step fails", async () => {
     expect(
       await lineFor(RUN, {

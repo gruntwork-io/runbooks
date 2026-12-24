@@ -941,6 +941,7 @@ describe("a task's next run", () => {
           const rb = yield* opened
           const was = (yield* rb.nextRun).version
           yield* rb.set("cfg", { region: "us" })
+          yield* rb.start("cfg")
           const now = (yield* rb.nextRun).version
           const stale = yield* rb.start("deploy", was)
           const never = yield* rb.start("deploy", NEVER)

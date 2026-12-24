@@ -1010,6 +1010,7 @@ function Blockers({
   let untrusted = false
   const waiting: Waiting[] = []
   const values: Waiting[] = []
+  const unsubmitted: Array<BlockView["block"]> = []
   for (const blocker of by)
     switch (blocker._tag) {
       case "Untrusted":
@@ -1026,6 +1027,9 @@ function Blockers({
         else waiting.push({ key: `${block} ${capability}`, block, reason: need(capability) })
         break
       }
+      case "Unsubmitted":
+        unsubmitted.push(blocker.block)
+        break
       case "EmptyInput": {
         const { block, input } = blocker
         values.push({
@@ -1065,7 +1069,7 @@ function Blockers({
     }
   const asksForTrust = untrusted && asked
   const waits = waiting.length > 0 || checking.length > 0
-  if (!asksForTrust && values.length === 0 && !waits) return null
+  if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && !waits) return null
   const strip = (
     <div className="block-blockers">
       <AlertTriangle aria-hidden="true" />
@@ -1095,6 +1099,24 @@ function Blockers({
               ))}
             </ul>
             <p className="block-blockers-hint">Fill them in to run this block.</p>
+          </>
+        )}
+        {unsubmitted.length === 0 ? null : unsubmitted.length === 1 ? (
+          <p>
+            <BlockLink block={unsubmitted[0]!} onPage={onPage} />
+            {" has changes that aren't submitted. Submit it first, or change it back."}
+          </p>
+        ) : (
+          <>
+            <p>These forms have changes that aren't submitted:</p>
+            <ul>
+              {unsubmitted.map((block) => (
+                <li key={block}>
+                  <BlockLink block={block} onPage={onPage} />
+                </li>
+              ))}
+            </ul>
+            <p className="block-blockers-hint">Submit them first, or change them back.</p>
           </>
         )}
         {!waits ? null : (

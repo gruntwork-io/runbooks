@@ -232,6 +232,7 @@ function waitingFor(blocker: Blocker): string {
   switch (blocker._tag) {
     case "Untrusted":
       return "trust"
+    case "Unsubmitted":
     case "WaitingFor":
       return blocker.block
     case "EmptyInput":

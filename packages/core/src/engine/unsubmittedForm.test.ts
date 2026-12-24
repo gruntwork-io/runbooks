@@ -1,0 +1,754 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { BlockId, defineTask, type TaskInput } from "@runbooks/blocks-core/contract"
+import { templateText } from "@runbooks/blocks-core/form"
+import type { Identity, ProviderConfig } from "../credential/provider.ts"
+import { FileSystem } from "../services/FileSystem.ts"
+import { eventually } from "../test-utils/eventually.ts"
+import { heldRenders } from "../test-utils/heldRenders.ts"
+import { settle } from "../test-utils/settle.ts"
+import {
+  type ProviderCall,
+  type ScriptedProvider,
+  testCredentialProviders,
+} from "../test-utils/TestCredentialProviders.ts"
+import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
+import { memorySessionDatabase } from "../test-utils/TestSessionDatabase.ts"
+import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import { statusOf } from "../test-utils/views.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
+import { Caller } from "./protocol.ts"
+import { SettingsStore } from "./settings.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const blockId = Schema.decodeSync(BlockId)
+
+const ran: string[] = []
+
+const valuesOf = (values: TaskInput["values"]): string =>
+  Array.from(values, ([name, value]) => `${name}=${templateText(Redacted.value(value))}`).join(" ")
+
+const deploy = defineTask({
+  name: "Deploy",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ variables: Schema.optionalKey(Schema.Array(ToyField)) }),
+  children: { kind: "yaml", prop: "variables" },
+  references: {},
+  ignoredSettings: () => [],
+  inheritsFields: true,
+  effects: [],
+  outputs: () => ({}),
+  fields: (p) => Effect.succeed(toyFormSpec(p.variables ?? [])),
+  run: (_p, input) => Stream.fromEffectDrain(Effect.sync(() => ran.push(valuesOf(input.values)))),
+  instruction: () => [],
+})
+
+const holds = defineTask({
+  ...TOY_REGISTRY.Run,
+  name: "Holds",
+  run: (_p, input) => Stream.fromEffectDrain(Effect.sync(() => ran.push(valuesOf(input.values)))),
+})
+
+const writer = defineTask({
+  name: "Writer",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  effects: ["files"],
+  outputs: () => ({}),
+  paths: () => ({ output: { root: "generated" as const, path: "." } }),
+  renderOutput: (_p, reads, into) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      for (const [name, value] of reads.values)
+        yield* Effect.orDie(
+          fs.writeFile(`${into}/${name}.txt`, templateText(Redacted.value(value))),
+        )
+    }),
+  run: (_p, input) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        const { rendered } = input
+        if (rendered === undefined) return yield* Effect.die("A Writer's run is given its render.")
+        for (const at of rendered.files)
+          yield* Effect.orDie(
+            fs.copyFile(`${rendered.folder}/${at}`, `${input.paths.output}/${at}`),
+          )
+        return Stream.fromIterable(
+          rendered.files.map((at) => ({
+            _tag: "File" as const,
+            path: `${input.paths.output}/${at}`,
+            change: "created" as const,
+          })),
+        )
+      }),
+    ),
+  instruction: () => [],
+})
+
+const WHO: Identity = {
+  principal: "ada@example.com",
+  kind: "user",
+  method: "sso",
+  targets: { account: { id: "111", name: "main" } },
+}
+const provider = (_config: ProviderConfig): ScriptedProvider => ({
+  info: {
+    methods: [{ name: "sso", label: "SSO", fields: [] }],
+    levels: [],
+    sources: [],
+    requirements: [],
+    names: ["CLOUD_TOKEN", "CLOUD_ACCOUNT", "account", "token"],
+  },
+  detect: (sources) =>
+    Effect.succeed(
+      sources.some(({ kind }) => kind === "values")
+        ? Option.some({ identity: WHO, source: "saved" })
+        : Option.none(),
+    ),
+  signIn: () => Stream.make({ _tag: "SignedIn" as const, identity: WHO }),
+  env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+})
+
+const run = <A, E>(
+  runbook: ReadonlyArray<string>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
+  {
+    database = memorySessionDatabase(),
+    formValues,
+    boilerplate = makeTestBoilerplate(),
+    calls = [],
+  }: {
+    database?: ReturnType<typeof memorySessionDatabase>
+    formValues?: "live"
+    boilerplate?: ReturnType<typeof makeTestBoilerplate>
+    calls?: ProviderCall[]
+  } = {},
+): Promise<A> =>
+  Effect.runPromise(
+    program.pipe(
+      Effect.provide(
+        Engine.layer({
+          registry: { ...TOY_REGISTRY, Deploy: deploy, Holds: holds, Writer: writer },
+          appVersion: "0.31.0",
+          workingFolders: "/work",
+          stateFolders: "/state",
+          processEnvironment: {},
+          ...(formValues === undefined ? {} : { formValues }),
+        }),
+      ),
+      Effect.provide(testCredentialProviders({ cloud: provider }, calls)),
+      Effect.provide(testSettingsStore({ agentAccess: true, confirmAgentRuns: false })),
+      Effect.provide(boilerplate),
+      Effect.provide(makeTestGitClient()),
+      Effect.provide(testSessionStore({ database })),
+      Effect.provide(
+        Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook.join("\n\n") }, ["/rb"])),
+      ),
+      Effect.provideService(Caller, { origin: "person" }),
+    ),
+  )
+
+const asAgent = Effect.provideService(Caller, { origin: "agent" })
+
+const opened = Effect.gen(function* () {
+  ran.length = 0
+  const engine = yield* Engine
+  const reloads = yield* RunbookReloads
+  const files = yield* FileSystem
+  const found = yield* engine.openSession({ path: RUNBOOK })
+  if (found._tag !== "Opened") throw new Error(found.errors.map((e) => e.message).join("\n"))
+  const { session, trust } = found.session
+  yield* engine.trustSession({ session, hash: trust.hash })
+  yield* settle
+  const target = (block: string) => ({ session, block: blockId(block) })
+  const status = (block: string) => Effect.map(engine.getBlock(target(block)), statusOf)
+  const start = (block: string) => Effect.tap(engine.runBlock(target(block)), () => settle)
+  return {
+    engine,
+    session,
+    target,
+    status,
+    start,
+    set: (block: string, values: Readonly<Record<string, string>>) =>
+      Effect.andThen(engine.setValues({ ...target(block), values }), settle),
+    reset: (block: string) => Effect.andThen(engine.resetBlock(target(block)), settle),
+    save: (runbook: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        yield* files.writeFile(RUNBOOK, runbook.join("\n\n"))
+        const reloaded = yield* reloads.reload(session, "read")
+        yield* settle
+        return reloaded
+      }),
+  }
+})
+
+const tag = (name: string, props: string, fields: ReadonlyArray<object>, inside = "") =>
+  `<${name} ${props}>\n\n\`\`\`yaml\n${JSON.stringify(fields)}\n\`\`\`\n\n${inside}</${name}>`
+const field = (name: string, value?: string, more = {}) => ({
+  name,
+  type: "string",
+  ...(value === undefined ? {} : { default: value }),
+  ...more,
+})
+
+const ACCOUNT = tag("Form", 'id="config"', [field("Account", "dev"), field("Note")])
+const DEPLOY = '<Deploy id="deploy" inputsId="config" />'
+
+const unsubmitted = (form: string, ...more: ReadonlyArray<string>) => {
+  const blockerOf = (id: string) => ({ _tag: "Unsubmitted", block: blockId(id) }) as const
+  return { _tag: "Blocked", by: [blockerOf(form), ...more.map(blockerOf)] } as const
+}
+const waitsForValues = (form: string) =>
+  ({
+    _tag: "Blocked",
+    by: [{ _tag: "WaitingFor", block: blockId(form), capability: "values" }],
+  }) as const
+const refused = <R extends object>(reason: R) => ({ _tag: "Refused", reason }) as const
+
+describe("a step that reads a form changed and never submitted", () => {
+  it("waits, naming the form, and its Run starts nothing; a Submit lets it run with what was typed", () =>
+    run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+        expect(yield* rb.start("deploy")).toEqual(refused(unsubmitted("config")))
+        expect(ran).toEqual([])
+        yield* rb.start("config")
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Account=prod Note="])
+      }),
+    ))
+
+  it("names each such form it reads, and no other", () =>
+    run(
+      [
+        ACCOUNT,
+        tag("Form", 'id="region"', [field("Region", "eu")]),
+        tag("Form", 'id="other"', [field("Other", "x")]),
+        '<Deploy id="deploy" inputsId={["config", "region"]} />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("other", { Other: "y" })
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* rb.set("region", { Region: "us" })
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config", "region"))
+      }),
+    ))
+
+  it("runs with the values the form started with while nobody changed it", () =>
+    run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Account=dev Note="])
+      }),
+    ))
+
+  it("runs again once the change is undone by hand, and waits again at the next one", () =>
+    run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        for (const [Account, Note] of [
+          ["prod", ""],
+          ["dev", "soon"],
+        ] as const) {
+          yield* rb.set("config", { Account, Note })
+          expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+          yield* rb.set("config", { Account: "dev", Note: "" })
+          expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        }
+      }),
+    ))
+
+  it("doesn't wait after the form's first Submit, through more typing and an Undo Submit", () =>
+    run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.start("config")
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* rb.reset("config")
+        yield* rb.set("config", { Account: "test" })
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Account=test Note="])
+      }),
+    ))
+
+  it("waits for a form it reads through another form's default, unless that default was typed over", () =>
+    run(
+      [
+        ACCOUNT,
+        tag("Form", 'id="names" inputsId="config"', [field("Bucket", "{{ .Account }}-logs")]),
+        '<Deploy id="deploy" inputsId="names" />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+        yield* rb.set("names", { Bucket: "mine" })
+        yield* rb.start("names")
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Bucket=mine"])
+      }),
+    ))
+
+  it("names a form once, though it reads it directly and through another form's default", () =>
+    run(
+      [
+        ACCOUNT,
+        tag("Form", 'id="names" inputsId="config"', [field("Bucket", "{{ .Account }}-logs")]),
+        '<Deploy id="deploy" inputsId={["config", "names"]} />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+      }),
+    ))
+
+  it("follows a default to the form whose value it reads, and no other", () =>
+    run(
+      [
+        tag("Form", 'id="first"', [field("Account", "a"), field("Region", "eu")]),
+        tag("Form", 'id="later"', [field("Account", "b")]),
+        tag("Form", 'id="names" inputsId={["first", "later"]}', [
+          field("Region", "us"),
+          field("Bucket", "{{ .Account }}-{{ .Region }}"),
+        ]),
+        '<Deploy id="deploy" inputsId="names" />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("first", { Account: "c", Region: "ap" })
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* rb.set("later", { Account: "d" })
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("later"))
+      }),
+    ))
+
+  it("follows a template somebody typed in another form", () =>
+    run(
+      [
+        ACCOUNT,
+        tag("Form", 'id="names" inputsId="config"', [field("Bucket", "logs")]),
+        '<Deploy id="deploy" inputsId="names" />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("names", { Bucket: "{{ .Account }}-mine" })
+        yield* rb.start("names")
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+      }),
+    ))
+
+  it("doesn't count a change to a field its condition hides", () =>
+    run(
+      [
+        tag("Form", 'id="config"', [
+          field("Account", "dev"),
+          field("Detail", "x", { showWhen: { Account: ["prod"] } }),
+        ]),
+        DEPLOY,
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        yield* rb.set("config", { Detail: "y" })
+        yield* rb.set("config", { Account: "dev" })
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+      }),
+    ))
+
+  it("waits for a resumed sign-in's check, not for the Submit, while it reads a rendering value", async () => {
+    const database = memorySessionDatabase()
+    const runbook = [
+      tag("Form", 'id="config"', [
+        field("Account", "dev"),
+        field("Slow", "{{ .Account | upper }}"),
+        field("Note"),
+      ]),
+      '<CloudLogin id="cloud" detect={false} account="{{ .inputs.Slow }}" inputsId="config" />',
+    ]
+    await run(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.engine.actOnCredential({
+          ...rb.target("cloud"),
+          action: { _tag: "SignIn", method: "sso", fields: {} },
+        })
+        yield* settle
+        yield* rb.set("config", { Note: "typed" })
+        yield* rb.engine.closeSession({ session: rb.session })
+      }),
+      { database, boilerplate: heldRenders().layer },
+    )
+    const renders = heldRenders()
+    const calls: ProviderCall[] = []
+    await run(
+      runbook,
+      Effect.gen(function* () {
+        yield* renders.hold("dev")
+        const rb = yield* opened
+        expect(yield* rb.status("cloud")).not.toEqual(unsubmitted("config"))
+        yield* renders.release("dev")
+        yield* settle
+        expect([yield* rb.status("cloud"), calls.map(({ method }) => method)]).toEqual([
+          { _tag: "Done", outcome: "success" },
+          expect.arrayContaining(["detect"]),
+        ])
+      }),
+      { database, calls, boilerplate: renders.layer },
+    )
+  })
+
+  it("says only that it waits for values while the form lacks one it requires", () =>
+    run(
+      [
+        tag("Form", 'id="config"', [
+          field("Account", "dev"),
+          field("Owner", undefined, { required: true }),
+        ]),
+        DEPLOY,
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(waitsForValues("config"))
+      }),
+    ))
+
+  it("keeps the result it has, and only its next run is refused", () =>
+    run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.start("deploy")
+        const done = { _tag: "Done", outcome: "success" } as const
+        expect(yield* rb.status("deploy")).toEqual(done)
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(done)
+        expect(yield* rb.start("deploy")).toEqual(refused(unsubmitted("config")))
+        expect(ran).toEqual(["Account=dev Note="])
+      }),
+    ))
+
+  it("waits for a change an agent made too, while the agent's own run keeps its reason", () =>
+    run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* asAgent(rb.set("config", { Account: "prod" }))
+        yield* asAgent(rb.engine.confirmValues(rb.target("config")))
+        expect(yield* rb.start("deploy")).toEqual(refused(unsubmitted("config")))
+        expect(yield* asAgent(rb.start("deploy"))).toEqual(refused(waitsForValues("config")))
+        expect(ran).toEqual([])
+      }),
+    ))
+
+  it("gives an agent whose own field is empty that reason, and a person the form's too", () =>
+    run(
+      [
+        ACCOUNT,
+        tag("Deploy", 'id="deploy" inputsId="config"', [
+          field("Owner", undefined, { required: true }),
+        ]),
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* asAgent(rb.start("deploy"))).toEqual(
+          refused({ _tag: "NeedsInput", fields: ["Owner"] }),
+        )
+        expect(yield* rb.start("deploy")).toEqual(refused(unsubmitted("config")))
+      }),
+    ))
+
+  it("gives an agent whose run waits for a render the reason of the render", () => {
+    const renders = heldRenders()
+    return run(
+      [
+        ACCOUNT,
+        tag("Form", 'id="region"', [field("Name", "web"), field("Slow", "{{ .Name | upper }}")]),
+        '<Deploy id="deploy" inputsId={["config", "region"]} />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.start("region")
+        yield* rb.set("config", { Account: "prod" })
+        yield* renders.hold("api")
+        yield* rb.set("region", { Name: "api" })
+        const running = yield* Effect.forkChild(asAgent(rb.engine.runBlock(rb.target("deploy"))))
+        yield* settle
+        yield* rb.engine.cancelBlock(rb.target("deploy"))
+        expect(yield* Fiber.join(running)).toEqual(refused(waitsForValues("region")))
+        yield* renders.release("api")
+      }),
+      { boilerplate: renders.layer },
+    )
+  })
+
+  it("holds an agent too for a change further up, through the default of a submitted form", () =>
+    run(
+      [
+        ACCOUNT,
+        tag("Form", 'id="names" inputsId="config"', [field("Bucket", "{{ .Account }}-logs")]),
+        '<Deploy id="deploy" inputsId="names" />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.start("names")
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* asAgent(rb.start("deploy"))).toEqual(refused(unsubmitted("config")))
+        expect(yield* rb.start("deploy")).toEqual(refused(unsubmitted("config")))
+        expect(ran).toEqual([])
+      }),
+    ))
+
+  it("doesn't count a default that renders anew as a change", () =>
+    run(
+      [
+        ACCOUNT,
+        tag("Form", 'id="names" inputsId="config"', [field("Bucket", "{{ .Account }}-logs")]),
+        '<Deploy id="deploy" inputsId="names" />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        yield* rb.start("config")
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Bucket=prod-logs"])
+      }),
+    ))
+
+  it("waits for the changes after a Submit that was refused", () =>
+    run(
+      [tag("Form", 'id="config"', [field("Account", "dev", { required: true })]), DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "" })
+        expect(yield* rb.status("deploy")).toEqual(waitsForValues("config"))
+        expect(yield* rb.start("config")).toEqual(
+          refused({ _tag: "NeedsInput", fields: ["Account"] }),
+        )
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+      }),
+    ))
+
+  it("waits after a Reload that starts the form over, and in a session that is opened again", async () => {
+    const database = memorySessionDatabase()
+    const changed = tag("Form", 'id="config"', [field("Account", "dev"), field("Zone", "a")])
+    await run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        yield* rb.start("config")
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* rb.save([changed, DEPLOY])
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+        yield* rb.engine.closeSession({ session: rb.session })
+      }),
+      { database },
+    )
+    await run(
+      [changed, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+        yield* rb.set("config", { Account: "dev" })
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+      }),
+      { database },
+    )
+  })
+
+  it("takes a new default from a Reload and doesn't wait, where nobody typed in the form or submitted it", () =>
+    run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.save([tag("Form", 'id="config"', [field("Account", "test")]), DEPLOY])
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Account=test"])
+      }),
+    ))
+
+  it("waits after a Reload that changes a default somebody had submitted, until the form is submitted again", () =>
+    run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.start("config")
+        yield* rb.save([tag("Form", 'id="config"', [field("Account", "test")]), DEPLOY])
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+        yield* rb.start("config")
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Account=dev"])
+      }),
+    ))
+
+  it("holds a sign-in it hasn't made, and leaves one it made as it is", () =>
+    run(
+      [
+        ACCOUNT,
+        '<CloudLogin id="cloud" detect={false} account="{{ .inputs.Account }}" inputsId="config" />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const signIn = rb.engine.actOnCredential({
+          ...rb.target("cloud"),
+          action: { _tag: "SignIn", method: "sso", fields: {} },
+        })
+        yield* rb.set("config", { Account: "222" })
+        expect(yield* rb.status("cloud")).toEqual(unsubmitted("config"))
+        expect(yield* signIn).toEqual(refused(unsubmitted("config")))
+        yield* rb.set("config", { Account: "dev" })
+        yield* signIn
+        yield* settle
+        const signedIn = yield* rb.status("cloud")
+        yield* rb.set("config", { Account: "222" })
+        expect(yield* rb.status("cloud")).toEqual(signedIn)
+      }),
+    ))
+
+  it("neither looks for a login in a resumed session whose form waits, nor holds a saved one", async () => {
+    const login = (props: string) =>
+      `<CloudLogin id="cloud" ${props} account="{{ .inputs.Account }}" inputsId="config" />`
+    for (const signedIn of [false, true]) {
+      const database = memorySessionDatabase()
+      const runbook = [ACCOUNT, login(signedIn ? "detect={false}" : "")]
+      await run(
+        runbook,
+        Effect.gen(function* () {
+          const rb = yield* opened
+          if (signedIn) {
+            yield* rb.engine.actOnCredential({
+              ...rb.target("cloud"),
+              action: { _tag: "SignIn", method: "sso", fields: {} },
+            })
+            yield* settle
+          }
+          yield* rb.set("config", { Account: "222" })
+          yield* rb.engine.closeSession({ session: rb.session })
+        }),
+        { database },
+      )
+      const calls: ProviderCall[] = []
+      await run(
+        runbook,
+        Effect.gen(function* () {
+          const rb = yield* opened
+          const status = yield* rb.status("cloud")
+          const looked = calls.some(({ method }) => method === "detect")
+          if (signedIn) expect(status).not.toEqual(unsubmitted("config"))
+          else expect([status, looked]).toEqual([unsubmitted("config"), false])
+        }),
+        { database, calls },
+      )
+    }
+  })
+
+  it("keeps the files a block wrote as they are until the Submit", () =>
+    run(
+      [
+        ACCOUNT,
+        tag("Form", 'id="other"', [field("Zone", "a")]),
+        '<Writer id="write" inputsId={["config", "other"]} />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const files = yield* FileSystem
+        const settings = yield* SettingsStore
+        yield* settings.change({ autoAccept: true })
+        yield* rb.start("other")
+        yield* rb.start("write")
+        const at = `/work/${rb.session}/generated/Account.txt`
+        const text = files.readFile(at)
+        expect(yield* text).toBe("dev")
+        yield* rb.set("config", { Account: "prod" })
+        yield* rb.set("other", { Zone: "b" })
+        expect(yield* text).toBe("dev")
+        expect(yield* files.readFile(`/work/${rb.session}/generated/Zone.txt`)).toBe("a")
+        yield* rb.start("config")
+        yield* eventually(text, (now) => now === "prod")
+      }),
+    ))
+})
+
+describe("a step that reads a form with no Submit", () => {
+  it("runs with what is typed in a form inside it", () =>
+    run(
+      [`<Holds id="deploy">\n${tag("Form", 'id="own"', [field("Account", "dev")])}\n</Holds>`],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("own", { Account: "prod" })
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Account=prod"])
+      }),
+    ))
+
+  it("keeps what a form inside it held through a Reload of its default", () => {
+    const holding = (value: string) => [
+      `<Holds id="deploy">\n${tag("Form", 'id="own"', [field("Account", value)])}\n</Holds>`,
+    ]
+    return run(
+      holding("dev"),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.save(holding("test"))
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Account=dev"])
+      }),
+    )
+  })
+
+  it("doesn't wait in instruction mode, and does once the mode is off", () =>
+    run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const settings = yield* SettingsStore
+        yield* settings.change({ instructionMode: true })
+        yield* settle
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* settings.change({ instructionMode: false })
+        yield* settle
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+      }),
+    ))
+
+  it("doesn't wait where a runbook's test sets the values", () =>
+    run(
+      [ACCOUNT, DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Account=prod Note="])
+      }),
+      { formValues: "live" },
+    ))
+})

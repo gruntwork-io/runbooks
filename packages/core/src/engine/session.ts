@@ -289,8 +289,11 @@ import {
   readByForm,
   sameEntered,
   linkedFieldsOf,
+  isChanged,
   isReadable,
   isReadOnly,
+  isUntouched,
+  namesReadElsewhere,
   optionsWaitFor,
   fieldsReading,
   namesSecret,
@@ -860,10 +863,15 @@ const keptForm = ({ now, start, submit }: BlockForm, fresh: Form): BlockForm => 
   }
 }
 
-const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
+const reloadedRecord = (
+  before: Before,
+  fresh: Form | undefined,
+  hasSubmit = false,
+): BlockRecord => {
   const kept = before._tag === "Kept" ? before.record : undefined
   const had = before._tag === "New" ? undefined : before.record
   const values = had?.form?.now
+  const untouched = hasSubmit && had?.form?.submit.state === "never" && isUntouched(had.form.now)
   const fieldRenders = kept?.fieldRenders ?? new Map<string, FieldRenders>()
   giveTimeAgain(fieldRenders)
   return {
@@ -875,7 +883,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
         : kept?.form !== undefined
           ? keptForm(kept.form, fresh)
           : {
-              now: values === undefined ? fresh : reloadedValues(fresh, values),
+              now: values === undefined || untouched ? fresh : reloadedValues(fresh, values),
               start: fresh,
               submit: NEVER_SUBMITTED,
             },
@@ -3585,20 +3593,47 @@ const openSession = Effect.fnUntraced(function* (
 
   const readsLive = (index: number): boolean => instructionMode || submittedOrLive(index)
 
+  const unsubmittedReadBy = (slot: Slot): ReadonlyArray<Blocker> => {
+    if (instructionMode || ifClass(slot.node, "form") !== undefined) return []
+    const found: Blocker[] = []
+    const seen = new Set<number>()
+    const visit = (form: { readonly index: number; readonly id: BlockId }): void => {
+      const { index } = form
+      if (seen.has(index)) return
+      seen.add(index)
+      const now = formNowAt(index)
+      if (now === undefined) return
+      if (!submittedOrLive(index) && isChanged(now, formSourcesOf(index)))
+        found.push(
+          fieldErrors(now, formSourcesOf(index)).length > 0
+            ? { _tag: "WaitingFor", block: form.id, capability: "values" }
+            : { _tag: "Unsubmitted", block: form.id },
+        )
+      const read = readFormAt(index)
+      const from = runbook.slotAt.get(index)?.reads ?? []
+      if (read === undefined || from.length === 0) return
+      for (const name of namesReadElsewhere(read)) {
+        const owner = [...from]
+          .reverse()
+          .find(({ index: at }) => formNowAt(at)?.some(({ field }) => field.name === name))
+        if (owner !== undefined) visit(owner)
+      }
+    }
+    for (const read of slot.reads) visit(read)
+    return found
+  }
+
   const unsubmittedFor = (
     slot: Slot,
     origin: Origin,
   ): Extract<Refusal, { readonly _tag: "Blocked" }> | undefined => {
-    switch (origin) {
-      case "person":
-        return undefined
-      case "agent":
-        break
-    }
-    const form = slot.reads.find(({ index }) => !submittedOrLive(index))
-    return form === undefined
-      ? undefined
-      : { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: form.id, capability: "values" }] }
+    const neverSubmitted =
+      origin === "agent" ? slot.reads.find(({ index }) => !submittedOrLive(index)) : undefined
+    const by: ReadonlyArray<Blocker> =
+      neverSubmitted === undefined
+        ? unsubmittedReadBy(slot)
+        : [{ _tag: "WaitingFor", block: neverSubmitted.id, capability: "values" }]
+    return Arr.isReadonlyArrayNonEmpty(by) ? { _tag: "Blocked", by } : undefined
   }
 
   const isSatisfied = (
@@ -4137,7 +4172,10 @@ const openSession = Effect.fnUntraced(function* (
                 ? runPressOf(slot, slot.runnable.value)
                 : undefined,
             values: ifClass(slot.node, "form") === undefined ? undefined : submitPressOf(slot),
-            renderRefusal: late === undefined ? undefined : (notReady(slot) ?? late),
+            renderRefusal:
+              late === undefined
+                ? undefined
+                : (notReady(slot, origin === "agent" ? blockersOf(slot) : undefined) ?? late),
           }
         }
         const wait: WaitingRun = {
@@ -4198,10 +4236,21 @@ const openSession = Effect.fnUntraced(function* (
         : Effect.succeed(found.length > 0)
     })
 
+  const waitsOf = (slot: Slot): ReadonlyArray<Blocker> => {
+    const by = blockersOf(slot)
+    const named = new Set(by.flatMap((blocker) => ("block" in blocker ? [blocker.block] : [])))
+    return [
+      ...by,
+      ...unsubmittedReadBy(slot).filter(
+        (blocker) => !("block" in blocker && named.has(blocker.block)),
+      ),
+    ]
+  }
+
   const notReady = (
     slot: Slot,
+    by: ReadonlyArray<Blocker> = waitsOf(slot),
   ): Extract<BlockStatus, { readonly _tag: "Blocked" | "NeedsInput" }> | undefined => {
-    const by = blockersOf(slot)
     if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
     const fields = needsInput(slot.index)
     return fields.length > 0 ? { _tag: "NeedsInput", fields } : undefined
@@ -5082,7 +5131,7 @@ const openSession = Effect.fnUntraced(function* (
     if (inOnePass(() => hiddenAt(slot.index))) return { _tag: "Hidden" }
     if (keptDone(slot, statusOf(slot))) return { _tag: "AlreadyDone" }
     return (
-      notReady(slot) ??
+      notReady(slot, origin === "agent" ? blockersOf(slot) : undefined) ??
       stillRendering(slot) ??
       unsubmittedFor(slot, origin) ??
       reviewFor(slot, origin) ??
@@ -5459,6 +5508,14 @@ const openSession = Effect.fnUntraced(function* (
     if (world === "trusted" && credentials.comesBack(slot.index))
       return { _tag: "Done", outcome: "success" }
     const state = credentials.shown(slot.index, credentials.stateOf(slot.index))
+    const comingBack = credentials.comesBack(slot.index)
+    const unsubmitted = unsubmittedReadBy(slot)
+    if (
+      Arr.isReadonlyArrayNonEmpty(unsubmitted) &&
+      !comingBack &&
+      (state === undefined || state._tag === "SignedOut" || state._tag === "Found")
+    )
+      return { _tag: "Blocked", by: unsubmitted }
     if (state !== undefined) return credentialStatus(state)
     const request = credentialRequestOf(slot)
     if (Result.isSuccess(request)) return { _tag: "Idle" }
@@ -5669,6 +5726,7 @@ const openSession = Effect.fnUntraced(function* (
     )
       return undefined
     if (blockersOf(slot).length > 0) return undefined
+    if (!credentials.comesBack(index) && unsubmittedReadBy(slot).length > 0) return undefined
     const request = credentialRequestOf(slot)
     return Result.isSuccess(request) ? request.success : undefined
   }
@@ -8155,7 +8213,11 @@ const openSession = Effect.fnUntraced(function* (
           const nextRecords = read.document.blocks.map((node) => {
             const slot = taken.slotAt.get(node.index)
             const was = beforeOf(slot)
-            const made = reloadedRecord(was, read.forms.get(node.index))
+            const made = reloadedRecord(
+              was,
+              read.forms.get(node.index),
+              ifClass(node, "form") !== undefined && node.nestedIn === undefined,
+            )
             const held = was._tag === "New" ? undefined : was.record.form?.now
             if (slot !== undefined && made.form !== undefined && made.form.now !== held)
               formsChanged.push(slot)

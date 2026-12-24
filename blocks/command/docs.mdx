@@ -684,7 +684,7 @@ The variables a block named in `envFrom` gives aren't shown: a run gets them as 
 
 In [instruction mode](/intro/instruction-mode/), the block shows none of this but in an AI agent's request to run it: its instruction shows the `env` as `export` lines, then the script, to run by hand. See [Filling in values](/intro/instruction-mode/#filling-in-values).
 
-The view follows the forms the block reads. Until a form's first **Submit**, a run gets the form's starting values, and the view shows those. After it, a value you type shows at once. In instruction mode, which has no **Submit**, the instruction shows each value as you type it.
+The view follows the forms the block reads. Until a form's first **Submit**, a run gets the form's starting values, and the view shows those. Once you have changed one, the block waits until you submit the form or change it back. After the first **Submit**, a value you type shows at once. In instruction mode, which has no **Submit**, the instruction shows each value as you type it.
 
 **Run** runs what the view shows. If the view is drawn again between what you read and your click, the block doesn't run, even when the run reads the same. That happens when someone types in a form the block reads, the same value too, or when the block, or one it reads an output from, finishes a run, as on a second click after its own run. It says "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again." and shows the run as it is now. Click **Run** again to run that.
 

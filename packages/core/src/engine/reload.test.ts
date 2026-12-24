@@ -496,7 +496,13 @@ describe("a form's first Submit, across a reload", () => {
           _tag: "Shown",
           value: "ap-south-1",
         })
-        expect(yield* readOut).toEqual({ out: { _tag: "Shown", value: "eu-north-1" } })
+        const engine = yield* Engine
+        expect(
+          yield* engine.runBlock({ session: rb.view.session, block: blockId("read") }),
+        ).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [{ _tag: "Unsubmitted", block: blockId("form") }] },
+        })
       }),
       { scripts: { ...SCRIPTS, echo: echoesRegion } },
     ))

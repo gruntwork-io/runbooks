@@ -6,8 +6,9 @@ import { blocksOf } from "@runbooks/blocks-core/registry"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { type Constraints, CredentialProviders } from "@runbooks/core/credential/provider"
+import { type CredentialAction } from "@runbooks/core/credential/lifecycle"
 import { serveEngine } from "@runbooks/core/handlers"
-import { SubmitName } from "@runbooks/core/protocol"
+import { type BlockView, SubmitName } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { openTrusted } from "@runbooks/core/test-utils/credentialSession"
 import { heldRenders } from "@runbooks/core/test-utils/heldRenders"
@@ -21,6 +22,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential } from "@runbooks/core/test-utils/views"
 import * as fakes from "./fakes.ts"
 import * as inProcess from "./inProcess.ts"
 import * as registry from "./index.ts"
@@ -123,6 +125,41 @@ const notingPins = (pins: Array<Constraints["pins"]>) =>
     Layer.provide(withInProcess({ git: inProcess.git.faceValue }, fakeCredentialProviders(fakes))),
   )
 
+const served =
+  (
+    text: string,
+    renders: ReturnType<typeof heldRenders>,
+    providers: ReturnType<typeof notingPins>,
+    processEnvironment: Readonly<Record<string, string>> = {},
+  ) =>
+  <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    program.pipe(
+      Effect.provide(
+        serveEngine({
+          registry: { ...TOY_REGISTRY, ...registry },
+          appVersion: "0.31.0",
+          workingFolders: "/work",
+          stateFolders: "/state",
+          processEnvironment,
+        }),
+      ),
+      Effect.provide(providers),
+      Effect.provide(testSettingsStore()),
+      Effect.provide(renders.layer),
+      Effect.provide(makeTestGitClient()),
+      Effect.provide(makeTestGitHubClient()),
+      Effect.provide(makeTestGitLabClient()),
+      Effect.provide(testSessionStore()),
+      Effect.provide(makeTestSpawner()),
+      Effect.provide(
+        Layer.succeed(
+          FileSystem,
+          testFileSystem({ [RUNBOOK]: text }, ["/rb", "/state", "/state/s1"]),
+        ),
+      ),
+      Effect.provide(TestClock.layer()),
+    )
+
 interface Press {
   readonly fields: ReadonlyArray<ReadonlyArray<string>>
   readonly first: Readonly<Record<string, string>>
@@ -186,32 +223,7 @@ describe("a sign-in that reads a form, while the form's Submit waits", () => {
               const answered = yield* Fiber.join(submit)
               return { waited, early, answered, form: JSON.stringify(yield* view("cfg")) }
             }),
-          ).pipe(
-            Effect.provide(
-              serveEngine({
-                registry: { ...TOY_REGISTRY, ...registry },
-                appVersion: "0.31.0",
-                workingFolders: "/work",
-                stateFolders: "/state",
-                processEnvironment: {},
-              }),
-            ),
-            Effect.provide(notingPins(pins)),
-            Effect.provide(testSettingsStore()),
-            Effect.provide(renders.layer),
-            Effect.provide(makeTestGitClient()),
-            Effect.provide(makeTestGitHubClient()),
-            Effect.provide(makeTestGitLabClient()),
-            Effect.provide(testSessionStore()),
-            Effect.provide(makeTestSpawner()),
-            Effect.provide(
-              Layer.succeed(
-                FileSystem,
-                testFileSystem({ [RUNBOOK]: text }, ["/rb", "/state", "/state/s1"]),
-              ),
-            ),
-            Effect.provide(TestClock.layer()),
-          ),
+          ).pipe(served(text, renders, notingPins(pins))),
         )
         expect(found).toMatchObject({
           waited: true,
@@ -222,4 +234,136 @@ describe("a sign-in that reads a form, while the form's Submit waits", () => {
         expect(pins.map((each) => each[signIn.pin])).not.toContain(signIn.later)
         expect(pins.at(-1)?.[signIn.pin]).toBe(signIn.pressed)
       })
+})
+
+/** The sign-in method, and the pin and environment variables with which the fake finds a login. */
+const FOUND: Readonly<
+  Record<
+    SignIn["provider"],
+    {
+      readonly method: string
+      readonly pin: string
+      readonly environment: Readonly<Record<string, string>>
+    }
+  >
+> = {
+  aws: {
+    method: "credentials",
+    pin: "111111111111",
+    environment: {
+      AWS_ACCESS_KEY_ID: "ASIAFAKE0001",
+      AWS_SECRET_ACCESS_KEY: "fake-aws-role-0001",
+      AWS_SESSION_TOKEN: "fake-session-token",
+    },
+  },
+  google: {
+    method: "service_account",
+    pin: "fake-project-dev",
+    environment: { GOOGLE_OAUTH_ACCESS_TOKEN: "fake-google-access-0001" },
+  },
+  azure: {
+    method: "cli",
+    pin: "00000000-0000-0000-0000-0000000c0501",
+    environment: {
+      ARM_CLIENT_ID: "00000000-0000-0000-0000-0000000a9901",
+      ARM_CLIENT_SECRET: "fake-azure-secret-0001",
+      ARM_TENANT_ID: "00000000-0000-0000-0000-0000000c0501",
+    },
+  },
+  git: { method: "pat", pin: "github.com", environment: { GITHUB_TOKEN: "ghp_fake0001" } },
+}
+
+const unsubmittedRun = <A>(
+  signIn: SignIn,
+  attributes: string,
+  environment: Readonly<Record<string, string>>,
+  use: (on: {
+    readonly view: Effect.Effect<ReturnType<typeof asCredential<BlockView>>, unknown>
+    readonly enter: (pin: string) => Effect.Effect<unknown, unknown>
+    readonly submit: Effect.Effect<unknown, unknown>
+    readonly act: (action: CredentialAction) => Effect.Effect<unknown, unknown>
+  }) => Effect.Effect<A, unknown>,
+) => {
+  const start = FOUND[signIn.provider].pin
+  const reads = `${signIn.reads} ${attributes}`
+  const text = runbook({ ...signIn, reads }, [field("Pin", start)])
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, session, view } = yield* openTrusted(RUNBOOK)
+        const login = { session, block: blockId("login") }
+        const cfg = { session, block: blockId("cfg") }
+        yield* settle
+        return yield* use({
+          view: Effect.map(view("login"), (shown) => asCredential(shown)),
+          enter: (pin) =>
+            Effect.andThen(
+              client.SetValues({ ...cfg, values: { Pin: pin === "" ? start : pin } }),
+              settle,
+            ),
+          submit: Effect.andThen(client.RunBlock(cfg), settle),
+          act: (action) => Effect.tap(client.ActOnCredential({ ...login, action }), () => settle),
+        })
+      }),
+    ).pipe(served(text, heldRenders(), notingPins([]), environment)),
+  )
+}
+
+const HELD = { _tag: "Blocked", by: [{ _tag: "Unsubmitted", block: blockId("cfg") }] } as const
+const REFUSED = { _tag: "Refused", reason: HELD } as const
+
+describe("a sign-in that reads a form changed and never submitted", () => {
+  for (const signIn of SIGN_INS) {
+    const { method, environment } = FOUND[signIn.provider]
+    const signInNow: CredentialAction = { _tag: "SignIn", method, fields: {} }
+
+    it(`${signIn.provider} holds Sign in until the Submit`, async () => {
+      await unsubmittedRun(
+        signIn,
+        "detectCredentials={false}",
+        {},
+        ({ view, enter, submit, act }) =>
+          Effect.gen(function* () {
+            expect((yield* view).credential?._tag).toBe("SignedOut")
+            yield* enter(signIn.later)
+            expect((yield* view).status).toEqual(HELD)
+            expect(yield* act(signInNow)).toEqual(REFUSED)
+            yield* submit
+            expect((yield* view).status).not.toEqual(HELD)
+            expect(yield* act(signInNow)).not.toMatchObject({ _tag: "Refused" })
+          }),
+      )
+    })
+
+    it(`${signIn.provider} keeps the login it has while a value is typed`, async () => {
+      await unsubmittedRun(signIn, "", environment, ({ view, enter, act }) =>
+        Effect.gen(function* () {
+          if ((yield* view).credential?._tag === "Found") yield* act({ _tag: "Confirm" })
+          const made = yield* view
+          expect(["Ready", "ChoosingTarget"]).toContain(made.credential?._tag ?? "")
+          yield* enter(signIn.later)
+          const after = yield* view
+          expect([after.status, after.credential]).toEqual([made.status, made.credential])
+        }),
+      )
+    })
+  }
+
+  it("aws holds Confirm of a login it found, until the change is undone", async () => {
+    const aws = SIGN_INS.find(({ provider }) => provider === "aws")!
+    const environment = {
+      AWS_ACCESS_KEY_ID: "AKIAFAKE0001",
+      AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
+    }
+    await unsubmittedRun({ ...aws, reads: "" }, "", environment, ({ view, enter, act }) =>
+      Effect.gen(function* () {
+        expect((yield* view).credential?._tag).toBe("Found")
+        yield* enter(aws.later)
+        expect((yield* view).status).toEqual(HELD)
+        expect(yield* act({ _tag: "Confirm" })).toEqual(REFUSED)
+        yield* enter("")
+        expect(yield* act({ _tag: "Confirm" })).toEqual({ _tag: "Accepted" })
+      }),
+    )
+  })
 })

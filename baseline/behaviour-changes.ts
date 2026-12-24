@@ -19,6 +19,7 @@ export type BehaviourChange =
   | "agentTools"
   | "agentStops"
   | "unsubmittedReader"
+  | "stepWaitsForSubmit"
   | "requiredTitle"
   | "templateGenerate"
   | "localCheckout"
@@ -168,6 +169,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "An agent's run of a reader of an unsubmitted form answers needsReview, naming the form's fields",
     after: "It is Refused: Blocked, waiting for the form's values",
   },
+  stepWaitsForSubmit: {
+    before:
+      "A step that reads a form changed and never submitted runs with the values the form started with",
+    after: "It waits, naming the form, until the form is submitted or changed back",
+    unpinned:
+      "No baseline fixture or old e2e spec runs a step after typing in a form it reads with no Submit. packages/core/src/engine/unsubmittedForm.test.ts and e2e/inputs.spec.ts test the new behaviour.",
+  },
   requiredTitle: {
     before: 'Thirteen blocks default their title, such as <Finish>\'s "Finish this runbook"',
     after: "They require title; one without, or with a blank one, is a configuration error",
@@ -176,7 +184,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "A Template that generated renders again as an input changes, writing its files and removing the ones its earlier run wrote that it no longer gives",
     after:
-      "Generate, then changes: once generated, with Auto-accept on, the default, a person's change writes at once as before, and an AI agent's change, or every change with Auto-accept off, waits in the Files panel's Pending tab until the person accepts it. A file the person edited follows For a file you changed: by default it is written over, as before, or it is kept, or held in Pending for a choice",
+      "Generate, then changes: once generated, with Auto-accept on, the default, a person's change writes at once as before (in a form never submitted, at its Submit), and an AI agent's change, or every change with Auto-accept off, waits in the Files panel's Pending tab until the person accepts it. A file the person edited follows For a file you changed: by default it is written over, as before, or it is kept, or held in Pending for a choice",
   },
   localCheckout: {
     before: "GitClone's local checkout takes any folder, an absolute path included",

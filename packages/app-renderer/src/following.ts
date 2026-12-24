@@ -682,8 +682,8 @@ const waitsFor = (step: ReturnType<EngineClient["GetBlock"]>, forms: ReadonlyArr
         view.status?._tag === "Blocked" &&
         view.status.by.some(
           (blocker) =>
-            blocker._tag === "WaitingFor" &&
-            blocker.capability === "values" &&
+            (blocker._tag === "Unsubmitted" ||
+              (blocker._tag === "WaitingFor" && blocker.capability === "values")) &&
             forms.some(({ form }) => form === blocker.block),
         ),
     ),

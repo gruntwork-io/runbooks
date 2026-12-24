@@ -1283,6 +1283,52 @@ describe("a block's frame, as the engine has the block", () => {
     expect(foot(template, done, { log: warned })?.querySelector(".block-logs")).not.toBeNull()
   })
 
+  it("says which form's changes it waits for, and leads to the form", () => {
+    const unsubmitted = (block: string) => ({ _tag: "Unsubmitted", block })
+    const said = (by: ReadonlyArray<unknown>) => {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = page(
+        followingViews(view("deploy", { _tag: "Blocked", by })),
+        placed({ id: "deploy" }),
+        placed({ id: "config", class: "form" }),
+        placed({ id: "size", class: "form" }),
+        placed({ id: "owner", class: "form" }),
+      )
+      const waiting = box.querySelector("#runbook-block-deploy .block-blockers")
+      return {
+        lines: Array.from(waiting?.querySelectorAll("p, li") ?? [], (line) => line.textContent),
+        links: Array.from(waiting?.querySelectorAll("a") ?? [], (link) =>
+          link.getAttribute("href"),
+        ),
+      }
+    }
+
+    expect(said([unsubmitted("config")])).toEqual({
+      lines: ["config has changes that aren't submitted. Submit it first, or change it back."],
+      links: ["#runbook-block-config"],
+    })
+    expect(said([unsubmitted("config"), unsubmitted("size")])).toEqual({
+      lines: [
+        "These forms have changes that aren't submitted:",
+        "config",
+        "size",
+        "Submit them first, or change them back.",
+      ],
+      links: ["#runbook-block-config", "#runbook-block-size"],
+    })
+    expect(
+      said([{ _tag: "WaitingFor", block: "owner", capability: "values" }, unsubmitted("config")]),
+    ).toEqual({
+      lines: [
+        "Waiting for input values:",
+        "owner",
+        "Fill them in to run this block.",
+        "config has changes that aren't submitted. Submit it first, or change it back.",
+      ],
+      links: ["#runbook-block-owner", "#runbook-block-config"],
+    })
+  })
+
   it("says what a task waits for at its buttons, under its body", () => {
     const box = globalThis.document.createElement("div")
     box.innerHTML = page(
