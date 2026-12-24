@@ -117,8 +117,13 @@ const enteredText = (
   return held._tag === "Shown" && typeof held.value === "string" ? held.value : undefined
 }
 
+const EXAMPLE_PATHS: Readonly<Record<GitProvider, string>> = {
+  github: "org/repo",
+  gitlab: "group/project",
+}
+
 const placeholderOf = (forge: GitProvider, host: string): string =>
-  forge === "gitlab" ? `https://${host}/group/project.git` : `https://${host}/org/repo.git`
+  `https://${host}/${EXAMPLE_PATHS[forge]}.git`
 
 const seedOf = (url: string | undefined, host: string): string | undefined => {
   if (url === undefined || parseGitRemoteUrl(url)?.host !== host) return undefined

@@ -113,33 +113,46 @@ const locate = (p: GitPullRequestProps, { gitCredential, repository }: LookupInp
     return yield* locateIn(repository.value.path, provider, credential)
   })
 
+type ScopeHints = Readonly<Record<GitProvider, { readonly scopeHint?: string }>>
+
+const LABELS_SCOPE_HINTS: ScopeHints = {
+  github: {},
+  gitlab: {
+    scopeHint: " Its labels are read from GitLab's API, so the token needs the read_api scope.",
+  },
+}
+
+const REQUEST_SCOPE_HINTS: ScopeHints = {
+  github: {},
+  gitlab: {
+    scopeHint: " A merge request is read from GitLab's API, so the token needs the read_api scope.",
+  },
+}
+
 const failureText = (
   error: GitHubApiError | GitLabApiError,
   { provider, host, token }: Located,
-  gitlabScopeHint: string,
+  scopeHints: ScopeHints,
 ): Effect.Effect<string> =>
   Effect.map(Effect.serviceOption(SystemTrust), (trust) =>
     lookupFailureText(error, {
       at: `${GIT_PROVIDER_FACTS[provider].name} at ${host}`,
       secret: token,
       trust,
-      ...(provider === "gitlab" ? { scopeHint: gitlabScopeHint } : {}),
+      ...scopeHints[provider],
     }),
   )
 
 const forgeFailed =
-  (found: Located, gitlabScopeHint: string) => (error: GitHubApiError | GitLabApiError) =>
-    Effect.flatMap(failureText(error, found, gitlabScopeHint), (message) =>
+  (found: Located, scopeHints: ScopeHints) => (error: GitHubApiError | GitLabApiError) =>
+    Effect.flatMap(failureText(error, found, scopeHints), (message) =>
       Effect.fail(new LookupFailed({ message })),
     )
 
 const listed = (
   found: Located,
 ): Effect.Effect<ForgeLabels, LookupFailed, GitHubClient | GitLabClient> => {
-  const failed = forgeFailed(
-    found,
-    " Its labels are read from GitLab's API, so the token needs the read_api scope.",
-  )
+  const failed = forgeFailed(found, LABELS_SCOPE_HINTS)
   return found.provider === "github"
     ? Effect.flatMap(GitHubClient, (client) =>
         client.listLabels(found.token, found.owner, found.repo, found.host),
@@ -206,10 +219,7 @@ export const requestState = (
   found: Located,
   number: number,
 ): Effect.Effect<PullRequestState, LookupFailed, GitHubClient | GitLabClient> => {
-  const failed = forgeFailed(
-    found,
-    " A merge request is read from GitLab's API, so the token needs the read_api scope.",
-  )
+  const failed = forgeFailed(found, REQUEST_SCOPE_HINTS)
   const ref = { owner: found.owner, repo: found.repo, number }
   return found.provider === "github"
     ? Effect.flatMap(GitHubClient, (client) =>

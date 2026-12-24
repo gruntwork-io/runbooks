@@ -55,6 +55,11 @@ const WORDS = {
   },
 } as const satisfies Record<GitProvider, Record<string, string>>
 
+const ICONS = { github: GitHubIcon, gitlab: GitLabIcon } as const satisfies Record<
+  GitProvider,
+  unknown
+>
+
 const insideOwner = (path: string, owner: Owner | undefined): string =>
   owner !== undefined && path.toLowerCase().startsWith(`${owner.path.toLowerCase()}/`)
     ? path.slice(owner.path.length + 1)
@@ -305,7 +310,7 @@ export function RepositoryBrowser({
     onRef(name)
   }
 
-  const Icon = forge === "github" ? GitHubIcon : GitLabIcon
+  const Icon = ICONS[forge]
   const chosen = listedRepositories.find(
     (each) => each.path.toLowerCase() === repository.toLowerCase(),
   )

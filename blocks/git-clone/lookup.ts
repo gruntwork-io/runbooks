@@ -46,6 +46,13 @@ const accountOf = (
       )
 }
 
+const SCOPE_HINTS: Readonly<Record<GitProvider, { readonly scopeHint?: string }>> = {
+  github: {},
+  gitlab: {
+    scopeHint: " Its browser reads GitLab's API, so the token needs the read_api scope.",
+  },
+}
+
 const failureText = (
   error: GitHubApiError | GitLabApiError,
   { forge, shown, token }: Account,
@@ -55,9 +62,7 @@ const failureText = (
       at: `${GIT_PROVIDER_FACTS[forge].name} at ${shown}`,
       secret: Redacted.value(token),
       trust,
-      ...(forge === "gitlab"
-        ? { scopeHint: " Its browser reads GitLab's API, so the token needs the read_api scope." }
-        : {}),
+      ...SCOPE_HINTS[forge],
     }),
   )
 
