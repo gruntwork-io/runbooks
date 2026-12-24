@@ -215,6 +215,135 @@ const later = () =>
   )
 const repeat = (key: string) => fireEvent.keyDown(document.activeElement!, { key, repeat: true })
 
+describe("a press beside the kit's menu", () => {
+  const cover = () => document.querySelector('[data-slot="dropdown-menu-cover"]')
+  const drawn = () => document.querySelector("[data-radix-menu-content]")!
+  const opened = async () => {
+    render(<Menu chosen={[]} />)
+    await userEvent.click(trigger())
+    await later()
+  }
+  const pressCover = () => {
+    fireEvent.pointerDown(cover()!, { button: 0, buttons: 1 })
+    return fireEvent.mouseDown(cover()!, { detail: 1 })
+  }
+
+  it("lies on something over the window, which stays until the press is over", async () => {
+    await opened()
+    expect(pressCover()).toBe(false)
+    expect(expanded()).toBe("false")
+    fadeEnds(drawn())
+    expect(cover()).not.toBeNull()
+    fireEvent.pointerUp(cover()!)
+    fireEvent.mouseUp(cover()!, { detail: 1 })
+    fireEvent.click(cover()!, { detail: 1 })
+    expect(cover()).toBeNull()
+    await later()
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it("lets nothing stay over the window when its click, or its end, is never heard", async () => {
+    for (const end of [
+      () => fireEvent.pointerUp(cover()!),
+      () => fireEvent.pointerCancel(cover()!),
+      () => fireEvent.pointerMove(cover()!, { buttons: 0 }),
+    ]) {
+      await opened()
+      pressCover()
+      fireEvent.pointerMove(cover()!, { buttons: 1 })
+      expect(cover()).not.toBeNull()
+      end()
+      await later()
+      expect(cover()).toBeNull()
+      cleanup()
+    }
+  })
+
+  it("asks for no menu of the system, and ends a tap before its click", async () => {
+    await opened()
+    expect(fireEvent.contextMenu(cover()!)).toBe(false)
+    expect(fireEvent.touchEnd(cover()!)).toBe(false)
+  })
+
+  it("holds back its second click", async () => {
+    await opened()
+    pressCover()
+    fireEvent.click(cover()!, { detail: 1 })
+    let pressed = 0
+    screen.getByRole("button", { name: "Elsewhere" }).addEventListener("click", () => pressed++)
+    const press = (detail: number) => {
+      const button = screen.getByRole("button", { name: "Elsewhere" })
+      for (const send of [fireEvent.mouseDown, fireEvent.mouseUp, fireEvent.click])
+        send(button, { detail })
+    }
+    press(2)
+    expect(pressed).toBe(0)
+    press(1)
+    expect(pressed).toBe(1)
+  })
+
+  it("leaves the focus with what took it while the menu faded out", async () => {
+    await opened()
+    pressCover()
+    fireEvent.click(cover()!, { detail: 1 })
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" })
+    act(() => elsewhere.focus())
+    fadeEnds(drawn())
+    await later()
+    expect(document.activeElement).toBe(elsewhere)
+  })
+
+  it("finds nothing over the window once a key or a choice has closed the menu, or its owner has gone", async () => {
+    await opened()
+    await userEvent.keyboard("{Escape}")
+    expect(fading()).not.toBeNull()
+    expect(cover()).toBeNull()
+    cleanup()
+    await opened()
+    await userEvent.click(screen.getByRole("menuitem", { name: "Raw" }))
+    expect(cover()).toBeNull()
+    cleanup()
+    await opened()
+    expect(cover()).not.toBeNull()
+    cleanup()
+    expect(cover()).toBeNull()
+  })
+
+  it("finds it under the menu, also when that opens again while it fades out", async () => {
+    await opened()
+    const menu = drawn()
+    const under = () =>
+      Boolean(cover()!.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(under()).toBe(true)
+    await userEvent.keyboard("{Escape}")
+    await userEvent.click(trigger())
+    expect(expanded()).toBe("true")
+    expect(drawn()).toBe(menu)
+    expect(under()).toBe(true)
+  })
+
+  it("closes a menu that its caller opens and closes", async () => {
+    const asked: Array<boolean> = []
+    const shown = (open: boolean) => (
+      <DropdownMenu modal={false} open={open} onOpenChange={(next) => asked.push(next)}>
+        <DropdownMenuTrigger>Download</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>Raw</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
+    const { rerender } = render(shown(false))
+    expect(cover()).toBeNull()
+    rerender(shown(true))
+    await later()
+    pressCover()
+    expect(asked).toEqual([false])
+    fireEvent.click(cover()!, { detail: 1 })
+    rerender(shown(false))
+    expect(cover()).toBeNull()
+  })
+})
+
 describe("a key held down on the kit's menu", () => {
   // A new press ends the guard an earlier test left on the window.
   beforeEach(() => void fireEvent.keyDown(document.body, { key: "a" }))

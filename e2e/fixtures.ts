@@ -355,9 +355,11 @@ export async function contentsPanel(page: Page): Promise<Locator> {
   const button = page
     .getByRole("navigation", { name: "Chapters", exact: true })
     .getByRole("button", { name: "Contents" })
-  await expect(panel.or(button).first()).toBeVisible()
-  if (!(await panel.isVisible())) await button.click()
-  await expect(panel).toBeVisible()
+  // A window on its way to a new width can bring the panel and take the button away.
+  await expect(async () => {
+    if (!(await panel.isVisible())) await button.click({ timeout: 2_000 })
+    await expect(panel).toBeVisible({ timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
   return panel
 }
 
@@ -598,15 +600,37 @@ export async function dragBy(page: Page, handle: Locator, dx: number): Promise<v
 }
 
 /**
- * Points at a row in several moves, as a hand does. Lists and menus skip a move that reports no
- * movement, as a window's first one does, and the first after another worker's window opened on top.
+ * Points at a row in several moves, as a hand does: lists and menus skip one that reports no movement,
+ * as the first does after the pointer left the window. Another worker's window that opens or closes on
+ * CI's X screen takes the pointer at any moment. Only then does this point again when `holds` fails.
  */
-export async function pointAt(row: Locator): Promise<void> {
+export async function pointAt(row: Locator, holds: () => Promise<void>): Promise<void> {
+  const page = row.page()
   await row.hover()
   const box = await row.boundingBox()
   if (!box) throw new Error("The row isn't on screen")
-  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
-  await row.page().mouse.move(x + 8, y, { steps: 4 })
+  const pointer = await page.evaluateHandle(({ x, y, width, height }) => {
+    const seen = { taken: false }
+    const take = () => {
+      seen.taken = true
+    }
+    document.documentElement.addEventListener("pointerleave", take)
+    document.addEventListener(
+      "pointermove",
+      ({ clientX, clientY }) => {
+        if (clientX < x || clientX > x + width || clientY < y || clientY > y + height) take()
+      },
+      { capture: true },
+    )
+    return seen
+  }, box)
+  await page.mouse.move(box.x + box.width / 2 + 8, box.y + box.height / 2, { steps: 4 })
+  try {
+    await holds()
+  } catch (error) {
+    if (!(await pointer.evaluate(({ taken }) => taken))) throw error
+    await pointAt(row, holds)
+  }
 }
 
 export function patchedTestdata(
