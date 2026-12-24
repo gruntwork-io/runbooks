@@ -2091,6 +2091,39 @@ describe("reloading a session's runbook", () => {
       },
     ))
 
+  it("goes by the files a block had at the last reload: a run of a changed file starts over once the file is put back, and resumes with the file it ran", async () => {
+    const database = memorySessionDatabase()
+    const runbook = '<Run id="deploy" command="kept" path="deploy.sh" outputs={["out"]} />'
+    const [first, second] = ["echo first\n", "echo second\n"]
+    await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.write("/rb/deploy.sh", second)
+        expect(yield* rb.reload).toEqual({ _tag: "Reloaded" })
+        yield* rb.run("deploy")
+        yield* rb.write("/rb/deploy.sh", first)
+        expect(yield* rb.reload).toEqual({ _tag: "Reloaded" })
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* rb.write("/rb/deploy.sh", second)
+        yield* rb.reload
+        yield* rb.run("deploy")
+        yield* rb.close
+      }),
+      { scripts: SCRIPTS, database, files: { "/rb/deploy.sh": first } },
+    )
+    await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect(rb.view.resumed?.problems).toEqual([{ _tag: "RunbookChanged", blocks: [] }])
+        expect(yield* rb.status("deploy")).toEqual(DONE)
+      }),
+      { scripts: SCRIPTS, database, files: { "/rb/deploy.sh": second } },
+    )
+  })
+
   it("saves what its blocks hold against the new runbook, and not trust: opening the runbook again resumes the runs, and asks for trust", async () => {
     const database = memorySessionDatabase()
     const opening = runbookOf(

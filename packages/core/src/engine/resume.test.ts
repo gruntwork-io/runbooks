@@ -951,34 +951,6 @@ describe("resuming a session", () => {
     expect(resumed).toEqual({ where: "display", zone: { zone: { _tag: "Shown", value: "a" } } })
   })
 
-  it("keeps the run of a block whose script changed before a reload, when it ran after that", async () => {
-    const on = machine('<Run id="deploy" command="deploy" path="deploy.sh" />', {
-      "/rb/deploy.sh": "echo 1",
-    })
-    await start(
-      on,
-      Effect.gen(function* () {
-        const engine = yield* Engine
-        const rb = yield* open
-        const { session } = rb.view
-        on.files["/rb/deploy.sh"] = "echo 2"
-        expect(yield* (yield* RunbookReloads).reload(session, "read")).toEqual({ _tag: "Reloaded" })
-        const { trust } = yield* engine.getSession({ session })
-        yield* engine.trustSession({ session, hash: trust.hash })
-        yield* rb.run("deploy")
-      }),
-    )
-    const resumed = await start(
-      on,
-      Effect.gen(function* () {
-        const rb = yield* open
-        return { problems: rb.view.resumed?.problems, deploy: yield* rb.status("deploy") }
-      }),
-    )
-    expect(resumed.problems).toEqual([])
-    expect(resumed.deploy).toEqual({ _tag: "Done", outcome: "success" })
-  })
-
   it("drops the run of a block whose script changed, and the session's trust; the other blocks keep theirs", async () => {
     const on = machine(
       `<Run id="deploy" command="deploy" path="deploy.sh" />\n\n<Run id="check" command="deploy" />`,
