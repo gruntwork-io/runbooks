@@ -5,6 +5,7 @@ import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import { isNoOrigin } from "@runbooks/core/domain/git/failure"
 import type { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
 import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
+import { forgeClientFor } from "@runbooks/core/domain/vcs/forgeClient"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { ForgeLabels, PullRequestState } from "@runbooks/core/services/ForgeClient"
 import { GitClient } from "@runbooks/core/services/GitClient"
@@ -153,13 +154,9 @@ const listed = (
   found: Located,
 ): Effect.Effect<ForgeLabels, LookupFailed, GitHubClient | GitLabClient> => {
   const failed = forgeFailed(found, LABELS_SCOPE_HINTS)
-  return found.provider === "github"
-    ? Effect.flatMap(GitHubClient, (client) =>
-        client.listLabels(found.token, found.owner, found.repo, found.host),
-      ).pipe(Effect.catch(failed))
-    : Effect.flatMap(GitLabClient, (client) =>
-        client.listLabels(found.token, found.owner, found.repo, found.host),
-      ).pipe(Effect.catch(failed))
+  return Effect.flatMap(forgeClientFor(found.provider), (client) =>
+    client.listLabels(found.token, found.owner, found.repo, found.host),
+  ).pipe(Effect.catch(failed))
 }
 
 const byName = Order.combine(
@@ -221,13 +218,9 @@ export const requestState = (
 ): Effect.Effect<PullRequestState, LookupFailed, GitHubClient | GitLabClient> => {
   const failed = forgeFailed(found, REQUEST_SCOPE_HINTS)
   const ref = { owner: found.owner, repo: found.repo, number }
-  return found.provider === "github"
-    ? Effect.flatMap(GitHubClient, (client) =>
-        client.pullRequestState(found.token, ref, found.host),
-      ).pipe(Effect.catch(failed))
-    : Effect.flatMap(GitLabClient, (client) =>
-        client.pullRequestState(found.token, ref, found.host),
-      ).pipe(Effect.catch(failed))
+  return Effect.flatMap(forgeClientFor(found.provider), (client) =>
+    client.pullRequestState(found.token, ref, found.host),
+  ).pipe(Effect.catch(failed))
 }
 
 const stateOf = (

@@ -106,32 +106,39 @@ const ownHost = (provider: GitProvider, host: string | undefined): string | unde
 const createSteps = (provider: GitProvider, host: string | undefined): string => {
   const origin = originOf(provider, host)
   const link = (url: string) => `[${url.replace(/^https?:\/\//, "")}](${url})`
-  if (provider === "gitlab")
-    return `1. Create a personal access token: ${link(`${origin}/-/user_settings/personal_access_tokens`)}
+  switch (provider) {
+    case "gitlab":
+      return `1. Create a personal access token: ${link(`${origin}/-/user_settings/personal_access_tokens`)}
 2. Select scopes: choose \`api\` for full access, or \`read_repository\` and \`write_repository\` for clone and push only.
 3. Create and copy the token, and paste it above. GitLab personal access tokens start with \`glpat-\`.`
-  if (host !== undefined && githubHostKind(host) === "ghes")
-    return `1. Create a personal access token: ${link(`${origin}/settings/tokens/new`)}
+    case "github":
+      if (host !== undefined && githubHostKind(host) === "ghes")
+        return `1. Create a personal access token: ${link(`${origin}/settings/tokens/new`)}
 2. Select scopes: choose \`repo\` (clone, push, and pull requests).
 3. Generate and copy the token, and paste it above. Classic tokens start with \`ghp_\`.`
-  return `1. Create a fine-grained token: ${link(`${origin}/settings/personal-access-tokens/new`)}
+      return `1. Create a fine-grained token: ${link(`${origin}/settings/personal-access-tokens/new`)}
 2. Set repository access: select "Only select repositories" and choose the repos you need, or "All repositories" for broader access.
 3. Grant these permissions:
    - **Contents**: Read and write (for clone/push)
    - **Pull requests**: Read and write (for creating PRs)
    - **Metadata**: Read-only (required, usually auto-selected)
 4. Generate and copy the token, and paste it above. Fine-grained tokens start with \`github_pat_\`.`
+  }
 }
 
 const tokenVariables = (provider: GitProvider, host: string | undefined): string => {
   const own = ownHost(provider, host)
-  if (provider === "gitlab")
-    return own === undefined
-      ? "Set `GITLAB_TOKEN` to your GitLab access token."
-      : `Set \`GITLAB_TOKEN\` to your access token there, and \`GITLAB_HOST\` to \`${own}\`.`
-  if (own === undefined) return "Set `GITHUB_TOKEN` to your GitHub access token."
-  const variable = githubHostKind(own) === "ghes" ? "GH_ENTERPRISE_TOKEN" : "GITHUB_TOKEN"
-  return `Set \`${variable}\` to your access token there, and \`GH_HOST\` to \`${own}\`.`
+  switch (provider) {
+    case "gitlab":
+      return own === undefined
+        ? "Set `GITLAB_TOKEN` to your GitLab access token."
+        : `Set \`GITLAB_TOKEN\` to your access token there, and \`GITLAB_HOST\` to \`${own}\`.`
+    case "github": {
+      if (own === undefined) return "Set `GITHUB_TOKEN` to your GitHub access token."
+      const variable = githubHostKind(own) === "ghes" ? "GH_ENTERPRISE_TOKEN" : "GITHUB_TOKEN"
+      return `Set \`${variable}\` to your access token there, and \`GH_HOST\` to \`${own}\`.`
+    }
+  }
 }
 
 const loginCommand = (provider: GitProvider, host: string | undefined): string => {
@@ -653,6 +660,30 @@ export const gitCredential = (
   return Option.none()
 }
 
+const loginSteps = (
+  provider: GitProvider,
+  host: string | undefined,
+  at: string,
+): ReadonlyArray<InstructionStep> => {
+  switch (provider) {
+    case "github":
+      return []
+    case "gitlab": {
+      const glabHost = host === undefined ? undefined : tryNormalizeGitLabHost(host)
+      return [
+        {
+          kind: "code",
+          language: "bash",
+          code:
+            glabHost === undefined || at === "" || !isSafeShellWord(glabHost)
+              ? "glab auth login"
+              : `glab auth login --hostname ${shellWord(glabHost)}`,
+        },
+      ]
+    }
+  }
+}
+
 export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => {
   const provider = startOf(p)
   if (provider === undefined)
@@ -671,7 +702,6 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
     host === undefined || host === DEFAULT_GITHUB_HOST || host === DEFAULT_GITLAB_BASE_URL
       ? ""
       : ` at ${inlineCode(host)}`
-  const glabHost = host === undefined ? undefined : tryNormalizeGitLabHost(host)
   const shownScopes = scopes.flatMap((scope) => pastedCode(scope) ?? [])
   const scopeWhy = scopes.flatMap((scope) => unsafeShellWord(scope) ?? [])[0]
   return [
@@ -691,18 +721,7 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
             ].join(" "),
           },
         ]),
-    ...(provider === "gitlab"
-      ? [
-          {
-            kind: "code" as const,
-            language: "bash",
-            code:
-              glabHost === undefined || at === "" || !isSafeShellWord(glabHost)
-                ? "glab auth login"
-                : `glab auth login --hostname ${shellWord(glabHost)}`,
-          },
-        ]
-      : []),
+    ...loginSteps(provider, host, at),
   ]
 }
 

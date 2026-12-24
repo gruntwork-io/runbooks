@@ -386,24 +386,33 @@ const githubIds = (
   auth: CloneAuth | undefined,
 ): Effect.Effect<ReadonlyArray<Event>, never, GitHubClient> => {
   const named = gitRemoteOwnerRepo(url)
-  if (auth === undefined || auth.provider !== "github" || named === undefined)
-    return Effect.succeed([])
-  return Effect.gen(function* () {
-    const github = yield* GitHubClient
-    const { id, ownerId } = yield* github.getRepo(auth.token, named.owner, named.repo, auth.host)
-    return [
-      { _tag: "Output", key: "org_id", value: String(ownerId) },
-      { _tag: "Output", key: "repo_id", value: String(id) },
-    ] satisfies ReadonlyArray<Event>
-  }).pipe(
-    Effect.catch((error) =>
-      Effect.succeed([
-        log(
-          `GitHub didn't give the ids of this repository, so org_id and repo_id are not given: ${quoted(error.message, auth.token)}`,
+  if (auth === undefined || named === undefined) return Effect.succeed([])
+  switch (auth.provider) {
+    case "gitlab":
+      return Effect.succeed([])
+    case "github":
+      return Effect.gen(function* () {
+        const github = yield* GitHubClient
+        const { id, ownerId } = yield* github.getRepo(
+          auth.token,
+          named.owner,
+          named.repo,
+          auth.host,
+        )
+        return [
+          { _tag: "Output", key: "org_id", value: String(ownerId) },
+          { _tag: "Output", key: "repo_id", value: String(id) },
+        ] satisfies ReadonlyArray<Event>
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.succeed([
+            log(
+              `GitHub didn't give the ids of this repository, so org_id and repo_id are not given: ${quoted(error.message, auth.token)}`,
+            ),
+          ]),
         ),
-      ]),
-    ),
-  )
+      )
+  }
 }
 
 const githubIdsOf = (

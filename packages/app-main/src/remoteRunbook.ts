@@ -38,26 +38,33 @@ export function authHintForHost(
   }
   if (!isSafeShellWord(lower)) return undefined
   const word = shellWord(lower)
-  if (provider === "github" || (provider === undefined && isGitHubHost(lower))) {
-    return {
-      envRemedy:
-        githubHostKind(lower) === "ghes"
-          ? `GH_ENTERPRISE_TOKEN and GH_HOST=${word}`
-          : `GITHUB_TOKEN and GH_HOST=${word}`,
-      cliCmd: `gh auth login --hostname ${word}`,
-      installNote: github,
+  const forge =
+    provider ?? (isGitHubHost(lower) ? "github" : isGitLabHost(lower) ? "gitlab" : undefined)
+  switch (forge) {
+    case "github":
+      return {
+        envRemedy:
+          githubHostKind(lower) === "ghes"
+            ? `GH_ENTERPRISE_TOKEN and GH_HOST=${word}`
+            : `GITHUB_TOKEN and GH_HOST=${word}`,
+        cliCmd: `gh auth login --hostname ${word}`,
+        installNote: github,
+      }
+    case "gitlab":
+      return lower === "gitlab.com"
+        ? { envRemedy: "GITLAB_TOKEN", cliCmd: "glab auth login", installNote: gitlab }
+        : {
+            envRemedy: `GITLAB_TOKEN and GITLAB_HOST=${word}`,
+            cliCmd: `glab auth login --hostname ${word}`,
+            installNote: gitlab,
+          }
+    case undefined:
+      return undefined
+    default: {
+      const unhandled: never = forge
+      return unhandled
     }
   }
-  if (provider === "gitlab" || isGitLabHost(lower)) {
-    return lower === "gitlab.com"
-      ? { envRemedy: "GITLAB_TOKEN", cliCmd: "glab auth login", installNote: gitlab }
-      : {
-          envRemedy: `GITLAB_TOKEN and GITLAB_HOST=${word}`,
-          cliCmd: `glab auth login --hostname ${word}`,
-          installNote: gitlab,
-        }
-  }
-  return undefined
 }
 
 export interface ClassifiedCloneError {

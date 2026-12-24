@@ -56,13 +56,21 @@ export const tokenForHost = (
     const env = yield* (yield* Environment).getAll()
     const held = (token: string | undefined) =>
       token === undefined ? undefined : Redacted.make(token)
-    if (provider === "github")
-      return held(
-        githubEnvCredentialForHost(name, env)?.token ??
-          (yield* detectCliCredentials(name).pipe(Effect.orElseSucceed(() => undefined))),
-      )
-    const written = mayAutoSendEnvToken(name, env) ? yield* detectEnvCredentials() : undefined
-    if (written !== undefined) return held(written.token)
-    const read = yield* readGlabTokenForHost(name)
-    return read.kind === "token" ? held(read.token) : undefined
+    switch (provider) {
+      case "github":
+        return held(
+          githubEnvCredentialForHost(name, env)?.token ??
+            (yield* detectCliCredentials(name).pipe(Effect.orElseSucceed(() => undefined))),
+        )
+      case "gitlab": {
+        const written = mayAutoSendEnvToken(name, env) ? yield* detectEnvCredentials() : undefined
+        if (written !== undefined) return held(written.token)
+        const read = yield* readGlabTokenForHost(name)
+        return read.kind === "token" ? held(read.token) : undefined
+      }
+      default: {
+        const unhandled: never = provider
+        return unhandled
+      }
+    }
   })

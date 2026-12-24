@@ -348,6 +348,24 @@ const notAdopted = (
   return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${GIT_PROVIDER_FACTS[provider].name} said: ${reasonOf(error, secret)})`
 }
 
+const openRequest = (
+  provider: GitProvider,
+  token: string,
+  params: CreatePullRequestParams,
+  progress: (line: string) => void,
+): Effect.Effect<
+  OpenedPullRequest,
+  OpenError,
+  GitClient | GitHubClient | GitLabClient | FileSystem
+> => {
+  switch (provider) {
+    case "github":
+      return createPullRequest(token, params, progress)
+    case "gitlab":
+      return createMergeRequest(token, params, progress)
+  }
+}
+
 const pullRequest = (
   p: GitPullRequestProps,
   input: PullRequestInput,
@@ -488,14 +506,7 @@ const pullRequest = (
     const trust = yield* Effect.serviceOption(SystemTrust)
     const unsecret = (text: string) => redactSecrets(text, [credential.token, ...held])
     const progress = (line: string) => say(unsecret(line))
-    const opened: Effect.Effect<
-      OpenedPullRequest,
-      OpenError,
-      GitClient | GitHubClient | GitLabClient | FileSystem
-    > =
-      provider === "github"
-        ? createPullRequest(credential.token, params, progress)
-        : createMergeRequest(credential.token, params, progress)
+    const opened = openRequest(provider, credential.token, params, progress)
     return yield* opened.pipe(
       Effect.map((request): ReadonlyArray<Event> => {
         const url = unsecret(request.url)

@@ -315,6 +315,68 @@ const typedHostOf = (
   return { host }
 }
 
+const environmentHosts = (
+  provider: GitProvider,
+  environment: Readonly<Record<string, string>>,
+): { readonly hosts: ReadonlyArray<string | undefined>; readonly named: string | undefined } => {
+  switch (provider) {
+    case "github": {
+      const bindings = githubEnvBindings(environment)
+      const named = configuredGhHost(environment)
+      return {
+        hosts: [bindings.standard, bindings.enterprise],
+        named: named === undefined ? undefined : normalizeHost(provider, named),
+      }
+    }
+    case "gitlab": {
+      const tokenHost = envTokenHost(environment)
+      const named = configuredEnvHost(environment)
+      const bare = named === undefined ? undefined : tryNormalizeGitLabHost(named)
+      return {
+        hosts: [tokenHost === undefined ? undefined : hostToBaseUrl(tokenHost)],
+        named: bare === undefined ? undefined : hostToBaseUrl(bare),
+      }
+    }
+  }
+}
+
+const valuesOf = (
+  current: Login,
+  value: (
+    name: string,
+    text: string | Redacted.Redacted<string>,
+    sensitive: boolean,
+    to: CredentialValue["to"],
+  ) => CredentialValue,
+  user: (name: string) => ReadonlyArray<CredentialValue>,
+): ReadonlyArray<CredentialValue> => {
+  switch (current.provider) {
+    case "github":
+      return [
+        value("GITHUB_TOKEN", current.token, true, ["env"]),
+        ...user("GITHUB_USER"),
+        value("GITHUB_HOST", current.host, false, ["env", "output"]),
+        value("GH_HOST", current.host, false, ["env"]),
+        ...(githubHostKind(current.host) === "ghes"
+          ? [value("GH_ENTERPRISE_TOKEN", current.token, true, ["env"])]
+          : []),
+      ]
+    case "gitlab":
+      return [
+        value("GITLAB_TOKEN", current.token, true, ["env"]),
+        ...user("GITLAB_USER"),
+        value(
+          "GITLAB_HOST",
+          current.host.startsWith("https://")
+            ? (tryNormalizeGitLabHost(current.host) ?? current.host)
+            : current.host,
+          false,
+          ["env", "output"],
+        ),
+      ]
+  }
+}
+
 export const makeGitProvider =
   (services: GitAuthServices): InProcessProvider =>
   (config: ProviderConfig) =>
@@ -472,44 +534,62 @@ export const makeGitProvider =
         prefix: EnvPrefix | "",
         host: string | undefined,
       ): ReadonlyArray<Candidate> => {
-        if (provider === "github") {
-          if (
-            services.runbooksGithubToken &&
-            prefix === "" &&
-            (host ?? DEFAULT_GITHUB_HOST) === DEFAULT_GITHUB_HOST
-          ) {
-            const token = given(environment[RUNBOOKS_GITHUB_TOKEN])
-            if (token !== undefined)
-              return [
+        switch (provider) {
+          case "github":
+            return githubFromEnv(provider, prefix, host)
+          case "gitlab":
+            return gitlabFromEnv(provider, prefix, host)
+        }
+      }
+
+      const githubFromEnv = (
+        provider: GitProvider,
+        prefix: EnvPrefix | "",
+        host: string | undefined,
+      ): ReadonlyArray<Candidate> => {
+        if (
+          services.runbooksGithubToken &&
+          prefix === "" &&
+          (host ?? DEFAULT_GITHUB_HOST) === DEFAULT_GITHUB_HOST
+        ) {
+          const token = given(environment[RUNBOOKS_GITHUB_TOKEN])
+          if (token !== undefined)
+            return [
+              {
+                provider,
+                host: DEFAULT_GITHUB_HOST,
+                token: Redacted.make(token),
+                method: "env",
+                unnamed: `the token in ${RUNBOOKS_GITHUB_TOKEN}`,
+              },
+            ]
+        }
+        const bindings = githubEnvBindings(environment, prefix)
+        const hosts =
+          host === undefined
+            ? [bindings.standard, bindings.enterprise].flatMap((each) => each ?? [])
+            : [host]
+        return hosts.flatMap((each) => {
+          const found = githubEnvCredentialForHost(each, environment, prefix)
+          return found === undefined
+            ? []
+            : [
                 {
                   provider,
-                  host: DEFAULT_GITHUB_HOST,
-                  token: Redacted.make(token),
+                  host: each,
+                  token: Redacted.make(found.token),
                   method: "env",
-                  unnamed: `the token in ${RUNBOOKS_GITHUB_TOKEN}`,
+                  unnamed: `the token in ${found.envVar}`,
                 },
               ]
-          }
-          const bindings = githubEnvBindings(environment, prefix)
-          const hosts =
-            host === undefined
-              ? [bindings.standard, bindings.enterprise].flatMap((each) => each ?? [])
-              : [host]
-          return hosts.flatMap((each) => {
-            const found = githubEnvCredentialForHost(each, environment, prefix)
-            return found === undefined
-              ? []
-              : [
-                  {
-                    provider,
-                    host: each,
-                    token: Redacted.make(found.token),
-                    method: "env",
-                    unnamed: `the token in ${found.envVar}`,
-                  },
-                ]
-          })
-        }
+        })
+      }
+
+      const gitlabFromEnv = (
+        provider: GitProvider,
+        prefix: EnvPrefix | "",
+        host: string | undefined,
+      ): ReadonlyArray<Candidate> => {
         const names =
           prefix === ""
             ? GITLAB_TOKEN_ENV_VARS
@@ -541,12 +621,27 @@ export const makeGitProvider =
           return [...new Set(hosts)]
         })
 
+      const cliHostFor = (
+        provider: GitProvider,
+        host: string,
+      ): Effect.Effect<string | undefined> => {
+        switch (provider) {
+          case "github":
+            return Effect.succeed(host)
+          case "gitlab": {
+            const bare = tryNormalizeGitLabHost(host)
+            if (bare === undefined) return Effect.succeed(undefined)
+            return Effect.map(services.glabMaySend(host, bare, environment), (may) =>
+              may ? bare : undefined,
+            )
+          }
+        }
+      }
+
       const fromCli = (provider: GitProvider, host: string) =>
         Effect.gen(function* () {
-          const cliHost = provider === "github" ? host : tryNormalizeGitLabHost(host)
+          const cliHost = yield* cliHostFor(provider, host)
           if (cliHost === undefined) return Option.none<Candidate>()
-          if (provider === "gitlab" && !(yield* services.glabMaySend(host, cliHost, environment)))
-            return Option.none<Candidate>()
           const token = yield* services.cliToken(provider, cliHost, environment)
           return Option.map(token, (value): Candidate => ({
             provider,
@@ -847,30 +942,18 @@ export const makeGitProvider =
             return [hostTarget(named.host)]
           }
           if (pinnedHost !== undefined && offered.length === 1) return [hostTarget(pinnedHost)]
-          const bindings = githubEnvBindings(environment)
-          const gitlabHost = envTokenHost(environment)
-          const fromEnvironment =
-            provider === "github"
-              ? [bindings.standard, bindings.enterprise]
-              : [gitlabHost === undefined ? undefined : hostToBaseUrl(gitlabHost)]
+          const fromEnvironment = environmentHosts(provider, environment)
           const { hosts: cliListed, defaultHost: cliDefault } = yield* services.cliHosts(
             provider,
             environment,
           )
           const known = [
             GIT_PROVIDER_FACTS[provider].defaultHost,
-            ...fromEnvironment.flatMap((each) => each ?? []),
+            ...fromEnvironment.hosts.flatMap((each) => each ?? []),
             ...cliListed,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
           const hostIds = [...new Set(known)]
-          const envHost = (() => {
-            const named =
-              provider === "github" ? configuredGhHost(environment) : configuredEnvHost(environment)
-            if (named === undefined) return undefined
-            if (provider === "github") return normalizeHost(provider, named)
-            const bare = tryNormalizeGitLabHost(named)
-            return bare === undefined ? undefined : hostToBaseUrl(bare)
-          })()
+          const envHost = fromEnvironment.named
           const cliNamed = new Set(cliListed.flatMap((each) => normalizeHost(provider, each) ?? []))
           const starts = [
             envHost,
@@ -933,29 +1016,7 @@ export const makeGitProvider =
             onNone: () => [],
             onSome: (account) => [value(name, account, false, ["env", "output"])],
           })
-        const values: Array<CredentialValue> =
-          current.provider === "github"
-            ? [
-                value("GITHUB_TOKEN", current.token, true, ["env"]),
-                ...user("GITHUB_USER"),
-                value("GITHUB_HOST", current.host, false, ["env", "output"]),
-                value("GH_HOST", current.host, false, ["env"]),
-                ...(githubHostKind(current.host) === "ghes"
-                  ? [value("GH_ENTERPRISE_TOKEN", current.token, true, ["env"])]
-                  : []),
-              ]
-            : [
-                value("GITLAB_TOKEN", current.token, true, ["env"]),
-                ...user("GITLAB_USER"),
-                value(
-                  "GITLAB_HOST",
-                  current.host.startsWith("https://")
-                    ? (tryNormalizeGitLabHost(current.host) ?? current.host)
-                    : current.host,
-                  false,
-                  ["env", "output"],
-                ),
-              ]
+        const values = valuesOf(current, value, user)
         return {
           values: [...values, value(GIT_PROVIDER_OUTPUT, current.provider, false, ["output"])],
           expiresAt,

@@ -84,6 +84,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "domain/gitAuth/request",
         "domain/prerequisites/version",
         "domain/vcs/forge-failure",
+        "domain/vcs/forgeClient",
         "domain/vcs/redact",
         "errors",
         "errors/message",

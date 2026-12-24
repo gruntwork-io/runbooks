@@ -70,6 +70,24 @@ const holderOf = (owners: ReadonlyArray<Owner>, repository: string): Owner | und
     .filter(({ path }) => repository.toLowerCase().startsWith(`${path.toLowerCase()}/`))
     .sort((a, b) => b.path.length - a.path.length)[0]
 
+const seededOwner = (
+  provider: GitProvider,
+  path: string,
+  listed: ReadonlyArray<Owner>,
+  repository: string,
+): Owner | undefined => {
+  switch (provider) {
+    case "github":
+      return { id: 0, kind: "organization", path }
+    case "gitlab":
+      return holderOf(listed, repository)
+    default: {
+      const unhandled: never = provider
+      return unhandled
+    }
+  }
+}
+
 const searching = (search: string | undefined) => (search === undefined ? {} : { search })
 
 const ownersOf = (reply: BrowseReply) => (reply._tag === "Owners" ? reply : undefined)
@@ -236,12 +254,10 @@ export function RepositoryBrowser({
   const listedOwners = owners.listing._tag === "Listed" ? owners.listing.value.owners : []
   const seedOwner =
     seed === undefined ? undefined : seed.slice(0, Math.max(0, seed.lastIndexOf("/")))
-  const seeded: Owner | undefined =
+  const seeded =
     seed === undefined || seedOwner === ""
       ? undefined
-      : forge === "github"
-        ? { id: 0, kind: "organization", path: seedOwner ?? "" }
-        : holderOf(listedOwners, seed)
+      : seededOwner(forge, seedOwner ?? "", listedOwners, seed)
   const owner = picked ?? seeded
 
   const repositories = useSearched(
