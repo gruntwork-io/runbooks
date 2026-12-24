@@ -158,12 +158,28 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Install the shells whose quoting the tests check
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y zsh ksh
+
       # Numbered from the matrix itself, so every shard runs however long its list is.
       - name: Run unit tests
         env:
           JOB_INDEX: ${{ strategy.job-index }}
           JOB_TOTAL: ${{ strategy.job-total }}
-        run: just test-unit --shard="$((JOB_INDEX + 1))/$JOB_TOTAL" --timings="$RUNNER_TEMP/unit-times.json" --update-timings
+        run: just test-unit --shard="$((JOB_INDEX + 1))/$JOB_TOTAL" --timings="$RUNNER_TEMP/unit-times.json" --update-timings --reporter=junit --reporter-outfile="$RUNNER_TEMP/unit-tests.xml"
+
+      - name: Check what the tests skipped
+        run: bun scripts/check-unit-skips.ts "$RUNNER_TEMP/unit-tests.xml"
+
+      - name: Upload the unit test report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: unit-tests-${{ matrix.shard }}
+          path: ${{ runner.temp }}/unit-tests.xml
+          retention-days: 30
+          if-no-files-found: ignore
 
       - name: Ten slowest test files
         if: ${{ !cancelled() }}

@@ -229,6 +229,6 @@ describe("the workflows' apt installs", () => {
       [
         ...new Set(runs.filter(({ run }) => run.includes("apt-tries.sh")).map(({ job }) => job)),
       ].sort(),
-    ).toEqual(["baseline-gate", "test-e2e", "test-e2e-packaged"])
+    ).toEqual(["baseline-gate", "test-e2e", "test-e2e-packaged", "test-unit"])
   })
 })
