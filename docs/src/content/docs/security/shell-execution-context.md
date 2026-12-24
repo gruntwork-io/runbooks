@@ -179,8 +179,13 @@ Runbooks finds the interpreter by its file name on `PATH`, not at the path the s
 | `#!/bin/zsh` | Zsh |
 | `#!/usr/bin/env python3` | Python 3 |
 | `#!/usr/bin/env node` | Node.js |
+| `#!/usr/bin/env pwsh` | PowerShell |
 
 A script for bash or sh runs under `bash`, which first loads the [logging functions](/authoring/blocks/command/#logging). Bash runs POSIX `sh` scripts as they are. For a `#!/bin/sh` script Runbooks turns on Bash's `xpg_echo` option, so `echo "a\nb"` prints two lines, as `sh` does on macOS, Debian and Ubuntu. A `#!/bin/bash` script keeps Bash's default, where `echo` prints `\n` as written unless you pass `-e`.
+
+Runbooks runs a script for `pwsh` or `powershell` with `-File`, unless its shebang already passes `-File` or `-Command`, and gives an inline script's file the `.ps1` extension. On Windows, PowerShell runs only a file with that extension, so end the name of a script file you give in `path` with `.ps1`. The machine's execution policy still applies: the default for Windows PowerShell (`powershell`) on Windows 10 and 11 refuses every script file.
+
+Leave `-Command` out of a PowerShell shebang. With it, PowerShell reads the file's path as code, so a path with a space in it fails, and every exit code other than 0 becomes 1.
 
 Start each script with a shebang so the interpreter does not depend on the default:
 

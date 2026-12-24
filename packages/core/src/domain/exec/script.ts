@@ -1,3 +1,5 @@
+import { programName } from "../git/env.ts"
+
 export const LOGGING_FUNCTIONS = `
 # --- Runbooks Logging Functions ---
 # (auto-injected; see also scripts/logging.sh for local development)
@@ -95,6 +97,25 @@ export function isBashInterpreter(interpreter: string): boolean {
   }
 }
 
+const isPowerShell = (interpreter: string): boolean =>
+  ["pwsh", "powershell"].includes(programName(interpreter))
+
+export const scriptExtension = (interpreter: string): string =>
+  isPowerShell(interpreter) ? ".ps1" : ""
+
+const isFileOrCommandOption = (arg: string): boolean => {
+  const option = /^(?:[-\u2013-\u2015]{1,2}|\/)([a-z]+)$/i.exec(arg)?.[1]?.toLowerCase()
+  if (option === undefined) return false
+  return (
+    ["file", "command"].some((name) => name.startsWith(option)) ||
+    ["cwa", "commandwithargs"].includes(option)
+  )
+}
+
+/** Windows PowerShell runs a bare path as -Command, which loses the script's exit code and splits the path at a space. */
+const powerShellArgs = (args: string[]): string[] =>
+  args.some(isFileOrCommandOption) ? args : [...args, "-File"]
+
 /** A bash or sh script runs under bash, with xpg_echo on for sh, as sh's echo behaves on macOS, Debian and Ubuntu. */
 export function resolveScriptRunner(
   content: string,
@@ -102,7 +123,12 @@ export function resolveScriptRunner(
 ): { interpreter: string; args: string[]; wrap: boolean } {
   const [detected, args] = detectInterpreter(content, language)
   const wrap = isBashInterpreter(detected)
-  if (!wrap) return { interpreter: detected, args, wrap }
+  if (!wrap)
+    return {
+      interpreter: detected,
+      args: isPowerShell(detected) ? powerShellArgs(args) : args,
+      wrap,
+    }
   const isSh = fileNameOf(detected) === "sh"
   return { interpreter: "bash", args: isSh ? ["-O", "xpg_echo", ...args] : args, wrap }
 }
