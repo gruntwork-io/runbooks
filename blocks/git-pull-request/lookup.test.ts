@@ -222,6 +222,7 @@ const withLookups = <A>(
               : Effect.fail(world.unreadable)
           }),
     diffCounts: (...args) => world?.counts?.(...args) ?? nothing("for line counts"),
+    hasRef: () => Effect.succeed(true),
     countCommitsNotIn: (_folder, ref) =>
       world === undefined
         ? nothing("to count commits")
@@ -1103,6 +1104,31 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
           expect(changed).toEqual([])
         }),
       { world: empty() },
+    )
+  })
+
+  it("fails with git's command and words, and no password, where git can't count the commits ahead", async () => {
+    const world = empty({
+      ahead: () =>
+        Effect.fail(
+          new GitError({
+            command: "git rev-list",
+            stderr: "fatal: unable to read https://bot:hunter2pw@github.com/acme/infra",
+            exitCode: 128,
+          }),
+        ),
+    })
+    await withLookups(
+      {},
+      ({ ask }) =>
+        Effect.gen(function* () {
+          const failed = yield* Effect.flip(ask("pr-bare", { ...CHANGES, base: "main" }))
+          expect(failed).toBeInstanceOf(LookupFailed)
+          const message = failed instanceof LookupFailed ? failed.message : ""
+          expect(message).toContain("git rev-list failed: fatal: unable to read https://")
+          expect(message).not.toContain("hunter2pw")
+        }),
+      { world },
     )
   })
 

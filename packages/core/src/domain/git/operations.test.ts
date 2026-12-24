@@ -636,3 +636,137 @@ describe("push credential username, and the URL its token is for", () => {
     })
   })
 })
+
+describe("a git command that fails", () => {
+  const params = {
+    owner: "acme",
+    repo: "infra",
+    title: "Change",
+    baseBranch: "main",
+    headBranch: "runbook/2",
+    commitMessage: "Change",
+    repoPath: "/repo",
+    remoteUrl: "https://github.com/acme/infra.git",
+  }
+  const broke = (command: string) =>
+    new GitError({ command, stderr: "fatal: revision walk setup failed", exitCode: 128 })
+  const unchanged = {
+    getCurrentBranch: () => Effect.succeed("main"),
+    status: () => Effect.succeed([]),
+    stageAll: () => Effect.void,
+    hasRef: () => Effect.succeed(true),
+  }
+  const refusalOf = async (
+    layers: Parameters<typeof makeTestLayer>[0],
+    open: "pull" | "merge" = "pull",
+  ) => {
+    const layer = makeTestLayer(layers)
+    const failed =
+      open === "pull"
+        ? createPullRequest("tok", params).pipe(Effect.flip, Effect.provide(layer))
+        : createMergeRequest("tok", params).pipe(Effect.flip, Effect.provide(layer))
+    return (await Effect.runPromise(failed)) as GitError
+  }
+
+  it("is told with git's words where the commits not on the base can't be counted", async () => {
+    const failure = await refusalOf({
+      git: { ...unchanged, hasCommitsNotIn: () => Effect.fail(broke("git rev-list")) },
+    })
+    expect(failure.stderr).toContain("git rev-list failed:\nfatal: revision walk setup failed")
+    expect(failure.stderr).not.toContain("Nothing to commit")
+  })
+
+  it("is not what a base branch that is nowhere is told as", async () => {
+    const failure = await refusalOf({
+      git: {
+        ...unchanged,
+        hasRef: () => Effect.succeed(false),
+        hasCommitsNotIn: () => Effect.fail(broke("git rev-list")),
+      },
+    })
+    expect(failure.stderr).toBe(
+      "Nothing to commit: no files changed. Runbooks found no branch main in this repository, neither origin's copy nor a local one, so it has no commits to compare with it. Check Base Branch.",
+    )
+  })
+
+  it("is not what a repository with no commit yet is told as", async () => {
+    const failure = await refusalOf({
+      git: {
+        ...unchanged,
+        hasRef: (_folder, ref) => Effect.succeed(ref !== "HEAD"),
+        hasCommitsNotIn: () => Effect.fail(broke("git rev-list")),
+      },
+    })
+    expect(failure.stderr).toBe(
+      "Nothing to commit: no files changed, and there are no commits that main doesn't already have.",
+    )
+  })
+
+  it("stages nothing where git can't say which folders are repositories of their own", async () => {
+    let asked = 0
+    const staged: string[] = []
+    const failure = await refusalOf({
+      git: {
+        ...unchanged,
+        status: () =>
+          asked++ === 0
+            ? Effect.fail(broke("git status"))
+            : Effect.succeed([
+                { path: "file.txt", status: "A" },
+                { path: "sub/", status: "??" },
+              ]),
+        stageAll: () => Effect.sync(() => void staged.push("stageAll")),
+        createBranch: () => Effect.void,
+        commit: () => Effect.void,
+        push: () => Effect.void,
+      },
+    })
+    expect(staged).toEqual([])
+    expect(failure.stderr).toContain("git status failed:\nfatal: revision walk setup failed")
+  })
+
+  it("stages nothing where git can't say which branch is checked out", async () => {
+    const staged: string[] = []
+    const failure = await refusalOf({
+      git: {
+        ...unchanged,
+        getCurrentBranch: () => Effect.fail(broke("git rev-parse")),
+        stageAll: () => Effect.sync(() => void staged.push("stageAll")),
+        hasCommitsNotIn: () => Effect.succeed(true),
+        hasCommitsNotOnRemote: () => Effect.succeed(false),
+      },
+    })
+    expect(failure.stderr).toContain("git rev-parse failed:\nfatal: revision walk setup failed")
+    expect(staged).toEqual([])
+  })
+
+  it("is not told as a missing origin where git can't read the origin", async () => {
+    const failure = await refusalOf(
+      { git: { getRemoteUrl: () => Effect.fail(broke("git remote get-url origin")) } },
+      "merge",
+    )
+    expect(failure.stderr).toContain(
+      "git remote get-url origin failed:\nfatal: revision walk setup failed",
+    )
+    expect(failure.stderr).not.toContain("no origin remote")
+  })
+
+  it("is told as a missing origin where git says there is no such remote", async () => {
+    const failure = await refusalOf(
+      {
+        git: {
+          getRemoteUrl: () =>
+            Effect.fail(
+              new GitError({
+                command: "git remote get-url origin",
+                stderr: "error: No such remote 'origin'",
+                exitCode: 2,
+              }),
+            ),
+        },
+      },
+      "merge",
+    )
+    expect(failure.stderr).toContain("This repository has no origin remote")
+  })
+})

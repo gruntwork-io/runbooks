@@ -565,6 +565,7 @@ interface World {
   >
   readonly push?: () => Effect.Effect<void, GitError>
   readonly aheadOfOrigin?: boolean
+  readonly uncounted?: GitError
   readonly state?: (
     request: PullRequestRef,
   ) => Effect.Effect<PullRequestState, GitHubApiError | GitLabApiError>
@@ -766,7 +767,11 @@ const run = async (
         steps.push(`delete ${branch}`)
         repo.branches.delete(branch)
       }),
-    hasCommitsNotIn: () => Effect.succeed(world.aheadOfOrigin !== undefined),
+    hasRef: () => Effect.succeed(true),
+    hasCommitsNotIn: () =>
+      world.uncounted === undefined
+        ? Effect.succeed(world.aheadOfOrigin !== undefined)
+        : Effect.fail(world.uncounted),
     hasCommitsNotOnRemote: () => Effect.succeed(world.aheadOfOrigin === true),
   })
   const stateOf =
@@ -1857,6 +1862,28 @@ describe("GitPullRequest's run", () => {
         params: expect.objectContaining({ owner: "octocat_acme", repo: ".github" }),
       }),
     ])
+  })
+
+  it("says what git said where it can't count the commits not on the base, with no token and no password", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), changes: [] },
+        uncounted: new GitError({
+          command: "git rev-list --count refs/remotes/origin/main..HEAD --",
+          stderr: `fatal: unable to read https://bot:hunter2pw@github.com/acme/infra with ${GITHUB}`,
+          exitCode: 128,
+        }),
+      },
+      { values: { branchName: "b" } },
+    )
+    expect(result.failure).toContain(
+      "git rev-list --count refs/remotes/origin/main..HEAD -- failed:",
+    )
+    expect(result.failure).toContain("fatal: unable to read https://")
+    expect(result.failure).not.toContain("hunter2pw")
+    expect(result.failure).not.toContain(GITHUB)
+    expect(result.pushes).toEqual([])
   })
 
   it("names a new branch runbook/<the time, in seconds> when the form leaves it empty", async () => {

@@ -27,7 +27,7 @@ import {
 } from "@runbooks/core/services/ProcessSpawner"
 import type { OutputLine, SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
-import { deleteBranch } from "@runbooks/core/domain/git/operations"
+import { createPullRequest, deleteBranch } from "@runbooks/core/domain/git/operations"
 import {
   CHECK_IGNORE_DEADLINE_MS,
   DIFF_PATHS_CHARS,
@@ -41,7 +41,7 @@ import { settle } from "@runbooks/core/test-utils/settle"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem, withTestGit } from "@runbooks/core/test-utils/TestFileSystem"
-import { gitClientOver } from "@runbooks/core/test-utils/TestLayer"
+import { gitClientOver, makeTestGitHubClient } from "@runbooks/core/test-utils/TestLayer"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
@@ -592,6 +592,54 @@ describe("GitCliClientLive.getInfo on a repository with no commit yet", () => {
       restoreEnv("GIT_CEILING_DIRECTORIES", saved)
       fs.rmSync(elsewhere, { recursive: true, force: true })
     }
+  })
+})
+
+describe("a pull request from a repository with a commit git can't read", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitbroken-"))
+    git(repoPath, "init")
+    git(repoPath, "commit", "--allow-empty", "-m", "base")
+    git(repoPath, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repoPath, "checkout", "-q", "-b", "topic")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("fails with git's words, not with nothing to commit", async () => {
+    git(repoPath, "commit", "--allow-empty", "-m", "lost")
+    const lost = gitOut(repoPath, "rev-parse", "HEAD").trim()
+    git(repoPath, "commit", "--allow-empty", "-m", "tip")
+    fs.rmSync(path.join(repoPath, ".git", "objects", lost.slice(0, 2), lost.slice(2)), {
+      force: true,
+    })
+
+    const failure = await Effect.runPromise(
+      createPullRequest("tok", {
+        owner: "acme",
+        repo: "infra",
+        title: "Change",
+        baseBranch: "main",
+        headBranch: "runbook/2",
+        commitMessage: "Change",
+        repoPath,
+        remoteUrl: "https://github.com/acme/infra.git",
+      }).pipe(
+        Effect.flip,
+        Effect.provide(Layer.mergeAll(layer, makeTestGitHubClient(), NodeFileSystemLive)),
+      ),
+    )
+
+    expect(failure).toBeInstanceOf(GitError)
+    expect((failure as GitError).stderr).toContain(
+      "git rev-list --count refs/remotes/origin/main..HEAD -- failed:",
+    )
+    expect((failure as GitError).stderr).toContain(`Could not read ${lost}`)
   })
 })
 
