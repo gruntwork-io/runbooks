@@ -1,5 +1,5 @@
 import path from "node:path"
-import { describe, expect, it } from "bun:test"
+import { afterAll, describe, expect, it } from "bun:test"
 import {
   Cause,
   DateTime,
@@ -12355,11 +12355,17 @@ describe("signing in to a target that needs a sign-in of its own (SignInTo)", ()
   })
 })
 
+let runsWhole = false
+afterAll(() => {
+  if (!runsWhole) return
+  const allowed = Object.entries(TRANSITIONS).flatMap(([from, next]) =>
+    next.map((to) => `${from} to ${to}`),
+  )
+  expect(allowed.filter((move) => !madeMoves.has(move))).toEqual([])
+})
+
 describe("the moves the table allows (TRANSITIONS)", () => {
   it("are each made by a sign-in in this file, so a run of all its tests finds one that can't happen", () => {
-    const allowed = Object.entries(TRANSITIONS).flatMap(([from, next]) =>
-      next.map((to) => `${from} to ${to}`),
-    )
-    expect(allowed.filter((move) => !madeMoves.has(move))).toEqual([])
+    runsWhole = true
   })
 })
