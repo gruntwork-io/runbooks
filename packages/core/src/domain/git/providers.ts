@@ -43,6 +43,8 @@ export interface GitProviderFacts {
   readonly namesHost: (host: string) => boolean
   readonly repositoryProblem: (owner: string, repository: string) => string | undefined
   readonly requestPath: ReadonlyArray<string>
+  readonly signsInByOAuth: boolean
+  readonly allowsPlainHttp: boolean
 }
 
 export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts } = {
@@ -63,6 +65,8 @@ export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts
     namesHost: (host) => isGitHubHost(host),
     repositoryProblem: githubRepoProblem,
     requestPath: ["pull"],
+    signsInByOAuth: true,
+    allowsPlainHttp: false,
   },
   gitlab: {
     name: "GitLab",
@@ -81,6 +85,8 @@ export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts
     namesHost: (host) => host === DEFAULT_GITLAB_HOST,
     repositoryProblem: () => undefined,
     requestPath: ["-", "merge_requests"],
+    signsInByOAuth: false,
+    allowsPlainHttp: true,
   },
 }
 

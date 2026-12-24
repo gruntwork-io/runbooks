@@ -285,20 +285,22 @@ const namedInstance = (instance: string | undefined): string | undefined =>
 const plainHttpIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
-  if (startOf(p) === undefined) return []
+  const start = startOf(p)
+  if (start === undefined) return []
   const written = writtenHost(p)
-  const pinsGitLab = written !== undefined && startOf(p) === "gitlab"
-  if (p.allowPlainHttp === true && !pinsGitLab)
+  const pinsPlainHttp = written !== undefined && GIT_PROVIDER_FACTS[start].allowsPlainHttp
+  const pinned = pinnedProvider(p)
+  if (p.allowPlainHttp === true && !pinsPlainHttp)
     return [
       {
         path: ["allowPlainHttp"],
         issue:
-          pinnedProvider(p) === "github"
-            ? "it does nothing on GitHub, which is reached over https:// whatever the host says: remove it"
+          pinned !== undefined && !GIT_PROVIDER_FACTS[pinned].allowsPlainHttp
+            ? `it does nothing on ${GIT_PROVIDER_FACTS[pinned].name}, which is reached over https:// whatever the host says: remove it`
             : "it allows a GitLab instance the block pins over http:// in instanceUrl or host, and the block pins none: pin one, or remove it",
       },
     ]
-  if (p.allowPlainHttp === true || !pinsGitLab) return []
+  if (p.allowPlainHttp === true || !pinsPlainHttp) return []
   const normalized = normalizeHost("gitlab", written)
   const plain =
     normalized === undefined
@@ -325,10 +327,11 @@ const httpsPinIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
   const written = writtenHost(p)
+  const start = startOf(p)
   if (
     p.allowPlainHttp !== true ||
     written === undefined ||
-    startOf(p) === "github" ||
+    (start !== undefined && !GIT_PROVIDER_FACTS[start].allowsPlainHttp) ||
     !httpsWhateverFills(written)
   )
     return []
@@ -518,17 +521,19 @@ const gitLabIssues = (
   p: Written & { readonly methods?: ReadonlyArray<string> },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
   const listed = p.methods
-  if (listed === undefined || listed.length === 0 || !providersOf(p).includes("gitlab")) return []
+  const tokenOnly = providersOf(p).find((provider) => !GIT_PROVIDER_FACTS[provider].signsInByOAuth)
+  if (listed === undefined || listed.length === 0 || tokenOnly === undefined) return []
+  const { name } = GIT_PROVIDER_FACTS[tokenOnly]
   const locked = p.hideProviderSelect === true || writtenHost(p) !== undefined
   if (locked && startOf(p) === undefined) return []
   const PAT = `"${METHODS.pat}" (${LABELS[METHODS.pat]})`
-  if (pinnedProvider(p) === "gitlab")
+  if (pinnedProvider(p) === tokenOnly)
     return listed.every((method) => method === METHODS.pat)
       ? []
       : [
           {
             path: ["methods"],
-            issue: `it names "${METHODS.oauth}", and the block signs in to GitLab, which has no method but ${PAT}: list "${METHODS.pat}" alone`,
+            issue: `it names "${METHODS.oauth}", and the block signs in to ${name}, which has no method but ${PAT}: list "${METHODS.pat}" alone`,
           },
         ]
   return listed.includes(METHODS.pat)
@@ -536,22 +541,27 @@ const gitLabIssues = (
     : [
         {
           path: ["methods"],
-          issue: `it leaves out "${METHODS.pat}", and the person may choose GitLab, which has no method but ${PAT}: add "${METHODS.pat}" to methods, or lock the block to GitHub with hideProviderSelect`,
+          issue: `it leaves out "${METHODS.pat}", and the person may choose ${name}, which has no method but ${PAT}: add "${METHODS.pat}" to methods, or lock the block to GitHub with hideProviderSelect`,
         },
       ]
+}
+
+const startsByOAuth = (p: Written): boolean => {
+  const start = startOf(p)
+  return start !== undefined && GIT_PROVIDER_FACTS[start].signsInByOAuth
 }
 
 const startingMethod = (p: GitAuthProps): string => {
   const offered = p.methods ?? [METHODS.oauth, METHODS.pat]
   const starts = (method: string) =>
-    method !== METHODS.oauth || (offersOAuth(p) && startOf(p) === "github")
+    method !== METHODS.oauth || (offersOAuth(p) && startsByOAuth(p))
   const tab = p.defaultTab !== undefined && offered.includes(p.defaultTab) ? [p.defaultTab] : []
   return [...tab, ...offered].find(starts) ?? offered[0] ?? METHODS.pat
 }
 
 const stringAppHost = (p: GitAuthProps): string => {
   const host = pinnedHost(p)
-  return host !== undefined && startOf(p) === "github" ? host : DEFAULT_GITHUB_HOST
+  return host !== undefined && startsByOAuth(p) ? host : DEFAULT_GITHUB_HOST
 }
 
 const clientIdSettings = (p: GitAuthProps): Readonly<Record<string, string>> => {
@@ -573,11 +583,11 @@ const clientIdSettings = (p: GitAuthProps): Readonly<Record<string, string>> => 
 }
 
 const offersOAuth = (p: GitAuthProps): boolean => {
-  if (!providersOf(p).includes("github")) return false
+  if (!providersOf(p).some((provider) => GIT_PROVIDER_FACTS[provider].signsInByOAuth)) return false
   const host = pinnedHost(p)
   return (
     host === undefined ||
-    startOf(p) !== "github" ||
+    !startsByOAuth(p) ||
     isGitHubDotCom(host) ||
     oauthClientIdFor(clientIdSettings(p), host) !== undefined
   )

@@ -350,7 +350,7 @@ export const makeGitProvider =
       const oauthWhy = oauthUnavailable()
 
       const methods: ReadonlyArray<Method> = [
-        ...(offered.includes("github")
+        ...(offered.some((provider) => GIT_PROVIDER_FACTS[provider].signsInByOAuth)
           ? [
               {
                 name: METHODS.oauth,
@@ -413,7 +413,9 @@ export const makeGitProvider =
 
       const identityOf = (candidate: Candidate, check: TokenCheck): Identity => {
         const asked =
-          candidate.provider === "github" && scopes.length === 0 ? DEFAULT_OAUTH_SCOPES : scopes
+          GIT_PROVIDER_FACTS[candidate.provider].signsInByOAuth && scopes.length === 0
+            ? DEFAULT_OAUTH_SCOPES
+            : scopes
         const missing = Option.match(check.scopes, {
           onNone: () => [] as ReadonlyArray<string>,
           onSome: (has) => asked.filter((scope) => !has.includes(scope)),
@@ -777,9 +779,10 @@ export const makeGitProvider =
                 identity,
               } satisfies SignInEvent as SignInEvent)
             }
-            if (provider !== "github")
+            const { name, signsInByOAuth } = GIT_PROVIDER_FACTS[provider]
+            if (!signsInByOAuth)
               return yield* invalid(
-                "GitLab has no Sign in with GitHub: use a personal access token.",
+                `${name} has no Sign in with GitHub: use a personal access token.`,
               )
             const why = oauthRefusal(host)
             if (why !== undefined || Option.isNone(services.deviceFlow))
