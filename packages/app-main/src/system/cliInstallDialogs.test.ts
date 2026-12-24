@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -27,7 +27,8 @@ import {
   UNINSTALL_CLI,
   uninstallCliWithDialog,
 } from "./cliInstallDialogs.ts"
-import { editWindowsPath, PathNotEdited } from "./windowsPath.ts"
+import { untilInRealTime } from "../test-utils/untilInRealTime.ts"
+import { PathNotEdited } from "./windowsPath.ts"
 
 const UNPACKAGED: CliHost = {
   platform: "darwin",
@@ -513,20 +514,14 @@ describe("the CLI actions", () => {
   })
 })
 
-async function until(done: () => boolean): Promise<void> {
-  const deadline = Date.now() + 15_000
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error("It did not happen.")
-    await Bun.sleep(10)
-  }
-}
-
 describe.skipIf(process.platform === "win32")("after PowerShell fails on Windows", () => {
-  const shortEdit: typeof editWindowsPath = (action, folder, env) =>
-    editWindowsPath(action, folder, env, "Environment", 2_000)
+  const TIME_LIMIT_MS = 30_000
+  const NEVER_ENDS = "exec sleep 60"
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
 
   it.each([
-    ["never ends", "exec sleep 60", "PowerShell didn't finish within 2 seconds", 2],
+    ["never ends", NEVER_ENDS, "PowerShell didn't finish within 30 seconds", 2],
     ["is killed", "kill -KILL $$", "PowerShell was stopped before it finished", 2],
     ["isn't there", undefined, "PowerShell could not start", 0],
   ])(
@@ -553,22 +548,26 @@ describe.skipIf(process.platform === "win32")("after PowerShell fails on Windows
               OUT: tmp,
             },
           },
-          installCli: (host) => installCli(host, shortEdit),
-          uninstallCli: (host) => uninstallCli(host, shortEdit),
+          installCli,
+          uninstallCli,
         })
         const { actions } = cliActions(dialogs)
 
+        const asked = path.join(tmp, "asked")
+        const askedFor = () => (fs.existsSync(asked) ? fs.readFileSync(asked, "utf8") : "")
         const chosen = ["installCli", "installCli", "uninstallCli", "uninstallCli"] as const
         for (const [index, action] of chosen.entries()) {
           actions[action]()
-          await until(() => shown.length + logged.length > index)
+          if (body === NEVER_ENDS) {
+            await untilInRealTime(() => askedFor().split("\n").length > index + 1)
+            jest.advanceTimersByTime(TIME_LIMIT_MS)
+          }
+          await untilInRealTime(() => shown.length + logged.length > index)
         }
 
         expect(logged).toEqual([])
         expect(shown.map((box) => box.includes(reason))).toEqual([true, true, true, true])
-        const asked = path.join(tmp, "asked")
-        const runs = fs.existsSync(asked) ? fs.readFileSync(asked, "utf8") : ""
-        expect(runs).toBe("add\n".repeat(runsEach) + "remove\n".repeat(runsEach))
+        expect(askedFor()).toBe("add\n".repeat(runsEach) + "remove\n".repeat(runsEach))
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true })
       }

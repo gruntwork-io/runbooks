@@ -10,6 +10,7 @@ import { MAX_INLINE_MARKS } from "@runbooks/core/document/markdownWork"
 import { MAX_NESTING } from "@runbooks/core/document/mdx"
 import { LIMITS } from "@runbooks/core/protocol"
 import { PreviewParser } from "@runbooks/core/services/PreviewParser"
+import { settle } from "@runbooks/core/test-utils/settle"
 import {
   MOST_WAITING_PREVIEWS,
   nodePreviewParser,
@@ -22,17 +23,21 @@ const WORKER = path.resolve(import.meta.dir, "../../layers/previewParserWorker.t
 
 const MOST_TREE_CHARS = LIMITS.maxPreviewTreeChars
 
-/** A worker starts from its source in under 100 ms here, and that start is not counted against the text. */
-const MARGIN_MILLIS = 2_000
+const TICK_MILLIS = 10
 
 /** A thread's `exit` event can come seconds late, or never, when every core is busy, so `terminate` is recorded. */
 const workers: Array<{ terminated: boolean }> = []
+/** Resolves once the newest worker says it has its text. */
+let hasText = Promise.resolve()
 class CountedWorker extends threads.Worker {
   readonly #counted: (typeof workers)[number]
   constructor(...args: ConstructorParameters<typeof threads.Worker>) {
     super(...args)
     this.#counted = { terminated: false }
     workers.push(this.#counted)
+    hasText = new Promise((resolve) => {
+      this.once("message", () => resolve())
+    })
   }
   override terminate() {
     this.#counted.terminated = true
@@ -66,6 +71,22 @@ const previewOf = (text: string) =>
     }),
   )
 
+const untilOneStartsAfter = (before: number) =>
+  Effect.gen(function* () {
+    while (workers.length === before) yield* Effect.yieldNow
+  })
+
+/** The preview of `text`, once a worker has it and its deadline runs on the caller's clock. */
+const beingRead = (text: string) =>
+  Effect.gen(function* () {
+    const before = workers.length
+    const preview = yield* Effect.forkChild(previewOf(text))
+    yield* untilOneStartsAfter(before)
+    yield* Effect.promise(() => hasText)
+    yield* settle
+    return preview
+  })
+
 const inProcess = (text: string) =>
   Result.match(previewTree(text, MOST_TREE_CHARS), {
     onSuccess: (tree) => ({ _tag: "Tree" as const, tree }),
@@ -78,21 +99,34 @@ const SLOW = {
   "lazy lines after a list item": `- a\n${"b\n".repeat((LIMITS.maxPreviewMarkdownChars - 4) / 2)}`,
 }
 
+/** Real time this thread's timer is watched for while a worker reads: the whole deadline for one text. */
+const WATCHED_MILLIS = {
+  "] x 65,536": PREVIEW_DEADLINE_MILLIS,
+  "lazy lines after a list item": 200,
+}
+
 describe("a preview's markdown, read in a worker thread of its own", () => {
-  for (const [shape, text] of Object.entries(SLOW))
+  for (const shape of ["] x 65,536", "lazy lines after a list item"] as const)
     it(`refuses ${shape} as too slow at its deadline, while this thread runs on, and ends its worker`, async () => {
+      const text = SLOW[shape]
       expect(text.length).toBe(LIMITS.maxPreviewMarkdownChars)
       const before = workers.length
       let ticks = 0
-      const timer = setInterval(() => ticks++, 10)
-      const started = performance.now()
-      const outcome = await shared.runPromise(previewOf(text))
-      const took = performance.now() - started
-      clearInterval(timer)
+      const { justBefore, outcome } = await shared.runPromise(
+        Effect.gen(function* () {
+          const preview = yield* beingRead(text)
+          const timer = setInterval(() => ticks++, TICK_MILLIS)
+          yield* TestClock.adjust(PREVIEW_DEADLINE_MILLIS - 1)
+          yield* Effect.promise(() => Bun.sleep(WATCHED_MILLIS[shape]))
+          clearInterval(timer)
+          const early = preview.pollUnsafe()
+          yield* TestClock.adjust(1)
+          return { justBefore: early, outcome: yield* Fiber.join(preview) }
+        }).pipe(Effect.provide(TestClock.layer())),
+      )
+      expect(justBefore).toBeUndefined()
       expect(outcome).toEqual({ _tag: "Refused", reason: "tooSlow" })
-      expect(took).toBeGreaterThanOrEqual(PREVIEW_DEADLINE_MILLIS)
-      expect(took).toBeLessThan(PREVIEW_DEADLINE_MILLIS + MARGIN_MILLIS)
-      expect(ticks).toBeGreaterThan(PREVIEW_DEADLINE_MILLIS / 10 / 4)
+      expect(ticks).toBeGreaterThan(WATCHED_MILLIS[shape] / TICK_MILLIS / 4)
       expect(workers.slice(before)).toEqual([{ terminated: true }])
     }, 20_000)
 
@@ -130,21 +164,19 @@ describe("a preview's markdown, read in a worker thread of its own", () => {
     const [slow, waited, past] = await shared.runPromise(
       Effect.gen(function* () {
         const before = workers.length
-        const reading = yield* Effect.forkChild(previewOf(SLOW["] x 65,536"]))
-        while (workers.length === before) yield* Effect.sleep("10 millis")
+        const reading = yield* beingRead(SLOW["] x 65,536"])
         const waiting = yield* Effect.forkChild(
           Effect.all(
             Array.from({ length: MOST_WAITING_PREVIEWS }, (_, at) => previewOf(`# ${at}`)),
             { concurrency: "unbounded" },
           ),
         )
-        yield* Effect.sleep("100 millis")
+        yield* settle
         expect(workers.length).toBe(before + 1)
-        const started = performance.now()
         const oneTooMany = yield* previewOf("# one too many")
-        expect(performance.now() - started).toBeLessThan(PREVIEW_DEADLINE_MILLIS / 4)
+        yield* TestClock.adjust(PREVIEW_DEADLINE_MILLIS)
         return [yield* Fiber.join(reading), yield* Fiber.join(waiting), oneTooMany] as const
-      }),
+      }).pipe(Effect.provide(TestClock.layer())),
     )
     expect(slow).toEqual({ _tag: "Refused", reason: "tooSlow" })
     expect(waited).toEqual(
@@ -171,13 +203,27 @@ describe("a preview's markdown, read in a worker thread of its own", () => {
   }, 20_000)
 
   it("counts a text's time from when its worker has it, not while the worker starts", async () => {
+    const may = path.join(folder, "may-start")
     const slowStart = script("slowStart", [
-      `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${PREVIEW_DEADLINE_MILLIS + 500})`,
+      'import fs from "node:fs"',
+      `while (!fs.existsSync(${JSON.stringify(may)}))`,
+      "  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)",
       `await import(${JSON.stringify(WORKER)})`,
     ])
     const runtime = ManagedRuntime.make(nodePreviewParser(slowStart))
     try {
-      expect(await runtime.runPromise(previewOf("# Summary"))).toEqual(inProcess("# Summary"))
+      const outcome = await runtime.runPromise(
+        Effect.gen(function* () {
+          const before = workers.length
+          const preview = yield* Effect.forkChild(previewOf("# Summary"))
+          yield* untilOneStartsAfter(before)
+          yield* settle
+          yield* TestClock.adjust(PREVIEW_DEADLINE_MILLIS + 500)
+          fs.writeFileSync(may, "")
+          return yield* Fiber.join(preview)
+        }).pipe(Effect.provide(TestClock.layer())),
+      )
+      expect(outcome).toEqual(inProcess("# Summary"))
     } finally {
       await runtime.dispose()
     }
