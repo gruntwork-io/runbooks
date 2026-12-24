@@ -177,8 +177,6 @@ interface Unchecked {
   readonly limit: Limit
 }
 
-const CLI_BINARIES: Record<GitProvider, string> = { github: "gh", gitlab: "glab" }
-
 const uncheckedOf = (lookups: ReadonlyArray<Lookup>, next: number): ReadonlyArray<Unchecked> =>
   lookups.flatMap((lookup, index): ReadonlyArray<Unchecked> => {
     if (lookup.pastLimit) return [{ host: lookup.host, limit: "count" }]
@@ -224,7 +222,7 @@ const notDetected = (
       return hosts.length === 0
         ? []
         : [
-            `${CLI_BINARIES[provider]} did not answer when asked for its login at ${listed(hosts, 0)}.`,
+            `${GIT_PROVIDER_FACTS[provider].cli} did not answer when asked for its login at ${listed(hosts, 0)}.`,
           ]
     }),
     ...(timedOut
@@ -555,7 +553,7 @@ export const makeGitProvider =
             host,
             token: value,
             method: CLI_SOURCE,
-            unnamed: `${provider === "github" ? "gh" : "glab"}'s token`,
+            unnamed: `${GIT_PROVIDER_FACTS[provider].cli}'s token`,
           }))
         })
 
@@ -885,7 +883,7 @@ export const makeGitProvider =
               host,
               [
                 ...(host === envHost ? ["env"] : []),
-                ...(cliNamed.has(host) ? [CLI_BINARIES[provider]] : []),
+                ...(cliNamed.has(host) ? [GIT_PROVIDER_FACTS[provider].cli] : []),
               ],
               host === starts,
             ),

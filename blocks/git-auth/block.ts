@@ -139,7 +139,7 @@ const tokenVariables = (provider: GitProvider, host: string | undefined): string
 const loginCommand = (provider: GitProvider, host: string | undefined): string => {
   const own = ownHost(provider, host)
   const at = own !== undefined && isSafeShellWord(own) ? ` --hostname ${shellWord(own)}` : ""
-  return `${provider === "github" ? "gh" : "glab"} auth login${at}`
+  return `${GIT_PROVIDER_FACTS[provider].cli} auth login${at}`
 }
 
 const autoQuestion = (provider: GitProvider, host: string | undefined, reload = false) => {
@@ -148,7 +148,7 @@ const autoQuestion = (provider: GitProvider, host: string | undefined, reload = 
     question: `How can I authenticate to ${label} automatically?`,
     answer: `Runbooks can detect your ${label} credentials so you don't have to sign in each time.
 
-**Option 1: ${provider === "github" ? "GitHub CLI" : "glab CLI"}.** Run \`${loginCommand(provider, host)}\` in your terminal.
+**Option 1: ${GIT_PROVIDER_FACTS[provider].cliName}.** Run \`${loginCommand(provider, host)}\` in your terminal.
 
 **Option 2: Environment variable.** ${tokenVariables(provider, host)}
 

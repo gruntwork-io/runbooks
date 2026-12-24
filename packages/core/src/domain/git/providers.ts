@@ -14,6 +14,9 @@ export interface GitProviderFacts {
   readonly name: string
   readonly sign: "#" | "!"
   readonly request: RequestNoun
+  readonly cli: "gh" | "glab"
+  readonly cliName: string
+  readonly createRequest: { readonly command: string; readonly bodyFlag: string }
 }
 
 export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts } = {
@@ -21,10 +24,16 @@ export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts
     name: "GitHub",
     sign: "#",
     request: { abbrev: "PR", lower: "pull request", title: "Pull Request" },
+    cli: "gh",
+    cliName: "GitHub CLI",
+    createRequest: { command: "gh pr create", bodyFlag: "--body" },
   },
   gitlab: {
     name: "GitLab",
     sign: "!",
     request: { abbrev: "MR", lower: "merge request", title: "Merge Request" },
+    cli: "glab",
+    cliName: "glab CLI",
+    createRequest: { command: "glab mr create", bodyFlag: "--description" },
   },
 }
