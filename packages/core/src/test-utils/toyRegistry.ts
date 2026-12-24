@@ -10,6 +10,7 @@ import {
   type FieldPicker,
   type LevelLook,
   type MethodLook,
+  type PassedViewData,
   RunbookPath,
   type ViewInput,
 } from "@runbooks/blocks-core/contract"
@@ -670,6 +671,14 @@ const AskProps = Schema.Struct({
   shares: Schema.optionalKey(Schema.Boolean),
 })
 
+const SharedValues = Schema.Record(Schema.String, FieldValue)
+
+const sharedValues: PassedViewData<{ readonly shares?: boolean }, typeof SharedValues.Type> = {
+  schema: SharedValues,
+  passes: (p) => p.shares === true,
+  pass: (_p, values) => values,
+}
+
 const askShown = defineDisplay({
   name: "Ask",
   since: "0.3.0",
@@ -677,7 +686,7 @@ const askShown = defineDisplay({
   props: Schema.Struct({ question: Schema.String, shares: Schema.optionalKey(Schema.Boolean) }),
   children: { kind: "none" },
   references: {},
-  viewValues: (p) => p.shares === true,
+  viewData: sharedValues,
 })
 
 const askAsked = defineForm({
@@ -701,7 +710,7 @@ const askAsked = defineForm({
       ),
     ),
   shown: { props: ["question"] },
-  viewValues: (p) => p.shares === true,
+  viewData: sharedValues,
 })
 
 const ask = defineChooser({

@@ -7,7 +7,7 @@ Runbooks runs the commands and shell scripts in a runbook directly on your compu
 
 ## Trust
 
-A runbook opens untrusted. Until you click **I trust this runbook** in its trust notice, Runbooks reads the runbook and the files its blocks name, checks their configuration, and does nothing else: no script, no sign-in detection, no clone, no template render, no folder listing. [Trusting a runbook](/authoring/opening-runbooks/#trusting-a-runbook) shows what the notice lists.
+A runbook opens untrusted. Until you click **I trust this runbook** in its trust notice, Runbooks reads the runbook and the files its blocks name, checks their configuration, and does nothing else: no script, no sign-in detection, no clone, no template render, no folder listing, and no form's value passed to an `<Iframe>`'s page. [Trusting a runbook](/authoring/opening-runbooks/#trusting-a-runbook) shows what the notice lists.
 
 - **Trust is for what you were shown.** The engine, not the window, holds it, for a hash of the runbook and every file its blocks name. A click for a hash that is no longer what the runbook holds trusts nothing, and the notice shows what the runbook holds now.
 - **Only a person trusts.** An agent connected over [MCP](/commands/mcp/) can't trust a session, and can't open one in watch mode.

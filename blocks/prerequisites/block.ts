@@ -2,19 +2,19 @@ import { Schema } from "effect"
 import { defineTask, type Instruction, requiredTitle } from "@runbooks/blocks-core/contract"
 import { runCheck } from "./check.ts"
 import { CheckFindings } from "./results.ts"
+import { prerequisitesShape } from "./shape.ts"
 import {
   checkCommands,
   listTexts,
   type Requirement,
   type Tool,
   type ToolList,
-  ToolListYaml,
   toolOutputs,
 } from "./toolList.ts"
 
 const PrerequisitesProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Tools this runbook needs"'),
-  yaml: ToolListYaml,
+  ...prerequisitesShape.props.fields,
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:

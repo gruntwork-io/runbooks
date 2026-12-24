@@ -1,6 +1,5 @@
 import { Effect } from "effect"
-import { type BlockView, type CountedStep, countSteps } from "@runbooks/core/protocol"
-import { approvalOf } from "./byClass.ts"
+import { approvalOf, type BlockView, type CountedStep, countSteps } from "@runbooks/core/protocol"
 import { SCROLL_KEYS } from "./files/userScrolls.ts"
 import { MODIFIERS } from "./heldKey.ts"
 import type { Live, LiveStore } from "./live.ts"

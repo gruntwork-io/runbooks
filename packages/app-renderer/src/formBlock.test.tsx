@@ -19,7 +19,7 @@ afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 afterEach(cleanup)
 
 const placed = (kind: "form" | "task") =>

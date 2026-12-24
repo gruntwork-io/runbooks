@@ -52,6 +52,7 @@ Each file a block may have, and the block that shows it best:
 | File | Holds | Read |
 |---|---|---|
 | `block.ts` | The definition: props schema (each prop `.annotate({ description })`), class, `since`, `references`, `effects`, outputs, and the class's functions (a task's `run`, a form's `fields`, a credential block's request). No React, no Node, no `throw`. | your class's model |
+| `shape.ts` | What its view reads: the block's class and, with their schemas, its props, findings and view data. Only beside a `View.tsx`. | `blocks/finish/shape.ts` |
 | helper modules beside it | Code `block.ts` calls when it is long. There is no separate driver file: the engine drives every block. | `blocks/prerequisites/check.ts` |
 | `View.tsx` | What it draws beyond its class's view. A display block always has one. | `blocks/admonition/View.tsx` |
 | `fake.ts` | A plugin-served credential block's fake provider (step 8) | `blocks/aws-auth/fake.ts` |
@@ -79,9 +80,11 @@ bun run lint                   # no-throw-in-blocks, no-node-in-block-ts, no-rea
 
 ## 3. Write the view, if it has one
 
-A display block always has one; another class has one only if it draws more than its class's view. Write it before the registry lines: a display block registered with no view fails the typecheck at `blocks/viewMap.ts`.
+A display block always has one; another class has one only if it draws more than its class's view. Write it before the registry lines: a display block registered with no view fails the typecheck at `blocks/viewMap.ts`, and so does a view that carries no shape.
 
-A display block's view takes the block's props; another class's takes `ViewPropsOf<typeof <block>>` from `@runbooks/blocks-core/registry`, the props it `shown`s. `blocks/viewMap.ts` fails the typecheck on a mismatch once the view is registered. Draw the runbook's own text (a title, a prop) through `markedOneLine` or `markedInvisible` from `@runbooks/core/protocol`, or `scripts/author-text/guard.test.ts` fails it.
+What the view reads of the block is declared in its `shape.ts`, as `<camelName>Shape`: the block's `class`, the `props` the view reads, and the block's `findings` and `viewData` schemas if it has them. The window loads this file, so it imports nothing the block runs. `block.ts` spreads `...<camelName>Shape.props.fields` into its own props, so each is written once, and a block that isn't a display names them in `shown`, which is what the engine sends.
+
+The view's props are `typeof <camelName>Shape.props.Type`, and `View.tsx` ends with `<Tag>View.shapes = [<camelName>Shape] as const`; a chooser's view has one shape for each class (`blocks/iframe/View.tsx`). Once the view is registered, `blocks/viewMap.ts` fails the typecheck on a view that reads a prop its shape lacks, and `blocks/views.test.ts` fails on a shape with another schema than its block's, or with a prop the engine doesn't send. Draw the runbook's own text (a title, a prop) through `markedOneLine` or `markedInvisible` from `@runbooks/core/protocol`, or `scripts/author-text/guard.test.ts` fails it.
 
 Check: `bun check` passes.
 

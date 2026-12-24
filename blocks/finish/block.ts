@@ -9,6 +9,7 @@ import {
   scripts,
   scriptTimeLimit,
 } from "@runbooks/core/domain/exec/scriptTask"
+import { finishShape } from "./shape.ts"
 
 const atMostOneScript = Schema.makeFilter((p: ScriptProps) =>
   p.command !== undefined && p.path !== undefined
@@ -21,12 +22,7 @@ const hasFinalCheck = (p: ScriptProps): boolean => p.command !== undefined || p.
 const FinishProps = Schema.Struct({
   ...scriptProps,
   title: requiredTitle('name it, such as title="Finish this runbook"'),
-  successMessage: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        'What the block says above the next steps once the runbook is finished, in place of "You finished this runbook!". Inline markdown.',
-    }),
-  ),
+  ...finishShape.props.fields,
   warnMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:

@@ -612,7 +612,7 @@ See [Finish](/authoring/blocks/finish/).
 
 - `src` is read as written: a `{{ }}` in it is a configuration error.
 - A `height` of `auto`, `calc()` or `0px` is a configuration error.
-- A page gets a sensitive Inputs value as `<redacted>`.
+- A page gets the values of the Inputs blocks `inputsId` names once the runbook is trusted, not before, and a sensitive one as `<redacted>`.
 - An output name written twice in `outputs` is a configuration error.
 
 See [Iframe](/authoring/blocks/iframe/).

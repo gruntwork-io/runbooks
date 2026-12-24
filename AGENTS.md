@@ -40,7 +40,8 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - What the engine calls before trust (`BEFORE_TRUST` in `blocks/core/contract.ts`) gets no services, so nothing reads or runs before a person trusts the runbook (the typecheck).
 - A package imports only what `scripts/packages.ts` allows (the compiler, `scripts/packages.test.ts`, `no-relative-import-across-packages`); `blocks/core/` imports `effect` only (`blocks-core-imports-only-effect`).
 - A block imports no other block and not the registry; shared code goes in `blocks/core/` or `packages/core/` (`no-import-between-blocks`, `scripts/import-graph.test.ts`). No code names a block outside its folder and its one line in each registry file (`block-name-outside-its-folder`).
-- `blocks/<name>/block.ts` imports no React, view or Node built-in (`no-react-in-block-ts`, `no-node-in-block-ts`); the core and the blocks use no computed `import()` or `import.meta` (`no-computed-import`, `no-import-meta-in-core-or-blocks`). Only a test and its support import test code (`no-test-import-outside-tests`).
+- A view reads its block through `blocks/<name>/shape.ts`, which its component carries as `shapes` (the typecheck, `blocks/views.test.ts`).
+- `blocks/<name>/block.ts` and `blocks/<name>/shape.ts` import no React, view or Node built-in (`no-react-in-block-ts`, `no-node-in-block-ts`); the core and the blocks use no computed `import()` or `import.meta` (`no-computed-import`, `no-import-meta-in-core-or-blocks`). Only a test and its support import test code (`no-test-import-outside-tests`).
 - A block's `.ts` code never throws: it fails an Effect or returns a Result (`no-throw-in-blocks`).
 - In the core and the layers an Effect dies only through `bugInRunbooks` (`packages/core/src/errors/bug.ts`, with `bugInRunbooksError` where no Effect is returned), and a promise goes through `neverRejects` or `Effect.tryPromise`, never `Effect.promise` (`die-outside-bug-in-runbooks`). Code an Effect runs throws only `bugInRunbooksError` (`no-throw-in-effect`; it doesn't see a throw in a function that code calls).
 - The core orders text by code unit, with Effect's `Order.String`, not by the machine's language (`no-locale-order-in-core`; `packages/core/src/domain/plan/summary.ts` aside, whose list a person reads).
@@ -52,7 +53,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - A scrubber leaves no 8-character run of a secret it is given in its output, bar the exemptions in `packages/core/src/test-utils/secretLeaks.ts` (`packages/core/src/domain/vcs/secretScrubbers.test.ts`, `packages/core/src/domain/gitAuth/failureText.test.ts`).
 - An exemption list only shrinks (`packages/core/src/test-utils/shrinkOnly.ts` holds each to its ceiling).
 - A runbook's own text is drawn through `markedOneLine` or `markedInvisible`, so each character a reader doesn't see shows as its code point (`scripts/author-text/guard.test.ts`); a configuration error quotes it marked and cut (`scripts/author-text/configErrors.test.ts`, `packages/core/src/cutProperties.test.ts`), and a prop whose bad value gives no message is named in `blocks/<name>/configErrors.dropped.txt`.
-- Classes are a closed set: a choice by class is a `switch` naming every class, so a fifth class fails the typecheck (`scripts/fifth-class.test.ts`, which holds `providesOf` and `suggestsOf` in `blocks/core/registry.ts` among them).
+- Classes are a closed set: a choice by class is a `switch` naming every class, so a fifth class fails the typecheck. A new choice goes in the list `scripts/fifth-class.test.ts` checks, which holds `providesOf` and `suggestsOf` in `blocks/core/registry.ts` among them. A choice over what the engine sends is in `packages/core/src/engine/byClass.ts`, for the window and the test runner alike.
 - Nothing memoizes by hand, the React Compiler does (`no-restricted-imports` bans `useMemo`, `useCallback` and `memo`; `react-compiler` rules keep components compilable); the window runs its effects with `Effect.runFork` (`no-restricted-properties`).
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
 - Only `packages/core/src/domain/exec/blockEnv.ts` quotes a word for a shell (`shell-quote-outside-owner`).
@@ -90,7 +91,7 @@ Five channels carry what a block shows or asks beyond its class, run alike by th
 - `findings`: what a task's run found, for its view and its next run.
 - `question`: what a task's run asks before it starts, with its choices; a person-only choice may declare `effects` (`push` only), which the trust notice names.
 - notices: a warning under a block (`Notice`), posted from `checkResumed` or `freshPath`.
-- `viewData`: what a display, form or task block reads for its view, after trust.
+- `viewData`: what a display, form or task block reads for its view, after trust, or what a display or form is passed of its forms' values, in instruction mode too.
 - `lookup`: what a person asks a task for while its form is open, never an agent.
 
 Other blocks name a block by what its class gives, what a task `provides` beyond having run, a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.

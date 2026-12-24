@@ -11,6 +11,7 @@ import {
   cosmeticPropsOf,
   folderOf,
   isAlias,
+  passedViewDataOf,
   registryProblems,
   rolesPropOf,
   staysDoneOf,
@@ -265,7 +266,7 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
       return {
         ...common,
         fields: Effect.runSyncExit(block.fields(p, files)),
-        viewValues: block.viewValues?.(p),
+        passes: passedViewDataOf(block)?.passes(p),
       }
     case "task":
       return {

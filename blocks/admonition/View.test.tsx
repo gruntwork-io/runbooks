@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { installDom } from "@runbooks/ui/test-dom"
-import type { AdmonitionProps } from "./block.ts"
+import type { AdmonitionProps } from "./shape.ts"
 
 // What Admonition's view draws from its props, and, in a page (test-dom.ts)
 // with the timers its fade runs on made fake, what it draws as a confirmed

@@ -11,7 +11,7 @@ import {
   folderOf,
   isAlias,
   type Registry,
-  viewDataOf,
+  readViewDataOf,
 } from "@runbooks/blocks-core/registry"
 import { appVersion } from "@runbooks/cli/appVersion"
 import type { ExpectedStatus } from "@runbooks/cli/contract"
@@ -124,7 +124,9 @@ function takesPart(block: AnyBlock, interaction: Interaction): boolean {
       return cls !== "display"
     case "trust":
       return waitsForTrust(
-        cls === "display" ? { class: cls, viewDataDoes: viewDataOf(block)?.does } : { class: cls },
+        cls === "display"
+          ? { class: cls, viewDataDoes: readViewDataOf(block)?.does }
+          : { class: cls },
       )
   }
 }

@@ -1334,6 +1334,58 @@ describe("reloading a session's runbook", () => {
       }),
     ))
 
+  it.each([false, true])(
+    "takes a form's values back from the views it passed them to when it withdraws trust, but for instruction mode (%p)",
+    (instructionMode) => {
+      const passing = [
+        formOf("config", ["region"]),
+        '<Ask question="Shared?" inputsId="config" shares />',
+        '<Ask id="where" question="Zone?" answers={["zone"]} inputsId="config" shares />',
+      ]
+      const passedIn = ({ trust, shown }: SessionView) => ({
+        trusted: trust.trusted,
+        to: shown.flatMap(({ index, viewData }) =>
+          viewData?._tag === "Read" ? [[index, viewData.data]] : [],
+        ),
+      })
+      const values = { region: "eu-west-1" }
+      return withEngine(
+        runbookOf(...passing),
+        Effect.gen(function* () {
+          const reloads = yield* RunbookReloads
+          const reread = (text: string) =>
+            Effect.andThen(
+              rb.write(RUNBOOK, text),
+              reloads.reload(rb.view.session, "read", "reread"),
+            )
+          const rb = yield* opened
+          yield* rb.set("config", values)
+          for (const [text, first] of [
+            [runbookOf(...passing, "More text."), 1],
+            [runbookOf('<Note title="Above" />', ...passing), 2],
+          ] as const) {
+            yield* rb.trust
+            if (!instructionMode) yield* rb.run("config")
+            const given = passedIn(yield* rb.session)
+            expect(given.trusted).toBe(true)
+            expect(given.to.map(([, data]) => data)).toEqual([values, values])
+            expect(yield* reread(text)).toEqual({ _tag: "Reloaded" })
+            expect(passedIn(yield* rb.session)).toEqual({
+              trusted: false,
+              to: instructionMode
+                ? [
+                    [first, values],
+                    [first + 1, values],
+                  ]
+                : [],
+            })
+          }
+        }),
+        { settings: { instructionMode } },
+      )
+    },
+  )
+
   it("holds a reload back while a block runs, naming it, and takes it once the run ends, without another save", () => {
     const gate = makeGate()
     return withEngine(

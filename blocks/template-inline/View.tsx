@@ -4,7 +4,7 @@ import { markedInvisible } from "@runbooks/core/document/invisible"
 import { LIMITS, markedOneLine, type ViewDataDecoded } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { CopyPath } from "@runbooks/ui/copy-path"
-import { type DisplayProps, MAX_PREVIEW_CHARS, type RenderedFile } from "./block.ts"
+import { fileShape, MAX_PREVIEW_CHARS, previewShape, type RenderedFile } from "./shape.ts"
 
 type Shown = ViewDataDecoded<RenderedFile>
 type Blockers = Extract<Shown, { readonly _tag: "Waiting" }>["by"]
@@ -259,7 +259,7 @@ export function TemplateInlineView({
   blockers,
   instructionMode = false,
 }: {
-  readonly props?: Partial<Pick<DisplayProps, "template">>
+  readonly props?: Partial<typeof previewShape.props.Type>
   readonly viewData?: Shown
   readonly blockers?: (by: Blockers) => ReactNode
   readonly instructionMode?: boolean
@@ -274,3 +274,5 @@ export function TemplateInlineView({
     </div>
   )
 }
+
+TemplateInlineView.shapes = [previewShape, fileShape] as const

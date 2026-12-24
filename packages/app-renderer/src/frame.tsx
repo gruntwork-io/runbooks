@@ -34,28 +34,35 @@ import {
   views,
 } from "@runbooks/blocks/viewMap"
 import {
+  approvalOf,
   type BlockStatus,
   assetUrl,
   type BlockAction,
   type BlockId,
   type BlockView,
+  credentialOf,
   didYouMean,
   type DocumentBlock,
+  drawsChildrenWithErrors,
   fieldLabel,
   type IconName,
   type Instruction,
+  instructionOf,
   type LogPage,
   markedIn,
   markedOneLine,
   type NextRun,
   type OutputView,
+  pageOf,
   place,
   type PlanView,
   type QuestionView,
+  runNeedsInputOf,
   type ShownView,
   describeShowCondition,
   statusOf,
   takenInInstructionMode,
+  viewDataDoesOf,
   whyUnreached,
   foldedFindings,
 } from "@runbooks/core/protocol"
@@ -67,7 +74,6 @@ import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
-import { approvalOf, instructionOf, pageOf, runNeedsInputOf, viewDataDoesOf } from "./byClass.ts"
 import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import {
   STOPPED_LINE,
@@ -199,6 +205,36 @@ function drawsItself(kind: DocumentBlock["class"]): boolean {
     default: {
       const unhandled: never = kind
       throw new Error(`The frame has no drawing for the class ${String(unhandled)}.`)
+    }
+  }
+}
+
+function drawsOwnViewAlone(kind: DocumentBlock["class"]): boolean {
+  switch (kind) {
+    case "display":
+    case "credential":
+      return true
+    case "form":
+    case "task":
+      return false
+    default: {
+      const unhandled: never = kind
+      throw new Error(`The frame has no view for the class ${String(unhandled)}.`)
+    }
+  }
+}
+
+function showsBlockersAtActions(kind: DocumentBlock["class"]): boolean {
+  switch (kind) {
+    case "task":
+      return true
+    case "display":
+    case "form":
+    case "credential":
+      return false
+    default: {
+      const unhandled: never = kind
+      throw new Error(`The frame has no place for the blockers of the class ${String(unhandled)}.`)
     }
   }
 }
@@ -557,14 +593,14 @@ export function BlockFrame({
                   </li>
                 ))}
               </ul>
-              {block.class === "display" ? children : null}
+              {drawsChildrenWithErrors(block.class) ? children : null}
             </>
           ) : (
             <>
               {status === undefined || instructed || nested || drawsState ? null : (
                 <Status
                   status={status}
-                  blockersAtActions={block.class === "task"}
+                  blockersAtActions={showsBlockersAtActions(block.class)}
                   holdsRoom={block._tag === "Configured" && holdsSize(block)}
                   onPage={onPage}
                   words={runWords(task)}
@@ -594,7 +630,6 @@ export function BlockFrame({
                         onPage={onPage}
                         runbook={runbook}
                         session={session}
-                        values={shown.values}
                         viewData={shown.viewData}
                       />
                     ) : null
@@ -627,7 +662,6 @@ export function BlockFrame({
                     onPage={onPage}
                     runbook={runbook}
                     session={session}
-                    values={shown?.values}
                     viewData={shown?.viewData}
                     nextFiles={shown?.nextFiles}
                   >
@@ -1143,7 +1177,7 @@ function TargetWaited({
   readonly role: string
 }) {
   const view = useBlockView(block)
-  const state = view?.class === "credential" ? view.credential : undefined
+  const state = credentialOf(view)
   const row =
     state?._tag === "Ready" ? state.reach?.find((candidate) => candidate.role === role) : undefined
   const why = row === undefined ? undefined : whyUnreached(row.status)
@@ -1280,7 +1314,6 @@ function Body({
   onPage,
   runbook,
   session,
-  values,
   viewData,
   nextFiles,
   children,
@@ -1301,7 +1334,6 @@ function Body({
   readonly onPage: ReadonlySet<string>
   readonly runbook: string
   readonly session: string
-  readonly values: ShownView["values"]
   readonly viewData: ShownView["viewData"]
   readonly nextFiles: ShownView["nextFiles"]
   readonly children: ReactNode
@@ -1325,11 +1357,7 @@ function Body({
   const sectionSlotOf: ViewProps<Schema.Json>["sectionSlot"] = (section, { node }) => (
     <SectionSlot section={section} {...(node === undefined ? {} : { node })} />
   )
-  if (
-    Own !== undefined &&
-    (block.class === "display" || block.class === "credential") &&
-    block.props !== undefined
-  )
+  if (Own !== undefined && drawsOwnViewAlone(block.class) && block.props !== undefined)
     return (
       <div className="block-body">
         <Own
@@ -1346,7 +1374,6 @@ function Body({
           oneLine={oneLine}
           instructionMode={instructionMode}
           {...(sessionFolder === undefined ? {} : { sessionFolder })}
-          {...(values === undefined ? {} : { values })}
           {...(viewData === undefined ? {} : { viewData })}
         >
           {children}
@@ -1375,7 +1402,6 @@ function Body({
         oneLine={oneLine}
         instructionMode={instructionMode}
         {...(sessionFolder === undefined ? {} : { sessionFolder })}
-        {...(values === undefined ? {} : { values })}
         {...(viewData === undefined ? {} : { viewData })}
         {...(ownFields === undefined ? {} : { fields: ownFields })}
         {...(findings === undefined ? {} : { findings })}
@@ -1995,7 +2021,6 @@ function InstructedView({
   onPage,
   runbook,
   session,
-  values,
   viewData,
 }: {
   readonly block: Configured
@@ -2006,7 +2031,6 @@ function InstructedView({
   readonly onPage: ReadonlySet<string>
   readonly runbook: string
   readonly session: string
-  readonly values: ShownView["values"]
   readonly viewData: NonNullable<ShownView["viewData"]>
 }) {
   const drawn = useContext(ViewsContext)
@@ -2030,7 +2054,6 @@ function InstructedView({
       instructionMode
       viewData={viewData}
       {...(sessionFolder === undefined ? {} : { sessionFolder })}
-      {...(values === undefined ? {} : { values })}
     />
   )
 }

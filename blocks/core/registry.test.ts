@@ -11,6 +11,7 @@ import {
   defineTask,
   type TaskBlock,
 } from "./contract.ts"
+import { FieldValue } from "./form.ts"
 import {
   blocksOf,
   type BlockTags,
@@ -24,7 +25,8 @@ import {
   suggestsOf,
   type TagsOfClass,
   type ViewDataOf,
-  viewDataOf,
+  passedViewDataOf,
+  readViewDataOf,
   cosmeticPropsOf,
   markdownPropsOf,
   shownPropsOf,
@@ -155,6 +157,20 @@ const echo = defineDisplay({
   },
 })
 
+const passing = defineDisplay({
+  name: "Passing",
+  since: "0.31.0",
+  class: "display",
+  props: Schema.Struct({}),
+  children: none,
+  references: {},
+  viewData: {
+    schema: Schema.Record(Schema.String, FieldValue),
+    passes: () => true,
+    pass: (_p, values) => values,
+  },
+})
+
 describe("the registry's types", () => {
   it("give each tag's props, through an alias too", () => {
     expectTypeOf<PropsOf<Toy["Note"]>>().toEqualTypeOf<{ readonly title: string }>()
@@ -179,11 +195,13 @@ describe("the registry's types", () => {
       Clock | Disk
     >()
     expectTypeOf<ServicesOf<{ Note: typeof note; Echo: typeof echo }>>().toBeNever()
+    expectTypeOf<ServicesOf<{ Passing: typeof passing }>>().toBeNever()
   })
 
   it("give what each block reads for its view, never for one that reads none", () => {
     expectTypeOf<ViewDataOf<typeof lister>>().toEqualTypeOf<typeof Folders.Type>()
     expectTypeOf<ViewDataOf<typeof echo>>().toEqualTypeOf<{ readonly text: string }>()
+    expectTypeOf<ViewDataOf<typeof passing>>().toEqualTypeOf<Readonly<Record<string, FieldValue>>>()
     expectTypeOf<ViewDataOf<Toy["Note"]>>().toBeNever()
     expectTypeOf<ViewDataOf<Toy["Shell"]>>().toBeNever()
     expectTypeOf<ViewDataOf<Toy["Pick"]>>().toBeNever()
@@ -197,11 +215,14 @@ describe("the registry's types", () => {
   })
 })
 
-describe("viewDataOf", () => {
-  it("gives a display, form or task block's view data, and none for a block that reads none", () => {
-    expect(viewDataOf(lister)?.does).toBe("list the folders in its root folder")
-    expect(viewDataOf(note)).toBeUndefined()
-    expect(viewDataOf(shell)).toBeUndefined()
+describe("readViewDataOf and passedViewDataOf", () => {
+  it("give a display, form or task block's view data, each only its own kind, and none for a block that has none", () => {
+    expect(readViewDataOf(lister)?.does).toBe("list the folders in its root folder")
+    expect(passedViewDataOf(lister)).toBeUndefined()
+    expect(passedViewDataOf(passing)?.pass({}, { region: "eu" })).toEqual({ region: "eu" })
+    expect(readViewDataOf(passing)).toBeUndefined()
+    for (const block of [note, shell])
+      expect([readViewDataOf(block), passedViewDataOf(block)]).toEqual([undefined, undefined])
   })
 })
 

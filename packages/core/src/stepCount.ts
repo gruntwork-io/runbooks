@@ -7,6 +7,7 @@ import type {
   FieldView,
   ShownView,
 } from "./engine/protocol.ts"
+import { drawsChildrenWithErrors } from "./engine/byClass.ts"
 import { bugInRunbooksError } from "./errors/bug.ts"
 
 type Shown = Pick<BlockSummary | BlockView, "class"> & {
@@ -52,7 +53,7 @@ export function framedBlocksIn(
       if (hidden(index)) return
       const block = blocks[index]
       if (block !== undefined) found.push(block)
-      if (block?._tag === "Misconfigured" && block.class !== "display") return
+      if (block?._tag === "Misconfigured" && !drawsChildrenWithErrors(block.class)) return
     }
     node.children?.forEach(visit)
   }

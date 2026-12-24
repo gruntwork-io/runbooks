@@ -16,7 +16,7 @@ import { IssuesBar } from "./issues.tsx"
 import { placesOf } from "./links/names.ts"
 import { PlacesContext } from "./links/placeLink.tsx"
 import { lendFocus } from "./lendFocus.ts"
-import { Markdown, unknownParts } from "./markdown.tsx"
+import { unknownParts } from "./markdown.tsx"
 import { useNext } from "./nextStep.tsx"
 import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
@@ -30,6 +30,7 @@ import type { Place } from "./place.ts"
 import { useProgress } from "./progress.tsx"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { useReturning } from "./returning.ts"
+import { RunbookMarkdown } from "./runbookMarkdown.tsx"
 import { runbookNameOf } from "./titleBar.tsx"
 import { TrustAsked, TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
@@ -137,7 +138,7 @@ export function Runbook({
           <div style={{ transform: "translate(0)" }}>
             <TrustAsked document={document}>
               <PlacesContext value={places}>
-                <Markdown
+                <RunbookMarkdown
                   document={document}
                   runbook={session.path}
                   session={session.session}

@@ -73,6 +73,7 @@ export type BehaviourChange =
   | "signInPrefix"
   | "signInIds"
   | "envFromTargets"
+  | "iframeValuesAfterTrust"
 
 interface Change {
   readonly before: string
@@ -538,6 +539,12 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     unpinned:
       "No baseline fixture or old e2e spec writes azureTenants. blocks/azure-auth/block.test.ts tests the error and the envFrom it gives.",
     removes: ["Command.azureTenants", "Check.azureTenants"],
+  },
+  iframeValuesAfterTrust: {
+    before:
+      "A page from assets/ gets the values of the forms its Iframe's inputsId names as soon as a person loads it, before the runbook is trusted too",
+    after:
+      "It gets them once the runbook is trusted, one already loaded at that click, and in instruction mode with no trust, as before",
   },
 }
 

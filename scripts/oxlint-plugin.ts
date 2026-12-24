@@ -197,24 +197,30 @@ const noImportBetweenBlocks = {
 
 const REACT = /^react(-dom)?(\/|$)/
 
+const declaresABlock = (file: string): boolean =>
+  packageOf(file) === "blocks" && /^blocks\/[^/]+\/(?:block|shape)\.ts$/.test(file)
+
 const noReactInBlockTs = {
   meta: {
     type: "problem",
-    docs: { description: "A block's block.ts may not import React or a view" },
+    docs: { description: "A block's block.ts or shape.ts may not import React or a view" },
     messages: {
       react:
-        "block.ts imports {{spec}}. The engine and the CLI load block.ts, so it imports no React: the view goes in View.tsx and a line in blocks/views.ts.",
+        "{{file}} imports {{spec}}. The engine and the CLI load {{file}}, so it imports no React: the view goes in View.tsx and a line in blocks/views.ts.",
     },
     schema: ROOT_OPTION,
   },
   create(context: Context) {
     const { file } = fileOf(context)
-    const folder = blockFolderOf(file)
-    if (folder === undefined || file !== `blocks/${folder}/block.ts`) return {}
+    if (!declaresABlock(file)) return {}
     return imports((node) => {
       const spec = specOf(node)
       if (spec === undefined || !(REACT.test(spec) || spec.endsWith(".tsx"))) return
-      context.report({ node: node.source, messageId: "react", data: { spec } })
+      context.report({
+        node: node.source,
+        messageId: "react",
+        data: { spec, file: path.basename(file) },
+      })
     })
   },
 }
@@ -226,20 +232,23 @@ const isNodeBuiltin = (spec: string) =>
 const noNodeInBlockTs = {
   meta: {
     type: "problem",
-    docs: { description: "A block's block.ts may not import a Node built-in" },
+    docs: { description: "A block's block.ts or shape.ts may not import a Node built-in" },
     messages: {
-      node: "block.ts imports {{spec}}. Every client loads block.ts, the renderer included, so it imports no Node built-in: it reaches the OS through the services its run gets, and pure helpers go in packages/core.",
+      node: "{{file}} imports {{spec}}. A block does no I/O of its own, and the window loads its shape.ts, so neither imports a Node built-in: the block reaches the OS through the services its run gets, and pure helpers go in packages/core.",
     },
     schema: ROOT_OPTION,
   },
   create(context: Context) {
     const { file } = fileOf(context)
-    const folder = blockFolderOf(file)
-    if (folder === undefined || file !== `blocks/${folder}/block.ts`) return {}
+    if (!declaresABlock(file)) return {}
     return imports((node) => {
       const spec = specOf(node)
       if (spec === undefined || !isNodeBuiltin(spec)) return
-      context.report({ node: node.source, messageId: "node", data: { spec } })
+      context.report({
+        node: node.source,
+        messageId: "node",
+        data: { spec, file: path.basename(file) },
+      })
     })
   },
 }

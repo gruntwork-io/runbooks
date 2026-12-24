@@ -30,7 +30,7 @@ describe("numbers the specs and tests copy from the core and the blocks", () => 
         "packages/platform-node/src/integration/layers/wasmWorker.test.ts",
         /const PREVIEW = \{[^}]*\bmaxChars: ([\d_]+)/,
       ),
-    ).toBe(numberDeclared("blocks/template-inline/block.ts", "MAX_PREVIEW_CHARS"))
+    ).toBe(numberDeclared("blocks/template-inline/shape.ts", "MAX_PREVIEW_CHARS"))
   })
 })
 

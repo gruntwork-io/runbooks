@@ -2149,59 +2149,57 @@ describe("the session's document", () => {
     )
   })
 
-  it("sends a block's view its forms' values only when its viewValues says so: a sensitive one <redacted>, an empty one left out, and again once they change", async () => {
-    const runbook = [
-      '<Form id="config">',
-      "```yaml",
-      "- name: greeting",
-      "  type: string",
-      "  default: hello",
-      "- name: replicas",
-      "  type: int",
-      "  default: 2",
-      "- name: token",
-      "  type: string",
-      "  sensitive: true",
-      `  default: ${SECRET_DEFAULT}`,
-      "- name: note",
-      "  type: string",
-      "```",
-      "</Form>",
-      '<Form id="extra">',
-      "```yaml",
-      "- name: greeting",
-      "  type: string",
-      "  default: hi",
-      "- name: empty",
-      "  type: string",
-      "  sensitive: true",
-      "- name: __proto__",
-      "  type: string",
-      "  default: proto",
-      "```",
-      "</Form>",
-      '<Ask question="Shared?" inputsId={["config", "extra"]} shares />',
-      '<Ask question="Kept?" inputsId="config" />',
-      '<Ask id="where" question="Region?" answers={["region"]} inputsId="config" shares />',
-      '<Ask question="Alone?" shares />',
-      '<Ask question="Say {{ .inputs.greeting }}?" inputsId="config" shares />',
-    ].join("\n\n")
-    await withClients({ runbook }, ({ person }) =>
+  const SHARING = [
+    '<Form id="config">',
+    "```yaml",
+    "- name: greeting",
+    "  type: string",
+    "  default: hello",
+    "- name: replicas",
+    "  type: int",
+    "  default: 2",
+    "- name: token",
+    "  type: string",
+    "  sensitive: true",
+    `  default: ${SECRET_DEFAULT}`,
+    "- name: note",
+    "  type: string",
+    "```",
+    "</Form>",
+    '<Form id="extra">',
+    "```yaml",
+    "- name: greeting",
+    "  type: string",
+    "  default: hi",
+    "- name: empty",
+    "  type: string",
+    "  sensitive: true",
+    "- name: __proto__",
+    "  type: string",
+    "  default: proto",
+    "```",
+    "</Form>",
+    '<Ask question="Shared?" inputsId={["config", "extra"]} shares />',
+    '<Ask question="Kept?" inputsId="config" />',
+    '<Ask id="where" question="Region?" answers={["region"]} inputsId="config" shares />',
+    '<Ask question="Alone?" shares />',
+    '<Ask question="Say {{ .inputs.greeting }}?" inputsId="config" shares />',
+  ].join("\n\n")
+
+  const viewDataIn = (shown: ReadonlyArray<ShownView>) =>
+    shown.flatMap((s) => (s.viewData === undefined ? [] : [[s.index, s.viewData] as const]))
+  const passed = (data: Schema.Json) => ({ _tag: "Read", data, passed: true }) as const
+
+  it("passes a block's view its forms' values once trusted, and only when it says so: a sensitive one <redacted>, an empty one left out, and again once they change", async () => {
+    await withClients({ runbook: SHARING }, ({ person }) =>
       Effect.gen(function* () {
         const view = yield* opened(person)
         const { session } = view
-        const valuesAt = (shown: ReadonlyArray<ShownView>) =>
-          shown.flatMap((s) => (s.values === undefined ? [] : [[s.index, s.values] as const]))
-        expect(valuesAt(view.shown)).toEqual([
-          [2, { greeting: "hi", replicas: 2, token: "<redacted>", ["__proto__"]: "proto" }],
-          [4, { greeting: "hello", replicas: 2, token: "<redacted>" }],
-          [6, { greeting: "hello", replicas: 2, token: "<redacted>" }],
-        ])
+        expect(viewDataIn(view.shown)).toEqual([])
         expect(view.shown.find((s) => s.index === 6)?.props).toEqual({
           question: "Say hello?",
           shares: true,
         })
-        for (const text of printed(view)) expect(text).not.toContain(SECRET_DEFAULT)
 
         const config = { session, block: blockId("config") }
         yield* person.SetValues({ ...config, values: { greeting: "bonjour", note: "n" } })
@@ -2210,29 +2208,111 @@ describe("the session's document", () => {
           block: blockId("where"),
           values: { region: "eu-west-1" },
         })
-        expect(valuesAt((yield* person.GetSession({ session })).shown)).toEqual(
-          valuesAt(view.shown),
-        )
+        const untrusted = yield* person.GetSession({ session })
+        expect(viewDataIn(untrusted.shown)).toEqual([])
+
         yield* person.TrustSession({ session, hash: view.trust.hash })
+        const trusted = yield* person.GetSession({ session })
+        expect(viewDataIn(trusted.shown)).toEqual([
+          [2, passed({ greeting: "hi", replicas: 2, token: "<redacted>", ["__proto__"]: "proto" })],
+          [4, passed({ greeting: "hello", replicas: 2, token: "<redacted>" })],
+          [6, passed({ greeting: "hello", replicas: 2, token: "<redacted>" })],
+        ])
+        for (const text of printed(trusted)) expect(text).not.toContain(SECRET_DEFAULT)
+
         yield* person.RunBlock(config)
         const after = yield* person.GetSession({ session })
         const page = yield* person.ReadEvents({ session, after: view.sequence ?? 0, limit: 1000 })
         const logged = page.events.flatMap(({ event }) =>
-          event._tag === "ShownChanged" && event.shown.index === 4 ? [event.shown.values] : [],
+          event._tag === "ShownChanged" && event.shown.index === 4 ? [event.shown.viewData] : [],
         )
-        expect(logged.at(-1)).toEqual({
-          greeting: "bonjour",
-          replicas: 2,
-          token: "<redacted>",
-          note: "n",
+        const entered = { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }
+        expect(logged).toEqual([
+          passed({ greeting: "hello", replicas: 2, token: "<redacted>" }),
+          passed(entered),
+        ])
+        expect(viewDataIn(after.shown)).toEqual([
+          [2, passed({ ...entered, greeting: "hi", ["__proto__"]: "proto" })],
+          [4, passed(entered)],
+          [6, passed(entered)],
+        ])
+      }),
+    )
+  })
+
+  it("passes a block's view its forms' values in instruction mode with no trust, as they are typed, and takes them back when the mode goes off", async () => {
+    await withClients({ runbook: SHARING, settings: { instructionMode: true } }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        expect(view.trust.trusted).toBe(false)
+        expect(viewDataIn(view.shown).map(([index]) => index)).toEqual([2, 4, 6])
+        yield* person.SetValues({
+          session,
+          block: blockId("config"),
+          values: { greeting: "bonjour" },
         })
-        expect(valuesAt(after.shown)).toEqual([
-          [
-            2,
-            { greeting: "hi", replicas: 2, token: "<redacted>", note: "n", ["__proto__"]: "proto" },
-          ],
-          [4, { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }],
-          [6, { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }],
+        const typed = yield* person.GetSession({ session })
+        expect(viewDataIn(typed.shown).at(-1)).toEqual([
+          6,
+          passed({ greeting: "bonjour", replicas: 2, token: "<redacted>" }),
+        ])
+        yield* person.ChangeSettings({ changes: { instructionMode: false } })
+        let left = viewDataIn(typed.shown).length
+        for (let tries = 0; left > 0 && tries < 200; tries += 1) {
+          yield* Effect.sleep(5)
+          left = viewDataIn((yield* person.GetSession({ session })).shown).length
+        }
+        expect(left).toBe(0)
+        const page = yield* person.ReadEvents({ session, after: 0, limit: 1000 })
+        const last = page.events.flatMap(({ event }) =>
+          event._tag === "ShownChanged" && event.shown.index === 4 ? [event.shown] : [],
+        )
+        expect(last.at(-1)).toEqual({ index: 4 })
+      }),
+    )
+  })
+
+  it("passes a view values of `maxValuesChars` characters as JSON, none longer, and none past what the session's blocks may hold", async () => {
+    const form = (id: string) =>
+      [`<Form id="${id}">`, "```yaml", `- name: ${id}`, "  type: string", "```", "</Form>"].join(
+        "\n",
+      )
+    const rest = 200
+    const values = {
+      a: "a".repeat(LIMITS.maxValuesChars - rest),
+      b: "b".repeat(rest - JSON.stringify({ a: "", b: "" }).length),
+      c: "c".repeat(rest - JSON.stringify({ a: "", c: "" }).length + 1),
+    }
+    const kept = LIMITS.maxSessionViewDataChars / LIMITS.maxValuesChars
+    const runbook = [
+      ...Object.keys(values).map(form),
+      '<Ask question="Over?" inputsId={["a", "c"]} shares />',
+      ...Array.from(
+        { length: kept + 1 },
+        () => '<Ask question="Fits?" inputsId={["a", "b"]} shares />',
+      ),
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { session, trust } = yield* opened(person)
+        yield* person.TrustSession({ session, hash: trust.hash })
+        for (const [id, text] of Object.entries(values)) {
+          const block = { session, block: blockId(id) }
+          const { rejected } = yield* person.SetValues({ ...block, values: { [id]: text } })
+          expect(rejected).toEqual({})
+          yield* person.RunBlock(block)
+        }
+        const { shown } = yield* person.GetSession({ session })
+        expect(
+          viewDataIn(shown).map(([index, view]) => [
+            index,
+            view._tag === "Read" ? JSON.stringify(view.data).length : view._tag,
+          ]),
+        ).toEqual([
+          [3, "TooLarge"],
+          ...Array.from({ length: kept }, (_, at) => [4 + at, LIMITS.maxValuesChars]),
+          [4 + kept, "SessionFull"],
         ])
       }),
     )

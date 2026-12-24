@@ -71,6 +71,20 @@ export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 export { emptyValueOf, PathKind } from "@runbooks/blocks-core/form"
 
 export {
+  approvalOf,
+  credentialOf,
+  drawsChildrenWithErrors,
+  fieldsOf,
+  holdsSections,
+  instructionOf,
+  logOf,
+  outputsOf,
+  pageOf,
+  runNeedsInputOf,
+  viewDataDoesOf,
+} from "./byClass.ts"
+
+export {
   type CountedStep,
   countSteps,
   framedBlocksIn,
@@ -711,15 +725,24 @@ export const FilesOnDisk = Schema.Struct({
   .annotate({ identifier: "FilesOnDisk" })
 export type FilesOnDisk = typeof FilesOnDisk.Type
 
-const ViewDataJson = Schema.Json.check(
-  Schema.makeFilter((data: Schema.Json) =>
-    JSON.stringify(data).length <= LIMITS.maxViewDataChars
+type ViewDataKind = { readonly passed?: true }
+
+const mostViewDataChars = ({ passed }: ViewDataKind): number =>
+  passed === true ? LIMITS.maxValuesChars : LIMITS.maxViewDataChars
+
+export const viewDataFits = (read: ViewDataKind & { readonly data: Schema.Json }): boolean =>
+  JSON.stringify(read.data).length <= mostViewDataChars(read)
+
+export const ViewDataRead = Schema.TaggedStruct("Read", {
+  data: Schema.Json,
+  passed: Schema.optionalKey(Schema.Literal(true)),
+}).check(
+  Schema.makeFilter((read) =>
+    viewDataFits(read)
       ? undefined
-      : `Expected view data of at most ${LIMITS.maxViewDataChars} characters as JSON.`,
+      : `Expected view data of at most ${mostViewDataChars(read)} characters as JSON.`,
   ),
 )
-
-export const ViewDataRead = Schema.TaggedStruct("Read", { data: ViewDataJson })
 
 export const ViewDataView = Schema.Union([
   Schema.TaggedStruct("Waiting", { by: Schema.NonEmptyArray(Blocker) }),
@@ -1002,7 +1025,6 @@ export const ShownView = Schema.Struct({
   descriptionTree: Schema.optionalKey(TreeNode),
   props: Schema.optionalKey(Schema.Json),
   markdown: Schema.optionalKey(MarkdownTrees),
-  values: Schema.optionalKey(Schema.Record(Schema.String, FieldValue)),
   hidden: Schema.optionalKey(Schema.Literal(true)),
   viewData: Schema.optionalKey(ViewDataView),
   nextRun: Schema.optionalKey(NextRun),

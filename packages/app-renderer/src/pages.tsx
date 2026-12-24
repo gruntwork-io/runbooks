@@ -12,10 +12,9 @@ import {
   useRef,
   useState,
 } from "react"
-import { type DocumentView, framedBlocksIn, markedOneLine } from "@runbooks/core/protocol"
+import { type DocumentView, framedBlocksIn, markedOneLine, pageOf } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
-import { pageOf } from "./byClass.ts"
 import { OpensContents } from "./contents/contentsButtons.tsx"
 import { PanelStandsContext } from "./contents/open.ts"
 import { capitalized, pageNameOf } from "./contents/rows.ts"

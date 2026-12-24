@@ -1,10 +1,8 @@
 import { type ReactNode, useId, useState } from "react"
-import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 import { markedOneLine } from "@runbooks/core/document/invisible"
 import { LIMITS, type ViewDataDecoded } from "@runbooks/core/protocol"
-import type { dirPicker, DirPickerFolders, FolderLevel } from "./block.ts"
+import { type DirPickerFolders, dirPickerShape, type FolderLevel } from "./shape.ts"
 
-type Props = ViewPropsOf<typeof dirPicker>
 type Level = FolderLevel
 
 export interface Listing {
@@ -107,7 +105,7 @@ export function DirPickerView({
   act,
   instructionMode = false,
 }: {
-  readonly props: Props
+  readonly props: typeof dirPickerShape.props.Type
   readonly markdown: { readonly pathLabelDescription?: ReactNode }
   readonly viewData?: ViewDataDecoded<DirPickerFolders>
   readonly act: (request: {
@@ -227,3 +225,5 @@ function LevelView({
     }
   }
 }
+
+DirPickerView.shapes = [dirPickerShape] as const

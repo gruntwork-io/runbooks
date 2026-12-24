@@ -11,6 +11,7 @@ import { Destination } from "./Destination.tsx"
 import { previewOf } from "./cloneFolder.ts"
 import type { CloneFindings } from "./findings.ts"
 import { RepositoryBrowser } from "./RepositoryBrowser.tsx"
+import { gitCloneShape } from "./shape.ts"
 import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
 import { useListing } from "./useListing.ts"
 
@@ -219,3 +220,5 @@ function RunSummary({
     </div>
   )
 }
+
+GitCloneView.shapes = [gitCloneShape] as const

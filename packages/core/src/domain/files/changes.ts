@@ -1,5 +1,6 @@
 import { Effect, Order, Stream } from "effect"
 import { cutText } from "../../cut-text.ts"
+import { MAX_FILES_LISTED, MAX_NESTED_LISTED, MAX_NESTED_PATH_CHARS } from "./changeLimits.ts"
 import { lineDiff } from "./lineDiff.ts"
 import {
   type DiffLine,
@@ -176,11 +177,6 @@ export const readRepositoryChanges = (
     const files = yield* readListed(folder, listed)
     return { folder, files, total: listed.length }
   })
-
-export const MAX_NESTED_LISTED = 20
-export const MAX_NESTED_PATH_CHARS = 255
-
-export const MAX_FILES_LISTED = 50
 
 export interface ListedChange {
   readonly path: string

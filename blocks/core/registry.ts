@@ -7,8 +7,12 @@ import type {
   CredentialBlock,
   DisplayBlock,
   FormBlock,
+  FormOutputDecls,
   Lookup,
   MachineEffect,
+  OutputDecls,
+  PassedViewData,
+  ReadViewData,
   ScriptSource,
   Suggests,
   TaskBlock,
@@ -63,7 +67,7 @@ type ViewDataDeclared<B> = B extends { readonly viewData?: infer D } ? NonNullab
 
 /** Each takes `D` bare, so `never` distributes to never, where a match on it infers unknown. */
 type ValueOfViewData<D> = D extends ViewData<any, infer V, any> ? V : never
-type ServicesOfViewData<D> = D extends ViewData<any, any, infer S> ? S : never
+type ServicesOfViewData<D> = D extends ReadViewData<any, any, infer S> ? S : never
 
 export type ViewDataOf<B> = B extends { readonly variants: ReadonlyArray<infer V> }
   ? ViewDataOf<V>
@@ -189,9 +193,6 @@ export function markdownPropsOf(block: AnyBlock): ReadonlyArray<string> {
   }
 }
 
-export const findingsSchemaOf = (block: AnyBlock): Schema.Codec<unknown, unknown> | undefined =>
-  block.class === "task" ? block.findings : undefined
-
 export const repositoryOutputOf = (block: AnyBlock): string | undefined =>
   block.class === "task" ? block.repository?.output : undefined
 
@@ -209,6 +210,20 @@ export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
       ]
     case "credential":
       return block.gitCredential === undefined ? ["env"] : ["env", "git-credential"]
+  }
+}
+
+export function outputDeclsOf(
+  block: AnyBlock,
+  props: unknown,
+): OutputDecls<string> | FormOutputDecls {
+  switch (block.class) {
+    case "display":
+      return {}
+    case "form":
+    case "task":
+    case "credential":
+      return block.outputs(props)
   }
 }
 
@@ -267,6 +282,16 @@ export const templateTexts = (
 export const viewDataOf = (block: AnyBlock): ViewData<any, unknown, any> | undefined =>
   block.class === "credential" ? undefined : block.viewData
 
+export function readViewDataOf(block: AnyBlock): ReadViewData<any, unknown, any> | undefined {
+  const viewData = viewDataOf(block)
+  return viewData !== undefined && "read" in viewData ? viewData : undefined
+}
+
+export function passedViewDataOf(block: AnyBlock): PassedViewData<any, unknown> | undefined {
+  const viewData = viewDataOf(block)
+  return viewData !== undefined && "pass" in viewData ? viewData : undefined
+}
+
 /** Every reader of a task's scripts but the one that asks whether it stays done calls this. */
 export function scriptSourcesOf(block: AnyBlock, props: unknown): ReadonlyArray<ScriptSource<any>> {
   if (block.class !== "task" || block.scripts === undefined) return []
@@ -280,14 +305,26 @@ export const staysDoneOf = (block: AnyBlock, props: unknown): boolean =>
 export const lookupOf = (block: AnyBlock): Lookup<any, any> | undefined =>
   block.class === "task" ? block.lookup : undefined
 
-export function viewPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown> | undefined {
-  if (block.class === "display") return block.props
+function shownPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown> | undefined {
   if (!isStruct(block.props)) return undefined
   const { fields } = block.props
   const shown = shownPropsOf(block).flatMap((name) =>
     Object.hasOwn(fields, name) ? [[name, fields[name]!] as const] : [],
   )
   return Schema.Struct(Object.fromEntries(shown))
+}
+
+export function viewPropsSchema(block: AnyBlock): Schema.Codec<unknown, unknown> | undefined {
+  switch (block.class) {
+    case "display":
+      return block.props
+    case "form":
+    case "task":
+    case "credential":
+      return shownPropsSchema(block)
+    default:
+      return Function.absurd(block)
+  }
 }
 
 function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {

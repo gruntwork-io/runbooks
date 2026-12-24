@@ -1,10 +1,13 @@
 import { Cause, Effect, Queue, Schema, Stream } from "effect"
 import {
+  approvalOf,
   type BlockView,
   type DocumentView,
   type EngineClient,
   type EngineEvent,
+  instructionOf,
   LIMITS,
+  logOf,
   type NotSaved,
   type ReloadHeld,
   type RunbookOnDisk,
@@ -16,7 +19,6 @@ import {
   type Unwatched,
 } from "@runbooks/core/protocol"
 import { celebrate } from "@runbooks/ui/celebrate"
-import { approvalOf, instructionOf, logOf } from "./byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { instructionModeOf, type SettingsStore } from "./settings.ts"
 import { makeStore, type Store } from "./store.ts"

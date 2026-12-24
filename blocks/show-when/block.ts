@@ -73,7 +73,7 @@ const ShowWhenProps = Schema.Struct({
         }))
   }),
 )
-export type ShowWhenProps = typeof ShowWhenProps.Type
+type ShowWhenProps = typeof ShowWhenProps.Type
 
 type Comparison = Pick<Extract<ShowCondition, { _tag: "Output" }>, "values" | "negate">
 

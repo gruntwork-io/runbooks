@@ -117,4 +117,75 @@ describe("Iframe's view", () => {
       expect(html).toContain('<bdi dir="ltr">example.com</bdi>')
     }
   })
+
+  const given = (inputs: Readonly<Record<string, string>>) =>
+    ({ _tag: "Read", data: { ...inputs } }) as const
+  type Given = Parameters<typeof IframeView>[0]["viewData"]
+
+  const PAGE = decodeProps({ src: "./assets/site/index.html" })
+  const frameWith = (viewData: Given) => (
+    <IframeView props={PAGE} assetUrl={ASSET} {...(viewData === undefined ? {} : { viewData })} />
+  )
+
+  const loadedPage = (container: HTMLElement) => {
+    fireEvent.click(screen.getByText("Load page"))
+    const webview = container.querySelector("webview")
+    if (webview === null) throw new Error("no webview")
+    const sent: unknown[] = []
+    Object.assign(webview, {
+      getURL: () => ASSET("./assets/site/index.html"),
+      send: (_channel: string, message: { readonly inputs: unknown }) => {
+        sent.push(message.inputs)
+        return Promise.resolve()
+      },
+    })
+    const ready = () => {
+      fireEvent(webview, new Event("dom-ready"))
+    }
+    return { sent, ready }
+  }
+
+  it("sends a page loaded before its values came the values once, again when they change, and not when the same come anew", () => {
+    const { container, rerender } = render(frameWith(undefined))
+    const page = loadedPage(container)
+    page.ready()
+    expect(page.sent).toEqual([])
+    rerender(frameWith(given({ env: "staging" })))
+    expect(page.sent).toEqual([{ env: "staging" }])
+    rerender(frameWith(given({ env: "staging" })))
+    expect(page.sent).toEqual([{ env: "staging" }])
+    rerender(frameWith(given({ env: "production" })))
+    expect(page.sent).toEqual([{ env: "staging" }, { env: "production" }])
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("says under a local page why it gets no values, and nothing of a site's", () => {
+    const reasons = [
+      [
+        { _tag: "TooLarge" },
+        "The page doesn't get the form's values: they take over 1,048,576 characters as JSON.",
+      ],
+      [
+        { _tag: "SessionFull" },
+        "The page doesn't get the form's values: the runbook's other blocks hold all the data Runbooks keeps for them, 8,388,608 characters.",
+      ],
+      [
+        { _tag: "Unencodable" },
+        "The page doesn't get the form's values: they could not be encoded.",
+      ],
+    ] as const
+    const { rerender } = render(frameWith(undefined))
+    for (const [viewData, text] of reasons) {
+      rerender(frameWith(viewData))
+      expect(screen.getByRole("alert").textContent).toBe(text)
+    }
+    rerender(
+      <IframeView
+        props={decodeProps({ src: "https://example.com/" })}
+        assetUrl={ASSET}
+        viewData={{ _tag: "TooLarge" }}
+      />,
+    )
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
 })

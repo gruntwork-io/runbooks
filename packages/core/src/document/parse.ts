@@ -38,6 +38,7 @@ import {
   blocksOf,
   effectsOf,
   lookupOf,
+  outputDeclsOf,
   type Registry,
   repositoryOutputOf,
   type Resolved,
@@ -242,11 +243,19 @@ const SHOWN_SHARED: ReadonlySet<string> = new Set(
 
 export const isShownShared = (prop: string): boolean => SHOWN_SHARED.has(prop)
 
-export const onlyShows = (block: AnyBlock, prop: string): boolean =>
-  block.class === "display" ||
-  isShownShared(prop) ||
-  shownPropsOf(block).includes(prop) ||
-  rolesPropOf(block) === prop
+const drawsProp = (block: AnyBlock, prop: string): boolean =>
+  isShownShared(prop) || shownPropsOf(block).includes(prop) || rolesPropOf(block) === prop
+
+export function onlyShows(block: AnyBlock, prop: string): boolean {
+  switch (block.class) {
+    case "display":
+      return true
+    case "form":
+    case "task":
+    case "credential":
+      return drawsProp(block, prop)
+  }
+}
 
 const SHARED_REFERENCES = [
   ["inputsId", "values"],
@@ -279,16 +288,23 @@ function classTakes(block: AnyBlock): {
   readonly run: boolean
   readonly id: boolean
   readonly fields: boolean
+  readonly fillsEachProp: boolean
 } {
   switch (block.class) {
     case "display":
-      return { header: false, run: false, id: false, fields: false }
+      return { header: false, run: false, id: false, fields: false, fillsEachProp: false }
     case "form":
-      return { header: true, run: false, id: true, fields: true }
+      return { header: true, run: false, id: true, fields: true, fillsEachProp: false }
     case "credential":
-      return { header: true, run: false, id: true, fields: false }
+      return { header: true, run: false, id: true, fields: false, fillsEachProp: true }
     case "task":
-      return { header: true, run: true, id: true, fields: block.fields !== undefined }
+      return {
+        header: true,
+        run: true,
+        id: true,
+        fields: block.fields !== undefined,
+        fillsEachProp: false,
+      }
   }
 }
 
@@ -1028,8 +1044,8 @@ class Parse {
     }
     const outputSensitive = (block: BlockId, key: string): boolean => {
       const target = byId.get(block)
-      if (target?.props === undefined || target.block.class === "display") return false
-      const decl = Object.entries(target.block.outputs(target.props)).find(
+      if (target?.props === undefined) return false
+      const decl = Object.entries(outputDeclsOf(target.block, target.props)).find(
         ([name]) => name === key,
       )?.[1]
       if (decl === undefined) return false
@@ -1041,8 +1057,7 @@ class Parse {
       [...byId].some(
         ([id, { block, props }]) =>
           props !== undefined &&
-          block.class !== "display" &&
-          Object.keys(block.outputs(props)).some((key) => outputSensitive(id, key)),
+          Object.keys(outputDeclsOf(block, props)).some((key) => outputSensitive(id, key)),
       )
     // Whether a file left unread, or a form `inputsId` names that can't be read, leaves open what a
     // name reads.
@@ -2039,7 +2054,7 @@ class Parse {
       const shown = onlyShows(block, prop)
       const evaluated =
         prop === "env" ||
-        block.class === "credential" ||
+        classTakes(block).fillsEachProp ||
         filled.includes(prop) ||
         (shown && !unfilled.includes(prop))
       const { rest, parents } =

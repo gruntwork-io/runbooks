@@ -26,7 +26,7 @@ import { makeNotKeptStore } from "./hidden.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { FollowingContext } = await import("./following.ts")
-const { Markdown } = await import("./markdown.tsx")
+const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { ScriptText } = await import("./scriptText.tsx")
 const {
   act: inReact,
