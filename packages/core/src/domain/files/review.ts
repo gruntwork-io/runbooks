@@ -4,10 +4,10 @@ import {
   type GeneratedFiles,
   type GeneratedHash,
   type GeneratedReview,
-  LIMITS,
   type ReviewedFile,
   type ReviewLines,
 } from "../../engine/protocol.ts"
+import { LIMITS } from "../../limits.ts"
 
 export interface Seen {
   readonly hash?: GeneratedHash

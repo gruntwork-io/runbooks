@@ -1,5 +1,5 @@
 import { Effect, Option, Stream } from "effect"
-import { LIMITS } from "../../engine/protocol.ts"
+import { LIMITS } from "../../limits.ts"
 import { FileSystem, type FileSystemShape, type WalkEntry } from "../../services/FileSystem.ts"
 import { jsonListOf } from "./jsonList.ts"
 import { unreadablePlanText } from "./jsonLimits.ts"

@@ -1,5 +1,5 @@
 import { Context, Effect, type Scope } from "effect"
-import { LIMITS } from "../engine/protocol.ts"
+import { LIMITS } from "../limits.ts"
 import type { GitError, SpawnError } from "../errors/index.ts"
 import type { OutputBounds, SpawnedProcess } from "./ProcessSpawner.ts"
 

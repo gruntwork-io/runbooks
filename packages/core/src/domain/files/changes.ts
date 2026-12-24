@@ -4,12 +4,12 @@ import { MAX_FILES_LISTED, MAX_NESTED_LISTED, MAX_NESTED_PATH_CHARS } from "./ch
 import { lineDiff } from "./lineDiff.ts"
 import {
   type DiffLine,
-  LIMITS,
   type RepositoryChange,
   type RepositoryChanges,
   type RepositoryDiff,
   RepositoryUnreadable,
 } from "../../engine/protocol.ts"
+import { LIMITS } from "../../limits.ts"
 import type { GitError, SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import {

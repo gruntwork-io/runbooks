@@ -6,7 +6,6 @@ import {
   ChoiceEffect,
   LookupFailed,
   MachineEffect,
-  MAX_CHOICE_KEY_CHARS,
   RunbookPath,
   ShowCondition,
   TargetNoun,
@@ -26,6 +25,7 @@ import {
   Tabs,
 } from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
+import { AbsolutePath } from "../absolute-path.ts"
 import { CredentialAction, CredentialState, MAX_ROW_NAME } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
 import {
@@ -44,10 +44,17 @@ import { TickKey, TreeNode } from "../document/tree.ts"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { PlanSummary } from "../domain/plan/summary.ts"
 import { SessionName } from "../domain/sessions/names.ts"
+import { LIMITS } from "../limits.ts"
 import { PATH_MAX } from "../relative-path.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
 export type { EngineBridge } from "./pageBridge.ts"
+
+export { AbsolutePath } from "../absolute-path.ts"
+
+export { LIMITS } from "../limits.ts"
+
+export { DOCS_URL, ISSUES_URL } from "../links.ts"
 
 export { RemoteSourceError } from "../errors/index.ts"
 
@@ -183,91 +190,7 @@ export type RunId = typeof RunId.Type
 export const ApprovalId = Schema.NonEmptyString.pipe(Schema.brand("ApprovalId"))
 export type ApprovalId = typeof ApprovalId.Type
 
-export const AbsolutePath = Schema.NonEmptyString.check(
-  Schema.isPattern(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/, { expected: "an absolute path" }),
-)
-
 export const Sequence = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-
-const MAX_VALUES = 256
-const MAX_RUN_FILES = 10_000
-const MAX_PREVIEW_MARKDOWN_CHARS = 65_536
-const MAX_LISTED_FILES = 500
-const MAX_FILE_BYTES = 524_288
-const MAX_FILES_CHARS = 4_194_304
-
-export const LIMITS = {
-  defaultLogLimit: 200,
-  maxLogLimit: 5000,
-  maxLogLineLength: 16_384,
-  maxWaitMillis: 50_000,
-  defaultWaitMillis: 30_000,
-  maxRunLogLines: 10_000,
-  maxRunLogChars: 2_097_152,
-  maxRunFiles: MAX_RUN_FILES,
-  maxFindingsChars: 65_536,
-  maxPlanChars: 1_048_576,
-  maxNotices: 4,
-  maxNoticeChars: 4_096,
-  maxQuestionChars: PATH_MAX,
-  maxChoiceKeyChars: MAX_CHOICE_KEY_CHARS,
-  keptEvents: 10_000,
-  keptEventChars: 8_388_608,
-  maxLogBatchChars: 65_536,
-  defaultEventPage: 100,
-  maxEventPage: 1_000,
-  maxEventPageChars: 262_144,
-  maxValues: MAX_VALUES,
-  maxValuesChars: 1_048_576,
-  maxDiffChars: 65_536,
-  maxScriptChars: 1_048_576,
-  maxViewDataChars: 524_288,
-  maxSessionViewDataChars: 8_388_608,
-  viewDataTimeLimitMillis: 10_000,
-  viewDataEveryMillis: 250,
-  maxLookupRequestChars: 4_096,
-  maxLookupReplyChars: 524_288,
-  lookupTimeLimitMillis: 60_000,
-  maxLookupsInFlight: 4,
-  maxSuggestQueryChars: 256,
-  maxSuggestions: 50,
-  suggestWaitMillis: 30_000,
-  maxSuggestReadsInFlight: 4,
-  /** GitHub's limit on a pull request's body; counted here in UTF-16 code units, as a string's length counts them. */
-  maxPreviewMarkdownChars: MAX_PREVIEW_MARKDOWN_CHARS,
-  maxPreviewTreeChars: 24 * MAX_PREVIEW_MARKDOWN_CHARS,
-  previewTimeLimitMillis: 2_000,
-  maxRenderWaitMillis: 4_000,
-  maxFollowedSubmits: 100,
-  maxNamedSubmits: 100,
-  maxInvisibleCharacters: 100,
-  maxNextRunScripts: 4,
-  maxNextRunEnv: MAX_VALUES,
-  maxEnvParts: MAX_VALUES,
-  maxNextRunChars: 65_536,
-  maxGeneratedFiles: 500,
-  maxGeneratedFileBytes: MAX_FILE_BYTES,
-  maxGeneratedChars: MAX_FILES_CHARS,
-  maxRepositoryChanges: MAX_LISTED_FILES,
-  maxRepositoryFileBytes: MAX_FILE_BYTES,
-  maxRepositoryDiffChars: MAX_FILES_CHARS,
-  maxRepositoryEntries: 1000,
-  maxRenderedFiles: MAX_RUN_FILES,
-  maxRenderedBytes: 67_108_864,
-  maxRenderMemoryBytes: 1_073_741_824,
-  maxNextFiles: MAX_LISTED_FILES,
-  maxNextFileBytes: MAX_FILE_BYTES,
-  maxNextFileLines: 5_000,
-  maxNextFilesLines: 20_000,
-  maxNextFilesChars: 1_048_576,
-  maxSavedSessions: 200,
-  maxListedTitleChars: 200,
-  maxLaunchFolderLength: PATH_MAX,
-  maxRemoteSourceLength: PATH_MAX,
-  maxTrustChanges: 20,
-  maxTrustChangePathChars: 1_024,
-  maxPickedPathLength: PATH_MAX,
-} as const
 
 export const NextRunVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(
   Schema.brand("NextRunVersion"),
@@ -2683,9 +2606,6 @@ export class WatchLoginPath extends Rpc.make("WatchLoginPath", {
   error: Forbidden,
   stream: true,
 }).middleware(PersonOnlyMiddleware) {}
-
-export const DOCS_URL = "https://runbooks.gruntwork.io/"
-export const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
 
 export const WINDOW_COMMANDS = [
   "find",

@@ -30,7 +30,7 @@ import {
   type StreamMethod,
 } from "../plugin/transport.ts"
 import { errorMessage } from "../errors/message.ts"
-import { ISSUES_URL } from "../engine/protocol.ts"
+import { ISSUES_URL } from "../links.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { bugInRunbooks } from "../errors/bug.ts"
 import { characterCount, quoteLines } from "../services/ProcessSpawner.ts"
