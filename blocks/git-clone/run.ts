@@ -220,22 +220,37 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnvironment) =>
     }
   }).pipe(Effect.scoped)
 
-const gitRead = (command: string, args: ReadonlyArray<string>, env: GitEnvironment) =>
-  gitQuery(args, env).pipe(
-    Effect.catchTags({
-      TimeoutError: () =>
-        Effect.fail(
-          stopped(command, `It did not finish within ${QUERY_TIMEOUT_MS / 1000} seconds.`),
-        ),
-      OutputTooLarge: ({ message }) =>
-        Effect.fail(stopped(command, `Runbooks stopped it: ${message}.`)),
-    }),
-  )
-
 const saidBy = (stderr: ReadonlyArray<string>, secrets: ReadonlyArray<string>): string =>
   quoteLines(stderr.map((line) => redactSecrets(line, secrets)))
     .map((line) => quoted(line, undefined))
     .join("\n")
+
+const commandOf = (args: ReadonlyArray<string>): string =>
+  `git ${(args[0] === "-C" ? args.slice(2) : args).join(" ")}`
+
+const unanswered = (command: string) =>
+  stopped(command, `It did not finish within ${QUERY_TIMEOUT_MS / 1000} seconds.`)
+
+const gitExit = (
+  command: string,
+  exitCode: number,
+  stderr: ReadonlyArray<string>,
+  secrets: ReadonlyArray<string>,
+) =>
+  new GitError({
+    command,
+    exitCode,
+    stderr: saidBy(stderr, secrets) || `It ended with exit ${exitCode}.`,
+  })
+
+const gitRead = (command: string, args: ReadonlyArray<string>, env: GitEnvironment) =>
+  gitQuery(args, env).pipe(
+    Effect.catchTags({
+      TimeoutError: () => Effect.fail(unanswered(command)),
+      OutputTooLarge: ({ message }) =>
+        Effect.fail(stopped(command, `Runbooks stopped it: ${message}.`)),
+    }),
+  )
 
 const gitAsked = (
   args: ReadonlyArray<string>,
@@ -243,16 +258,11 @@ const gitAsked = (
   secrets: ReadonlyArray<string>,
   answers: ReadonlyArray<number> = [0],
 ) => {
-  const command = `git ${(args[0] === "-C" ? args.slice(2) : args).join(" ")}`
+  const command = commandOf(args)
   return gitRead(command, args, env).pipe(
     Effect.filterOrFail(
       ({ exitCode }) => answers.includes(exitCode),
-      ({ exitCode, stderr }) =>
-        new GitError({
-          command,
-          exitCode,
-          stderr: saidBy(stderr, secrets) || `It ended with exit ${exitCode}.`,
-        }),
+      ({ exitCode, stderr }) => gitExit(command, exitCode, stderr, secrets),
     ),
   )
 }
@@ -267,23 +277,43 @@ const secretsOf = (
   ...(input.gitCredential === undefined ? [] : [Redacted.value(input.gitCredential.token)]),
 ]
 
-const listed = (args: ReadonlyArray<string>, env: GitEnvironment) =>
-  Effect.gen(function* () {
+const listed = (
+  args: ReadonlyArray<string>,
+  env: GitEnvironment,
+  secrets: ReadonlyArray<string> = [],
+) => {
+  const command = commandOf(args)
+  return Effect.gen(function* () {
     const proc = yield* (yield* GitClient).start(args, env)
-    const count = yield* Stream.runFold(
+    const { count, said } = yield* Stream.runFold(
       wholeLines(proc.output),
-      () => 0,
-      (counted, line) => (line.source === "stdout" && line.line !== "" ? counted + 1 : counted),
+      () => ({ count: 0, said: [] as ReadonlyArray<string> }),
+      (seen, line) =>
+        line.source === "stderr"
+          ? { count: seen.count, said: [...seen.said.slice(1 - HINT_LINES), line.line] }
+          : line.line === ""
+            ? seen
+            : { count: seen.count + 1, said: seen.said },
     )
-    return (yield* proc.exitCode) === 0 ? count : undefined
+    const exitCode = yield* proc.exitCode
+    if (exitCode !== 0) return yield* gitExit(command, exitCode, said, secrets)
+    return count
   }).pipe(
     Effect.timeout(QUERY_TIMEOUT_MS),
+    Effect.catchTags({
+      TimeoutError: () => Effect.fail(unanswered(command)),
+      OutputTooLarge: ({ message }) =>
+        Effect.fail(stopped(command, `Runbooks stopped it: ${message}.`)),
+    }),
     Effect.scoped,
-    Effect.orElseSucceed(() => undefined),
   )
+}
+
+const countOf = (args: ReadonlyArray<string>, env: GitEnvironment) =>
+  listed(args, env).pipe(Effect.orElseSucceed(() => undefined))
 
 const trackedFiles = (folder: string, env: GitEnvironment) =>
-  listed(["-C", folder, "ls-files"], env)
+  countOf(["-C", folder, "ls-files"], env)
 
 const counted = (files: number | undefined): string =>
   files === undefined ? "" : `: ${files} ${files === 1 ? "file" : "files"}`
@@ -299,16 +329,16 @@ const hasCommits = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<
     Effect.mapError(unread(`Runbooks could not ask git about ${namedPath(folder)}.`, secrets)),
   )
 
-const branchOf = (folder: string, env: GitEnvironment) =>
-  gitQuery(["-C", folder, "branch", "--show-current"], env).pipe(
-    Effect.map(({ exitCode, stdout }) =>
-      exitCode === 0 ? (stdout.find((l) => l !== "") ?? "") : undefined,
-    ),
-    Effect.orElseSucceed(() => undefined),
+const currentBranch = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) =>
+  gitAsked(["-C", folder, "branch", "--show-current"], env, secrets).pipe(
+    Effect.map(({ stdout }) => stdout.find((l) => l !== "") ?? ""),
   )
 
+const branchOf = (folder: string, env: GitEnvironment) =>
+  currentBranch(folder, env, []).pipe(Effect.orElseSucceed(() => undefined))
+
 const changedFiles = (folder: string, env: GitEnvironment) =>
-  listed(
+  countOf(
     ["-C", folder, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal"],
     env,
   )
@@ -868,11 +898,15 @@ const clone = (
             return yield* yield* keptEmpty(folder, env)
           }
           if (adopted !== undefined) {
-            const lacking = yield* unwritten(folder, env)
-            if (lacking === undefined)
-              return yield* failed(
-                `Runbooks could not check that the clone of ${namedPath(adopting)} checked out every file: git could not list the files missing from ${namedPath(folder)}.`,
-              )
+            const secrets = secretsOf(input)
+            const lacking = yield* unwritten(folder, env, secrets).pipe(
+              Effect.mapError(
+                unread(
+                  `Runbooks could not check that the clone of ${namedPath(adopting)} checked out every file: git could not list the files missing from ${namedPath(folder)}.`,
+                  secrets,
+                ),
+              ),
+            )
             if (lacking > 0)
               return yield* failed(
                 `The clone of ${namedPath(adopting)} lacks ${lacking === 1 ? "1 file" : `${lacking} files`} its commits name: the checkout lacks their objects, as a partial clone does, so its clone can't check them out. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
@@ -1040,8 +1074,8 @@ const promisorPacks = (folder: string, env: GitEnvironment, secrets: ReadonlyArr
     return names.some((name) => name.endsWith(".promisor"))
   })
 
-const unwritten = (folder: string, env: GitEnvironment) =>
-  listed(["-C", folder, "ls-files", "--deleted"], env)
+const unwritten = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) =>
+  listed(["-C", folder, "ls-files", "--deleted"], env, secrets)
 
 interface CheckoutWords {
   readonly written: string
@@ -1119,11 +1153,12 @@ const checkoutEnv = (
           return failed(
             `Runbooks can't run git in ${namedPath(written)}: git could not start there.`,
           )
-        if (error.command === GIT_VERSION_CHECK) return failed(error.stderr)
+        const stderr = redactSecrets(error.stderr, secrets)
+        if (error.command === GIT_VERSION_CHECK) return failed(stderr)
         if (isStoppedByRunbooks(gitFailureOf(error)))
-          return failed(`Runbooks can't run git in ${namedPath(written)}: ${error.stderr}`)
+          return failed(`Runbooks can't run git in ${namedPath(written)}: ${stderr}`)
         return failed(
-          `Runbooks can't run git in ${namedPath(written)}: ${error.command} failed there (exit ${error.exitCode})${ended(quoted(lastLineOf(error), undefined))}`,
+          `Runbooks can't run git in ${namedPath(written)}: ${error.command} failed there (exit ${error.exitCode})${ended(quoted(lastLineOf({ stderr }), undefined))}`,
         )
       }),
     )
@@ -1482,11 +1517,11 @@ const seeded = (
         return yield* failed(
           `${namedPath(folder)} isn't a clone of ${shown}: ${origin === undefined ? "it has no origin" : `its origin is ${stripUrlCredentials(origin.url)}`}. Runbooks pushed nothing. ${otherwise}`,
         )
-      const branch = yield* branchOf(folder, env)
-      if (branch === undefined || branch === "")
-        return yield* failed(
-          `git can't say which branch ${namedPath(folder)} waits for, so Runbooks pushed nothing. ${otherwise}`,
-        )
+      const noBranch = `git can't say which branch ${namedPath(folder)} waits for, so Runbooks pushed nothing. ${otherwise}`
+      const branch = yield* currentBranch(folder, env, secrets).pipe(
+        Effect.mapError(unread(noBranch, secrets)),
+      )
+      if (branch === "") return yield* failed(noBranch)
       const named = namedPath(branch)
       const elsewhere = yield* originElsewhere(folder, url, env, secrets)
       if (elsewhere !== undefined) {
@@ -1599,10 +1634,11 @@ export const checkResumed = (
     if (found === "file") return gone("it is a file, not a folder")
     const inherited = gitVariables(resumed.env)
     const env = yield* (yield* GitClient).environmentIn(folder, inherited)
-    const { exitCode, stdout } = yield* gitQuery(
+    const { exitCode, stdout, stderr } = yield* gitQuery(
       ["-C", folder, "rev-parse", "--show-toplevel"],
       env,
     )
+    if (exitCode !== 0 && !isNoCheckout({ stderr: stderr.join("\n") })) return Option.none()
     const top = exitCode === 0 ? stdout.find((l) => l !== "") : undefined
     if (top === undefined) return gone("git finds no repository there")
     const [real, realTop] = yield* Effect.all([fs.realpath(folder), fs.realpath(top)])
