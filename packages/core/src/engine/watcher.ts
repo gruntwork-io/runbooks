@@ -37,7 +37,7 @@ export interface Watched {
   ) => Effect.Effect<void, UnknownSession>
   readonly isGone: () => boolean
   readonly refusedAsMissing: () => boolean
-  readonly refusedInFile: () => boolean
+  readonly refusedFiles: () => ReadonlyArray<string>
   readonly refusedUnread: () => boolean
   readonly unwatched: (
     message: string,
@@ -64,6 +64,7 @@ const isFolder = (named: RunbookPath, fact: FileFact): boolean =>
 const watchSetOf = (
   runbook: string,
   files: ReadonlyMap<RunbookPath, FileFact>,
+  refused: ReadonlyArray<string>,
   folderWatched: boolean,
 ): WatchSet => {
   const folder = path.dirname(runbook)
@@ -75,6 +76,7 @@ const watchSetOf = (
     if (isFolder(named, fact)) deep.add(at)
     else shallow.add(path.dirname(at))
   }
+  for (const file of refused) if (isContainedIn(file, folder)) shallow.add(path.dirname(file))
   return { shallow: [...shallow].sort(), deep: [...deep].sort(), folder: folderWatched }
 }
 
@@ -142,6 +144,13 @@ export const watchSession = (
       mode === "runbookAndFiles" &&
       watched.copied?.() === true &&
       watched.folderChanged !== undefined
+    const setNow = () =>
+      watchSetOf(
+        watched.runbook,
+        watched.files(),
+        reloads ? watched.refusedFiles() : [],
+        folderWatched(),
+      )
     /** The runbook's text on disk, or undefined when it can't be read whole. */
     const textOnDisk = Effect.suspend(() =>
       fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES),
@@ -197,7 +206,7 @@ export const watchSession = (
       if ((runbook || look || folder) && (yield* missing)) return
       if (
         runbook ||
-        (look && (watched.refusedInFile() || (yield* textOnDisk) !== watched.lastRead()))
+        (look && (watched.refusedFiles().length > 0 || (yield* textOnDisk) !== watched.lastRead()))
       )
         yield* reload
       else if (folder) yield* watched.folderChanged?.() ?? Effect.void
@@ -238,7 +247,7 @@ export const watchSession = (
 
     const watchOnce = Effect.flatMap(Queue.unbounded<void>(), (looksAsked) => {
       const after = watched.sequence()
-      const set = watchSetOf(watched.runbook, watched.files(), folderWatched())
+      const set = setNow()
       const tagged = (
         watch: Stream.Stream<WatchEvent, FileWatchError | FileWatchLimitError | UnknownSession>,
         ofFolder: boolean,
@@ -302,7 +311,11 @@ export const watchSession = (
             const news = touched(event, watched.runbook, watched.files(), ofFolder)
             if (event.type === "unlink" && news.runbook) lost = true
             if (news.runbook) askLook()
-            return Effect.succeed({ ...news, look: reloads && watched.refusedInFile() })
+            const at = path.resolve(event.path).toLowerCase()
+            const refused = watched
+              .refusedFiles()
+              .some((file) => path.resolve(file).toLowerCase() === at)
+            return Effect.succeed({ ...news, look: reloads && refused })
           }
           return --starting === 0
             ? Effect.andThen(Deferred.succeed(ready, undefined), lookAtAll)
@@ -331,9 +344,10 @@ export const watchSession = (
       const renamed = Stream.filter(watched.events(after), (envelope) => {
         const dropped = envelope.sequence !== nextSequence
         nextSequence = envelope.sequence + 1
+        const { _tag } = envelope.event
         return (
-          (dropped || envelope.event._tag === "DocumentChanged") &&
-          keyOf(watchSetOf(watched.runbook, watched.files(), folderWatched())) !== keyOf(set)
+          (dropped || _tag === "DocumentChanged" || _tag === "ReloadHeldChanged") &&
+          keyOf(setNow()) !== keyOf(set)
         )
       }).pipe(Stream.as({ _tag: "watchAgain" } as const))
       return Stream.merge(Stream.merge(saves, renamed), Stream.merge(back, looks)).pipe(
