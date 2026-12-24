@@ -75,7 +75,9 @@ describe("a form while its step runs", () => {
     ".form[data-gray] .form-field :where(input, select, textarea)",
     ".form[data-gray] .form-markdown-preview",
     ".form[data-gray] .form-choices-picker",
+    ".form[data-gray] .form-entry-box",
     ".form[data-gray] .form-entry-box .form-entry-list li",
+    '.block-body > :has(~ .form[data-gray]) select[aria-disabled="true"]',
   ])("shows its value in a locked field's grays: %s", (selector) => {
     expect(utilitiesOf(selector)).toEqual(
       expect.arrayContaining(["bg-muted", "text-muted-foreground"]),

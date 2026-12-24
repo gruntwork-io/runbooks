@@ -2909,7 +2909,7 @@ export interface Session {
     ) => Effect.Effect<void, UnknownSession>
     readonly isGone: () => boolean
     readonly refusedAsMissing: () => boolean
-    readonly refusedInFile: () => boolean
+    readonly refusedFiles: () => ReadonlyArray<string>
     readonly refusedUnread: () => boolean
     readonly unwatched: (
       message: string,
@@ -3038,6 +3038,7 @@ const openSession = Effect.fnUntraced(function* (
         readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }>
         readonly files: ReloadFilesFrom
         readonly by: ReloadBy
+        readonly refusedHash: ContentHash | undefined
       }
     | {
         readonly _tag: "Waiting"
@@ -5677,10 +5678,12 @@ const openSession = Effect.fnUntraced(function* (
 
   const refusedAsMissing = () => lastReloadFoundNone && reloadHold?._tag === "Refused"
 
-  const refusedInFile = () =>
-    reloadHold?._tag === "Refused" &&
-    reloadHold.why._tag === "Invalid" &&
-    reloadHold.why.errors.some((error) => error.location.file !== runbook.document.file)
+  const refusedFiles = (): ReadonlyArray<string> =>
+    reloadHold?._tag === "Refused" && reloadHold.why._tag === "Invalid"
+      ? reloadHold.why.errors
+          .map(({ location }) => location.file)
+          .filter((file) => file !== runbook.document.file)
+      : []
 
   const filesNamedBy = (slot: Slot): ReadonlySet<string> =>
     new Set(
@@ -5711,7 +5714,8 @@ const openSession = Effect.fnUntraced(function* (
   const see = (seen: RunbookSeen) => {
     if (seen._tag !== "There" || runbookSeen?._tag !== "Text") runbookSeen = seen
     if (options.reloadsOnSave || reloadHold?._tag !== "Refused") return
-    if (refusedAsMissing() ? seen._tag !== "Gone" : isAsHeld(seen)) reloadHold = undefined
+    const putBack = isAsHeld(seen) && reloadHold.refusedHash !== runbook.document.hash.runbook
+    if (refusedAsMissing() ? seen._tag !== "Gone" : putBack) reloadHold = undefined
   }
 
   const runbookOnDiskNow = (): RunbookOnDisk | undefined => {
@@ -8382,7 +8386,9 @@ const openSession = Effect.fnUntraced(function* (
               ),
               runbook.copy.read ?? read.runbookFolder,
             )
-      reloadHold = next._tag === "Parsed" ? undefined : { _tag: "Refused", why: next, files, by }
+      const refusedHash = lastRead === undefined ? undefined : runbookHash(lastRead)
+      reloadHold =
+        next._tag === "Parsed" ? undefined : { _tag: "Refused", why: next, files, by, refusedHash }
       if (next._tag !== "Parsed") {
         yield* update(() => undefined)
         return next
@@ -8795,7 +8801,7 @@ const openSession = Effect.fnUntraced(function* (
 
       refusedAsMissing,
 
-      refusedInFile,
+      refusedFiles,
 
       refusedUnread,
 

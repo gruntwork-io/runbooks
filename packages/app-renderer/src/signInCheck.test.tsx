@@ -387,7 +387,7 @@ describe("a step whose run the window holds behind a sign-in's action", () => {
 
   it("shows nothing for 0.3 s, then names the sign-in and offers Stop for Run", async () => {
     const { following } = await held()
-    expect(formLocked(following, blockId("deploy"))).toBe(true)
+    expect(formLocked(following, { id: blockId("deploy") })).toBe(true)
     await wait(270)
     expect(lines()).toEqual([])
     await wait(30)
@@ -412,7 +412,7 @@ describe("a step whose run the window holds behind a sign-in's action", () => {
     await press("Stop")
     expect(lines()).toEqual([])
     expect(said()).toEqual([STOPPED])
-    expect(formLocked(following, blockId("deploy"))).toBe(false)
+    expect(formLocked(following, { id: blockId("deploy") })).toBe(false)
     expect(button("Run").disabled).toBe(false)
     await answer("CancelBlock", "notRunning")
     expect(said()).toEqual([STOPPED])

@@ -1,8 +1,13 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, describe, expect, it } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ViewDataDecoded } from "@runbooks/core/protocol"
+import { installDom } from "@runbooks/ui/test-dom"
 import type { DirPickerFolders } from "./shape.ts"
 import { DirPickerView, type Listing, pickedPath, pickOf, shownOf, waiting } from "./View.tsx"
+
+const uninstall = installDom()
+afterAll(uninstall)
+const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 
 type Props = Parameters<typeof DirPickerView>[0]["props"]
 type Markdown = Parameters<typeof DirPickerView>[0]["markdown"]
@@ -84,6 +89,31 @@ describe("DirPicker's view", () => {
       ["Environment", "prod"],
       ["Region", "Select region..."],
     ])
+  })
+
+  it("takes no pick while it is locked, and says so on each dropdown", () => {
+    const picked: unknown[] = []
+    const view = (locked: boolean) => (
+      <DirPickerView
+        props={{}}
+        markdown={{}}
+        viewData={read(PROD)}
+        locked={locked}
+        act={(request) => picked.push(request.values)}
+      />
+    )
+    const { rerender } = render(view(true))
+    const level = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Level 1" })
+    fireEvent.change(level(), { target: { value: "dev" } })
+    expect([level().value, level().getAttribute("aria-disabled"), picked]).toEqual([
+      "prod",
+      "true",
+      [],
+    ])
+    rerender(view(false))
+    fireEvent.change(level(), { target: { value: "dev" } })
+    expect([level().getAttribute("aria-disabled"), picked]).toEqual([null, [{ path: "dev" }]])
+    cleanup()
   })
 
   it("labels each dropdown for the person, by its own id", () => {

@@ -219,6 +219,8 @@ export function SuggestInput({
   const [place, setPlace] = useState<ReturnType<typeof placeAt>>()
   const field = useRef<HTMLInputElement>(null)
   const away = useRef(false)
+  const wheeled = useRef(false)
+  const pointed = useRef<{ readonly row: Row; readonly at: number | undefined }>(undefined)
 
   const basis = useListBasis(asked !== undefined, fieldName, signIn)
   const [readUnder, setReadUnder] = useState(basis)
@@ -238,7 +240,10 @@ export function SuggestInput({
       yield* Effect.forkChild(
         Effect.andThen(
           Effect.sleep(SLOW_AFTER_MILLIS),
-          Effect.sync(() => setSlow(true)),
+          Effect.sync(() => {
+            wheeled.current = false
+            setSlow(true)
+          }),
         ),
       )
       if (typed) yield* Effect.sleep(TYPED_AFTER_MILLIS)
@@ -247,6 +252,7 @@ export function SuggestInput({
       setOffered(next.offered)
       setSlow(false)
       setMark((before) => carried(before, next.rows))
+      wheeled.current = false
     }),
   )
   useEffect(() => {
@@ -271,8 +277,11 @@ export function SuggestInput({
   if (readOnly && asked !== undefined) close()
   const openFor = (next: Asked) => {
     if (readOnly) return
-    if (asked === undefined && field.current !== null)
-      setPlace(placeAt(field.current.getBoundingClientRect()))
+    if (asked === undefined) {
+      pointed.current = undefined
+      wheeled.current = false
+      if (field.current !== null) setPlace(placeAt(field.current.getBoundingClientRect()))
+    }
     setAsked(next)
   }
   const open = () => {
@@ -285,6 +294,7 @@ export function SuggestInput({
   const lists = asked !== undefined && rows.length > 0
 
   const choose = (row: Row) => {
+    wheeled.current = false
     switch (row._tag) {
       case "Item":
         onPick(row.item.value)
@@ -323,6 +333,7 @@ export function SuggestInput({
           const step = event.key === "ArrowDown" ? 1 : -1
           const at = (from + step + rows.length) % rows.length
           const row = rows[at]
+          wheeled.current = false
           if (row !== undefined) setMark({ row, at, by: "keys" })
         }
         return
@@ -416,12 +427,16 @@ export function SuggestInput({
               aria-label={`Suggestions for ${name}`}
               className="min-h-8 overflow-x-hidden overflow-y-auto"
               onPointerMoveCapture={ignoreStillPointer()}
+              onWheel={() => {
+                wheeled.current = true
+              }}
               // Chromium also sends a leave as the list moves under a resting pointer, then an enter.
-              onPointerLeave={() =>
+              onPointerLeave={() => {
+                if (pointed.current) pointed.current = { ...pointed.current, at: undefined }
                 setMark((before) =>
                   before?.by === "pointer" ? { ...before, at: undefined } : before,
                 )
-              }
+              }}
             >
               {rows.map((row, index) => {
                 const picked = row._tag === "Item" && chosen.includes(row.item.value)
@@ -438,19 +453,29 @@ export function SuggestInput({
                       row._tag === "Refresh" && "text-muted-foreground",
                       row._tag === "SignIn" && "underline underline-offset-2",
                     )}
-                    onPointerEnter={() =>
-                      setMark((before) =>
-                        before?.by === "pointer" ? { ...before, at: index } : before,
-                      )
-                    }
+                    onPointerEnter={(event) => {
+                      // A tap comes with no move.
+                      const put = wheeled.current || event.pointerType === "touch"
+                      pointed.current = {
+                        row: put ? row : (pointed.current?.row ?? row),
+                        at: index,
+                      }
+                      if (wheeled.current) setMark({ row, at: index, by: "pointer" })
+                      else
+                        setMark((before) =>
+                          before?.by === "pointer" ? { ...before, at: index } : before,
+                        )
+                    }}
                     onPointerMove={() => {
+                      wheeled.current = false
+                      pointed.current = { row, at: index }
                       if (mark?.by !== "pointer" || marked !== index)
                         setMark({ row, at: index, by: "pointer" })
                     }}
                     onClick={() => {
                       // A list that moved puts a row under a resting pointer that nobody pointed at.
-                      if (mark?.by !== "pointer" || mark.at !== index || marked === index)
-                        choose(row)
+                      const put = pointed.current
+                      if (put?.at !== index || sameRow(put.row, row)) choose(row)
                     }}
                   >
                     {row._tag === "Item" ? (
