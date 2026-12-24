@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
 import {
   BlockView,
@@ -20,6 +20,7 @@ import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { makeSessionFolderStore } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 import { installClipboard, installDom } from "./testDom.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
@@ -47,11 +48,19 @@ const summary = Schema.decodeUnknownSync(SessionSummary)({
 
 const FOLDER = `/data/v1/sessions/${SESSION}`
 
+quickTimers({ beforeEach, afterEach, jest })
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
   cleanup()
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
 })
+
+/** Expects `done` to come true `millis` from now, on the page's clock: a look sees it a few milliseconds late. */
+const comesAfter = async (millis: number, done: () => boolean) => {
+  const from = Date.now()
+  await waitFor(() => expect(done()).toBe(true), { timeout: 2 * millis + 1_000 })
+  expect(Date.now() - from).toBeWithin(millis, millis + 50)
+}
 
 const clientOf = async (main: FakeMain): Promise<EngineClient> => {
   const scope = await Effect.runPromise(Scope.make())
@@ -626,6 +635,23 @@ describe("what the session menu copies and opens", () => {
   })
 
   it.each([
+    ["that it copied the name", "Copy Session Name", undefined, 1_500],
+    ["that it copied a path", "Copy Runbook Path", undefined, 2_000],
+    [
+      "why it copied nothing",
+      "Copy Runbook Path",
+      () => Promise.reject(new Error("Write permission denied.")),
+      6_000,
+    ],
+  ] as const)("says %s for as long as that takes to read", async (_, label, clipboard, lasts) => {
+    installClipboard(clipboard)
+    await barOf(folderMain())
+    await choose(userEvent.setup(), label)
+    await waitFor(() => expect(box()).toBeDefined())
+    await comesAfter(lasts, () => box() === undefined)
+  })
+
+  it.each([
     ["Copy Runbook Path", "/work/deploy/runbook.mdx", "/work/deploy/runbook.mdx"],
     ["Copy Runbook Path", "/work/my deploy/runbook.mdx", "'/work/my deploy/runbook.mdx'"],
     ["Copy Session Folder Path", "/work/deploy/runbook.mdx", FOLDER],
@@ -1006,6 +1032,13 @@ describe("the session menu's recent sessions", () => {
     expect(main.interrupted).toContain("ListSavedSessions")
   })
 
+  it("opens 150 ms after the press where no session is listed by then", async () => {
+    await barOf(listOf(() => new Promise(() => {})))
+    act(() => sessionButton().focus())
+    fireEvent.keyDown(sessionButton(), { key: "Enter" })
+    await comesAfter(150, () => screen.queryByRole("menu") !== null)
+  })
+
   it("waits once for a button pressed twice", async () => {
     const user = userEvent.setup()
     const main = listOf(() => new Promise(() => {}))
@@ -1189,6 +1222,12 @@ describe("the step count and the progress bar", () => {
       await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
     },
   )
+
+  it("says where a count's button goes once the pointer has rested on it for 400 ms", async () => {
+    await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
+    fireEvent.pointerMove(cantRun()!, { pointerType: "mouse" })
+    await comesAfter(400, () => screen.queryByRole("tooltip") !== null)
+  })
 
   it("says nothing of steps that can't run where none is broken, or there is no step", async () => {
     const one = documentOf([placed(0, { class: "task", id: "check", step: true })])
