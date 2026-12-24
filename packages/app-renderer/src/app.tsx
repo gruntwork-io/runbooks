@@ -8,7 +8,6 @@ import {
   shownSession,
 } from "@runbooks/core/protocol"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
-import { closeContents } from "./contents/open.ts"
 import { FollowingContext, followingOf, OpeningContext } from "./following.ts"
 import { makeOpening } from "./opening.ts"
 import { makeRunLogStore, RunLogContext } from "./logs/runLog.ts"
@@ -23,7 +22,8 @@ import {
   type WindowCommands,
   WindowCommandsContext,
 } from "./palette/windowCommands.ts"
-import { type Place, takePlace } from "./place.ts"
+import { type FilesKept, type Place, takeFiles, takePlace } from "./place.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { Runbook } from "./runbook.tsx"
 import { RunbookFileContext, showRunbookFile } from "./runbookFile.ts"
 import { RunbookColumn } from "./runbookColumn.tsx"
@@ -49,6 +49,7 @@ type Shown =
       readonly document: DocumentView
       readonly settings: Settings
       readonly place?: Place | undefined
+      readonly files?: FilesKept | undefined
       readonly opening?: number
     }
   | { readonly _tag: "Failed"; readonly message: string }
@@ -91,7 +92,6 @@ export function App({
     launchNoticeOf(engine, () => {
       commands.setPalette(false)
       commands.setMenu(false)
-      closeContents(commands.contentsMenu, false)
     }),
   )
   const [findWords] = useState(() => makeStore(""))
@@ -99,8 +99,11 @@ export function App({
     const fiber = Effect.runFork(
       Effect.flatMap(ask(engine), (next) =>
         Effect.sync(() => {
-          const place = takePlace(next._tag === "Runbook" ? next.session.session : undefined)
-          setShown(next._tag === "Runbook" ? { ...next, place, opening: asks } : next)
+          const session = next._tag === "Runbook" ? next.session.session : undefined
+          const place = takePlace(session)
+          const files = takeFiles(session)
+          ignoreRepeatedClicks()
+          setShown(next._tag === "Runbook" ? { ...next, place, files, opening: asks } : next)
         }),
       ),
     )
@@ -240,6 +243,7 @@ function Content({
           document={shown.document}
           settings={shown.settings}
           place={shown.place}
+          files={shown.files}
           commands={commands}
           sessions={sessions}
           notice={notice}
@@ -262,6 +266,7 @@ function Followed({
   document,
   settings,
   place,
+  files,
   commands,
   sessions,
   notice,
@@ -273,6 +278,7 @@ function Followed({
   readonly document: DocumentView
   readonly settings: Settings
   readonly place: Place | undefined
+  readonly files: FilesKept | undefined
   readonly commands: WindowCommands
   readonly sessions: ReactNode
   readonly notice: ReactNode
@@ -305,7 +311,12 @@ function Followed({
           />
           <RunbookFileNotice document={document} session={session}>
             {(fileNotice) => (
-              <FilesSplit engine={engine} session={session.session}>
+              <FilesSplit
+                engine={engine}
+                session={session.session}
+                document={document}
+                kept={files}
+              >
                 <OpenedNotice
                   name={session.name}
                   session={session.session}

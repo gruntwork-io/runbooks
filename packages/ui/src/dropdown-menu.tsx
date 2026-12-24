@@ -32,13 +32,13 @@ import { ignoreStillPointer } from "./still-pointer.ts"
 import { cn } from "./cn.ts"
 import { ignoreHeldKey } from "./held-key.ts"
 import { openersOf, setOpeners } from "./openers.ts"
+import { ignoreRepeatedClicks } from "./repeated-clicks.ts"
 
 // Not the arrows: their repeats go on through the rows.
 function holdBackRepeats(event: React.KeyboardEvent): void {
   if (!event.repeat && (event.key === "Enter" || event.key === " ")) ignoreHeldKey()
 }
 
-// The content finds its trigger here, so that the menu can have a name of its own.
 const TriggerContext = React.createContext<React.RefObject<HTMLButtonElement | null>>({
   current: null,
 })
@@ -48,11 +48,21 @@ function passOn<T>(ref: React.Ref<T> | undefined, node: T | null): void {
   else if (ref) ref.current = node
 }
 
-function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+function DropdownMenu({
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
   const trigger = React.useRef<HTMLButtonElement>(null)
   return (
     <TriggerContext value={trigger}>
-      <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+      <DropdownMenuPrimitive.Root
+        data-slot="dropdown-menu"
+        onOpenChange={(open) => {
+          if (!open) ignoreRepeatedClicks()
+          onOpenChange?.(open)
+        }}
+        {...props}
+      />
     </TriggerContext>
   )
 }
@@ -97,10 +107,7 @@ function DropdownMenuContent({
   onEscapeKeyDown,
   onCloseAutoFocus,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
-  /** As on Radix's own menu: prevent it to choose which row the menu opens on. */
-  onEntryFocus?: (event: Event) => void
-}) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const triggerRef = React.useContext(TriggerContext)
   const onTrigger = (target: EventTarget | null): boolean =>
     target instanceof Node && triggerRef.current?.contains(target) === true

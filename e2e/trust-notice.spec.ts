@@ -11,6 +11,7 @@ import {
   sizeWindow,
   test,
   trust,
+  contentsPanel,
 } from "./fixtures.ts"
 import { githubOnDisk } from "./github-on-disk.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
@@ -115,11 +116,10 @@ const said = (page: Page, words: string | RegExp) =>
 const scrolled = (page: Page) => paneOf(page).evaluate((pane) => pane.scrollTop)
 
 async function goToChapter(page: Page, title: string): Promise<void> {
-  await barOf(page).getByRole("button", { name: "Contents" }).click()
-  await page.getByRole("menuitem", { name: new RegExp(title) }).click()
+  const listed = (await contentsPanel(page)).locator('[data-kind="chapter"]')
+  await listed.filter({ hasText: title }).click()
   await expect(barOf(page)).toContainText(title)
-  // The menu gives its focus back as it goes, and the keys here are for what comes after.
-  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(page.locator(".contents-panel[data-over]")).toHaveCount(0)
   await expect(page.locator(".runbook-page:not([hidden])")).toBeFocused()
 }
 

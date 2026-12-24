@@ -1,5 +1,6 @@
 import { Bot, X } from "lucide-react"
 import { type ReactNode, useEffect, useSyncExternalStore } from "react"
+import { createPortal } from "react-dom"
 import { type AgentAction, type AgentListenerView, shellQuote } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
@@ -7,6 +8,7 @@ import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialo
 import { FIND_IGNORE } from "../find/matches.ts"
 import { CopyButton } from "../files/copy.tsx"
 import type { CommandSource } from "../palette/commands.ts"
+import type { Store } from "../store.ts"
 import { INSTALL_CLI_LABEL } from "../system/commands.ts"
 import type { AgentAccessControl, AgentAccessView } from "./control.ts"
 
@@ -26,12 +28,26 @@ export const agentAccessCommands =
 
 const STDIO_COMMAND = "claude mcp add runbooks -- runbooks mcp --app"
 
-export function AgentAccess({ control }: { readonly control: AgentAccessControl }) {
+const NO_FOOT: Store<HTMLElement | null> = { get: () => null, subscribe: () => () => {} }
+
+export function AgentAccess({
+  control,
+  foot = NO_FOOT,
+}: {
+  readonly control: AgentAccessControl
+  /** Where the notice stands while there is one, in place of the window's corner. */
+  readonly foot?: Store<HTMLElement | null>
+}) {
   useEffect(() => control.start(), [control])
   const view = useSyncExternalStore(control.view.subscribe, control.view.get)
+  const under = useSyncExternalStore(foot.subscribe, foot.get)
   return (
     <>
-      {view.settings?.agentAccess === true ? <Indicator view={view} control={control} /> : null}
+      {view.settings?.agentAccess !== true ? null : under === null ? (
+        <Indicator view={view} control={control} />
+      ) : (
+        createPortal(<Indicator view={view} control={control} docked />, under)
+      )}
       <AgentAccessDialog view={view} control={control} />
     </>
   )
@@ -78,13 +94,17 @@ function indicatorLine({ agent, listener }: AgentAccessView): string {
     : "AI agent access is on"
 }
 
-function Indicator({ view, control }: Shown) {
+function Indicator({ view, control, docked }: Shown & { readonly docked?: boolean }) {
   return (
     <div
       role="status"
       data-testid="agent-indicator"
       {...FIND_IGNORE}
-      className="fixed bottom-4 left-4 z-50 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-x-2 rounded-2xl border border-info/40 bg-info-muted px-3 py-1.5 text-sm shadow-md"
+      className={`flex flex-wrap items-center gap-x-2 border border-info/40 bg-info-muted px-3 py-1.5 text-sm ${
+        docked === true
+          ? "rounded-lg"
+          : "fixed bottom-4 left-4 z-50 max-w-[calc(100%-2rem)] rounded-2xl shadow-md"
+      }`}
     >
       <Bot aria-hidden className="size-4 text-info" />
       <button type="button" className="cursor-pointer hover:underline" onClick={control.open}>

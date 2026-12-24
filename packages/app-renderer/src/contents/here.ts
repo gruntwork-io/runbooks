@@ -4,13 +4,29 @@ import { useUserScrolls } from "../files/userScrolls.ts"
 import { isDrawn } from "../find/matches.ts"
 import { onFound, onJumped } from "../jumps.ts"
 import { lastReached, scrollParent } from "../scrolling.ts"
-import type { ContentsRow } from "./rows.ts"
+import type { Contents, ContentsRow } from "./rows.ts"
 
 const FRAME = "[data-block-index]"
 
 interface Mark {
   readonly key: string
   readonly element: HTMLElement
+}
+
+interface Moves {
+  readonly tell: () => void
+  readonly on: (moved: () => void) => () => void
+}
+
+function makeMoves(): Moves {
+  const listeners = new Set<() => void>()
+  return {
+    tell: () => listeners.forEach((listener) => listener()),
+    on: (moved) => {
+      listeners.add(moved)
+      return () => void listeners.delete(moved)
+    },
+  }
 }
 
 function elementFor(article: HTMLElement, row: ContentsRow): HTMLElement | null {
@@ -22,11 +38,16 @@ function elementFor(article: HTMLElement, row: ContentsRow): HTMLElement | null 
   return heading !== null && isDrawn(heading) ? heading : elementOf(document, row.index)
 }
 
-const marksOf = (article: HTMLElement, rows: ReadonlyArray<ContentsRow>): ReadonlyArray<Mark> =>
-  rows.flatMap((row) => {
+/** Only the rows of the chapter on screen and those outside the chapters can be on the page. */
+function marksOf(article: HTMLElement, rows: ReadonlyArray<ContentsRow>): ReadonlyArray<Mark> {
+  let onScreen = true
+  return rows.flatMap((row) => {
+    if (row.kind === "chapter") onScreen = row.current
+    else if (!onScreen && !row.outside) return []
     const element = elementFor(article, row)
     return element === null || !isDrawn(element) ? [] : [{ key: row.key, element }]
   })
+}
 
 /**
  * The row the reader is at: that of the place they went to or worked in last, or, once they have
@@ -64,8 +85,9 @@ export function hereOf(
 export function useHere(
   article: RefObject<HTMLElement | null>,
   rows: ReadonlyArray<ContentsRow> | undefined,
-): () => string | undefined {
+): Pick<Contents, "here" | "onMoved"> {
   const place = useRef<Element>(undefined)
+  const [moves] = useState(makeMoves)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   useEffect(() => {
     // A frame later: the runbook is in its scroller by then.
@@ -77,6 +99,7 @@ export function useHere(
   }, [article])
   useUserScrolls(scroller, () => {
     place.current = undefined
+    moves.tell()
   })
   const worked = useEffectEvent((event: Event) => {
     const { target } = event
@@ -85,6 +108,7 @@ export function useHere(
       const index = Number(frame.dataset["blockIndex"])
       if (rows?.some((row) => row.kind === "step" && row.index === index) === true) {
         place.current = frame
+        moves.tell()
         return
       }
       frame = frame.parentElement?.closest<HTMLElement>(FRAME) ?? null
@@ -98,16 +122,23 @@ export function useHere(
     box.addEventListener("input", listen, true)
     const went = (to: Element | undefined) => {
       place.current = to
+      moves.tell()
     }
+    const sizes = new ResizeObserver(moves.tell)
+    sizes.observe(box)
     const unfollow = [onJumped(went), onFound(went)]
     return () => {
       box.removeEventListener("click", listen, true)
       box.removeEventListener("input", listen, true)
       unfollow.forEach((stop) => stop())
+      sizes.disconnect()
     }
-  }, [article])
-  return () => {
-    const box = article.current
-    return box === null || rows === undefined ? undefined : hereOf(box, rows, place.current)
+  }, [article, moves])
+  return {
+    here: () => {
+      const box = article.current
+      return box === null || rows === undefined ? undefined : hereOf(box, rows, place.current)
+    },
+    onMoved: moves.on,
   }
 }

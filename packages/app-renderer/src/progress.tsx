@@ -5,7 +5,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@radix-ui/react-tooltip"
-import { ChevronDown, CircleCheck, LoaderCircle } from "lucide-react"
+import { CircleCheck, LoaderCircle, PanelLeft } from "lucide-react"
 import { type ComponentType, type ReactElement, useContext, useEffect, useState } from "react"
 import {
   countSteps,
@@ -17,7 +17,7 @@ import {
 } from "@runbooks/core/protocol"
 import { type Said, StatusRegion } from "./announced.tsx"
 import { elementOf } from "./blockLink.tsx"
-import { useContentsOpen } from "./contents/open.ts"
+import { contentsWay, useContentsPanel } from "./contents/open.ts"
 import { useBlockViews, useDocument, useInstructionMode, useShownViews } from "./following.ts"
 import { usePassesFocusOn } from "./headerFocus.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
@@ -47,11 +47,9 @@ const failedText = ({ failed }: StepCount) => `${failed} failed`
 
 export function Tipped({
   tip,
-  side = "bottom",
   children,
 }: {
   readonly tip: string
-  readonly side?: "bottom" | "right"
   readonly children: ReactElement
 }) {
   return (
@@ -59,7 +57,7 @@ export function Tipped({
       <Tooltip>
         <TooltipTrigger asChild>{children}</TooltipTrigger>
         <TooltipPortal>
-          <TooltipContent side={side} className="session-tooltip">
+          <TooltipContent side="bottom" className="session-tooltip">
             {tip}
           </TooltipContent>
         </TooltipPortal>
@@ -68,7 +66,6 @@ export function Tipped({
   )
 }
 
-/** The count, which opens the contents list. */
 export function ProgressCount({
   progress,
   within: Within,
@@ -79,7 +76,7 @@ export function ProgressCount({
   const { done, total, running } = progress
   const finished = done === total
   const commands = useContext(WindowCommandsContext)
-  const open = useContentsOpen(commands?.contentsMenu, "header")
+  const panel = useContentsPanel(commands?.published)
   const button = usePassesFocusOn(".header-contents")
   const words =
     running > 0 ? `${progressText(progress)}, ${running} running` : progressText(progress)
@@ -89,7 +86,7 @@ export function ProgressCount({
         ref={button}
         type="button"
         className="progress-count header-contents"
-        aria-label={`${words}. ${open ? "Hide" : "Show"} contents`}
+        aria-label={`${words}. ${contentsWay(panel)} contents`}
         data-testid="runbook-progress-count"
         data-finished={finished ? "" : undefined}
       >
@@ -103,7 +100,7 @@ export function ProgressCount({
         </span>
         <span aria-hidden className="progress-count-short">{`${done}/${total}`}</span>
         <span className="sr-only">{words}</span>
-        <ChevronDown aria-hidden className="progress-count-arrow" />
+        <PanelLeft aria-hidden className="progress-count-panel" />
       </button>
     </Within>
   )

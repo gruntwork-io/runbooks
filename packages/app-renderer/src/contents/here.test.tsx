@@ -1,7 +1,16 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  spyOn,
+} from "bun:test"
 import { useEffect, useRef } from "react"
 import { installDom } from "../testDom.ts"
-import type { ContentsRow } from "./rows.ts"
+import type { Contents, ContentsRow } from "./rows.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -77,14 +86,15 @@ const ROWS: ReadonlyArray<ContentsRow> = [
   stepRow(3),
 ]
 
-const hook: { read?: () => string | undefined } = {}
+const hook: { read?: () => string | undefined; onMoved?: Contents["onMoved"] } = {}
 const read = () => hook.read?.()
 
 function Page({ rows }: { readonly rows: ReadonlyArray<ContentsRow> }) {
   const article = useRef<HTMLElement>(null)
-  const here = useHere(article, rows)
+  const { here, onMoved } = useHere(article, rows)
   useEffect(() => {
     hook.read = here
+    hook.onMoved = onMoved
   })
   return (
     <div style={{ overflowY: "auto" }} data-testid="pane">
@@ -172,6 +182,54 @@ describe("the row the reader is at", () => {
     expect(read()).toBe("step-2")
   })
 
+  it("looks only at the rows of the chapter on screen and those outside the chapters", async () => {
+    await open([...ROWS, stepRow(8), { ...stepRow(9), outside: true }])
+    const asked = spyOn(window.Document.prototype, "querySelector")
+    try {
+      read()
+      const looked = asked.mock.calls.map(([selector]) => String(selector))
+      expect(looked).toContain('[data-block-index="1"]')
+      expect(looked).toContain('[data-block-index="9"]')
+      expect(looked).not.toContain('[data-block-index="3"]')
+      expect(looked).not.toContain('[data-block-index="8"]')
+    } finally {
+      asked.mockRestore()
+    }
+  })
+
+  it("tells what may have moved it: a scroll of the reader's, a jump, Find, work in a step and another height", async () => {
+    const { ResizeObserver } = globalThis
+    let resized = () => {}
+    class Sizes extends ResizeObserver {
+      constructor(changed: ResizeObserverCallback) {
+        super(changed)
+        resized = () => changed([], this)
+      }
+    }
+    Reflect.set(globalThis, "ResizeObserver", Sizes)
+    onTestFinished(() => void Reflect.set(globalThis, "ResizeObserver", ResizeObserver))
+    const pane = await open()
+    let told = 0
+    const stop = hook.onMoved!(() => void told++)
+    const after = (move: () => void) => {
+      told = 0
+      move()
+      return told > 0
+    }
+    scrollTop = 500
+    expect(after(() => void fireEvent.scroll(pane))).toBe(false)
+    expect(after(() => scrollTo(pane, 350))).toBe(true)
+    expect(after(() => act(() => tellJumped(frame(2))))).toBe(true)
+    expect(after(() => act(() => tellFound(frame(1))))).toBe(true)
+    expect(after(() => void fireEvent.click(screen.getByRole("button", { name: "Run" })))).toBe(
+      true,
+    )
+    expect(after(() => void fireEvent.click(screen.getByTestId("after")))).toBe(false)
+    expect(after(() => resized())).toBe(true)
+    stop()
+    expect(after(() => act(() => tellJumped(frame(2))))).toBe(false)
+  })
+
   it("is the last of all at the very end of the page", async () => {
     const pane = await open()
     scrollTo(pane, LENGTH - HEIGHT)
@@ -226,7 +284,7 @@ describe("the row the reader is at", () => {
   })
 
   it("is the innermost step that has a row: a step inside a step, and the step a form without one is in", async () => {
-    await open([...ROWS, stepRow(5)])
+    await open([...ROWS.slice(0, -2), stepRow(5), ...ROWS.slice(-2)])
     const type = (name: string) =>
       fireEvent.input(screen.getByRole("textbox", { name }), { target: { value: "a" } })
     type("A step inside")
@@ -241,11 +299,11 @@ describe("the row the reader is at", () => {
     expect(read()).toBe("intro")
   })
 
-  it("stays where a row was chosen with Space, which scrolls no menu item", async () => {
+  it.each(["button", "menuitem"])("stays where a %s was chosen with Space", async (role) => {
     const pane = await open()
     act(() => tellJumped(frame(2)))
     const item = document.createElement("div")
-    item.setAttribute("role", "menuitem")
+    item.setAttribute("role", role)
     document.body.append(item)
     fireEvent.keyDown(item, { key: " " })
     scrollTop = 500

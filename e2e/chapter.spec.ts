@@ -3,12 +3,14 @@ import path from "node:path"
 import type { ElectronApplication, Locator, Page } from "@playwright/test"
 import { resizeMainWindow, runInMain } from "./main-process.ts"
 import {
+  contentsPanel,
   clickMenuItem,
   expect,
   expectCleanRunbook,
   runbookHeading,
   test,
   trust,
+  sizeWindow,
 } from "./fixtures.ts"
 
 const testdata = (name: string) =>
@@ -149,7 +151,7 @@ function writtenIn(folder: string, ...parts: ReadonlyArray<string>): string {
 
 async function goToChapter(page: Page, title: string) {
   await (await contents(page)).filter({ hasText: title }).click()
-  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(page.locator(".contents-panel[data-over]")).toHaveCount(0)
   await expect(barOf(page)).toContainText(title)
 }
 
@@ -194,10 +196,7 @@ const zoom = (app: ElectronApplication, factor: number) =>
     factor,
   )
 
-const contents = async (page: Page) => {
-  await barOf(page).getByRole("button", { name: "Contents" }).click()
-  return page.getByRole("menu", { name: "Contents" }).locator('[data-kind="chapter"]')
-}
+const contents = async (page: Page) => (await contentsPanel(page)).locator('[data-kind="chapter"]')
 
 test.describe("Chapter in the window", () => {
   test("chapters: one chapter at a time, with the chapter bar, Contents and links, whose blocks use each other's outputs", async ({
@@ -205,6 +204,7 @@ test.describe("Chapter in the window", () => {
   }) => {
     const { app, page } = await launch({ args: [testdata("chapters")] })
     await expectCleanRunbook(page)
+    await sizeWindow(app, page, 1240, 900)
     await trust(page)
     const bar = barOf(page)
 
@@ -240,7 +240,7 @@ test.describe("Chapter in the window", () => {
       /Verify\s*0\/2/,
     ])
     await expect(
-      page.getByRole("menuitem", { name: /Set up/ }).locator(".contents-tick"),
+      (await contents(page)).filter({ hasText: "Set up" }).locator(".contents-tick"),
     ).toBeVisible()
     await page.keyboard.press("Escape")
 
@@ -386,7 +386,8 @@ test.describe("Chapter in the window", () => {
   test("misconfigured: each error with its line, and its content under it, in a chapter of its own", async ({
     launch,
   }) => {
-    const { page } = await launch({ args: [testdata("misconfigured")] })
+    const { app, page } = await launch({ args: [testdata("misconfigured")] })
+    await sizeWindow(app, page, 1240, 900)
     const bar = barOf(page)
     const next = bar.getByRole("button", { name: /^Next chapter/ })
 
@@ -610,8 +611,9 @@ test.describe("Chapter in the window", () => {
     await expect(button).toBeFocused()
     expect(await scrolled(page)).toBe(before)
     await page.keyboard.press("Enter")
-    await expect(page.getByRole("menu")).toBeVisible()
+    await expect(page.locator(".contents-panel[data-over] [data-key]:focus")).toHaveCount(1)
     await page.keyboard.press("Escape")
+    await expect(page.locator(".contents-panel")).toHaveCount(0)
     await expect(button).toBeFocused()
     expect(await scrolled(page)).toBe(before)
 
@@ -687,7 +689,7 @@ test.describe("Chapter in the window", () => {
     launch,
   }, testInfo) => {
     const title =
-      "Promote the release from staging to production and watch every region settle down"
+      "Promote the release from staging to production, watch every region settle down, and tell the teams that wait for it which version runs where and who is on call tonight"
     const made = `<Command id="make" title="Make a file" command='echo made > "$GENERATED_FILES/made.txt"' />`
     const folder = writtenIn(
       testInfo.outputPath("long"),

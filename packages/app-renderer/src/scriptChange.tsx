@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { useContext } from "react"
 import type { BlockView, FilesOnDisk } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { BlockLink } from "./blockLink.tsx"
 import { FollowingContext, useDocument, useInstructionMode, useReloading } from "./following.ts"
 import { reloadOver, type Reloading } from "./reload.ts"
@@ -46,7 +47,10 @@ export function ScriptChange({
             variant="outline"
             size="sm"
             disabled={answer?._tag === "Asking" || answer?._tag === "Reloaded"}
-            onClick={() => Effect.runFork(following.reload(block, onDisk.hash))}
+            onClick={() => {
+              ignoreRepeatedClicks()
+              Effect.runFork(following.reload(block, onDisk.hash))
+            }}
           >
             Reload script
           </Button>

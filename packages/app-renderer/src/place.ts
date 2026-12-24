@@ -23,17 +23,35 @@ const Place = Schema.Struct({
 
 export type Place = typeof Place.Type
 
-const Stored = Schema.fromJsonString(Place)
+const FILES_KEY = "runbooks.files"
 
-export function keepPlace(place: Place): void {
-  writePage(KEY, Schema.encodeSync(Stored)(place))
+const FilesKept = Schema.Struct({
+  session: Schema.String,
+  open: Schema.optional(Schema.Boolean),
+  opens: Schema.Literals(["held", "opening", "made"]),
+})
+
+export type FilesKept = typeof FilesKept.Type
+
+/** What is kept across a reload of the window, and read once, by the same session. */
+function keptPage<A extends { readonly session: string }>(
+  key: string,
+  schema: Schema.Codec<A, unknown>,
+) {
+  const stored = Schema.fromJsonString(schema)
+  return {
+    keep: (value: A): void => writePage(key, Schema.encodeSync(stored)(value)),
+    take: (session: string | undefined): A | undefined => {
+      const found = readPage(key)
+      if (found === undefined || !removePage(key)) return undefined
+      return Schema.decodeUnknownOption(stored)(found).pipe(
+        Option.filter((value) => value.session === session),
+        Option.getOrUndefined,
+      )
+    },
+  }
 }
 
-export function takePlace(session: string | undefined): Place | undefined {
-  const stored = readPage(KEY)
-  if (stored === undefined || !removePage(KEY)) return undefined
-  return Schema.decodeUnknownOption(Stored)(stored).pipe(
-    Option.filter((place) => place.session === session),
-    Option.getOrUndefined,
-  )
-}
+export const { keep: keepPlace, take: takePlace } = keptPage<Place>(KEY, Place)
+
+export const { keep: keepFiles, take: takeFiles } = keptPage<FilesKept>(FILES_KEY, FilesKept)
