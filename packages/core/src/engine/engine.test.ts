@@ -2339,37 +2339,41 @@ describe("Engine exclusive runs", () => {
     )
   })
 
-  // SessionWork can't count each status's read of the running tasks, so the clock bounds it; on a loaded machine 500 blocks can't separate one read an update from one per task.
-  it("resets 60 tasks of a 1000-block runbook in under 2 seconds", async () => {
-    const length = 1000
-    const resets = 60
-    const boundMillis = 2_000
-    const ids = Array.from({ length }, (_, k) => `r${k}`)
-    const took = await withEngine(
-      ids.map((id) => `<Run id="${id}" command="ok" />`).join("\n\n"),
-      { ok },
-      Effect.gen(function* () {
-        const rb = yield* commandsFor(yield* open)
-        yield* rb.trust
-        const reset = ids.slice(0, resets)
-        for (const id of reset) {
-          yield* rb.run(id)
-          yield* rb.wait(id)
-        }
-        const statuses = Effect.map(
-          rb.view,
-          ({ blocks }) => new Set(blocks.map((b) => statusOf(b)._tag)),
-        )
-        expect(yield* statuses).toEqual(new Set(["Done", "Idle"]))
-        const started = performance.now()
-        for (const id of reset) yield* rb.reset(id)
-        const ended = performance.now()
-        expect(yield* statuses).toEqual(new Set(["Idle"]))
-        return ended - started
-      }),
-    )
-    expect(took).toBeLessThan(boundMillis)
-  }, 60_000)
+  // SessionWork can't count each status's read of the running tasks, so the clock compares the fastest reset of two lengths: 8 to 10 times as slow where a reset costs the runbook's length, 36 and more where it costs the square.
+  it("resets a task of a runbook eight times as long in about eight times the time, not sixty-four", async () => {
+    const fastestReset = (length: number) => {
+      const ids = Array.from({ length }, (_, k) => `r${k}`)
+      return withEngine(
+        ids.map((id) => `<Run id="${id}" command="ok" />`).join("\n\n"),
+        { ok },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          yield* rb.trust
+          const reset = ids.slice(0, 60)
+          for (const id of reset) {
+            yield* rb.run(id)
+            yield* rb.wait(id)
+          }
+          const statuses = Effect.map(
+            rb.view,
+            ({ blocks }) => new Set(blocks.map((b) => statusOf(b)._tag)),
+          )
+          expect(yield* statuses).toEqual(new Set(["Done", "Idle"]))
+          const took: number[] = []
+          for (const id of reset) {
+            const started = performance.now()
+            yield* rb.reset(id)
+            took.push(performance.now() - started)
+          }
+          expect(yield* statuses).toEqual(new Set(["Idle"]))
+          return Math.min(...took)
+        }),
+      )
+    }
+    const short = await fastestReset(125)
+    const long = await fastestReset(1000)
+    expect(long / short).toBeLessThan(20)
+  }, 120_000)
 })
 
 describe("Engine values", () => {
