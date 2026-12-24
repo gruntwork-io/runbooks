@@ -13,6 +13,7 @@ import { flushSync } from "react-dom"
 import { Button } from "@runbooks/ui/button"
 import { KEEPS_FOCUS, openerLeft, openersOf } from "@runbooks/ui/openers"
 import { type Said, StatusRegion } from "../announced.tsx"
+import { liesOverThePage } from "../contents/open.ts"
 import { useUserScrolls } from "../files/userScrolls.ts"
 import { OpeningContext } from "../following.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
@@ -163,7 +164,10 @@ export function FindBar({
   const onCommand = useEffectEvent((command: FindCommand) => {
     if (command.action === "open") openBar(command.text, command.text !== undefined)
     else if (!open) openBar(undefined, true)
-    else finder.step(command.action === "next" ? 1 : -1)
+    else {
+      if (shown.count > 0 && liesOverThePage()) input.current?.focus()
+      finder.step(command.action === "next" ? 1 : -1)
+    }
   })
   useEffect(() => onFindCommand((command) => onCommand(command)), [])
   useEffect(() => bindFindShortcuts(/Mac/i.test(navigator.userAgent)), [])

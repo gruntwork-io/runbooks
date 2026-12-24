@@ -55,7 +55,7 @@ test.describe("runbook resize handle", () => {
     await expect.poll(width).toBeCloseTo(450, 0)
     await expect.poll(() => savedWidth(userDataDir)).toBe(450)
     await page.reload()
-    await showFiles(page)
+    await filesShown(page)
     await expect.poll(width).toBeCloseTo(450, 0)
 
     await handle.dblclick()
@@ -63,7 +63,7 @@ test.describe("runbook resize handle", () => {
     await expect.poll(() => savedWidth(userDataDir)).toBe(null)
 
     await page.reload()
-    await showFiles(page)
+    await filesShown(page)
     await expect.poll(width).toBeCloseTo(defaultWidth, 0)
   })
 })
@@ -71,5 +71,11 @@ test.describe("runbook resize handle", () => {
 async function showFiles(page: Page) {
   await expect(page.locator(".runbook")).toBeVisible({ timeout: 15_000 })
   await page.locator(".header-files").click()
+  await filesShown(page)
+}
+
+/** Also what a reload of the window leaves open. */
+async function filesShown(page: Page) {
+  await expect(page.locator('.files-split[data-files="shown"]')).toBeVisible({ timeout: 15_000 })
   await page.waitForFunction(() => document.getAnimations().length === 0)
 }

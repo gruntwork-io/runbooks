@@ -7,11 +7,14 @@ import {
   type RefObject,
   useContext,
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react"
 import {
+  type DocumentView,
   type EngineClient,
   type GeneratedFiles,
   type GeneratedReview,
@@ -20,15 +23,28 @@ import {
   type ReviewedFile,
   type SessionId,
 } from "@runbooks/core/protocol"
+import { ContentsPanel } from "../contents/contentsPanel.tsx"
+import { type PanelStands, PanelStandsContext } from "../contents/open.ts"
+import { usePanelFocus } from "../contents/panelFocus.ts"
+import { rootPages } from "../contents/rows.ts"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { onCoverRunbook } from "../find/opening.ts"
-import { FollowingContext, OpeningContext, useEditedFiles } from "../following.ts"
+import { FollowingContext, OpeningContext, useDocument, useEditedFiles } from "../following.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
 import { useKeptAcross } from "../keptHeight.ts"
+import { makeStore } from "../store.ts"
 import { mediaStore } from "../mediaQuery.ts"
-import { usePublished } from "../palette/windowCommands.ts"
+import {
+  type PanelChoice,
+  usePublished,
+  usePublishedBeforePaint,
+  WindowCommandsContext,
+} from "../palette/windowCommands.ts"
+import { type FilesKept, keepFiles } from "../place.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { filesBadge } from "./badge.ts"
 import { focusFilesButton, makeOpener, useFocusAcross } from "./focus.ts"
+import { afterRead, type FilesPlace, shownBy } from "./opens.ts"
 import { countsOf, type GeneratedRead, holdsFiles, makeGeneratedStore } from "./generatedFiles.ts"
 import {
   descriptionsOf,
@@ -64,6 +80,12 @@ import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
 
 const WIDE = mediaStore("(width >= 1250px)", true)
 
+const ROOMY = mediaStore("(width >= 1600px)", false)
+
+const NEVER = () => () => {}
+
+const NO_CHOICE: PanelChoice = {}
+
 const SOME_UNREVIEWED = "Some files aren't reviewed"
 
 export const countText = (count: number): string =>
@@ -75,10 +97,15 @@ const keptText = (count: number): string =>
 export function FilesSplit({
   engine,
   session,
+  document: opened,
+  kept,
   children,
 }: {
   readonly engine: EngineClient
   readonly session: SessionId
+  readonly document: Pick<DocumentView, "tree" | "blocks">
+  /** What a reload of the window left. A session that has it isn't opening. */
+  readonly kept?: FilesKept | undefined
   readonly children: ReactNode
 }) {
   const { live, settings, keepWidth, nextFiles } = useContext(FollowingContext)
@@ -118,22 +145,85 @@ export function FilesSplit({
   const selectWidth = () => settings.get()?.runbookWidth ?? null
   const saved = useSyncExternalStore(settings.subscribe, selectWidth, selectWidth)
   const [held, setHeld] = useState<Held | undefined>(undefined)
-  const [chosen, setChosen] = useState<boolean | undefined>(undefined)
+  const [stored, setPlace] = useState<FilesPlace>(() => kept ?? { open: undefined, opens: "held" })
   const [narrow, setNarrow] = useState<"runbook" | "files">("runbook")
   const hasFiles = holdsFiles(read)
   const hasRepository = repositories._tag === "Read" && repositories.repositories.length > 0
-  const shown = chosen ?? (hasFiles || hasRepository)
   const width = shownWidth(saved, held)
   const wide = useSyncExternalStore(WIDE.subscribe, WIDE.get, WIDE.get)
-  if (wide && chosen === undefined && shown) setChosen(true)
+  const roomy = useSyncExternalStore(ROOMY.subscribe, ROOMY.get, ROOMY.get)
+  const holds = hasFiles || hasRepository
+  const answered = read._tag === "Read" && repositories._tag === "Read"
+  const [first] = useState(() => makeStore<"opening" | undefined>(undefined))
+  const opens = useSyncExternalStore(first.subscribe, first.get, first.get)
+  const based: FilesPlace =
+    stored.opens === "held" && opens !== undefined ? { ...stored, opens } : stored
+  const place = afterRead(based, { holds, answered, wide })
+  if (place !== stored) setPlace(place)
+  const shown = shownBy(place, holds)
+  const setOpen = (open: boolean) => setPlace((now) => ({ ...now, open }))
+
+  const commands = useContext(WindowCommandsContext)
+  const runbook = useDocument() ?? opened
+  const kind = rootPages(runbook).length > 1 ? "contentsWithChapters" : "contentsWithoutChapters"
+  const selectSaved = () => settings.get()?.[kind]
+  const savedWanted = useSyncExternalStore(settings.subscribe, selectSaved, selectSaved)
+  const selectChoice = () => commands?.contentsChoice.get() ?? NO_CHOICE
+  const choice = useSyncExternalStore(
+    commands?.contentsChoice.subscribe ?? NEVER,
+    selectChoice,
+    selectChoice,
+  )
+  const wanted = choice[kind] ?? savedWanted ?? false
+  const selectListed = () => commands?.published.get().contents !== undefined
+  const listed = useSyncExternalStore(
+    commands?.published.subscribe ?? NEVER,
+    selectListed,
+    selectListed,
+  )
+  const fits = roomy || (wide && !shown)
+  const beside = listed && wanted && fits
+  const [overAsked, setOver] = useState(false)
+  const over = overAsked && listed && !fits
+  if (overAsked && !over) setOver(false)
+  const stands: PanelStands = beside ? "beside" : over ? "over" : "away"
+
+  // What stands in the page has published its contents by the time this runs.
+  const decide = useEffectEvent(() => {
+    const has = commands?.published.get().contents !== undefined
+    if (kept === undefined && has && wanted && !ROOMY.get()) first.set("opening")
+  })
+  useLayoutEffect(() => decide(), [])
+  const leaving = useEffectEvent(() => keepFiles({ session, ...place }))
+  useEffect(() => {
+    const leave = () => leaving()
+    window.addEventListener("pagehide", leave)
+    return () => window.removeEventListener("pagehide", leave)
+  }, [])
+
   const split = useRef<HTMLDivElement>(null)
+  // Over the runbook the panel is there for one look, so the choice stays as it was.
+  const drawPanel = (open: boolean) => {
+    opening.ask()
+    if (open ? !fits : over) setOver(open)
+    else commands?.chooseContents({ [kind]: open })
+  }
+  const panelFocus = usePanelFocus(commands, stands, drawPanel)
   useFocusAcross(wide)
-  useKeptAcross(split, shown ? "shown" : "hidden", wide)
+  useKeptAcross(
+    split,
+    { files: shown ? "shown" : "hidden", contents: beside ? "shown" : "hidden" },
+    wide,
+  )
+  usePublishedBeforePaint(
+    "contentsPanel",
+    listed ? { stands, open: panelFocus.open, close: panelFocus.close } : undefined,
+  )
   const request = useSyncExternalStore(reveals.subscribe, reveals.get, reveals.get)
   const [revealed, setRevealed] = useState<Reveal | undefined>(undefined)
   if (request !== undefined && request !== revealed) {
     setRevealed(request)
-    if (wide) setChosen(true)
+    if (wide) setOpen(true)
     else setNarrow("files")
   }
   const visible = wide ? shown : narrow === "files"
@@ -152,7 +242,7 @@ export function FilesSplit({
     ignoreHeldKey()
     const panel = split.current?.querySelector(":scope > .files-panel")
     const focusInPanel = panel?.contains(document.activeElement) === true
-    flushSync(() => (wide ? setChosen(false) : setNarrow("runbook")))
+    flushSync(() => (wide ? setOpen(false) : setNarrow("runbook")))
     if (!wide) opener.giveBack()
     else if (focusInPanel) focusFilesButton()
   }
@@ -164,7 +254,7 @@ export function FilesSplit({
     reveals.drop()
     flushSync(() => {
       setPresses(presses + 1)
-      if (wide) setChosen(true)
+      if (wide) setOpen(true)
       else setNarrow("files")
     })
     if (!wide) heading.current?.focus({ preventScroll: true })
@@ -201,39 +291,55 @@ export function FilesSplit({
       <KeptCountContext value={keptCounts}>
         <FilesRevealContext value={reveals}>
           <div
-            ref={split}
-            className="files-split"
-            data-files={shown ? "shown" : "hidden"}
-            data-narrow={narrow}
-            data-sized={width === null ? undefined : ""}
-            style={
-              width === null ? undefined : ({ "--runbook-width": `${width}px` } as CSSProperties)
-            }
+            className="app-columns"
+            data-contents={beside ? "shown" : "hidden"}
+            data-listed={listed ? "" : undefined}
           >
-            {children}
-            <Divider
-              className="files-divider"
-              label="Resize the runbook"
-              title="Drag to resize. Double-click to reset."
-              width={width}
-              clamp={clampWidth}
-              keyed={keyedWidth}
-              onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
-              onSave={save}
-            />
-            <FilesPanel
-              engine={engine}
-              session={session}
-              read={read}
-              onReview={store.review}
-              repositories={repositories}
-              onChoose={repositoriesStore.choose}
-              onHide={hide}
-              presses={presses}
-              waits={waits}
-              wide={wide}
-              headingRef={heading}
-            />
+            {stands !== "away" && commands !== undefined ? (
+              <ContentsPanel
+                commands={commands}
+                over={over}
+                onHide={() => panelFocus.close("press")}
+                onGoneWithFocus={panelFocus.goneWithFocus}
+              />
+            ) : null}
+            <div
+              ref={split}
+              className="files-split"
+              data-files={shown ? "shown" : "hidden"}
+              data-narrow={narrow}
+              data-sized={width === null ? undefined : ""}
+              style={
+                width === null ? undefined : ({ "--runbook-width": `${width}px` } as CSSProperties)
+              }
+            >
+              <PanelStandsContext value={listed ? stands : undefined}>
+                {children}
+              </PanelStandsContext>
+              <Divider
+                className="files-divider"
+                label="Resize the runbook"
+                title="Drag to resize. Double-click to reset."
+                width={width}
+                clamp={clampWidth}
+                keyed={keyedWidth}
+                onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
+                onSave={save}
+              />
+              <FilesPanel
+                engine={engine}
+                session={session}
+                read={read}
+                onReview={store.review}
+                repositories={repositories}
+                onChoose={repositoriesStore.choose}
+                onHide={hide}
+                presses={presses}
+                waits={waits}
+                wide={wide}
+                headingRef={heading}
+              />
+            </div>
           </div>
         </FilesRevealContext>
       </KeptCountContext>
@@ -392,7 +498,15 @@ export function FilesPanel({
       >
         <header className="files-panel-header">
           {wide ? null : (
-            <button type="button" className="files-back" onClick={onHide} {...FIND_IGNORE}>
+            <button
+              type="button"
+              className="files-back"
+              onClick={() => {
+                ignoreRepeatedClicks()
+                onHide()
+              }}
+              {...FIND_IGNORE}
+            >
               <ArrowLeft aria-hidden />
               Back to runbook
             </button>
@@ -547,6 +661,10 @@ function Generated({
         return file?.review === undefined ? [] : [reviewedOf(file)]
       }),
     )
+  const dismiss = (paths: ReadonlyArray<string>) => {
+    ignoreRepeatedClicks()
+    review(paths)
+  }
   useUserScrolls(scroller, (scroll) => {
     if (scroller === null || marks.size === 0) return
     const top = scroller.getBoundingClientRect().top - scroller.scrollTop
@@ -603,7 +721,7 @@ function Generated({
               type="button"
               className="files-dismiss-all"
               title="Stops highlighting these changes. Files stay as they are."
-              onClick={() => review(Array.from(marks.keys()))}
+              onClick={() => dismiss(Array.from(marks.keys()))}
             >
               <CheckIcon aria-hidden />
               Mark all as reviewed
@@ -652,7 +770,7 @@ function Generated({
               }}
               {...(file.review === undefined
                 ? {}
-                : { review: file.review, onDismiss: () => review([path]) })}
+                : { review: file.review, onDismiss: () => dismiss([path]) })}
             />
           )
         })}

@@ -127,8 +127,7 @@ test.describe("a form's suggestions in the window", () => {
 
     await region.fill("us-")
     await expect(rowsOf(page)).toHaveCount(3)
-    await pointAt(central)
-    await marked(central)
+    await pointAt(central, () => marked(central))
     await expect(region).not.toHaveAttribute("aria-activedescendant")
     await pressed(region, "Enter")
     await expect(listOf(page)).toHaveCount(0)
@@ -136,11 +135,12 @@ test.describe("a form's suggestions in the window", () => {
 
     await region.click()
     await expect(rowsOf(page)).toHaveCount(4)
-    await pointAt(europe)
-    await marked(europe)
-    await expect(region).not.toHaveAttribute("aria-activedescendant")
-    await pressed(region, "ArrowDown")
-    await marked(central)
+    await pointAt(europe, async () => {
+      await marked(europe)
+      await expect(region).not.toHaveAttribute("aria-activedescendant")
+      await pressed(region, "ArrowDown")
+      await marked(central)
+    })
     await expect(region).toHaveAttribute(
       "aria-activedescendant",
       (await central.getAttribute("id")) ?? "none",

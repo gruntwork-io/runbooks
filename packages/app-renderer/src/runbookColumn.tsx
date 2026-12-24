@@ -6,6 +6,7 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react"
+import { ContentsIcon } from "./contents/contentsIcon.tsx"
 import { FindBar } from "./find/findBar.tsx"
 import { onRunbookShown } from "./find/opening.ts"
 import { useOpening } from "./following.ts"
@@ -82,6 +83,7 @@ export function RunbookColumn({
 
   return (
     <div className="runbook-column" data-opening={known || late ? undefined : ""}>
+      <ContentsIcon />
       {low ? null : noticeBox}
       <div className="runbook-column-find">
         <FindBar words={findWords} onRow={follow} />

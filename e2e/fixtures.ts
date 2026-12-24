@@ -349,6 +349,18 @@ export async function expectFirstDraw(page: Page): Promise<void> {
   ).toBeVisible(FIRST_DRAW)
 }
 
+/** The contents panel, opened over the page where it isn't beside it. */
+export async function contentsPanel(page: Page): Promise<Locator> {
+  const panel = page.getByRole("navigation", { name: "Contents", exact: true })
+  const button = page
+    .getByRole("navigation", { name: "Chapters", exact: true })
+    .getByRole("button", { name: "Contents" })
+  await expect(panel.or(button).first()).toBeVisible()
+  if (!(await panel.isVisible())) await button.click()
+  await expect(panel).toBeVisible()
+  return panel
+}
+
 export async function trust(page: Page) {
   const prompt = page.getByRole("region", { name: "Trust this runbook" })
   await prompt.getByRole("button", { name: "I trust this runbook" }).click()
@@ -508,6 +520,13 @@ export async function sizeWindow(
       message: `This test needs a ${width}x${height} window, which this screen may be too small for.`,
     })
     .toEqual([width, height])
+  // The contents panel folds a frame after the window has its new width.
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => done()))
+      }),
+  )
 }
 
 export async function topAbove(panel: Locator, field: Locator) {
@@ -532,6 +551,25 @@ export async function zoomTo200(app: ElectronApplication, page: Page) {
   )
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width / 2)
 }
+
+/** Once the page is at rest, how far the step is from where a landing on it ends. */
+export const offItsPlace = (step: Locator) =>
+  step.evaluate(
+    (element) =>
+      new Promise<number>((done) => {
+        let top = element.getBoundingClientRect().top
+        let still = 0
+        const look = () => {
+          const now = element.getBoundingClientRect().top
+          still = now === top ? still + 1 : 0
+          top = now
+          if (still < 30) return void requestAnimationFrame(look)
+          element.scrollIntoView({ block: "center", behavior: "instant" })
+          done(Math.abs(element.getBoundingClientRect().top - top))
+        }
+        requestAnimationFrame(look)
+      }),
+  )
 
 const DRAG_THRESHOLD = 4
 
@@ -560,15 +598,37 @@ export async function dragBy(page: Page, handle: Locator, dx: number): Promise<v
 }
 
 /**
- * Points at a row in several moves, as a hand does. Lists and menus skip a move that reports no
- * movement, as a window's first one does, and the first after another worker's window opened on top.
+ * Points at a row in several moves, as a hand does: lists and menus skip one that reports no movement,
+ * as the first does after the pointer left the window. Another worker's window that opens or closes on
+ * CI's X screen takes the pointer at any moment. Only then does this point again when `holds` fails.
  */
-export async function pointAt(row: Locator): Promise<void> {
+export async function pointAt(row: Locator, holds: () => Promise<void>): Promise<void> {
+  const page = row.page()
   await row.hover()
   const box = await row.boundingBox()
   if (!box) throw new Error("The row isn't on screen")
-  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
-  await row.page().mouse.move(x + 8, y, { steps: 4 })
+  const pointer = await page.evaluateHandle(({ x, y, width, height }) => {
+    const seen = { taken: false }
+    const take = () => {
+      seen.taken = true
+    }
+    document.documentElement.addEventListener("pointerleave", take)
+    document.addEventListener(
+      "pointermove",
+      ({ clientX, clientY }) => {
+        if (clientX < x || clientX > x + width || clientY < y || clientY > y + height) take()
+      },
+      { capture: true },
+    )
+    return seen
+  }, box)
+  await page.mouse.move(box.x + box.width / 2 + 8, box.y + box.height / 2, { steps: 4 })
+  try {
+    await holds()
+  } catch (error) {
+    if (!(await pointer.evaluate(({ taken }) => taken))) throw error
+    await pointAt(row, holds)
+  }
 }
 
 export function patchedTestdata(

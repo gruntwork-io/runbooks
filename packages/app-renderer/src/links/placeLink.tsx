@@ -5,6 +5,7 @@ import { ignoreHeldKey } from "../heldKey.ts"
 import type { Published } from "../palette/commands.ts"
 import type { Sections } from "../palette/sections.ts"
 import { WindowCommandsContext } from "../palette/windowCommands.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { ScriptText } from "../scriptText.tsx"
 import { goToPage, landOn, landOnHeading, landOnStep, landOnTop } from "../step.ts"
 import { blocksHiding, type LinkPlace } from "./names.ts"
@@ -44,6 +45,7 @@ function pressing(land: (anchor: HTMLAnchorElement) => void) {
   const press = (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault()
     ignoreHeldKey()
+    ignoreRepeatedClicks()
     land(event.currentTarget)
   }
   return {

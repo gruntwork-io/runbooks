@@ -43,7 +43,7 @@ const render = () => {
         <App engine={client} commands={commands} version={__RUNBOOKS_VERSION__} />
       </ColourerContext>
       <CustomCaDialog engine={client} opener={customCa} />
-      <AgentAccess control={agentAccess} />
+      <AgentAccess control={agentAccess} foot={commands.contentsFoot} />
     </StrictMode>,
   )
 }

@@ -17,6 +17,7 @@ import {
   panelText,
   writtenNamed,
   zoomTo200,
+  contentsPanel,
 } from "./fixtures.ts"
 
 const TEMPLATE_FILES: Record<string, string> = {
@@ -1111,11 +1112,8 @@ test("in a narrow window, new files put a blue number on the Files button, which
   await widthTo(launched, NARROW.width, NARROW.height)
   await says(page, "Show files")
   await expect(badgeOf(page)).toHaveCount(0)
-  await page
-    .getByRole("navigation", { name: "Chapters", exact: true })
-    .getByRole("button", { name: "Contents" })
-    .click()
-  await page.getByRole("menuitem").filter({ hasText: "Build" }).click()
+  const chapters = (await contentsPanel(page)).locator('[data-kind="chapter"]')
+  await chapters.filter({ hasText: "Build" }).click()
   const button = block(page, "app").getByRole("button", { name: "Generate", exact: true })
   await button.scrollIntoViewIfNeeded()
 
@@ -1281,8 +1279,8 @@ test("Next step, a row in Contents and Find bring the runbook back from under Fi
   await expect(runbookPane(page)).toBeHidden()
   await page.keyboard.press("ControlOrMeta+b")
   await page
-    .getByRole("menu", { name: "Contents" })
-    .getByRole("menuitem", { name: /^app, not done/ })
+    .getByRole("navigation", { name: "Contents", exact: true })
+    .getByRole("button", { name: /^app, not done/ })
     .click()
   await expect(filesPanel(page)).toBeHidden()
   await expect(block(page, "app")).toBeFocused()

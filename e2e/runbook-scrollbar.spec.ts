@@ -93,6 +93,9 @@ function measure(page: Page) {
         const divider = document.querySelector(".files-divider")?.getBoundingClientRect()
         return divider === undefined || divider.width === 0 ? null : divider.left
       })(),
+      columnWidth: scrollerRect.width,
+      contentsIcon:
+        (document.querySelector(".contents-show")?.getBoundingClientRect().width ?? 0) > 0,
       boxRight: boxRect.right,
       boxScrollbarWidth: scrollbarWidth(box),
       border,
@@ -118,9 +121,12 @@ function expectSymmetricBox(m: Layout, label: string, edge: number = m.windowRig
   expect(m.border[0], at).toBe(m.border[1])
   expect(m.padding[0], at).toBe(m.padding[1])
   expect(Math.abs(m.contentLeft - m.contentRight), at).toBeLessThanOrEqual(1)
-  expect(Math.abs(m.gapLeft - m.gapRight), `equal room beside the box, ${at}`).toBeLessThanOrEqual(
-    1,
-  )
+  // A narrow column has room for the icon of the contents at its left.
+  const forIcon = m.contentsIcon ? Math.min(24, Math.max(0, 976 - m.columnWidth)) : 0
+  expect(
+    Math.abs(m.gapLeft - forIcon - m.gapRight),
+    `equal room beside the box, ${at}`,
+  ).toBeLessThanOrEqual(1)
   expect(m.shadow.bottom, `the box has a shadow, ${at}`).toBeGreaterThan(0)
   expect(m.gapLeft, `room for the shadow, ${at}`).toBeGreaterThanOrEqual(m.shadow.left)
   expect(m.gapRight, `room for the shadow, ${at}`).toBeGreaterThanOrEqual(m.shadow.right)
