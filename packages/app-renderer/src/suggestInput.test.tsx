@@ -593,17 +593,11 @@ describe("the marked row of a list of suggestions", () => {
     expect(arrow("ArrowDown")).toBe(true)
   })
 
-  it.each(["typing", "a click on Refresh", "closing"])("is cleared by %s", async (by) => {
-    const { asked, user } = await opened()
+  it.each(["typing", "closing"])("is cleared by %s", async (by) => {
+    const { user } = await opened()
     pointerMove(row("eu-west-1"))
     if (by === "typing") fireEvent.change(box(), { target: { value: "e" } })
-    else if (by === "a click on Refresh") {
-      await user.click(row("Refresh"))
-      await waitFor(() => expect(asked).toHaveLength(2))
-      await later(20)
-    } else {
-      await user.keyboard("{Escape}{ArrowDown}")
-    }
+    else await user.keyboard("{Escape}{ArrowDown}")
     await rows()
     expect(shaded()).toEqual([])
   })
@@ -671,6 +665,7 @@ describe("the marked row of a list of suggestions", () => {
 
   it("stays under a pointer that clicked Refresh, when the same rows come back", async () => {
     const { user, answerWith } = await openedBeforeAnAnswer()
+    pointerMove(row("eu-west-1"))
     pointerMove(row("Refresh"))
     await user.click(row("Refresh"))
     await answerWith(REGIONS)
@@ -700,6 +695,44 @@ describe("the marked row of a list of suggestions", () => {
     expect(shaded()).toEqual([])
     fireEvent.pointerEnter(row("eu-west-1"))
     expect(shaded()).toEqual([WEST])
+  })
+
+  it("takes no click of a resting pointer on a row the list moved under it, until the pointer moves", async () => {
+    const { sent } = await openedBeforeAnAnswer()
+    pointerMove(row("Refresh"))
+    fireEvent.click(row("Refresh"))
+    await waitFor(() => expect(popup()).toContain("Reading the list…"))
+    fireEvent.pointerEnter(row("eu-west-1"))
+    fireEvent.click(row("eu-west-1"))
+    expect(sent).toEqual([])
+    expect(box().value).toBe("")
+    expect(list()).not.toBeNull()
+    pointerMove(row("eu-west-1"))
+    fireEvent.click(row("eu-west-1"))
+    expect(sent).toEqual([{ Region: "eu-west-1" }])
+  })
+
+  it("adds no row to a list's field that a new answer put under a resting pointer", async () => {
+    const { asked, sent, user } = form([fieldOf("Region", "list")], ({ query }) =>
+      query === "" ? REGIONS : listOf(["eu-west-1", "Ireland"]),
+    )
+    await user.type(box(), "e")
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2))
+    pointerMove(row("Ireland"))
+    fireEvent.click(row("Ireland"))
+    await waitFor(() => expect(asked.at(-1)?.query).toBe(""))
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(3))
+    fireEvent.pointerEnter(row("us-east-1"))
+    fireEvent.click(row("us-east-1"))
+    expect(sent).toEqual([{ Region: ["eu-west-1"] }])
+  })
+
+  it("takes a click with no pointer move before it, and one on another row than the pointer's", async () => {
+    const { sent } = await opened("list")
+    fireEvent.click(row("us-east-1"))
+    pointerMove(row("us-east-1"))
+    fireEvent.click(row("eu-west-1"))
+    expect(sent).toEqual([{ Region: ["us-east-1"] }, { Region: ["us-east-1", "eu-west-1"] }])
   })
 })
 

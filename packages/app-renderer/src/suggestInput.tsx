@@ -447,7 +447,11 @@ export function SuggestInput({
                       if (mark?.by !== "pointer" || marked !== index)
                         setMark({ row, at: index, by: "pointer" })
                     }}
-                    onClick={() => choose(row)}
+                    onClick={() => {
+                      // A list that moved puts a row under a resting pointer that nobody pointed at.
+                      if (mark?.by !== "pointer" || mark.at !== index || marked === index)
+                        choose(row)
+                    }}
                   >
                     {row._tag === "Item" ? (
                       <span className="form-choices-mark" aria-hidden="true">
