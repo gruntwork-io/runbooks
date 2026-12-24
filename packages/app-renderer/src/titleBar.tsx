@@ -5,7 +5,11 @@ import {
   markedOneLine,
   type SessionSummary,
 } from "@runbooks/core/protocol"
-import { ContentsShortcut, HeaderContents, HeaderContentsButton } from "./contents/contentsMenu.tsx"
+import {
+  HeaderContents,
+  HeaderContentsButton,
+  useContentsShortcut,
+} from "./contents/contentsButtons.tsx"
 import { FilesButton } from "./files/filesButton.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useDocument, useOpening } from "./following.ts"
@@ -104,6 +108,7 @@ export function RunbookTitle({
   const document = useDocument() ?? opened
   const runbook = runbookNameOf(document.title, session.path)
   const title = windowTitleOf(name, runbook)
+  useContentsShortcut(commands)
   useEffect(() => {
     const before = globalThis.document.title
     globalThis.document.title = title
@@ -119,7 +124,6 @@ export function RunbookTitle({
         <>
           <NextStep document={document} progress={progress} />
           <FilesButton commands={commands} />
-          <ContentsShortcut />
         </>
       }
       below={

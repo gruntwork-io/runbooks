@@ -13,6 +13,7 @@ import {
   runbookHeading,
   test,
   trust,
+  contentsPanel,
 } from "./fixtures.ts"
 
 const filler = (about: string, count: number) =>
@@ -233,10 +234,9 @@ async function open(
 }
 
 async function goToChapter(page: Page, title: string): Promise<void> {
-  await barOf(page).getByRole("button", { name: "Contents" }).click()
-  await page.getByRole("menuitem", { name: new RegExp(title) }).click()
+  const listed = (await contentsPanel(page)).locator('[data-kind="chapter"]')
+  await listed.filter({ hasText: title }).click()
   await expect(barOf(page)).toContainText(title)
-  // The choice runs once the menu has closed, and would undo a scroll made before it.
   await expect(shownChapter(page)).toBeFocused()
 }
 

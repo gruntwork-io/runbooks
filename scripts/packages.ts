@@ -249,6 +249,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "lookup",
         "openers",
         "popover",
+        "repeated-clicks",
         "still-pointer",
       ],
     },

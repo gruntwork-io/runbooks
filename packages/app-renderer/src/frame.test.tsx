@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import postcss from "postcss"
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { View, ViewRequest } from "@runbooks/blocks/viewMap"
 import { cn } from "@runbooks/ui/cn"
@@ -37,6 +37,7 @@ import { makeTrustingStore } from "./trust.ts"
 import { installClipboard, installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -5960,6 +5961,66 @@ describe("instruction mode", () => {
     expect(on).toContain('<code class="language-bash">tofu apply</code>')
     expect(on).not.toContain(">Run</button>")
     expect(offAgain).toContain(">Run</button>")
+  })
+})
+
+describe("a double click on what a step offers", () => {
+  const TASK = { actions: ["run", "cancel", "reset"], labels: { ...RESETTABLE, stop: "Stop" } }
+  const ASKED = {
+    ...TASK,
+    question: { ...FOLDER_QUESTION, subject: "/work/s/infra", origin: "person" },
+  }
+  const press = async (
+    name: string,
+    status: Record<string, unknown>,
+    fields: Record<string, unknown>,
+    on = false,
+    drawnBy: ComponentProps<typeof ViewsContext>["value"] = {},
+  ) => {
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map([[blockId("deploy"), view("deploy", status, fields)]]),
+      instructionMode: on,
+    })
+    render(
+      <FollowingContext value={{ ...followingViews(), live }}>
+        <ViewsContext value={drawnBy}>
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "deploy" })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </ViewsContext>
+      </FollowingContext>,
+    )
+    await userEvent.click(screen.getByRole("button", { name }))
+    const arrives = secondClickArrives()
+    cleanup()
+    return arrives
+  }
+
+  for (const [name, status, fields, on] of [
+    ["Run", { _tag: "Idle" }, TASK],
+    ["Stop", { _tag: "Running" }, TASK],
+    ["Reset", { _tag: "Done", outcome: "success" }, TASK],
+    ["Use existing", { _tag: "Idle" }, ASKED],
+    ["Cancel", { _tag: "Idle" }, ASKED],
+    ["Mark as done: deploy", { _tag: "Idle" }, { instruction: DEPLOY }, true],
+  ] as const)
+    it(`presses nothing with its second click, after ${name}`, async () => {
+      expect(await press(name, status, fields, on)).toBe(false)
+    })
+
+  it("still counts after values a view set, which can come from typing", async () => {
+    const Sets = ({ act }: { readonly act: (request: ViewRequest) => void }) => (
+      <button type="button" onClick={() => act({ _tag: "SetValues", values: {} })}>
+        Set
+      </button>
+    )
+    expect(await press("Set", { _tag: "Idle" }, TASK, false, { Example: Sets })).toBe(true)
   })
 })
 

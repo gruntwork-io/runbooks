@@ -1270,7 +1270,7 @@ describe("the step count and the progress bar", () => {
     const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: one })
     expect(count()).toBe("0 of 1 step done")
     const counted = screen.getByTestId("runbook-progress-count")
-    const mark = "svg:not(.progress-count-arrow)"
+    const mark = "svg:not(.progress-count-panel)"
     expect([counted.hasAttribute("data-finished"), counted.querySelectorAll(mark).length]).toEqual([
       false,
       0,

@@ -24,12 +24,19 @@ import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
+// Under 1250 px the contents panel lies over the page.
+Reflect.set(window, "matchMedia", () => ({
+  matches: false,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+}))
 const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { ViewsContext } = await import("./frame.tsx")
 const { Runbook } = await import("./runbook.tsx")
 const { BlockLink } = await import("./blockLink.tsx")
+const { FilesSplit } = await import("./files/filesPanel.tsx")
 const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
 afterEach(cleanup)
 
@@ -147,6 +154,11 @@ const waitingFor = (block: string) => {
   return viewData._tag === "Waiting" ? viewData.by : []
 }
 
+const ENGINE = {
+  GetGeneratedFiles: () => Effect.never,
+  GetRepositories: () => Effect.never,
+} as unknown as EngineClient
+
 function page(
   document: DocumentView = THREE,
   blocks: Live["blocks"] = IDLE,
@@ -185,10 +197,12 @@ function page(
     suggest: () => Effect.succeed({ _tag: "NotOffered" }),
   }
   render(
-    <WindowCommandsContext value={makeWindowCommands({} as EngineClient, [])}>
+    <WindowCommandsContext value={makeWindowCommands(ENGINE, [])}>
       <FollowingContext value={following}>
         <ViewsContext value={{ Part: PartView, ...views }}>
-          <Runbook session={session} document={document} />
+          <FilesSplit engine={ENGINE} session={session.session} document={document}>
+            <Runbook session={session} document={document} />
+          </FilesSplit>
         </ViewsContext>
       </FollowingContext>
     </WindowCommandsContext>,
@@ -217,9 +231,9 @@ const bar = () => screen.getByRole("navigation", { name: "Parts" })
 const position = () => bar().querySelector(".page-position")?.textContent
 
 const chapterRows = () =>
-  within(screen.getByRole("menu", { name: "Contents" }))
-    .getAllByRole("menuitem")
-    .filter((item) => item.dataset["kind"] !== "step")
+  within(screen.getByRole("navigation", { name: "Contents" }))
+    .getAllByRole("button")
+    .filter((item) => item.dataset["key"] !== undefined && item.dataset["kind"] !== "step")
 
 const ticked = (item: Element | undefined) => item?.querySelector(".contents-tick") != null
 
@@ -331,7 +345,7 @@ describe("a runbook's pages", () => {
     expect(place.title).toBe("")
   })
 
-  it("keeps the focus on the page chosen in Contents once the menu is gone, and gives it back to Contents on Escape", async () => {
+  it("keeps the focus on the page chosen in Contents once the panel is gone, and gives it back to Contents on Escape", async () => {
     const user = userEvent.setup()
     page()
     const contents = screen.getByRole("button", { name: "Contents" })
@@ -339,15 +353,11 @@ describe("a runbook's pages", () => {
       await user.click(contents)
       await user.click(chapterRows()[number]!)
       await settled()
-      expect(screen.queryByRole("menu")).toBeNull()
+      expect(screen.queryByRole("navigation", { name: "Contents" })).toBeNull()
     }
     await choose(2)
     expect(inFocus()).toBe(pages()[2] ?? null)
-    await user.click(contents)
-    // The pointer leaving an item focuses the menu, which is on its way out.
-    fireEvent.click(chapterRows()[1]!)
-    ;(inFocus() as HTMLElement).blur()
-    await settled()
+    await choose(1)
     expect(inFocus()).toBe(pages()[1] ?? null)
     await choose(0)
     expect(inFocus()).toBe(start())
@@ -395,6 +405,7 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 2 of 3 · Part 2")
 
     await user.click(screen.getByRole("button", { name: "Contents" }))
+    await settled()
     const items = chapterRows()
     expect(items.map((item) => item.getAttribute("aria-current"))).toEqual([null, "location", null])
     await user.click(items[0]!)

@@ -349,6 +349,18 @@ export async function expectFirstDraw(page: Page): Promise<void> {
   ).toBeVisible(FIRST_DRAW)
 }
 
+/** The contents panel, opened over the page where it isn't beside it. */
+export async function contentsPanel(page: Page): Promise<Locator> {
+  const panel = page.getByRole("navigation", { name: "Contents", exact: true })
+  const button = page
+    .getByRole("navigation", { name: "Chapters", exact: true })
+    .getByRole("button", { name: "Contents" })
+  await expect(panel.or(button).first()).toBeVisible()
+  if (!(await panel.isVisible())) await button.click()
+  await expect(panel).toBeVisible()
+  return panel
+}
+
 export async function trust(page: Page) {
   const prompt = page.getByRole("region", { name: "Trust this runbook" })
   await prompt.getByRole("button", { name: "I trust this runbook" }).click()
@@ -508,6 +520,13 @@ export async function sizeWindow(
       message: `This test needs a ${width}x${height} window, which this screen may be too small for.`,
     })
     .toEqual([width, height])
+  // The contents panel folds a frame after the window has its new width.
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => done()))
+      }),
+  )
 }
 
 export async function topAbove(panel: Locator, field: Locator) {
@@ -532,6 +551,25 @@ export async function zoomTo200(app: ElectronApplication, page: Page) {
   )
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width / 2)
 }
+
+/** Once the page is at rest, how far the step is from where a landing on it ends. */
+export const offItsPlace = (step: Locator) =>
+  step.evaluate(
+    (element) =>
+      new Promise<number>((done) => {
+        let top = element.getBoundingClientRect().top
+        let still = 0
+        const look = () => {
+          const now = element.getBoundingClientRect().top
+          still = now === top ? still + 1 : 0
+          top = now
+          if (still < 30) return void requestAnimationFrame(look)
+          element.scrollIntoView({ block: "center", behavior: "instant" })
+          done(Math.abs(element.getBoundingClientRect().top - top))
+        }
+        requestAnimationFrame(look)
+      }),
+  )
 
 const DRAG_THRESHOLD = 4
 

@@ -107,14 +107,16 @@ async function opened(
   if (broken) await expect(launched.page.locator("article.runbook")).toBeVisible()
   else await expectCleanRunbook(launched.page)
   if (trusted) await trust(launched.page)
+  // No room for the panel beside the runbook, so it opens over it.
+  await sizeWindow(launched.app, launched.page, 1240, 900)
   return launched
 }
 
-const menuOf = (page: Page) => page.getByRole("menu", { name: "Contents" })
-const rows = (page: Page) => menuOf(page).getByRole("menuitem")
+const listOf = (page: Page) => page.getByRole("navigation", { name: "Contents", exact: true })
+const rows = (page: Page) => listOf(page).locator("[data-key]")
 const row = (page: Page, name: string | RegExp) =>
-  menuOf(page).getByRole("menuitem", { name, exact: typeof name === "string" })
-const focusedRow = (page: Page) => menuOf(page).locator('[role="menuitem"]:focus')
+  listOf(page).getByRole("button", { name, exact: typeof name === "string" })
+const focusedRow = (page: Page) => listOf(page).locator("[data-key]:focus")
 const bar = (page: Page) => page.getByRole("navigation", { name: "Chapters", exact: true })
 const count = (page: Page) =>
   page.getByRole("banner").getByRole("button", { name: /steps? done.*contents$/ })
@@ -122,7 +124,7 @@ const heading = (page: Page, name: string) => page.getByRole("heading", { name, 
 
 const shortcut = (page: Page) => page.keyboard.press(`${MOD}+b`)
 
-const closed = (page: Page) => expect(page.getByRole("menu")).toHaveCount(0)
+const closed = (page: Page) => expect(listOf(page)).toHaveCount(0)
 
 const belowBar = (page: Page, name: string) =>
   heading(page, name).evaluate((element) => {
@@ -147,13 +149,11 @@ async function held(page: Page, key: string) {
   for (let repeat = 0; repeat < 8; repeat++) await page.keyboard.down(key)
 }
 
-test.describe("Contents", () => {
+test.describe("Contents over the page", () => {
   test("lists the runbook in its order before trust, and goes to a typed heading, to below the chapter bar", async ({
     launch,
   }, testInfo) => {
-    const { app, page } = await opened(launch, testInfo, PLANNED, { trusted: false })
-    await sizeWindow(app, page, 1440, 900)
-
+    const { page } = await opened(launch, testInfo, PLANNED, { trusted: false })
     await count(page).click()
     await expect(rows(page)).toHaveText([
       /^Before you start$/,
@@ -172,14 +172,14 @@ test.describe("Contents", () => {
       /^Same words$/,
     ])
     for (const each of await rows(page).all()) await expect(each).toBeInViewport({ ratio: 1 })
-    await expect(menuOf(page).getByText("Next", { exact: true })).toHaveCount(0)
+    await expect(listOf(page).getByText("Next", { exact: true })).toHaveCount(0)
     await expect(row(page, "Tools on this machine, waiting")).toHaveAttribute(
       "aria-description",
       "Waits until you trust this runbook",
     )
     const title = row(page, `${LONG}, waiting`).locator(".contents-title")
     expect(await title.evaluate((each) => each.getBoundingClientRect().height)).toBeCloseTo(36, 1)
-    expect((await menuOf(page).boundingBox())?.width).toBeCloseTo(340, 0)
+    expect((await listOf(page).boundingBox())?.width).toBeCloseTo(256, 0)
     await page.keyboard.press("Escape")
     await closed(page)
     await expect(count(page)).toBeFocused()
@@ -212,7 +212,7 @@ test.describe("Contents", () => {
     await expect(next).toHaveAccessibleName(/copy/i)
   })
 
-  test("opens on the row the reader is at, in the middle of the list, after a scroll and after Next step", async ({
+  test("opens on the row the reader is at, in view, after a scroll and after Next step", async ({
     launch,
   }, testInfo) => {
     const { app, page } = await opened(launch, testInfo, LONGER)
@@ -226,15 +226,15 @@ test.describe("Contents", () => {
     await expect
       .poll(() =>
         focusedRow(page).evaluate((each) => {
-          const menu = each.closest('[role="menu"]')!
+          const list = each.closest(".contents-list")!
           const box = each.getBoundingClientRect()
-          const around = menu.getBoundingClientRect()
-          const scrolls = menu.scrollHeight > menu.clientHeight
-          const off = box.top + box.height / 2 - (around.top + around.height / 2)
-          return [scrolls, Math.abs(off) <= box.height, around.bottom <= innerHeight - 8]
+          const around = list.getBoundingClientRect()
+          const scrolls = list.scrollHeight > list.clientHeight
+          const shown = box.top >= around.top && box.bottom <= around.bottom
+          return [scrolls, shown]
         }),
       )
-      .toEqual([true, true, true])
+      .toEqual([true, true])
     await shortcut(page)
     await closed(page)
 
@@ -373,10 +373,13 @@ test.describe("Contents", () => {
     for (const key of ["Enter", "Space"]) {
       await button.focus()
       await page.keyboard.down(key)
-      await expect(focusedRow(page)).toHaveCount(1)
+      // A plain button acts as Space is let go.
+      const onRelease = key === "Space"
+      await expect(focusedRow(page)).toHaveCount(onRelease ? 0 : 1)
       await held(page, key)
       await page.keyboard.up(key)
-      await expect(menuOf(page)).toBeVisible()
+      await expect(focusedRow(page)).toHaveCount(1)
+      await expect(listOf(page)).toBeVisible()
       await expect(bar(page)).toContainText("Chapter 1 of 4")
       await page.keyboard.press("Escape")
       await closed(page)
@@ -389,10 +392,10 @@ test.describe("Contents", () => {
     await held(page, "b")
     await page.keyboard.up("b")
     await page.keyboard.up(MOD)
-    await expect(menuOf(page)).toBeVisible()
+    await expect(listOf(page)).toBeVisible()
   })
 
-  test("stands in the header without steps, opens under the Menu and from the palette, and stays in a zoomed window", async ({
+  test("stands in the header without steps, opens without its button and from the palette, and stays in a zoomed window", async ({
     launch,
   }, testInfo) => {
     const read = ["# Read it", "## One", lines(40), "## Two", lines(40)].join("\n\n")
@@ -413,19 +416,12 @@ test.describe("Contents", () => {
 
     await button.evaluate((each) => (each.style.display = "none"))
     await shortcut(page)
-    const menu = page.getByRole("banner").getByRole("button", { name: "Menu" })
-    const under = async () => {
-      const list = (await menuOf(page).boundingBox())!
-      const above = (await menu.boundingBox())!
-      return [
-        list.y >= above.y + above.height,
-        Math.abs(list.x + list.width - (above.x + above.width)) < 24,
-      ]
-    }
-    await expect.poll(under).toEqual([true, true])
+    const icon = page.getByRole("button", { name: "Show contents", exact: true })
+    await expect(focusedRow(page)).toHaveCount(1)
+    expect((await listOf(page).boundingBox())?.x).toBe(0)
     await page.keyboard.press("Escape")
     await closed(page)
-    await expect(menu).toBeFocused()
+    await expect(icon).toBeFocused()
 
     await zoomTo200(app, page)
     await page.locator(".header-contents").evaluate((each) => (each.style.display = ""))
@@ -434,9 +430,9 @@ test.describe("Contents", () => {
     await shortcut(page)
     await expect
       .poll(() =>
-        menuOf(page).evaluate((each) => {
+        listOf(page).evaluate((each) => {
           const box = each.getBoundingClientRect()
-          return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight - 8
+          return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
         }),
       )
       .toBe(true)

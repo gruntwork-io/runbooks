@@ -20,6 +20,7 @@ import {
   zoomTo200,
   copiedBy,
   standInForClipboard,
+  offItsPlace,
 } from "./fixtures.ts"
 import { sizeForNextStart } from "./window-state.ts"
 
@@ -1905,12 +1906,28 @@ test.describe("Saved sessions", () => {
       })
 
       await test.step("a step in Contents", async () => {
+        await sizeWindow(app, page, 1240, 900)
         await opening()
         await page.keyboard.press("ControlOrMeta+b")
-        await page.getByRole("menuitem", { name: /Tell the team/ }).click()
+        const over = page.locator(".contents-panel[data-over]")
+        await over.getByRole("button", { name: /Tell the team/ }).click()
+        await expect(over).toHaveCount(0)
         await expect(blockOf(page, "tell")).toBeFocused()
         await statesKnown()
         await expect(blockOf(page, "tell")).toBeFocused()
+      })
+
+      await test.step("the contents panel, closed before", async () => {
+        await sizeWindow(app, page, 1280, 900)
+        const panel = page.getByRole("navigation", { name: "Contents", exact: true })
+        await expect(panel).toBeVisible()
+        await page.keyboard.press("ControlOrMeta+b")
+        await expect(panel).toHaveCount(0)
+        await opening()
+        await page.keyboard.press("ControlOrMeta+b")
+        await expect(panel.locator("[data-key]:focus")).toHaveCount(1)
+        await statesKnown()
+        await expect(panel.locator("[data-key]:focus")).toHaveCount(1)
       })
     } finally {
       await app.close()
@@ -1947,24 +1964,6 @@ test.describe("Saved sessions", () => {
     }
   })
 
-  const offItsPlace = (page: Page, id: string) =>
-    blockOf(page, id).evaluate(
-      (step) =>
-        new Promise<number>((done) => {
-          let top = step.getBoundingClientRect().top
-          let still = 0
-          const look = () => {
-            const now = step.getBoundingClientRect().top
-            still = now === top ? still + 1 : 0
-            top = now
-            if (still < 30) return void requestAnimationFrame(look)
-            step.scrollIntoView({ block: "center", behavior: "instant" })
-            done(Math.abs(step.getBoundingClientRect().top - top))
-          }
-          requestAnimationFrame(look)
-        }),
-    )
-
   for (const after of [200, 400])
     test(`lands on the step in its usual place when the notice goes ${after} ms after trust`, async ({
       launch,
@@ -1987,7 +1986,7 @@ test.describe("Saved sessions", () => {
         }, after)
         await trust(page)
         await expect(noticeOf(page)).toHaveCount(0)
-        expect(await offItsPlace(page, "build")).toBeLessThanOrEqual(2)
+        expect(await offItsPlace(blockOf(page, "build"))).toBeLessThanOrEqual(2)
       } finally {
         await app.close()
       }
@@ -2012,7 +2011,7 @@ test.describe("Saved sessions", () => {
       })
       await next.click()
       await expect(page.locator("body[data-grown]")).toHaveCount(1)
-      expect(await offItsPlace(page, "staging")).toBeLessThanOrEqual(2)
+      expect(await offItsPlace(blockOf(page, "staging"))).toBeLessThanOrEqual(2)
     } finally {
       await app.close()
     }
@@ -2035,7 +2034,7 @@ test.describe("Saved sessions", () => {
       })
       await next.click()
       await expect(page.locator(".header-files")).toHaveAttribute("data-shown", "")
-      expect(await offItsPlace(page, "staging")).toBeLessThanOrEqual(2)
+      expect(await offItsPlace(blockOf(page, "staging"))).toBeLessThanOrEqual(2)
     } finally {
       await app.close()
     }

@@ -758,7 +758,9 @@ test("Next step, the failed count, Contents and a link put a step in one place, 
   }
   const contents = async () => {
     await count(page).click()
-    await page.getByRole("menuitem", { name: /^Flaky/ }).click()
+    const over = page.locator(".contents-panel[data-over]")
+    await over.getByRole("button", { name: /^Flaky/ }).click()
+    await expect(over).toHaveCount(0)
   }
 
   await back()

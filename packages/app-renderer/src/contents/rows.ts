@@ -61,6 +61,8 @@ export interface Contents {
   readonly rows: ReadonlyArray<ContentsRow>
   /** The key of the row the reader is at. Reads the page, so not for a render. */
   readonly here: () => string | undefined
+  /** Calls when that row may be another one. Gives what stops it. */
+  readonly onMoved: (moved: () => void) => () => void
 }
 
 export const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1)
@@ -80,7 +82,6 @@ export interface RowsSource {
   readonly sections: Sections
   /** The headings whose part shows. */
   readonly listed: ReadonlyArray<Section>
-  /** The steps that count, as `countSteps` gives them. */
   readonly steps: ReadonlyArray<CountedStep>
   readonly views: ReadonlyMap<string, BlockView>
   readonly shownViews: ReadonlyMap<number, ShownView> | undefined
@@ -146,7 +147,6 @@ function sectionsShown({ sections, listed }: RowsSource, everyLevel: boolean) {
   }
 }
 
-/** The chapters' blocks, in order. */
 export function rootPages({ tree, blocks }: RowsSource["document"]) {
   return (tree.children ?? []).flatMap((node) => {
     const index = node.type === "block" ? node["index"] : undefined
@@ -181,7 +181,6 @@ export function contentsRowsOf(source: RowsSource): ReadonlyArray<ContentsRow> |
   return source.steps.length === 0 && found.length < 2 ? undefined : found
 }
 
-/** A row for every chapter, section and step, with the headings of all levels. */
 export const allRowsOf = (source: RowsSource): ReadonlyArray<ContentsRow> => rowsOf(source, true)
 
 function rowsOf(source: RowsSource, everyLevel: boolean): ReadonlyArray<ContentsRow> {

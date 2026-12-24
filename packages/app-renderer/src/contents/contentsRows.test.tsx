@@ -1,7 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import type { WindowCommands } from "../palette/windowCommands.ts"
 import { installDom } from "../testDom.ts"
-import type { RowProps } from "./contentsRows.tsx"
 import type { ContentsRow } from "./rows.ts"
 
 const uninstall = installDom()
@@ -44,10 +43,6 @@ const section = {
   outside: false,
 } as const
 
-function PlainRow({ onChoose, textValue, ...props }: RowProps) {
-  return <button type="button" onClick={onChoose} data-typed={textValue} {...props} />
-}
-
 function draw(rows: ReadonlyArray<ContentsRow>, here?: string) {
   const asked: Array<unknown> = []
   const commands = {
@@ -63,7 +58,7 @@ function draw(rows: ReadonlyArray<ContentsRow>, here?: string) {
   } as unknown as WindowCommands
   render(
     <WindowCommandsContext value={commands}>
-      <ContentsRows rows={rows} here={here} row={PlainRow} />
+      <ContentsRows rows={rows} here={here} tabStop={undefined} />
     </WindowCommandsContext>,
   )
   return { rows: screen.getAllByRole("button"), asked }
@@ -72,7 +67,7 @@ function draw(rows: ReadonlyArray<ContentsRow>, here?: string) {
 const named = (rows: ReadonlyArray<HTMLElement>) =>
   rows.map((row) => row.getAttribute("aria-label"))
 
-describe("the contents list's rows, with no menu around them", () => {
+describe("the contents list's rows", () => {
   it("name a chapter with its place and count, and a step with how it stands", () => {
     const { rows } = draw([
       chapter,
@@ -110,7 +105,7 @@ describe("the contents list's rows, with no menu around them", () => {
       "Build",
       "Build",
     ])
-    expect(rows.map((row) => row.dataset["typed"])).toEqual([
+    expect(rows.map((row) => row.dataset["text"])).toEqual([
       "Plan",
       "Plan",
       "Plan",
