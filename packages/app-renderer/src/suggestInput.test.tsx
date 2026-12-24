@@ -478,8 +478,8 @@ const EAST = "us-east-1US East (N. Virginia)"
 const WEST = "eu-west-1Europe (Ireland)"
 
 describe("the marked row of a list of suggestions", () => {
-  const opened = async (type: "string" | "list" = "string") => {
-    const page = form([fieldOf("Region", type)])
+  const opened = async (type: "string" | "list" = "string", answer?: () => Answer) => {
+    const page = form([fieldOf("Region", type)], answer)
     await page.user.click(box())
     await rows()
     return page
@@ -593,11 +593,11 @@ describe("the marked row of a list of suggestions", () => {
     expect(arrow("ArrowDown")).toBe(true)
   })
 
-  it.each(["typing", "a new answer", "closing"])("is cleared by %s", async (by) => {
+  it.each(["typing", "a click on Refresh", "closing"])("is cleared by %s", async (by) => {
     const { asked, user } = await opened()
     pointerMove(row("eu-west-1"))
     if (by === "typing") fireEvent.change(box(), { target: { value: "e" } })
-    else if (by === "a new answer") {
+    else if (by === "a click on Refresh") {
       await user.click(row("Refresh"))
       await waitFor(() => expect(asked).toHaveLength(2))
       await later(20)
@@ -606,6 +606,100 @@ describe("the marked row of a list of suggestions", () => {
     }
     await rows()
     expect(shaded()).toEqual([])
+  })
+
+  const openedBeforeAnAnswer = async () => {
+    const next = Promise.withResolvers<Suggested>()
+    const answers: Answer[] = [REGIONS, next.promise]
+    const page = await opened("string", () => answers.shift()!)
+    const answerWith = async (reply: Suggested) => {
+      await waitFor(() => expect(page.asked).toHaveLength(2))
+      next.resolve(reply)
+      await later(20)
+    }
+    return { ...page, answerWith }
+  }
+
+  it.each([
+    {
+      does: "stays on its row where a new answer puts it",
+      reply: listOf(["eu-west-1", "Ireland"], ["us-east-1", "Virginia"]),
+      marked: "Virginiaus-east-1",
+      taken: "us-east-1",
+    },
+    {
+      does: "goes when a new answer lacks its row",
+      reply: listOf(["ap-south-1", "Mumbai"]),
+      marked: undefined,
+      taken: "e",
+    },
+  ])("$does, when the keys marked it, and Enter takes what is shown", async (answer) => {
+    const { sent, user, answerWith } = await openedBeforeAnAnswer()
+    await user.type(box(), "e")
+    arrow("ArrowDown")
+    await answerWith(answer.reply)
+    expect(shaded()).toEqual(answer.marked === undefined ? [] : [answer.marked])
+    expect(active()).toBe(answer.marked)
+    await user.keyboard("{Enter}")
+    expect(box().value).toBe(answer.taken)
+    expect(sent.at(-1)).toEqual({ Region: answer.taken })
+  })
+
+  it("stays on Refresh when the keys read the list again and it has another length", async () => {
+    const { user, answerWith } = await openedBeforeAnAnswer()
+    await user.keyboard("{ArrowUp}{Enter}")
+    await answerWith(listOf(["1", "one"]))
+    expect(await rows()).toHaveLength(2)
+    expect(shaded()).toEqual(["Refresh the list"])
+    expect(active()).toBe("Refresh the list")
+  })
+
+  it("stays on the link to the sign-in when what is typed needs it too", async () => {
+    const { asked, user } = form(
+      [fieldOf("Region", "string")],
+      () => ({ _tag: "SignIn", block: LOGIN }),
+      { onPage: ["login"] },
+    )
+    await user.click(box())
+    await rows()
+    await user.type(box(), "e")
+    arrow("ArrowDown")
+    await waitFor(() => expect(asked).toHaveLength(2))
+    await later(20)
+    expect(active()).toBe("Sign in to login for suggestions")
+  })
+
+  it("stays under a pointer that clicked Refresh, when the same rows come back", async () => {
+    const { user, answerWith } = await openedBeforeAnAnswer()
+    pointerMove(row("Refresh"))
+    await user.click(row("Refresh"))
+    await answerWith(REGIONS)
+    expect(shaded()).toEqual(["Refresh the list"])
+  })
+
+  it("is none when a new answer puts another row under the pointer, until the pointer moves", async () => {
+    const { user, answerWith } = await openedBeforeAnAnswer()
+    await user.type(box(), "e")
+    pointerMove(row("eu-west-1"))
+    await answerWith(listOf(["us-east-1", "Virginia"], ["ap-south-1", "Mumbai"]))
+    expect(shaded()).toEqual([])
+    pointerMove(row("Mumbai"))
+    expect(shaded()).toEqual(["Mumbaiap-south-1"])
+  })
+
+  it("shows only while its row is under the pointer, as the list moves under a resting one", async () => {
+    const { user } = await openedBeforeAnAnswer()
+    await user.type(box(), "e")
+    pointerMove(row("eu-west-1"))
+    await waitFor(() => expect(popup()).toContain("Reading the list…"))
+    fireEvent.pointerEnter(row("us-east-1"))
+    expect(shaded()).toEqual([])
+    fireEvent.pointerEnter(row("eu-west-1"))
+    expect(shaded()).toEqual([WEST])
+    fireEvent.pointerLeave(list()!)
+    expect(shaded()).toEqual([])
+    fireEvent.pointerEnter(row("eu-west-1"))
+    expect(shaded()).toEqual([WEST])
   })
 })
 

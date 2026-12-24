@@ -58,7 +58,8 @@ interface Asked {
 }
 
 interface Mark {
-  readonly row: number
+  readonly row: Row
+  readonly at: number | undefined
   readonly by: "keys" | "pointer"
 }
 
@@ -81,6 +82,30 @@ const placeAt = (box: DOMRect) => {
 const signInWords = ({ block }: SignIn): string => `Sign in to ${block} for suggestions`
 
 const waitingFor = (read: string): string => (read.includes(".") ? read : fieldLabel(read))
+
+function sameRow(one: Row, other: Row): boolean {
+  switch (one._tag) {
+    case "Item":
+      return other._tag === "Item" && other.item.value === one.item.value
+    case "Refresh":
+      return other._tag === "Refresh"
+    case "SignIn":
+      return other._tag === "SignIn" && other.block === one.block
+    default:
+      return Function.absurd(one)
+  }
+}
+
+function holds(rows: ReadonlyArray<Row>, at: number | undefined, row: Row): boolean {
+  const there = at === undefined ? undefined : rows[at]
+  return there !== undefined && sameRow(there, row)
+}
+
+function carried(mark: Mark | undefined, rows: ReadonlyArray<Row>): Mark | undefined {
+  if (mark?.by !== "keys" || holds(rows, mark.at, mark.row)) return mark
+  const at = rows.findIndex((row) => sameRow(row, mark.row))
+  return at === -1 ? undefined : { ...mark, at }
+}
 
 function answered(
   reply: Suggested,
@@ -187,7 +212,9 @@ export function SuggestInput({
   const [given, setGiven] = useState<Given | undefined>(undefined)
   const [slow, setSlow] = useState(false)
   const [mark, setMark] = useState<Mark | undefined>(undefined)
-  const keyed = mark?.by === "keys" ? mark.row : undefined
+  const rows = given?.rows ?? []
+  const marked = mark !== undefined && holds(rows, mark.at, mark.row) ? mark.at : undefined
+  const keyed = mark?.by === "keys" ? marked : undefined
   const [offered, setOffered] = useState(true)
   const [place, setPlace] = useState<ReturnType<typeof placeAt>>()
   const field = useRef<HTMLInputElement>(null)
@@ -219,7 +246,7 @@ export function SuggestInput({
       setGiven(next)
       setOffered(next.offered)
       setSlow(false)
-      setMark(undefined)
+      setMark((before) => carried(before, next.rows))
     }),
   )
   useEffect(() => {
@@ -254,7 +281,6 @@ export function SuggestInput({
   const listAll = () => {
     if (asked !== undefined && asked.query !== "") setAsked({ query: "" })
   }
-  const rows = given?.rows ?? []
   const notes = [...(given?.notes ?? []), ...(slow ? [READING] : [])]
   const lists = asked !== undefined && rows.length > 0
 
@@ -293,9 +319,11 @@ export function SuggestInput({
           else close()
         } else if (asked === undefined) open()
         else if (rows.length > 0) {
-          const from = mark?.row ?? (event.key === "ArrowDown" ? -1 : 0)
+          const from = marked ?? (event.key === "ArrowDown" ? -1 : 0)
           const step = event.key === "ArrowDown" ? 1 : -1
-          setMark({ row: (from + step + rows.length) % rows.length, by: "keys" })
+          const at = (from + step + rows.length) % rows.length
+          const row = rows[at]
+          if (row !== undefined) setMark({ row, at, by: "keys" })
         }
         return
       case "Escape":
@@ -388,9 +416,12 @@ export function SuggestInput({
               aria-label={`Suggestions for ${name}`}
               className="min-h-8 overflow-x-hidden overflow-y-auto"
               onPointerMoveCapture={ignoreStillPointer()}
-              onPointerLeave={() => {
-                if (mark?.by === "pointer") setMark(undefined)
-              }}
+              // Chromium also sends a leave as the list moves under a resting pointer, then an enter.
+              onPointerLeave={() =>
+                setMark((before) =>
+                  before?.by === "pointer" ? { ...before, at: undefined } : before,
+                )
+              }
             >
               {rows.map((row, index) => {
                 const picked = row._tag === "Item" && chosen.includes(row.item.value)
@@ -403,13 +434,18 @@ export function SuggestInput({
                     aria-checked={picked ? true : undefined}
                     className={cn(
                       "flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm select-none",
-                      index === mark?.row && "bg-accent text-accent-foreground",
+                      index === marked && "bg-accent text-accent-foreground",
                       row._tag === "Refresh" && "text-muted-foreground",
                       row._tag === "SignIn" && "underline underline-offset-2",
                     )}
+                    onPointerEnter={() =>
+                      setMark((before) =>
+                        before?.by === "pointer" ? { ...before, at: index } : before,
+                      )
+                    }
                     onPointerMove={() => {
-                      if (mark?.by !== "pointer" || mark.row !== index)
-                        setMark({ row: index, by: "pointer" })
+                      if (mark?.by !== "pointer" || marked !== index)
+                        setMark({ row, at: index, by: "pointer" })
                     }}
                     onClick={() => choose(row)}
                   >
