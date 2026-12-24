@@ -76,7 +76,7 @@ export const warning = (
 
 export class Findings {
   private readonly errors: FoundErrors<RunbookRead>
-  private warnings: ConfigWarning[] = []
+  private readonly warnings: ConfigWarning[] = []
   private readonly searches = new Map<ConfigWarning, Search>()
   private readonly unbuilt = new Map<ConfigWarningCode, number>()
   private readonly runbook: string
@@ -123,10 +123,6 @@ export class Findings {
       case "Unbuilt":
         this.unbuilt.set(finding.code, (this.unbuilt.get(finding.code) ?? 0) + finding.count)
     }
-  }
-
-  withdraw(withdrawn: (warning: ConfigWarning) => boolean): void {
-    this.warnings = this.warnings.filter((built) => !withdrawn(built))
   }
 
   has(code: RunbookErrorCode): boolean {

@@ -245,8 +245,6 @@ interface Sensitivity {
 
 class Parse {
   private readonly findings: Findings
-  private readonly scanned = new Map<string, Reads<ScriptReference>>()
-  private builtForFiles = 0
   private readonly blocks: Array<ReadBlock | undefined> = []
   private readonly references: WrittenReference[] = []
   private readonly refused = new Set<MdxNode>()
@@ -400,21 +398,12 @@ class Parse {
       templateFiles,
       scriptFiles,
       ...found
-    } = readFiles(
-      this.options.file,
-      this.blocks,
-      this.named,
-      files,
-      this.findings,
-      (named, texts) => this.scriptFileReferences(named, texts),
-    )
+    } = readFiles(this.options.file, this.blocks, this.named, files, this.findings)
     const { hashes, texts, fileBytes } = found
     const fieldsOf = formReader(texts, unread)
     const read = this.read(filled)
     const blocks = read.blocks.map((block) => block.node)
     const ignored = ignoredSettingsOf(read.blocks, texts)
-    for (const block of read.blocks)
-      this.ignoredSettings(block, ignored.get(block.node.index) ?? [])
     const refused = new Set<string>()
     const edges = referenceGraph(
       blocks,
@@ -427,13 +416,6 @@ class Parse {
         this.findings.add(error(code, message, span, more))
       },
     )
-    this.findings.withdraw(
-      (built) =>
-        built.code === "deprecatedProp" &&
-        built.location.prop !== undefined &&
-        refused.has(placeOf(built.location.prop, built.location.span)),
-    )
-    if (this.findings.refuses()) return this.invalid(read)
     runChecks(
       {
         ...read,
@@ -448,6 +430,7 @@ class Parse {
       },
       this.findings,
     )
+    if (this.findings.refuses()) return this.invalid(read)
     const order = byPlace(this.options.file)
     const { errors, more } = this.findings.listedErrors(read)
     const errorsOf = (index: number) => [
@@ -568,49 +551,6 @@ class Parse {
     return message.length < MAX_MOVED_MESSAGE ? message : inGeneral()
   }
 
-  private ignoredSettings(
-    { node: walked, yaml }: ReadBlock,
-    settings: ReadonlyArray<IgnoredSetting>,
-  ): void {
-    const where = {
-      tag: walked.tag,
-      ...(walked.idAsWritten === undefined ? {} : { id: walked.idAsWritten }),
-    }
-    const children = walked.block.children
-    const childrenProp = children.kind === "yaml" ? children.prop : undefined
-    for (const setting of settings) {
-      if (setting._tag === "InFile") {
-        this.findings.add(
-          warning(
-            setting.code ?? "ignoredSetting",
-            setting.message,
-            pointSpan(setting.at.line, setting.at.column),
-            where,
-            setting.prop,
-            undefined,
-            namedFileLocation(this.options.file, setting.at.file),
-          ),
-        )
-        continue
-      }
-      const offset =
-        yaml === undefined ? undefined : nodeAt(yaml.doc.contents, setting.path)?.range?.[0]
-      const at = yaml === undefined || offset === undefined ? undefined : yaml.lines.linePos(offset)
-      const has = setting.code === undefined ? "a setting that does nothing" : "a number to check"
-      this.findings.add(
-        warning(
-          setting.code ?? "ignoredSetting",
-          `The YAML in <${walked.tag}> has ${has}: ${setting.message}.`,
-          yaml === undefined || at === undefined
-            ? walked.span
-            : pointSpan(yaml.start.line + at.line, yaml.start.column - 1 + at.col),
-          where,
-          childrenProp ?? "",
-        ),
-      )
-    }
-  }
-
   private *toCheck(
     reads: ReadonlyArray<ReadBlock>,
     templateFiles: ReadonlyArray<TemplateFiles>,
@@ -659,47 +599,6 @@ class Parse {
         }
       }
     }
-  }
-
-  private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
-    for (const { path: relative, text } of texts) {
-      const reads = this.scanned.get(relative) ?? firstReads(scriptReferences(text))
-      const own = this.withinFilesLimit(reads)
-      this.scanned.set(
-        relative,
-        this.builtForFiles < MAX_BUILT_PER_SOURCE
-          ? reads
-          : { first: [], more: reads.more + reads.first.length },
-      )
-      this.warnEach("referenceInScript", own, (reference) =>
-        this.findings.add(
-          warning(
-            "referenceInScript",
-            referenceInScript(named.where, reference),
-            reference.span,
-            named.where,
-            named.prop,
-            undefined,
-            namedFileLocation(this.options.file, relative),
-          ),
-        ),
-      )
-    }
-  }
-
-  private withinFilesLimit(reads: Reads<ScriptReference>): Reads<ScriptReference> {
-    const first = reads.first.slice(0, Math.max(0, MAX_BUILT_PER_SOURCE - this.builtForFiles))
-    this.builtForFiles += first.length
-    return { first, more: reads.more + reads.first.length - first.length }
-  }
-
-  private warnEach<Read>(
-    code: ConfigWarningCode,
-    { first, more }: Reads<Read>,
-    warnAt: (read: Read) => void,
-  ): void {
-    for (const read of first) warnAt(read)
-    if (more > 0) this.findings.add({ _tag: "Unbuilt", code, count: more })
   }
 
   private invalid(read: RunbookRead = this.read()): ParseResult {
@@ -885,15 +784,12 @@ class Parse {
     const own = propKeys(block.props)
     const childrenProp = childrenPropOf(block)
     const credentialProp = credentialPropOf(block)
-    const checks = block.writtenChecks
-    const asWritten = checks === undefined ? block.props : block.props.check(...checks)
-    const { shared, aliases, input, credentialAlias, uses, moved } = this.sortProps(
+    const asWritten = writtenSchema(block)
+    const { shared, aliases, input, credentialAlias, uses } = this.sortProps(
       block,
-      tag,
       written,
       index,
       where,
-      asWritten,
     )
     for (const key of Object.keys(locked)) {
       const prop = written.get(key)
@@ -920,7 +816,7 @@ class Parse {
     const fence = block.children.kind === "fence" ? lastFence(node) : undefined
     if (fence !== undefined && childrenProp !== undefined) input[childrenProp] = fence.value
 
-    const decoded = this.decodeShared(index, shared, aliases, written, span, where, own, moved)
+    const decoded = this.decodeShared(index, shared, aliases, written, span, where, own)
     const decodedShared = this.withNestedForm(index, block, children, decoded.shared)
     const props = Schema.decodeUnknownResult(asWritten)(input, { errors: "all" })
     if (Result.isFailure(props)) {
@@ -971,7 +867,6 @@ class Parse {
       shared,
       written,
       fence,
-      where,
       span,
     )
 
@@ -1003,11 +898,9 @@ class Parse {
 
   private sortProps(
     block: AnyBlock,
-    tag: string,
     written: ReadonlyMap<string, Written>,
     index: number,
     where: Where,
-    asWritten: AnyBlock["props"],
   ) {
     const childrenProp = childrenPropOf(block)
     const credentialProp = credentialPropOf(block)
@@ -1017,7 +910,6 @@ class Parse {
     const aliases: OlderProp[] = []
     const input: Record<string, unknown> = {}
     let credentialAlias: OlderProp | undefined
-    let moved = false
     for (const [key, prop] of written) {
       if (key === "id") continue
       const taskProp = this.taskProps.get(key)
@@ -1050,26 +942,12 @@ class Parse {
         aliases.push({ prop: taskProp, at: prop })
       } else if (key === childrenProp) {
         uses.set(key, { _tag: "OfChildren" })
-        const from =
-          block.children.kind === "yaml"
-            ? "its YAML only in a ```yaml code fence"
-            : `its \`${key}\` only from a code fence`
-        this.findings.add(
-          warning(
-            "unknownProp",
-            `<${tag}> takes ${from} inside it, so the \`${key}\` prop is ignored.`,
-            prop.span,
-            where,
-            key,
-          ),
-        )
       } else if (
         !ownsKey &&
         takes(block, "envFrom") &&
         this.targetLists.some(({ before }) => before === key)
       ) {
         uses.set(key, { _tag: "MovedList" })
-        moved = strings(prop.value).length > 0
         this.findings.add(
           error(
             "badProp",
@@ -1091,29 +969,6 @@ class Parse {
         )
         const closest = nearest(key, known.keys())
         const near = closest === undefined ? undefined : known.get(closest)
-        this.findings.add(
-          warning(
-            "unknownProp",
-            `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
-            prop.span,
-            where,
-            key,
-            (read) => {
-              const naming = propNaming(read, block, written, prop.value, index)
-              if (naming === undefined) return near
-              const [name, suggestion] = naming
-              const objections = refusalsOfAdding(asWritten, input, name, prop.value)
-              if (objections === undefined) return near
-              return objections.length === 0
-                ? suggestion
-                : {
-                    instead: withFullStop(
-                      `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
-                    ),
-                  }
-            },
-          ),
-        )
         uses.set(key, { _tag: "Unknown", near })
       }
       if (ownsKey) input[key] = prop.value
@@ -1122,7 +977,7 @@ class Parse {
       this.credentialAlias(credentialAlias, credentialProp, input, where, index)
     }
 
-    return { shared, aliases, input, credentialAlias, uses, moved }
+    return { shared, aliases, input, credentialAlias, uses }
   }
 
   private nameFiles(
@@ -1167,7 +1022,6 @@ class Parse {
     shared: Readonly<Record<string, PropValue>>,
     written: ReadonlyMap<string, Written>,
     fence: { readonly span: Span } | undefined,
-    where: Where,
     span: Span,
   ) {
     const childrenProp = childrenPropOf(block)
@@ -1189,20 +1043,6 @@ class Parse {
       const at = written.get(prop)?.span ?? (prop === childrenProp ? fence?.span : undefined)
       if (scriptProps.has(prop)) {
         if (typeof value === "string") scripted.push({ prop, text: value, span: at ?? span })
-        this.warnEach(
-          "referenceInScript",
-          firstReads(typeof value === "string" ? distinctReferences(scriptReferences(value)) : []),
-          (reference) =>
-            this.findings.add(
-              warning(
-                "referenceInScript",
-                referenceInScript(where, reference),
-                at ?? span,
-                where,
-                prop,
-              ),
-            ),
-        )
         continue
       }
       const shown = onlyShows(block, prop)
@@ -1504,16 +1344,6 @@ class Parse {
       return
     }
     input[prop] = alias.value
-    const shown = said(alias.value)
-    this.findings.add(
-      warning(
-        "deprecatedProp",
-        `\`${name}\` still works as \`${prop}\`, its generic name: ${prop}="${shown}" names the same block.`,
-        alias.span,
-        where,
-        name,
-      ),
-    )
   }
 
   private refer(
@@ -1627,7 +1457,6 @@ class Parse {
     span: Span,
     where: { readonly tag: string; readonly id?: string },
     own: ReadonlySet<string> | undefined,
-    moved: boolean,
   ): { readonly shared: SharedProps; readonly wrong: ReadonlySet<string> } {
     // Each by itself, so one wrong prop leaves the others to be read and checked.
     let decoded: SharedProps = {}
@@ -1693,31 +1522,6 @@ class Parse {
         scope,
         ...(already ? { shown: true } : {}),
       })
-    }
-    if (moved) return { shared: envFrom.length > 0 ? { ...decoded, envFrom } : decoded, wrong }
-    const replacement = `envFrom={[${envFrom.map(({ id, needs }) => entryText(`"${said(asWritten.get(id) ?? id)}"`, cutNames(needs))).join(", ")}]}`
-    const replaced = [
-      ...(decoded.envFrom === undefined ? [] : ["envFrom"]),
-      ...read.map(({ prop }) => prop.name),
-    ].map((key) => `\`${key}\``)
-    const inPlaceOf = replaced.length > 1 ? `, in place of ${andList(replaced)},` : ""
-    for (const {
-      prop: { name: key, newer },
-      at: prop,
-    } of wrong.has("envFrom") ? [] : read) {
-      const works =
-        newer !== undefined
-          ? `\`${key}\` still works as \`${newer}\`, its generic name, and \`envFrom\` replaces both`
-          : `\`${key}\` still works, and \`envFrom\` replaces it`
-      this.findings.add(
-        warning(
-          "deprecatedProp",
-          `${works}: ${replacement}${inPlaceOf} passes the same variables.`,
-          prop.span,
-          where,
-          key,
-        ),
-      )
     }
     return { shared: envFrom.length > 0 ? { ...decoded, envFrom } : decoded, wrong }
   }
@@ -1913,7 +1717,6 @@ function readFiles(
   named: ReadonlyArray<NamedFile>,
   files: ReadonlyMap<RunbookPath, FileFact>,
   findings: Findings,
-  onScript: (file: NamedFile, texts: ReadonlyArray<FileText>) => void,
 ) {
   const reading: Reading = {
     runbook,
@@ -1951,10 +1754,8 @@ function readFiles(
     texts.set(file.index, own)
     fileBytes.set(file.index, ownBytes)
     if (file.holdsFields === true) longFieldNamesAt(reading, file, textsByPath(fact.texts))
-    if (script) {
-      scriptFiles.push({ named: file, texts: textsByPath(fact.texts) })
-      onScript(file, fact.texts)
-    } else fileReads(reading, file, fact.texts)
+    if (script) scriptFiles.push({ named: file, texts: textsByPath(fact.texts) })
+    else fileReads(reading, file, fact.texts)
   }
   const { blocks, unread, templateFiles } = reading
   return { blocks, unread, templateFiles, scriptFiles, hashes, texts, fileBytes }
@@ -2663,9 +2464,214 @@ function* folderChecks({ blocks, folder }: RunbookFacts): Generator<Finding> {
     yield warning("notCopied", message, LINE_ONE, undefined, undefined)
 }
 
+function writtenSchema({ props, writtenChecks }: AnyBlock): AnyBlock["props"] {
+  return writtenChecks === undefined ? props : props.check(...writtenChecks)
+}
+
+function* unknownProps({ blocks }: RunbookFacts): Generator<Finding> {
+  for (const { node, written, uses, input } of blocks) {
+    const { block, tag, index } = node
+    for (const [key, prop] of written) {
+      const use = uses.get(key)
+      if (use?._tag === "OfChildren") {
+        const from =
+          block.children.kind === "yaml"
+            ? "its YAML only in a ```yaml code fence"
+            : `its \`${key}\` only from a code fence`
+        yield warning(
+          "unknownProp",
+          `<${tag}> takes ${from} inside it, so the \`${key}\` prop is ignored.`,
+          prop.span,
+          whereOf(node),
+          key,
+        )
+      } else if (use?._tag === "Unknown") {
+        const { near } = use
+        yield warning(
+          "unknownProp",
+          `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
+          prop.span,
+          whereOf(node),
+          key,
+          (read) => {
+            const naming = propNaming(read, block, written, prop.value, index)
+            if (naming === undefined) return near
+            const [name, suggestion] = naming
+            const objections = refusalsOfAdding(writtenSchema(block), input, name, prop.value)
+            if (objections === undefined) return near
+            return objections.length === 0
+              ? suggestion
+              : {
+                  instead: withFullStop(
+                    `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
+                  ),
+                }
+          },
+        )
+      }
+    }
+  }
+}
+
+/** Each warning that an older prop still works, but for those the graph refused the prop of. */
+function* olderProps({ blocks, refusedOlder }: RunbookFacts): Generator<Finding> {
+  const still = (message: string, { node }: ReadBlock, key: string, { span }: Written) =>
+    refusedOlder.has(placeOf(key, span))
+      ? []
+      : [warning("deprecatedProp", message, span, whereOf(node), key)]
+  for (const block of blocks) {
+    const older = [...block.written].flatMap(([key, at]) => {
+      const use = block.uses.get(key)
+      return use?._tag === "OlderCredential" || use?._tag === "OlderSource"
+        ? [{ use, key, at }]
+        : []
+    })
+    const alias = older.filter(({ use }) => use._tag === "OlderCredential").at(-1)
+    const prop = credentialPropOf(block.node.block)
+    const id = alias?.at.value
+    if (alias !== undefined && typeof id === "string" && Option.isSome(blockIdOf(id)))
+      yield* still(
+        `\`${alias.key}\` still works as \`${prop}\`, its generic name: ${prop}="${said(id)}" names the same block.`,
+        block,
+        alias.key,
+        alias.at,
+      )
+    yield* olderSources(
+      block,
+      older.flatMap(({ use, at }) => (use._tag === "OlderSource" ? [{ prop: use.prop, at }] : [])),
+      still,
+    )
+  }
+}
+
+/** The older props that \`envFrom\` replaces, each with the whole \`envFrom\` to write. */
+function* olderSources(
+  block: ReadBlock,
+  sources: ReadonlyArray<OlderProp>,
+  still: (message: string, block: ReadBlock, key: string, at: Written) => ReadonlyArray<Finding>,
+): Generator<Finding> {
+  const { node, written, uses, wrongShared } = block
+  // A moved list has its own error, which says what to write.
+  const moved = [...written].filter(([key]) => uses.get(key)?._tag === "MovedList").at(-1)
+  if (wrongShared.has("envFrom") || (moved !== undefined && strings(moved[1].value).length > 0))
+    return
+  const asWritten = new Map(idsAsWritten(written.get("envFrom")))
+  const read = sources.flatMap(({ prop, at }) => {
+    const named = at.value
+    if (typeof named !== "string") return []
+    const id = blockIdOf(named)
+    if (Option.isNone(id)) return []
+    if (!asWritten.has(id.value)) asWritten.set(id.value, named)
+    return [{ prop, at }]
+  })
+  const replacement = `envFrom={[${(node.shared.envFrom ?? []).map(({ id, needs }) => entryText(`"${said(asWritten.get(id) ?? id)}"`, cutNames(needs))).join(", ")}]}`
+  const replaced = [
+    ...(uses.get("envFrom")?._tag === "Shared" ? ["envFrom"] : []),
+    ...read.map(({ prop }) => prop.name),
+  ].map((key) => `\`${key}\``)
+  const inPlaceOf = replaced.length > 1 ? `, in place of ${andList(replaced)},` : ""
+  for (const {
+    prop: { name: key, newer },
+    at,
+  } of read) {
+    const works =
+      newer !== undefined
+        ? `\`${key}\` still works as \`${newer}\`, its generic name, and \`envFrom\` replaces both`
+        : `\`${key}\` still works, and \`envFrom\` replaces it`
+    yield* still(`${works}: ${replacement}${inPlaceOf} passes the same variables.`, block, key, at)
+  }
+}
+
+function* builtFirst(
+  code: ConfigWarningCode,
+  { first, more }: Reads<ScriptReference>,
+  warn: (reference: ScriptReference) => Finding,
+): Generator<Finding> {
+  for (const reference of first) yield warn(reference)
+  if (more > 0) yield { _tag: "Unbuilt", code, count: more }
+}
+
+/** The \`{{ }}\` references in the scripts written in props, then in the script files. */
+function* referencesInScripts({ file, blocks, scriptFiles }: RunbookFacts): Generator<Finding> {
+  for (const { node, scriptProps } of blocks) {
+    const where = whereOf(node)
+    for (const { prop, text, span } of scriptProps)
+      yield* builtFirst(
+        "referenceInScript",
+        firstReads(distinctReferences(scriptReferences(text))),
+        (reference) =>
+          warning("referenceInScript", referenceInScript(where, reference), span, where, prop),
+      )
+  }
+  // A script file several blocks name is read once, and the warnings the files get have one limit.
+  const scanned = new Map<string, Reads<ScriptReference>>()
+  let built = 0
+  for (const { named, texts } of scriptFiles)
+    for (const [relative, text] of texts) {
+      const reads = scanned.get(relative) ?? firstReads(scriptReferences(text))
+      const first = reads.first.slice(0, Math.max(0, MAX_BUILT_PER_SOURCE - built))
+      built += first.length
+      scanned.set(
+        relative,
+        built < MAX_BUILT_PER_SOURCE ? reads : { first: [], more: reads.more + reads.first.length },
+      )
+      const own = { first, more: reads.more + reads.first.length - first.length }
+      yield* builtFirst("referenceInScript", own, (reference) =>
+        warning(
+          "referenceInScript",
+          referenceInScript(named.where, reference),
+          reference.span,
+          named.where,
+          named.prop,
+          undefined,
+          namedFileLocation(file, relative),
+        ),
+      )
+    }
+}
+
+function* ignoredSettings({ file, blocks, ignored }: RunbookFacts): Generator<Finding> {
+  for (const { node, yaml } of blocks) {
+    const where = whereOf(node)
+    const { children } = node.block
+    const childrenProp = children.kind === "yaml" ? children.prop : undefined
+    for (const setting of ignored.get(node.index) ?? []) {
+      if (setting._tag === "InFile") {
+        yield warning(
+          setting.code ?? "ignoredSetting",
+          setting.message,
+          pointSpan(setting.at.line, setting.at.column),
+          where,
+          setting.prop,
+          undefined,
+          namedFileLocation(file, setting.at.file),
+        )
+        continue
+      }
+      const offset =
+        yaml === undefined ? undefined : nodeAt(yaml.doc.contents, setting.path)?.range?.[0]
+      const at = yaml === undefined || offset === undefined ? undefined : yaml.lines.linePos(offset)
+      const has = setting.code === undefined ? "a setting that does nothing" : "a number to check"
+      yield warning(
+        setting.code ?? "ignoredSetting",
+        `The YAML in <${node.tag}> has ${has}: ${setting.message}.`,
+        yaml === undefined || at === undefined
+          ? node.span
+          : pointSpan(yaml.start.line + at.line, yaml.start.column - 1 + at.col),
+        where,
+        childrenProp ?? "",
+      )
+    }
+  }
+}
+
 type Check = (facts: RunbookFacts, errored: ReadonlySet<number>) => Iterable<Finding>
 
 const CHECKS: ReadonlyArray<{ readonly check: Check; readonly runs: "always" | "whenItOpens" }> = [
+  { check: unknownProps, runs: "always" },
+  { check: olderProps, runs: "always" },
+  { check: referencesInScripts, runs: "always" },
+  { check: ignoredSettings, runs: "always" },
   { check: envNameConflicts, runs: "whenItOpens" },
   { check: unnamedGitCredentials, runs: "whenItOpens" },
   { check: unnamedRepositories, runs: "whenItOpens" },
