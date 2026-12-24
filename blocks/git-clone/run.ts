@@ -40,12 +40,11 @@ import {
 } from "@runbooks/core/domain/git/remote-url"
 import {
   FORGE_TOKEN_ENV_VARS,
-  HOST_VARIABLE,
   tokensFor,
   type VariablesToken,
   variablesTokens,
 } from "@runbooks/core/domain/git/token-host"
-import type { GitProvider } from "@runbooks/core/domain/git/providers"
+import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/providers"
 import {
   addressWithoutCredentials,
   gitCredentialUsername,
@@ -461,10 +460,10 @@ const ownTokenHint = (tokens: ReadonlyArray<VariablesToken>, host: string): stri
   if (providers.length === 0) return ""
   const at = quoted(host, undefined)
   if (known !== undefined)
-    return ` To clone a private repository, give this block a token for ${at}, with ${HOST_VARIABLE[known]}=${at}, then run it again.`
+    return ` To clone a private repository, give this block a token for ${at}, with ${GIT_PROVIDER_FACTS[known].hostVariable}=${at}, then run it again.`
   const [first, ...others] = providers.map((provider) => ({
     is: SELF_HOSTED[provider],
-    named: `${HOST_VARIABLE[provider]}=${at}`,
+    named: `${GIT_PROVIDER_FACTS[provider].hostVariable}=${at}`,
   }))
   const or = others.map(({ is, named }) => `, or if it is ${is}, with ${named}`).join("")
   return ` If ${at} is ${first!.is}, give this block a token for it, with ${first!.named}${or}, then run it again.`

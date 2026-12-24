@@ -13,7 +13,7 @@ import {
   tryNormalizeGitLabBaseUrl,
   tryNormalizeGitLabHost,
 } from "./gitlab-host.ts"
-import type { GitProvider } from "./providers.ts"
+import { GIT_PROVIDER_FACTS, type GitProvider } from "./providers.ts"
 
 /** Every variable gh and glab read a token from. */
 export const FORGE_TOKEN_ENV_VARS = [
@@ -21,13 +21,6 @@ export const FORGE_TOKEN_ENV_VARS = [
   ...GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
   ...GITLAB_TOKEN_ENV_VARS,
 ] as const
-
-export const TOKEN_NAMES = {
-  github: GITHUB_TOKEN_ENV_VARS,
-  gitlab: ["GITLAB_TOKEN"],
-} as const
-
-export const HOST_VARIABLE = { github: "GITHUB_HOST", gitlab: "GITLAB_HOST" } as const
 
 export interface VariablesToken {
   readonly provider: GitProvider
@@ -103,7 +96,7 @@ interface Kind {
 const KINDS: ReadonlyArray<Kind> = [
   {
     provider: "github",
-    names: TOKEN_NAMES.github,
+    names: GIT_PROVIDER_FACTS.github.tokenVariables,
     hosts: ["GITHUB_HOST", "GH_HOST"],
     binding: githubBinding,
   },
@@ -113,7 +106,12 @@ const KINDS: ReadonlyArray<Kind> = [
     hosts: ["GH_HOST"],
     binding: enterpriseBinding,
   },
-  { provider: "gitlab", names: TOKEN_NAMES.gitlab, hosts: GITLAB_HOSTS, binding: gitlabBinding },
+  {
+    provider: "gitlab",
+    names: GIT_PROVIDER_FACTS.gitlab.tokenVariables,
+    hosts: GITLAB_HOSTS,
+    binding: gitlabBinding,
+  },
 ]
 
 type EnvSources = ReadonlyMap<string, BlockId | typeof BLOCK_ENV>

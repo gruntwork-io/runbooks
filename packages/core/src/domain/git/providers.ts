@@ -1,3 +1,5 @@
+import { GITHUB_TOKEN_ENV_VARS } from "./github-host.ts"
+
 export const GIT_PROVIDERS = ["github", "gitlab"] as const
 export type GitProvider = (typeof GIT_PROVIDERS)[number]
 
@@ -17,6 +19,8 @@ export interface GitProviderFacts {
   readonly cli: "gh" | "glab"
   readonly cliName: string
   readonly createRequest: { readonly command: string; readonly bodyFlag: string }
+  readonly tokenVariables: readonly [string, ...Array<string>]
+  readonly hostVariable: string
 }
 
 export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts } = {
@@ -27,6 +31,8 @@ export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts
     cli: "gh",
     cliName: "GitHub CLI",
     createRequest: { command: "gh pr create", bodyFlag: "--body" },
+    tokenVariables: GITHUB_TOKEN_ENV_VARS,
+    hostVariable: "GITHUB_HOST",
   },
   gitlab: {
     name: "GitLab",
@@ -35,5 +41,7 @@ export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts
     cli: "glab",
     cliName: "glab CLI",
     createRequest: { command: "glab mr create", bodyFlag: "--description" },
+    tokenVariables: ["GITLAB_TOKEN"],
+    hostVariable: "GITLAB_HOST",
   },
 }

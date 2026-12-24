@@ -51,7 +51,6 @@ import {
   hostToBaseUrl,
   tryNormalizeGitLabHost,
 } from "../git/gitlab-host.ts"
-import { HOST_VARIABLE, TOKEN_NAMES } from "../git/token-host.ts"
 import {
   githubEnvCredentialForHost,
   oauthUnavailableMessage,
@@ -566,8 +565,8 @@ export const makeGitProvider =
         from: string,
         host: string | undefined,
       ): Option.Option<Candidate> => {
-        const hostName = HOST_VARIABLE[provider]
-        const token = TOKEN_NAMES[provider]
+        const hostName = GIT_PROVIDER_FACTS[provider].hostVariable
+        const token = GIT_PROVIDER_FACTS[provider].tokenVariables
           .map((name) => values[name]?.value)
           .find((value) => value !== undefined && given(Redacted.value(value)) !== undefined)
         if (token === undefined) return Option.none()

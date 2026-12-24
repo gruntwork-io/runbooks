@@ -18,19 +18,9 @@ import {
 } from "@runbooks/core/domain/git/gitlab-host"
 import { type GitRemoteOwnerRepo, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
-import {
-  HOST_VARIABLE,
-  TOKEN_NAMES,
-  tokensFor,
-  type VariablesToken,
-} from "@runbooks/core/domain/git/token-host"
+import { tokensFor, type VariablesToken } from "@runbooks/core/domain/git/token-host"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { GitPullRequestProps } from "./block.ts"
-
-export const TOKEN_VARIABLES = {
-  github: { host: HOST_VARIABLE.github },
-  gitlab: { host: HOST_VARIABLE.gitlab },
-} as const
 
 export class OriginRefused extends Schema.TaggedError<OriginRefused>()("OriginRefused", {
   why: Schema.Literals(["otherProvider", "otherHost", "noOwnerRepository"]),
@@ -103,10 +93,10 @@ const tokenFix = (origin: string): string => {
     : origin === DEFAULT_GITLAB_HOST
       ? "gitlab"
       : undefined
-  const { github, gitlab } = TOKEN_VARIABLES
+  const { github, gitlab } = GIT_PROVIDER_FACTS
   return known === undefined
-    ? `If ${origin} is a GitHub Enterprise server, give this block a token for it, with ${github.host}=${origin}, or if it is a self-managed GitLab, with ${gitlab.host}=${origin}, then run it again.`
-    : `Give this block a token for ${origin}, with ${TOKEN_VARIABLES[known].host}=${origin}, then run it again.`
+    ? `If ${origin} is a GitHub Enterprise server, give this block a token for it, with ${github.hostVariable}=${origin}, or if it is a self-managed GitLab, with ${gitlab.hostVariable}=${origin}, then run it again.`
+    : `Give this block a token for ${origin}, with ${GIT_PROVIDER_FACTS[known].hostVariable}=${origin}, then run it again.`
 }
 
 export const providerByOrigin = (
@@ -148,7 +138,7 @@ export const variableTokenFor = (
 }
 
 export const tokenNames = (...providers: ReadonlyArray<GitProvider>): string => {
-  const names = providers.flatMap((provider) => TOKEN_NAMES[provider])
+  const names = providers.flatMap((provider) => GIT_PROVIDER_FACTS[provider].tokenVariables)
   const last = names.at(-1) ?? ""
   return names.length < 2 ? last : `${names.slice(0, -1).join(", ")} or ${last}`
 }
@@ -166,8 +156,7 @@ export const boundCredential = (
   credential: Credential,
   remoteUrl: string,
 ): Effect.Effect<Bound, OriginRefused> => {
-  const { name } = GIT_PROVIDER_FACTS[provider]
-  const { host } = TOKEN_VARIABLES[provider]
+  const { name, hostVariable: host } = GIT_PROVIDER_FACTS[provider]
   const remoteHost = gitHostFromRemoteUrl(remoteUrl)
   if (isPlainHttpRemoteUrl(remoteUrl))
     return Effect.fail(

@@ -58,7 +58,6 @@ import {
   type GitProvider,
   isGitProvider,
 } from "@runbooks/core/domain/git/providers"
-import { TOKEN_NAMES } from "@runbooks/core/domain/git/token-host"
 import {
   CLI_SOURCE,
   DEFAULT_HOSTS,
@@ -156,16 +155,11 @@ Then click **${reload ? "Reload" : "Check again"}**, and Runbooks finds them: no
   }
 }
 
-const TOKEN_VARIABLES: Record<GitProvider, string> = {
-  github: "GITHUB_TOKEN",
-  gitlab: "GITLAB_TOKEN",
-}
-
 const nothingFoundHintOf = (p: GitAuthProps): string => {
   const offered = providersOf(p)
   const host = offered.length === 1 ? pinnedHost(p) : undefined
   const logins = offered.map((provider) => `'${loginCommand(provider, host)}'`)
-  return `Sign in below, set ${eitherOf(offered.map((provider) => TOKEN_VARIABLES[provider]))}, or run ${eitherOf(logins)} ${installCliNote(offered)}.`
+  return `Sign in below, set ${eitherOf(offered.map((provider) => GIT_PROVIDER_FACTS[provider].tokenVariables[0]))}, or run ${eitherOf(logins)} ${installCliNote(offered)}.`
 }
 
 const INSTANCE_URL_FIELD: NonNullable<LevelLook["typed"]> = {
@@ -635,20 +629,15 @@ const outputs = (p: GitAuthProps): OutputDecls<string> => {
 export const gitCredential = (
   values: ReadonlyMap<string, Redacted.Redacted<string>>,
 ): Option.Option<Omit<GitCredentialRef, "block">> => {
-  const hostOf = (provider: GitProvider, name: string) => {
-    const host = values.get(name)
-    return (
-      (host === undefined ? undefined : normalizeHost(provider, Redacted.value(host))) ??
-      DEFAULT_HOSTS[provider]
-    )
+  for (const provider of GIT_PROVIDERS) {
+    const { tokenVariables: names, hostVariable } = GIT_PROVIDER_FACTS[provider]
+    const token = values.get(names[0])
+    if (token === undefined) continue
+    const host = values.get(hostVariable)
+    const named = host === undefined ? undefined : normalizeHost(provider, Redacted.value(host))
+    return Option.some({ provider, host: named ?? DEFAULT_HOSTS[provider], token })
   }
-  const github = values.get("GITHUB_TOKEN")
-  if (github !== undefined)
-    return Option.some({ provider: "github", host: hostOf("github", "GITHUB_HOST"), token: github })
-  const gitlab = values.get("GITLAB_TOKEN")
-  return gitlab === undefined
-    ? Option.none()
-    : Option.some({ provider: "gitlab", host: hostOf("gitlab", "GITLAB_HOST"), token: gitlab })
+  return Option.none()
 }
 
 export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => {
@@ -717,7 +706,9 @@ export const gitAuth = defineCredential({
   children: { kind: "none" },
   references: {
     detectCredentials: sourceBlocks((p: GitAuthProps) =>
-      providersOf(p).flatMap((provider) => TOKEN_NAMES[provider].map((name) => [name] as const)),
+      providersOf(p).flatMap((provider) =>
+        GIT_PROVIDER_FACTS[provider].tokenVariables.map((name) => [name] as const),
+      ),
     ),
   },
   effects: ["network", "browser"],
