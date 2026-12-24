@@ -30,7 +30,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 
 ## Key commands
 
-`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests, and hands its arguments to `bun test`; `just build`, then `just test-e2e-run`, runs the Playwright specs, and hands its arguments to `playwright test` (CI runs both in shards, `--shard=1/3`); `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
+`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests, four files at a time, and hands its arguments to `bun test`; `just build`, then `just test-e2e-run`, runs the Playwright specs, and hands its arguments to `playwright test` (CI runs both in shards, `--shard=1/3`); `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
 
 ## Conventions
 

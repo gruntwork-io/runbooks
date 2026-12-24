@@ -79,6 +79,7 @@ export const LEFT_OUT = {
 export const UNIT_TEST_ARGS: ReadonlyArray<string> = [
   "test",
   "--isolate",
+  "--parallel=4",
   ...Object.values(LEFT_OUT)
     .flat()
     .map((file) => `--path-ignore-patterns=${file}`),
