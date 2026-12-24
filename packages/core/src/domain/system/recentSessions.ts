@@ -1,5 +1,4 @@
 import { Context, type Effect } from "effect"
-import type { SavedSessionSummary } from "../../engine/protocol.ts"
 
 export const MAX_RECENT_SESSIONS = 10
 
@@ -21,8 +20,8 @@ export function runbookNameOf(file: string): string {
 }
 
 /** The saved sessions, last used first as the session store lists them, whose runbook is still there. */
-export function recentSessionsOf(
-  saved: ReadonlyArray<SavedSessionSummary>,
-): ReadonlyArray<SavedSessionSummary> {
+export function recentSessionsOf<S extends { readonly runbookFound: boolean }>(
+  saved: ReadonlyArray<S>,
+): ReadonlyArray<S> {
   return saved.filter(({ runbookFound }) => runbookFound).slice(0, MAX_RECENT_SESSIONS)
 }
