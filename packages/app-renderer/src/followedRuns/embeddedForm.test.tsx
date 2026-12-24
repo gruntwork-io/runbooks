@@ -112,13 +112,16 @@ const viewsAt = (running: boolean) =>
 
 const rest = () => act(() => Effect.runPromise(Effect.sleep(20)))
 
-const STEPS = Object.keys(registry).filter((tag) =>
-  blocksOf(registry, tag).some(
-    (block) =>
-      block.class === "task" &&
-      block.children.kind === "markdown" &&
-      block.children.ownForm !== false,
-  ),
+const drawnByTheFrame = (tag: string) => !(tag in views)
+const STEPS = Object.keys(registry).filter(
+  (tag) =>
+    drawnByTheFrame(tag) &&
+    blocksOf(registry, tag).some(
+      (block) =>
+        block.class === "task" &&
+        block.children.kind === "markdown" &&
+        block.children.ownForm !== false,
+    ),
 )
 
 const drawn = async (
@@ -177,7 +180,7 @@ const drawn = async (
 }
 
 describe("a form written inside a step", () => {
-  it("can be written inside several of the registry's steps", () => {
+  it("can be written inside several of the steps the frame draws", () => {
     expect(STEPS.length).toBeGreaterThanOrEqual(2)
   })
 
