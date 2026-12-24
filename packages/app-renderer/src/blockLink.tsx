@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useContext } from "react"
 import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { bringIntoView } from "./scrolling.ts"
 
 /** An element, its id, or the index of a step's or a chapter's block. */
@@ -34,6 +35,7 @@ export function goToBlock(
   block: string,
   focus: FocusOnGo,
 ): void {
+  ignoreRepeatedClicks()
   const frame = document.getElementById(frameId(block))
   if (!show(frameId(block), "center", focus !== "never")) {
     scrollToBlock(document, block)

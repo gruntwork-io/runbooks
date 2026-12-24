@@ -41,6 +41,8 @@ export const DEFAULT_SETTINGS: Settings = {
   confirmAgentRuns: true,
   hiddenInRunbooks: [],
   zoom: 0,
+  contentsWithChapters: true,
+  contentsWithoutChapters: false,
 }
 
 export interface SettingsStoreShape {

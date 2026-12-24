@@ -10,6 +10,7 @@ import {
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
+import { secondClickArrives } from "../test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -543,6 +544,16 @@ describe("the Sessions dialog", () => {
     await user.click(row("calm-cedar"))
     await says("brave-badger is still opening or closing. Try again in a moment.")
     expect(opened).toEqual([])
+  })
+
+  it("presses nothing with the second click of a double click on a bin, or on the one that confirms it", async () => {
+    const { main, open } = await sessionsOf({})
+    await open()
+    await userEvent.click(within(dialog()).getByRole("button", { name: "Delete quiet-otter" }))
+    expect(secondClickArrives()).toBe(false)
+    expect(asked(main, "DeleteSavedSession")).toEqual([])
+    await userEvent.click(within(dialog()).getByRole("button", { name: "Delete" }))
+    expect(secondClickArrives()).toBe(false)
   })
 
   it("deletes a session once the delete is confirmed, and leaves it listed when the trash refuses it", async () => {

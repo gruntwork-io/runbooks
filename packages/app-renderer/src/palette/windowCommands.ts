@@ -1,8 +1,8 @@
-import { Effect } from "effect"
-import { createContext, useContext, useEffect } from "react"
+import { Effect, Semaphore } from "effect"
+import { createContext, useContext, useEffect, useLayoutEffect } from "react"
 import { overOthersUp } from "@runbooks/ui/openers"
-import type { EngineClient, Settings } from "@runbooks/core/protocol"
-import { type ContentsMenuState, type ContentsMenuStore, showContents } from "../contents/open.ts"
+import type { EngineClient, Settings, SettingsChange } from "@runbooks/core/protocol"
+import { toggleContents } from "../contents/open.ts"
 import { catchUnlessInterrupted, defectText } from "../defect.ts"
 import { makeSessionRequests, type SessionRequests } from "../sessions/requests.ts"
 import { followSettings, makeSettingsStore, type SettingsStore } from "../settings.ts"
@@ -21,7 +21,12 @@ export interface WindowCommands {
   readonly setPalette: (open: boolean) => void
   readonly menu: Store<boolean>
   readonly setMenu: (open: boolean) => void
-  readonly contentsMenu: ContentsMenuStore
+  /** What the reader chose about the panel, which holds also where it couldn't be saved. */
+  readonly contentsChoice: Store<PanelChoice>
+  readonly chooseContents: (choice: PanelChoice) => void
+  /** Where the panel has room at its foot. */
+  readonly contentsFoot: Store<HTMLElement | null>
+  readonly setContentsFoot: (foot: HTMLElement | null) => void
   readonly themeAsked: ReturnType<typeof makeStore<boolean>>
   readonly openFromUrl: Store<boolean>
   readonly setOpenFromUrl: (open: boolean) => void
@@ -35,6 +40,8 @@ export interface WindowCommands {
   readonly run: (id: string) => boolean
   readonly follow: () => () => void
 }
+
+export type PanelChoice = Pick<SettingsChange, "contentsWithChapters" | "contentsWithoutChapters">
 
 declare global {
   interface Window {
@@ -56,7 +63,6 @@ export function makeWindowCommands(
     if (!open) themeAsked.set(false)
     menu.set(open)
   }
-  const contentsMenu = makeStore<ContentsMenuState>({ place: undefined })
   const openFromUrl = makeStore(false)
   const settings = makeSettingsStore(undefined)
   const zoomPercent = makeStore(readZoomPercent())
@@ -68,28 +74,32 @@ export function makeWindowCommands(
     nextStep: undefined,
     sessionFolder: undefined,
     contents: undefined,
+    contentsPanel: undefined,
     allRows: undefined,
   })
+  const contentsChoice = makeStore<PanelChoice>({})
+  const contentsFoot = makeStore<HTMLElement | null>(null)
+  const save = (changes: SettingsChange) =>
+    engine
+      .ChangeSettings({ changes })
+      .pipe(
+        catchUnlessInterrupted((cause) =>
+          Effect.logWarning(`The settings change failed: ${defectText(cause)}`),
+        ),
+      )
+  const choicesInTurn = Semaphore.makeUnsafe(1)
   const sessions = makeSessionRequests()
   const now = (): CommandWindow => ({
     engine,
     settings: settings.get(),
     zoomPercent: zoomPercent.get(),
     changeSettings: (changes) => {
-      Effect.runFork(
-        engine
-          .ChangeSettings({ changes })
-          .pipe(
-            catchUnlessInterrupted((cause) =>
-              Effect.logWarning(`The settings change failed: ${defectText(cause)}`),
-            ),
-          ),
-      )
+      Effect.runFork(save(changes))
     },
     ...published.get(),
     setPalette: palette.set,
     togglePalette: () => palette.set(!palette.get()),
-    showContents: () => showContents(contentsMenu, published.get().contents),
+    toggleContents: () => toggleContents(published.get().contentsPanel),
     openMenu: () => {
       themeAsked.set(true)
       menu.set(true)
@@ -104,7 +114,13 @@ export function makeWindowCommands(
     setPalette: palette.set,
     menu,
     setMenu,
-    contentsMenu,
+    contentsChoice,
+    chooseContents: (choice) => {
+      contentsChoice.set({ ...contentsChoice.get(), ...choice })
+      Effect.runFork(choicesInTurn.withPermit(save(choice)))
+    },
+    contentsFoot,
+    setContentsFoot: contentsFoot.set,
     themeAsked,
     openFromUrl,
     setOpenFromUrl: openFromUrl.set,
@@ -143,4 +159,16 @@ export function usePublished<K extends keyof Published>(key: K, value: Published
     commands?.publish(key, value)
   }, [commands, key, value])
   useEffect(() => () => commands?.publish(key, undefined), [commands, key])
+}
+
+/** For what has to be read before the first picture. */
+export function usePublishedBeforePaint<K extends keyof Published>(
+  key: K,
+  value: Published[K],
+): void {
+  const commands = useContext(WindowCommandsContext)
+  useLayoutEffect(() => {
+    commands?.publish(key, value)
+  }, [commands, key, value])
+  useLayoutEffect(() => () => commands?.publish(key, undefined), [commands, key])
 }

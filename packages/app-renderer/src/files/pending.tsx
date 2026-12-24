@@ -4,6 +4,7 @@ import { type ReactNode, useContext, useState } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { type EditedFiles, markedOneLine, type NextFile } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { FollowingContext, useEditedFiles, useInstructionMode } from "../following.ts"
 import { MoreLinesNote, MoreNextFiles, NextFileBody, NextFileCard } from "../nextFilesView.tsx"
 import { ScriptText } from "../scriptText.tsx"
@@ -55,6 +56,7 @@ function useSends(block: BlockId) {
   const [said, setSaid] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const send = (request: ViewRequest) => {
+    ignoreRepeatedClicks()
     setBusy(true)
     Effect.runFork(
       Effect.flatMap(act(block, request), (line) =>

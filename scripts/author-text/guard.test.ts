@@ -37,6 +37,21 @@ import {
 
 const uninstall = installDom()
 afterAll(uninstall)
+
+// Wide enough for the contents beside the runbook, until a page is made too narrow for them.
+let width = 1280
+const resized = new Set<() => void>()
+Reflect.set(window, "matchMedia", (query: string) => {
+  const [, sign, pixels] = /\(width (>=|<) (\d+)px\)/u.exec(query) ?? []
+  return {
+    get matches() {
+      if (sign === undefined) return false
+      return sign === "<" ? width < Number(pixels) : width >= Number(pixels)
+    },
+    addEventListener: (_: string, listener: () => void) => resized.add(listener),
+    removeEventListener: (_: string, listener: () => void) => resized.delete(listener),
+  }
+})
 const { App } = await import("@runbooks/app-renderer/app")
 const { makeWindowCommands } = await import("@runbooks/app-renderer/windowCommands")
 const { act, cleanup, fireEvent, render } = await import("@testing-library/react")
@@ -68,6 +83,8 @@ const RUN_WORDS = [
 ]
 
 const drewPlan: string[] = []
+
+const drewContents = { beside: 0, over: 0 }
 
 const RUN_LABELS = ["run.stdout", "run.stderr"]
 const OUTPUT_LABEL = "run.output"
@@ -509,12 +526,25 @@ function drawn(
         yield* settle
         scan("a page loaded")
       }
+      if (body.querySelector(".contents-panel [data-key]") !== null) drewContents.beside++
+      const resize = (next: number) =>
+        act(() => {
+          width = next
+          for (const changed of resized) changed()
+        })
+      resize(1100)
+      yield* settle
       for (const contents of buttons(/^Contents$/u)) {
         yield* Effect.promise(() => user.click(contents))
         yield* settle
-        scan("the Contents menu")
+        if (body.querySelector(".contents-panel[data-over] [data-key]") === null)
+          throw new Error("Contents opened no list")
+        drewContents.over++
+        scan("the contents over the page")
         yield* Effect.promise(() => user.keyboard("{Escape}"))
       }
+      resize(1280)
+      yield* settle
       for (let page = 2; page <= MAX_PAGES; page++) {
         const [next] = buttons(/^Next /u)
         if (next === undefined) break
@@ -964,6 +994,10 @@ describe("the guard", () => {
 
   it("ran the scripts of the blocks that run one, and drew the plan they left, to a resource's changes", () => {
     expect(drewPlan).toEqual(expect.arrayContaining(["Command", "Check"]))
+  })
+
+  it("read the contents in each form", () => {
+    expect(Object.values(drewContents)).not.toContain(0)
   })
 
   it("opened each block in the registry, by name, and only those", () => {
