@@ -1390,7 +1390,7 @@
         "packages/core/src/document/graph.ts",
         "packages/core/src/document/markdown.ts",
         "packages/core/src/document/mdx.ts",
-        "packages/core/src/document/parse.ts",
+        "packages/core/src/document/readSource.ts",
         "packages/core/src/document/yamlData.ts",
         "packages/core/src/domain/boilerplate/formSpec.ts",
         "packages/core/src/domain/boilerplate/goAliases.ts",

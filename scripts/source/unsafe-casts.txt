@@ -43,10 +43,10 @@ packages/core/src/document/graph.ts no-unsafe-member-access
 packages/core/src/document/markdown.ts no-unsafe-type-assertion
 packages/core/src/document/mdx.ts no-unsafe-type-assertion
 packages/core/src/document/mdx.ts no-unsafe-type-assertion
-packages/core/src/document/parse.ts no-unsafe-type-assertion
-packages/core/src/document/parse.ts no-unsafe-type-assertion
-packages/core/src/document/parse.ts no-unsafe-type-assertion
-packages/core/src/document/parse.ts no-unsafe-type-assertion
+packages/core/src/document/readSource.ts no-unsafe-type-assertion
+packages/core/src/document/readSource.ts no-unsafe-type-assertion
+packages/core/src/document/readSource.ts no-unsafe-type-assertion
+packages/core/src/document/readSource.ts no-unsafe-type-assertion
 packages/core/src/document/yamlData.ts no-unsafe-type-assertion
 packages/core/src/document/yamlData.ts no-unsafe-type-assertion
 packages/core/src/document/yamlData.ts no-unsafe-type-assertion
