@@ -210,6 +210,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "services/Trash",
         "sessionStore",
         "settings",
+        "trustedCustomCa",
       ],
       "platform-node": [
         "layers/ChildProcessSpawner",

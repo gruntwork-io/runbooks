@@ -19,9 +19,8 @@ import {
   parseCustomCa,
   pemCertificateBlocks,
   readCustomCa,
-  TrustedCustomCa,
-  trustedCustomCaView,
 } from "./customCa.ts"
+import { TrustedCustomCa, trustedCustomCaView } from "../../engine/trustedCustomCa.ts"
 
 const FIXTURES = path.resolve(import.meta.dir, "../../../../../testdata/test-fixtures/tls")
 const read = (name: string) => readFileSync(path.join(FIXTURES, name))

@@ -1,8 +1,7 @@
 import { X509Certificate } from "node:crypto"
-import { Context, Duration, Effect, Layer, Option, Ref, Stream } from "effect"
+import { Effect } from "effect"
 import { errorMessage } from "../../errors/message.ts"
 import type { CaCertificateSummary, CustomCaView } from "./shapes.ts"
-import { SettingsStore } from "../../engine/settings.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { dedupePems } from "../tls/system-ca.ts"
 
@@ -110,50 +109,6 @@ export const customCaView = (
   caBundleFile === null
     ? Effect.succeed(NO_CUSTOM_CA)
     : Effect.map(readCustomCa(caBundleFile), (parsed) => customCaViewOf(caBundleFile, parsed))
-
-export class TrustedCustomCa extends Context.Service<
-  TrustedCustomCa,
-  {
-    readonly changes: Stream.Stream<CustomCaView>
-  }
->()("@runbooks/core/domain/system/TrustedCustomCa") {
-  static readonly readingTheFile: Layer.Layer<TrustedCustomCa, never, SettingsStore | FileSystem> =
-    Layer.effect(
-      TrustedCustomCa,
-      Effect.gen(function* () {
-        const settings = yield* SettingsStore
-        const fileSystem = yield* FileSystem
-        return TrustedCustomCa.of({
-          changes: Stream.fromEffect(
-            settings.get.pipe(
-              Effect.flatMap(({ settings: now }) => customCaView(now.caBundleFile)),
-              Effect.provideService(FileSystem, fileSystem),
-            ),
-          ),
-        })
-      }),
-    )
-}
-
-const CATCH_UP_BOUND = Duration.seconds(5)
-
-export const trustedCustomCaView = (
-  changes: Stream.Stream<CustomCaView>,
-  setting: Effect.Effect<string | null>,
-): Effect.Effect<CustomCaView> =>
-  Effect.gen(function* () {
-    const last = yield* Ref.make(NO_CUSTOM_CA)
-    const named = yield* changes.pipe(
-      Stream.tap((view) => Ref.set(last, view)),
-      Stream.filterEffect((view) => Effect.map(setting, (file) => (view.path ?? null) === file)),
-      Stream.runHead,
-      Effect.timeoutOption(CATCH_UP_BOUND),
-    )
-    return yield* Option.match(Option.flatten(named), {
-      onSome: Effect.succeed,
-      onNone: () => Ref.get(last),
-    })
-  })
 
 /** Each but NODE_EXTRA_CA_CERTS replaces its tool's roots: the bundle holds all the app trusts. */
 export const CA_BUNDLE_ENV_VARS = [
