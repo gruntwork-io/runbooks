@@ -799,7 +799,7 @@ const clone = (
       if (steps._tag === "Failure") return yield* failed(steps.failure.stderr)
 
       const inherited = gitVariables(input.env)
-      const unsecret = (text: string) => redactSecrets(text, auth === undefined ? [] : [auth.token])
+      const unsecret = (text: string) => redactSecrets(text, secretsOf(input))
       const env = yield* (yield* GitClient)
         .environment(
           inherited,
@@ -1543,7 +1543,7 @@ const seeded = (
         )
       }
       const { auth, note } = yield* tokenFor(url, input)
-      const unsecret = (text: string) => redactSecrets(text, auth === undefined ? [] : [auth.token])
+      const unsecret = (text: string) => redactSecrets(text, secretsOf(input))
       const gitFailed =
         (
           what: string,

@@ -271,11 +271,11 @@ const refuseLinksIntoGit = (repo: string, changes: ReadonlyArray<StatusEntry>) =
 type OpenError = GitError | GitHubApiError | GitLabApiError | SpawnError | PullRequestAlreadyOpen
 
 /** Every provider's or git's words the run shows as a warning or an error come through here, but rate-limit and certificate failures, which forge-failure.ts quotes. */
-const reasonOf = (error: OpenError, secret: string): string => {
+const reasonOf = (error: OpenError, secret: string, held: ReadonlyArray<string> = []): string => {
   switch (error._tag) {
     case "GitError":
       return (
-        redactSecrets(error.stderr.trim(), [secret]) ||
+        redactSecrets(error.stderr.trim(), [secret, ...held]) ||
         `${error.command} failed (exit ${error.exitCode}).`
       )
     case "GitHubApiError":
@@ -440,7 +440,7 @@ const pullRequest = (
 
     const changes = yield* gitClient
       .status(repo)
-      .pipe(Effect.mapError((error) => failed(reasonOf(error, credential.token))))
+      .pipe(Effect.mapError((error) => failed(reasonOf(error, credential.token, held))))
     yield* refuseLinksIntoGit(repo, changes)
 
     if (
@@ -472,7 +472,7 @@ const pullRequest = (
         yield* deleteBranch(repo, branch).pipe(
           Effect.mapError((error) =>
             failed(
-              `Runbooks could not delete the local branch ${branch}: ${reasonOf(error, credential.token)}`,
+              `Runbooks could not delete the local branch ${branch}: ${reasonOf(error, credential.token, held)}`,
             ),
           ),
         )
@@ -496,7 +496,7 @@ const pullRequest = (
       `Opening a ${noun.lower} on ${credential.host} for ${ownerRepo.owner}/${ownerRepo.repo}, from ${branch} into ${base}`,
     )
     const trust = yield* Effect.serviceOption(SystemTrust)
-    const unsecret = (text: string) => redactSecrets(text, [credential.token])
+    const unsecret = (text: string) => redactSecrets(text, [credential.token, ...held])
     const progress = (line: string) => say(unsecret(line))
     const opened: Effect.Effect<
       OpenedPullRequest,
@@ -584,7 +584,7 @@ const pullRequest = (
               )
             : undefined
           if (refusal !== undefined) {
-            const said = quoted(lastLineOf(error), credential.token)
+            const said = quoted(redactSecrets(lastLineOf(error), held), credential.token)
             return Effect.fail(
               new TaskFailed({
                 message: `Git could not push ${branch} to origin${ended(said)} ${refusal.text}`,
@@ -593,7 +593,7 @@ const pullRequest = (
             )
           }
         }
-        return Effect.fail(failed(reasonOf(error, credential.token)))
+        return Effect.fail(failed(reasonOf(error, credential.token, held)))
       }),
       Effect.tapError(() =>
         gitClient.getCurrentBranch(repo).pipe(
