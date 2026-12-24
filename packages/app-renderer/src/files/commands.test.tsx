@@ -21,9 +21,6 @@ afterEach(async () => {
   cleanup()
   Reflect.deleteProperty(globalThis.window, "matchMedia")
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
-  await new Promise((resolve) => {
-    setTimeout(resolve, 10)
-  })
 })
 
 const APP_CSS = readFileSync(new URL("../app.css", import.meta.url), "utf8")

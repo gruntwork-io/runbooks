@@ -1,0 +1,123 @@
+baseline/step3Fixtures.test.ts Schedule.spaced "50 millis"
+blocks/git-clone/block.test.ts Effect.sleep 200
+blocks/git-clone/block.test.ts Effect.sleep 50
+blocks/git-clone/block.test.ts Effect.sleep 50
+packages/app-main/src/agentAccess.test.ts Bun.sleep 100
+packages/app-main/src/agentAccess.test.ts Bun.sleep 100
+packages/app-main/src/agentAccess.test.ts Bun.sleep 100
+packages/app-main/src/byteRange.test.ts setTimeout 50
+packages/app-main/src/engine.test.ts Effect.sleep "20 millis"
+packages/app-main/src/ipcServer.test.ts Bun.sleep 50
+packages/app-main/src/system/appImageLauncher.test.ts Bun.sleep 200
+packages/app-main/src/system/appImageLauncher.test.ts Bun.sleep 8_000
+packages/app-main/src/system/cliInstall.test.ts Bun.sleep 200
+packages/app-main/src/system/cliInstall.test.ts Bun.sleep 5_000
+packages/app-main/src/system/cliInstall.test.ts Bun.sleep 5_000
+packages/app-main/src/system/earlierSessions.test.ts Effect.sleep "100 millis"
+packages/app-main/src/system/earlierSessions.test.ts Effect.sleep "100 millis"
+packages/app-main/src/system/folderOpener.test.ts Bun.sleep 5
+packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 10
+packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 10
+packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 10
+packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 10
+packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 10
+packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 10
+packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 10
+packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 5
+packages/app-main/src/system/zoom.test.ts Bun.sleep 100
+packages/app-renderer/src/appWindow.test.tsx Bun.sleep 20
+packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "20 millis"
+packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "20 millis"
+packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "20 millis"
+packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "20 millis"
+packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "30 millis"
+packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "30 millis"
+packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "30 millis"
+packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "30 millis"
+packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "30 millis"
+packages/app-renderer/src/files/colourerInvariants.test.ts setTimeout 50
+packages/app-renderer/src/files/filesPanel.test.tsx Effect.sleep "20 millis"
+packages/app-renderer/src/following.test.ts Effect.sleep "20 millis"
+packages/app-renderer/src/following.test.ts Effect.sleep "20 millis"
+packages/app-renderer/src/following.test.ts Effect.sleep "5 millis"
+packages/app-renderer/src/hidden.test.ts Effect.sleep "50 millis"
+packages/app-renderer/src/lendFocus.test.tsx setTimeout 20
+packages/app-renderer/src/logs/commands.test.tsx setTimeout 50
+packages/app-renderer/src/logs/commands.test.tsx setTimeout 50
+packages/app-renderer/src/logs/runLog.test.ts Effect.sleep "30 millis"
+packages/app-renderer/src/nextFilesView.test.tsx Effect.sleep "30 millis"
+packages/app-renderer/src/placeTaken.test.tsx Bun.sleep 20
+packages/app-renderer/src/runbook.test.tsx Bun.sleep 10
+packages/app-renderer/src/runbook.test.tsx Bun.sleep 10
+packages/app-renderer/src/scriptFiles.test.ts Effect.sleep "30 millis"
+packages/app-renderer/src/sessions/savedSessions.test.ts Effect.sleep "20 millis"
+packages/app-renderer/src/sessions/windowRequests.test.tsx setTimeout 10
+packages/app-renderer/src/suggest.test.ts Effect.sleep "5 millis"
+packages/app-renderer/src/suggest.test.ts Effect.sleep "5 millis"
+packages/app-renderer/src/system/customCaDialog.test.tsx Bun.sleep 10
+packages/app-renderer/src/system/customCaDialog.test.tsx Bun.sleep 10
+packages/app-renderer/src/system/customCaDialog.test.tsx Bun.sleep 50
+packages/app-renderer/src/system/pathNotice.test.tsx Bun.sleep 10
+packages/app-renderer/src/system/pathNotice.test.tsx Bun.sleep 10
+packages/app-renderer/src/system/welcomeWays.test.tsx Bun.sleep 10
+packages/app-renderer/src/system/windowCommands.test.ts Effect.sleep 20
+packages/app-renderer/src/test-utils/heldMain.ts Effect.sleep "30 millis"
+packages/app-renderer/src/test-utils/quickTimers.ts setTimeout 1
+packages/app-renderer/src/test-utils/quickTimers.ts setTimeout FRAME_MILLIS
+packages/app-renderer/src/trust.test.ts Effect.sleep "20 millis"
+packages/app-renderer/src/trust.test.ts Effect.sleep "20 millis"
+packages/app-renderer/src/watchNotes.test.tsx Effect.sleep "200 millis"
+packages/app-renderer/src/welcome.test.tsx Bun.sleep 10
+packages/app-renderer/src/welcome.test.tsx Bun.sleep 10
+packages/cli/src/atOnce.test.ts Bun.sleep 1
+packages/cli/src/main.test.ts Bun.sleep 100
+packages/cli/src/main.test.ts Bun.sleep 300
+packages/cli/src/mcp.test.ts Bun.sleep 100
+packages/cli/src/mcp.test.ts Bun.sleep 100
+packages/cli/src/testCommand.test.ts Effect.sleep "500 millis"
+packages/cli/src/testCommand.test.ts Effect.sleep p.takesMillis
+packages/cli/src/testRun.test.ts Effect.sleep PRINT_MILLIS
+packages/core/src/credential/plugin.test.ts Effect.sleep 20
+packages/core/src/domain/files/renderSize.test.ts Effect.sleep "30 millis"
+packages/core/src/domain/gitAuth/provider.test.ts Effect.sleep options.checkTakes
+packages/core/src/engine/credentials.test.ts Effect.sleep "300 millis"
+packages/core/src/engine/inProcess.test.ts Effect.sleep 5
+packages/core/src/engine/inProcess.test.ts Effect.sleep Duration.millis(50)
+packages/core/src/engine/lookup.test.ts Effect.sleep "10 seconds"
+packages/core/src/engine/question.test.ts Effect.sleep "50 millis"
+packages/core/src/engine/resume.test.ts Bun.sleep 1
+packages/core/src/engine/resume.test.ts Effect.sleep "300 millis"
+packages/core/src/engine/slowSignOut.test.ts Effect.sleep STOP_GRACE_MS
+packages/core/src/engine/watch.test.ts Effect.sleep 1000
+packages/core/src/test-utils/TestSpawner.ts Effect.sleep delayMs
+packages/core/src/test-utils/credentialProviderContract.ts Effect.sleep Math.max(0, inWindow - now)
+packages/core/src/test-utils/credentialSession.ts Effect.sleep EVENTS_WITHIN
+packages/core/src/test-utils/fakeSession.ts Effect.sleep SAVE_MILLIS
+packages/core/src/test-utils/quitContract.ts Effect.sleep `${Number(p.command)} seconds`
+packages/platform-node/src/integration/domain/git/env.test.ts setTimeout 20
+packages/platform-node/src/integration/domain/git/interrupt.test.ts setTimeout ms
+packages/platform-node/src/integration/engine/watch.test.ts Bun.sleep Duration.toMillis(WATCH_DEBOUNCE)
+packages/platform-node/src/integration/engine/watch.test.ts Bun.sleep LATE_MILLIS
+packages/platform-node/src/integration/layers/ChildProcessSpawner.test.ts Bun.sleep 300
+packages/platform-node/src/integration/layers/ChildProcessSpawner.test.ts Effect.sleep "5 millis"
+packages/platform-node/src/integration/layers/ChildProcessSpawner.test.ts Effect.sleep "5 millis"
+packages/platform-node/src/integration/layers/previewParserWorker.test.ts Bun.sleep WATCHED_MILLIS[shape]
+packages/platform-node/src/integration/layers/previewParserWorker.test.ts Effect.sleep "200 millis"
+packages/platform-node/src/integration/layers/wasmWorker.test.ts Bun.sleep 30_000
+packages/platform-node/src/integration/layers/wasmWorker.test.ts Effect.sleep "500 millis"
+packages/platform-node/src/layers/NodeFileSystem.test.ts Effect.sleep "1 second"
+packages/platform-node/src/layers/NodeFileSystem.test.ts Effect.sleep "200 millis"
+packages/platform-node/src/mcp/listener.test.ts Bun.sleep 100
+packages/platform-node/src/mcp/listener.test.ts Bun.sleep 100
+packages/platform-node/src/mcp/listener.test.ts Bun.sleep 50
+packages/platform-node/src/mcp/tools.test.ts Bun.sleep 50
+packages/platform-node/src/test-utils/stuckCommand.ts setTimeout ms
+packages/ui/src/app-modal.test.tsx setTimeout 20
+packages/ui/src/copy-path.test.tsx setTimeout 20
+packages/ui/src/dropdown-menu.test.tsx setTimeout 20
+packages/ui/src/dropdown-menu.test.tsx setTimeout 20
+scripts/author-text/celebration.test.ts Bun.sleep 1
+scripts/author-text/celebration.test.ts Bun.sleep 150
+scripts/author-text/runLine.test.ts Bun.sleep 300
+scripts/bun-install.test.ts Bun.sleep ms
+scripts/plugins/lock.test.ts setTimeout 100

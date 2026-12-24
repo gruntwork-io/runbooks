@@ -91,12 +91,16 @@ interface Node {
   readonly quasis?: ReadonlyArray<Node>
   readonly tag?: Node
   readonly quasi?: Node
+  readonly parent?: Node
 }
 
 interface Context {
   readonly filename: string
   readonly options: ReadonlyArray<{ readonly root?: string } | undefined>
-  readonly sourceCode: { readonly lines: ReadonlyArray<string> }
+  readonly sourceCode: {
+    readonly lines: ReadonlyArray<string>
+    getText(node: Node): string
+  }
   report(problem: { node: unknown; messageId: string; data?: Record<string, string> }): void
 }
 
@@ -1494,6 +1498,184 @@ const classChoiceNamesEveryClass = {
   },
 }
 
+const KEPT_WAITS = "scripts/source/kept-waits.txt"
+
+/** What waits, and which of its arguments says how long. */
+const WAITS: ReadonlyMap<string, number> = new Map([
+  ["Bun.sleep", 0],
+  ["Bun.sleepSync", 0],
+  ["setTimeout", 1],
+  ["timers.setTimeout", 1],
+  ["timers.promises.setTimeout", 0],
+  ["timers.promises.scheduler.wait", 0],
+  ["effect.Effect.sleep", 0],
+  ["effect.Effect.delay", -1],
+  ["effect.Schedule.spaced", 0],
+  ["effect.Schedule.fixed", 0],
+  ["effect.Schedule.windowed", 0],
+  ["effect.Schedule.exponential", 0],
+  ["effect.Schedule.fibonacci", 0],
+  ["effect.Schedule.duration", 0],
+])
+const MOVES_EFFECTS_CLOCK = ["onQuickClock", "runOnQuickClock"]
+const HOOKS = /^before(?:Each|All)$/
+const ON_REAL_TIMERS = /^(?:beforeAll|after(?:Each|All))$/
+
+const isUnitTestCode = (file: string): boolean =>
+  (isTest(file) || isTestSupport(file) || MORE_TEST_SUPPORT.test(file)) && !file.startsWith("e2e/")
+
+const keptWaitsByRoot = new Map<string, ReadonlyArray<string>>()
+
+function keptWaitsOf(root: string, file: string): string[] {
+  let lines = keptWaitsByRoot.get(root)
+  if (lines === undefined) {
+    const list = path.join(root, KEPT_WAITS)
+    lines = existsSync(list) ? readFileSync(list, "utf8").split("\n") : []
+    keptWaitsByRoot.set(root, lines)
+  }
+  return lines.flatMap((line) => (line.startsWith(`${file} `) ? [line.slice(file.length + 1)] : []))
+}
+
+function parentsOf(node: Node): ReadonlyArray<Node> {
+  const parents: Node[] = []
+  for (let up = node.parent; up; up = up.parent) parents.push(up)
+  return parents
+}
+
+const isFunction = (node: Node): boolean => node.type.includes("Function")
+const isLoop = (node: Node): boolean => /^(?:Do|For|While)\w*Statement$/.test(node.type)
+
+/** The loop a wait is in, also when the wait is handed on, as in `act(() => Bun.sleep(5))`. */
+function loopAround(wait: Node): Node | undefined {
+  for (const up of parentsOf(wait)) {
+    if (isLoop(up)) return up
+    const { async, generator } = up as { readonly async?: boolean; readonly generator?: boolean }
+    if (isFunction(up) && (async === true || generator === true)) return undefined
+  }
+  return undefined
+}
+
+const isCountOrTime = (node: Node | undefined): boolean => {
+  if (node === undefined) return false
+  switch (node.type) {
+    case "Literal":
+      return typeof node.value === "number"
+    case "Identifier":
+      return node.name !== "undefined"
+    case "UpdateExpression":
+      return isCountOrTime(node.argument)
+    case "BinaryExpression":
+      return isCountOrTime(node.left) && isCountOrTime(node.right)
+    case "CallExpression":
+      return calleeName(node.callee) === "now"
+    default:
+      return false
+  }
+}
+
+const looksForAState = (test: Node | null | undefined): boolean => {
+  if (!test || test.type === "Literal") return false
+  if (test.type === "LogicalExpression")
+    return looksForAState(test.left) || looksForAState(test.right)
+  return test.type !== "BinaryExpression" || !isCountOrTime(test)
+}
+
+const isZero = (length: Node | undefined): boolean =>
+  length === undefined || (length.type === "Literal" && /^0(?!\.)/.test(String(length.value)))
+
+const noRealWaitInUnitTests = {
+  meta: {
+    type: "problem",
+    docs: { description: "A unit test waits for a state, and not for a time on the real clock" },
+    messages: {
+      waits:
+        "`{{wait}}` is a timed wait. Wait for the state instead: with eventually (packages/core/src/test-utils/eventually.ts), waitFor, or a loop that looks for it. Where the product itself waits, run the test with runOnQuickClock (packages/core/src/test-utils/quickClock.ts), or in the window call quickTimers() (packages/app-renderer/src/test-utils/quickTimers.ts). {{list}} holds the waits that stay: a new line there is for a reviewer to accept.",
+      gone: "{{list}} lists `{{wait}}` more often than this file has it. Take the line out.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { root, file } = fileOf(context)
+    if (!isUnitTestCode(file)) return {}
+    const imported = new Map<string, string>()
+    const nameOfCall = (node: Node | undefined): string | undefined => {
+      if (node?.type === "Identifier") return imported.get(node.name ?? "") ?? node.name
+      if (node?.type !== "MemberExpression") return undefined
+      const property = keyName(node.property, node.computed)
+      const object = nameOfCall(node.object)
+      return object === "globalThis" || object === "window" ? property : `${object}.${property}`
+    }
+    const waits: Array<{ readonly node: Node; readonly name: string; readonly length: Node }> = []
+    const exits = new Map<Node, Node[]>()
+    const onRealTimers = new Set<Node | undefined>()
+    const onQuickTimers = new Set<Node | undefined>()
+    const callsIt = (node: Node, name: string) =>
+      [node.callee, ...(node.arguments ?? [])].some((each) => nameOf(each) === name)
+    /** The function a call to a clock helper covers, undefined for the file: a hook's covers the tests around it. */
+    const coveredBy = (node: Node) => {
+      const around = parentsOf(node).filter(isFunction)
+      const hooks = around.map((up) => HOOKS.test(calleeName(up.parent?.callee) ?? ""))
+      return around[hooks.lastIndexOf(true) + 1]
+    }
+    const leaves = (node: Node) => {
+      const tests: Node[] = []
+      for (const up of parentsOf(node)) {
+        if (isFunction(up)) return
+        if (up.type === "IfStatement" && up.test) tests.push(up.test)
+        if (isLoop(up)) return void exits.set(up, [...(exits.get(up) ?? []), ...tests])
+      }
+    }
+    return {
+      ImportDeclaration: (node: Node) => {
+        const module = String(node.source?.value)
+          .replace(/^node:/, "")
+          .replace(/^bun$/, "Bun")
+          .replace("/", ".")
+        for (const { local, imported: name } of node.specifiers ?? [])
+          imported.set(local?.name ?? "", name ? `${module}.${nameOf(name)}` : module)
+      },
+      ReturnStatement: leaves,
+      BreakStatement: leaves,
+      CallExpression: (node: Node) => {
+        const args = node.arguments ?? []
+        if (callsIt(node, "realTimers")) onRealTimers.add(coveredBy(node))
+        if (callsIt(node, "quickTimers") || callsIt(node, "startPageClock"))
+          onQuickTimers.add(coveredBy(node))
+        const name = nameOfCall(node.callee) ?? ""
+        const place = WAITS.get(name)
+        const length = place === undefined ? undefined : args.at(place)
+        if (length !== undefined && !isZero(length)) waits.push({ node, name, length })
+      },
+      "Program:exit": (program: Node) => {
+        const importsOneOf = (names: ReadonlyArray<string>) =>
+          names.some((name) => imported.has(name))
+        const kept = keptWaitsOf(root, file)
+        for (const { node, name, length } of waits) {
+          if (name.startsWith("effect.") && importsOneOf(MOVES_EFFECTS_CLOCK)) continue
+          const around = [undefined, ...parentsOf(node)]
+          if (
+            around.some((up) => onQuickTimers.has(up)) &&
+            !around.some((up) => ON_REAL_TIMERS.test(calleeName(up?.callee) ?? "")) &&
+            !around.some((up) => onRealTimers.has(up))
+          )
+            continue
+          const loop = loopAround(node)
+          if (loop && [loop.test, ...(exits.get(loop) ?? [])].some(looksForAState)) continue
+          const written = (part: Node | undefined) =>
+            part === undefined ? "" : context.sourceCode.getText(part).replace(/\s+/g, " ")
+          const wait = `${written(node.callee)} ${written(length)}`
+          const listed = kept.indexOf(wait)
+          if (listed === -1)
+            context.report({ node, messageId: "waits", data: { wait, list: KEPT_WAITS } })
+          else kept.splice(listed, 1)
+        }
+        for (const wait of kept)
+          context.report({ node: program, messageId: "gone", data: { wait, list: KEPT_WAITS } })
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: "runbooks" },
   rules: {
@@ -1524,5 +1706,6 @@ export default {
     "import-outside-package-reads": importOutsidePackageReads,
     "object-guard-outside-predicate": objectGuardOutsidePredicate,
     "class-choice-names-every-class": classChoiceNamesEveryClass,
+    "no-real-wait-in-unit-tests": noRealWaitInUnitTests,
   },
 }
