@@ -46,7 +46,7 @@ import { gitClientOver, makeTestGitHubClient } from "@runbooks/core/test-utils/T
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
-import { CONFIG_READ_TIMEOUT_MS } from "@runbooks/core/domain/git/env"
+import { CONFIG_READ_TIMEOUT_MS, gitSpawnEnv } from "@runbooks/core/domain/git/env"
 import {
   STOP_WAIT_MS,
   stopsWithin,
@@ -3381,10 +3381,12 @@ describe("what git says where it finds no checkout (real git)", () => {
   let root: string
   sandboxGitConfig()
 
+  const french = { LANG: "fr_FR.UTF-8", LC_ALL: "fr_FR.UTF-8", LANGUAGE: "fr" }
+
   const askedTop = (folder: string) =>
     spawnSync("git", ["-C", folder, "rev-parse", "--show-toplevel"], {
       encoding: "utf8",
-      env: { ...process.env, LC_ALL: "C" },
+      env: gitSpawnEnv({ ...process.env, ...french }, process.platform),
     })
 
   beforeEach(() => {
@@ -3398,7 +3400,7 @@ describe("what git says where it finds no checkout (real git)", () => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  it("is no checkout for a plain folder, a .git folder and a bare repository, and not for a config git can't read", () => {
+  it("is no checkout for a plain folder, a .git folder and a bare repository, whatever the person's language, and not for a config git can't read", () => {
     const at = (folder: string) => isNoCheckout(askedTop(path.join(root, folder)))
     expect([at("plain"), at("repo/.git"), at("bare/refs")]).toEqual([true, true, true])
 
