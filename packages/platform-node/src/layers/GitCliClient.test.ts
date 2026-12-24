@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "bun:test"
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -27,7 +27,7 @@ import {
 } from "@runbooks/core/services/ProcessSpawner"
 import type { OutputLine, SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
-import { isNoOrigin } from "@runbooks/core/domain/git/failure"
+import { isNoCheckout, isNoOrigin } from "@runbooks/core/domain/git/failure"
 import { createPullRequest, deleteBranch } from "@runbooks/core/domain/git/operations"
 import {
   CHECK_IGNORE_DEADLINE_MS,
@@ -3375,4 +3375,35 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
       expect(remoteUrl).toBe("https://github.com/acme/infra.git")
     }
   }, 30_000)
+})
+
+describe("what git says where it finds no checkout (real git)", () => {
+  let root: string
+  sandboxGitConfig()
+
+  const askedTop = (folder: string) =>
+    spawnSync("git", ["-C", folder, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+    })
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitnotop-"))
+    git(root, "init", "repo")
+    git(root, "init", "--bare", "bare")
+    fs.mkdirSync(path.join(root, "plain"))
+  })
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it("is no checkout for a plain folder, a .git folder and a bare repository, and not for a config git can't read", () => {
+    const at = (folder: string) => isNoCheckout(askedTop(path.join(root, folder)))
+    expect([at("plain"), at("repo/.git"), at("bare/refs")]).toEqual([true, true, true])
+
+    git(path.join(root, "repo"), "config", "core.ignorecase", "maybe")
+
+    expect(at("repo")).toBe(false)
+  })
 })

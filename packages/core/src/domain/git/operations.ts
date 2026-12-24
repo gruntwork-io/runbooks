@@ -15,6 +15,7 @@ import { SystemTrust } from "../../services/SystemTrust.ts"
 import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
 import type { SpawnError } from "../../errors/index.ts"
 import { isNoOrigin } from "./failure.ts"
+import { redactSecrets } from "../vcs/redact.ts"
 import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
 import { gitCredentialUsername } from "./url.ts"
 import { withTrustReread } from "../vcs/forge-failure.ts"
@@ -78,6 +79,16 @@ export const whileAsking = (lead: string) => (error: GitError | SpawnError) =>
           ? { exitCode: 1, stoppedByRunbooks: true }
           : { exitCode: error.exitCode }),
       })
+
+/** For a person: what could not be read, then git's words, with no secret in them. */
+export const gitUnread =
+  (lead: string, secrets: ReadonlyArray<string>) =>
+  (error: GitError | SpawnError): string => {
+    const asked = whileAsking(lead)(error)
+    return asked._tag === "SpawnError"
+      ? `Runbooks could not start ${asked.command}. Install Git and try again.`
+      : redactSecrets(asked.stderr.trim(), secrets)
+  }
 
 const inRepo = (repoPath: string, rel: string) =>
   repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`

@@ -24,7 +24,7 @@ import {
   deleteBranch,
   type CreatePullRequestParams,
   type OpenedPullRequest,
-  whileAsking,
+  gitUnread,
 } from "@runbooks/core/domain/git/operations"
 import { type VariablesToken, variablesTokens } from "@runbooks/core/domain/git/token-host"
 import { isHttpRemoteUrl } from "@runbooks/core/domain/git/url"
@@ -288,10 +288,6 @@ const reasonOf = (error: OpenError, secret: string): string => {
   }
 }
 
-const gitUnread =
-  (lead: string, secrets: ReadonlyArray<string>) => (error: GitError | SpawnError) =>
-    failed(redactSecrets(reasonOf(whileAsking(lead)(error), ""), secrets))
-
 interface ApiCall {
   readonly provider: Provider
   readonly credential: Bound
@@ -401,10 +397,12 @@ const pullRequest = (
             ? failed(
                 `The repository at ${repo} has no origin remote, so there is no ${named.lower} to open. Add an origin that points at the repository on your ${decided === undefined ? "GitHub or GitLab" : TOKEN_VARIABLES[decided].name} host.`,
               )
-            : gitUnread(
-                `Runbooks could not read the origin of the repository at ${repo}, so nothing was committed.`,
-                held,
-              )(error),
+            : failed(
+                gitUnread(
+                  `Runbooks could not read the origin of the repository at ${repo}, so nothing was committed.`,
+                  held,
+                )(error),
+              ),
         ),
       )
     const provider =
@@ -450,18 +448,22 @@ const pullRequest = (
       (yield* gitClient
         .hasLocalBranch(repo, branch)
         .pipe(
-          Effect.mapError(
-            gitUnread(`Runbooks could not ask git about the repository at ${repo}.`, held),
+          Effect.mapError((error) =>
+            failed(
+              gitUnread(`Runbooks could not ask git about the repository at ${repo}.`, held)(error),
+            ),
           ),
         ))
     ) {
       const current = yield* gitClient
         .getCurrentBranch(repo)
         .pipe(
-          Effect.mapError(
-            gitUnread(
-              "Runbooks could not read which branch is checked out, so it deleted nothing and committed nothing.",
-              held,
+          Effect.mapError((error) =>
+            failed(
+              gitUnread(
+                "Runbooks could not read which branch is checked out, so it deleted nothing and committed nothing.",
+                held,
+              )(error),
             ),
           ),
         )
