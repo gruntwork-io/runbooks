@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
-import { Effect, Schema, Stream } from "effect"
+import { DateTime, Effect, Queue, Schema, Stream } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
 import type { FileFact } from "@runbooks/core/document/files"
+import { type EventEnvelope, SessionId, type WatchMode } from "@runbooks/core/protocol"
 import { type Watched, watchSession } from "@runbooks/core/watcher"
 import { eventually, POLL_MILLIS } from "@runbooks/core/test-utils/eventually"
 import { WATCH_EVENT_MILLIS } from "@runbooks/core/test-utils/fileSystemContract"
@@ -38,6 +39,10 @@ const watching = (
   saves: (
     told: (save: () => void, expected: string) => Effect.Effect<ReadonlyArray<string>>,
   ) => Effect.Effect<void>,
+  {
+    mode = "runbookAndFiles",
+    ...session
+  }: Partial<Watched> & { readonly mode?: Exclude<WatchMode, "off"> } = {},
 ) => {
   const calls: Array<string> = []
   const runbook = at(`${folder}/runbook.mdx`)
@@ -57,9 +62,10 @@ const watching = (
     runbookSeen: () => Effect.void,
     isGone: () => false,
     refusedAsMissing: () => false,
-    refusedInFile: () => false,
+    refusedFiles: () => [],
     refusedUnread: () => false,
     unwatched: (message) => note(message),
+    ...session,
   }
   const until = (expected: string) =>
     eventually(
@@ -70,7 +76,7 @@ const watching = (
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* Effect.forkScoped(watchSession("runbookAndFiles", watched))
+        yield* Effect.forkScoped(watchSession(mode, watched))
         // Every watch's start ends with a read of each named file.
         yield* until(`files ${named.join(" ")}`)
         yield* saves((save, expected) =>
@@ -87,6 +93,43 @@ const watching = (
     ).pipe(Effect.provide(NodeFileSystemLive)),
   )
 }
+
+describe("watching a refused runbook, on disk", () => {
+  it(
+    "reloads on a save of a file that only the refused version names",
+    async () => {
+      write("rb/runbook.mdx", "# One\n")
+      write("rb/s.sh", "true\n")
+      write("rb/t/boilerplate.yml", "variables: []\n")
+      const events = Effect.runSync(Queue.unbounded<EventEnvelope>())
+      let refused: ReadonlyArray<string> = []
+      await watching(
+        "rb",
+        ["s.sh"],
+        (told) =>
+          Effect.gen(function* () {
+            const refusal = () => {
+              refused = [at("rb/t/boilerplate.yml")]
+              Queue.offerUnsafe(events, {
+                session: Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6"),
+                sequence: 0,
+                at: DateTime.nowUnsafe(),
+                event: { _tag: "ReloadHeldChanged" },
+              })
+            }
+            yield* told(refusal, "reload")
+            const mended = yield* told(
+              () => write("rb/t/boilerplate.yml", "variables: [] # mended\n"),
+              "reload",
+            )
+            expect(mended).toEqual(["reload"])
+          }),
+        { mode: "runbook", events: () => Stream.fromQueue(events), refusedFiles: () => refused },
+      )
+    },
+    TEST_MILLIS,
+  )
+})
 
 describe("watching a runbook through links, on disk", () => {
   it(

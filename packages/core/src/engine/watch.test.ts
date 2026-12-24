@@ -465,7 +465,7 @@ const watchingByHand = (
           runbookSeen: () => Effect.void,
           isGone: () => false,
           refusedAsMissing: () => false,
-          refusedInFile: () => false,
+          refusedFiles: () => [],
           refusedUnread: () => false,
           unwatched: () => Effect.void,
         }
@@ -970,6 +970,176 @@ describe("a session's watcher", () => {
       expect(result).toEqual({ held: "Invalid", reloaded: true, heldAfter: undefined })
     },
   )
+
+  const BESIDE_FORM = '<FileForm id="vars" path="t/vars.yml" />'
+  const BESIDE = "/rb/t/vars.yml"
+
+  const opensWith = [
+    ["no script block", "# One"],
+    ["an inline command", '<Run id="c" command="c" />'],
+    ["a script file", '<Run id="c" path="s.sh" />'],
+  ] as const
+
+  it.each(
+    opensWith.flatMap(([blocks, base]) =>
+      (["runbook", "runbookAndFiles"] as const).flatMap((mode) =>
+        ["there before", "made just before"].map((folder) => ({ blocks, base, mode, folder })),
+      ),
+    ),
+  )(
+    "in `$mode`, opened with $blocks, reloads once a file in a folder $folder, which only the refused runbook names, is mended",
+    async ({ base, mode, folder }) => {
+      const { result } = await withWatch(
+        Effect.gen(function* () {
+          const rb = yield* opened(mode)
+          const disk = yield* FileSystem
+          yield* tick(PAST_SECOND_READ)
+          if (folder === "made just before") yield* disk.mkdir("/rb/t")
+          yield* rb.write(BESIDE, vars(LONG))
+          yield* rb.write(RUNBOOK, runbookOf(base, BESIDE_FORM))
+          yield* tick(DEBOUNCE)
+          const held = (yield* rb.session).reloadHeld?._tag
+          yield* tick(PAST_SECOND_READ)
+          yield* rb.write(BESIDE, vars("zone"))
+          yield* tick(DEBOUNCE)
+          return {
+            held,
+            reloaded: (yield* rb.document).hash !== rb.view.trust.hash,
+            heldAfter: (yield* rb.session).reloadHeld,
+          }
+        }),
+        {
+          runbook: base,
+          files: {
+            "/rb/s.sh": "true\n",
+            ...(folder === "there before" ? { "/rb/t/other.yml": "" } : {}),
+          },
+        },
+      )
+      expect(result).toEqual({ held: "Invalid", reloaded: true, heldAfter: undefined })
+    },
+  )
+
+  it.each([
+    ["runbook.mdx", RUNBOOK, BESIDE],
+    ["the other file", BESIDE, RUNBOOK],
+  ])(
+    "reloads once both runbook.mdx and a file beside it are mended, %s first",
+    async (_, first, second) => {
+      const mended: Record<string, string> = { [RUNBOOK]: BESIDE_FORM, [BESIDE]: vars("zone") }
+      const { result } = await withWatch(
+        Effect.gen(function* () {
+          const rb = yield* opened("runbook")
+          yield* tick(PAST_SECOND_READ)
+          yield* rb.write(BESIDE, vars(LONG))
+          yield* rb.write(RUNBOOK, runbookOf("<Nope />", BESIDE_FORM))
+          yield* tick(PAST_SECOND_READ)
+          yield* rb.write(first, mended[first]!)
+          yield* tick(PAST_SECOND_READ)
+          const between = (yield* rb.session).reloadHeld?._tag
+          yield* rb.write(second, mended[second]!)
+          yield* tick(DEBOUNCE)
+          return { between, heldAfter: (yield* rb.session).reloadHeld }
+        }),
+        { runbook: "Opened.", files: {} },
+      )
+      expect(result).toEqual({ between: "Invalid", heldAfter: undefined })
+    },
+  )
+
+  it("reloads once a refused file that is taken away and written anew is mended", async () => {
+    const { result } = await withWatch(
+      Effect.gen(function* () {
+        const rb = yield* opened("runbook")
+        yield* tick(PAST_SECOND_READ)
+        yield* rb.write(BESIDE, vars(LONG))
+        yield* rb.write(RUNBOOK, BESIDE_FORM)
+        yield* tick(PAST_SECOND_READ)
+        yield* rb.remove(BESIDE)
+        yield* rb.write(BESIDE, vars("zone"))
+        yield* tick(DEBOUNCE)
+        return {
+          reloaded: (yield* rb.document).hash !== rb.view.trust.hash,
+          heldAfter: (yield* rb.session).reloadHeld,
+        }
+      }),
+      { runbook: "Opened.", files: {} },
+    )
+    expect(result).toEqual({ reloaded: true, heldAfter: undefined })
+  })
+
+  it("reads the runbook again on a save of the refused file, not of another beside it", async () => {
+    const { result } = await withWatch(
+      (watching) =>
+        Effect.gen(function* () {
+          const rb = yield* opened("runbook")
+          const readsFor = (file: string, text: string) =>
+            Effect.gen(function* () {
+              yield* tick(PAST_SECOND_READ)
+              const before = watching.runbookReads
+              yield* rb.write(file, text)
+              yield* tick(DEBOUNCE)
+              return watching.runbookReads - before
+            })
+          yield* tick(PAST_SECOND_READ)
+          yield* rb.write(BESIDE, vars(LONG))
+          yield* rb.write(RUNBOOK, BESIDE_FORM)
+          yield* tick(DEBOUNCE)
+          const other = yield* readsFor("/rb/t/other.yml", "a: 1")
+          const refused = yield* readsFor(BESIDE, vars(`${LONG}n`))
+          yield* rb.write(BESIDE, vars("zone"))
+          yield* tick(DEBOUNCE)
+          return { other, refused, after: yield* readsFor("/rb/t/other.yml", "a: 2") }
+        }),
+      { runbook: "Opened.", files: {}, onDiskCase: true },
+    )
+    expect(result).toEqual({ other: 0, refused: 1, after: 0 })
+  })
+
+  it("in `notice`, watches no file that only the refused runbook names, and reloads nothing by itself", async () => {
+    const { result, watching } = await withWatch(
+      Effect.gen(function* () {
+        const rb = yield* opened("notice")
+        const reloads = yield* RunbookReloads
+        yield* tick(PAST_SECOND_READ)
+        yield* rb.write(BESIDE, vars(LONG))
+        yield* rb.write(RUNBOOK, BESIDE_FORM)
+        yield* tick(DEBOUNCE)
+        const refused = (yield* reloads.reload(rb.view.session, "read", "reread"))._tag
+        yield* tick(DEBOUNCE)
+        yield* rb.write(BESIDE, vars("zone"))
+        yield* tick(DEBOUNCE)
+        return {
+          refused,
+          held: (yield* rb.session).reloadHeld?._tag,
+          reloaded: (yield* rb.document).hash !== rb.view.trust.hash,
+        }
+      }),
+      { runbook: "Opened.", files: {} },
+    )
+    expect(result).toEqual({ refused: "Invalid", held: "Invalid", reloaded: false })
+    expect(watching.calls.flatMap(({ paths }) => paths)).not.toContain("/rb/t")
+  })
+
+  it("says the session is unwatched when the refused file's folder can't be watched", async () => {
+    const { result, watching } = await withWatch(
+      (watched) =>
+        Effect.gen(function* () {
+          const rb = yield* opened("runbook")
+          yield* tick(PAST_SECOND_READ)
+          watched.failing = PAST_LIMIT
+          yield* rb.write(BESIDE, vars(LONG))
+          yield* rb.write(RUNBOOK, BESIDE_FORM)
+          yield* tick(DEBOUNCE)
+          const { reloadHeld, unwatched } = yield* rb.session
+          return { held: reloadHeld?._tag, unwatched }
+        }),
+      { runbook: "Opened.", files: {} },
+    )
+    expect(watching.calls.at(-1)?.paths).toEqual(["/rb", "/rb/t"])
+    expect(result.held).toBe("Invalid")
+    expect(result.unwatched?.message).toContain("could not watch")
+  })
 
   it.each(["runbook", "runbookAndFiles"] as const)(
     "in `%s`, reads nothing again on a save of a named file while only runbook.mdx has errors",

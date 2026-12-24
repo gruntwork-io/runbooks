@@ -2872,7 +2872,7 @@ export interface Session {
     ) => Effect.Effect<void, UnknownSession>
     readonly isGone: () => boolean
     readonly refusedAsMissing: () => boolean
-    readonly refusedInFile: () => boolean
+    readonly refusedFiles: () => ReadonlyArray<string>
     readonly refusedUnread: () => boolean
     readonly unwatched: (
       message: string,
@@ -5666,10 +5666,12 @@ const openSession = Effect.fnUntraced(function* (
 
   const refusedAsMissing = () => lastReloadFoundNone && reloadHold?._tag === "Refused"
 
-  const refusedInFile = () =>
-    reloadHold?._tag === "Refused" &&
-    reloadHold.why._tag === "Invalid" &&
-    reloadHold.why.errors.some((error) => error.location.file !== document.file)
+  const refusedFiles = (): ReadonlyArray<string> =>
+    reloadHold?._tag === "Refused" && reloadHold.why._tag === "Invalid"
+      ? reloadHold.why.errors
+          .map(({ location }) => location.file)
+          .filter((file) => file !== document.file)
+      : []
 
   const filesNamedBy = (slot: Slot): ReadonlySet<string> =>
     new Set(
@@ -8709,7 +8711,7 @@ const openSession = Effect.fnUntraced(function* (
 
       refusedAsMissing,
 
-      refusedInFile,
+      refusedFiles,
 
       refusedUnread,
 
