@@ -85,7 +85,7 @@ export const gitUnread =
   (error: GitError | SpawnError): string => {
     const asked = whileAsking(lead)(error)
     return asked._tag === "SpawnError"
-      ? `Runbooks could not start ${asked.command}. Install Git and try again.`
+      ? `${lead} Runbooks could not start ${asked.command}. Install Git and try again.`
       : redactSecrets(asked.stderr.trim(), secrets)
   }
 
