@@ -6262,6 +6262,16 @@ describe("a git that fails in a GitClone", () => {
     }
   })
 
+  it("says in the log that the ids aren't given where git can't start to read the remote", async () => {
+    const { end, log } = await local({
+      remotes: { origin: REPO_URL },
+      fails: { [ORIGIN]: "cannotStart" },
+    })
+    expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(log.join("\n")).toContain("so org_id and repo_id are not given")
+    expect(log.join("\n")).toMatch(NO_START)
+  })
+
   it("says in the log why it asked GitHub for no ids where two variables hold a token for the host", async () => {
     const runbook = `<GitClone id="c" title="Use it" prefilledRepoDir="infra-live" env={${JSON.stringify(
       { GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: `${TOKEN}-2`, GITLAB_HOST: "github.com" },
