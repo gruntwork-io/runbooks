@@ -53,6 +53,14 @@ const TALL_CODE = [
   words(14, "Afterwards"),
 ].join("\n\n")
 
+const TWO_STEPS = [
+  "# Launch a service",
+  '<Command id="first" title="The first step" command="echo first" />',
+  words(2, "Between"),
+  '<Command id="second" title="The second step" command="echo second" />',
+  words(14, "Afterwards"),
+].join("\n\n")
+
 function written(testInfo: TestInfo, runbook: string): string {
   const folder = testInfo.outputPath("service")
   const template = path.join(folder, "templates", "app")
@@ -317,6 +325,28 @@ for (const width of [1440, 1280]) {
       await nextFrame(page)
       expect(await heightOf(page, page.locator("[data-reached]"))).toBeGreaterThan(0)
       await staysPut(page, `${width}, reached with Tab`, page.locator("[data-reached]"))
+    })
+
+    test("as it is hidden and shown, after a step's menu opened with the mouse", async ({
+      launch,
+    }, testInfo) => {
+      const { page } = await opened(launch, testInfo, width, TWO_STEPS)
+      await showFiles(page)
+      for (const id of ["first", "second"]) {
+        await frameOf(page, id).getByRole("button", { name: "Run", exact: true }).click()
+        await expect(frameOf(page, id)).toHaveAttribute("data-status", "Done")
+      }
+      const logs = frameOf(page, "first").getByRole("button", { name: "Download Logs" })
+      await putAt(page, logs, 100)
+      await expect(frameOf(page, "second").getByRole("button", { name: /^Run/ })).toBeInViewport({
+        ratio: 1,
+      })
+      await logs.click()
+      await expect(page.getByRole("menu")).toBeVisible()
+      const { x, y } = (await paneOf(page).boundingBox())!
+      await page.mouse.click(x + 5, y + 400)
+      await expect(page.getByRole("menu")).toHaveCount(0)
+      await staysPut(page, `${width}, a step's menu`, logs)
     })
 
     test("with what you used out of view, the text at the top keeps its height", async ({

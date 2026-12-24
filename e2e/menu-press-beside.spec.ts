@@ -212,6 +212,39 @@ test("a tap beside a menu closes it and does nothing else, and the next tap work
   await expect.poll(ran).toEqual(["b"])
 })
 
+test("the click that opens a menu is its button's", async ({ launch }, testInfo) => {
+  const { page } = await opened(launch, testInfo)
+  for (const button of [headerMenu, sessionMenu, logsMenu]) {
+    await button(page).evaluate((element) => {
+      element.addEventListener("click", () => element.setAttribute("data-clicked", ""))
+    })
+    await openBeside(page, button(page), runOf(page, "b"))
+    await expect(button(page)).toHaveAttribute("data-clicked")
+    await page.keyboard.press("Escape")
+    await expect(menu(page)).toHaveCount(0)
+  }
+})
+
+test("a press beside a menu that ends on one of its rows chooses nothing", async ({
+  launch,
+}, testInfo) => {
+  const { page } = await opened(launch, testInfo)
+  const at = await openBeside(page, headerMenu(page), runOf(page, "b"))
+  const row = await middleOf(page.getByRole("menuitem", { name: /^Command Palette…/u }))
+  await menu(page).evaluate((element) => {
+    element.style.animationDuration = "1s"
+  })
+  await page.mouse.move(at.x, at.y)
+  await page.mouse.down()
+  await page.mouse.move(row.x, row.y, { steps: 2 })
+  await expect(menu(page)).toHaveAttribute("data-state", "closed")
+  await page.mouse.up()
+  await expect(menu(page)).toHaveCount(0)
+  await aWhile(page)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(headerMenu(page)).toBeFocused()
+})
+
 test("a press on a menu's own button closes it for good, and one on another menu's only closes the first", async ({
   launch,
 }, testInfo) => {
