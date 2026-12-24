@@ -34,9 +34,16 @@ import {
   PROVIDER_LABELS,
   TOOL_LABELS,
 } from "./hostileProvider.ts"
+import { startPageClock } from "./pageClock.ts"
+
+const { documents, unusable } = await hostileDocuments(registry)
 
 const uninstall = installDom()
-afterAll(uninstall)
+const clock = startPageClock()
+afterAll(() => {
+  clock.stop()
+  return uninstall()
+})
 
 // Wide enough for the contents beside the runbook, until a page is made too narrow for them.
 let width = 1280
@@ -58,7 +65,6 @@ const { act, cleanup, fireEvent, render } = await import("@testing-library/react
 const { userEvent } = await import("@testing-library/user-event")
 const { createElement } = await import("react")
 
-const { documents, unusable } = await hostileDocuments(registry)
 const opened: string[] = []
 const ran: string[] = []
 const drewOutput: string[] = []
@@ -192,7 +198,8 @@ const LOGIN_ENVIRONMENT = {
 }
 
 const SETTLE_MILLIS = 8_000
-const STILL_MILLIS = 400
+// Page time: more than the window waits before it shows a late text.
+const STILL_MILLIS = 4_000
 const WARNING_EXIT = 2
 const MAX_PAGES = 12
 const MAX_TARGETS = 5
@@ -278,6 +285,8 @@ const targetsChosen = Effect.fnUntraced(function* (
     }
 })
 
+const inPageTime = <A, E>(page: Effect.Effect<A, E>) => clock.during(() => Effect.runPromise(page))
+
 function drawn(
   document: HostileDocument,
   instructionMode: boolean,
@@ -335,7 +344,7 @@ function drawn(
     Layer.provide(testSessionStore({ database: memorySessionDatabase() })),
     Layer.provide(Layer.succeed(FileSystem, files)),
   )
-  return Effect.runPromise(
+  return inPageTime(
     Effect.gen(function* () {
       const engine: EngineClient = yield* makeInProcessClient("person")
       const client = {
@@ -366,16 +375,6 @@ function drawn(
       render(createElement(App, { engine: client, commands, version: "0.0.0" }))
       const user = userEvent.setup()
       const body = globalThis.document.body
-      const settle = Effect.gen(function* () {
-        let seen = ""
-        let still = 0
-        for (let waited = 0; waited < SETTLE_MILLIS && still < STILL_MILLIS; waited += 50) {
-          yield* Effect.sleep(50)
-          const now = body.textContent ?? ""
-          still = now === seen ? still + 50 : 0
-          seen = now
-        }
-      })
       const raw = new Set<string>()
       const shown: string[] = []
       const labels = [
@@ -388,11 +387,45 @@ function drawn(
         ...(provider === "missingTool" ? TOOL_LABELS : []),
         ...WATCH_LABELS,
       ]
-      const scan = (phase: string) => {
-        for (const place of rawIn(body, labels)) raw.add(`${phase}: ${place}`)
-        const found = new Set<string>()
+      const read = (phase: string) => {
+        const found = new Set(rawIn(body, labels))
         scanText(found, labels, "text", "document.title", globalThis.document.title)
         for (const place of found) raw.add(`${phase}: ${place}`)
+      }
+      const valuesHeld = () =>
+        Array.from(
+          body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea"),
+          (box) => box.value,
+        ).join()
+      const settle = Effect.gen(function* () {
+        let seen = ""
+        let still = 0
+        let changed = false
+        const changes = new MutationObserver(() => void (changed = true))
+        changes.observe(globalThis.document, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          characterData: true,
+        })
+        // What the click drew, and each change after it, can be gone before the page holds still.
+        read("as it settles")
+        let values = valuesHeld()
+        for (let waited = 0; waited < SETTLE_MILLIS && still < STILL_MILLIS; waited += 50) {
+          yield* Effect.sleep(50)
+          // A box's value can change with no mutation to see.
+          const held = valuesHeld()
+          if (changed || held !== values) read("as it settles")
+          changed = false
+          values = held
+          const now = body.textContent ?? ""
+          still = now === seen ? still + 50 : 0
+          seen = now
+        }
+        changes.disconnect()
+      })
+      const scan = (phase: string) => {
+        read(phase)
         shown.push(shownIn(body), globalThis.document.title)
       }
       const buttons = (name: RegExp) =>
