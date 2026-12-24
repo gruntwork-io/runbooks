@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import {
   cpSync,
   existsSync,
@@ -187,11 +187,22 @@ const BROKEN_IN_A_CHOICE: ReadonlyArray<readonly [string, string, string, string
   ],
 ]
 
+type Edit = readonly [file: string, from: string, to: string]
+
 interface CheckError {
   readonly file: string
   readonly line: number
   readonly code: string
 }
+
+interface Place {
+  readonly file: string
+  readonly from: number
+  readonly to: number
+}
+
+const isAt = (error: CheckError, { file, from, to }: Place): boolean =>
+  error.file === file && error.line >= from && error.line <= to
 
 function copyProjects(root: string, into: string, env?: Record<string, string>): void {
   const listed = Bun.spawnSync(
@@ -227,8 +238,10 @@ function copyProjects(root: string, into: string, env?: Record<string, string>):
   )
 }
 
-function typeErrors(dir: string): ReadonlyArray<CheckError> {
-  const run = Bun.spawnSync([process.execPath, "check", "--all", "--no-pretty"], { cwd: dir })
+function typeErrors(dir: string, only: ReadonlyArray<string> = []): ReadonlyArray<CheckError> {
+  const run = Bun.spawnSync([process.execPath, "check", "--all", "--no-pretty", ...only], {
+    cwd: dir,
+  })
   return run.stdout
     .toString()
     .split("\n")
@@ -254,6 +267,15 @@ function linesOf(text: string, name: string): { readonly from: number; readonly 
     (line, index) => index > from && noDeeper.test(line) && !/^ *\)\s*(?:[:{]|=>)/.test(line),
   )
   return { from: from + 1, to: after === -1 ? lines.length : after + 1 }
+}
+
+function applyEdit(dir: string, [file, from, to]: Edit): Place | undefined {
+  const text = readFileSync(path.join(dir, file), "utf8")
+  const [above = "", ...rest] = text.split(from)
+  if (rest.length !== 1) return undefined
+  writeFileSync(path.join(dir, file), text.replace(from, to))
+  const first = above.split("\n").length
+  return { file, from: first, to: first + to.trimEnd().split("\n").length - 1 }
 }
 
 describe("linesOf", () => {
@@ -326,10 +348,10 @@ describe("copyProjects", () => {
 })
 
 interface FifthClassOutcome {
-  readonly before: ReadonlyArray<CheckError>
   readonly unapplied: ReadonlyArray<string>
   readonly unfound: ReadonlyArray<string>
   readonly wrongEdits: ReadonlyArray<CheckError>
+  readonly wrongAtLastEdit: ReadonlyArray<CheckError>
   readonly quiet: ReadonlyArray<string>
   readonly unlisted: ReadonlyArray<string>
   readonly unseen: ReadonlyArray<string>
@@ -348,27 +370,24 @@ const quietClients = (
       ),
   )
 
-function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>): FifthClassOutcome {
-  const dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
+function addFifthClass(
+  dir: string,
+  edits: ReadonlyArray<Edit>,
+  only?: ReadonlyArray<string>,
+): FifthClassOutcome {
+  const edited = new Set(edits.map(([file]) => file))
+  const asWritten = [...edited].map(
+    (file) => [path.join(dir, file), readFileSync(path.join(dir, file), "utf8")] as const,
+  )
   try {
-    copyProjects(ROOT, dir)
-    const before = typeErrors(dir)
-    const unapplied = edits.flatMap(([file, from, to]) => {
-      const text = readFileSync(path.join(dir, file), "utf8")
-      if (text.split(from).length !== 2) return [`${file} holds ${JSON.stringify(from)} once`]
-      writeFileSync(path.join(dir, file), text.replace(from, to))
-      return []
-    })
-    const errors = typeErrors(dir)
+    const places = edits.map((edit) => applyEdit(dir, edit))
+    const errors = typeErrors(dir, only)
     const choices = CHOICES.map(([file, name]) => ({
       file,
       name,
       ...linesOf(readFileSync(path.join(dir, file), "utf8"), name),
     }))
-    const inChoice = (error: CheckError) =>
-      choices.some(
-        ({ file, from, to }) => error.file === file && error.line >= from && error.line <= to,
-      )
+    const inChoice = (error: CheckError) => choices.some((choice) => isAt(error, choice))
     const neverDefault = (error: CheckError) =>
       inChoice(error) &&
       NEVER_DEFAULTS.get(error.code)?.test(
@@ -377,18 +396,21 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
           .slice(error.line - 2, error.line)
           .join("\n"),
       ) === true
-    const edited = new Set(edits.map(([file]) => file))
+    const wrongEdits = errors.filter(
+      (error) =>
+        edited.has(error.file) &&
+        error.code !== CHOICE_ERROR &&
+        !(error.code === MISSING_CASE_ERROR && inChoice(error)) &&
+        !neverDefault(error),
+    )
+    const last = places.at(-1)
     return {
-      before,
-      unapplied,
-      unfound: choices.filter(({ to }) => to === -1).map(({ file, name }) => `${file}: ${name}`),
-      wrongEdits: errors.filter(
-        (error) =>
-          edited.has(error.file) &&
-          error.code !== CHOICE_ERROR &&
-          !(error.code === MISSING_CASE_ERROR && inChoice(error)) &&
-          !neverDefault(error),
+      unapplied: edits.flatMap(([file, from], index) =>
+        places[index] === undefined ? [`${file} holds ${JSON.stringify(from)} once`] : [],
       ),
+      unfound: choices.filter(({ to }) => to === -1).map(({ file, name }) => `${file}: ${name}`),
+      wrongEdits,
+      wrongAtLastEdit: last === undefined ? [] : wrongEdits.filter((error) => isAt(error, last)),
       quiet: quietClients(errors, inChoice),
       unlisted: [
         ...new Set(
@@ -402,15 +424,13 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
             .map(({ file }) => file),
         ),
       ],
-      unseen: choices.flatMap(({ file, name, from, to }) =>
-        errors.some((error) => error.file === file && error.line >= from && error.line <= to)
-          ? []
-          : [`${file}: ${name}`],
+      unseen: choices.flatMap((choice) =>
+        errors.some((error) => isAt(error, choice)) ? [] : [`${choice.file}: ${choice.name}`],
       ),
       errors,
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    for (const [file, text] of asWritten) writeFileSync(file, text)
   }
 }
 
@@ -435,10 +455,21 @@ describe("quietClients", () => {
 })
 
 describe("a fifth class", () => {
+  let dir: string
+
+  beforeAll(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
+    copyProjects(ROOT, dir)
+    const errors = typeErrors(dir)
+    expect(errors, "the copy fails the typecheck before a fifth class is added").toEqual([])
+  }, 120_000)
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
   it("fails the typecheck in each client, at each choice that names every class", () => {
-    const { before, unapplied, unfound, wrongEdits, quiet, unlisted, unseen } =
-      addFifthClass(FIFTH_CLASS)
-    expect(before, "the copy fails the typecheck before a fifth class is added").toEqual([])
+    const { unapplied, unfound, wrongEdits, quiet, unlisted, unseen } = addFifthClass(
+      dir,
+      FIFTH_CLASS,
+    )
     expect(unapplied).toEqual([])
     expect(
       unfound,
@@ -480,25 +511,17 @@ describe("a fifth class", () => {
   }, 120_000)
 
   it("fails the typecheck at the protocol's summary, view and place in the document of a block, until the class has its own", () => {
-    const { before, unapplied, errors } = addFifthClass(FIFTH_CLASS_CONTRACT)
-    expect(before).toEqual([])
+    const file = "packages/core/src/engine/protocol.ts"
+    const { unapplied, errors } = addFifthClass(dir, FIFTH_CLASS_CONTRACT, [file])
     expect(unapplied).toEqual([])
-    const protocol = readFileSync(path.join(ROOT, "packages/core/src/engine/protocol.ts"), "utf8")
+    const protocol = readFileSync(path.join(dir, file), "utf8")
     const declared = ["BlockSummary", "BlockView", "DocumentBlock"].map((name) => ({
       name,
+      file,
       ...linesOf(protocol, name),
     }))
     expect(
-      declared.flatMap(({ name, from, to }) =>
-        errors.some(
-          (error) =>
-            error.file === "packages/core/src/engine/protocol.ts" &&
-            error.line >= from &&
-            error.line <= to,
-        )
-          ? []
-          : [name],
-      ),
+      declared.flatMap((place) => (errors.some((error) => isAt(error, place)) ? [] : [place.name])),
       "a block class with no summary, view or place in the document must fail the typecheck there",
     ).toEqual([])
   }, 120_000)
@@ -506,9 +529,13 @@ describe("a fifth class", () => {
   it.each(BROKEN_IN_A_CHOICE)(
     "reads %s in a choice as a wrong edit, not as the choice's missing case",
     (_, file, from, to) => {
-      const { unapplied, wrongEdits } = addFifthClass([...FIFTH_CLASS, [file, from, to]])
+      const edits: ReadonlyArray<Edit> = [...FIFTH_CLASS, [file, from, to]]
+      const { unapplied, wrongAtLastEdit } = addFifthClass(dir, edits, [file])
       expect(unapplied).toEqual([])
-      expect(wrongEdits).not.toEqual([])
+      expect(
+        wrongAtLastEdit,
+        `the edit of ${file} gives no error, at the lines it writes, that reads as a wrong edit`,
+      ).not.toEqual([])
     },
     120_000,
   )
