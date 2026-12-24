@@ -1,4 +1,17 @@
-import { GITHUB_TOKEN_ENV_VARS } from "./github-host.ts"
+import {
+  DEFAULT_GITHUB_HOST,
+  GITHUB_TOKEN_ENV_VARS,
+  githubWebBase,
+  isGitHubHost,
+  tryNormalizeGitHubHost,
+} from "./github-host.ts"
+import { githubRepoProblem } from "./github-name.ts"
+import {
+  DEFAULT_GITLAB_BASE_URL,
+  DEFAULT_GITLAB_HOST,
+  tryNormalizeGitLabBaseUrl,
+  tryNormalizeGitLabHost,
+} from "./gitlab-host.ts"
 
 export const GIT_PROVIDERS = ["github", "gitlab"] as const
 export type GitProvider = (typeof GIT_PROVIDERS)[number]
@@ -21,6 +34,15 @@ export interface GitProviderFacts {
   readonly createRequest: { readonly command: string; readonly bodyFlag: string }
   readonly tokenVariables: readonly [string, ...Array<string>]
   readonly hostVariable: string
+  readonly credentialUsername: string
+  readonly defaultHost: string
+  readonly normalizeHost: (written: string) => string | undefined
+  readonly bareHost: (written: string) => string | undefined
+  readonly webBase: (host: string) => string
+  /** Whether the host's name alone says it is this provider's: never for choosing a token. */
+  readonly namesHost: (host: string) => boolean
+  readonly repositoryProblem: (owner: string, repository: string) => string | undefined
+  readonly requestPath: ReadonlyArray<string>
 }
 
 export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts } = {
@@ -33,6 +55,14 @@ export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts
     createRequest: { command: "gh pr create", bodyFlag: "--body" },
     tokenVariables: GITHUB_TOKEN_ENV_VARS,
     hostVariable: "GITHUB_HOST",
+    credentialUsername: "x-access-token",
+    defaultHost: DEFAULT_GITHUB_HOST,
+    normalizeHost: tryNormalizeGitHubHost,
+    bareHost: tryNormalizeGitHubHost,
+    webBase: githubWebBase,
+    namesHost: (host) => isGitHubHost(host),
+    repositoryProblem: githubRepoProblem,
+    requestPath: ["pull"],
   },
   gitlab: {
     name: "GitLab",
@@ -43,5 +73,16 @@ export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts
     createRequest: { command: "glab mr create", bodyFlag: "--description" },
     tokenVariables: ["GITLAB_TOKEN"],
     hostVariable: "GITLAB_HOST",
+    credentialUsername: "oauth2",
+    defaultHost: DEFAULT_GITLAB_BASE_URL,
+    normalizeHost: tryNormalizeGitLabBaseUrl,
+    bareHost: tryNormalizeGitLabHost,
+    webBase: (host) => host,
+    namesHost: (host) => host === DEFAULT_GITLAB_HOST,
+    repositoryProblem: () => undefined,
+    requestPath: ["-", "merge_requests"],
   },
 }
+
+export const providerNamedBy = (host: string): GitProvider | undefined =>
+  GIT_PROVIDERS.find((provider) => GIT_PROVIDER_FACTS[provider].namesHost(host))

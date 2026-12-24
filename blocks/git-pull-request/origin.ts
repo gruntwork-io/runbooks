@@ -2,6 +2,7 @@ import {
   GIT_PROVIDER_FACTS,
   type GitProvider,
   isGitProvider,
+  providerNamedBy,
 } from "@runbooks/core/domain/git/providers"
 import { Effect, Redacted, Schema } from "effect"
 import {
@@ -9,13 +10,7 @@ import {
   CredentialFailure,
   type GitCredentialRef,
 } from "@runbooks/blocks-core/contract"
-import { isGitHubHost, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
-import { githubRepoProblem } from "@runbooks/core/domain/git/github-name"
-import {
-  DEFAULT_GITLAB_HOST,
-  gitHostFromRemoteUrl,
-  tryNormalizeGitLabHost,
-} from "@runbooks/core/domain/git/gitlab-host"
+import { gitHostFromRemoteUrl } from "@runbooks/core/domain/git/gitlab-host"
 import { type GitRemoteOwnerRepo, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
 import { tokensFor, type VariablesToken } from "@runbooks/core/domain/git/token-host"
@@ -49,9 +44,6 @@ export interface Credential {
   readonly own?: boolean
 }
 
-const hostFor = (provider: GitProvider, written: string): string | undefined =>
-  provider === "github" ? tryNormalizeGitHubHost(written) : tryNormalizeGitLabHost(written)
-
 const providerName = (provider: string): string =>
   isGitProvider(provider) ? GIT_PROVIDER_FACTS[provider].name : provider
 
@@ -61,7 +53,7 @@ export const providerOf = (
 ): GitProvider | undefined => {
   if (p.provider !== undefined) return p.provider
   const provider = named?.provider
-  return provider === "github" || provider === "gitlab" ? provider : undefined
+  return provider !== undefined && isGitProvider(provider) ? provider : undefined
 }
 
 export const gitCredentialOf = (
@@ -80,7 +72,7 @@ export const gitCredentialOf = (
   }
   return Effect.succeed({
     token: Redacted.value(named.token),
-    host: hostFor(provider, named.host),
+    host: GIT_PROVIDER_FACTS[provider].bareHost(named.host),
     from: `the credential of ${named.block}`,
     block: named.block,
     source: named.block,
@@ -88,11 +80,7 @@ export const gitCredentialOf = (
 }
 
 const tokenFix = (origin: string): string => {
-  const known = isGitHubHost(origin)
-    ? "github"
-    : origin === DEFAULT_GITLAB_HOST
-      ? "gitlab"
-      : undefined
+  const known = providerNamedBy(origin)
   const { github, gitlab } = GIT_PROVIDER_FACTS
   return known === undefined
     ? `If ${origin} is a GitHub Enterprise server, give this block a token for it, with ${github.hostVariable}=${origin}, or if it is a self-managed GitLab, with ${gitlab.hostVariable}=${origin}, then run it again.`
@@ -112,7 +100,9 @@ export const providerByOrigin = (
         undefined,
       ),
     )
-  const [one, two] = tokensFor(tokens, (provider) => hostFor(provider, remoteHost))
+  const [one, two] = tokensFor(tokens, (provider) =>
+    GIT_PROVIDER_FACTS[provider].bareHost(remoteHost),
+  )
   const origin = quoted(remoteHost, undefined)
   if (one !== undefined && two === undefined) return Effect.succeed(one.provider)
   return Effect.fail(
@@ -133,7 +123,8 @@ export const variableTokenFor = (
 ): VariablesToken | undefined => {
   const own = tokens.filter((token) => token.provider === provider)
   const remoteHost = gitHostFromRemoteUrl(remoteUrl)
-  const host = remoteHost === undefined ? undefined : hostFor(provider, remoteHost)
+  const host =
+    remoteHost === undefined ? undefined : GIT_PROVIDER_FACTS[provider].bareHost(remoteHost)
   return tokensFor(own, () => host)[0] ?? own[0]
 }
 
@@ -166,7 +157,8 @@ export const boundCredential = (
         undefined,
       ),
     )
-  const origin = remoteHost === undefined ? undefined : hostFor(provider, remoteHost)
+  const origin =
+    remoteHost === undefined ? undefined : GIT_PROVIDER_FACTS[provider].bareHost(remoteHost)
   if (origin === undefined)
     return Effect.fail(
       refusedFor(
@@ -210,14 +202,14 @@ export const ownerRepoOf = (
         message: `Runbooks couldn't read an owner and a repository from this repository's origin, ${quoted(remoteUrl, undefined)}.`,
       }),
     )
-  const notOnGitHub =
-    provider === "github" ? githubRepoProblem(ownerRepo.owner, ownerRepo.repo) : undefined
-  return notOnGitHub === undefined
+  const { name, repositoryProblem } = GIT_PROVIDER_FACTS[provider]
+  const problem = repositoryProblem(ownerRepo.owner, ownerRepo.repo)
+  return problem === undefined
     ? Effect.succeed(ownerRepo)
     : Effect.fail(
         new OriginRefused({
           why: "noOwnerRepository",
-          message: `This repository's origin, ${quoted(remoteUrl, undefined)}, names no repository on GitHub. ${notOnGitHub} Point origin at the repository on ${host}, then run this block again.`,
+          message: `This repository's origin, ${quoted(remoteUrl, undefined)}, names no repository on ${name}. ${problem} Point origin at the repository on ${host}, then run this block again.`,
         }),
       )
 }

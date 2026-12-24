@@ -74,7 +74,6 @@ export const PACKAGES: Record<PackageName, Package> = {
         "domain/git/failure",
         "domain/git/git-folder",
         "domain/git/github-host",
-        "domain/git/github-name",
         "domain/git/gitlab-host",
         "domain/git/operations",
         "domain/git/providers",

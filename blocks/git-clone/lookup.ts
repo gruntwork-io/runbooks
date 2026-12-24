@@ -1,9 +1,12 @@
-import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/providers"
+import {
+  GIT_PROVIDER_FACTS,
+  type GitProvider,
+  isGitProvider,
+} from "@runbooks/core/domain/git/providers"
 import { Effect, Option, Redacted } from "effect"
 import { defineLookup, type GitCredentialRef, LookupFailed } from "@runbooks/blocks-core/contract"
 import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
-import { githubWebBase, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
-import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
+import { githubWebBase } from "@runbooks/core/domain/git/github-host"
 import { lookupFailureText } from "@runbooks/core/domain/vcs/forge-failure"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
@@ -30,11 +33,8 @@ const accountOf = (
   credential: GitCredentialRef,
 ): Effect.Effect<Option.Option<Account>, LookupFailed> => {
   const { provider } = credential
-  if (provider !== "github" && provider !== "gitlab") return Effect.succeedNone
-  const shown =
-    provider === "github"
-      ? tryNormalizeGitHubHost(credential.host)
-      : tryNormalizeGitLabHost(credential.host)
+  if (!isGitProvider(provider)) return Effect.succeedNone
+  const shown = GIT_PROVIDER_FACTS[provider].bareHost(credential.host)
   return shown === undefined
     ? Effect.fail(
         new LookupFailed({

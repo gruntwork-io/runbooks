@@ -44,7 +44,6 @@ import {
 import {
   DEFAULT_GITHUB_HOST,
   githubHostKind,
-  githubWebBase,
   isGitHubDotCom,
   tryNormalizeGitHubHost,
 } from "@runbooks/core/domain/git/github-host"
@@ -60,7 +59,6 @@ import {
 } from "@runbooks/core/domain/git/providers"
 import {
   CLI_SOURCE,
-  DEFAULT_HOSTS,
   DEFAULT_OAUTH_SCOPES,
   GIT_PROVIDER_OUTPUT,
   GITHUB_NAMES,
@@ -94,12 +92,10 @@ const eitherOf = (items: ReadonlyArray<string>): string =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`
 
 const originOf = (provider: GitProvider, host: string | undefined): string =>
-  provider === "github"
-    ? githubWebBase(host ?? DEFAULT_GITHUB_HOST)
-    : (host ?? DEFAULT_GITLAB_BASE_URL)
+  GIT_PROVIDER_FACTS[provider].webBase(host ?? GIT_PROVIDER_FACTS[provider].defaultHost)
 
 const ownHost = (provider: GitProvider, host: string | undefined): string | undefined =>
-  host === undefined || host === DEFAULT_HOSTS[provider]
+  host === undefined || host === GIT_PROVIDER_FACTS[provider].defaultHost
     ? undefined
     : host.replace(/^https?:\/\//i, "")
 
@@ -635,7 +631,7 @@ export const gitCredential = (
     if (token === undefined) continue
     const host = values.get(hostVariable)
     const named = host === undefined ? undefined : normalizeHost(provider, Redacted.value(host))
-    return Option.some({ provider, host: named ?? DEFAULT_HOSTS[provider], token })
+    return Option.some({ provider, host: named ?? GIT_PROVIDER_FACTS[provider].defaultHost, token })
   }
   return Option.none()
 }

@@ -30,8 +30,6 @@ import {
   lastLineOf,
 } from "@runbooks/core/domain/git/failure"
 import { gitUnread } from "@runbooks/core/domain/git/operations"
-import { isGitHubHost, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
-import { DEFAULT_GITLAB_HOST, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import {
   type GitRemoteUrl,
   gitRemoteOwnerRepo,
@@ -44,7 +42,12 @@ import {
   type VariablesToken,
   variablesTokens,
 } from "@runbooks/core/domain/git/token-host"
-import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/providers"
+import {
+  GIT_PROVIDER_FACTS,
+  type GitProvider,
+  isGitProvider,
+  providerNamedBy,
+} from "@runbooks/core/domain/git/providers"
 import {
   addressWithoutCredentials,
   gitCredentialUsername,
@@ -448,7 +451,7 @@ const SELF_HOSTED = {
 } as const
 
 const ownTokenHint = (tokens: ReadonlyArray<VariablesToken>, host: string): string => {
-  const known = isGitHubHost(host) ? "github" : host === DEFAULT_GITLAB_HOST ? "gitlab" : undefined
+  const known = providerNamedBy(host)
   const providers = [
     ...new Set<GitProvider>(
       tokens
@@ -482,13 +485,10 @@ const tokenFor = (
   const named = input.gitCredential
   if (named !== undefined) {
     const { provider } = named
-    const bound =
-      provider === "github"
-        ? tryNormalizeGitHubHost(named.host)
-        : provider === "gitlab"
-          ? tryNormalizeGitLabHost(named.host)
-          : undefined
-    if ((provider === "github" || provider === "gitlab") && bound === host)
+    const bound = isGitProvider(provider)
+      ? GIT_PROVIDER_FACTS[provider].bareHost(named.host)
+      : undefined
+    if (isGitProvider(provider) && bound === host)
       return Effect.succeed({
         auth: {
           token: Redacted.value(named.token),
@@ -632,11 +632,8 @@ const isAccessRefused = (failure: GitFailure): boolean => {
 
 const signInHint = (url: string, named: GitCredentialRef | undefined) => (failure: GitFailure) => {
   if (named === undefined || !isAccessRefused(failure)) return ""
-  if (named.provider !== "github" && named.provider !== "gitlab") return ""
-  const host =
-    named.provider === "github"
-      ? tryNormalizeGitHubHost(named.host)
-      : tryNormalizeGitLabHost(named.host)
+  if (!isGitProvider(named.provider)) return ""
+  const host = GIT_PROVIDER_FACTS[named.provider].bareHost(named.host)
   return host !== undefined && sshRemoteForSignIn(url, host) !== undefined
     ? ` ${sshSignInNote(named.provider)}`
     : ""

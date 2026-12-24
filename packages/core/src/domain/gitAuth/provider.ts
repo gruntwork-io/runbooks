@@ -67,7 +67,6 @@ import { redactSecrets } from "../vcs/redact.ts"
 import {
   CLI_SOURCE,
   cutHost,
-  DEFAULT_HOSTS,
   DEFAULT_OAUTH_SCOPES,
   GIT_PROVIDER_OUTPUT,
   GITHUB_NAMES,
@@ -304,7 +303,7 @@ const typedHostOf = (
     }
   const host = normalizeHost(provider, text)
   if (host === undefined) return { refused: `That is ${NOT_A_HOST[provider]}.` }
-  const { hostname } = new URL(provider === "github" ? `https://${host}` : host)
+  const { hostname } = new URL(GIT_PROVIDER_FACTS[provider].webBase(host))
   if (!hostname.includes(".") && hostname !== "localhost" && !hostname.startsWith("["))
     return {
       refused: `That is ${NOT_A_HOST[provider]}: a host typed here has a dot in its name, or is localhost.`,
@@ -534,7 +533,7 @@ export const makeGitProvider =
         Effect.gen(function* () {
           if (host !== undefined) return [host]
           const hosts = [
-            DEFAULT_HOSTS[provider],
+            GIT_PROVIDER_FACTS[provider].defaultHost,
             ...(yield* services.cliHosts(provider, environment)).hosts,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
           return [...new Set(hosts)]
@@ -573,14 +572,14 @@ export const makeGitProvider =
         const named = values[hostName]
         const valuesHost =
           named === undefined ? undefined : normalizeHost(provider, Redacted.value(named.value))
-        const target = host ?? valuesHost ?? DEFAULT_HOSTS[provider]
+        const target = host ?? valuesHost ?? GIT_PROVIDER_FACTS[provider].defaultHost
         if (host !== undefined && valuesHost !== undefined && valuesHost !== host)
           return Option.none()
         if (
           host !== undefined &&
           valuesHost === undefined &&
           host !== hostOf(provider, pinnedHost) &&
-          host !== hostOf(provider, DEFAULT_HOSTS[provider])
+          host !== hostOf(provider, GIT_PROVIDER_FACTS[provider].defaultHost)
         )
           return Option.none()
         if (host === undefined && overPlainHttp(valuesHost)) return Option.none()
@@ -683,7 +682,7 @@ export const makeGitProvider =
       const signInAt = (constraints: Constraints) =>
         Effect.map(pinned(constraints), (pins) => {
           const provider = pins.provider ?? offered[0] ?? "github"
-          return { provider, host: pins.host ?? DEFAULT_HOSTS[provider] }
+          return { provider, host: pins.host ?? GIT_PROVIDER_FACTS[provider].defaultHost }
         })
 
       const awaitGrant = (
@@ -856,7 +855,7 @@ export const makeGitProvider =
             environment,
           )
           const known = [
-            DEFAULT_HOSTS[provider],
+            GIT_PROVIDER_FACTS[provider].defaultHost,
             ...fromEnvironment.flatMap((each) => each ?? []),
             ...cliListed,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
@@ -875,7 +874,7 @@ export const makeGitProvider =
             Option.flatMap(cliDefault, (host) =>
               Option.fromUndefinedOr(normalizeHost(provider, host)),
             ).pipe(Option.getOrUndefined),
-            normalizeHost(provider, DEFAULT_HOSTS[provider]),
+            normalizeHost(provider, GIT_PROVIDER_FACTS[provider].defaultHost),
           ].find((host) => host !== undefined && hostIds.includes(host))
           return hostIds.map((host) =>
             hostTarget(
