@@ -1,17 +1,6 @@
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
-import {
-  Cause,
-  Effect,
-  Exit,
-  Option,
-  Order,
-  Predicate,
-  Result,
-  Schema,
-  SchemaAST,
-  SchemaIssue,
-} from "effect"
+import { Option, Order, Predicate, Result, Schema, SchemaAST, SchemaIssue } from "effect"
 import { type Document, isMap, isScalar } from "yaml"
 import {
   boilerplateFileIn,
@@ -44,7 +33,6 @@ import {
   blocksOf,
   lookupOf,
   outputDeclsOf,
-  ownFieldsOf,
   type Registry,
   type Resolved,
   resolveTag,
@@ -64,7 +52,6 @@ import {
   type BlockNode,
   type BoundBlock,
   type DocumentHash,
-  type Edge,
   type EnvFromEntry,
   type FilledTemplate,
   type FrontMatter,
@@ -83,9 +70,12 @@ import {
   envFromSuggestedBy,
   idsAsWritten,
   idTexts,
+  type NamedFile,
   type OlderProp,
   type PropUse,
+  formReader,
   type ReadBlock,
+  type RunbookFacts,
   type RunbookRead,
   repositoryRead,
   type ScriptProp,
@@ -97,7 +87,7 @@ import {
   type Written,
   type YamlRead,
 } from "./facts.ts"
-import { error, Findings, warning } from "./findings.ts"
+import { error, type Finding, Findings, warning } from "./findings.ts"
 import { tickedTree } from "./ticks.ts"
 import type { TreeNode } from "./tree.ts"
 import {
@@ -228,16 +218,6 @@ const lineIn = (text: string, offset: number): number => text.slice(0, offset).s
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 
-interface NamedFile {
-  readonly index: number
-  readonly path: RunbookPath
-  readonly where: Where
-  readonly prop?: string
-  readonly span: Span
-  readonly noun?: string
-  readonly holdsFields?: boolean
-}
-
 interface ScriptTexts {
   readonly named: NamedFile
   readonly texts: RunbookTexts
@@ -257,10 +237,10 @@ interface FieldsSeen {
 }
 
 interface Sensitivity {
-  readonly formOf: (walked: Walked) => FormAt
+  readonly formOf: (block: ReadBlock) => FormAt
   readonly outputSensitive: (block: BlockId, key: string) => boolean
   readonly anyOutputSensitive: () => boolean
-  readonly namesUnsure: (walked: Walked) => boolean
+  readonly namesUnsure: (block: ReadBlock) => boolean
 }
 
 class Parse {
@@ -274,8 +254,6 @@ class Parse {
   private readonly named: NamedFile[] = []
   private readonly further = new Map<number, Further>()
   private readonly scriptBlocks = new Set<number>()
-  private unreadFiles: ReadonlySet<number> = new Set()
-  private readonly formsRead = new Map<number, ReadonlyArray<Field> | undefined>()
   readonly patterns = new PatternScope()
   private frontMatterRead: FrontMatter = {}
   private tree: TreeNode = { type: "root", children: [] }
@@ -431,7 +409,7 @@ class Parse {
       (named, texts) => this.scriptFileReferences(named, texts),
     )
     const { hashes, texts, fileBytes } = found
-    this.unreadFiles = unread
+    const fieldsOf = formReader(texts, unread)
     const read = this.read(filled)
     const blocks = read.blocks.map((block) => block.node)
     const ignored = ignoredSettingsOf(read.blocks, texts)
@@ -440,7 +418,7 @@ class Parse {
     const refused = new Set<string>()
     const edges = referenceGraph(
       blocks,
-      this.toCheck(read.blocks, texts, templateFiles),
+      this.toCheck(read.blocks, templateFiles, fieldsOf),
       this.registry,
       this.options.file,
       (code, message, span, more) => {
@@ -456,19 +434,20 @@ class Parse {
         refused.has(placeOf(built.location.prop, built.location.span)),
     )
     if (this.findings.refuses()) return this.invalid(read)
-    this.envNameConflicts(blocks, edges)
-    this.unnamedGitCredentials(blocks, edges)
-    this.unnamedRepositories(read, edges, scriptFiles)
-    this.sourcesOutsideRunbook(blocks, texts)
-    this.unlistedTargets(read, edges)
-    this.unknownFields(read.blocks, texts)
-    const sensitivity = this.sensitivity(read.blocks, texts)
-    this.sensitiveNames(read.blocks, texts, sensitivity)
-    this.suggestions(read.blocks, texts, sensitivity)
-    this.unusedSignIns(read)
-    if (folder !== undefined)
-      for (const message of folderWarnings(folder, read.blocks.some(readsCopy)))
-        this.findings.add(warning("notCopied", message, LINE_ONE, undefined, undefined))
+    runChecks(
+      {
+        ...read,
+        texts,
+        scriptFiles,
+        unread,
+        folder,
+        ignored,
+        edges,
+        refusedOlder: refused,
+        fieldsOf,
+      },
+      this.findings,
+    )
     const order = byPlace(this.options.file)
     const { errors, more } = this.findings.listedErrors(read)
     const errorsOf = (index: number) => [
@@ -499,7 +478,7 @@ class Parse {
             [...new Set([...errorsOf(walked.index), ...idErrorsFor(walked.index)])].sort(
               (a, b) => Number(a === more?.error) - Number(b === more?.error) || order(a, b),
             ),
-            !this.unreadFiles.has(walked.index),
+            !unread.has(walked.index),
           ),
         ),
         edges,
@@ -513,250 +492,6 @@ class Parse {
       files,
       runbookFolder: folder,
       patterns: this.patterns,
-    }
-  }
-
-  private envNameConflicts(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
-    const byIndex = new Map(blocks.map((node) => [node.index, node]))
-    const envNamesOf = ({ block }: Walked) => ifClass(block, "credential")?.envNames ?? []
-    for (const reader of blocks) {
-      const sources = edges.flatMap((edge) => {
-        const target = byIndex.get(edge.to)
-        return edge.from === reader.index &&
-          edge.source._tag === "Prop" &&
-          edge.source.capability === "env" &&
-          target !== undefined
-          ? [{ target, names: envNamesOf(target), span: edge.span }]
-          : []
-      })
-      for (const [position, later] of sources.entries()) {
-        for (const earlier of sources.slice(0, position)) {
-          const shared = later.names.filter((name) => earlier.names.includes(name))
-          if (shared.length === 0) continue
-          this.findings.add(
-            warning(
-              "envConflict",
-              `\`envFrom\` on ${blockName(reader)} names ${blockName(earlier.target)} and ${blockName(later.target)}, which both declare ${shared.join(", ")}. A run gets ${shared.length === 1 ? "it" : "them"} from ${blockName(later.target)}, the later one.`,
-              later.span,
-              {
-                tag: reader.tag,
-                ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-              },
-              "envFrom",
-            ),
-          )
-        }
-      }
-    }
-  }
-
-  private sourcesOutsideRunbook(
-    blocks: ReadonlyArray<Walked>,
-    texts: ReadonlyMap<number, RunbookTexts>,
-  ): void {
-    for (const walked of blocks) {
-      const { readable, index } = walked
-      const task = ifClass(walked.block, "task")
-      if (task?.sourceFolders === undefined || readable === undefined) continue
-      for (const source of task.sourceFolders(readable.props, texts.get(index) ?? new Map())) {
-        const from = repositoryRead(this.blocks, source.folder)
-        const why =
-          from === undefined
-            ? source.elsewhere &&
-              outsideRunbook(source.elsewhere.is, source.instead, source.elsewhere.where)
-            : inRepository(from, source.instead)
-        if (why === undefined) continue
-        this.findings.add(
-          error(
-            "badFile",
-            `${source.of} comes from ${saidPath(redactedUrl(source.folder))}, ${why}`,
-            pointSpan(source.line, source.column),
-            {
-              index,
-              block: whereOf(walked),
-              file: namedFileLocation(this.options.file, source.file),
-            },
-          ),
-        )
-      }
-    }
-  }
-
-  private unusedSignIns({ blocks: reads, taskProps }: RunbookRead): void {
-    const blocks = reads.map((read) => read.node)
-    const suggesting = reads.flatMap((read) => [...idsAsWritten(suggestFromOf(read)).keys()])
-    const named = new Set([
-      ...reads.flatMap((read) => envFromIdsOf(read, taskProps)),
-      ...suggesting,
-    ])
-    const others = new Set(
-      blocks.flatMap(({ block, id }) => (!isSignIn(block) && id !== undefined ? [id] : [])),
-    )
-    const scripts = reads.filter((read) => {
-      const { block, props, index } = read.node
-      return (
-        !this.findings.hasErrorIn(index) &&
-        props !== undefined &&
-        scriptSourcesOf(block, props).length > 0 &&
-        envFromIdsOf(read, taskProps).every((id) => others.has(id))
-      )
-    })
-    for (const signIn of blocks) {
-      if (
-        !isSignIn(signIn.block) ||
-        (signIn.id !== undefined && named.has(signIn.id)) ||
-        this.findings.hasErrorIn(signIn.index)
-      )
-        continue
-      const [first, ...more] = scripts
-        .filter(
-          (script) =>
-            script.node.index > signIn.index &&
-            (signIn.id === undefined || !envFromSuggestedBy(script).has(signIn.id)),
-        )
-        .map((script) => script.node)
-      if (first === undefined) continue
-      const after =
-        more.length === 0
-          ? `${blockName(first)} runs`
-          : `${blockName(first)} and ${more.length} more after it run`
-      this.findings.add(
-        warning(
-          "unusedSignIn",
-          `No block names ${blockName(signIn)}, so its credentials reach no script: ${after} with your machine's logins, without this sign-in's variables. To run a script with these credentials, add envFrom={["${said(signIn.idAsWritten ?? "")}"]} to its block.`,
-          signIn.span,
-          whereOf(signIn),
-          undefined,
-        ),
-      )
-    }
-  }
-
-  private unnamedRepositories(
-    runbook: RunbookRead,
-    edges: ReadonlyArray<Edge>,
-    scriptTexts: ReadonlyArray<ScriptTexts>,
-  ): void {
-    const reads = runbook.blocks
-    const blocks = reads.map((read) => read.node)
-    if (!blocks.some(({ block }) => provides(block, "repository"))) return
-    const naming = new Set(
-      edges.flatMap(({ from, source }) =>
-        source._tag === "Prop" && source.capability === "repository" ? [from] : [],
-      ),
-    )
-    for (const read of reads) {
-      const reader = read.node
-      const within = repoFilesIn(read, scriptTexts)
-      const prop = referenceCapabilities(reader.block).find(
-        ([, gives]) => gives === "repository",
-      )?.[0]
-      if (within === undefined || prop === undefined || naming.has(reader.index)) continue
-      if (this.findings.hasErrorIn(reader.index)) continue
-      const add = onlyProvider(runbook, "repository", reader.index, prop)
-      this.findings.add(
-        warning(
-          "unnamedRepository",
-          `${blockName(reader)} reads $REPO_FILES${within}, which is set only in a block that names a repository. This one names none, so it is unset. Add ${
-            add ?? `\`${prop}\`, with the id of the block that gives the repository`
-          }: the script then starts in that repository's folder, which $REPO_FILES names.`,
-          reader.span,
-          whereOf(reader),
-          prop,
-        ),
-      )
-    }
-  }
-
-  private unnamedGitCredentials(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
-    const [signIn, ...others] = blocks.filter(({ block }) => provides(block, "git-credential"))
-    if (signIn?.idAsWritten === undefined || others.length > 0) return
-    const id = said(signIn.idAsWritten)
-    const named = new Set(
-      edges.flatMap(({ from, source }) =>
-        source._tag === "Prop" && source.capability === "git-credential" ? [from] : [],
-      ),
-    )
-    for (const reader of blocks) {
-      const prop = credentialPropOf(reader.block)
-      if (prop === undefined || named.has(reader.index) || this.findings.hasErrorIn(reader.index))
-        continue
-      const loses = `${lookupOf(reader.block) === undefined ? "" : "the block's form lists nothing from the git host, and "}its run uses a token only from its variables`
-      this.findings.add(
-        warning(
-          "unnamedGitCredential",
-          `${blockName(reader)} names no git credential, and the runbook has one, ${blockName(signIn)}. Without \`${prop}\`, ${loses}. Add ${prop}="${id}" to name it; the block then waits for it to sign in.`,
-          reader.span,
-          {
-            tag: reader.tag,
-            ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-          },
-          prop,
-        ),
-      )
-    }
-  }
-
-  private unlistedTargets({ blocks }: RunbookRead, edges: ReadonlyArray<Edge>): void {
-    const byId = new Map(blocks.map(({ node }) => [node.id, node]))
-    for (const { node: reader, written } of blocks) {
-      const where = { index: reader.index, block: whereOf(reader), prop: "envFrom" }
-      const span = written.get("envFrom")?.span ?? reader.span
-      for (const { id, needs } of reader.shared.envFrom ?? []) {
-        const source = byId.get(id)
-        if (needs === undefined || source === undefined) continue
-        const read = edges.some(
-          (edge) =>
-            edge.from === reader.index &&
-            edge.to === source.index &&
-            edge.source._tag === "Prop" &&
-            edge.source.capability === "env",
-        )
-        if (!read) continue
-        const names = `\`envFrom\` on ${blockName(reader)} names`
-        const reach = reachOf(source.block)
-        if (reach === undefined) {
-          const kinds = this.targetLists.map(({ tag, list }) => `<${tag}>'s \`${list}\``)
-          this.findings.add(
-            error(
-              "badProp",
-              `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, which has no list of its own to name from. Only a sign-in block with one has: ${kinds.join(", ")}. Name ${blockName(source)} by its id alone.`,
-              span,
-              where,
-            ),
-          )
-          continue
-        }
-        if (reach.prop !== needs.list) {
-          this.findings.add(
-            error(
-              "badProp",
-              `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, whose list is \`${reach.prop}\`.`,
-              span,
-              { ...where, suggestion: reach.prop },
-            ),
-          )
-          continue
-        }
-        if (source.readable === undefined || source.readable.without.has(reach.prop)) continue
-        const listed = reach.roles(source.readable.props).map(({ role }) => role)
-        for (const name of needs.names) {
-          if (listed.some((role) => roleKey(role) === roleKey(name))) continue
-          const suggestion = nearest(name, listed)
-          this.findings.add(
-            error(
-              "unknownRole",
-              `${names} "${said(name)}" in \`${reach.prop}\`, ${
-                listed.length === 0
-                  ? `but ${blockName(source)} has no \`${reach.prop}\`. List it there first.`
-                  : `which ${blockName(source)} doesn't list. It lists: ${saidList(listed)}.`
-              }`,
-              span,
-              { ...where, ...(suggestion === undefined ? {} : { suggestion }) },
-            ),
-          )
-        }
-      }
     }
   }
 
@@ -833,438 +568,6 @@ class Parse {
     return message.length < MAX_MOVED_MESSAGE ? message : inGeneral()
   }
 
-  private unknownFields(
-    reads: ReadonlyArray<ReadBlock>,
-    texts: ReadonlyMap<number, RunbookTexts>,
-  ): void {
-    const blocks = reads.map((read) => read.node)
-    const byId = new Map<BlockId, Walked>()
-    for (const walked of blocks)
-      if (walked.id !== undefined && !byId.has(walked.id)) byId.set(walked.id, walked)
-    const known = new Map<number, ReadonlySet<string> | undefined>()
-    const fieldsOf = (walked: Walked | undefined): ReadonlySet<string> | undefined => {
-      if (walked === undefined) return undefined
-      if (!known.has(walked.index)) known.set(walked.index, this.fieldNames(walked, texts))
-      return known.get(walked.index)
-    }
-    for (const { node: reader, written } of reads) {
-      const at = written.get("env")?.span
-      const mentions = Object.entries(reader.shared.env ?? {}).flatMap(([variable, value]) =>
-        mentionsIn(templateOf(value, SHOWN_POLICY)).flatMap(({ reference }) =>
-          reference._tag === "Input" ? [{ variable, path: reference.path.join(".") }] : [],
-        ),
-      )
-      if (at === undefined || mentions.length === 0) continue
-      const fields = valueSources(reader, reader, (id) => byId.get(id)).map(fieldsOf)
-      if (fields.includes(undefined)) continue
-      const forms = [...new Set(fields)].filter((names) => names !== undefined)
-      const where = {
-        tag: reader.tag,
-        ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-      }
-      const warned = new Set<string>()
-      for (const { variable, path } of mentions) {
-        const [field = path] = path.split(".")
-        if (forms.some((names) => names.has(field)) || warned.has(`${variable}.${field}`)) continue
-        warned.add(`${variable}.${field}`)
-        this.findings.add(
-          warning(
-            "unknownField",
-            `\`${said(variable)}\` in \`env\` reads \`{{ .inputs.${said(path)} }}\`, but no form ${blockName(reader)} reads has a field \`${said(field)}\`, so its run fails before it starts. Name the form that has it in \`inputsId\`, or write the field's name as that form does.`,
-            at,
-            where,
-            "env",
-            () =>
-              nearest(
-                field,
-                forms.flatMap((names) => [...names]),
-              ),
-          ),
-        )
-      }
-    }
-  }
-
-  private sensitivity(
-    reads: ReadonlyArray<ReadBlock>,
-    texts: ReadonlyMap<number, RunbookTexts>,
-  ): Sensitivity {
-    const blocks = reads.map((read) => read.node)
-    const byId = new Map<BlockId, Walked>()
-    for (const walked of blocks)
-      if (walked.id !== undefined && !byId.has(walked.id)) byId.set(walked.id, walked)
-    const forms = new Map<number, FormAt>()
-    const formOf = (walked: Walked): FormAt => {
-      const known = forms.get(walked.index)
-      if (known !== undefined) return known
-      const form: FormAt = {
-        index: walked.index,
-        fields: this.formFields(walked, texts) ?? [],
-        inherits: ifClass(walked.block, "task")?.inheritsFields === true,
-        reads: () =>
-          (walked.shared.inputsId ?? []).flatMap((id) => {
-            const named = byId.get(id)
-            return named === undefined ? [] : [formOf(named)]
-          }),
-      }
-      forms.set(walked.index, form)
-      return form
-    }
-    const outputSensitive = (block: BlockId, key: string): boolean => {
-      const target = byId.get(block)
-      if (target?.props === undefined) return false
-      const decl = Object.entries(outputDeclsOf(target.block, target.props)).find(
-        ([name]) => name === key,
-      )?.[1]
-      if (decl === undefined) return false
-      return "sensitive" in decl
-        ? decl.sensitive
-        : fieldSensitive(formOf(target), decl.field, outputSensitive)
-    }
-    const anyOutputSensitive = (): boolean =>
-      [...byId].some(
-        ([id, { block, props }]) =>
-          props !== undefined &&
-          Object.keys(outputDeclsOf(block, props)).some((key) => outputSensitive(id, key)),
-      )
-    // Whether a file left unread, or a form `inputsId` names that can't be read, leaves open what a
-    // name reads.
-    const namesUnsure = ({ index, shared }: Walked): boolean =>
-      this.unreadFiles.has(index) ||
-      reads[index]?.wrongShared.has("inputsId") === true ||
-      (shared.inputsId ?? []).some((id) => {
-        const named = byId.get(id)
-        return (
-          named === undefined ||
-          !provides(named.block, "values") ||
-          this.formFields(named, texts) === undefined
-        )
-      })
-    return { formOf, outputSensitive, anyOutputSensitive, namesUnsure }
-  }
-
-  private sensitiveNames(
-    reads: ReadonlyArray<ReadBlock>,
-    texts: ReadonlyMap<number, RunbookTexts>,
-    { formOf, outputSensitive, anyOutputSensitive, namesUnsure }: Sensitivity,
-  ): void {
-    const found = reads.flatMap(({ node: reader, written }) => {
-      const { props } = reader
-      const task = ifClass(reader.block, "task")
-      if (
-        task?.writtenNames === undefined ||
-        props === undefined ||
-        (this.findings.hasErrorIn(reader.index) && namesUnsure(reader))
-      )
-        return []
-      const form = formOf(reader)
-      const refused = refusedName(
-        task.writtenNames(props, texts.get(reader.index) ?? new Map()),
-        (source) =>
-          source._tag === "Input"
-            ? fieldSensitive(form, source.name, outputSensitive)
-            : outputSensitive(source.block, source.key),
-        () => anyFieldSensitive(form, outputSensitive) || anyOutputSensitive(),
-      )
-      return refused === undefined ? [] : [{ reader, written, ...refused }]
-    })
-    for (const { reader, written, prop, message } of found) {
-      this.findings.add(
-        error("badProp", message, written.get(prop)?.span ?? reader.span, {
-          index: reader.index,
-          block: {
-            tag: reader.tag,
-            ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-          },
-          prop,
-        }),
-      )
-    }
-  }
-
-  private suggestions(
-    reads: ReadonlyArray<ReadBlock>,
-    texts: ReadonlyMap<number, RunbookTexts>,
-    { formOf, outputSensitive }: Sensitivity,
-  ): void {
-    const blocks = reads.map((read) => read.node)
-    const byId = new Map<BlockId, Walked>()
-    for (const walked of blocks)
-      if (walked.id !== undefined && !byId.has(walked.id)) byId.set(walked.id, walked)
-    const ids = blocks.flatMap((walked) =>
-      walked.idAsWritten === undefined ? [] : [walked.idAsWritten],
-    )
-    const errored = new Set(
-      blocks.flatMap(({ index }) => (this.findings.hasErrorIn(index) ? [index] : [])),
-    )
-    for (const read of reads) {
-      const reader = read.node
-      const written = suggestFromOf(read)
-      const listed = reader.shared.suggestFrom ?? []
-      const named = [...new Set(listed)]
-      const sound = !errored.has(reader.index)
-      const fields = this.formFields(reader, texts)
-      const suggesting = (fields ?? []).flatMap((field) => {
-        const suggest = suggestOf(field)
-        return suggest === undefined ? [] : [{ field, suggest }]
-      })
-      const where = {
-        tag: reader.tag,
-        ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-      }
-      const span = written?.span ?? reader.span
-      const detail = {
-        block: where,
-        index: reader.index,
-        ...(written === undefined ? {} : { prop: "suggestFrom" }),
-      }
-      const asWritten = idsAsWritten(written)
-      const providers = new Map<string, Walked>()
-      const suggestsOfProvider = new Map<string, Suggests>()
-      const signsIn = new Set<string>()
-      const repeated = named.filter((id) => listed.indexOf(id) !== listed.lastIndexOf(id))
-      if (repeated.length > 0)
-        this.findings.add(
-          error(
-            "badProp",
-            `\`suggestFrom\` on ${blockName(reader)} names ${repeatedIds(repeated, asWritten)} more than once. Name each block once.`,
-            span,
-            detail,
-          ),
-        )
-      for (const id of named) {
-        const target = byId.get(id)
-        const shown = said(asWritten.get(id) ?? id)
-        if (target === undefined) {
-          this.findings.add(
-            error(
-              "missingReference",
-              `\`suggestFrom\` on ${blockName(reader)} names "${shown}", and no block has that id.`,
-              span,
-              { ...detail, suggestion: () => nearest(asWritten.get(id) ?? id, ids) },
-            ),
-          )
-          continue
-        }
-        const signIn = ifClass(target.block, "credential")
-        if (signIn !== undefined) signsIn.add(signIn.provider)
-        if (signIn?.suggests === undefined) {
-          this.findings.add(
-            error(
-              "badProp",
-              `\`suggestFrom\` on ${blockName(reader)} names ${blockName(target)}, which ${signIn === undefined ? "is not a sign-in block" : "offers nothing for a form to suggest"}. A form can suggest from: ${this.suggestingKinds()}.`,
-              span,
-              detail,
-            ),
-          )
-          continue
-        }
-        const { provider } = signIn
-        const earlier = providers.get(provider)
-        if (earlier !== undefined) {
-          this.findings.add(
-            error(
-              "badProp",
-              `\`suggestFrom\` on ${blockName(reader)} names ${blockName(earlier)} and ${blockName(target)}, which both sign in to ${said(provider)}. Name one block for each provider.`,
-              span,
-              detail,
-            ),
-          )
-          continue
-        }
-        providers.set(provider, target)
-        const suggests = target.props === undefined ? undefined : suggestsOf(signIn, target.props)
-        if (suggests !== undefined) suggestsOfProvider.set(provider, suggests)
-      }
-      // A block with an error may have fields that weren't read.
-      if (sound && fields !== undefined && named.length > 0 && suggesting.length === 0)
-        this.findings.add(
-          warning(
-            "ignoredSetting",
-            `\`suggestFrom\` on ${blockName(reader)} does nothing: none of the block's fields has an \`x-suggest\`. Remove it, or add an \`x-suggest\` to a field.`,
-            span,
-            where,
-            "suggestFrom",
-          ),
-        )
-      let seen: FieldsSeen | undefined
-      for (const { field, suggest } of suggesting) {
-        const list = `${said(suggest.provider)}/${said(suggest.list)}`
-        const subject = `the field "${said(field.name)}" suggests from "${list}" in its \`x-suggest\``
-        const parent = suggest.parent === undefined ? undefined : oneValueOf(suggest.parent)
-        const name = parent?._tag === "Input" ? parent.path[0] : undefined
-        let above: Field | undefined
-        if (name !== undefined) {
-          const { byName, whole } = (seen ??= this.fieldsSeen(reader, byId, texts, errored))
-          above = byName.get(name)
-          if (above === undefined && whole) {
-            this.findings.add(
-              error(
-                "badProp",
-                `${subject}, with a \`parent\` that reads "${said(name)}", but no field of this form, or of the forms it reads, has that name.`,
-                span,
-                { ...detail, suggestion: () => nearest(name, [...byName.keys()]) },
-              ),
-            )
-            continue
-          }
-        }
-        if (!signsIn.has(suggest.provider)) {
-          if (!sound) continue
-          this.findings.add(
-            warning(
-              "ignoredSetting",
-              `${subject}, but ${written === undefined ? "the block has no `suggestFrom`" : `\`suggestFrom\` names no ${said(suggest.provider)} sign-in block`}, so the field has no suggestions.`,
-              span,
-              where,
-              written === undefined ? undefined : "suggestFrom",
-            ),
-          )
-          continue
-        }
-        const suggests = suggestsOfProvider.get(suggest.provider)
-        if (suggests === undefined) continue
-        const problem = this.suggestProblem(subject, suggest, suggests, () => {
-          if (parent === undefined) return undefined
-          const sensitive =
-            parent._tag === "Input"
-              ? fieldSensitive(formOf(reader), parent.path[0] ?? "", outputSensitive)
-              : outputSensitive(parent.block, parent.key)
-          return sensitive ? suggest.parent : undefined
-        })
-        if (problem !== undefined)
-          this.findings.add(
-            error("badProp", problem.message, span, {
-              ...detail,
-              ...(problem.suggestion === undefined ? {} : { suggestion: problem.suggestion }),
-            }),
-          )
-        const noList = problem === undefined ? noListOf(suggest, suggests, above) : undefined
-        if (noList !== undefined)
-          this.findings.add(
-            warning("ignoredSetting", `${subject}, ${noList}.`, span, where, "suggestFrom"),
-          )
-      }
-    }
-  }
-
-  private fieldsSeen(
-    reader: Walked,
-    byId: ReadonlyMap<BlockId, Walked>,
-    texts: ReadonlyMap<number, RunbookTexts>,
-    errored: ReadonlySet<number>,
-  ): FieldsSeen {
-    const byName = new Map<string, Field>()
-    const later = [...new Set(reader.shared.inputsId)].reverse().map((id) => byId.get(id))
-    for (const form of [reader, ...later]) {
-      const fields = form === undefined ? undefined : this.formFields(form, texts)
-      for (const field of fields ?? []) if (!byName.has(field.name)) byName.set(field.name, field)
-      // A field that wasn't read may hide one of a form further on, so the search ends here.
-      if (form === undefined || fields === undefined || errored.has(form.index))
-        return { byName, whole: false }
-    }
-    return { byName, whole: true }
-  }
-
-  private suggestProblem(
-    subject: string,
-    suggest: Suggest,
-    suggests: Suggests,
-    sensitiveParent: () => string | undefined,
-  ): { readonly message: string; readonly suggestion?: string } | undefined {
-    const { provider, list: named } = suggest
-    const list = said(`${provider}/${named}`)
-    const principal = named === SUGGEST_PRINCIPAL
-    const declared = Object.hasOwn(suggests.lists, named) ? suggests.lists[named] : undefined
-    if (principal ? suggests.principal === undefined : declared === undefined) {
-      const offered = [
-        ...Object.keys(suggests.lists),
-        ...(suggests.principal === undefined ? [] : [SUGGEST_PRINCIPAL]),
-      ]
-      const near = nearest(named, offered)
-      return {
-        message: `${subject}, but the ${said(provider)} sign-in block offers no such list. It offers: ${offered.map((offer) => `"${said(provider)}/${offer}"`).join(", ")}.`,
-        ...(near === undefined ? {} : { suggestion: `${provider}/${near}` }),
-      }
-    }
-    if (suggest.parent !== undefined && declared !== undefined) {
-      const above = declared.under === undefined ? undefined : suggests.lists[declared.under]
-      if (declared.under === undefined)
-        return {
-          message: `${subject}, with a \`parent\`, but "${list}" is a top-level list, which takes none. Remove \`parent\`.`,
-        }
-      if (declared.from === "choices" && above?.from === "targets")
-        return {
-          message: `${subject}, with a \`parent\`, but "${list}" is read under the sign-in's current ${said(declared.under)}, so it takes none. Remove \`parent\`.`,
-        }
-    }
-    const sensitive = sensitiveParent()
-    if (sensitive !== undefined)
-      return {
-        message: `${subject}, with a \`parent\` that reads \`${saidInCode(sensitive)}\`, which is sensitive: a sensitive value can't pick what a list suggests.`,
-      }
-    if (suggest.prefill === "current" && declared !== undefined) {
-      if (declared.current === undefined)
-        return {
-          message: `${subject}, with \`prefill: current\`, but the sign-in has no current item of "${list}" to start the field with. Remove \`prefill\`.`,
-        }
-      if (suggest.value === "name" && declared.current.name === undefined)
-        return {
-          message: `${subject}, with \`prefill: current\` and \`value: name\`, but the sign-in has the current id of "${list}" and no name. Write \`value: id\`.`,
-        }
-    }
-    return undefined
-  }
-
-  private suggestingKinds(): string {
-    return [
-      ...new Set(
-        Object.keys(this.registry)
-          .flatMap((tag) => blocksOf(this.registry, tag))
-          .flatMap((candidate) =>
-            ifClass(candidate, "credential")?.suggests !== undefined ? [`<${candidate.name}>`] : [],
-          ),
-      ),
-    ].join(", ")
-  }
-
-  private fieldNames(
-    walked: Walked,
-    texts: ReadonlyMap<number, RunbookTexts>,
-  ): ReadonlySet<string> | undefined {
-    if (this.findings.hasErrorIn(walked.index)) return undefined
-    const fields = this.formFields(walked, texts)
-    return fields === undefined ? undefined : new Set(fields.map(({ name }) => name))
-  }
-
-  private formFields(
-    walked: Walked,
-    texts: ReadonlyMap<number, RunbookTexts>,
-  ): ReadonlyArray<Field> | undefined {
-    if (!this.formsRead.has(walked.index))
-      this.formsRead.set(walked.index, this.readFormFields(walked, texts))
-    return this.formsRead.get(walked.index)
-  }
-
-  private readFormFields(
-    walked: Walked,
-    texts: ReadonlyMap<number, RunbookTexts>,
-  ): ReadonlyArray<Field> | undefined {
-    const { block, readable, index } = walked
-    if (readable === undefined || this.unreadFiles.has(index)) return undefined
-    const fields = ownFieldsOf(block)
-    if (fields === undefined) return []
-    const read = Effect.runSyncExit(
-      Effect.suspend(() => fields(readable.props, texts.get(index) ?? new Map())),
-    )
-    if (Exit.isSuccess(read)) return read.value.fields
-    // runSyncExit leaves a fiber that waits running, and nothing reads it later: interrupt it.
-    const defect = Cause.findDefect(read.cause)
-    if (Result.isSuccess(defect) && Cause.isAsyncFiberError(defect.success))
-      defect.success.fiber.interruptUnsafe()
-    return undefined
-  }
-
   private ignoredSettings(
     { node: walked, yaml }: ReadBlock,
     settings: ReadonlyArray<IgnoredSetting>,
@@ -1310,8 +613,8 @@ class Parse {
 
   private *toCheck(
     reads: ReadonlyArray<ReadBlock>,
-    files: ReadonlyMap<number, RunbookTexts>,
     templateFiles: ReadonlyArray<TemplateFiles>,
+    fieldsOf: RunbookFacts["fieldsOf"],
   ): Generator<WrittenReference> {
     yield* this.references
     for (const { named, texts } of templateFiles) {
@@ -1342,7 +645,7 @@ class Parse {
       const reader = read.node
       const written = suggestFromOf(read)
       if (written === undefined) continue
-      for (const field of this.formFields(reader, files) ?? []) {
+      for (const field of fieldsOf(read) ?? []) {
         const current = prefillOf(blocks, reader.shared, field)
         if (current === undefined) continue
         yield {
@@ -2766,6 +2069,620 @@ function ignoredSettingsOf(
       return [[index, settings] as const]
     }),
   )
+}
+
+function* envNameConflicts({ blocks, edges }: RunbookFacts): Generator<Finding> {
+  const byIndex = new Map(blocks.map(({ node }) => [node.index, node]))
+  const envNamesOf = ({ block }: Walked) => ifClass(block, "credential")?.envNames ?? []
+  for (const { node: reader } of blocks) {
+    const sources = edges.flatMap((edge) => {
+      const target = byIndex.get(edge.to)
+      return edge.from === reader.index &&
+        edge.source._tag === "Prop" &&
+        edge.source.capability === "env" &&
+        target !== undefined
+        ? [{ target, names: envNamesOf(target), span: edge.span }]
+        : []
+    })
+    for (const [position, later] of sources.entries()) {
+      for (const earlier of sources.slice(0, position)) {
+        const shared = later.names.filter((name) => earlier.names.includes(name))
+        if (shared.length === 0) continue
+        yield warning(
+          "envConflict",
+          `\`envFrom\` on ${blockName(reader)} names ${blockName(earlier.target)} and ${blockName(later.target)}, which both declare ${shared.join(", ")}. A run gets ${shared.length === 1 ? "it" : "them"} from ${blockName(later.target)}, the later one.`,
+          later.span,
+          {
+            tag: reader.tag,
+            ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+          },
+          "envFrom",
+        )
+      }
+    }
+  }
+}
+
+function* unnamedGitCredentials(
+  { blocks, edges }: RunbookFacts,
+  errored: ReadonlySet<number>,
+): Generator<Finding> {
+  const nodes = blocks.map((read) => read.node)
+  const [signIn, ...others] = nodes.filter(({ block }) => provides(block, "git-credential"))
+  if (signIn?.idAsWritten === undefined || others.length > 0) return
+  const id = said(signIn.idAsWritten)
+  const named = new Set(
+    edges.flatMap(({ from, source }) =>
+      source._tag === "Prop" && source.capability === "git-credential" ? [from] : [],
+    ),
+  )
+  for (const reader of nodes) {
+    const prop = credentialPropOf(reader.block)
+    if (prop === undefined || named.has(reader.index) || errored.has(reader.index)) continue
+    const loses = `${lookupOf(reader.block) === undefined ? "" : "the block's form lists nothing from the git host, and "}its run uses a token only from its variables`
+    yield warning(
+      "unnamedGitCredential",
+      `${blockName(reader)} names no git credential, and the runbook has one, ${blockName(signIn)}. Without \`${prop}\`, ${loses}. Add ${prop}="${id}" to name it; the block then waits for it to sign in.`,
+      reader.span,
+      {
+        tag: reader.tag,
+        ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+      },
+      prop,
+    )
+  }
+}
+
+function* unnamedRepositories(
+  facts: RunbookFacts,
+  errored: ReadonlySet<number>,
+): Generator<Finding> {
+  const reads = facts.blocks
+  if (!reads.some(({ node }) => provides(node.block, "repository"))) return
+  const naming = new Set(
+    facts.edges.flatMap(({ from, source }) =>
+      source._tag === "Prop" && source.capability === "repository" ? [from] : [],
+    ),
+  )
+  for (const read of reads) {
+    const reader = read.node
+    const within = repoFilesIn(read, facts.scriptFiles)
+    const prop = referenceCapabilities(reader.block).find(
+      ([, gives]) => gives === "repository",
+    )?.[0]
+    if (within === undefined || prop === undefined || naming.has(reader.index)) continue
+    if (errored.has(reader.index)) continue
+    const add = onlyProvider(facts, "repository", reader.index, prop)
+    yield warning(
+      "unnamedRepository",
+      `${blockName(reader)} reads $REPO_FILES${within}, which is set only in a block that names a repository. This one names none, so it is unset. Add ${
+        add ?? `\`${prop}\`, with the id of the block that gives the repository`
+      }: the script then starts in that repository's folder, which $REPO_FILES names.`,
+      reader.span,
+      whereOf(reader),
+      prop,
+    )
+  }
+}
+
+function* sourcesOutsideRunbook({ file, blocks, texts }: RunbookFacts): Generator<Finding> {
+  for (const { node: walked } of blocks) {
+    const { readable, index } = walked
+    const task = ifClass(walked.block, "task")
+    if (task?.sourceFolders === undefined || readable === undefined) continue
+    for (const source of task.sourceFolders(readable.props, texts.get(index) ?? new Map())) {
+      const from = repositoryRead(blocks, source.folder)
+      const why =
+        from === undefined
+          ? source.elsewhere &&
+            outsideRunbook(source.elsewhere.is, source.instead, source.elsewhere.where)
+          : inRepository(from, source.instead)
+      if (why === undefined) continue
+      yield error(
+        "badFile",
+        `${source.of} comes from ${saidPath(redactedUrl(source.folder))}, ${why}`,
+        pointSpan(source.line, source.column),
+        {
+          index,
+          block: whereOf(walked),
+          file: namedFileLocation(file, source.file),
+        },
+      )
+    }
+  }
+}
+
+function* unlistedTargets({ blocks, edges, targetLists }: RunbookFacts): Generator<Finding> {
+  // Unlike `byId`, this keeps the last block of an id.
+  const lastById = new Map(blocks.map(({ node }) => [node.id, node]))
+  for (const { node: reader, written } of blocks) {
+    const where = { index: reader.index, block: whereOf(reader), prop: "envFrom" }
+    const span = written.get("envFrom")?.span ?? reader.span
+    for (const { id, needs } of reader.shared.envFrom ?? []) {
+      const source = lastById.get(id)
+      if (needs === undefined || source === undefined) continue
+      const read = edges.some(
+        (edge) =>
+          edge.from === reader.index &&
+          edge.to === source.index &&
+          edge.source._tag === "Prop" &&
+          edge.source.capability === "env",
+      )
+      if (!read) continue
+      const names = `\`envFrom\` on ${blockName(reader)} names`
+      const reach = reachOf(source.block)
+      if (reach === undefined) {
+        const kinds = targetLists.map(({ tag, list }) => `<${tag}>'s \`${list}\``)
+        yield error(
+          "badProp",
+          `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, which has no list of its own to name from. Only a sign-in block with one has: ${kinds.join(", ")}. Name ${blockName(source)} by its id alone.`,
+          span,
+          where,
+        )
+        continue
+      }
+      if (reach.prop !== needs.list) {
+        yield error(
+          "badProp",
+          `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, whose list is \`${reach.prop}\`.`,
+          span,
+          { ...where, suggestion: reach.prop },
+        )
+        continue
+      }
+      if (source.readable === undefined || source.readable.without.has(reach.prop)) continue
+      const listed = reach.roles(source.readable.props).map(({ role }) => role)
+      for (const name of needs.names) {
+        if (listed.some((role) => roleKey(role) === roleKey(name))) continue
+        const suggestion = nearest(name, listed)
+        yield error(
+          "unknownRole",
+          `${names} "${said(name)}" in \`${reach.prop}\`, ${
+            listed.length === 0
+              ? `but ${blockName(source)} has no \`${reach.prop}\`. List it there first.`
+              : `which ${blockName(source)} doesn't list. It lists: ${saidList(listed)}.`
+          }`,
+          span,
+          { ...where, ...(suggestion === undefined ? {} : { suggestion }) },
+        )
+      }
+    }
+  }
+}
+
+function* unknownFields(
+  { blocks, byId, fieldsOf }: RunbookFacts,
+  errored: ReadonlySet<number>,
+): Generator<Finding> {
+  const known = new Map<number, ReadonlySet<string> | undefined>()
+  const namesOf = (block: ReadBlock | undefined): ReadonlySet<string> | undefined => {
+    if (block === undefined) return undefined
+    const { index } = block.node
+    if (!known.has(index)) {
+      const fields = errored.has(index) ? undefined : fieldsOf(block)
+      known.set(index, fields === undefined ? undefined : new Set(fields.map(({ name }) => name)))
+    }
+    return known.get(index)
+  }
+  for (const { node: reader, written } of blocks) {
+    const at = written.get("env")?.span
+    const mentions = Object.entries(reader.shared.env ?? {}).flatMap(([variable, value]) =>
+      mentionsIn(templateOf(value, SHOWN_POLICY)).flatMap(({ reference }) =>
+        reference._tag === "Input" ? [{ variable, path: reference.path.join(".") }] : [],
+      ),
+    )
+    if (at === undefined || mentions.length === 0) continue
+    const fields = valueSources(reader, reader, (id) => byId.get(id)?.node).map((source) =>
+      namesOf(source === undefined ? undefined : blocks[source.index]),
+    )
+    if (fields.includes(undefined)) continue
+    const forms = [...new Set(fields)].filter((names) => names !== undefined)
+    const where = {
+      tag: reader.tag,
+      ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+    }
+    const warned = new Set<string>()
+    for (const { variable, path } of mentions) {
+      const [field = path] = path.split(".")
+      if (forms.some((names) => names.has(field)) || warned.has(`${variable}.${field}`)) continue
+      warned.add(`${variable}.${field}`)
+      yield warning(
+        "unknownField",
+        `\`${said(variable)}\` in \`env\` reads \`{{ .inputs.${said(path)} }}\`, but no form ${blockName(reader)} reads has a field \`${said(field)}\`, so its run fails before it starts. Name the form that has it in \`inputsId\`, or write the field's name as that form does.`,
+        at,
+        where,
+        "env",
+        () =>
+          nearest(
+            field,
+            forms.flatMap((names) => [...names]),
+          ),
+      )
+    }
+  }
+}
+
+function sensitivityOf({ byId, unread, fieldsOf }: RunbookFacts): Sensitivity {
+  const forms = new Map<number, FormAt>()
+  const formOf = (block: ReadBlock): FormAt => {
+    const walked = block.node
+    const known = forms.get(walked.index)
+    if (known !== undefined) return known
+    const form: FormAt = {
+      index: walked.index,
+      fields: fieldsOf(block) ?? [],
+      inherits: ifClass(walked.block, "task")?.inheritsFields === true,
+      reads: () =>
+        (walked.shared.inputsId ?? []).flatMap((id) => {
+          const named = byId.get(id)
+          return named === undefined ? [] : [formOf(named)]
+        }),
+    }
+    forms.set(walked.index, form)
+    return form
+  }
+  const outputSensitive = (block: BlockId, key: string): boolean => {
+    const named = byId.get(block)
+    const target = named?.node
+    if (named === undefined || target?.props === undefined) return false
+    const decl = Object.entries(outputDeclsOf(target.block, target.props)).find(
+      ([name]) => name === key,
+    )?.[1]
+    if (decl === undefined) return false
+    return "sensitive" in decl
+      ? decl.sensitive
+      : fieldSensitive(formOf(named), decl.field, outputSensitive)
+  }
+  const anyOutputSensitive = (): boolean =>
+    [...byId].some(
+      ([id, { node }]) =>
+        node.props !== undefined &&
+        Object.keys(outputDeclsOf(node.block, node.props)).some((key) => outputSensitive(id, key)),
+    )
+  // Whether a file left unread, or a form `inputsId` names that can't be read, leaves open what a
+  // name reads.
+  const namesUnsure = ({ node: { index, shared }, wrongShared }: ReadBlock): boolean =>
+    unread.has(index) ||
+    wrongShared.has("inputsId") ||
+    (shared.inputsId ?? []).some((id) => {
+      const named = byId.get(id)
+      return (
+        named === undefined ||
+        !provides(named.node.block, "values") ||
+        fieldsOf(named) === undefined
+      )
+    })
+  return { formOf, outputSensitive, anyOutputSensitive, namesUnsure }
+}
+
+function* sensitiveNames(facts: RunbookFacts, errored: ReadonlySet<number>): Generator<Finding> {
+  const { blocks, texts } = facts
+  const { formOf, outputSensitive, anyOutputSensitive, namesUnsure } = sensitivityOf(facts)
+  const found = blocks.flatMap((read) => {
+    const { node: reader, written } = read
+    const { props } = reader
+    const task = ifClass(reader.block, "task")
+    if (
+      task?.writtenNames === undefined ||
+      props === undefined ||
+      (errored.has(reader.index) && namesUnsure(read))
+    )
+      return []
+    const form = formOf(read)
+    const refused = refusedName(
+      task.writtenNames(props, texts.get(reader.index) ?? new Map()),
+      (source) =>
+        source._tag === "Input"
+          ? fieldSensitive(form, source.name, outputSensitive)
+          : outputSensitive(source.block, source.key),
+      () => anyFieldSensitive(form, outputSensitive) || anyOutputSensitive(),
+    )
+    return refused === undefined ? [] : [{ reader, written, ...refused }]
+  })
+  for (const { reader, written, prop, message } of found) {
+    yield error("badProp", message, written.get(prop)?.span ?? reader.span, {
+      index: reader.index,
+      block: {
+        tag: reader.tag,
+        ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+      },
+      prop,
+    })
+  }
+}
+
+function* suggestions(facts: RunbookFacts, errored: ReadonlySet<number>): Generator<Finding> {
+  const { registry, byId, fieldsOf, blocks: reads } = facts
+  const { formOf, outputSensitive } = sensitivityOf(facts)
+  const ids = reads.flatMap(({ node }) =>
+    node.idAsWritten === undefined ? [] : [node.idAsWritten],
+  )
+  for (const read of reads) {
+    const reader = read.node
+    const written = suggestFromOf(read)
+    const listed = reader.shared.suggestFrom ?? []
+    const named = [...new Set(listed)]
+    const sound = !errored.has(reader.index)
+    const fields = fieldsOf(read)
+    const suggesting = (fields ?? []).flatMap((field) => {
+      const suggest = suggestOf(field)
+      return suggest === undefined ? [] : [{ field, suggest }]
+    })
+    const where = {
+      tag: reader.tag,
+      ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+    }
+    const span = written?.span ?? reader.span
+    const detail = {
+      block: where,
+      index: reader.index,
+      ...(written === undefined ? {} : { prop: "suggestFrom" }),
+    }
+    const asWritten = idsAsWritten(written)
+    const providers = new Map<string, Walked>()
+    const suggestsOfProvider = new Map<string, Suggests>()
+    const signsIn = new Set<string>()
+    const repeated = named.filter((id) => listed.indexOf(id) !== listed.lastIndexOf(id))
+    if (repeated.length > 0)
+      yield error(
+        "badProp",
+        `\`suggestFrom\` on ${blockName(reader)} names ${repeatedIds(repeated, asWritten)} more than once. Name each block once.`,
+        span,
+        detail,
+      )
+    for (const id of named) {
+      const target = byId.get(id)?.node
+      const shown = said(asWritten.get(id) ?? id)
+      if (target === undefined) {
+        yield error(
+          "missingReference",
+          `\`suggestFrom\` on ${blockName(reader)} names "${shown}", and no block has that id.`,
+          span,
+          { ...detail, suggestion: () => nearest(asWritten.get(id) ?? id, ids) },
+        )
+        continue
+      }
+      const signIn = ifClass(target.block, "credential")
+      if (signIn !== undefined) signsIn.add(signIn.provider)
+      if (signIn?.suggests === undefined) {
+        yield error(
+          "badProp",
+          `\`suggestFrom\` on ${blockName(reader)} names ${blockName(target)}, which ${signIn === undefined ? "is not a sign-in block" : "offers nothing for a form to suggest"}. A form can suggest from: ${suggestingKinds(registry)}.`,
+          span,
+          detail,
+        )
+        continue
+      }
+      const { provider } = signIn
+      const earlier = providers.get(provider)
+      if (earlier !== undefined) {
+        yield error(
+          "badProp",
+          `\`suggestFrom\` on ${blockName(reader)} names ${blockName(earlier)} and ${blockName(target)}, which both sign in to ${said(provider)}. Name one block for each provider.`,
+          span,
+          detail,
+        )
+        continue
+      }
+      providers.set(provider, target)
+      const suggests = target.props === undefined ? undefined : suggestsOf(signIn, target.props)
+      if (suggests !== undefined) suggestsOfProvider.set(provider, suggests)
+    }
+    // A block with an error may have fields that weren't read.
+    if (sound && fields !== undefined && named.length > 0 && suggesting.length === 0)
+      yield warning(
+        "ignoredSetting",
+        `\`suggestFrom\` on ${blockName(reader)} does nothing: none of the block's fields has an \`x-suggest\`. Remove it, or add an \`x-suggest\` to a field.`,
+        span,
+        where,
+        "suggestFrom",
+      )
+    let seen: FieldsSeen | undefined
+    for (const { field, suggest } of suggesting) {
+      const list = `${said(suggest.provider)}/${said(suggest.list)}`
+      const subject = `the field "${said(field.name)}" suggests from "${list}" in its \`x-suggest\``
+      const parent = suggest.parent === undefined ? undefined : oneValueOf(suggest.parent)
+      const name = parent?._tag === "Input" ? parent.path[0] : undefined
+      let above: Field | undefined
+      if (name !== undefined) {
+        const { byName, whole } = (seen ??= fieldsSeen(read, facts, errored))
+        above = byName.get(name)
+        if (above === undefined && whole) {
+          yield error(
+            "badProp",
+            `${subject}, with a \`parent\` that reads "${said(name)}", but no field of this form, or of the forms it reads, has that name.`,
+            span,
+            { ...detail, suggestion: () => nearest(name, [...byName.keys()]) },
+          )
+          continue
+        }
+      }
+      if (!signsIn.has(suggest.provider)) {
+        if (!sound) continue
+        yield warning(
+          "ignoredSetting",
+          `${subject}, but ${written === undefined ? "the block has no `suggestFrom`" : `\`suggestFrom\` names no ${said(suggest.provider)} sign-in block`}, so the field has no suggestions.`,
+          span,
+          where,
+          written === undefined ? undefined : "suggestFrom",
+        )
+        continue
+      }
+      const suggests = suggestsOfProvider.get(suggest.provider)
+      if (suggests === undefined) continue
+      const problem = suggestProblem(subject, suggest, suggests, () => {
+        if (parent === undefined) return undefined
+        const sensitive =
+          parent._tag === "Input"
+            ? fieldSensitive(formOf(read), parent.path[0] ?? "", outputSensitive)
+            : outputSensitive(parent.block, parent.key)
+        return sensitive ? suggest.parent : undefined
+      })
+      if (problem !== undefined)
+        yield error("badProp", problem.message, span, {
+          ...detail,
+          ...(problem.suggestion === undefined ? {} : { suggestion: problem.suggestion }),
+        })
+      const noList = problem === undefined ? noListOf(suggest, suggests, above) : undefined
+      if (noList !== undefined)
+        yield warning("ignoredSetting", `${subject}, ${noList}.`, span, where, "suggestFrom")
+    }
+  }
+}
+
+function fieldsSeen(
+  reader: ReadBlock,
+  { byId, fieldsOf }: RunbookFacts,
+  errored: ReadonlySet<number>,
+): FieldsSeen {
+  const byName = new Map<string, Field>()
+  const later = [...new Set(reader.node.shared.inputsId)].reverse().map((id) => byId.get(id))
+  for (const form of [reader, ...later]) {
+    const fields = form === undefined ? undefined : fieldsOf(form)
+    for (const field of fields ?? []) if (!byName.has(field.name)) byName.set(field.name, field)
+    // A field that wasn't read may hide one of a form further on, so the search ends here.
+    if (form === undefined || fields === undefined || errored.has(form.node.index))
+      return { byName, whole: false }
+  }
+  return { byName, whole: true }
+}
+
+function suggestProblem(
+  subject: string,
+  suggest: Suggest,
+  suggests: Suggests,
+  sensitiveParent: () => string | undefined,
+): { readonly message: string; readonly suggestion?: string } | undefined {
+  const { provider, list: named } = suggest
+  const list = said(`${provider}/${named}`)
+  const principal = named === SUGGEST_PRINCIPAL
+  const declared = Object.hasOwn(suggests.lists, named) ? suggests.lists[named] : undefined
+  if (principal ? suggests.principal === undefined : declared === undefined) {
+    const offered = [
+      ...Object.keys(suggests.lists),
+      ...(suggests.principal === undefined ? [] : [SUGGEST_PRINCIPAL]),
+    ]
+    const near = nearest(named, offered)
+    return {
+      message: `${subject}, but the ${said(provider)} sign-in block offers no such list. It offers: ${offered.map((offer) => `"${said(provider)}/${offer}"`).join(", ")}.`,
+      ...(near === undefined ? {} : { suggestion: `${provider}/${near}` }),
+    }
+  }
+  if (suggest.parent !== undefined && declared !== undefined) {
+    const above = declared.under === undefined ? undefined : suggests.lists[declared.under]
+    if (declared.under === undefined)
+      return {
+        message: `${subject}, with a \`parent\`, but "${list}" is a top-level list, which takes none. Remove \`parent\`.`,
+      }
+    if (declared.from === "choices" && above?.from === "targets")
+      return {
+        message: `${subject}, with a \`parent\`, but "${list}" is read under the sign-in's current ${said(declared.under)}, so it takes none. Remove \`parent\`.`,
+      }
+  }
+  const sensitive = sensitiveParent()
+  if (sensitive !== undefined)
+    return {
+      message: `${subject}, with a \`parent\` that reads \`${saidInCode(sensitive)}\`, which is sensitive: a sensitive value can't pick what a list suggests.`,
+    }
+  if (suggest.prefill === "current" && declared !== undefined) {
+    if (declared.current === undefined)
+      return {
+        message: `${subject}, with \`prefill: current\`, but the sign-in has no current item of "${list}" to start the field with. Remove \`prefill\`.`,
+      }
+    if (suggest.value === "name" && declared.current.name === undefined)
+      return {
+        message: `${subject}, with \`prefill: current\` and \`value: name\`, but the sign-in has the current id of "${list}" and no name. Write \`value: id\`.`,
+      }
+  }
+  return undefined
+}
+
+function suggestingKinds(registry: Registry): string {
+  return [
+    ...new Set(
+      Object.keys(registry)
+        .flatMap((tag) => blocksOf(registry, tag))
+        .flatMap((candidate) =>
+          ifClass(candidate, "credential")?.suggests !== undefined ? [`<${candidate.name}>`] : [],
+        ),
+    ),
+  ].join(", ")
+}
+
+function* unusedSignIns(
+  { blocks: reads, taskProps }: RunbookFacts,
+  errored: ReadonlySet<number>,
+): Generator<Finding> {
+  const nodes = reads.map((read) => read.node)
+  const suggesting = reads.flatMap((read) => [...idsAsWritten(suggestFromOf(read)).keys()])
+  const named = new Set([...reads.flatMap((read) => envFromIdsOf(read, taskProps)), ...suggesting])
+  const others = new Set(
+    nodes.flatMap(({ block, id }) => (!isSignIn(block) && id !== undefined ? [id] : [])),
+  )
+  const scripts = reads.filter((read) => {
+    const { block, props, index } = read.node
+    return (
+      !errored.has(index) &&
+      props !== undefined &&
+      scriptSourcesOf(block, props).length > 0 &&
+      envFromIdsOf(read, taskProps).every((id) => others.has(id))
+    )
+  })
+  for (const signIn of nodes) {
+    if (
+      !isSignIn(signIn.block) ||
+      (signIn.id !== undefined && named.has(signIn.id)) ||
+      errored.has(signIn.index)
+    )
+      continue
+    const [first, ...more] = scripts
+      .filter(
+        (script) =>
+          script.node.index > signIn.index &&
+          (signIn.id === undefined || !envFromSuggestedBy(script).has(signIn.id)),
+      )
+      .map((script) => script.node)
+    if (first === undefined) continue
+    const after =
+      more.length === 0
+        ? `${blockName(first)} runs`
+        : `${blockName(first)} and ${more.length} more after it run`
+    yield warning(
+      "unusedSignIn",
+      `No block names ${blockName(signIn)}, so its credentials reach no script: ${after} with your machine's logins, without this sign-in's variables. To run a script with these credentials, add envFrom={["${said(signIn.idAsWritten ?? "")}"]} to its block.`,
+      signIn.span,
+      whereOf(signIn),
+      undefined,
+    )
+  }
+}
+
+function* folderChecks({ blocks, folder }: RunbookFacts): Generator<Finding> {
+  if (folder === undefined) return
+  for (const message of folderWarnings(folder, blocks.some(readsCopy)))
+    yield warning("notCopied", message, LINE_ONE, undefined, undefined)
+}
+
+type Check = (facts: RunbookFacts, errored: ReadonlySet<number>) => Iterable<Finding>
+
+const CHECKS: ReadonlyArray<{ readonly check: Check; readonly runs: "always" | "whenItOpens" }> = [
+  { check: envNameConflicts, runs: "whenItOpens" },
+  { check: unnamedGitCredentials, runs: "whenItOpens" },
+  { check: unnamedRepositories, runs: "whenItOpens" },
+  { check: sourcesOutsideRunbook, runs: "whenItOpens" },
+  { check: unlistedTargets, runs: "whenItOpens" },
+  { check: unknownFields, runs: "whenItOpens" },
+  { check: sensitiveNames, runs: "whenItOpens" },
+  { check: suggestions, runs: "whenItOpens" },
+  { check: unusedSignIns, runs: "whenItOpens" },
+  { check: folderChecks, runs: "whenItOpens" },
+]
+
+function runChecks(facts: RunbookFacts, findings: Findings): void {
+  for (const { check, runs } of CHECKS) {
+    if (runs === "whenItOpens" && findings.refuses()) continue
+    for (const finding of check(facts, findings.erroredSoFar())) findings.add(finding)
+  }
 }
 
 function nodeOf(

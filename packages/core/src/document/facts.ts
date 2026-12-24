@@ -1,10 +1,17 @@
-import { Option, Predicate, Schema } from "effect"
+import { Cause, Effect, Exit, Option, Predicate, Result, Schema } from "effect"
 import type { Document, LineCounter } from "yaml"
-import { BlockId } from "@runbooks/blocks-core/contract"
-import { type Registry, repositoryOutputOf } from "@runbooks/blocks-core/registry"
+import {
+  BlockId,
+  type IgnoredSetting,
+  type RunbookPath,
+  type RunbookTexts,
+} from "@runbooks/blocks-core/contract"
+import type { Field } from "@runbooks/blocks-core/form"
+import { ownFieldsOf, type Registry, repositoryOutputOf } from "@runbooks/blocks-core/registry"
 import { credentialPropOf, takes, type TargetList, type TaskProp } from "./blockProps.ts"
 import type { Span } from "./configError.ts"
-import type { NodePlace, ReadableProps } from "./document.ts"
+import type { Edge, NodePlace, ReadableProps } from "./document.ts"
+import type { RunbookFolderRead } from "./files.ts"
 import type { GraphBlock } from "./graph.ts"
 import type { PropValue } from "./mdx.ts"
 import { outputsRead } from "./templateReferences.ts"
@@ -68,6 +75,32 @@ export interface RunbookRead {
   readonly blocks: ReadonlyArray<ReadBlock>
   /** The first block of each id. */
   readonly byId: ReadonlyMap<BlockId, ReadBlock>
+}
+
+/** A file a block names, in the order the runbook named it. */
+export interface NamedFile {
+  readonly index: number
+  readonly path: RunbookPath
+  readonly where: Where
+  readonly prop?: string
+  readonly span: Span
+  readonly noun?: string
+  readonly holdsFields?: boolean
+}
+
+/** What a check reads: nothing here changes once the files and the graph are read. */
+export interface RunbookFacts extends RunbookRead {
+  readonly texts: ReadonlyMap<number, RunbookTexts>
+  readonly scriptFiles: ReadonlyArray<{ readonly named: NamedFile; readonly texts: RunbookTexts }>
+  /** The blocks with a file left unread. */
+  readonly unread: ReadonlySet<number>
+  readonly folder: RunbookFolderRead | undefined
+  readonly ignored: ReadonlyMap<number, ReadonlyArray<IgnoredSetting>>
+  readonly edges: ReadonlyArray<Edge>
+  /** The older props the graph refused, so no warning says they still work. */
+  readonly refusedOlder: ReadonlySet<string>
+  /** Asks a block for its fields the first time only, and no sooner: its patterns count against the runbook's budget. */
+  readonly fieldsOf: (block: ReadBlock) => ReadonlyArray<Field> | undefined
 }
 
 export const blockIdOf = (written: unknown): Option.Option<BlockId> =>
@@ -138,5 +171,35 @@ export function repositoryRead(
     const from = blocks.find((each) => each?.node.id === block)?.node
     if (from !== undefined && repositoryOutputOf(from.block) === key) return from
   }
+  return undefined
+}
+
+export function formReader(
+  texts: ReadonlyMap<number, RunbookTexts>,
+  unread: ReadonlySet<number>,
+): RunbookFacts["fieldsOf"] {
+  const read = new Map<number, ReadonlyArray<Field> | undefined>()
+  return ({ node }) => {
+    if (!read.has(node.index)) read.set(node.index, readFormFields(node, texts, unread))
+    return read.get(node.index)
+  }
+}
+
+function readFormFields(
+  { block, readable, index }: Walked,
+  texts: ReadonlyMap<number, RunbookTexts>,
+  unread: ReadonlySet<number>,
+): ReadonlyArray<Field> | undefined {
+  if (readable === undefined || unread.has(index)) return undefined
+  const fields = ownFieldsOf(block)
+  if (fields === undefined) return []
+  const read = Effect.runSyncExit(
+    Effect.suspend(() => fields(readable.props, texts.get(index) ?? new Map())),
+  )
+  if (Exit.isSuccess(read)) return read.value.fields
+  // runSyncExit leaves a fiber that waits running, and nothing reads it later: interrupt it.
+  const defect = Cause.findDefect(read.cause)
+  if (Result.isSuccess(defect) && Cause.isAsyncFiberError(defect.success))
+    defect.success.fiber.interruptUnsafe()
   return undefined
 }
