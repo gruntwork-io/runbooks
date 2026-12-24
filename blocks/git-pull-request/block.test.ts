@@ -566,6 +566,8 @@ interface World {
   readonly push?: () => Effect.Effect<void, GitError>
   readonly aheadOfOrigin?: boolean
   readonly uncounted?: GitError
+  readonly originUnread?: GitError
+  readonly currentUnread?: (read: number) => boolean
   readonly state?: (
     request: PullRequestRef,
   ) => Effect.Effect<PullRequestState, GitHubApiError | GitLabApiError>
@@ -702,19 +704,27 @@ const run = async (
   const opened: Array<{ token: string; params: PullRequestParams; host?: string }> = []
   const lookups: Array<{ token: string; query: OpenPullRequestQuery; host?: string }> = []
   const authors: Array<string | undefined> = []
+  let reads = 0
   const git = makeTestGitClient({
     getRemoteUrl: () =>
-      repo.remote === undefined
-        ? Effect.fail(
-            new GitError({
-              command: "git remote get-url origin",
-              stderr: "error: No such remote 'origin'",
-              exitCode: 2,
-            }),
-          )
-        : Effect.succeed(repo.remote),
+      world.originUnread !== undefined
+        ? Effect.fail(world.originUnread)
+        : repo.remote === undefined
+          ? Effect.fail(
+              new GitError({
+                command: "git remote get-url origin",
+                stderr: "error: No such remote 'origin'",
+                exitCode: 2,
+              }),
+            )
+          : Effect.succeed(repo.remote),
     status: () => Effect.succeed([...repo.changes]),
-    getCurrentBranch: () => Effect.succeed(repo.current),
+    getCurrentBranch: () =>
+      Effect.suspend(() =>
+        world.currentUnread?.(++reads) === true
+          ? Effect.fail(unreadable("git rev-parse --abbrev-ref HEAD"))
+          : Effect.succeed(repo.current),
+      ),
     hasLocalBranch: (_path, branch) =>
       repo.unreadable === true
         ? Effect.fail(unreadable(`git rev-parse --verify --quiet refs/heads/${branch}`))
@@ -2843,7 +2853,59 @@ describe("GitPullRequest's run", () => {
       { repo: { ...github(), branches: new Set(["main", "add-vpc"]), unreadable: true } },
       { values: { branchName: "add-vpc", baseBranch: "main", replaceExistingBranch: true } },
     )
-    expect(result.failure).toBe(`Runbooks could not ask git about the repository at ${REPO}.`)
+    expect(result.failure).toBe(
+      `Runbooks could not ask git about the repository at ${REPO}. git rev-parse --verify --quiet refs/heads/add-vpc failed:\nfatal: not a git repository (or any of the parent directories): .git`,
+    )
+    expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+  })
+
+  it("deletes nothing and commits nothing where git can't say whether the branch to replace is checked out", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        currentUnread: (read) => read === 1,
+      },
+      { values: { branchName: "add-vpc", replaceExistingBranch: true } },
+    )
+    expect(result.failure).toBe(
+      "Runbooks could not read which branch is checked out, so it deleted nothing and committed nothing. git rev-parse --abbrev-ref HEAD failed:\nfatal: not a git repository (or any of the parent directories): .git",
+    )
+    expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+  })
+
+  it("does not say which branch the repository is on where git can't say, when the branch is there", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), branches: new Set(["main", "add-vpc"]) },
+        currentUnread: (read) => read === 2,
+      },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toStartWith(
+      "add-vpc is already a branch in the repository. To add changes to the pull request open from add-vpc",
+    )
+  })
+
+  it("says what git said where it can't read the origin, and not that there is none, with no token and no password", async () => {
+    const result = await run(
+      {},
+      {
+        repo: github(),
+        originUnread: new GitError({
+          command: "git remote get-url origin",
+          stderr: `fatal: bad config, https://bot:hunter2pw@github.com/acme/infra ${GITHUB}`,
+          exitCode: 128,
+        }),
+      },
+    )
+    expect(result.failure).toContain(
+      "so nothing was committed. git remote get-url origin failed:\nfatal: bad config, https://",
+    )
+    expect(result.failure).not.toContain("no origin remote")
+    expect(result.failure).not.toContain("hunter2pw")
+    expect(result.failure).not.toContain(GITHUB)
     expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
   })
 

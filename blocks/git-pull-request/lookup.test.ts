@@ -122,6 +122,7 @@ interface World {
   readonly unreadable?: GitError
   readonly branches?: ReadonlySet<string>
   readonly branchUnreadable?: boolean
+  readonly originUnread?: GitError
 }
 
 const checkout = defineTask({
@@ -242,6 +243,7 @@ const withLookups = <A>(
         }),
     getRemoteUrl: (folder) =>
       Effect.suspend(() => {
+        if (world?.originUnread !== undefined) return Effect.fail(world.originUnread)
         asked.push(folder)
         const remote = REMOTES[folder.split("/").at(-1) ?? ""]
         return remote === undefined
@@ -745,6 +747,30 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
           expect(yield* ask(block, LABELS)).toEqual({ _tag: "NoLabels", why: "noOrigin" })
         expect(calls).toEqual([])
       }),
+    )
+  })
+
+  it("says what git said where it can't read the origin, and not that there is none, with no password", async () => {
+    const originUnread = new GitError({
+      command: "git remote get-url origin",
+      stderr: "fatal: bad config, https://bot:hunter2pw@github.com/acme/infra",
+      exitCode: 128,
+    })
+    await withLookups(
+      never,
+      ({ ask, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          for (const request of [LABELS, { _tag: "State", number: 7, branch: "add-vpc" }]) {
+            const failed = yield* Effect.flip(ask("pr-gh", request))
+            expect(failed).toBeInstanceOf(LookupFailed)
+            const message = failed instanceof LookupFailed ? failed.message : ""
+            expect(message).toStartWith("git remote get-url origin failed: fatal: bad config")
+            expect(message).not.toContain("hunter2pw")
+          }
+          expect(calls).toEqual([])
+        }),
+      { world: { status: [], ahead: () => Effect.succeed(0), originUnread } },
     )
   })
 
@@ -1302,7 +1328,7 @@ describe("GitPullRequest's lookup, for the state of a request it opened", () => 
           yield* signIn("gh", "pr-gh")
           const failed = yield* Effect.flip(ask("pr-gh", STATE))
           expect(failed).toBeInstanceOf(LookupFailed)
-          expect(messageOf(failed)).toContain("could not ask git")
+          expect(messageOf(failed)).toBe("git rev-parse failed: fatal: no")
         }),
       { world: world({ branchUnreadable: true }) },
     )
