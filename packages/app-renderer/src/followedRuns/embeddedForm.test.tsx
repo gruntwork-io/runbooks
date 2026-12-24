@@ -2,7 +2,6 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import { Effect, Exit, Schema, Scope } from "effect"
 import * as registry from "@runbooks/blocks"
-import { variantViewKey, views } from "@runbooks/blocks/viewMap"
 import { blocksOf } from "@runbooks/blocks-core/registry"
 import { PAGE_MESSAGE_CHANNEL } from "@runbooks/core/document/embedMessages"
 import { BlockView, DocumentView, SessionId, Settings, TrustState } from "@runbooks/core/protocol"
@@ -15,6 +14,7 @@ import { SETTINGS } from "../test-utils/settings.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { variantViewKey, views } = await import("@runbooks/blocks/viewMap")
 const { FollowingContext, followingOf } = await import("../following.ts")
 const { RunbookMarkdown: Markdown } = await import("../runbookMarkdown.tsx")
 
