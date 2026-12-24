@@ -469,7 +469,7 @@ test.describe("Chapter in the window", () => {
     launch,
   }, testInfo) => {
     const { app, page } = await launch({ args: [writtenIn(testInfo.outputPath("phases"), PHASES)] })
-    await resizeMainWindow(app, 1024, 600)
+    await sizeWindow(app, page, 1024, 600)
     await expectCleanRunbook(page)
     await trust(page)
     const bar = barOf(page)
@@ -589,7 +589,7 @@ test.describe("Chapter in the window", () => {
     launch,
   }, testInfo) => {
     const { app, page } = await launch({ args: [writtenIn(testInfo.outputPath("phases"), PHASES)] })
-    await resizeMainWindow(app, 1024, 600)
+    await sizeWindow(app, page, 1024, 600)
     await expectCleanRunbook(page)
     await trust(page)
     const bar = barOf(page)
@@ -698,7 +698,7 @@ test.describe("Chapter in the window", () => {
       chapterOf("Two", "Second."),
     )
     const { app, page } = await launch({ args: [folder] })
-    await resizeMainWindow(app, 1024, 600)
+    await sizeWindow(app, page, 1024, 600)
     await expectCleanRunbook(page)
     await trust(page)
     const bar = barOf(page)
@@ -773,7 +773,7 @@ test.describe("Chapter in the window", () => {
     await resizeMainWindow(app, 220, 600)
     await sharing()
 
-    await resizeMainWindow(app, 1280, 900)
+    await sizeWindow(app, page, 1280, 900)
     await frameOf(page, "make").getByRole("button", { name: "Run", exact: true }).click()
     await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
     await asWideAsTheText()

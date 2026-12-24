@@ -14,6 +14,7 @@ import {
   test,
   trust,
   contentsPanel,
+  sizeWindow,
 } from "./fixtures.ts"
 
 const filler = (about: string, count: number) =>
@@ -227,7 +228,7 @@ async function open(
   heading: string,
 ): Promise<Launched> {
   const launched = await launch({ args: [folder] })
-  await resizeMainWindow(launched.app, 1024, 600)
+  await sizeWindow(launched.app, launched.page, 1024, 600)
   await expect(runbookHeading(launched.page, heading)).toBeVisible()
   await trust(launched.page)
   return launched
@@ -267,7 +268,7 @@ async function heldByStep(
   const known = chaptered({ note: "known", field })
   const folder = written(testInfo.outputPath("chaptered"), known, go)
   const { app, page } = await launch({ args: [folder] })
-  await resizeMainWindow(app, 1024, 600)
+  await sizeWindow(app, page, 1024, 600)
   await trustPrompt(page)
     .getByRole("checkbox", { name: "Trust this runbook until it changes" })
     .check()
@@ -749,7 +750,7 @@ test.describe("Reload keeps your place", () => {
   }, testInfo) => {
     const folder = written(testInfo.outputPath("chaptered"), chaptered())
     const { app, page } = await launch({ args: ["--watch", folder] })
-    await resizeMainWindow(app, 1024, 600)
+    await sizeWindow(app, page, 1024, 600)
     await trust(page)
     await atRollbackPlan(page)
     const verify = frameOf(page, "verify")
@@ -871,7 +872,7 @@ test.describe("Reload keeps your place", () => {
     const restore = step("restore", 'command="echo made > $GENERATED_FILES/made.txt"')
     const folder = written(testInfo.outputPath("chaptered"), chaptered({ restore }))
     const { app, page } = await open(launch, folder, "Chaptered runbook")
-    await resizeMainWindow(app, 1440, 800)
+    await sizeWindow(app, page, 1440, 800)
     const verify = frameOf(page, "verify")
     await goToChapter(page, "Operate")
     await frameOf(page, "restore").getByRole("button", { name: "Run", exact: true }).click()

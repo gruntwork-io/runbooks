@@ -355,9 +355,11 @@ export async function contentsPanel(page: Page): Promise<Locator> {
   const button = page
     .getByRole("navigation", { name: "Chapters", exact: true })
     .getByRole("button", { name: "Contents" })
-  await expect(panel.or(button).first()).toBeVisible()
-  if (!(await panel.isVisible())) await button.click()
-  await expect(panel).toBeVisible()
+  // A window on its way to a new width can bring the panel and take the button away.
+  await expect(async () => {
+    if (!(await panel.isVisible())) await button.click({ timeout: 2_000 })
+    await expect(panel).toBeVisible({ timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
   return panel
 }
 
