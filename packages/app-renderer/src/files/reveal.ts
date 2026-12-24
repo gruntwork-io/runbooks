@@ -1,4 +1,5 @@
 import { createContext } from "react"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { makeStore, type Store } from "../store.ts"
 import type { BlockId } from "./pendingText.ts"
 
@@ -21,6 +22,7 @@ export function makeRevealStore(onRequest: () => void): RevealStore {
     get: store.get,
     subscribe: store.subscribe,
     request: (block, tab, file) => {
+      ignoreRepeatedClicks()
       onRequest()
       store.set({ block, tab, file })
     },

@@ -21,6 +21,7 @@ import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -176,6 +177,7 @@ describe("a block's Script changed notice", () => {
     expect(asked).toEqual([])
     await user.click(screen.getByRole("button", { name: "Reload script" }))
     expect(asked).toEqual([["greet", HASH]])
+    expect(secondClickArrives()).toBe(false)
   })
 
   it("shows how a file the block names changed on disk, each line signed as a diff signs it", () => {

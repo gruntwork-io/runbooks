@@ -107,6 +107,7 @@ import { ignoreHeldKey } from "./heldKey.ts"
 import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
 import { tellWaiting } from "./jumps.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { landOnTrust } from "./step.ts"
 import { TrustAskedContext } from "./trustPrompt.tsx"
 import type { SuggestAsk } from "./suggest.ts"
@@ -304,8 +305,12 @@ export function BlockFrame({
     request._tag === "RunBlock" && drawn !== undefined
       ? { ...request, nextRunVersion: drawn.version }
       : request
-  const sayingAnswer = (target: BlockId, request: ViewRequest) =>
-    Effect.suspend(() => {
+  const holdBackSecondClick = (request: ViewRequest) => {
+    if (request._tag !== "SetValues") ignoreRepeatedClicks()
+  }
+  const sayingAnswer = (target: BlockId, request: ViewRequest) => {
+    holdBackSecondClick(request)
+    return Effect.suspend(() => {
       const { _tag } = request
       if (_tag === "RunBlock" || _tag === "CancelBlock" || _tag === "ResetBlock") setSaid(undefined)
       return Effect.tap(following.act(target, request), (line) =>
@@ -315,6 +320,7 @@ export function BlockFrame({
         }),
       )
     })
+  }
   const ask = (request: ViewRequest): Effect.Effect<void> =>
     block.id === undefined || (instructionMode && !takenInInstructionMode(request))
       ? Effect.void
@@ -342,8 +348,11 @@ export function BlockFrame({
   }
   const tell = (request: ViewRequest): Effect.Effect<string | undefined> =>
     block.id === undefined ? Effect.succeed(undefined) : sayingAnswer(block.id, read(request))
-  const answer = (request: ViewRequest): Effect.Effect<string | undefined> =>
-    block.id === undefined ? Effect.succeed(undefined) : following.act(block.id, request)
+  const answer = (request: ViewRequest): Effect.Effect<string | undefined> => {
+    if (block.id === undefined) return Effect.succeed(undefined)
+    holdBackSecondClick(request)
+    return following.act(block.id, request)
+  }
   const cancel: Cancel | undefined =
     instructionMode && !takenInInstructionMode({ _tag: "CancelBlock" })
       ? undefined
@@ -461,6 +470,7 @@ export function BlockFrame({
   }
   const toggleMark = (marking: BlockId) => () => {
     const toMark = !marked
+    ignoreRepeatedClicks()
     Effect.runFork(
       Effect.flatMap(following.markDone(marking, toMark), (line) =>
         Effect.sync(() => setSaid(line)),
@@ -1086,6 +1096,7 @@ function Blockers({
               className="trust-link"
               onClick={(event) => {
                 ignoreHeldKey()
+                ignoreRepeatedClicks()
                 tellWaiting(event.currentTarget)
                 landOnTrust({ files: commands?.published.get().files })
               }}

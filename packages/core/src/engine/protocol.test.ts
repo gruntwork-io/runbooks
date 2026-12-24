@@ -2597,6 +2597,8 @@ describe("engine protocol", () => {
         confirmAgentRuns: true,
         hiddenInRunbooks: [{ runbook: "/runbooks/deploy/runbook.mdx", keys: ["welcome"] }],
         zoom: -3.5,
+        contentsWithChapters: false,
+        contentsWithoutChapters: true,
       },
       file: "/data/settings.json",
       problems: [{ _tag: "Newer", version: 2 }],

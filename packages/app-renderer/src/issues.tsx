@@ -36,11 +36,14 @@ function spotsOf(group: IssueGroup, runbook: string): ReadonlyArray<Spot> {
   }))
 }
 
-export function flash(element: Element, tone: "info" | "destructive" | "warning") {
+export function flash(
+  element: Element,
+  tone: "info" | "destructive" | "warning",
+  // A small heading has no room below its letters, so most of its flash is outside.
+  outlineOffset = /^H[3-6]$/.test(element.tagName) ? "-1px" : "-3px",
+) {
   if (typeof element.animate !== "function") return
   const outline = `3px solid var(--color-${tone})`
-  // A small heading has no room below its letters, so most of its flash is outside.
-  const outlineOffset = /^H[3-6]$/.test(element.tagName) ? "-1px" : "-3px"
   element.animate(
     [
       { outline, outlineOffset },
