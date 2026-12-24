@@ -3604,7 +3604,7 @@ const openSession = Effect.fnUntraced(function* (
       seen.add(index)
       const now = formNowAt(index)
       if (now === undefined) return
-      if (!submittedOrLive(index) && isChanged(now, formSourcesOf(index)))
+      if (!submittedOrLive(index) && isChanged(now, formSourcesOf(index)) && !hiddenAt(index))
         found.push(
           fieldErrors(now, formSourcesOf(index)).length > 0
             ? { _tag: "WaitingFor", block: form.id, capability: "values" }
@@ -4652,7 +4652,7 @@ const openSession = Effect.fnUntraced(function* (
   const conditionReads: ConditionReads = {
     status: ({ block }) => {
       const target = runbook.slotAt.get(runbook.blockIndices.get(block) ?? -1)
-      return target === undefined ? undefined : statusOf(target)
+      return target === undefined ? undefined : runStatusOf(target)
     },
     output: ({ block, key }) => {
       const target = runbook.slotAt.get(runbook.blockIndices.get(block) ?? -1)
@@ -4671,7 +4671,7 @@ const openSession = Effect.fnUntraced(function* (
   const runsTaskAt = (index: number): boolean => {
     const slot = runbook.slotAt.get(index)
     if (slot === undefined || ifClass(slot.node, "task") === undefined) return false
-    return statusOf(slot)?._tag === "Running"
+    return runStatusOf(slot)?._tag === "Running"
   }
 
   const showsByOwn = (index: number): boolean => runsTaskAt(index) || conditionMetAt(index)
@@ -5491,20 +5491,23 @@ const openSession = Effect.fnUntraced(function* (
     if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
     if (submitStateOf(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
       return notReady(slot) ?? { _tag: "Done", outcome: "success" }
+    return runStatusOf(slot) ?? notReady(slot) ?? { _tag: "Idle" }
+  }
+
+  const runStatusOf = (slot: Slot): BlockStatus | undefined => {
     const run = runAt(slot.index)
-    if (run !== undefined) {
-      switch (run.state._tag) {
-        case "Running":
-          return { _tag: "Running" }
-        case "Done": {
-          const { outcome, exitCode } = run.state
-          return { _tag: "Done", outcome, ...(exitCode === undefined ? {} : { exitCode }) }
-        }
-        case "Failed":
-          return { _tag: "Failed", error: run.state.error }
+    switch (run?.state._tag) {
+      case "Running":
+        return { _tag: "Running" }
+      case "Done": {
+        const { outcome, exitCode } = run.state
+        return { _tag: "Done", outcome, ...(exitCode === undefined ? {} : { exitCode }) }
       }
+      case "Failed":
+        return { _tag: "Failed", error: run.state.error }
+      case undefined:
+        return undefined
     }
-    return notReady(slot) ?? { _tag: "Idle" }
   }
 
   const credentialStatusOf = (slot: Slot): BlockStatus => {

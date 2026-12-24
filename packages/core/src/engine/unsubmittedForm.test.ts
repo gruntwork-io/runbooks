@@ -85,6 +85,16 @@ const emits = defineTask({
   run: () => Stream.make({ _tag: "Output" as const, key: "out", value: "x" }),
 })
 
+const gives = defineTask({
+  ...TOY_REGISTRY.Run,
+  name: "Gives",
+  run: (_p, input) =>
+    Stream.suspend(() => {
+      ran.push(valuesOf(input.values))
+      return Stream.make({ _tag: "Output" as const, key: "out", value: "x" })
+    }),
+})
+
 const writer = defineTask({
   name: "Writer",
   since: "0.1.0",
@@ -146,7 +156,18 @@ const provider = (_config: ProviderConfig): ScriptedProvider => ({
         : Option.none(),
     ),
   signIn: () => Stream.make({ _tag: "SignedIn" as const, identity: WHO }),
-  env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+  env: Effect.succeed({
+    values: [
+      {
+        name: "account",
+        value: Redacted.make("111"),
+        sensitive: false,
+        to: ["output"],
+        file: false,
+      },
+    ],
+    expiresAt: Option.none(),
+  }),
 })
 
 const run = <A, E>(
@@ -177,6 +198,7 @@ const run = <A, E>(
             Lasts: lasts,
             Marks: marks,
             Emits: emits,
+            Gives: gives,
           },
           appVersion: "0.31.0",
           workingFolders: "/work",
@@ -1151,4 +1173,494 @@ describe("a step that reads a form with no Submit", () => {
       }),
       { formValues: "live" },
     ))
+})
+
+const when = (of: string, key: string, is: string, inside: string, more = "") =>
+  `<When of="${of}" key="${key}" is={["${is}"]} ${more}>\n\n${inside}\n\n</When>`
+const TOGGLE = tag("Form", 'id="toggle"', [field("Mode", "on")])
+const whileOn = (inside: string) => when("toggle", "Mode", "on", inside)
+const HIDDEN_CONFIG = [TOGGLE, whileOn(ACCOUNT), DEPLOY]
+const GATE = '<Gives id="gate" outputs={["out"]} />'
+const unshown = (inside: string) => when("gate", "out", "x", inside, 'whenUnknown="hide"')
+const DONE = { _tag: "Done", outcome: "success" } as const
+const IDLE = { _tag: "Idle" } as const
+
+const hideToggled = Effect.fnUntraced(function* (rb: Effect.Success<typeof opened>) {
+  yield* rb.start("toggle")
+  yield* rb.set("toggle", { Mode: "off" })
+})
+
+describe("a form that a condition hides", () => {
+  it("holds nothing: the step runs with what the form started with, and waits again once it shows", () =>
+    run(
+      HIDDEN_CONFIG,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+        yield* hideToggled(rb)
+        expect(yield* rb.status("deploy")).toEqual(IDLE)
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Account=dev Note="])
+        yield* rb.set("toggle", { Mode: "on" })
+        expect(yield* rb.held("deploy")).toEqual([changedIn("config")])
+        expect(yield* rb.start("deploy")).toEqual(refused(unsubmitted("config")))
+        yield* rb.reset("deploy")
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+        expect(JSON.stringify(yield* rb.view("config"))).toContain('"prod"')
+      }),
+    ))
+
+  it("still gives what was submitted", () =>
+    run(
+      HIDDEN_CONFIG,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        yield* rb.start("config")
+        yield* hideToggled(rb)
+        yield* rb.start("deploy")
+        expect(ran).toEqual(["Account=prod Note="])
+      }),
+    ))
+
+  it("leaves an agent refused for a form nobody submitted", () =>
+    run(
+      HIDDEN_CONFIG,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "prod" })
+        yield* hideToggled(rb)
+        expect(yield* asAgent(rb.start("deploy"))).toEqual(refused(waitsForValues("config")))
+        expect(ran).toEqual([])
+      }),
+    ))
+
+  for (const [origin, as] of [
+    ["a person", <A, E, R>(read: Effect.Effect<A, E, R>) => read],
+    ["an agent", asAgent],
+  ] as const)
+    it(`takes its line off a step that has run, for ${origin}`, () =>
+      run(
+        HIDDEN_CONFIG,
+        Effect.gen(function* () {
+          const rb = yield* opened
+          yield* rb.start("deploy")
+          yield* rb.set("config", { Account: "prod" })
+          expect(yield* as(rb.held("deploy"))).toEqual([changedIn("config")])
+          yield* rb.told("deploy")
+          yield* hideToggled(rb)
+          expect(yield* as(rb.held("deploy"))).toBeUndefined()
+          expect(yield* rb.told("deploy")).toContain("BlockActionsChanged")
+          yield* rb.set("toggle", { Mode: "on" })
+          expect(yield* as(rb.held("deploy"))).toEqual([changedIn("config")])
+          expect(yield* rb.told("deploy")).toEqual(["BlockActionsChanged"])
+        }),
+      ))
+
+  it("lets a block that writes its own files write again, and stops it once the form shows", () =>
+    run(
+      [
+        TOGGLE,
+        whileOn(ACCOUNT),
+        tag("Form", 'id="other"', [field("Zone", "a")]),
+        '<Writer id="write" inputsId={["config", "other"]} />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const files = yield* FileSystem
+        const settings = yield* SettingsStore
+        yield* settings.change({ autoAccept: true })
+        yield* rb.start("other")
+        yield* rb.start("write")
+        const written = (name: string) =>
+          files.readFile(`/work/${rb.session}/generated/${name}.txt`)
+        yield* rb.set("config", { Account: "prod" })
+        yield* rb.set("other", { Zone: "b" })
+        expect(yield* written("Zone")).toBe("a")
+        yield* hideToggled(rb)
+        yield* eventually(written("Zone"), (now) => now === "b")
+        expect(yield* written("Account")).toBe("dev")
+        yield* rb.set("toggle", { Mode: "on" })
+        yield* rb.set("other", { Zone: "c" })
+        expect(yield* written("Zone")).toBe("b")
+      }),
+    ))
+
+  it("is followed through to a shown form that its default reads", () =>
+    run(
+      [
+        GATE,
+        ACCOUNT,
+        unshown(tag("Form", 'id="names" inputsId="config"', [field("Bucket", "{{ .Account }}-b")])),
+        '<Deploy id="deploy" inputsId="names" />',
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("names", { Bucket: "mine" })
+        expect(yield* rb.status("deploy")).toEqual(IDLE)
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+        yield* rb.set("config", { Account: "dev" })
+        expect(yield* rb.status("deploy")).toEqual(IDLE)
+      }),
+    ))
+
+  const part = (title: string, inside: string) => `<Part title="${title}">\n\n${inside}\n\n</Part>`
+  const inside = (outer: string, inner: string) => [
+    GATE,
+    when("gate", "out", "x", when("gate", "out", "x", ACCOUNT, inner), outer),
+    DEPLOY,
+  ]
+  const SHOWS = 'whenUnknown="show"'
+  const HIDES = 'whenUnknown="hide"'
+  for (const [where, runbook, held] of [
+    ["is further down the page", [DEPLOY, ACCOUNT], true],
+    ["is in another chapter", [part("One", DEPLOY), part("Two", ACCOUNT)], true],
+    ["is inside two conditions that hold", inside(SHOWS, SHOWS), true],
+    ["has its own condition off inside one that holds", inside(SHOWS, HIDES), false],
+    ["has its own condition on inside one that doesn't", inside(HIDES, SHOWS), false],
+  ] as const)
+    it(`${held ? "still holds" : "holds nothing"} where it ${where}`, () =>
+      run(
+        runbook,
+        Effect.gen(function* () {
+          const rb = yield* opened
+          yield* rb.set("config", { Account: "prod" })
+          expect(yield* rb.status("deploy")).toEqual(held ? unsubmitted("config") : IDLE)
+        }),
+      ))
+
+  it("comes and goes with the sign-in that shows it, and the window hears of it", () =>
+    run(
+      [
+        '<CloudLogin id="cloud" detect={false} />',
+        when("cloud", "account", "nobody", ACCOUNT, 'not={true} whenUnknown="hide"'),
+        DEPLOY,
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const act = (action: "SignIn" | "SignOut") =>
+          Effect.andThen(
+            rb.engine.actOnCredential({
+              ...rb.target("cloud"),
+              action:
+                action === "SignIn"
+                  ? { _tag: action, method: "sso", fields: {} }
+                  : { _tag: action },
+            }),
+            settle,
+          )
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.status("deploy")).toEqual(IDLE)
+        for (const [action, status] of [
+          ["SignIn", unsubmitted("config")],
+          ["SignOut", IDLE],
+          ["SignIn", unsubmitted("config")],
+        ] as const) {
+          yield* rb.told("deploy")
+          yield* act(action)
+          expect(yield* rb.status("deploy")).toEqual(status)
+          expect(yield* rb.told("deploy")).toContain("BlockStatusChanged")
+        }
+      }),
+    ))
+
+  it("takes a step that ran, and that a Reload then broke, as not run by a condition", () => {
+    const after = '<Run id="after" showWhenBlock={{ id: "check", status: "success" }} />'
+    return run(
+      ['<Gives id="check" outputs={["out"]} />', after],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const hidden = Effect.map(rb.view("after"), (shown) => shown.hidden === true)
+        yield* rb.start("check")
+        expect(yield* hidden).toBe(false)
+        yield* rb.save(['<Gives id="check" outputs={5} />', after])
+        expect((yield* rb.status("check"))?._tag).toBe("Misconfigured")
+        expect(yield* hidden).toBe(true)
+      }),
+    )
+  })
+
+  it("takes a step that ran, and is broken as its session opens again, as not run by a condition", async () => {
+    const database = memorySessionDatabase()
+    const after = '<Run id="after" showWhenBlock={{ id: "check", status: "success" }} />'
+    await run(
+      ['<Gives id="check" outputs={["out"]} />', after],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.start("check")
+        yield* rb.engine.closeSession({ session: rb.session })
+      }),
+      { database },
+    )
+    await run(
+      ['<Gives id="check" outputs={5} />', after],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect((yield* rb.status("check"))?._tag).toBe("Misconfigured")
+        expect((yield* rb.view("after")).hidden).toBe(true)
+      }),
+      { database },
+    )
+  })
+
+  it("doesn't keep a resumed sign-in from looking for its login", async () => {
+    const database = memorySessionDatabase()
+    const runbook = [
+      TOGGLE,
+      whileOn(ACCOUNT),
+      '<CloudLogin id="cloud" account="{{ .inputs.Account }}" inputsId="config" />',
+    ]
+    await run(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { Account: "222" })
+        yield* hideToggled(rb)
+        yield* rb.engine.closeSession({ session: rb.session })
+      }),
+      { database },
+    )
+    const calls: ProviderCall[] = []
+    await run(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect(yield* rb.status("cloud")).not.toEqual(unsubmitted("config"))
+        expect(calls.map(({ method }) => method)).toContain("detect")
+      }),
+      { database, calls },
+    )
+  })
+})
+
+interface Step {
+  readonly does: (rb: Effect.Success<typeof opened>) => Effect.Effect<unknown, unknown, Caller>
+  readonly status: unknown
+  readonly held?: ReadonlyArray<ReturnType<typeof changedIn>>
+}
+
+const set =
+  (block: string, values: Readonly<Record<string, string>>) =>
+  (rb: Effect.Success<typeof opened>) =>
+    rb.set(block, values)
+const start = (block: string) => (rb: Effect.Success<typeof opened>) => rb.start(block)
+const reset = (block: string) => (rb: Effect.Success<typeof opened>) => rb.reset(block)
+
+const permutations = <A>(of: ReadonlyArray<A>): ReadonlyArray<ReadonlyArray<A>> =>
+  of.length < 2
+    ? [of]
+    : of.flatMap((first, at) =>
+        permutations(of.filter((_, other) => other !== at)).map((rest) => [first, ...rest]),
+      )
+
+const READER = '<Gives id="deploy" inputsId="config" outputs={["out"]} />'
+const changed = [changedIn("config")]
+
+const CIRCLES: ReadonlyArray<{
+  readonly name: string
+  readonly blocks: ReadonlyArray<string>
+  readonly steps: ReadonlyArray<Step>
+  readonly ran: ReadonlyArray<string>
+}> = [
+  {
+    name: "a form that only its reader's output shows",
+    blocks: [when("deploy", "out", "x", ACCOUNT, 'whenUnknown="hide"'), READER],
+    steps: [
+      { does: start("deploy"), status: DONE },
+      { does: set("config", { Account: "prod" }), status: DONE, held: changed },
+      { does: reset("deploy"), status: IDLE },
+      { does: start("deploy"), status: DONE, held: changed },
+      { does: reset("deploy"), status: IDLE },
+    ],
+    ran: ["Account=dev Note=", "Account=dev Note="],
+  },
+  {
+    name: "a form inside a step that shows once the form's reader succeeds",
+    blocks: [
+      [
+        '<Run id="wrap" inputsId="config" showWhenBlock={{ id: "deploy", status: "success" }}>',
+        // A step's first form is its own, which never waits for a Submit.
+        tag("Form", 'id="own"', [field("Own")]),
+        ACCOUNT,
+        "</Run>",
+      ].join("\n\n"),
+      READER,
+    ],
+    steps: [
+      { does: start("deploy"), status: DONE },
+      { does: set("config", { Account: "prod" }), status: DONE, held: changed },
+      { does: reset("deploy"), status: IDLE },
+      { does: start("deploy"), status: DONE, held: changed },
+    ],
+    ran: ["Account=dev Note=", "Account=dev Note="],
+  },
+  {
+    name: "a form that shows until its reader has run",
+    blocks: [when("deploy", "out", "x", ACCOUNT, "not={true}"), READER],
+    steps: [
+      { does: set("config", { Account: "prod" }), status: unsubmitted("config") },
+      { does: set("config", { Account: "dev" }), status: IDLE },
+      { does: start("deploy"), status: DONE },
+      { does: set("config", { Account: "prod" }), status: DONE },
+      { does: start("deploy"), status: DONE },
+      { does: reset("deploy"), status: unsubmitted("config") },
+    ],
+    ran: ["Account=dev Note=", "Account=dev Note="],
+  },
+  {
+    name: "two forms that each show the other",
+    blocks: [
+      when("g", "G", "on", tag("Form", 'id="f"', [field("F", "a")])),
+      when("f", "F", "a", tag("Form", 'id="g"', [field("G", "on")])),
+      '<Deploy id="deploy" inputsId={["f", "g"]} />',
+    ],
+    steps: [
+      { does: set("f", { F: "b" }), status: unsubmitted("f") },
+      { does: set("g", { G: "off" }), status: unsubmitted("f", "g") },
+      { does: start("g"), status: IDLE },
+      { does: start("deploy"), status: DONE },
+      { does: reset("g"), status: DONE, held: [changedIn("f")] },
+      { does: reset("deploy"), status: unsubmitted("f") },
+    ],
+    ran: ["F=a G=off"],
+  },
+]
+
+describe("a form whose condition hangs on what holds its reader", () => {
+  for (const { name, blocks, steps, ran: expected } of CIRCLES)
+    for (const first of ["block", "session"] as const)
+      it(`comes out the same in every order of the blocks, read by ${first} first: ${name}`, async () => {
+        for (const order of permutations(blocks))
+          await run(
+            order,
+            Effect.gen(function* () {
+              const rb = yield* opened
+              let after: EventPage["next"]
+              let heard: unknown
+              for (const { does, status, held } of steps) {
+                yield* does(rb)
+                const listed = Effect.map(rb.engine.getSession({ session: rb.session }), (all) => {
+                  const found = all.blocks.find((each) => each.block === "deploy")
+                  return found === undefined || !("status" in found) ? undefined : found.status
+                })
+                const asked = rb.status("deploy")
+                for (const read of first === "block" ? [asked, listed] : [listed, asked])
+                  expect<unknown>(yield* read).toEqual(status)
+                expect<unknown>(yield* rb.held("deploy")).toEqual(held)
+                const page = yield* rb.engine.readEvents({
+                  session: rb.session,
+                  ...(after === undefined ? {} : { after }),
+                  limit: LIMITS.maxEventPage,
+                  timeoutMillis: 0,
+                })
+                after = page.next ?? after
+                for (const { event } of page.events)
+                  if (event._tag === "BlockStatusChanged" && event.block === "deploy")
+                    heard = event.status
+                expect(heard).toEqual(status)
+              }
+              expect(ran).toEqual([...expected])
+            }),
+          )
+      })
+
+  it("opens, is trusted and reads alike where the reader is the step the form's frame waits for", async () => {
+    const blocks = [
+      [
+        '<Run id="deploy" showWhenBlock={{ id: "check", status: "success" }}>',
+        tag("Form", 'id="own"', [field("Own")]),
+        ACCOUNT,
+        "</Run>",
+      ].join("\n\n"),
+      '<Gives id="check" inputsId="config" outputs={["out"]} />',
+      '<Deploy id="last" inputsId="config" />',
+    ]
+    const hidden = { deploy: IDLE, check: IDLE, last: IDLE }
+    const shown = { deploy: IDLE, check: DONE, last: unsubmitted("config") }
+    for (const order of permutations(blocks))
+      for (const asked of permutations(["deploy", "check", "last"] as const)) {
+        const database = memorySessionDatabase()
+        await run(
+          order,
+          Effect.gen(function* () {
+            const rb = yield* opened
+            yield* rb.set("config", { Account: "prod" })
+            yield* rb.engine.closeSession({ session: rb.session })
+          }),
+          { database },
+        )
+        await run(
+          order,
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const found = yield* engine.openSession({ path: RUNBOOK })
+            if (found._tag !== "Opened") throw new Error("The session didn't open.")
+            const { session, trust } = found.session
+            const read = Effect.gen(function* () {
+              const said: Record<string, unknown> = {}
+              for (const block of asked)
+                said[block] = statusOf(yield* engine.getBlock({ session, block: blockId(block) }))
+              return said
+            })
+            expect(yield* read).toEqual(hidden)
+            yield* engine.trustSession({ session, hash: trust.hash })
+            yield* settle
+            expect(yield* read).toEqual(hidden)
+            yield* engine.runBlock({ session, block: blockId("check") })
+            yield* settle
+            expect(yield* read).toEqual(shown)
+          }),
+          { database },
+        )
+      }
+  })
+
+  it("is read the same in a session opened again, before and after trust", async () => {
+    for (const [runbook, leave] of [
+      [
+        HIDDEN_CONFIG,
+        (rb: Effect.Success<typeof opened>) =>
+          Effect.andThen(rb.set("config", { Account: "prod" }), hideToggled(rb)),
+      ],
+      [
+        [when("deploy", "out", "x", ACCOUNT, 'whenUnknown="hide"'), READER],
+        (rb: Effect.Success<typeof opened>) =>
+          Effect.andThen(
+            rb.start("deploy"),
+            Effect.andThen(rb.set("config", { Account: "prod" }), rb.reset("deploy")),
+          ),
+      ],
+    ] as const) {
+      const database = memorySessionDatabase()
+      await run(
+        runbook,
+        Effect.gen(function* () {
+          const rb = yield* opened
+          yield* leave(rb)
+          yield* rb.engine.closeSession({ session: rb.session })
+        }),
+        { database },
+      )
+      await run(
+        runbook,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const found = yield* engine.openSession({ path: RUNBOOK })
+          if (found._tag !== "Opened") throw new Error("The session didn't open.")
+          const { session, trust } = found.session
+          const deployed = Effect.map(
+            engine.getBlock({ session, block: blockId("deploy") }),
+            statusOf,
+          )
+          expect(yield* deployed).toEqual(IDLE)
+          yield* engine.trustSession({ session, hash: trust.hash })
+          yield* settle
+          expect(yield* deployed).toEqual(IDLE)
+        }),
+        { database },
+      )
+    }
+  })
 })

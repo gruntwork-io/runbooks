@@ -93,9 +93,25 @@ const field = (name: string, value: string) => [
   `  default: '${value}'`,
 ]
 
-const runbook = ({ provider, reads }: SignIn, fields: ReadonlyArray<ReadonlyArray<string>>) =>
+const formBlock = (id: string, fields: ReadonlyArray<ReadonlyArray<string>>) =>
+  [`<Form id="${id}">`, "```yaml", ...fields.flat(), "```", "</Form>"].join("\n")
+
+/** `cfg`, which shows until a submitted `toggle` turns it off. */
+const hideable = (form: string) =>
   [
-    ['<Form id="cfg">', "```yaml", ...fields.flat(), "```", "</Form>"].join("\n"),
+    formBlock("toggle", [field("Mode", "on")]),
+    '<When of="toggle" key="Mode" is={["on"]}>',
+    form,
+    "</When>",
+  ].join("\n\n")
+
+const runbook = (
+  { provider, reads }: SignIn,
+  fields: ReadonlyArray<ReadonlyArray<string>>,
+  around: (form: string) => string = (form) => form,
+) =>
+  [
+    around(formBlock("cfg", fields)),
     `<${tagOf(provider)} id="login" title="Sign in" inputsId="cfg" ${reads} />`,
   ].join("\n\n")
 
@@ -119,6 +135,10 @@ const notingPins = (pins: Array<Constraints["pins"]>) =>
               pins.push(constraints.pins)
               return provider.detect(sources, constraints)
             }),
+          signIn: (...[method, fields, constraints]: Parameters<typeof provider.signIn>) => {
+            pins.push(constraints.pins)
+            return provider.signIn(method, fields, constraints)
+          },
         })),
     })),
   ).pipe(
@@ -282,11 +302,16 @@ const unsubmittedRun = <A>(
     readonly enter: (pin: string) => Effect.Effect<unknown, unknown>
     readonly submit: Effect.Effect<unknown, unknown>
     readonly act: (action: CredentialAction) => Effect.Effect<unknown, unknown>
+    readonly show: (mode: "on" | "off") => Effect.Effect<unknown, unknown>
   }) => Effect.Effect<A, unknown>,
+  {
+    around,
+    pins = [],
+  }: { around?: (form: string) => string; pins?: Array<Constraints["pins"]> } = {},
 ) => {
   const start = FOUND[signIn.provider].pin
   const reads = `${signIn.reads} ${attributes}`
-  const text = runbook({ ...signIn, reads }, [field("Pin", start)])
+  const text = runbook({ ...signIn, reads }, [field("Pin", start)], around)
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -303,9 +328,16 @@ const unsubmittedRun = <A>(
             ),
           submit: Effect.andThen(client.RunBlock(cfg), settle),
           act: (action) => Effect.tap(client.ActOnCredential({ ...login, action }), () => settle),
+          show: (mode) =>
+            Effect.gen(function* () {
+              const toggle = { session, block: blockId("toggle") }
+              yield* client.RunBlock(toggle)
+              yield* client.SetValues({ ...toggle, values: { Mode: mode } })
+              yield* settle
+            }),
         })
       }),
-    ).pipe(served(text, heldRenders(), notingPins([]), environment)),
+    ).pipe(served(text, heldRenders(), notingPins(pins), environment)),
   )
 }
 
@@ -332,6 +364,29 @@ describe("a sign-in that reads a form changed and never submitted", () => {
             expect((yield* view).status).not.toEqual(HELD)
             expect(yield* act(signInNow)).not.toMatchObject({ _tag: "Refused" })
           }),
+      )
+    })
+
+    it(`${signIn.provider} holds nothing while the form is hidden, and signs in with its start`, async () => {
+      const pins: Array<Constraints["pins"]> = []
+      await unsubmittedRun(
+        signIn,
+        "detectCredentials={false}",
+        {},
+        ({ view, enter, show, act }) =>
+          Effect.gen(function* () {
+            yield* enter(signIn.later)
+            expect((yield* view).status).toEqual(HELD)
+            yield* show("off")
+            expect((yield* view).status).not.toEqual(HELD)
+            yield* show("on")
+            expect((yield* view).status).toEqual(HELD)
+            expect(yield* act(signInNow)).toEqual(REFUSED)
+            yield* show("off")
+            expect(yield* act(signInNow)).not.toMatchObject({ _tag: "Refused" })
+            expect(pins.at(-1)?.[signIn.pin]).toBe(FOUND[signIn.provider].pin)
+          }),
+        { around: hideable, pins },
       )
     })
 
