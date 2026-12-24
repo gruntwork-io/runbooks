@@ -81,6 +81,7 @@ export {
   outputsOf,
   pageOf,
   runNeedsInputOf,
+  waitingLineOf,
   viewDataDoesOf,
 } from "./byClass.ts"
 
@@ -814,6 +815,7 @@ const viewKeys = {
   ),
   plan: Schema.optionalKey(PlanView),
   checkingSignIns: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
+  waitsForSubmit: Schema.optionalKey(Schema.NonEmptyArray(Blocker)),
   filesOnDisk: Schema.optionalKey(FilesOnDisk),
   viewData: Schema.optionalKey(ViewDataView),
   notices: Schema.optionalKey(
@@ -858,6 +860,7 @@ export const BlockView = everyClass(
         "findings",
         "plan",
         "checkingSignIns",
+        "waitsForSubmit",
         "filesOnDisk",
         "viewData",
         "notices",

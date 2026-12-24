@@ -201,6 +201,20 @@ describe("what the window says of a request behind a Submit that didn't go throu
     ).toBe(WAITING)
   })
 
+  it("says it is waiting where the step that has run, read again, says it waits for that form's Submit", async () => {
+    const done = stepView("a", { _tag: "Done", outcome: "success" })
+    const after = (form: string) =>
+      lineFor(RUN, {
+        submits: ONE_UNSAID,
+        answer: refused(blockedBy(waitingFor("config"))),
+        step: { ...done, waitsForSubmit: [{ _tag: "Unsubmitted", block: form }] },
+      })
+    expect([await after("config"), await after("size")]).toEqual([
+      WAITING,
+      "It didn't run: config wasn't submitted. Submit it, then try again.",
+    ])
+  })
+
   it("says it is waiting where the read of the step fails", async () => {
     expect(
       await lineFor(RUN, {

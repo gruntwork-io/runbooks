@@ -1330,6 +1330,32 @@ describe("a block's frame, as the engine has the block", () => {
     })
   })
 
+  it.each([
+    ["is done", { _tag: "Done", outcome: "success" }],
+    ["has failed", { _tag: "Failed", error: { _tag: "TaskFailed", message: "why" } }],
+    ["was cancelled", { _tag: "Failed", error: { _tag: "TaskCancelled" } }],
+  ])("says once, under its status, which form a step that %s waits for", (_, status) => {
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(
+      followingViews(
+        view("deploy", status, { waitsForSubmit: [{ _tag: "Unsubmitted", block: "config" }] }),
+      ),
+      placed({ id: "deploy" }),
+      placed({ id: "config", class: "form" }),
+    )
+    const step = box.querySelector("#runbook-block-deploy")
+    const lines = Array.from(step?.querySelectorAll(".block-blockers p") ?? [])
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "config has changes that aren't submitted. Submit it first, or change it back.",
+    ])
+    expect(step?.querySelector(".block-blockers a")?.getAttribute("href")).toBe(
+      "#runbook-block-config",
+    )
+    const following = globalThis.Node.DOCUMENT_POSITION_FOLLOWING
+    const said = step?.querySelector(".block-status")
+    expect((said?.compareDocumentPosition(lines[0]!) ?? 0) & following).toBe(following)
+  })
+
   it("says what a task waits for at its buttons, under its body", () => {
     const box = globalThis.document.createElement("div")
     box.innerHTML = page(

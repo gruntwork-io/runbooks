@@ -5590,7 +5590,7 @@ const openSession = Effect.fnUntraced(function* (
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.statusLogged
       const actions = actionsOf(slot, status)
-      const offered = `${actions.join()} ${runNeedsInput(slot, status)} ${checkingSignIns(slot.id)?.join() ?? ""} ${signingOut(slot)}`
+      const offered = `${actions.join()} ${runNeedsInput(slot, status)} ${checkingSignIns(slot.id)?.join() ?? ""} ${signingOut(slot)} ${JSON.stringify(waitsForSubmit(slot, status))}`
       const offeredBefore = blockRecord.actionsLogged
       blockRecord.actionsLogged = offered
       if (before === undefined || !sameStatus(before, status)) {
@@ -7833,6 +7833,17 @@ const openSession = Effect.fnUntraced(function* (
     status.outcome === "success" &&
     Option.exists(slot.runnable, ({ staysDone }) => staysDone)
 
+  const waitsForSubmit = (slot: Slot, status: BlockStatus) => {
+    if (
+      ifClass(slot.node, "task") === undefined ||
+      (status._tag !== "Done" && status._tag !== "Failed") ||
+      keptDone(slot, status)
+    )
+      return undefined
+    const by = unsubmittedReadBy(slot)
+    return Arr.isReadonlyArrayNonEmpty(by) ? by : undefined
+  }
+
   const runActionsOf = (
     slot: Slot,
     status: BlockStatus | undefined,
@@ -8070,10 +8081,12 @@ const openSession = Effect.fnUntraced(function* (
           ...(signingOut(slot) ? { signingOut: true as const } : {}),
           ...(Arr.isReadonlyArrayNonEmpty(taken) ? { credentialActions: taken } : {}),
         }
-      case "task":
+      case "task": {
+        const held = waitsForSubmit(slot, summary.status)
         return {
           ...summary,
           ...every,
+          ...(held === undefined ? {} : { waitsForSubmit: held }),
           ...(conditionMetAt(slot.index) || summary.hidden === true
             ? {}
             : { heldInView: true as const }),
@@ -8100,6 +8113,7 @@ const openSession = Effect.fnUntraced(function* (
           ...read,
           ...(notices === undefined ? {} : { notices }),
         }
+      }
     }
   }
 

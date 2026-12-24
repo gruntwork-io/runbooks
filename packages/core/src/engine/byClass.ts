@@ -1,4 +1,5 @@
 import type { BlockClass } from "@runbooks/blocks-core/contract"
+import type { Blocker } from "@runbooks/blocks-core/status"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import { bugInRunbooksError } from "../errors/bug.ts"
 import type {
@@ -28,6 +29,22 @@ export function runNeedsInputOf(shown: Shown | undefined): boolean {
     default: {
       const unhandled: never = shown
       throw bugInRunbooksError(`no runNeedsInput of ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
+export function waitingLineOf(view: BlockView): ReadonlyArray<Blocker> {
+  switch (view.class) {
+    case "task":
+      return view.status._tag === "Blocked" ? view.status.by : (view.waitsForSubmit ?? [])
+    case "form":
+    case "credential":
+      return view.status._tag === "Blocked" ? view.status.by : []
+    case "display":
+      return []
+    default: {
+      const unhandled: never = view
+      throw bugInRunbooksError(`no waiting line of ${JSON.stringify(unhandled)}`)
     }
   }
 }

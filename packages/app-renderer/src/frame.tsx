@@ -58,6 +58,7 @@ import {
   type PlanView,
   type QuestionView,
   runNeedsInputOf,
+  waitingLineOf,
   type ShownView,
   describeShowCondition,
   statusOf,
@@ -973,7 +974,7 @@ interface Waiting {
 type Cancel = (block: BlockView["block"]) => void
 
 function TaskWaits({
-  view: { status, checkingSignIns },
+  view,
   onPage,
   cancel,
 }: {
@@ -981,11 +982,11 @@ function TaskWaits({
   readonly onPage: ReadonlySet<string>
   readonly cancel: Cancel | undefined
 }) {
-  const slow = useSlow(checkingSignIns !== undefined)
+  const slow = useSlow(view.checkingSignIns !== undefined)
   return (
     <Blockers
-      by={status._tag === "Blocked" ? status.by : []}
-      checking={slow ? checkingSignIns : undefined}
+      by={waitingLineOf(view)}
+      checking={slow ? view.checkingSignIns : undefined}
       onPage={onPage}
       cancel={cancel}
     />

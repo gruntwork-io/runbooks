@@ -37,6 +37,7 @@ import {
   LIMITS,
   markedOneLine,
   SubmitName,
+  waitingLineOf,
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn, makeNotKeptStore, type NotKeptStore } from "./hidden.ts"
@@ -676,16 +677,13 @@ const unsubmittedLine = (forms: ReadonlyArray<Followed>, subject: Subject, saysW
 
 const waitsFor = (step: ReturnType<EngineClient["GetBlock"]>, forms: ReadonlyArray<Followed>) =>
   step.pipe(
-    Effect.map(
-      (view) =>
-        "status" in view &&
-        view.status?._tag === "Blocked" &&
-        view.status.by.some(
-          (blocker) =>
-            (blocker._tag === "Unsubmitted" ||
-              (blocker._tag === "WaitingFor" && blocker.capability === "values")) &&
-            forms.some(({ form }) => form === blocker.block),
-        ),
+    Effect.map((view) =>
+      waitingLineOf(view).some(
+        (blocker) =>
+          (blocker._tag === "Unsubmitted" ||
+            (blocker._tag === "WaitingFor" && blocker.capability === "values")) &&
+          forms.some(({ form }) => form === blocker.block),
+      ),
     ),
     catchUnlessInterrupted(() => Effect.succeed(true)),
   )

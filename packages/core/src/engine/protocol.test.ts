@@ -1640,6 +1640,7 @@ describe("engine protocol", () => {
       | "viewData"
       | "notices"
       | "checkingSignIns"
+      | "waitsForSubmit"
     >()
     expectTypeOf<Keys<BlockView, "credential">>().toEqualTypeOf<
       | Lifecycle
@@ -1676,6 +1677,8 @@ describe("engine protocol", () => {
       ["credential", "fields", []],
       ["credential", "viewData", { _tag: "Reading" }],
       ["task", "signingOut", true],
+      ["form", "waitsForSubmit", [{ _tag: "Unsubmitted", block: "config" }]],
+      ["credential", "waitsForSubmit", [{ _tag: "Unsubmitted", block: "config" }]],
       ["task", "credential", { _tag: "Ready" }],
     ]
     for (const [kind, key, value] of elsewhere) {

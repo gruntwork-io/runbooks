@@ -224,6 +224,12 @@ const AGAIN_TEXT = [
 
 const NOTES = "/rb/notes.mdx"
 
+const HELD = "/rb/held.mdx"
+const HELD_TEXT = [
+  '<Form id="config">\n```yaml\n- name: region\n  type: string\n  default: us-east-1\n```\n</Form>',
+  '<Run id="greet" command="greet" inputsId="config" />',
+].join("\n\n")
+
 const HOSTILE = "/rb/hostile.mdx"
 const HOSTILE_SCRIPT = "/rb/scripts/hostile.sh"
 const HOSTILE_TEXT = [
@@ -624,6 +630,7 @@ const FILES = () =>
     {
       [RUNBOOK]: RUNBOOK_TEXT,
       [PLAIN]: "# Todo",
+      [HELD]: HELD_TEXT,
       [FINISHING]: '<Wrap id="done" />',
       [LEGIT]: LEGIT_TEXT,
       [GAUGES]: GAUGES_TEXT,
@@ -1846,6 +1853,37 @@ describe("the MCP tools", () => {
       expect(toolOf("get_block")?.description).toContain(
         "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data past 524,288 characters as JSON with its marks, or 1,048,576 for forms' values; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`.",
       )
+    })
+  })
+
+  it("gives an agent in get_block the form a step that has run waits for, and refuses its run as before", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) =>
+        Effect.gen(function* () {
+          const held = yield* openTrusted(client, HELD)
+          yield* client.RunBlock({ session: held, block: blockId("greet") })
+          yield* client.WaitForBlock({ session: held, block: blockId("greet") })
+          yield* client.SetValues({
+            session: held,
+            block: blockId("config"),
+            values: { region: "eu" },
+          })
+          return held
+        }),
+      )
+      const at = { session, block: "greet" }
+      const shown = (await call(mcp, "get_block", at)).structured?.result
+      expect([shown.status, shown.waitsForSubmit]).toEqual([
+        { _tag: "Done", outcome: "success" },
+        [{ _tag: "Unsubmitted", block: "config" }],
+      ])
+      expect((await call(mcp, "run_block", at)).structured?.result).toEqual({
+        _tag: "Refused",
+        reason: {
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: "config", capability: "values" }],
+        },
+      })
     })
   })
 

@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import { Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import * as registry from "@runbooks/blocks"
 import * as fakes from "@runbooks/blocks/fakes"
@@ -23,7 +25,9 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { type Following, followingOf } from "../following.ts"
+import { type Following, FollowingContext, followingOf } from "../following.ts"
+import { makeLiveStore } from "../live.ts"
+import { RunbookMarkdown } from "../runbookMarkdown.tsx"
 import { SETTINGS } from "../test-utils/settings.ts"
 
 const CHANGED =
@@ -204,6 +208,7 @@ const inWindow = <E>(
   kind: Kind,
   reads: boolean,
   program: (window: Window) => Effect.Effect<void, E, never>,
+  { submits = true }: { readonly submits?: boolean } = {},
 ) => {
   done.length = 0
   checkGate = undefined
@@ -233,7 +238,8 @@ const inWindow = <E>(
       const document = yield* client.GetDocument({ session })
       const window = followingOf(client, session, { document, settings: SETTINGS })
       if (STEPS[kind].typed) yield* signIn(client, session)
-      for (const block of ["config", "size", ...(kind === "pullRequest" ? ["infra"] : [])]) {
+      const forms = submits ? ["config", "size"] : []
+      for (const block of [...forms, ...(kind === "pullRequest" ? ["infra"] : [])]) {
         yield* window.act(id(block), { _tag: "RunBlock" })
         yield* settle
       }
@@ -423,3 +429,44 @@ for (const kind of KINDS)
             }),
           ))
   })
+
+describe("a step that has generated, as the engine has it and the window draws it", () => {
+  const LINE = "</a> has changes that aren&#x27;t submitted. Submit it first, or change it back."
+  for (const kind of ["template", "inline"] as const)
+    for (const autoAccept of [true, false])
+      it(`says once which form holds it: ${kind}, Auto-accept ${autoAccept ? "on" : "off"}`, () =>
+        inWindow(
+          kind,
+          true,
+          ({ window, client, session }) =>
+            Effect.gen(function* () {
+              yield* client.ChangeSettings({ changes: { autoAccept } })
+              yield* window.act(id("gen"), { _tag: "RunBlock" })
+              yield* settle
+              const document = yield* client.GetDocument({ session })
+              const { trust } = yield* client.GetSession({ session })
+              const drawn = Effect.gen(function* () {
+                const view = yield* client.GetBlock({ session, block: id("gen") })
+                const live = makeLiveStore()
+                live.set({ document, blocks: new Map([[view.block, view]]), trust })
+                const markup = renderToStaticMarkup(
+                  createElement(
+                    FollowingContext,
+                    { value: { ...window, live } },
+                    createElement(RunbookMarkdown, {
+                      document,
+                      runbook: RUNBOOK,
+                      session,
+                    }),
+                  ),
+                )
+                return ["status" in view && view.status?._tag, markup.split(LINE).length - 1]
+              })
+              expect(yield* drawn).toEqual(["Done", 0])
+              yield* client.SetValues({ session, block: id("config"), values: { Name: "web" } })
+              yield* settle
+              expect(yield* drawn).toEqual(["Done", 1])
+            }),
+          { submits: false },
+        ))
+})
