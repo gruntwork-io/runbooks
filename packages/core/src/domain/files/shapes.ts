@@ -52,14 +52,13 @@ export const GeneratedHash = Schema.String.check(
 )
 export type GeneratedHash = typeof GeneratedHash.Type
 
-const lineNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
-const lineCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const LineCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 export const ReviewLines = Schema.Struct({
-  additions: lineCount,
-  deletions: lineCount,
-  changed: Schema.Array(Schema.Struct({ from: lineNumber, to: lineNumber })),
-  removedBefore: Schema.Array(lineNumber),
+  additions: LineCount,
+  deletions: LineCount,
+  changed: Schema.Array(Schema.Struct({ from: LineNumber, to: LineNumber })),
+  removedBefore: Schema.Array(LineNumber),
 })
 export type ReviewLines = typeof ReviewLines.Type
 
@@ -122,8 +121,6 @@ export const RepositoryDiff = Schema.Union([
   Schema.TaggedStruct("Unreadable", { reason: Schema.String }),
 ])
 export type RepositoryDiff = typeof RepositoryDiff.Type
-
-const LineCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 export const RepositoryChange = Schema.Struct({
   path: RepositoryPath,
