@@ -2571,6 +2571,7 @@ interface SubmitPress extends Press {
 
 interface PressedSubmit {
   readonly form: BlockId
+  readonly origin: Origin
   readonly ended: Deferred.Deferred<void>
   wentThrough: boolean
 }
@@ -4109,20 +4110,26 @@ const openSession = Effect.fnUntraced(function* (
       }),
     )
 
-  const followedBy = (slot: Slot, named: Follows) => {
-    const waiting = Array.from(waitingRuns).filter(
+  const followedBy = (slot: Slot, presser: Origin, named: Follows) => {
+    const open = Array.from(waitingRuns).filter(
       (wait) => wait.submit !== undefined && wait.block !== slot.id && isLive(wait),
     )
-    if (waiting.length === 0 && named.length === 0) return { follows: [], forms: NONE_SUPPOSED }
+    const followed: ReadonlyArray<Followed> =
+      presser === "agent"
+        ? Array.from(
+            new Map(open.map(({ block, submit }) => [block, submit])),
+            ([form, submit]) => ({ form, submit }),
+          )
+        : named.flatMap(({ form, submit: name }) => {
+            const submit = namedSubmits.get(name)
+            return submit?.origin === "agent"
+              ? []
+              : [{ form, submit: submit?.form === form ? submit : undefined }]
+          })
+    if (followed.length === 0) return { follows: [], forms: NONE_SUPPOSED }
+    const waiting = open.filter((wait) => followed.some(({ submit }) => submit === wait.submit))
     const read = readingAs("trusted", () => formsReadThrough(slot), supposedSubmitted(waiting))
-    const last = new Map(waiting.map(({ block, submit }) => [block, submit]))
-    const follows: ReadonlyArray<Followed> = [
-      ...Array.from(last, ([form, submit]) => ({ form, submit })),
-      ...named.map(({ form, submit: name }) => {
-        const submit = namedSubmits.get(name)
-        return { form, submit: submit?.form === form ? submit : undefined }
-      }),
-    ].filter(({ form }) => form !== slot.id && read.has(form))
+    const follows = followed.filter(({ form }) => form !== slot.id && read.has(form))
     return {
       follows,
       forms: supposedSubmitted(
@@ -4131,8 +4138,12 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const pressedSubmit = (form: BlockId, name: SubmitName | undefined): PressedSubmit => {
-    const submit = { form, ended: Deferred.makeUnsafe<void>(), wentThrough: false }
+  const pressedSubmit = (
+    form: BlockId,
+    origin: Origin,
+    name: SubmitName | undefined,
+  ): PressedSubmit => {
+    const submit = { form, origin, ended: Deferred.makeUnsafe<void>(), wentThrough: false }
     if (name === undefined) return submit
     namedSubmits.delete(name)
     namedSubmits.set(name, submit)
@@ -4163,7 +4174,8 @@ const openSession = Effect.fnUntraced(function* (
   ): Effect.Effect<WaitingRun, never, Scope.Scope> =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        const { follows, forms } = followedBy(slot, order.follows ?? [])
+        const presser = approval === undefined ? origin : "person"
+        const { follows, forms } = followedBy(slot, presser, order.follows ?? [])
         const press = () => {
           const late = stillRendering(slot)
           return {
@@ -4183,7 +4195,7 @@ const openSession = Effect.fnUntraced(function* (
           submit:
             ifClass(slot.node, "form") === undefined
               ? undefined
-              : pressedSubmit(slot.id, order.submit),
+              : pressedSubmit(slot.id, origin, order.submit),
           follows,
           behindSubmit: follows.some(
             ({ submit }) => submit !== undefined && !Deferred.isDoneUnsafe(submit.ended),

@@ -115,11 +115,11 @@ import { TrustAskedContext } from "./trustPrompt.tsx"
 import { UNSEEN } from "./unseen.ts"
 import type { SuggestAsk } from "./suggest.ts"
 import { useSlow } from "./useSlow.ts"
+import { need } from "./waitingWords.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
 type Blocker = Extract<BlockStatus, { readonly _tag: "Blocked" }>["by"][number]
-type Capability = Extract<Blocker, { readonly _tag: "WaitingFor" }>["capability"]
 type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
 type TaskLabels = NonNullable<ViewOf<"task">["labels"]>
 type TaskMessages = NonNullable<Extract<Configured, { readonly class: "task" }>["messages"]>
@@ -910,24 +910,6 @@ function credentialFailure(
       <BlockLink block={credential.block} onPage={onPage} />.
     </>
   )
-}
-
-function need(capability: Capability): string {
-  switch (capability) {
-    case "values":
-      return "to have its values"
-    case "run":
-    case "env":
-      return "to run successfully"
-    case "git-credential":
-      return "to sign in to Git"
-    case "repository":
-      return "to clone its repository"
-    default: {
-      const unhandled: never = capability
-      throw new Error(`The frame has no words for the capability ${String(unhandled)}.`)
-    }
-  }
 }
 
 function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runsAlone"]): string {

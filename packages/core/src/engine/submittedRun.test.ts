@@ -32,7 +32,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
-import { Caller, LIMITS, type RunResult, SubmitName } from "./protocol.ts"
+import { Caller, LIMITS, NextRunVersion, type RunResult, SubmitName } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const WARNING = 5 * 60_000
@@ -391,6 +391,46 @@ const KINDS: ReadonlyArray<Kind> = [
 ]
 
 type Rb = Effect.Success<typeof opened>
+
+type Follows = ReadonlyArray<readonly [form: string, submit: number]>
+
+const approvalAsked = (rb: Rb) =>
+  Effect.gen(function* () {
+    const request = yield* asAgent(rb.engine.runBlock(rb.target("gen")))
+    if (request._tag !== "AwaitingApproval") throw new Error(JSON.stringify(request))
+    return (follows: Follows) =>
+      rb.forked(
+        Effect.map(
+          rb.engine.resolveApproval({
+            session: rb.session,
+            approval: request.approval,
+            approve: true,
+            ...rb.following(follows),
+          }),
+          (result): RunResult | undefined => result,
+        ),
+      )
+  })
+
+const nextFilesShown = (rb: Rb) =>
+  Effect.gen(function* () {
+    const next = yield* rb.engine.getNextFiles(rb.target("gen"))
+    const fs = yield* FileSystem
+    return {
+      written: Effect.map(fs.readFile(`/work/${rb.session}/generated/main.txt`), (text) =>
+        text.trim(),
+      ),
+      accept: (follows: Follows) =>
+        rb.forked(
+          rb.engine.acceptNextFiles({
+            ...rb.target("gen"),
+            nextFilesVersion: next.version,
+            files: ["main.txt"],
+            ...rb.following(follows),
+          }),
+        ),
+    }
+  })
 
 interface Newer {
   readonly name: string
@@ -792,20 +832,8 @@ describe("an approval behind a Submit", () => {
       yield* world.renders.hold("api")
       yield* rb.set("src", { Spare: "api" })
       yield* asAgent(rb.engine.confirmValues(rb.target("src")))
-      const request = yield* asAgent(rb.engine.runBlock(rb.target("gen")))
-      if (request._tag !== "AwaitingApproval") throw new Error(JSON.stringify(request))
-      return (submit: number) =>
-        rb.forked(
-          Effect.map(
-            rb.engine.resolveApproval({
-              session: rb.session,
-              approval: request.approval,
-              approve: true,
-              ...rb.following([["src", submit]]),
-            }),
-            (result): RunResult | undefined => result,
-          ),
-        )
+      const approve = yield* approvalAsked(rb)
+      return (submit: number) => approve([["src", submit]])
     })
   const agents = { confirmAgentRuns: true }
 
@@ -879,22 +907,8 @@ describe("accepted files behind a Submit", () => {
       yield* rb.set("cfg", { main: "m2" })
       // The next files are drawn a while after the last entry.
       for (let turn = 0; turn < 3; turn++) yield* settle
-      const next = yield* rb.engine.getNextFiles(rb.target("gen"))
-      const fs = yield* FileSystem
-      return {
-        written: Effect.map(fs.readFile(`/work/${rb.session}/generated/main.txt`), (text) =>
-          text.trim(),
-        ),
-        accept: (submit: number) =>
-          rb.forked(
-            rb.engine.acceptNextFiles({
-              ...rb.target("gen"),
-              nextFilesVersion: next.version,
-              files: ["main.txt"],
-              ...rb.following([["src", submit]]),
-            }),
-          ),
-      }
+      const { written, accept } = yield* nextFilesShown(rb)
+      return { written, accept: (submit: number) => accept([["src", submit]]) }
     })
 
   it("are written once the Submit has gone through", () =>
@@ -1406,4 +1420,222 @@ describe("a login that renews while a run waits", () => {
       },
       (answered) => expect([answered, given()]).toEqual([VALUE_CHANGED, []]),
     ))
+})
+
+/** `src` with a field that renders from another block's output, so a Submit of it stays open. */
+const SRC_FROM_UP = form("src", [
+  ["Name", "web"],
+  ["Slow", "{{ .outputs.up.v | upper }}"],
+])
+const MID = form("mid", [["Full", "{{ .outputs.src.Name }}"]])
+
+type Sender = "agent" | "person"
+
+interface Ending {
+  readonly name: string
+  readonly sent?: { readonly nextRunVersion: NextRunVersion }
+  readonly end?: (rb: Rb, submit: Fiber.Fiber<unknown, unknown>) => Effect.Effect<unknown>
+  /** What the Submit answers. A request given up answers nothing. */
+  readonly answers?: unknown
+}
+
+const REFUSED: Ending = {
+  name: "is refused",
+  sent: { nextRunVersion: NextRunVersion.make("0".repeat(32)) },
+  answers: { _tag: "NextRunChanged" },
+}
+const GIVEN_UP: Ending = { name: "is given up", end: (_rb, submit) => Fiber.interrupt(submit) }
+const RESET: Ending = {
+  name: "is withdrawn by a reset",
+  end: (rb) => rb.reset("src") as never,
+  answers: { _tag: "Blocked" },
+}
+const THROUGH: Ending = { name: "goes through", answers: "Submitted" }
+const ENDINGS = [REFUSED, GIVEN_UP, RESET, THROUGH]
+
+const openSubmit = (rb: Rb, origin: Sender, n: number, ending: Ending) =>
+  Effect.tap(
+    rb.forked(
+      Effect.provideService(
+        rb.engine.runBlock({ ...rb.target("src"), submit: named(n), ...ending.sent }),
+        Caller,
+        { origin },
+      ),
+    ),
+    (submit) => Effect.sync(() => waiting(submit)),
+  )
+
+const endSubmit = (rb: Rb, submit: Effect.Success<ReturnType<typeof openSubmit>>, ending: Ending) =>
+  Effect.gen(function* () {
+    if (ending.end !== undefined) yield* ending.end(rb, submit)
+    yield* world.renders.release("api")
+    yield* settle
+    if (ending.answers !== undefined)
+      expect([yield* answer(submit)]).toMatchObject([ending.answers])
+  })
+
+const SENDERS: ReadonlyArray<{
+  readonly name: string
+  readonly origin: Sender
+  readonly follows: Follows
+}> = [
+  { name: "an agent's Submit", origin: "agent", follows: [] },
+  { name: "an agent's Submit that it names", origin: "agent", follows: [["src", 1]] },
+  { name: "the person's Submit", origin: "person", follows: [["src", 1]] },
+]
+
+type Asking<A> = Effect.Effect<A, unknown, Engine | Caller | RunbookReloads | FileSystem>
+
+interface Pressed {
+  readonly name: string
+  readonly blocks: ReadonlyArray<string>
+  readonly settings?: Partial<typeof world.settings>
+  readonly ready: (rb: Rb) => Asking<{
+    readonly press: (follows: Follows) => Asking<Fiber.Fiber<RunResult | undefined, unknown>>
+    readonly written?: Asking<string>
+  }>
+  readonly rendering?: true
+  readonly through: [unknown, ReadonlyArray<Values>, string]
+  readonly untouched: string
+}
+
+const PRESSED: ReadonlyArray<Pressed> = [
+  {
+    name: "a Run",
+    blocks: [step({ V_SLOW: "{{ .inputs.Slow }}" }, 'inputsId="src"')],
+    ready: (rb) => Effect.succeed({ press: (follows: Follows) => rb.run(follows) }),
+    rendering: true,
+    through: ["Started", [{ V_SLOW: "API" }], ""],
+    untouched: "",
+  },
+  {
+    name: "a Submit of a form that reads it",
+    blocks: [MID],
+    ready: (rb) =>
+      Effect.succeed({ press: (follows: Follows) => rb.submitting("mid", 2, follows) }),
+    through: ["Submitted", [], ""],
+    untouched: "",
+  },
+  {
+    name: "an approval",
+    blocks: [read("src")],
+    settings: { confirmAgentRuns: true },
+    ready: (rb) => Effect.map(approvalAsked(rb), (press) => ({ press })),
+    through: ["Started", [{ V_NAME: "web" }], ""],
+    untouched: "",
+  },
+  {
+    name: "accepted files",
+    blocks: [
+      form("cfg", [["main", "m1"]]),
+      `<When id="cond" of="src" key="Name" is={["web"]}>\n\n<Write id="gen" inputsId={["cfg"]} />\n\n</When>`,
+    ],
+    ready: (rb) =>
+      Effect.gen(function* () {
+        yield* rb.submit("cfg")
+        yield* rb.run()
+        yield* rb.set("cfg", { main: "m2" })
+        // The next files are drawn a while after the last entry.
+        for (let turn = 0; turn < 3; turn++) yield* settle
+        const { accept, written } = yield* nextFilesShown(rb)
+        return { press: accept, written }
+      }),
+    through: ["Started", [], "m2"],
+    untouched: "m1",
+  },
+]
+
+const rendersAgain = <A, E>(
+  blocks: ReadonlyArray<string>,
+  body: (rb: Rb) => Effect.Effect<A, E, Engine | Caller | RunbookReloads | FileSystem>,
+  settings: Partial<typeof world.settings> = {},
+) =>
+  test(
+    page('<Give id="up" />', SRC_FROM_UP, ...blocks),
+    (rb) =>
+      Effect.gen(function* () {
+        yield* rb.give("g0")
+        yield* rb.submit("src")
+        yield* world.renders.hold("api")
+        yield* rb.give("api")
+        yield* asAgent(rb.engine.confirmValues(rb.target("src")))
+        return yield* body(rb)
+      }),
+    settings,
+  )
+
+describe("what a person presses while a Submit is open", () => {
+  for (const sender of SENDERS)
+    for (const ending of ENDINGS)
+      for (const pressed of PRESSED)
+        it(`${sender.name} ${ending.name}: ${pressed.name}`, () =>
+          rendersAgain(
+            pressed.blocks,
+            (rb) =>
+              Effect.gen(function* () {
+                const { press, written = Effect.succeed("") } = yield* pressed.ready(rb)
+                const submit = yield* openSubmit(rb, sender.origin, 1, ending)
+                const asking = yield* press(sender.follows)
+                const theirs = sender.origin === "person"
+                expect(asking.pollUnsafe() === undefined).toBe(theirs || pressed.rendering === true)
+                yield* endSubmit(rb, submit, ending)
+                const expected =
+                  theirs && ending !== THROUGH
+                    ? [unsubmitted("src"), [], pressed.untouched]
+                    : pressed.through
+                expect([yield* answer(asking), given(), yield* written]).toEqual(expected)
+              }),
+            pressed.settings,
+          ))
+})
+
+describe("a person's Run beside a second Submit of theirs that it doesn't name", () => {
+  const gen = step({ V_NAME: "{{ .outputs.src.Name }}", V_SLOW: "{{ .outputs.src.Slow }}" })
+  const NAMING: ReadonlyArray<readonly [string, Follows]> = [
+    ["names the first, which went through", [["src", 1]]],
+    ["names nothing", []],
+  ]
+  for (const [naming, follows] of NAMING)
+    for (const ending of [REFUSED, GIVEN_UP])
+      it(`${naming}: starts with the first's values when the second ${ending.name}`, () =>
+        test(page('<Give id="up" />', SRC_FROM_UP, gen), (rb) =>
+          Effect.gen(function* () {
+            yield* rb.give("g0")
+            yield* rb.set("src", { Name: "one" })
+            yield* rb.submit("src", 1)
+            yield* world.renders.hold("api")
+            yield* rb.give("api")
+            const second = yield* openSubmit(rb, "person", 2, ending)
+            const running = yield* rb.run(follows)
+            waiting(running)
+            yield* endSubmit(rb, second, ending)
+            expect([yield* answer(running), given()]).toEqual([
+              "Started",
+              [{ V_NAME: "one", V_SLOW: "API" }],
+            ])
+          }),
+        ))
+})
+
+describe("what an agent asks for while a Submit is open", () => {
+  const ASKED = [
+    { name: "a Run", blocks: [read("src")], through: ["Started", [{ V_NAME: "web" }]] },
+    { name: "a Submit of a form that reads it", blocks: [MID], through: ["Submitted", []] },
+  ]
+  for (const sender of ["agent", "person"] as const)
+    for (const ending of ENDINGS)
+      for (const asked of ASKED)
+        it(`${sender === "agent" ? "an agent's" : "the person's"} Submit ${ending.name}: ${asked.name}`, () =>
+          rendersAgain(asked.blocks, (rb) =>
+            Effect.gen(function* () {
+              if (rb.has("mid")) yield* asAgent(rb.engine.confirmValues(rb.target("mid")))
+              const submit = yield* openSubmit(rb, sender, 1, ending)
+              const asking = yield* asAgent(rb.has("mid") ? rb.submitting("mid", 2, []) : rb.run())
+              waiting(asking)
+              yield* endSubmit(rb, submit, ending)
+              expect([yield* answer(asking), given()]).toEqual(
+                ending === THROUGH ? asked.through : [unsubmitted("src"), []],
+              )
+            }),
+          ))
 })
