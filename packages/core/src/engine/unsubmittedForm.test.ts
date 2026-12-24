@@ -7,7 +7,7 @@ import {
   TaskFailed,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
-import { templateText } from "@runbooks/blocks-core/form"
+import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { Identity, ProviderConfig } from "../credential/provider.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { eventually } from "../test-utils/eventually.ts"
@@ -245,7 +245,7 @@ const opened = Effect.gen(function* () {
     target,
     status,
     start,
-    set: (block: string, values: Readonly<Record<string, string>>) =>
+    set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
       Effect.andThen(engine.setValues({ ...target(block), values }), settle),
     reset: (block: string) => Effect.andThen(engine.resetBlock(target(block)), settle),
     save: (runbook: ReadonlyArray<string>) =>
@@ -967,6 +967,134 @@ describe("a step that has run and reads a form changed and never submitted", () 
         expect(yield* rb.held("deploy")).toBeUndefined()
       }),
     ))
+})
+
+describe("a form changed back to what it showed", () => {
+  const config = (yaml: string) =>
+    `<Form id="config">\n\n\`\`\`yaml\n- name: V\n  ${yaml.replaceAll("\n", "\n  ")}\n\`\`\`\n\n</Form>`
+  const list = (start: string) => `type: list\ndefault: ${start}`
+  const map = (start: string) => `type: map\ndefault: ${start}`
+  const WHOLE = list("[80, 443]")
+  const SCHEMA = `${map("{web: {port: 80, tls: true}}")}\nschema: {port: int, tls: bool}`
+  const TUPLE = `${list('["a", 1, true]')}\nitems: {_tag: Tuple, schema: {"0": string, "1": int, "2": bool}}`
+  const NONE = "type: list"
+
+  const CASES: ReadonlyArray<readonly [string, string, FieldValue, "held" | "free"]> = [
+    ["a list of whole numbers", WHOLE, [80, "443"], "free"],
+    ["a map with a number", map("{min: 1}"), { min: "1" }, "free"],
+    ["a map with true", map("{on: true}"), { on: "true" }, "free"],
+    ["a list with a decimal", list("[1.5]"), ["1.5"], "free"],
+    ["a decimal written another way", list("[1.5]"), ["1.50"], "held"],
+    ["1.0, which is read and shown as 1", list("[1.0]"), ["1"], "free"],
+    ["1.0 typed where it shows 1", list("[1.0]"), ["1.0"], "held"],
+    ["text where the default is that text", list('["443"]'), ["443"], "free"],
+    ["an entry changed", WHOLE, [80, "444"], "held"],
+    ["one entry more", WHOLE, [80, 443, "8"], "held"],
+    ["one entry fewer", WHOLE, [80], "held"],
+    ["a list in another order", WHOLE, ["443", 80], "held"],
+    ["a map in another order", map("{a: 1, b: 2}"), { b: "2", a: "1" }, "free"],
+    ["a map with another key", map("{a: 1}"), { b: "1" }, "held"],
+    ["a map with one key more", map("{a: 1}"), { a: "1", b: "2" }, "held"],
+    ["a list in a map as the text it shows", map("{p: [1, 2]}"), { p: "[1,2]" }, "free"],
+    ["a list in a map with its numbers as text", map("{p: [1, 2]}"), { p: ["1", "2"] }, "held"],
+    ["an entry that is a map", SCHEMA, { web: { tls: "true", port: "80" } }, "free"],
+    ["a key changed in such an entry", SCHEMA, { web: { port: "81", tls: "true" } }, "held"],
+    ["a key left out of such an entry", SCHEMA, { web: { port: "80" } }, "held"],
+    ["an empty text as an entry", list('[""]'), [""], "free"],
+    ["an empty text added to an empty list", list("[]"), [""], "held"],
+    ["a list back to empty", list("[]"), [], "free"],
+    ["a list with no default back to empty", NONE, [], "free"],
+    ["a tuple", TUPLE, ["a", "1", "true"], "free"],
+    ["a tuple with an element changed", TUPLE, ["a", 2, true], "held"],
+    ["a sensitive list", `${list("[80]")}\nsensitive: true`, ["80"], "free"],
+  ]
+
+  it.each(CASES)("%s", (_, yaml, entered, outcome) =>
+    run(
+      [config(yaml), DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { V: entered })
+        expect(yield* rb.status("deploy")).toEqual(
+          outcome === "held" ? unsubmitted("config") : { _tag: "Idle" },
+        )
+      }),
+    ),
+  )
+
+  const BACK = [
+    ["a list", WHOLE, [80], [80, "443"], "V=[80,443]"],
+    ["a map", map("{min: 1}"), { min: "2" }, { min: "1" }, 'V={"min":1}'],
+    ["a map with true", map("{on: true}"), { on: "false" }, { on: "true" }, 'V={"on":true}'],
+  ] as const
+
+  it.each(BACK)(
+    "lets %s run with the values it started with, in a session opened again too",
+    async (_, yaml, other, back, given) => {
+      const database = memorySessionDatabase()
+      const runbook = [config(yaml), DEPLOY]
+      await run(
+        runbook,
+        Effect.gen(function* () {
+          const rb = yield* opened
+          yield* rb.set("config", { V: other })
+          expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+          yield* rb.set("config", { V: back })
+          expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+          expect((yield* rb.view("deploy")).actions).toContain("run")
+          yield* rb.engine.closeSession({ session: rb.session })
+        }),
+        { database },
+      )
+      await run(
+        runbook,
+        Effect.gen(function* () {
+          const rb = yield* opened
+          expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+          yield* rb.start("deploy")
+          expect(ran).toEqual([given])
+        }),
+        { database },
+      )
+    },
+  )
+
+  it("keeps the entries as they were sent through a Reload, as an edit", () =>
+    run(
+      [config(WHOLE), DEPLOY],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { V: [80, "443"] })
+        yield* rb.save([config(list("[22]")), DEPLOY])
+        expect(yield* rb.view("config")).toMatchObject({
+          fields: [{ value: { _tag: "Shown", value: [80, "443"] } }],
+        })
+      }),
+    ))
+
+  it.each([
+    ["the template is put back", "{{ .inputs.X }}", "free"],
+    ["what it showed is typed instead", ["80"], "held"],
+  ] as const)("a list whose default is a template, typed over: %s", (_, back, outcome) =>
+    run(
+      [
+        tag("Form", 'id="a"', [{ name: "X", type: "list", default: [80] }]),
+        tag("Form", 'id="config" inputsId="a"', [
+          { name: "V", type: "list", default: "{{ .inputs.X }}" },
+        ]),
+        DEPLOY,
+      ],
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("config", { V: ["1"] })
+        expect(yield* rb.status("deploy")).toEqual(unsubmitted("config"))
+        yield* rb.set("config", { V: back })
+        expect(yield* rb.status("deploy")).toEqual(
+          outcome === "held" ? unsubmitted("config") : { _tag: "Idle" },
+        )
+      }),
+    ),
+  )
 })
 
 describe("a step that reads a form with no Submit", () => {

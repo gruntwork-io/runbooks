@@ -706,14 +706,28 @@ export const isUntouched = (form: Form): boolean => form.every(isUnedited)
 const isEmptyAnswer = (field: Field, value: FieldValue | undefined): boolean =>
   value === undefined || sameValue(value, emptyValueOf(field.type))
 
+const entriesAsShown = (value: FieldValue | undefined): FieldValue | undefined => {
+  if (Array.isArray(value)) return value.map(templateText)
+  if (!Predicate.isObject(value)) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      Predicate.isObject(entry) ? entriesAsShown(entry)! : templateText(entry),
+    ]),
+  )
+}
+
+const showsAsAtStart = (entry: Entry): boolean =>
+  sameValue(entriesAsShown(revealed(entry)), entriesAsShown(startOf(entry.field)))
+
 export const isChanged = (form: Form, sources: FormSources): boolean => {
   const changed = form.filter(
     (entry) =>
-      !isUnedited(entry) &&
       !(
         entry.entered.size === 0 &&
-        isEmptyAnswer(entry.field, revealed(entry)) &&
-        isEmptyAnswer(entry.field, startOf(entry.field))
+        (showsAsAtStart(entry) ||
+          (isEmptyAnswer(entry.field, revealed(entry)) &&
+            isEmptyAnswer(entry.field, startOf(entry.field))))
       ),
   )
   if (changed.length === 0) return false
