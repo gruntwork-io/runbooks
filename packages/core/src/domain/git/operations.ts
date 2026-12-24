@@ -14,6 +14,7 @@ import { GitLabClient } from "../../services/GitLabClient.ts"
 import { SystemTrust } from "../../services/SystemTrust.ts"
 import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
 import type { SpawnError } from "../../errors/index.ts"
+import { isNoOrigin } from "./failure.ts"
 import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
 import { gitCredentialUsername } from "./url.ts"
 import { withTrustReread } from "../vcs/forge-failure.ts"
@@ -145,14 +146,11 @@ export const gitlabInstanceForRemoteUrl = (remoteUrl: string, purpose: string) =
   )
 }
 
-const isNoSuchRemote = (error: GitError | SpawnError) =>
-  error._tag === "GitError" && error.exitCode === 2
-
 const gitlabInstanceForRepo = (repoPath: string, purpose: string) =>
   Effect.gen(function* () {
     const gitClient = yield* GitClient
     const remoteUrl = yield* gitClient.getRemoteUrl(repoPath).pipe(
-      Effect.catchIf(isNoSuchRemote, () => Effect.succeed("")),
+      Effect.catchIf(isNoOrigin, () => Effect.succeed("")),
       Effect.mapError(
         whileAsking(
           "Runbooks could not read this repository's origin, so it sent the GitLab token nowhere.",

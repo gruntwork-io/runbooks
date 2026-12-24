@@ -27,6 +27,7 @@ import {
 } from "@runbooks/core/services/ProcessSpawner"
 import type { OutputLine, SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
+import { isNoOrigin } from "@runbooks/core/domain/git/failure"
 import { createPullRequest, deleteBranch } from "@runbooks/core/domain/git/operations"
 import {
   CHECK_IGNORE_DEADLINE_MS,
@@ -640,6 +641,37 @@ describe("a pull request from a repository with a commit git can't read", () => 
       "git rev-list --count refs/remotes/origin/main..HEAD -- failed:",
     )
     expect((failure as GitError).stderr).toContain(`Could not read ${lost}`)
+  })
+})
+
+describe("GitCliClientLive.getRemoteUrl (real repo)", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  const noOrigin = () =>
+    Effect.runPromise(
+      Effect.flatMap(GitClient, (client) => client.getRemoteUrl(repoPath)).pipe(
+        Effect.flip,
+        Effect.map(isNoOrigin),
+        Effect.provide(layer),
+      ),
+    )
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitorigin-"))
+    git(repoPath, "init")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("fails as no origin where there is none, and as something else where git can't read", async () => {
+    expect(await noOrigin()).toBe(true)
+
+    fs.writeFileSync(path.join(repoPath, ".git", "config"), "[broken\n")
+
+    expect(await noOrigin()).toBe(false)
   })
 })
 
