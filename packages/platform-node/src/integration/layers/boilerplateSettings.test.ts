@@ -269,7 +269,6 @@ const VARIABLES: ReadonlyArray<VariableCase> = [
     label: "a name of 5,000 digits, too large for a number",
     lines: [`- name: ${"1".repeat(5_000)}`, "  default: x"],
     valid: true,
-    form: false,
   },
   {
     label: "a name of 5,000 digits after a point",
