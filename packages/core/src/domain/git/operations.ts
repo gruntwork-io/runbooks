@@ -224,7 +224,7 @@ const adoptOpenRequest = (
       )
     if (Option.isNone(found))
       return yield* new PullRequestAlreadyOpen({ refusal, lookup: { _tag: "NotFound" } })
-    const noun = provider === "github" ? "pull request" : "merge request"
+    const noun = GIT_PROVIDER_FACTS[provider].request.lower
     const open = `A ${noun} from ${query.headBranch} is already open (${GIT_PROVIDER_FACTS[provider].sign}${found.value.number})`
     yield* makeReport(onProgress)(
       changed
@@ -317,7 +317,7 @@ const runGitSteps = (
         return yield* new GitError({
           command: "commit",
           stderr: alreadyPushedMessage(
-            provider === "github" ? "pull request" : "merge request",
+            GIT_PROVIDER_FACTS[provider].request.lower,
             current || "HEAD",
             params.baseBranch,
             params.headBranch,

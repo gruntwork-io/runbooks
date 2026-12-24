@@ -7,7 +7,7 @@ import { GitClient } from "@runbooks/core/services/GitClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { PullRequestState } from "@runbooks/core/services/ForgeClient"
-import { MAX_BRANCH_CHARS, NOUN } from "./fields.ts"
+import { MAX_BRANCH_CHARS } from "./fields.ts"
 import { PullRequestFindings } from "./findings.ts"
 import { locateIn, requestState } from "./lookup.ts"
 import { variableTokenFor } from "./origin.ts"
@@ -47,7 +47,7 @@ export const checkResumed = (
       .hasLocalBranch(folder, opened.branch)
       .pipe(Effect.orElseSucceed(() => true))
     const state = yield* stateOf(resumed, opened, folder)
-    const noun = NOUN[opened.provider]
+    const noun = GIT_PROVIDER_FACTS[opened.provider].request
     const number = `${noun.abbrev} ${GIT_PROVIDER_FACTS[opened.provider].sign}${opened.number}`
     const branch = namedWord(opened.branch, MAX_BRANCH_CHARS)
     const another = `Create another ${noun.abbrev} to open a new ${noun.lower}.`

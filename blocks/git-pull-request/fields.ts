@@ -1,11 +1,6 @@
+import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/providers"
 import { Redacted } from "effect"
 import type { TaskValues } from "@runbooks/blocks-core/contract"
-import type { GitProvider } from "@runbooks/core/domain/git/providers"
-
-export const NOUN = {
-  github: { abbrev: "PR", lower: "pull request", title: "Pull Request" },
-  gitlab: { abbrev: "MR", lower: "merge request", title: "Merge Request" },
-} as const
 
 export const fieldsFor = (abbrev: "PR" | "MR") =>
   ({
@@ -22,7 +17,8 @@ export const COMMIT_SECTION = "Customize commit"
 
 export const MAX_BRANCH_CHARS = 80
 
-export const formNoun = (provider: GitProvider | undefined) => NOUN[provider ?? "github"]
+export const formNoun = (provider: GitProvider | undefined) =>
+  GIT_PROVIDER_FACTS[provider ?? "github"].request
 
 export const textOf = (values: TaskValues, name: string): string => {
   const held = values.get(name)

@@ -64,16 +64,7 @@ import {
   tokenNames,
   variableTokenFor,
 } from "./origin.ts"
-import {
-  bodyOf,
-  fieldsFor,
-  formNoun,
-  isSet,
-  listOf,
-  MAX_BRANCH_CHARS,
-  NOUN,
-  textOf,
-} from "./fields.ts"
+import { bodyOf, fieldsFor, formNoun, isSet, listOf, MAX_BRANCH_CHARS, textOf } from "./fields.ts"
 
 const branchThere = (branch: string, current: string | undefined, noun: string): string => {
   const named = namedWord(branch, MAX_BRANCH_CHARS)
@@ -188,7 +179,7 @@ const credentialFor = (
 ) =>
   Effect.gen(function* () {
     const { name } = GIT_PROVIDER_FACTS[provider]
-    const noun = NOUN[provider].lower
+    const noun = GIT_PROVIDER_FACTS[provider].request.lower
     const credential = yield* credentialOf(provider, input, tokens, remoteUrl)
     if (credential === undefined)
       return yield* failed(
@@ -237,7 +228,7 @@ const refuseEndedRequest = (
     const state = yield* Effect.option(requestState(at, number))
     if (Option.isNone(state) || state.value === "open") return
     emit({ _tag: "Findings", findings: { ...earlier.value, ended: state.value } })
-    const noun = NOUN[provider]
+    const noun = GIT_PROVIDER_FACTS[provider].request
     return yield* failed(
       `${noun.abbrev} ${GIT_PROVIDER_FACTS[provider].sign}${number}, from ${namedWord(branch, MAX_BRANCH_CHARS)}, was ${state.value === "merged" ? "merged" : "closed without being merged"}, so Git Push can't add to it. Nothing was pushed. Empty Branch Name, or enter another, and run again.`,
     )
@@ -347,7 +338,7 @@ const notAdopted = (
   repository: string,
   secret: string,
 ): string => {
-  const { lower } = NOUN[provider]
+  const { lower } = GIT_PROVIDER_FACTS[provider].request
   const { lookup } = error
   const failure = lookup._tag === "Failed" ? reasonOf(lookup.error, secret) : ""
   const why =
@@ -368,7 +359,7 @@ const pullRequest = (
     const repo = repository.path
     const tokens = variablesTokens(input.env, input.envSources)
     const decided = yield* runProviderOf(p, input, tokens)
-    const named = decided === undefined ? formNoun(p.provider) : NOUN[decided]
+    const named = decided === undefined ? formNoun(p.provider) : GIT_PROVIDER_FACTS[decided].request
     const names = fieldsFor(formNoun(p.provider).abbrev)
     const { values } = input
 
@@ -406,7 +397,7 @@ const pullRequest = (
       )
     const provider =
       decided ?? (yield* providerByOrigin(tokens, remoteUrl).pipe(Effect.mapError(refusalFailed)))
-    const noun = NOUN[provider]
+    const noun = GIT_PROVIDER_FACTS[provider].request
     const credential = yield* credentialFor(provider, input, tokens, remoteUrl)
     const ownerRepo = yield* ownerRepoOf(provider, remoteUrl, credential.host).pipe(
       Effect.mapError(refusalFailed),

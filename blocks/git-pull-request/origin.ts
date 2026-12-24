@@ -26,7 +26,6 @@ import {
 } from "@runbooks/core/domain/git/token-host"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { GitPullRequestProps } from "./block.ts"
-import { NOUN } from "./fields.ts"
 
 export const TOKEN_VARIABLES = {
   github: { host: HOST_VARIABLE.github },
@@ -84,7 +83,7 @@ export const gitCredentialOf = (
     return Effect.fail(
       refusedFor(
         "otherProvider",
-        `\`gitAuthId\` names ${named.block}, which signs in to ${providerName(named.provider)}, but this block opens a ${NOUN[provider].lower} on ${name}. Name a block that signs in to ${name} in \`gitAuthId\`.`,
+        `\`gitAuthId\` names ${named.block}, which signs in to ${providerName(named.provider)}, but this block opens a ${GIT_PROVIDER_FACTS[provider].request.lower} on ${name}. Name a block that signs in to ${name} in \`gitAuthId\`.`,
         named.block,
       ),
     )
