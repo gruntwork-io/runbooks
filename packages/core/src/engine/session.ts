@@ -2956,6 +2956,9 @@ export interface Session {
 export interface SessionWorkShape {
   readonly decided: () => void
   readonly read: () => void
+  readonly evaluated: () => void
+  readonly derived: () => void
+  readonly listed: () => void
   readonly reloaded: (held: {
     readonly blocks: number
     readonly before: Readonly<Record<string, number>>
@@ -2964,7 +2967,14 @@ export interface SessionWorkShape {
 }
 
 export const SessionWork = Context.Reference<SessionWorkShape>("runbooks/engine/SessionWork", {
-  defaultValue: () => ({ decided: () => {}, read: () => {}, reloaded: () => {} }),
+  defaultValue: () => ({
+    decided: () => {},
+    read: () => {},
+    evaluated: () => {},
+    derived: () => {},
+    listed: () => {},
+    reloaded: () => {},
+  }),
 })
 
 const openSession = Effect.fnUntraced(function* (
@@ -3663,6 +3673,7 @@ const openSession = Effect.fnUntraced(function* (
     inOnePass(({ holds }) => {
       const known = holds.get(slot.index)
       if (known !== undefined) return known
+      tally.evaluated()
       const read = referenceReaderOf(slot, formReaderOf(slot.node.class))
       const lookup = lookupFrom(read)
       const found = slot.templates.flatMap(
@@ -3765,13 +3776,14 @@ const openSession = Effect.fnUntraced(function* (
     })
   }
 
-  const runningNow = (): ReadonlyArray<Run> =>
-    inOnePass(
-      (pass) =>
-        (pass.running ??= Array.from(records.values())
-          .flatMap(({ run }) => (run?.state._tag === "Running" ? [run] : []))
-          .sort((a, b) => a.slot.index - b.slot.index)),
-    )
+  const listRunning = (): ReadonlyArray<Run> => {
+    tally.listed()
+    return Array.from(records.values())
+      .flatMap(({ run }) => (run?.state._tag === "Running" ? [run] : []))
+      .sort((a, b) => a.slot.index - b.slot.index)
+  }
+
+  const runningNow = (): ReadonlyArray<Run> => inOnePass((pass) => (pass.running ??= listRunning()))
 
   const usersRunning = (target: Slot): ReadonlyArray<BlockId> =>
     runningNow().flatMap(({ slot }) =>
@@ -7045,6 +7057,7 @@ const openSession = Effect.fnUntraced(function* (
   const outputsInWorld = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
     inOnePass(({ published }) => {
       if (!published.has(slot.index)) {
+        tally.derived()
         published.set(slot.index, undefined)
         published.set(
           slot.index,

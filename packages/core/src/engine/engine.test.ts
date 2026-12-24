@@ -509,6 +509,48 @@ const openAndAsk = async (length: number, views = 0) => {
   return decided
 }
 
+type SessionCommands = Effect.Success<ReturnType<typeof commandsFor>>
+
+const tallied = async (
+  counted: "evaluated" | "derived" | "listed",
+  runbook: string,
+  before: (rb: SessionCommands) => Effect.Effect<unknown, unknown, Caller>,
+  steps: (rb: SessionCommands) => Effect.Effect<unknown, unknown, Caller>,
+) => {
+  let count = 0
+  return withEngine(
+    runbook,
+    { ok },
+    Effect.gen(function* () {
+      const rb = yield* commandsFor(yield* open)
+      yield* rb.trust
+      yield* before(rb)
+      count = 0
+      yield* steps(rb)
+      // Read here: closing the session does more of the counted work.
+      return count
+    }).pipe(
+      Effect.provideService(SessionWork, {
+        ...SessionWork.defaultValue(),
+        [counted]: () => {
+          count++
+        },
+      }),
+    ),
+  )
+}
+
+const resetAndViews = (block: string) => (rb: SessionCommands) =>
+  Effect.gen(function* () {
+    yield* rb.reset(block)
+    for (let i = 0; i < 3; i++) yield* rb.view
+  })
+
+const expectNoMoreAtTheLargerSize = (small: number, large: number) => {
+  expect(small).toBeGreaterThan(0)
+  expect(large).toBeLessThan(1.5 * small)
+}
+
 describe("Engine", () => {
   it("blocks every block of an untrusted session and refuses to run one", async () => {
     let calls = 0
@@ -616,6 +658,54 @@ describe("Engine", () => {
     let four = 0
     for (let i = 0; i < 4; i++) four += await openAndAsk(5, 5)
     expect((await openAndAsk(20, 5)) / four).toBeLessThan(2)
+  })
+
+  it("works out what holds a block once for all the blocks it reads, not once for each", async () => {
+    const reading = (read: number) =>
+      tallied(
+        "evaluated",
+        [
+          ...Array.from(
+            { length: 40 },
+            (_, k) => `<Run id="e${k}" command="emit" outputs={["x"]} />`,
+          ),
+          `<Run id="r" command="ok" env={{ ${Array.from(
+            { length: read },
+            (_, k) => `V${k}: "{{ .outputs.e${k}.x }}"`,
+          ).join(", ")} }} />`,
+        ].join("\n\n"),
+        () => Effect.void,
+        resetAndViews("e0"),
+      )
+    expectNoMoreAtTheLargerSize(await reading(5), await reading(40))
+  })
+
+  it("works out a form's outputs once for a run that reads many of them, not once for each", async () => {
+    const reading = (read: number) =>
+      tallied(
+        "derived",
+        [
+          withFields(
+            '<Form id="c">',
+            Array.from({ length: 40 }, (_, k) => [
+              `- name: f${k}`,
+              "  type: string",
+              "  default: a",
+            ]).flat(),
+          ),
+          `<Run id="r" command="ok" env={{ ${Array.from(
+            { length: read },
+            (_, k) => `V${k}: "{{ .outputs.c.f${k} }}"`,
+          ).join(", ")} }} />`,
+        ].join("\n\n"),
+        (rb) => rb.run("c"),
+        (rb) =>
+          Effect.gen(function* () {
+            expect((yield* rb.run("r"))._tag).toBe("Started")
+            yield* rb.wait("r")
+          }),
+      )
+    expectNoMoreAtTheLargerSize(await reading(5), await reading(40))
   })
 
   it("unblocks a task's dependents when it is done and blocks them again when it is reset", async () => {
@@ -2340,7 +2430,18 @@ describe("Engine exclusive runs", () => {
     )
   })
 
-  // SessionWork can't count each status's read of the running tasks, so the clock compares the fastest reset of two lengths: 7 to 11 times as slow where a reset costs the runbook's length, over 20 where it costs the square.
+  it("lists the running tasks once for all the blocks of a step, not once for each", async () => {
+    const resetting = (length: number) =>
+      tallied(
+        "listed",
+        Array.from({ length }, (_, k) => `<Run id="t${k}" command="ok" />`).join("\n\n"),
+        () => Effect.void,
+        resetAndViews("t0"),
+      )
+    expectNoMoreAtTheLargerSize(await resetting(5), await resetting(40))
+  })
+
+  // The tally misses work inside a listing or a status, so the clock compares the fastest reset of two lengths: 7 to 11 times as slow where a reset costs the runbook's length, over 20 where it costs the square.
   it("resets a task of a runbook eight times as long in about eight times the time, not sixty-four", async () => {
     const fastestReset = (length: number) => {
       const ids = Array.from({ length }, (_, k) => `r${k}`)
