@@ -281,5 +281,6 @@ describe("a preview whose worker fails", () => {
     )
     expect(exit).toEqual(Exit.succeed({ _tag: "Failed" }))
     expect(ended).toBe(true)
+    expect(PREVIEW_START_MILLIS).toBe(10_000)
   }, 20_000)
 })

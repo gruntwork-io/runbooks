@@ -1,5 +1,5 @@
 import { heapStats } from "bun:jsc"
-import { afterAll, beforeAll, describe, expect, it } from "bun:test"
+import { afterAll, beforeAll, describe, expect, it, jest } from "bun:test"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -10,7 +10,6 @@ import {
   collectOutput,
   MAX_WHOLE_LINE_CHARS,
   ProcessSpawner,
-  STOP_GRACE_MS,
 } from "@runbooks/core/services/ProcessSpawner"
 import {
   ChildProcessSpawnerLive,
@@ -43,6 +42,58 @@ class CountsWakes extends MixedScheduler {
   override shouldYield(...[fiber]: Parameters<MixedScheduler["shouldYield"]>) {
     if (fiber.currentOpCount === 1) this.wakes++
     return super.shouldYield(fiber)
+  }
+}
+
+const GRACE_MILLIS = 5_000
+const STEP_MILLIS = 100
+const MOST_CPU_MICROS = 10_000_000
+
+const turnOfTheLoop = () =>
+  new Promise<void>((resolve) => {
+    setImmediate(resolve)
+  })
+
+/** Waits for what a child does while this process's timers are fake, which leaves it no real time but the processor's. */
+async function untilInRealTime(holds: () => boolean) {
+  const began = process.cpuUsage()
+  while (!holds()) {
+    const { user, system } = process.cpuUsage(began)
+    if (user + system > MOST_CPU_MICROS) throw new Error("It did not happen.")
+    await turnOfTheLoop()
+  }
+}
+
+/** Runs `program`, which stops a process, on a clock that goes on by STEP_MILLIS a turn of the event loop from the stop's first signal, once `flooding`, to its second. */
+async function stopping<A>(program: Effect.Effect<A>, flooding: () => boolean) {
+  const kill = process.kill
+  const signals: Array<{ readonly signal: string | number | undefined; readonly at: number }> = []
+  jest.useFakeTimers()
+  process.kill = (pid, signal) => {
+    if (signal !== 0) signals.push({ signal, at: Date.now() })
+    return kill.call(process, pid, signal)
+  }
+  try {
+    let ended = 0
+    const running = Effect.runPromise(program).finally(() => {
+      ended = Date.now()
+    })
+    await untilInRealTime(() => signals.length > 0 && flooding())
+    const stopped = Date.now()
+    while (signals.length < 2) {
+      if (Date.now() - stopped > 2 * GRACE_MILLIS) throw new Error("It was never killed.")
+      jest.advanceTimersByTime(STEP_MILLIS)
+      await turnOfTheLoop()
+    }
+    const result = await running
+    return {
+      result,
+      signals: signals.map(({ signal, at }) => ({ signal, after: at - stopped })),
+      endedAfter: ended - stopped,
+    }
+  } finally {
+    process.kill = kill
+    jest.useRealTimers()
   }
 }
 
@@ -164,15 +215,29 @@ describe("the spawner, on real processes", () => {
   }, 5_000)
 
   it("does not wake while it waits on a process that prints nothing after its first line", async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-silent-"))
     const counting = new CountsWakes()
     let atFirstLine = 0
-    await run(
-      "echo started; sleep 1.5",
-      () => Effect.sync(() => void (atFirstLine = counting.wakes)),
-      counting,
-    )
-    expect(atFirstLine).toBeGreaterThan(0)
-    expect(counting.wakes - atFirstLine).toBeLessThan(10)
+    jest.useFakeTimers()
+    try {
+      const running = run(
+        `echo started; while [ ! -e '${folder}/end' ]; do sleep 0.01; done`,
+        () => Effect.sync(() => void (atFirstLine = counting.wakes)),
+        counting,
+      )
+      await untilInRealTime(() => atFirstLine > 0)
+      for (let millis = 0; millis < 1_500; millis += 10) {
+        jest.advanceTimersByTime(10)
+        await turnOfTheLoop()
+      }
+      const wakes = counting.wakes - atFirstLine
+      writeFileSync(path.join(folder, "end"), "")
+      expect(await running).toBe(0)
+      expect(wakes).toBeLessThan(10)
+    } finally {
+      jest.useRealTimers()
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 
   it("gives a line longer than the limit whole to collectOutput, so JSON on one line parses", async () => {
@@ -239,7 +304,7 @@ describe("the spawner, on real processes", () => {
     }
   }
 
-  it(`makes a child wait once its reader has ${PENDING_LIMIT} characters of lines yet to take, each line counting ${RECORD_COST} more, and not before`, async () => {
+  it.concurrent(`makes a child wait once its reader has ${PENDING_LIMIT} characters of lines yet to take, each line counting ${RECORD_COST} more, and not before`, async () => {
     // Each 1,000-character line counts 1,064: the pipes pause past 7,884 lines, and the OS's pipe and Bun's read hold about 1 MB more.
     const lines = (count: number) => `yes "$(printf "%01000d" 0)" | head -n ${count}`
     const held = await holding(
@@ -256,7 +321,7 @@ describe("the spawner, on real processes", () => {
     expect(held).toEqual({ seen: { below: true, past: false }, code: 0, end: true })
   }, 30_000)
 
-  it(`holds no more than ${PENDING_LIMIT / RECORD_COST} empty lines its reader has yet to take, so a child that prints 4 million waits for it`, async () => {
+  it.concurrent(`holds no more than ${PENDING_LIMIT / RECORD_COST} empty lines its reader has yet to take, so a child that prints 4 million waits for it`, async () => {
     // Past 131,072 empty lines the pipes pause, and the OS's pipe and Bun's read hold about a million more: 4 MB.
     const held = await holding(`yes '' | head -n 4000000; touch "$1/end"`, (mark) =>
       appears(mark("end"), 2_000),
@@ -298,10 +363,14 @@ describe("the spawner, on real processes", () => {
   }, 30_000)
 
   it.each([
-    ["it is read to a bound", "exec yes ''", true],
+    [
+      "it is read to a bound",
+      `trap '' TERM; echo $$ > "$1/pid"; touch "$1/flooding"; exec yes ''`,
+      true,
+    ],
     [
       "it is never read",
-      'trap \'trap "" TERM; exec yes ""\' TERM; while :; do sleep 0.1; done',
+      `trap 'trap "" TERM; yes "" | head -n 4000000; touch "$1/flooding"; exec sleep 60' TERM; echo $$ > "$1/pid"; while :; do sleep 0.1; done`,
       false,
     ],
   ] as const)(
@@ -309,25 +378,36 @@ describe("the spawner, on real processes", () => {
     async (_case, flood, read) => {
       const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-flood-"))
       const pidFile = path.join(folder, "pid")
+      const heapSize = () => {
+        Bun.gc(true)
+        return heapStats().heapSize
+      }
+      const before = heapSize()
+      let held = 0
       try {
-        const started = Date.now()
-        const failure = await Effect.runPromise(
+        const { result, signals, endedAfter } = await stopping(
           Effect.gen(function* () {
             const spawner = yield* ProcessSpawner
-            const proc = yield* spawner.spawn("/bin/bash", [
-              "-c",
-              `echo $$ > '${pidFile}'; trap '' TERM; ${flood}`,
-            ])
+            const proc = yield* spawner.spawn("/bin/bash", ["-c", flood, "bash", folder])
             if (read)
               return yield* Effect.flip(collectOutput(proc, 30_000, { chars: 1e9, lines: 10_000 }))
-            yield* Effect.promise(() => appears(pidFile, 10_000))
+            yield* Effect.promise(() => untilInRealTime(() => existsSync(pidFile)))
             return undefined
-          }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+          }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive), Effect.orDie),
+          () => {
+            if (!existsSync(path.join(folder, "flooding"))) return false
+            held = heapSize() - before
+            return true
+          },
         )
-        const took = Date.now() - started
-        expect(failure?._tag).toBe(read ? "OutputTooLarge" : undefined)
-        expect(took).toBeGreaterThanOrEqual(STOP_GRACE_MS)
-        expect(took).toBeLessThan(STOP_GRACE_MS + 2_500)
+        expect(result?._tag).toBe(read ? "OutputTooLarge" : undefined)
+        expect(signals).toEqual([
+          { signal: "SIGTERM", after: 0 },
+          { signal: "SIGKILL", after: GRACE_MILLIS },
+        ])
+        expect(endedAfter).toBe(GRACE_MILLIS)
+        // Held, 4 million lines take 168 MB.
+        expect(held).toBeLessThan(32 * 1024 ** 2)
         expect(await stopsWithin([Number(readFileSync(pidFile, "utf8"))], STOP_WAIT_MS)).toBe(true)
       } finally {
         rmSync(folder, { recursive: true, force: true })
@@ -518,7 +598,7 @@ describe("the spawner, on output that never pauses", () => {
   }
 
   for (const runtime of ["bun", "node"] as const) {
-    it(`lets timers fire and ends a process that never stops printing, under ${runtime}`, async () => {
+    it.concurrent(`lets timers fire and ends a process that never stops printing, under ${runtime}`, async () => {
       const report = await flooded(runtime)
       expect(report).toMatchObject({ timedOut: true, printed: true })
       expect(report.timerFires).toBeGreaterThan(5)

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { type ChildProcess, spawn, spawnSync } from "node:child_process"
 import {
   chmodSync,
@@ -26,15 +26,20 @@ const PROGRAMS_FIXTURE = path.resolve(import.meta.dirname, "../../../e2e/runbook
 
 let folder: ReturnType<typeof tempFolder>
 
-beforeEach(() => {
-  folder = tempFolder()
-})
+/** For a describe whose tests run one at a time, and so can share `folder`. */
+const eachInItsFolder = () => {
+  beforeEach(() => {
+    folder = tempFolder()
+  })
 
-afterEach(() => {
-  folder.remove()
-})
+  afterEach(() => {
+    folder.remove()
+  })
+}
 
 describe("runbooks test", () => {
+  eachInItsFolder()
+
   const runTest = (testFile?: string) => {
     const runbook = path.join(folder.path, "end-to-end")
     const home = path.join(folder.path, "home")
@@ -87,6 +92,8 @@ describe("runbooks test", () => {
 })
 
 describe("a TMPDIR runbooks can't make a folder in", () => {
+  eachInItsFolder()
+
   const CASES = [
     ["a file", "ENOTDIR", (at: string) => writeFileSync(at, "")],
     ["a folder that can't be written to", "EACCES", (at: string) => mkdirSync(at, 0o500)],
@@ -135,6 +142,8 @@ describe("a TMPDIR runbooks can't make a folder in", () => {
 })
 
 describe("the test binary has no open", () => {
+  eachInItsFolder()
+
   const runbooks = (...argv: string[]) =>
     spawnSync(process.execPath, [MAIN, ...argv], {
       cwd: folder.path,
@@ -177,6 +186,8 @@ describe("the test binary has no open", () => {
 })
 
 describe("stopping a command while it opens a runbook", () => {
+  eachInItsFolder()
+
   const FORM_TAG = ((registry: Registry) =>
     Object.keys(registry).find((name) => {
       const entry = registry[name]!
@@ -279,7 +290,15 @@ describe("stopping runbooks test", () => {
   const STOP_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/stop")
   const WRITERS = 8
 
+  const HOLDS_OUTPUT_OPEN = `#!/bin/bash
+set -m
+sleep 300 &
+echo $! >> "$SLEEPS_PIDS_FILE"
+wait
+`
+
   interface Run {
+    readonly at: string
     readonly cli: ChildProcess
     readonly pids: () => ReadonlyArray<number>
     readonly stdout: () => string
@@ -289,14 +308,15 @@ describe("stopping runbooks test", () => {
       | undefined
   }
 
-  let run: Run | undefined
+  const folders: Array<ReturnType<typeof tempFolder>> = []
+  const unfinished = new Set<Run>()
 
-  afterEach(() => {
-    if (run !== undefined) {
+  afterAll(() => {
+    for (const run of unfinished) {
       if (run.ended() === undefined) run.cli.kill("SIGKILL")
       for (const pid of run.pids().filter(alive)) process.kill(pid, "SIGKILL")
-      run = undefined
     }
+    for (const each of folders) each.remove()
   })
 
   function alive(pid: number): boolean {
@@ -314,15 +334,18 @@ describe("stopping runbooks test", () => {
   }
 
   async function start(
-    stop: "ends" | "ignored" | "outlived" | "written",
-    at = folder.path,
+    stop: "ends" | "ignored" | "outlived" | "held" | "written",
     under: ReadonlyArray<string> = [],
   ): Promise<Run> {
+    const own = tempFolder()
+    folders.push(own)
+    const at = own.path
     const runbook = path.join(at, "stop")
     const pidsFile = path.join(at, "pids")
     const home = path.join(at, "home")
     const tmp = path.join(at, "tmp")
     cpSync(STOP_FIXTURE, runbook, { recursive: true })
+    if (stop === "held") writeFileSync(path.join(runbook, "scripts/sleeps.sh"), HOLDS_OUTPUT_OPEN)
     mkdirSync(home)
     mkdirSync(tmp)
     let stdout = ""
@@ -349,16 +372,19 @@ describe("stopping runbooks test", () => {
       existsSync(pidsFile)
         ? readFileSync(pidsFile, "utf8").split("\n").filter(Boolean).map(Number)
         : []
-    run = {
+    const run: Run = {
+      at,
       cli,
       pids: readPids,
       stdout: () => stdout,
       stderr: () => stderr,
       ended: () => ended,
     }
+    unfinished.add(run)
     await eventually("the script and its processes to start", 30_000, () => {
       if (ended !== undefined) throw new Error(`runbooks test ended first:\n${stderr}`)
-      return readPids().length === { ends: 3, ignored: 3, outlived: 4, written: WRITERS + 1 }[stop]
+      const started = { ends: 3, ignored: 3, outlived: 4, held: 1, written: WRITERS + 1 }
+      return readPids().length === started[stop]
     })
     return run
   }
@@ -370,7 +396,9 @@ describe("stopping runbooks test", () => {
     await eventually("the script's processes to end", 5_000, () => !r.pids().some(alive)).catch(
       () => undefined,
     )
-    return { ...r.ended()!, exitedAt, survivors: r.pids().filter(alive) }
+    const survivors = r.pids().filter(alive)
+    if (survivors.length === 0) unfinished.delete(r)
+    return { ...r.ended()!, exitedAt, survivors }
   }
 
   const reportOf = (r: Run) => Schema.decodeUnknownSync(TestReport)(JSON.parse(r.stdout()))
@@ -404,20 +432,6 @@ describe("stopping runbooks test", () => {
     expect(reportOf(r).failure).toEqual({ _tag: "Cancelled" })
   }, 60_000)
 
-  it("stops as on Ctrl-C when its terminal closes, however many SIGHUPs come: the script's processes clean up, and nothing is left", async () => {
-    const r = await start("outlived")
-    r.cli.kill("SIGHUP")
-    const script = r.pids()[0]!
-    await eventually("the script to end", 10_000, () => !alive(script))
-    r.cli.kill("SIGHUP")
-    const { code, survivors } = await finish(r)
-    expect(readFileSync(path.join(folder.path, "cleaned"), "utf8")).toBe("cleaned\n")
-    expect(survivors).toEqual([])
-    expect(code).toBe(1)
-    expect(reportOf(r).failure).toEqual({ _tag: "Cancelled" })
-    expect(readdirSync(path.join(folder.path, "tmp"))).toEqual([])
-  }, 60_000)
-
   it("ends at once on Ctrl-C after its terminal closed", async () => {
     const r = await start("ignored")
     r.cli.kill("SIGHUP")
@@ -426,38 +440,6 @@ describe("stopping runbooks test", () => {
     const { code, survivors } = await finish(r)
     expect(survivors).toEqual([])
     expect(code).toBe(130)
-  }, 60_000)
-
-  it("goes on when its terminal closes if nohup started it, and still stops on the first SIGTERM", async () => {
-    const r = await start("ignored", folder.path, ["nohup"])
-    r.cli.kill("SIGHUP")
-    await Bun.sleep(100)
-    r.cli.kill("SIGTERM")
-    const { code, survivors } = await finish(r)
-    expect(survivors).toEqual([])
-    expect(code).toBe(1)
-    expect(r.stderr()).not.toContain("Stopped at once")
-    expect(reportOf(r).failure).toEqual({ _tag: "Cancelled" })
-  }, 60_000)
-
-  it("kills a script that ignores the stop once its grace is over, then exits 1", async () => {
-    const r = await start("ignored")
-    r.cli.kill("SIGINT")
-    const { code, survivors } = await finish(r)
-    expect(survivors).toEqual([])
-    expect(code).toBe(1)
-    expect(reportOf(r).failure).toEqual({ _tag: "Cancelled" })
-  }, 60_000)
-
-  it("gives processes that outlive the stopped script their grace, then kills what is left", async () => {
-    const r = await start("outlived")
-    const cleanedFile = path.join(folder.path, "cleaned")
-    r.cli.kill("SIGINT")
-    await eventually("runbooks test to exit", 30_000, () => r.ended() !== undefined)
-    expect(existsSync(cleanedFile) ? readFileSync(cleanedFile, "utf8") : "").toBe("cleaned\n")
-    const { code, survivors } = await finish(r)
-    expect(survivors).toEqual([])
-    expect(code).toBe(1)
   }, 60_000)
 
   it("ends the grace on a second Ctrl-C after the script has ended, killing the processes that outlived it", async () => {
@@ -476,14 +458,12 @@ describe("stopping runbooks test", () => {
 
   it("leaves no folder of its own on a second Ctrl-C while the script's processes still make folders in the case's, and exits 130", async () => {
     for (const round of [1, 2, 3, 4, 5]) {
-      const at = path.join(folder.path, String(round))
-      mkdirSync(at)
-      const r = await start("written", at)
+      const r = await start("written")
       r.cli.kill("SIGINT")
       await Bun.sleep(300)
       r.cli.kill("SIGINT")
       const { code, survivors } = await finish(r)
-      const left = readdirSync(path.join(at, "tmp"))
+      const left = readdirSync(path.join(r.at, "tmp"))
       expect({ round, code, survivors, left }).toEqual({
         round,
         code: 130,
@@ -509,11 +489,70 @@ describe("stopping runbooks test", () => {
       expect(r.stderr()).toContain("Stopped at once")
       expect(r.stdout()).toBe("")
       expect(ended.code).toBe(code)
-      expect(readdirSync(path.join(folder.path, "tmp"))).toEqual([])
+      expect(readdirSync(path.join(r.at, "tmp"))).toEqual([])
     }, 60_000)
+
+  it.concurrent("stops as on Ctrl-C when its terminal closes, however many SIGHUPs come: the script's processes clean up, and nothing is left", async () => {
+    const r = await start("outlived")
+    r.cli.kill("SIGHUP")
+    const script = r.pids()[0]!
+    await eventually("the script to end", 10_000, () => !alive(script))
+    r.cli.kill("SIGHUP")
+    const { code, survivors } = await finish(r)
+    expect(readFileSync(path.join(r.at, "cleaned"), "utf8")).toBe("cleaned\n")
+    expect(survivors).toEqual([])
+    expect(code).toBe(1)
+    expect(reportOf(r).failure).toEqual({ _tag: "Cancelled" })
+    expect(readdirSync(path.join(r.at, "tmp"))).toEqual([])
+  }, 60_000)
+
+  it.concurrent("goes on when its terminal closes if nohup started it, and still stops on the first SIGTERM", async () => {
+    const r = await start("ignored", ["nohup"])
+    r.cli.kill("SIGHUP")
+    await Bun.sleep(100)
+    r.cli.kill("SIGTERM")
+    const { code, survivors } = await finish(r)
+    expect(survivors).toEqual([])
+    expect(code).toBe(1)
+    expect(r.stderr()).not.toContain("Stopped at once")
+    expect(reportOf(r).failure).toEqual({ _tag: "Cancelled" })
+  }, 60_000)
+
+  it.concurrent("kills a script that ignores the stop once its grace is over, then exits 1", async () => {
+    const r = await start("ignored")
+    r.cli.kill("SIGINT")
+    const { code, survivors } = await finish(r)
+    expect(survivors).toEqual([])
+    expect(code).toBe(1)
+    expect(reportOf(r).failure).toEqual({ _tag: "Cancelled" })
+  }, 60_000)
+
+  it.concurrent("gives processes that outlive the stopped script their grace, then kills what is left", async () => {
+    const r = await start("outlived")
+    const cleanedFile = path.join(r.at, "cleaned")
+    r.cli.kill("SIGINT")
+    await eventually("runbooks test to exit", 30_000, () => r.ended() !== undefined)
+    expect(existsSync(cleanedFile) ? readFileSync(cleanedFile, "utf8") : "").toBe("cleaned\n")
+    const { code, survivors } = await finish(r)
+    expect(survivors).toEqual([])
+    expect(code).toBe(1)
+  }, 60_000)
+
+  it.concurrent("ends once the grace is over when a process in a group of its own holds the script's output open", async () => {
+    const r = await start("held")
+    const stopped = Date.now()
+    r.cli.kill("SIGINT")
+    await eventually("runbooks test to exit", STOP_GRACE_MS + 10_000, () => r.ended() !== undefined)
+    expect(r.ended()?.code).toBe(1)
+    expect(Date.now() - stopped).toBeGreaterThan(STOP_GRACE_MS - 100)
+    expect(r.stderr()).toContain("the running block was cancelled, and nothing after it ran")
+    expect(readdirSync(path.join(r.at, "tmp"))).toEqual([])
+  }, 60_000)
 })
 
 describe("stopping runbooks test at once, in the middle of a step", () => {
+  eachInItsFolder()
+
   const TESTDATA = path.resolve(import.meta.dirname, "../../../blocks")
   const started: Array<{ readonly cli: ChildProcess; readonly held: () => ReadonlyArray<number> }> =
     []
@@ -627,28 +666,6 @@ sleep 300
     }
   }, 60_000)
 
-  it("ends once the grace is over when a process in a group of its own holds the script's output open", async () => {
-    const run = launch("command/testdata/stop", folder.path, (runbook) =>
-      writeFileSync(
-        path.join(runbook, "scripts/sleeps.sh"),
-        `#!/bin/bash
-set -m
-sleep 300 &
-echo $! >> "$PIDS_FILE"
-wait
-`,
-      ),
-    )
-    await until("the process", () => run.held().length === 1)
-    const stopped = Date.now()
-    run.cli.kill("SIGINT")
-    const code = await Promise.race([run.exited, Bun.sleep(STOP_GRACE_MS + 10_000)])
-    expect(code).toBe(1)
-    expect(Date.now() - stopped).toBeGreaterThan(STOP_GRACE_MS - 100)
-    expect(run.stderr()).toContain("the running block was cancelled, and nothing after it ran")
-    expect(run.folders()).toEqual([])
-  }, 60_000)
-
   it("leaves no variables and no copy of a template when it is stopped while the template renders", async () => {
     const run = launch("template/testdata/generate", folder.path, (runbook) => {
       const loop = "{{ range until 3000 }}"
@@ -677,6 +694,8 @@ wait
 })
 
 describe("runbooks test in a terminal that is closed", () => {
+  eachInItsFolder()
+
   const FIXTURE_TO_STOP = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/stop")
 
   it("stops in order while a script writes to the terminal: its report says Cancelled, and no process and no folder is left", async () => {
