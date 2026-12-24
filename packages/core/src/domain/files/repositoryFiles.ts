@@ -6,7 +6,7 @@ import {
   type RepositoryFolder,
   type RepositoryInfo,
   RepositoryUnreadable,
-} from "../../engine/protocol.ts"
+} from "./shapes.ts"
 import { LIMITS } from "../../limits.ts"
 import type { GitError, SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"

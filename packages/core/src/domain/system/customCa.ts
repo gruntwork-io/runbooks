@@ -1,7 +1,7 @@
 import { X509Certificate } from "node:crypto"
 import { Context, Duration, Effect, Layer, Option, Ref, Stream } from "effect"
 import { errorMessage } from "../../errors/message.ts"
-import type { CaCertificateSummary, CustomCaView } from "../../engine/protocol.ts"
+import type { CaCertificateSummary, CustomCaView } from "./shapes.ts"
 import { SettingsStore } from "../../engine/settings.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { dedupePems } from "../tls/system-ca.ts"

@@ -4,7 +4,7 @@ import {
   type AppCommand,
   WINDOW_COMMANDS_HELD,
   type WindowCommand,
-} from "../../engine/protocol.ts"
+} from "./shapes.ts"
 
 export interface CommandRelay<C extends string> {
   readonly send: (command: C) => Effect.Effect<void>

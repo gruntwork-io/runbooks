@@ -1,5 +1,5 @@
 import { Context, Effect } from "effect"
-import type { LaunchNotice } from "../../engine/protocol.ts"
+import type { LaunchNotice } from "./shapes.ts"
 
 export class FirstLaunch extends Context.Service<
   FirstLaunch,

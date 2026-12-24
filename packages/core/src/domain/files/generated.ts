@@ -7,7 +7,7 @@ import {
   type GeneratedFiles,
   GeneratedFolderUnreadable,
   type GeneratedHash,
-} from "../../engine/protocol.ts"
+} from "./shapes.ts"
 import { LIMITS } from "../../limits.ts"
 import { FileSystem, type WalkEntry } from "../../services/FileSystem.ts"
 import { gitFolderPart } from "../git/git-folder.ts"

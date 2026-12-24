@@ -6,7 +6,7 @@ import {
   type GeneratedReview,
   type ReviewedFile,
   type ReviewLines,
-} from "../../engine/protocol.ts"
+} from "./shapes.ts"
 import { LIMITS } from "../../limits.ts"
 
 export interface Seen {
