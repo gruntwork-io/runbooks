@@ -3948,6 +3948,24 @@ describe("adopting a checkout", () => {
       return [end, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const
     })
 
+  it("says what git said where it can't list the files the clone lacks", async () => {
+    const [[end]] = await withSession(ADOPT, (s) => Effect.all([adopt(s)]), {
+      ...adoptable(),
+      checkouts: {
+        ...adoptable().checkouts,
+        infra: {
+          fails: {
+            "ls-files --deleted": { exit: 128, said: ["fatal: index file corrupt"] },
+          },
+        },
+      },
+    })
+    expect(messageOf(end)).toStartWith(
+      `Runbooks could not check that the clone of ${MINE} checked out every file`,
+    )
+    expect(messageOf(end)).toEndWith("git ls-files --deleted failed:\nfatal: index file corrupt")
+  })
+
   it("clones the checkout's commits into the folder with no network, then points the clone's origin at the checkout's, and gives a clone's outputs from Git URL", async () => {
     const asked: Array<string> = []
     const [[end, log], outputs, spawns, working] = await withSession(
@@ -5803,6 +5821,27 @@ describe("a resumed GitClone's check (checkResumed)", () => {
     return { found: Option.getOrUndefined(found), spawns: git.spawns }
   }
 
+  it("says the repository is gone only where git finds no checkout, not where git fails or refuses the folder", async () => {
+    const noticeFor = async (words: string) => {
+      const { found } = await checkOf(
+        FOLDER,
+        { folders: [FOLDER] },
+        {
+          checkouts: {
+            infra: { fails: { "rev-parse --show-toplevel": { exit: 128, said: [words] } } },
+          },
+        },
+      )
+      return found?._tag
+    }
+    for (const words of [
+      "fatal: bad boolean config value 'maybe' for 'core.ignorecase'",
+      "fatal: detected dubious ownership in repository at '/work/s-1/infra'",
+    ])
+      expect(await noticeFor(words), words).toBeUndefined()
+    expect(await noticeFor("fatal: not a git repository: /gone/.git/worktrees/infra")).toBe("Gone")
+  })
+
   const goneFor = (folder: string, why: string) => ({
     _tag: "Gone" as const,
     notice: {
@@ -6362,6 +6401,21 @@ describe("a git that fails in a GitClone", () => {
     expect(
       await seeding({ [read]: { exit: 2, said: ["error: No such remote 'origin'"] } }),
     ).toEndWith("/infra has no origin, so Runbooks pushed nothing.")
+  })
+
+  it("says what git said where it can't ask which branch the empty clone waits for", async () => {
+    const message = await seeding({ "branch --show-current": said(BAD_CONFIG) })
+    expect(message).toStartWith("git can't say which branch /")
+    expect(message).toEndWith(`git branch --show-current failed:\n${BAD_CONFIG}`)
+  })
+
+  it("shows git's words about a checkout it can't run git in with no token in them", async () => {
+    const { message } = await local(
+      { config: "unreadable", gitSays: `fatal: bad config value '${TOKEN}'` },
+      { GITHUB_TOKEN: TOKEN },
+    )
+    expect(message).toContain("git config --list failed there (exit 128): fatal: bad config value")
+    expect(message).not.toContain(TOKEN)
   })
 
   it("says what git said where an adoption can't read the checkout", async () => {
