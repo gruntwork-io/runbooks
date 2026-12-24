@@ -6173,7 +6173,7 @@ describe("a git that fails in a GitClone", () => {
   const BAD_CONFIG = "fatal: bad boolean config value 'maybe' for 'core.ignorecase'"
   const BAD_REMOTE = "fatal: bad boolean config value 'maybe' for 'remote.origin.prune'"
   const CORRUPT = `fatal: loose object ${"a".repeat(40)} (stored in .git/objects/aa/a) is corrupt`
-  const NO_START = "Runbooks could not start git. Install Git and try again."
+  const NO_START = /Runbooks could not start \S*git\. Install Git and try again\./
   const said = (...lines: ReadonlyArray<string>) => ({ exit: 128, said: lines })
 
   const local = (checkout: Checkout, env?: Record<string, string>, runbook = LOCAL) =>
@@ -6197,7 +6197,7 @@ describe("a git that fails in a GitClone", () => {
     expect((await local({ fails: { [TOP]: "floods" } })).message).toStartWith(
       `${ran}Runbooks stopped it: `,
     )
-    expect((await local({ fails: { [TOP]: "cannotStart" } })).message).toBe(NO_START)
+    expect((await local({ fails: { [TOP]: "cannotStart" } })).message).toMatch(NO_START)
   })
 
   it("says git didn't finish where the top folder takes too long", async () => {
@@ -6230,10 +6230,13 @@ describe("a git that fails in a GitClone", () => {
   })
 
   it("says what git said where it can't tell whether there is a commit, not that there is none", async () => {
-    const lead = "Runbooks could not ask git about infra-live."
+    const lead = "Runbooks could not ask git about /"
     const broken = await local({ fails: { [HEAD]: said("error: inflate: data", CORRUPT) } })
-    expect(broken.message).toBe(`${lead} git ${HEAD} failed:\nerror: inflate: data\n${CORRUPT}`)
-    expect((await local({ fails: { [HEAD]: "cannotStart" } })).message).toBe(NO_START)
+    expect(broken.message).toEndWith(
+      `/infra-live. git ${HEAD} failed:\nerror: inflate: data\n${CORRUPT}`,
+    )
+    expect(broken.message).toStartWith(lead)
+    expect((await local({ fails: { [HEAD]: "cannotStart" } })).message).toMatch(NO_START)
   })
 
   it("uses a checkout whose remote it can't read, and says in the log that the ids aren't given", async () => {
@@ -6268,6 +6271,13 @@ describe("a git that fails in a GitClone", () => {
     expect(Object.keys(outputs as object)).not.toContain("org_id")
     const line = log.find((l) => l.includes("org_id and repo_id are not given"))
     expect(line).toContain("GITHUB_TOKEN and GITLAB_TOKEN are both for github.com")
+  })
+
+  it("shows each line of git's words with no control or bidi character in it", async () => {
+    const words = ["fatal: bad value '\u001b[2J\u202e'", "Stopping at filesystem boundary."]
+    expect((await local({ fails: { [TOP]: said(...words) } })).message).toEndWith(
+      "failed:\nfatal: bad value '[2J'\nStopping at filesystem boundary.",
+    )
   })
 
   it("shows git's words with no token and no password of a URL in them", async () => {
@@ -6339,9 +6349,9 @@ describe("a git that fails in a GitClone", () => {
     expect(await seeding({ [read]: said(BAD_REMOTE) })).toEndWith(
       `so it pushed nothing. git ${read} failed:\n${BAD_REMOTE}`,
     )
-    expect(await seeding({ [read]: { exit: 2, said: ["error: No such remote 'origin'"] } })).toBe(
-      "infra has no origin, so Runbooks pushed nothing.",
-    )
+    expect(
+      await seeding({ [read]: { exit: 2, said: ["error: No such remote 'origin'"] } }),
+    ).toEndWith("/infra has no origin, so Runbooks pushed nothing.")
   })
 
   it("says what git said where an adoption can't read the checkout", async () => {
@@ -6363,11 +6373,11 @@ describe("a git that fails in a GitClone", () => {
     const keys =
       "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$"
     for (const [command, fault, words] of [
-      [keys, "floods", "Runbooks stopped it: "],
+      [keys, "floods", /config --get-regexp .* failed:\nRunbooks stopped it: /],
       [keys, "cannotStart", NO_START],
       [packs, said(BAD_CONFIG), `git ${packs} failed:\n${BAD_CONFIG}`],
       [urls, said(BAD_CONFIG), `git ${urls} failed:\n${BAD_CONFIG}`],
     ] as const)
-      expect(await adopting({ [command]: fault }), command).toContain(words)
+      expect(await adopting({ [command]: fault }), command).toMatch(words)
   })
 })

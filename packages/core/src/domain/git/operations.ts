@@ -80,7 +80,6 @@ export const whileAsking = (lead: string) => (error: GitError | SpawnError) =>
           : { exitCode: error.exitCode }),
       })
 
-/** For a person: what could not be read, then git's words, with no secret in them. */
 export const gitUnread =
   (lead: string, secrets: ReadonlyArray<string>) =>
   (error: GitError | SpawnError): string => {

@@ -21,7 +21,6 @@ interface GitSaid {
 export const isNoOrigin = (error: GitError | SpawnError): boolean =>
   error._tag === "GitError" && error.exitCode === 2
 
-/** Git's exit 128 is also a config it can't read, so only its words tell these apart. */
 export const isNoCheckout = ({ stderr }: Pick<GitSaid, "stderr">): boolean =>
   /^fatal: (?:not a git repository|this operation must be run in a work tree|cannot use bare repository )/im.test(
     stderr,

@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
+import { Effect, Option, Predicate, Redacted, Ref, Result, Stream } from "effect"
 import {
   type BlockId,
   type GitCredentialRef,
@@ -19,9 +19,17 @@ import {
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { labelInside } from "@runbooks/core/relative-path"
 import { redactSourceCredentials } from "@runbooks/core/remote-source"
-import { GIT_VERSION_CHECK } from "@runbooks/core/domain/git/env"
+import { GIT_VERSION_CHECK, stopped } from "@runbooks/core/domain/git/env"
 import { type AccessRefusal, accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
-import { ended, type GitFailure, gitFailureOf, lastLineOf } from "@runbooks/core/domain/git/failure"
+import {
+  ended,
+  type GitFailure,
+  gitFailureOf,
+  isNoCheckout,
+  isNoOrigin,
+  lastLineOf,
+} from "@runbooks/core/domain/git/failure"
+import { gitUnread } from "@runbooks/core/domain/git/operations"
 import { isGitHubHost, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { DEFAULT_GITLAB_HOST, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import {
@@ -52,13 +60,18 @@ import {
   shellWord,
 } from "@runbooks/core/domain/exec/blockEnv"
 import { deleteCheckoutInside, parentOf } from "@runbooks/core/domain/files/deleteInside"
-import type { GitError, SpawnError } from "@runbooks/core/errors"
+import { GitError, type SpawnError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient, type GitEnvironment } from "@runbooks/core/services/GitClient"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
-import { collectOutput, linesCut, wholeLines } from "@runbooks/core/services/ProcessSpawner"
+import {
+  collectOutput,
+  linesCut,
+  quoteLines,
+  wholeLines,
+} from "@runbooks/core/services/ProcessSpawner"
 import type { GitCloneReferenced } from "./block.ts"
 import { isCloneUrl } from "./cloneFolder.ts"
 import { FIELD, sourceOf, textOf } from "./fields.ts"
@@ -207,6 +220,53 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnvironment) =>
     }
   }).pipe(Effect.scoped)
 
+const gitRead = (command: string, args: ReadonlyArray<string>, env: GitEnvironment) =>
+  gitQuery(args, env).pipe(
+    Effect.catchTags({
+      TimeoutError: () =>
+        Effect.fail(
+          stopped(command, `It did not finish within ${QUERY_TIMEOUT_MS / 1000} seconds.`),
+        ),
+      OutputTooLarge: ({ message }) =>
+        Effect.fail(stopped(command, `Runbooks stopped it: ${message}.`)),
+    }),
+  )
+
+const saidBy = (stderr: ReadonlyArray<string>, secrets: ReadonlyArray<string>): string =>
+  quoteLines(stderr.map((line) => redactSecrets(line, secrets)))
+    .map((line) => quoted(line, undefined))
+    .join("\n")
+
+const gitAsked = (
+  args: ReadonlyArray<string>,
+  env: GitEnvironment,
+  secrets: ReadonlyArray<string>,
+  answers: ReadonlyArray<number> = [0],
+) => {
+  const command = `git ${(args[0] === "-C" ? args.slice(2) : args).join(" ")}`
+  return gitRead(command, args, env).pipe(
+    Effect.filterOrFail(
+      ({ exitCode }) => answers.includes(exitCode),
+      ({ exitCode, stderr }) =>
+        new GitError({
+          command,
+          exitCode,
+          stderr: saidBy(stderr, secrets) || `It ended with exit ${exitCode}.`,
+        }),
+    ),
+  )
+}
+
+const unread = (lead: string, secrets: ReadonlyArray<string>) => (error: GitError | SpawnError) =>
+  failed(gitUnread(lead, secrets)(error))
+
+const secretsOf = (
+  input: Pick<CloneInput, "env" | "envSources" | "gitCredential">,
+): ReadonlyArray<string> => [
+  ...variablesTokens(input.env, input.envSources).map((found) => Redacted.value(found.token)),
+  ...(input.gitCredential === undefined ? [] : [Redacted.value(input.gitCredential.token)]),
+]
+
 const listed = (args: ReadonlyArray<string>, env: GitEnvironment) =>
   Effect.gen(function* () {
     const proc = yield* (yield* GitClient).start(args, env)
@@ -228,10 +288,15 @@ const trackedFiles = (folder: string, env: GitEnvironment) =>
 const counted = (files: number | undefined): string =>
   files === undefined ? "" : `: ${files} ${files === 1 ? "file" : "files"}`
 
-const hasCommits = (folder: string, env: GitEnvironment) =>
-  gitQuery(["-C", folder, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], env).pipe(
+const hasCommits = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) =>
+  gitAsked(
+    ["-C", folder, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+    env,
+    secrets,
+    [0, 1],
+  ).pipe(
     Effect.map(({ exitCode }) => exitCode === 0),
-    Effect.mapError(() => failed(`Runbooks could not ask git about ${namedPath(folder)}.`)),
+    Effect.mapError(unread(`Runbooks could not ask git about ${namedPath(folder)}.`, secrets)),
   )
 
 const branchOf = (folder: string, env: GitEnvironment) =>
@@ -318,7 +383,13 @@ const githubIdsOf = (
     ? Effect.succeed([])
     : tokenFor(url, input, over).pipe(
         Effect.flatMap(({ auth }) => githubIds(url, auth)),
-        Effect.orElseSucceed((): ReadonlyArray<Event> => []),
+        Effect.catch((error) =>
+          Effect.succeed([
+            log(
+              `GitHub was not asked for the ids of this repository, so org_id and repo_id are not given. ${error.message}`,
+            ),
+          ]),
+        ),
       )
 
 type CloneAnswer = "seed" | "delete" | "use"
@@ -742,7 +813,7 @@ const clone = (
           (step) =>
             step.skipIfNoCommits
               ? Stream.unwrap(
-                  Effect.map(hasCommits(folder, env), (has) =>
+                  Effect.map(hasCommits(folder, env, secretsOf(input)), (has) =>
                     has
                       ? gitStep(step.args, env, "check out the repository", unsecret)
                       : Stream.empty,
@@ -791,7 +862,7 @@ const clone = (
         Effect.gen(function* () {
           const passed = adopted === undefined ? yield* passedBound(folder) : Option.none()
           if (Option.isSome(passed)) return yield* Effect.fail(passed.value)
-          if (!(yield* hasCommits(folder, env))) {
+          if (!(yield* hasCommits(folder, env, secretsOf(input)))) {
             if (adopted !== undefined) return yield* yield* noCommits(folder, env)
             yield* Ref.set(settled, true)
             return yield* yield* keptEmpty(folder, env)
@@ -862,17 +933,18 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
       return yield* failed(
         `Runbooks can't adopt ${namedPath(source)} into ${namedPath(folder)}: one is in the other, and a clone never deletes or writes anything in the checkout it adopts. Set Local Path to another folder.`,
       )
-    const env = yield* checkedOut(source, gitVariables(input.env), {
+    const secrets = secretsOf(input)
+    const env = yield* checkedOut(source, gitVariables(input.env), secrets, {
       written: source,
       where: "",
       notCheckout: "",
       notTop: "Set Adopt Checkout to its top folder.",
     })
-    if (yield* isPartialClone(source, env))
+    if (yield* isPartialClone(source, env, secrets))
       return yield* failed(
         `${namedPath(source)} is a partial clone, such as a sparse clone, that lacks files its commits name, and a clone of it would lack them too. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
       )
-    const remotes = yield* storedRemotes(source, env)
+    const remotes = yield* storedRemotes(source, env, secrets)
     const naming = remotes.filter((remote) => sameRepository(remote.url, url))
     const named = naming.find((remote) => remote.name === "origin") ?? naming[0]
     if (named === undefined) {
@@ -905,23 +977,26 @@ const overlaps = (a: string, b: string): boolean => {
 }
 
 /** Workaround: git without its May 2024 security fixes runs a partial clone's own `uploadpack` to lazy-fetch while cloning it, CVE-2024-32004 and CVE-2024-32465 (https://github.com/git/git/commit/7b70e9efb18c2cc3f219af399bd384c5801ba1d7). */
-const isPartialClone = (folder: string, env: GitEnvironment) =>
+const isPartialClone = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    if (yield* promisorConfig(folder, env)) return true
-    return yield* promisorPacks(folder, env)
+    if (yield* promisorConfig(folder, env, secrets)) return true
+    return yield* promisorPacks(folder, env, secrets)
   })
 
-const promisorConfig = (folder: string, env: GitEnvironment) =>
+const promisorConfig = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const keys = (args: ReadonlyArray<string>) =>
-      gitQuery(["-C", folder, "config", ...args], env).pipe(
-        Effect.mapError(() =>
-          failed(`Runbooks could not ask git about the config of ${namedPath(folder)}.`),
+      gitRead(`git config ${args.join(" ")}`, ["-C", folder, "config", ...args], env).pipe(
+        Effect.mapError(
+          unread(`Runbooks could not ask git about the config of ${namedPath(folder)}.`, secrets),
         ),
         Effect.flatMap(({ exitCode, stdout, stderr }) => {
           if (exitCode === 1) return Effect.succeed([])
           if (exitCode !== 0) {
-            const said = quoted(lastLineOf({ stderr: stderr.join("\n") }), undefined)
+            const said = quoted(
+              lastLineOf({ stderr: redactSecrets(stderr.join("\n"), secrets) }),
+              undefined,
+            )
             return Effect.fail(
               failed(
                 `git could not read the config of ${namedPath(folder)} (exit ${exitCode})${ended(said)}`,
@@ -940,16 +1015,16 @@ const promisorConfig = (folder: string, env: GitEnvironment) =>
     return promisors.some((line) => line.endsWith(" true"))
   })
 
-const promisorPacks = (folder: string, env: GitEnvironment) =>
+const promisorPacks = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const cant = `Runbooks could not look for a partial clone's packs in ${namedPath(folder)}`
-    const { exitCode, stdout } = yield* gitQuery(
+    const { stdout } = yield* gitAsked(
       ["-C", folder, "rev-parse", "--path-format=absolute", "--git-path", "objects/pack"],
       env,
-    ).pipe(Effect.mapError(() => failed(`${cant}: git could not say where they are.`)))
+      secrets,
+    ).pipe(Effect.mapError(unread(`${cant}.`, secrets)))
     const packs = stdout.find((line) => line !== "")
-    if (exitCode !== 0 || packs === undefined)
-      return yield* failed(`${cant}: git could not say where they are (exit ${exitCode}).`)
+    if (packs === undefined) return yield* failed(`${cant}: git could not say where they are.`)
     const fs = yield* FileSystem
     const names = yield* fs
       .readdir(packs)
@@ -975,14 +1050,51 @@ interface CheckoutWords {
   readonly notTop: string
 }
 
-const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
+const checkedOut = (
+  folder: string,
+  inherited: GitEnv,
+  secrets: ReadonlyArray<string>,
+  words: CheckoutWords,
+) =>
   Effect.gen(function* () {
-    const env = yield* checkoutEnv(folder, inherited, words)
-    if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
+    const env = yield* checkoutEnv(folder, inherited, secrets, words)
+    if (!(yield* hasCommits(folder, env, secrets))) return yield* yield* noCommits(folder, env)
     return env
   })
 
-const checkoutEnv = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
+const topOf = (
+  folder: string,
+  env: GitEnvironment,
+  secrets: ReadonlyArray<string>,
+  written: string,
+) =>
+  gitAsked(["-C", folder, "rev-parse", "--show-toplevel"], env, secrets).pipe(
+    Effect.map(({ stdout }) => stdout.find((l) => l !== "")),
+    Effect.catch((error) => {
+      if (error._tag === "GitError") {
+        if (isDubiousOwnership(gitFailureOf(error)))
+          return Effect.fail(
+            failed(
+              `${namedPath(written)} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
+            ),
+          )
+        if (isNoCheckout(error)) return Effect.succeed(undefined)
+      }
+      return Effect.fail(
+        unread(
+          `Runbooks could not ask git for the top folder of the checkout at ${namedPath(written)}.`,
+          secrets,
+        )(error),
+      )
+    }),
+  )
+
+const checkoutEnv = (
+  folder: string,
+  inherited: GitEnv,
+  secrets: ReadonlyArray<string>,
+  words: CheckoutWords,
+) =>
   Effect.gen(function* () {
     const { written } = words
     const fs = yield* FileSystem
@@ -1023,18 +1135,7 @@ const checkoutEnv = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
         }),
       )
     const real = yield* resolve(folder, cantRead)
-    const asked = yield* gitQuery(["-C", folder, "rev-parse", "--show-toplevel"], env).pipe(
-      Effect.orElseSucceed(() => undefined),
-    )
-    const top = asked?.exitCode === 0 ? asked.stdout.find((l) => l !== "") : undefined
-    if (
-      top === undefined &&
-      asked !== undefined &&
-      isDubiousOwnership(gitFailureOf({ stderr: asked.stderr.join("\n") }))
-    )
-      return yield* failed(
-        `${namedPath(written)} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
-      )
+    const top = yield* topOf(folder, env, secrets, written)
     if (top === undefined)
       return yield* failed(
         `${namedPath(written)} is not a git checkout: git finds no repository there.${words.notCheckout}`,
@@ -1051,31 +1152,41 @@ const checkoutEnv = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
     return env
   })
 
+const checkoutRemote = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const urlOf = (...named: ReadonlyArray<string>) =>
+      gitAsked(["-C", folder, "remote", "get-url", ...named], env, secrets).pipe(
+        Effect.map(({ stdout }) => stdout.join("\n")),
+        Effect.catchIf(isNoOrigin, () => Effect.succeed(undefined)),
+      )
+    const origin = yield* urlOf("origin")
+    if (origin !== undefined) return origin
+    const { stdout } = yield* gitAsked(["-C", folder, "remote"], env, secrets)
+    const first = stdout.find((l) => l !== "")
+    return first === undefined ? undefined : yield* urlOf("--", first)
+  })
+
 const checkout = (
   input: CloneInput,
 ): Stream.Stream<Event, TaskFailed, FileSystem | GitClient | GitHubClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const folder = input.paths.clone
-      const env = yield* checkedOut(folder, gitVariables(input.env), {
+      const secrets = secretsOf(input)
+      const env = yield* checkedOut(folder, gitVariables(input.env), secrets, {
         written: textOf(input.values, FIELD.localCheckout),
         where: ` in the session's working folder (${namedPath(folder)})`,
         notCheckout: "",
         notTop: "Set Local Checkout to the checkout's top folder.",
       })
-      const origin = yield* gitQuery(["-C", folder, "remote", "get-url", "origin"], env).pipe(
-        Effect.map(({ exitCode, stdout }) => (exitCode === 0 ? stdout.join("\n") : undefined)),
-        Effect.orElseSucceed(() => undefined),
-      )
-      const remote =
-        origin ??
-        (yield* Effect.gen(function* () {
-          const names = yield* gitQuery(["-C", folder, "remote"], env)
-          const first = names.stdout.find((l) => l !== "")
-          if (first === undefined) return undefined
-          const got = yield* gitQuery(["-C", folder, "remote", "get-url", "--", first], env)
-          return got.exitCode === 0 ? got.stdout.join("\n") : undefined
-        }).pipe(Effect.orElseSucceed(() => undefined)))
+      const read = yield* Effect.result(checkoutRemote(folder, env, secrets))
+      const remote = Result.getOrUndefined(read)
+      const unreadRemote = Result.isFailure(read)
+        ? gitUnread(
+            "Runbooks could not read this checkout's remote, so org_id and repo_id are not given, and repo_owner and repo_name are empty.",
+            secrets,
+          )(read.failure)
+        : undefined
       const files = yield* trackedFiles(folder, env)
       const branch = yield* branchCheckedOut(folder, env)
       const ids = yield* githubIdsOf(remote, input, "any")
@@ -1089,8 +1200,15 @@ const checkout = (
       }
       return Stream.fromIterable([
         log(
-          `Using the checkout at ${namedPath(folder)}${counted(files)}${shown === undefined ? ", which has no remote" : `, from ${shown}`}.`,
+          `Using the checkout at ${namedPath(folder)}${counted(files)}${
+            shown !== undefined
+              ? `, from ${shown}`
+              : unreadRemote === undefined
+                ? ", which has no remote"
+                : ""
+          }.`,
         ),
+        ...(unreadRemote?.split("\n").map(log) ?? []),
         ...outputEvents({ clone_path: folder, ...ownerAndName(remote) }),
         ...ids,
         ...branch,
@@ -1124,21 +1242,23 @@ const reachesRepository = (to: string, url: string): boolean => {
   )
 }
 
-const originElsewhere = (folder: string, url: string, env: GitEnvironment) =>
+const originElsewhere = (
+  folder: string,
+  url: string,
+  env: GitEnvironment,
+  secrets: ReadonlyArray<string>,
+) =>
   Effect.gen(function* () {
     const read = (args: ReadonlyArray<string>) =>
-      gitQuery(["-C", folder, "remote", "get-url", ...args, "origin"], env).pipe(
-        Effect.mapError(() =>
-          failed(`Runbooks could not ask git where origin of ${namedPath(folder)} is.`),
-        ),
-        Effect.flatMap(({ exitCode, stdout }) =>
-          exitCode === 0
-            ? Effect.succeed(stdout.filter((line) => line !== ""))
-            : Effect.fail(
-                failed(
-                  `git could not say where origin of ${namedPath(folder)} is (exit ${exitCode}), so Runbooks pushed nothing.`,
-                ),
-              ),
+      gitAsked(["-C", folder, "remote", "get-url", ...args, "origin"], env, secrets).pipe(
+        Effect.map(({ stdout }) => stdout.filter((line) => line !== "")),
+        Effect.mapError((error) =>
+          isNoOrigin(error)
+            ? failed(`${namedPath(folder)} has no origin, so Runbooks pushed nothing.`)
+            : unread(
+                `Runbooks could not ask git where origin of ${namedPath(folder)} is, so it pushed nothing.`,
+                secrets,
+              )(error),
         ),
       )
     const pushed = yield* read(["--push", "--all"])
@@ -1183,21 +1303,19 @@ const asGitUrl = (to: string): string | undefined => {
 }
 
 /** Not `git remote get-url`: it gives a URL as `insteadOf` rewrites it, maybe to a local path. */
-const storedRemotes = (folder: string, env: GitEnvironment) =>
-  gitQuery(
+const storedRemotes = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) =>
+  // git config exits 1 when no key matches: a checkout with no remote.
+  gitAsked(
     ["-C", folder, "config", "--local", "-z", "--get-regexp", "^remote\\..*\\.url$"],
     env,
+    secrets,
+    [0, 1],
   ).pipe(
-    Effect.mapError(() =>
-      failed(`Runbooks could not ask git about the remotes of ${namedPath(folder)}.`),
+    Effect.mapError(
+      unread(`Runbooks could not ask git about the remotes of ${namedPath(folder)}.`, secrets),
     ),
     Effect.flatMap(({ exitCode, stdout }) => {
-      // git config exits 1 when no key matches: a checkout with no remote.
       if (exitCode === 1) return Effect.succeed([])
-      if (exitCode !== 0)
-        return Effect.fail(
-          failed(`git could not read the remotes of ${namedPath(folder)} (exit ${exitCode}).`),
-        )
       return Effect.succeed(
         stdout
           .join("\n")
@@ -1227,13 +1345,14 @@ const useExisting = (
       const shown = stripUrlCredentials(url)
       const otherwise =
         "Choose Delete & Clone to clone in its place, or set Local Path to another folder."
-      const env = yield* checkedOut(folder, gitVariables(input.env), {
+      const secrets = secretsOf(input)
+      const env = yield* checkedOut(folder, gitVariables(input.env), secrets, {
         written: folder,
         where: ` in the session's working folder (${namedPath(folder)})`,
         notCheckout: ` ${otherwise}`,
         notTop: otherwise,
       })
-      const remotes = (yield* storedRemotes(folder, env)).map((remote) => remote.url)
+      const remotes = (yield* storedRemotes(folder, env, secrets)).map((remote) => remote.url)
       if (!remotes.some((remote) => sameRepository(remote, url))) {
         const found =
           remotes.length === 0
@@ -1345,17 +1464,20 @@ const seeded = (
       const shown = stripUrlCredentials(url)
       const otherwise =
         "Choose Delete & Clone to clone it again, or set Local Path to another folder."
-      const env = yield* checkoutEnv(folder, gitVariables(input.env), {
+      const secrets = secretsOf(input)
+      const env = yield* checkoutEnv(folder, gitVariables(input.env), secrets, {
         written: folder,
         where: ` in the session's working folder (${namedPath(folder)})`,
         notCheckout: ` ${otherwise}`,
         notTop: otherwise,
       })
-      if (yield* hasCommits(folder, env))
+      if (yield* hasCommits(folder, env, secrets))
         return yield* failed(
           `${namedPath(folder)} has commits now, so it has a branch to check out: Runbooks created none. Choose Use existing to use it, or Delete & Clone to clone it again.`,
         )
-      const origin = (yield* storedRemotes(folder, env)).find((remote) => remote.name === "origin")
+      const origin = (yield* storedRemotes(folder, env, secrets)).find(
+        (remote) => remote.name === "origin",
+      )
       if (origin === undefined || !sameRepository(origin.url, url))
         return yield* failed(
           `${namedPath(folder)} isn't a clone of ${shown}: ${origin === undefined ? "it has no origin" : `its origin is ${stripUrlCredentials(origin.url)}`}. Runbooks pushed nothing. ${otherwise}`,
@@ -1366,7 +1488,7 @@ const seeded = (
           `git can't say which branch ${namedPath(folder)} waits for, so Runbooks pushed nothing. ${otherwise}`,
         )
       const named = namedPath(branch)
-      const elsewhere = yield* originElsewhere(folder, url, env)
+      const elsewhere = yield* originElsewhere(folder, url, env, secrets)
       if (elsewhere !== undefined) {
         const to = quoted(stripUrlCredentials(elsewhere.to), undefined)
         const where = `${elsewhere.pushes ? `git would push ${named} to` : `git would fetch origin of ${namedPath(folder)} from`} ${to === "" ? "no URL" : to}, not ${shown}`
