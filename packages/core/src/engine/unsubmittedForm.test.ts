@@ -12,6 +12,7 @@ import type { Identity, ProviderConfig } from "../credential/provider.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { eventually } from "../test-utils/eventually.ts"
 import { heldRenders } from "../test-utils/heldRenders.ts"
+import { reachLoginBlock } from "../test-utils/probeBlocks.ts"
 import { settle } from "../test-utils/settle.ts"
 import {
   type ProviderCall,
@@ -26,7 +27,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { statusOf } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
-import { Caller, type EventPage, LIMITS } from "./protocol.ts"
+import { Caller, type EventPage, LIMITS, type RunResult, SubmitName } from "./protocol.ts"
 import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -77,6 +78,23 @@ const marks = defineTask({
   ...TOY_REGISTRY.Run,
   name: "Marks",
   scripts: { sources: () => ONLY_MARKS_DONE },
+})
+
+const asks = defineTask({
+  ...TOY_REGISTRY.Run,
+  name: "Asks",
+  question: {
+    choices: [{ key: "go", label: "Go", does: "It goes." }],
+    ask: () =>
+      Effect.succeed(
+        Option.some({
+          subject: "it",
+          heading: "Go?",
+          message: "It asks.",
+          choices: ["go" as const],
+        }),
+      ),
+  },
 })
 
 const emits = defineTask({
@@ -178,11 +196,15 @@ const run = <A, E>(
     formValues,
     boilerplate = makeTestBoilerplate(),
     calls = [],
+    cloud = provider,
+    confirmAgentRuns = false,
   }: {
     database?: ReturnType<typeof memorySessionDatabase>
     formValues?: "live"
     boilerplate?: ReturnType<typeof makeTestBoilerplate>
     calls?: ProviderCall[]
+    cloud?: (config: ProviderConfig) => ScriptedProvider
+    confirmAgentRuns?: boolean
   } = {},
 ): Promise<A> =>
   Effect.runPromise(
@@ -199,6 +221,8 @@ const run = <A, E>(
             Marks: marks,
             Emits: emits,
             Gives: gives,
+            Asks: asks,
+            ReachLogin: reachLoginBlock,
           },
           appVersion: "0.31.0",
           workingFolders: "/work",
@@ -207,8 +231,8 @@ const run = <A, E>(
           ...(formValues === undefined ? {} : { formValues }),
         }),
       ),
-      Effect.provide(testCredentialProviders({ cloud: provider }, calls)),
-      Effect.provide(testSettingsStore({ agentAccess: true, confirmAgentRuns: false })),
+      Effect.provide(testCredentialProviders({ cloud }, calls)),
+      Effect.provide(testSettingsStore({ agentAccess: true, confirmAgentRuns })),
       Effect.provide(boilerplate),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database })),
@@ -1663,4 +1687,467 @@ describe("a form whose condition hangs on what holds its reader", () => {
       )
     }
   })
+})
+
+const reach = {
+  gate: undefined as Deferred.Deferred<void> | undefined,
+  checked: 0,
+  status: "reachable" as "reachable" | "noAccess",
+}
+const reachable = (config: ProviderConfig): ScriptedProvider => {
+  const base = provider(config)
+  return {
+    ...base,
+    info: {
+      ...base.info,
+      levels: [{ name: "account", label: "Account", chosen: "afterSignIn", reach: true }],
+    },
+    detect: () => Effect.succeed(Option.some({ identity: WHO, source: "env" })),
+    targets: () => Effect.succeed([{ id: "111", name: "main" }]),
+    select: () => Effect.succeed(WHO),
+    reach: (_level, ids) =>
+      Effect.gen(function* () {
+        reach.checked += 1
+        if (reach.gate !== undefined) yield* Deferred.await(reach.gate)
+        return ids.map((id) => ({ id, name: id, status: reach.status }))
+      }),
+  }
+}
+
+const SIGN_IN = '<ReachLogin id="cloud" tenants={[{ role: "billing", id: "t1" }]} />'
+const SIGNED_IN = 'envFrom={[{ id: "cloud", tenants: ["billing"] }]}'
+const A = tag("Form", 'id="a"', [field("Name", "web"), field("Slow", "{{ .Name | upper }}")])
+const B = tag("Form", 'id="b"', [field("Region", "eu")])
+const step = (name: string, attributes = "") =>
+  `<${name} id="deploy" inputsId={["a", "b"]} ${attributes} />`
+/** An agent's run is refused for a form it reads and nobody submitted: it reads `b` through `near`. */
+const NEAR = tag("Form", 'id="near" inputsId="b"', [field("Region", "{{ .Base }}")])
+const AGENTS = [
+  A,
+  tag("Form", 'id="b"', [field("Base", "eu")]),
+  NEAR,
+  SIGN_IN,
+  `<Holds id="deploy" inputsId={["a", "near"]} ${SIGNED_IN} />`,
+]
+const read = (name: string) => `Name=${name} Slow=${name.toUpperCase()} Region=eu`
+const SUBMIT = SubmitName.make("00000000-0000-4000-8000-000000000001")
+
+const WAITS = {
+  "a sign-in's check": { check: true, render: false, submits: false, approval: false },
+  "a render": { check: false, render: true, submits: false, approval: false },
+  "a render and then a sign-in's check": {
+    check: true,
+    render: true,
+    submits: false,
+    approval: false,
+  },
+  "a Submit that the Run follows": { check: false, render: true, submits: true, approval: false },
+  "an approval's check": { check: true, render: false, submits: false, approval: true },
+}
+type Wait = (typeof WAITS)[keyof typeof WAITS]
+type Rb = Effect.Success<typeof opened>
+
+const forked = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+  Effect.tap(Effect.forkChild(command), () => settle)
+const answered = <E>(running: Fiber.Fiber<RunResult | undefined, E>) =>
+  Effect.map(Fiber.join(running), (result): unknown =>
+    result?._tag === "Refused" ? result.reason : (result?._tag ?? "Started"),
+  )
+const checkHeld = Effect.gen(function* () {
+  const gate = yield* Deferred.make<void>()
+  reach.gate = gate
+  return Effect.suspend(() => {
+    reach.gate = undefined
+    return Effect.andThen(Deferred.succeed(gate, undefined), settle)
+  })
+})
+const signedIn = (rb: Rb) =>
+  Effect.andThen(
+    rb.engine.actOnCredential({ ...rb.target("cloud"), action: { _tag: "Confirm" } }),
+    settle,
+  )
+
+const typed = (rb: Rb, wait: Wait, to = "us") =>
+  rb.set("b", wait.approval ? { Base: to } : { Region: to })
+/** An agent's run needs the values seen. */
+const reviewed = (rb: Rb) =>
+  Effect.forEach(["a", "near"], (form) => asAgent(rb.engine.confirmValues(rb.target(form))), {
+    discard: true,
+  })
+
+const waits = (
+  wait: Wait,
+  body: (
+    rb: Rb,
+    renders: ReturnType<typeof heldRenders>,
+  ) => Effect.Effect<
+    unknown,
+    unknown,
+    Engine | RunbookReloads | Caller | FileSystem | SettingsStore
+  >,
+  runbook: ReadonlyArray<string> = wait.approval
+    ? AGENTS
+    : [A, B, ...(wait.check ? [SIGN_IN, step("Holds", SIGNED_IN)] : [step("Holds")])],
+) => {
+  Object.assign(reach, { gate: undefined, checked: 0, status: "reachable" })
+  const renders = heldRenders()
+  return run(
+    runbook,
+    Effect.gen(function* () {
+      const rb = yield* opened
+      if (wait.check) yield* signedIn(rb)
+      yield* body(rb, renders)
+    }),
+    { boilerplate: renders.layer, cloud: reachable, confirmAgentRuns: wait.approval },
+  )
+}
+
+/** Sends a Run that waits; `rendered` and `checked` end what it waits for, in that order. */
+const pressed = (rb: Rb, renders: ReturnType<typeof heldRenders>, wait: Wait) =>
+  Effect.gen(function* () {
+    let approval: Extract<RunResult, { _tag: "AwaitingApproval" }> | undefined
+    if (!wait.submits) yield* rb.start("a")
+    if (wait.approval) {
+      yield* rb.start("near")
+      yield* reviewed(rb)
+      const asked = yield* asAgent(rb.engine.runBlock(rb.target("deploy")))
+      if (asked._tag !== "AwaitingApproval") return yield* Effect.die(JSON.stringify(asked))
+      approval = asked
+    }
+    const checked = wait.check ? yield* checkHeld : Effect.void
+    if (wait.render) {
+      yield* renders.hold("api")
+      yield* forked(rb.engine.setValues({ ...rb.target("a"), values: { Name: "api" } }))
+    }
+    if (wait.submits) yield* forked(rb.engine.runBlock({ ...rb.target("a"), submit: SUBMIT }))
+    const request: Effect.Effect<RunResult | undefined, unknown, Caller> =
+      approval !== undefined
+        ? rb.engine.resolveApproval({
+            session: rb.session,
+            approval: approval.approval,
+            approve: true,
+          })
+        : rb.engine.runBlock({
+            ...rb.target("deploy"),
+            ...(wait.submits ? { follows: [{ form: blockId("a"), submit: SUBMIT }] } : {}),
+          })
+    const running = yield* forked(request)
+    const rendered = wait.render ? Effect.andThen(renders.release("api"), settle) : Effect.void
+    return { running, rendered, checked, loaded: wait.render ? "api" : "web" }
+  })
+
+describe("a run that waits, while a form nobody submitted is typed in", () => {
+  for (const [name, wait] of Object.entries(WAITS)) {
+    it(`starts with what the form started with, after ${name}`, () =>
+      waits(wait, (rb, renders) =>
+        Effect.gen(function* () {
+          const { running, rendered, checked, loaded } = yield* pressed(rb, renders, wait)
+          expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+          yield* typed(rb, wait)
+          yield* rendered
+          if (wait.check)
+            expect([running.pollUnsafe(), ran, (yield* rb.view("deploy")).actions]).toEqual([
+              undefined,
+              [],
+              expect.arrayContaining(["cancel"]),
+            ])
+          yield* checked
+          expect([yield* answered(running), ran]).toEqual(["Started", [read(loaded)]])
+        }),
+      ))
+
+    it(`is refused for a form submitted before and typed in during ${name}`, () =>
+      waits(wait, (rb, renders) =>
+        Effect.gen(function* () {
+          yield* rb.start("b")
+          const { running, rendered, checked } = yield* pressed(rb, renders, wait)
+          yield* typed(rb, wait)
+          yield* rendered
+          yield* checked
+          expect([yield* answered(running), ran]).toEqual([{ _tag: "ValueChanged" }, []])
+        }),
+      ))
+
+    it(`is refused for a form typed in and submitted during ${name}`, () =>
+      waits(wait, (rb, renders) =>
+        Effect.gen(function* () {
+          const { running, rendered, checked } = yield* pressed(rb, renders, wait)
+          yield* typed(rb, wait)
+          yield* rb.start("b")
+          yield* rendered
+          yield* checked
+          expect([yield* answered(running), ran]).toEqual([{ _tag: "ValueChanged" }, []])
+        }),
+      ))
+
+    if (!wait.approval)
+      it(`is refused at once where the form was changed before the press, with ${name} ahead`, () =>
+        waits(wait, (rb, renders) =>
+          Effect.gen(function* () {
+            yield* typed(rb, wait)
+            const before = reach.checked
+            const { running, rendered, checked } = yield* pressed(rb, renders, wait)
+            expect([running.pollUnsafe()?._tag, reach.checked]).toEqual(["Success", before])
+            yield* typed(rb, wait, "eu")
+            yield* rendered
+            yield* checked
+            const holding = [{ _tag: "Unsubmitted", block: blockId("b") }]
+            // A form that still renders holds the step as well.
+            const by =
+              wait.render && !wait.submits ? [...waitsForValues("a").by, ...holding] : holding
+            expect([yield* answered(running), ran]).toEqual([{ _tag: "Blocked", by }, []])
+          }),
+        ))
+  }
+
+  it("writes accepted template changes behind a Submit", () => {
+    const wait = { check: false, render: true, submits: true, approval: false }
+    return waits(
+      wait,
+      (rb, renders) =>
+        Effect.gen(function* () {
+          const files = yield* FileSystem
+          const at = (name: string) => files.readFile(`/work/${rb.session}/generated/${name}.txt`)
+          yield* (yield* SettingsStore).change({ autoAccept: false })
+          yield* rb.start("config")
+          yield* rb.start("a")
+          yield* rb.start("write")
+          yield* renders.hold("api")
+          yield* forked(rb.engine.setValues({ ...rb.target("a"), values: { Name: "api" } }))
+          yield* rb.set("config", { Account: "prod" })
+          const drawn = yield* eventually(
+            Effect.option(rb.engine.getNextFiles(rb.target("write"))),
+            (now) => Option.exists(now, ({ total }) => total > 0),
+          )
+          const next = Option.getOrThrow(drawn)
+          yield* forked(rb.engine.runBlock({ ...rb.target("a"), submit: SUBMIT }))
+          const accepting = yield* forked(
+            rb.engine.acceptNextFiles({
+              ...rb.target("write"),
+              nextFilesVersion: next.version,
+              files: ["Account.txt"],
+              follows: [{ form: blockId("a"), submit: SUBMIT }],
+            }),
+          )
+          expect(accepting.pollUnsafe()).toBeUndefined()
+          yield* rb.set("b", { Region: "us" })
+          yield* renders.release("api")
+          expect(yield* answered(accepting)).toBe("Started")
+          yield* eventually(at("Account"), (text) => text === "prod")
+          expect(yield* at("Region")).toBe("eu")
+        }),
+      [
+        A,
+        B,
+        ACCOUNT,
+        '<When id="cond" of="a" key="Name" is={["web", "api"]}>\n\n<Writer id="write" inputsId={["config", "b"]} />\n\n</When>',
+      ],
+    )
+  })
+
+  for (const [ending, last] of [
+    ["is stopped", "Blocked"],
+    ["is refused by its sign-in's check", "Blocked"],
+    ["has run", "Done"],
+  ] as const)
+    it(`shows nothing of it until the run ${ending}`, () => {
+      const wait = WAITS["a sign-in's check"]
+      return waits(wait, (rb, renders) =>
+        Effect.gen(function* () {
+          yield* rb.start("a")
+          yield* rb.start("deploy")
+          ran.length = 0
+          const { running, checked } = yield* pressed(rb, renders, wait)
+          const shown = Effect.gen(function* () {
+            const view = yield* rb.view("deploy")
+            return [statusOf(view), view.actions, yield* rb.held("deploy")]
+          })
+          const before = yield* shown
+          yield* rb.told("deploy")
+          yield* rb.set("b", { Region: "us" })
+          expect([yield* shown, yield* rb.told("deploy")]).toEqual([before, []])
+          expect(yield* answered(yield* forked(rb.engine.runBlock(rb.target("deploy"))))).toEqual({
+            _tag: "AlreadyRunning",
+          })
+          if (ending === "is stopped") {
+            yield* rb.engine.cancelBlock(rb.target("deploy"))
+            yield* settle
+          }
+          if (ending === "is refused by its sign-in's check") reach.status = "noAccess"
+          yield* checked
+          yield* Fiber.join(running)
+          yield* settle
+          expect(ran).toEqual(last === "Done" ? [read("web")] : [])
+          expect(yield* rb.held("deploy")).toEqual([changedIn("b")])
+          expect((yield* rb.view("deploy")).actions).not.toContain("run")
+          expect(yield* rb.told("deploy")).not.toEqual([])
+        }),
+      )
+    })
+
+  for (const [ending, stops] of [
+    ["is stopped", true],
+    ["is refused", false],
+  ] as const)
+    it(`puts the hold back on a step that hasn't run when its run ${ending}`, () => {
+      const wait = WAITS["a render"]
+      return waits(wait, (rb, renders) =>
+        Effect.gen(function* () {
+          const { running, rendered } = yield* pressed(rb, renders, wait)
+          yield* rb.set("b", { Region: "us" })
+          yield* rb.told("deploy")
+          const second = yield* forked(rb.engine.runBlock(rb.target("deploy")))
+          expect(second.pollUnsafe()?._tag).toBe("Success")
+          if (stops) yield* rb.engine.cancelBlock(rb.target("deploy"))
+          else {
+            yield* rb.set("a", { Name: "other" })
+            yield* rendered
+          }
+          yield* Fiber.join(running)
+          yield* settle
+          yield* rendered
+          expect([yield* rb.status("deploy"), ran]).toEqual([unsubmitted("b"), []])
+          expect(yield* rb.told("deploy")).toContain("BlockStatusChanged")
+        }),
+      )
+    })
+
+  for (const submitted of [false, true])
+    it(`${submitted ? "renews" : "keeps"} the version of the next run that the window sends, for a form ${submitted ? "submitted before" : "nobody submitted"}`, () => {
+      const wait = WAITS["a sign-in's check"]
+      return waits(
+        wait,
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.start("a")
+            if (submitted) yield* rb.start("b")
+            const version = Effect.map(
+              rb.engine.getSession({ session: rb.session }),
+              (view) => view.shown.flatMap(({ nextRun }) => nextRun?.version ?? [])[0],
+            )
+            const shown = yield* version
+            expect(shown).toBeDefined()
+            const checked = yield* checkHeld
+            const running = yield* forked(
+              rb.engine.runBlock({ ...rb.target("deploy"), nextRunVersion: shown! }),
+            )
+            yield* typed(rb, wait)
+            if (submitted) yield* typed(rb, wait, "eu")
+            expect((yield* version) === shown).toBe(!submitted)
+            yield* checked
+            expect(yield* answered(running)).toEqual(
+              submitted ? { _tag: "NextRunChanged" } : "Started",
+            )
+          }),
+        [
+          A,
+          B,
+          SIGN_IN,
+          step("Script", `command="echo {{ .inputs.Region }} {{ .inputs.Name }}" ${SIGNED_IN}`),
+        ],
+      )
+    })
+
+  it("starts where a form that was hidden at the press shows with a change", () => {
+    const wait = WAITS["a sign-in's check"]
+    return waits(
+      wait,
+      (rb, renders) =>
+        Effect.gen(function* () {
+          yield* rb.start("c")
+          yield* rb.set("b", { Region: "us" })
+          yield* rb.set("c", { Show: "no" })
+          const { running, checked } = yield* pressed(rb, renders, wait)
+          yield* rb.set("c", { Show: "yes" })
+          yield* checked
+          expect([yield* answered(running), ran]).toEqual(["Started", [read("web")]])
+        }),
+      [
+        A,
+        tag("Form", 'id="c"', [field("Show", "yes")]),
+        `<When id="cond" of="c" key="Show" is={["yes"]}>\n\n${B}\n\n</When>`,
+        SIGN_IN,
+        step("Holds", SIGNED_IN),
+      ],
+    )
+  })
+
+  const CHAIN = [
+    ACCOUNT,
+    tag("Form", 'id="names" inputsId="config"', [field("Bucket", "{{ .Account }}-logs")]),
+    SIGN_IN,
+  ]
+  const chained = (
+    name: string,
+    wait: Wait,
+    body: (
+      rb: Rb,
+      checked: Effect.Effect<void>,
+    ) => Effect.Effect<unknown, unknown, Engine | Caller>,
+  ) =>
+    waits(
+      wait,
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.start("names")
+          yield* asAgent(rb.engine.confirmValues(rb.target("names")))
+          yield* body(rb, yield* checkHeld)
+        }),
+      [...CHAIN, `<${name} id="deploy" inputsId="names" ${SIGNED_IN} />`],
+    )
+
+  it("holds nothing against an agent's run for a form further up", () =>
+    chained("Holds", WAITS["a sign-in's check"], (rb, checked) =>
+      Effect.gen(function* () {
+        const running = yield* forked(asAgent(rb.engine.runBlock(rb.target("deploy"))))
+        yield* rb.set("config", { Account: "prod" })
+        yield* checked
+        expect([yield* answered(running), ran]).toEqual(["Started", ["Bucket=dev-logs"]])
+      }),
+    ))
+
+  it("asks no approval that the changed form would refuse", () =>
+    chained("Holds", WAITS["an approval's check"], (rb, checked) =>
+      Effect.gen(function* () {
+        const running = yield* forked(asAgent(rb.engine.runBlock(rb.target("deploy"))))
+        yield* rb.set("config", { Account: "prod" })
+        yield* checked
+        expect(yield* answered(running)).toEqual(unsubmitted("config"))
+      }),
+    ))
+
+  it("asks no question that the changed form would refuse the answer to", () =>
+    chained("Asks", WAITS["a sign-in's check"], (rb, checked) =>
+      Effect.gen(function* () {
+        const running = yield* forked(rb.engine.runBlock(rb.target("deploy")))
+        yield* rb.set("config", { Account: "prod" })
+        yield* checked
+        expect(yield* answered(running)).toEqual(unsubmitted("config"))
+      }),
+    ))
+
+  for (const meanwhile of [false, true])
+    it(`refuses an approval given after the change${meanwhile ? ", while another run waits" : ", which is withdrawn"}`, () => {
+      const wait = WAITS["an approval's check"]
+      return waits(wait, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.start("a")
+          yield* rb.start("near")
+          yield* reviewed(rb)
+          const asked = yield* asAgent(rb.engine.runBlock(rb.target("deploy")))
+          if (asked._tag !== "AwaitingApproval") return yield* Effect.die(JSON.stringify(asked))
+          const checked = yield* checkHeld
+          if (meanwhile) yield* forked(rb.engine.runBlock(rb.target("deploy")))
+          yield* typed(rb, wait)
+          const approve = rb.engine.resolveApproval({
+            session: rb.session,
+            approval: asked.approval,
+            approve: true,
+          })
+          if (meanwhile) expect(yield* approve).toEqual(refused(unsubmitted("b")))
+          else expect((yield* Effect.flip(approve))._tag).toBe("UnknownApproval")
+          yield* checked
+        }),
+      )
+    })
 })

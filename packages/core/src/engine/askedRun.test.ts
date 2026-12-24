@@ -494,10 +494,6 @@ interface Changed extends Case {
   /** For an agent's run, where its review keeps what `after` says changes. */
   readonly agentAfter?: Readonly<Record<string, unknown>>
   readonly repair?: (rb: Rb, route: Route) => Effect.Effect<unknown, unknown, any>
-  readonly personRefused?: {
-    readonly _tag: "Refused"
-    readonly reason: Readonly<Record<string, unknown>> & { readonly _tag: string }
-  }
   /** The change blocks the step too, so another refusal may say more. */
   readonly blocks?: true
   /** It takes the agent's review of the form, or the person's Submit, from the agent's run. */
@@ -686,10 +682,6 @@ const CHANGES: ReadonlyArray<Changed> = [
     change: (rb) => rb.reload({ ...byId, forms: [form("cfg", [["Name", "web"]])] }),
     // A Submit after the reload would put back what was submitted before it.
     repair: (rb, route) => (route === "person" ? rb.set("cfg", { Name: "web" }) : rb.run("cfg")),
-    personRefused: {
-      _tag: "Refused",
-      reason: { _tag: "Blocked", by: [{ _tag: "Unsubmitted", block: "cfg" }] },
-    },
     after: { V_NAME: "web" },
     // What an agent reviewed stays as entered, whatever the default becomes.
     agentAfter: { V_NAME: "api" },
@@ -745,9 +737,7 @@ const expectRefused = (found: unknown, change: Changed, route: Route, name: stri
       (answer.reason?._tag === "NeedsReview" || answer.reason?._tag === change.agentAlso))
   expect({ name, answer: saysMore ? "refused" : answer, ran: world.ran }).toEqual({
     name,
-    answer: saysMore
-      ? "refused"
-      : ((route === "person" ? change.personRefused : undefined) ?? VALUE_CHANGED),
+    answer: saysMore ? "refused" : VALUE_CHANGED,
     ran: [],
   })
 }

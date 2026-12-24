@@ -2598,6 +2598,7 @@ interface WaitingRun {
   readonly approval: ApprovalId | undefined
   approved: boolean
   readonly renderRefusal: Refusal | undefined
+  readonly unsubmitted: ReadonlyArray<Blocker>
   readonly stopped: Deferred.Deferred<StopAsked["action"]>
   /** The last sign-in stays until the request ends, checked or not. */
   checking: Arr.NonEmptyReadonlyArray<BlockId> | undefined
@@ -3627,12 +3628,13 @@ const openSession = Effect.fnUntraced(function* (
   const unsubmittedFor = (
     slot: Slot,
     origin: Origin,
+    held = unsubmittedReadBy(slot),
   ): Extract<Refusal, { readonly _tag: "Blocked" }> | undefined => {
     const neverSubmitted =
       origin === "agent" ? slot.reads.find(({ index }) => !submittedOrLive(index)) : undefined
     const by: ReadonlyArray<Blocker> =
       neverSubmitted === undefined
-        ? unsubmittedReadBy(slot)
+        ? held
         : [{ _tag: "WaitingFor", block: neverSubmitted.id, capability: "values" }]
     return Arr.isReadonlyArrayNonEmpty(by) ? { _tag: "Blocked", by } : undefined
   }
@@ -4027,11 +4029,11 @@ const openSession = Effect.fnUntraced(function* (
   const beginWait = (wait: WaitingRun): Effect.Effect<Effect.Effect<void> | undefined> =>
     Effect.suspend(() => {
       if (lostRefusal(wait) !== undefined) return Effect.succeed(undefined)
+      if (isSecondRun(wait) || wait.unsubmitted.length > 0) return Effect.succeed(undefined)
       const ahead = wait.follows.flatMap(({ submit }) =>
         submit === undefined || Deferred.isDoneUnsafe(submit.ended) ? [] : [submit.ended],
       )
-      if (isSecondRun(wait) || (ahead.length === 0 && wait.renderRefusal === undefined))
-        return beginCheck(wait)
+      if (ahead.length === 0 && wait.renderRefusal === undefined) return beginCheck(wait)
       const rendered = Effect.forEach(ahead, (ended) => Deferred.await(ended), {
         discard: true,
       }).pipe(
@@ -4179,6 +4181,7 @@ const openSession = Effect.fnUntraced(function* (
         const press = () => {
           const late = stillRendering(slot)
           return {
+            unsubmitted: unsubmittedReadBy(slot),
             asked:
               ifClass(slot.node, "task") !== undefined && Option.isSome(slot.runnable)
                 ? runPressOf(slot, slot.runnable.value)
@@ -4248,14 +4251,18 @@ const openSession = Effect.fnUntraced(function* (
         : Effect.succeed(found.length > 0)
     })
 
-  const waitsOf = (slot: Slot): ReadonlyArray<Blocker> => {
+  // A run that was let through keeps what it was pressed with: nothing typed since holds its step.
+  const unsubmittedHolding = (slot: Slot): ReadonlyArray<Blocker> =>
+    liveWaits(slot.id).some(({ unsubmitted }) => unsubmitted.length === 0)
+      ? []
+      : unsubmittedReadBy(slot)
+
+  const waitsOf = (slot: Slot, unsubmitted = unsubmittedHolding(slot)): ReadonlyArray<Blocker> => {
     const by = blockersOf(slot)
     const named = new Set(by.flatMap((blocker) => ("block" in blocker ? [blocker.block] : [])))
     return [
       ...by,
-      ...unsubmittedReadBy(slot).filter(
-        (blocker) => !("block" in blocker && named.has(blocker.block)),
-      ),
+      ...unsubmitted.filter((blocker) => !("block" in blocker && named.has(blocker.block))),
     ]
   }
 
@@ -4739,7 +4746,13 @@ const openSession = Effect.fnUntraced(function* (
   const movedPlaces = new Set<number>()
   const movePlace = (at: number) => {
     currentPass?.outputs.clear()
-    movedPlaces.add(at)
+    // While a Run that was let through waits, typing no step reads mustn't renew what it sends.
+    const unread =
+      !readsLive(at) &&
+      Array.from(waitingRuns).some(
+        (wait) => wait.asked !== undefined && wait.unsubmitted.length === 0 && isLive(wait),
+      )
+    if (!unread) movedPlaces.add(at)
     moves += 1
     for (const { fieldRenders } of records.values()) giveTimeAgain(fieldRenders)
   }
@@ -5137,15 +5150,17 @@ const openSession = Effect.fnUntraced(function* (
     slot: Slot,
     origin: Origin,
     nextRunVersion: NextRunVersion | undefined,
-    second: boolean,
+    wait: WaitingRun | undefined,
   ): Refusal | undefined => {
-    if (second || runAt(slot.index)?.state._tag === "Running") return { _tag: "AlreadyRunning" }
+    const pressed = wait?.unsubmitted ?? unsubmittedReadBy(slot)
+    if (wait?.second || runAt(slot.index)?.state._tag === "Running")
+      return { _tag: "AlreadyRunning" }
     if (inOnePass(() => hiddenAt(slot.index))) return { _tag: "Hidden" }
     if (keptDone(slot, statusOf(slot))) return { _tag: "AlreadyDone" }
     return (
-      notReady(slot, origin === "agent" ? blockersOf(slot) : undefined) ??
+      notReady(slot, origin === "agent" ? blockersOf(slot) : waitsOf(slot, pressed)) ??
       stillRendering(slot) ??
-      unsubmittedFor(slot, origin) ??
+      unsubmittedFor(slot, origin, pressed) ??
       reviewFor(slot, origin) ??
       nextRunChanged(slot, nextRunVersion)
     )
@@ -7855,7 +7870,7 @@ const openSession = Effect.fnUntraced(function* (
       keptDone(slot, status)
     )
       return undefined
-    const by = unsubmittedReadBy(slot)
+    const by = unsubmittedHolding(slot)
     return Arr.isReadonlyArrayNonEmpty(by) ? by : undefined
   }
 
@@ -8899,7 +8914,7 @@ const openSession = Effect.fnUntraced(function* (
               return { _tag: "Refused", reason: { _tag: "NotOffered", offered } } as const
             if (answer !== undefined && "ahead" in answer && repliesOnly(slot, answer.choice))
               return { _tag: "Refused", reason: { _tag: "ReplyOnly" } } as const
-            const reason = runRefusal(slot, origin, nextRunVersion, wait.second)
+            const reason = runRefusal(slot, origin, nextRunVersion, wait)
             if (reason !== undefined) return { _tag: "Refused", reason } as const
             const files = yield* nextFilesFor(slot, origin, nextFilesVersion)
             if (files?._tag === "Changed")
@@ -8916,6 +8931,12 @@ const openSession = Effect.fnUntraced(function* (
             if (origin === "agent" && !asks && files !== undefined && overwritesEdit(files.kept))
               return { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
             const asked = runAsked(slot, runnable, answer, files?.kept.version)
+            // What answers a question or an approval is a press of its own, which these hold.
+            const unsubmitted = unsubmittedFor(slot, origin)
+            const heldBack =
+              unsubmitted === undefined
+                ? undefined
+                : ({ _tag: "Refused", reason: unsubmitted } as const)
             if (trust._tag === "Trusted") {
               const verdict = questionVerdict(
                 yield* questionMet(slot, runnable, trust.runner),
@@ -8925,11 +8946,14 @@ const openSession = Effect.fnUntraced(function* (
               switch (verdict._tag) {
                 case "TooLong": {
                   if (asks)
-                    return yield* ask(slot, "run", {
-                      ...asked,
-                      answer: undefined,
-                      fails: verdict.fails,
-                    })
+                    return (
+                      heldBack ??
+                      (yield* ask(slot, "run", {
+                        ...asked,
+                        answer: undefined,
+                        fails: verdict.fails,
+                      }))
+                    )
                   const untaken = startRefusal(slot, runnable, wait.asked)
                   if (untaken !== undefined) return { _tag: "Refused", reason: untaken } as const
                   return yield* start(
@@ -8944,7 +8968,7 @@ const openSession = Effect.fnUntraced(function* (
                   )
                 }
                 case "Ask":
-                  return yield* askQuestion(slot, verdict.met, origin, asked)
+                  return heldBack ?? (yield* askQuestion(slot, verdict.met, origin, asked))
                 case "NotOffered":
                   return {
                     _tag: "Refused",
@@ -8962,7 +8986,7 @@ const openSession = Effect.fnUntraced(function* (
                   Function.absurd(verdict)
               }
             }
-            if (asks) return yield* ask(slot, "run", asked)
+            if (asks) return heldBack ?? (yield* ask(slot, "run", asked))
             const policy = yield* options.editedFiles
             const late = startRefusal(slot, runnable, wait.asked, files?.kept)
             if (late !== undefined) return { _tag: "Refused", reason: late } as const
@@ -9335,7 +9359,7 @@ const openSession = Effect.fnUntraced(function* (
                         slot,
                         "person",
                         held.approval.action === "run" ? held.approval.nextRunVersion : undefined,
-                        entered?.wait.second === true,
+                        entered?.wait,
                       ) ??
                       startRefusal(slot, asked.runnable, entered?.wait.asked) ??
                       (files?._tag === "Changed"
