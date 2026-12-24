@@ -238,7 +238,18 @@ describe("an untrusted session", () => {
           _tag: "Refused",
           reason: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] },
         }
-        expect(refused).toEqual([untrusted, untrusted, untrusted])
+        const changed: RunResult = {
+          _tag: "Refused",
+          reason: {
+            _tag: "Blocked",
+            by: [
+              { _tag: "Untrusted" },
+              { _tag: "Unsubmitted", block: blockId("config") },
+              { _tag: "Unsubmitted", block: blockId("vars") },
+            ],
+          },
+        }
+        expect(refused).toEqual([untrusted, untrusted, changed])
 
         yield* engine.trustSession({ session, hash: trust.hash })
         for (const block of ["git", "cloud"])

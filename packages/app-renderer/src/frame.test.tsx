@@ -532,7 +532,7 @@ describe("a block's frame", () => {
         ],
       }),
     )
-    expect(shown).toContain('<section class="block"')
+    expect(shown).toContain('<section class="block-frame"')
     expect(shown).toContain('<span class="block-title">Careful</span>')
     expect(shown).toContain('<p class="block-description">Read this.</p>')
     expect(shown).toContain("Line 3: the `type` prop of &lt;Example&gt;: unknown")
@@ -879,6 +879,12 @@ describe("a block's frame, as the engine has the block", () => {
     expect(Number(bar)).toBeGreaterThan(Number(frame))
   })
 
+  it("is styled by a class of its own: app.css has no rule for `block`, which is Tailwind's", () => {
+    expect(page(followingViews(), placed({ id: "deploy" }))).toContain('class="block-frame"')
+    const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
+    expect(css.match(/\.block(?![\w-]).*/g) ?? []).toEqual([])
+  })
+
   it("says nothing of its status while it is ready, or while a field it needs is empty: the field says that", () => {
     for (const status of [
       { _tag: "Idle" },
@@ -993,7 +999,7 @@ describe("a block's frame, as the engine has the block", () => {
     ['[data-status="Done"]', "text-success"],
     ['[data-status="Done"][data-outcome="warning"]', "text-warning"],
   ])("colours the status line of a block with %s as %s", (state, tone) => {
-    expect(appliedBy(`.block${state} > .block-status`).trim()).toBe(`@apply ${tone};`)
+    expect(appliedBy(`.block-frame${state} > .block-status`).trim()).toBe(`@apply ${tone};`)
   })
 
   it("says a block cancelled after a done run gives that run's outputs to the blocks that read it, and may have changed things", () => {
@@ -1282,6 +1288,78 @@ describe("a block's frame, as the engine has the block", () => {
     }
     const warned = { run: "run-1", offset: 0, total: 1, lines: [skipped] }
     expect(foot(template, done, { log: warned })?.querySelector(".block-logs")).not.toBeNull()
+  })
+
+  it("says which form's changes it waits for, and leads to the form", () => {
+    const unsubmitted = (block: string) => ({ _tag: "Unsubmitted", block })
+    const said = (by: ReadonlyArray<unknown>) => {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = page(
+        followingViews(view("deploy", { _tag: "Blocked", by })),
+        placed({ id: "deploy" }),
+        placed({ id: "config", class: "form" }),
+        placed({ id: "size", class: "form" }),
+        placed({ id: "owner", class: "form" }),
+      )
+      const waiting = box.querySelector("#runbook-block-deploy .block-blockers")
+      return {
+        lines: Array.from(waiting?.querySelectorAll("p, li") ?? [], (line) => line.textContent),
+        links: Array.from(waiting?.querySelectorAll("a") ?? [], (link) =>
+          link.getAttribute("href"),
+        ),
+      }
+    }
+
+    expect(said([unsubmitted("config")])).toEqual({
+      lines: ["config has changes that aren't submitted. Submit it first, or change it back."],
+      links: ["#runbook-block-config"],
+    })
+    expect(said([unsubmitted("config"), unsubmitted("size")])).toEqual({
+      lines: [
+        "These forms have changes that aren't submitted:",
+        "config",
+        "size",
+        "Submit them first, or change them back.",
+      ],
+      links: ["#runbook-block-config", "#runbook-block-size"],
+    })
+    expect(
+      said([{ _tag: "WaitingFor", block: "owner", capability: "values" }, unsubmitted("config")]),
+    ).toEqual({
+      lines: [
+        "Waiting for input values:",
+        "owner",
+        "Fill them in to run this block.",
+        "config has changes that aren't submitted. Submit it first, or change it back.",
+      ],
+      links: ["#runbook-block-owner", "#runbook-block-config"],
+    })
+  })
+
+  it.each([
+    ["is done", { _tag: "Done", outcome: "success" }],
+    ["has failed", { _tag: "Failed", error: { _tag: "TaskFailed", message: "why" } }],
+    ["was cancelled", { _tag: "Failed", error: { _tag: "TaskCancelled" } }],
+  ])("says once, under its status, which form a step that %s waits for", (_, status) => {
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(
+      followingViews(
+        view("deploy", status, { waitsForSubmit: [{ _tag: "Unsubmitted", block: "config" }] }),
+      ),
+      placed({ id: "deploy" }),
+      placed({ id: "config", class: "form" }),
+    )
+    const step = box.querySelector("#runbook-block-deploy")
+    const lines = Array.from(step?.querySelectorAll(".block-blockers p") ?? [])
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "config has changes that aren't submitted. Submit it first, or change it back.",
+    ])
+    expect(step?.querySelector(".block-blockers a")?.getAttribute("href")).toBe(
+      "#runbook-block-config",
+    )
+    const following = globalThis.Node.DOCUMENT_POSITION_FOLLOWING
+    const said = step?.querySelector(".block-status")
+    expect((said?.compareDocumentPosition(lines[0]!) ?? 0) & following).toBe(following)
   })
 
   it("says what a task waits for at its buttons, under its body", () => {
@@ -3369,7 +3447,7 @@ describe("a task's default view", () => {
         </FollowingContext>,
       )
       return Array.from(
-        globalThis.document.querySelectorAll<HTMLElement>(".block > .block-status"),
+        globalThis.document.querySelectorAll<HTMLElement>(".block-frame > .block-status"),
         (line) =>
           line.getAttribute("aria-live") === "polite" &&
           line.getAttribute("aria-hidden") === null &&
@@ -3574,18 +3652,18 @@ describe("a task's default view", () => {
       drawnWith({ log, plan: { summary: { units: [hostile], totals: counts({ add: 1 }) } } })
       const marks = [...document.querySelectorAll("mark.next-run-invisible")]
       expect(marks.map((mark) => mark.textContent)).toEqual(["U+202E"])
-      for (const mark of marks) expect(mark.closest(".block")).not.toBeNull()
+      for (const mark of marks) expect(mark.closest(".block-frame")).not.toBeNull()
     })
 
-    // app.css's `.block` draws a block's card, so Tailwind's `block` utility
-    // on a bar's segment would draw it as one: padded, bordered, tinted.
-    it("draws no part of its plan with the frame's `block` class", async () => {
+    it("draws no part of its plan with the class of a block's frame", async () => {
       drawn()
       await userEvent.setup().click(screen.getByRole("button", { name: /^live\/app: / }))
       const panel = document.querySelector('[data-testid="view-plan"]')
       expect(panel?.querySelectorAll("[role=img] *").length).toBeGreaterThan(0)
       expect(
-        [...(panel?.querySelectorAll(".block") ?? [])].map((part) => part.getAttribute("class")),
+        [...(panel?.querySelectorAll(".block-frame") ?? [])].map((part) =>
+          part.getAttribute("class"),
+        ),
       ).toEqual([])
     })
 
@@ -3626,11 +3704,11 @@ describe("a task's default view", () => {
   })
 
   it("gives every link to a block, a Waiting-for chip as an earlier run's, the chip's background over the prose's", () => {
-    expect(appliedBy(".block a.block-link")).toContain(" bg-warning-muted")
+    expect(appliedBy(".block-frame a.block-link")).toContain(" bg-warning-muted")
   })
 
   it("draws a task's buttons under a rule", () => {
-    expect(appliedBy('.block[data-class="task"] > .block-body > .block-actions')).toContain(
+    expect(appliedBy('.block-frame[data-class="task"] > .block-body > .block-actions')).toContain(
       " border-t ",
     )
   })
@@ -3638,17 +3716,17 @@ describe("a task's default view", () => {
   it("draws its outputs and its source's text on the panel's tint, in the panel's gray", () => {
     const applied = appliedBy
     for (const body of [
-      ".block .block-outputs-list",
-      ".block .block-outputs-head",
-      ".block .source-view-code",
+      ".block-frame .block-outputs-list",
+      ".block-frame .block-outputs-head",
+      ".block-frame .source-view-code",
     ]) {
       expect(applied(body)).toContain(" bg-panel ")
       expect(applied(body)).not.toContain("bg-muted")
     }
     for (const words of [
-      ".block .block-outputs dd",
+      ".block-frame .block-outputs dd",
       ".block-output-copy",
-      ".block .block-outputs-head",
+      ".block-frame .block-outputs-head",
     ]) {
       expect(applied(words)).toContain("text-panel-muted-foreground")
       expect(applied(words)).not.toContain("text-muted-foreground ")
@@ -4751,7 +4829,7 @@ describe("the window asking the engine for a block", () => {
             following.act(block, { _tag: "SetValues", values: { region: "e" } }),
             following.enter(block, { region: "eu" }),
             following.act(block, { _tag: "RunBlock" }),
-            following.resolve(block, Schema.decodeSync(ApprovalId)("a-1"), false),
+            following.resolve(block, Schema.decodeSync(ApprovalId)("a-1"), true),
           ]
           const all = yield* Effect.forkChild(Effect.all(asks, { concurrency: "unbounded" }))
           yield* Effect.sleep("50 millis")
@@ -6082,7 +6160,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     const off = shown(false)
     expect(off).not.toContain("data-completed")
     expect(off).not.toContain("block-mark")
-    expect(appliedBy('.block[data-status][data-completed="true"]')).toContain(
+    expect(appliedBy('.block-frame[data-status][data-completed="true"]')).toContain(
       "border-success/30 bg-success-muted",
     )
     const words = appliedBy('.block-mark[aria-pressed="true"]')

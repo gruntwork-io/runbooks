@@ -106,7 +106,6 @@ function FileText({ text }: { readonly text: string }) {
       aria-label="File text"
       className="m-0 overflow-x-auto rounded-[2px] border border-border bg-background px-0 py-[14px] font-mono text-[12px] leading-normal text-foreground"
     >
-      {/* Not the class `block`: app.css styles `.block` as a block's frame. */}
       <code className="flex min-w-max flex-col bg-transparent p-0 px-[1em] whitespace-pre">
         {lines.map((line, index) => (
           <span key={index} className="flex">

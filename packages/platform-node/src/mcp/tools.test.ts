@@ -224,6 +224,12 @@ const AGAIN_TEXT = [
 
 const NOTES = "/rb/notes.mdx"
 
+const HELD = "/rb/held.mdx"
+const HELD_TEXT = [
+  '<Form id="config">\n```yaml\n- name: region\n  type: string\n  default: us-east-1\n```\n</Form>',
+  '<Run id="greet" command="greet" inputsId="config" />',
+].join("\n\n")
+
 const HOSTILE = "/rb/hostile.mdx"
 const HOSTILE_SCRIPT = "/rb/scripts/hostile.sh"
 const HOSTILE_TEXT = [
@@ -624,6 +630,7 @@ const FILES = () =>
     {
       [RUNBOOK]: RUNBOOK_TEXT,
       [PLAIN]: "# Todo",
+      [HELD]: HELD_TEXT,
       [FINISHING]: '<Wrap id="done" />',
       [LEGIT]: LEGIT_TEXT,
       [GAUGES]: GAUGES_TEXT,
@@ -928,6 +935,28 @@ describe("the MCP tools", () => {
       const claimed = await call(mcp, "run_block", { session, block: "greet", origin: "person" })
       expect(claimed.isError).toBe(true)
       expect(claimed.text).toContain("origin")
+    })
+  })
+
+  it("offers no `submit` or `follows` in run_block, and refuses either as any key it doesn't name", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person(openTrusted)
+      const { tools } = await mcp.listTools()
+      const offered = propertyNames(tools.find((tool) => tool.name === "run_block")?.inputSchema)
+      expect(offered).toContain("block")
+      expect(offered).not.toContain("submit")
+      expect(offered).not.toContain("follows")
+      const name = "00000000-0000-4000-8000-000000000001"
+      const refusal = async (key: string, value: unknown) => {
+        const run = await call(mcp, "run_block", { session, block: "greet", [key]: value })
+        return [run.isError, run.structured, run.text.replaceAll(key, "KEY")]
+      }
+      const unknown = await refusal("nonsense", name)
+      expect(unknown[0]).toBe(true)
+      expect(await refusal("submit", name)).toEqual(unknown)
+      expect(await refusal("follows", [{ form: "greet", submit: name }])).toEqual(unknown)
+      const view = await call(mcp, "get_session", { session })
+      expect(view.text).not.toContain('"approval"')
     })
   })
 
@@ -1824,6 +1853,37 @@ describe("the MCP tools", () => {
       expect(toolOf("get_block")?.description).toContain(
         "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data past 524,288 characters as JSON with its marks, or 1,048,576 for forms' values; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`.",
       )
+    })
+  })
+
+  it("gives an agent in get_block the form a step that has run waits for, and refuses its run as before", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) =>
+        Effect.gen(function* () {
+          const held = yield* openTrusted(client, HELD)
+          yield* client.RunBlock({ session: held, block: blockId("greet") })
+          yield* client.WaitForBlock({ session: held, block: blockId("greet") })
+          yield* client.SetValues({
+            session: held,
+            block: blockId("config"),
+            values: { region: "eu" },
+          })
+          return held
+        }),
+      )
+      const at = { session, block: "greet" }
+      const shown = (await call(mcp, "get_block", at)).structured?.result
+      expect([shown.status, shown.waitsForSubmit]).toEqual([
+        { _tag: "Done", outcome: "success" },
+        [{ _tag: "Unsubmitted", block: "config" }],
+      ])
+      expect((await call(mcp, "run_block", at)).structured?.result).toEqual({
+        _tag: "Refused",
+        reason: {
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: "config", capability: "values" }],
+        },
+      })
     })
   })
 

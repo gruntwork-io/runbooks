@@ -58,6 +58,7 @@ import {
   type PlanView,
   type QuestionView,
   runNeedsInputOf,
+  waitingLineOf,
   type ShownView,
   describeShowCondition,
   statusOf,
@@ -82,6 +83,7 @@ import {
   formLocked,
   useBlockView,
   useFormLocked,
+  useHeldRun,
   useHidden,
   useInstructionMode,
   useNextFiles,
@@ -114,11 +116,11 @@ import { TrustAskedContext } from "./trustPrompt.tsx"
 import { UNSEEN } from "./unseen.ts"
 import type { SuggestAsk } from "./suggest.ts"
 import { useSlow } from "./useSlow.ts"
+import { need } from "./waitingWords.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
 type Blocker = Extract<BlockStatus, { readonly _tag: "Blocked" }>["by"][number]
-type Capability = Extract<Blocker, { readonly _tag: "WaitingFor" }>["capability"]
 type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
 type TaskLabels = NonNullable<ViewOf<"task">["labels"]>
 type TaskMessages = NonNullable<Extract<Configured, { readonly class: "task" }>["messages"]>
@@ -507,7 +509,7 @@ export function BlockFrame({
       : undefined
   return (
     <section
-      className={bare ? "block-bare" : "block"}
+      className={bare ? "block-bare" : "block-frame"}
       hidden={shown?.hidden === true && !instructionMode}
       aria-label={`<${block.tag}> block`}
       id={block.id === undefined ? undefined : frameId(block.id)}
@@ -911,24 +913,6 @@ function credentialFailure(
   )
 }
 
-function need(capability: Capability): string {
-  switch (capability) {
-    case "values":
-      return "to have its values"
-    case "run":
-    case "env":
-      return "to run successfully"
-    case "git-credential":
-      return "to sign in to Git"
-    case "repository":
-      return "to clone its repository"
-    default: {
-      const unhandled: never = capability
-      throw new Error(`The frame has no words for the capability ${String(unhandled)}.`)
-    }
-  }
-}
-
 function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runsAlone"]): string {
   switch (runsAlone) {
     case "running":
@@ -972,20 +956,38 @@ interface Waiting {
 
 type Cancel = (block: BlockView["block"]) => void
 
+function useHeldBehind(view: ViewOf<"task"> | undefined): ReadonlyArray<BlockId> | undefined {
+  const held = useHeldRun(view?.block)
+  const offered = view?.actions.includes("run") === true
+  const slow = useSlow(offered && held !== undefined)
+  return slow && offered ? held : undefined
+}
+
 function TaskWaits({
-  view: { status, checkingSignIns },
+  view,
+  heldBy = [],
   onPage,
   cancel,
 }: {
   readonly view: ViewOf<"task">
+  readonly heldBy: ReadonlyArray<BlockId> | undefined
   readonly onPage: ReadonlySet<string>
   readonly cancel: Cancel | undefined
 }) {
-  const slow = useSlow(checkingSignIns !== undefined)
+  const slow = useSlow(view.checkingSignIns !== undefined)
+  const by = waitingLineOf(view)
+  const added = heldBy
+    .filter(
+      (signIn) =>
+        !by.some(
+          (one) => one._tag === "WaitingFor" && one.block === signIn && one.capability === "env",
+        ),
+    )
+    .map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "env" }))
   return (
     <Blockers
-      by={status._tag === "Blocked" ? status.by : []}
-      checking={slow ? checkingSignIns : undefined}
+      by={[...by, ...added]}
+      checking={slow ? view.checkingSignIns : undefined}
       onPage={onPage}
       cancel={cancel}
     />
@@ -1020,6 +1022,7 @@ function Blockers({
   let untrusted = false
   const waiting: Waiting[] = []
   const values: Waiting[] = []
+  const unsubmitted: Array<BlockView["block"]> = []
   for (const blocker of by)
     switch (blocker._tag) {
       case "Untrusted":
@@ -1036,6 +1039,9 @@ function Blockers({
         else waiting.push({ key: `${block} ${capability}`, block, reason: need(capability) })
         break
       }
+      case "Unsubmitted":
+        unsubmitted.push(blocker.block)
+        break
       case "EmptyInput": {
         const { block, input } = blocker
         values.push({
@@ -1075,7 +1081,7 @@ function Blockers({
     }
   const asksForTrust = untrusted && asked
   const waits = waiting.length > 0 || checking.length > 0
-  if (!asksForTrust && values.length === 0 && !waits) return null
+  if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && !waits) return null
   const strip = (
     <div className="block-blockers">
       <AlertTriangle aria-hidden="true" />
@@ -1106,6 +1112,24 @@ function Blockers({
               ))}
             </ul>
             <p className="block-blockers-hint">Fill them in to run this block.</p>
+          </>
+        )}
+        {unsubmitted.length === 0 ? null : unsubmitted.length === 1 ? (
+          <p>
+            <BlockLink block={unsubmitted[0]!} onPage={onPage} />
+            {" has changes that aren't submitted. Submit it first, or change it back."}
+          </p>
+        ) : (
+          <>
+            <p>These forms have changes that aren't submitted:</p>
+            <ul>
+              {unsubmitted.map((block) => (
+                <li key={block}>
+                  <BlockLink block={block} onPage={onPage} />
+                </li>
+              ))}
+            </ul>
+            <p className="block-blockers-hint">Submit them first, or change them back.</p>
           </>
         )}
         {!waits ? null : (
@@ -1340,6 +1364,8 @@ function Body({
   const following = useContext(FollowingContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const sessionFolder = useSessionFolder()
+  const task = ifClass(view, "task")
+  const heldBy = useHeldBehind(task)
   const assetOf = (url: string) => assetUrl(url, session)
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
     <Blockers by={by} onPage={onPage} cancel={cancel} />
@@ -1379,7 +1405,6 @@ function Body({
       </div>
     )
   const form = ifClass(view, "form")
-  const task = ifClass(view, "task")
   const ownFields = form?.fields ?? task?.fields
   const findings = task?.findings ?? foldedFor
   const own =
@@ -1417,10 +1442,17 @@ function Body({
             {fields}
             {nextRun}
             <TaskView
-              view={task}
+              view={
+                task === undefined || heldBy === undefined
+                  ? task
+                  : {
+                      ...task,
+                      actions: [...task.actions.filter((action) => action !== "run"), "cancel"],
+                    }
+              }
               blockers={
                 task === undefined ? null : (
-                  <TaskWaits view={task} onPage={onPage} cancel={cancel} />
+                  <TaskWaits view={task} heldBy={heldBy} onPage={onPage} cancel={cancel} />
                 )
               }
               row={

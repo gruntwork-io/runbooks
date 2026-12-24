@@ -2,7 +2,7 @@
 import { Effect, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, type RunEnv } from "@runbooks/blocks-core/contract"
 import { FileSystem } from "../services/FileSystem.ts"
-import { TOY_REGISTRY } from "./toyRegistry.ts"
+import { TOY_REGISTRY, ToyField, toyFormSpec } from "./toyRegistry.ts"
 
 export const textOf = (value: unknown): string =>
   typeof value === "string" ? value : JSON.stringify(value)
@@ -41,6 +41,22 @@ export const stepBlock = (noted: ReturnType<typeof recording>) =>
     references: { repository: "repository" },
     effects: ["process"],
     outputs: () => ({}),
+    run: (p, input) => noted(input.env, p.tag),
+    instruction: () => [],
+  })
+
+/** A step with fields of its own. */
+export const ownBlock = (noted: ReturnType<typeof recording>) =>
+  defineTask({
+    name: "Own",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ ...PROBE_PROPS, variables: Schema.Array(ToyField) }),
+    children: { kind: "yaml", prop: "variables" },
+    references: { repository: "repository" },
+    effects: ["process"],
+    outputs: () => ({}),
+    fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
     run: (p, input) => noted(input.env, p.tag),
     instruction: () => [],
   })

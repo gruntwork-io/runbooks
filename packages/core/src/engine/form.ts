@@ -701,6 +701,60 @@ const isAtStart = (entry: Entry): boolean => sameValue(revealed(entry), startOf(
 
 const isUnedited = (entry: Entry): boolean => entry.entered.size === 0 && isAtStart(entry)
 
+export const isUntouched = (form: Form): boolean => form.every(isUnedited)
+
+const isEmptyAnswer = (field: Field, value: FieldValue | undefined): boolean =>
+  value === undefined || sameValue(value, emptyValueOf(field.type))
+
+const entriesAsShown = (value: FieldValue | undefined): FieldValue | undefined => {
+  if (Array.isArray(value)) return value.map(templateText)
+  if (!Predicate.isObject(value)) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      Predicate.isObject(entry) ? entriesAsShown(entry)! : templateText(entry),
+    ]),
+  )
+}
+
+const showsAsAtStart = (entry: Entry): boolean =>
+  sameValue(entriesAsShown(revealed(entry)), entriesAsShown(startOf(entry.field)))
+
+export const isChanged = (form: Form, sources: FormSources): boolean => {
+  const changed = form.filter(
+    (entry) =>
+      !(
+        entry.entered.size === 0 &&
+        (showsAsAtStart(entry) ||
+          (isEmptyAnswer(entry.field, revealed(entry)) &&
+            isEmptyAnswer(entry.field, startOf(entry.field))))
+      ),
+  )
+  if (changed.length === 0) return false
+  const asked = new Set(
+    check(form, sources).flatMap((checked) => (checked.asked ? [checked.field.name] : [])),
+  )
+  return changed.some(({ field }) => asked.has(field.name))
+}
+
+export const namesReadElsewhere = (form: Form): ReadonlySet<string> => {
+  const own = new Set(form.map(({ field }) => field.name))
+  return new Set(
+    form
+      .flatMap((entry) => {
+        switch (holdsOf(entry)) {
+          case "default":
+            return namesRead(entry.field.default!)
+          case "typed":
+            return namesRead(reveal(entry.value!))
+          case undefined:
+            return []
+        }
+      })
+      .filter((name) => !own.has(name)),
+  )
+}
+
 export function savedValuesOf(form: Form): SavedValues {
   const kept = form.filter(({ field }) => !field.locked && !field.hidden)
   const unedited = kept.filter(isUnedited).map(({ field }) => field.name)

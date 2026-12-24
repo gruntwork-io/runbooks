@@ -247,6 +247,8 @@ import {
   type ReloadFilesResult,
   type ReloadHeld,
   type ResolveResult,
+  type Follows,
+  type SubmitName,
   type RunbookOnDisk,
   type RunResult,
   type SessionId,
@@ -287,8 +289,11 @@ import {
   readByForm,
   sameEntered,
   linkedFieldsOf,
+  isChanged,
   isReadable,
   isReadOnly,
+  isUntouched,
+  namesReadElsewhere,
   optionsWaitFor,
   fieldsReading,
   namesSecret,
@@ -858,10 +863,15 @@ const keptForm = ({ now, start, submit }: BlockForm, fresh: Form): BlockForm => 
   }
 }
 
-const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
+const reloadedRecord = (
+  before: Before,
+  fresh: Form | undefined,
+  hasSubmit = false,
+): BlockRecord => {
   const kept = before._tag === "Kept" ? before.record : undefined
   const had = before._tag === "New" ? undefined : before.record
   const values = had?.form?.now
+  const untouched = hasSubmit && had?.form?.submit.state === "never" && isUntouched(had.form.now)
   const fieldRenders = kept?.fieldRenders ?? new Map<string, FieldRenders>()
   giveTimeAgain(fieldRenders)
   return {
@@ -873,7 +883,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
         : kept?.form !== undefined
           ? keptForm(kept.form, fresh)
           : {
-              now: values === undefined ? fresh : reloadedValues(fresh, values),
+              now: values === undefined || untouched ? fresh : reloadedValues(fresh, values),
               start: fresh,
               submit: NEVER_SUBMITTED,
             },
@@ -2121,6 +2131,19 @@ function taskErrorOf(cause: Cause.Cause<TaskError>): TaskError {
   })
 }
 
+const comparableLinked = (linked: Linked<Held<FieldValue>> | undefined) => {
+  switch (linked?._tag) {
+    case "Ready":
+      return [linked._tag, reveal(linked.value)]
+    case "Failed":
+      return [linked._tag, linked.error]
+    case "Waiting":
+    case "Rendering":
+    case undefined:
+      return [linked?._tag]
+  }
+}
+
 const sameOutputsEntered = (a: EnteredOutputs | undefined, b: EnteredOutputs | undefined) =>
   a === b ||
   (a !== undefined &&
@@ -2527,8 +2550,6 @@ interface StopAsked {
 
 interface Press {
   readonly documents: number
-  readonly uses: string
-  readonly reads: string | undefined
   readonly forms: ReadonlyMap<
     number,
     { readonly now: Form; readonly read: Form | undefined; readonly signIn: Form | undefined }
@@ -2538,14 +2559,46 @@ interface Press {
   readonly entered: BlockRecord["entered"]
 }
 
+interface RunPress extends Press {
+  readonly uses: string
+  readonly reads: string | undefined
+}
+
+interface SubmitPress extends Press {
+  readonly entries: Form
+  readonly rendering: ReadonlyArray<string>
+}
+
+interface PressedSubmit {
+  readonly form: BlockId
+  readonly origin: Origin
+  readonly ended: Deferred.Deferred<void>
+  wentThrough: boolean
+}
+
+interface Followed {
+  readonly form: BlockId
+  readonly submit: PressedSubmit | undefined
+}
+
+export interface RequestOrder {
+  readonly submit?: SubmitName | undefined
+  readonly follows?: Follows | undefined
+}
+
 interface WaitingRun {
-  readonly asked: Press | undefined
+  readonly asked: RunPress | undefined
+  readonly values: SubmitPress | undefined
+  readonly submit: PressedSubmit | undefined
+  readonly follows: ReadonlyArray<Followed>
+  behindSubmit: boolean
   readonly block: BlockId
   readonly origin: Origin
   readonly startsItself: boolean
   readonly approval: ApprovalId | undefined
   approved: boolean
   readonly renderRefusal: Refusal | undefined
+  readonly unsubmitted: ReadonlyArray<Blocker>
   readonly stopped: Deferred.Deferred<StopAsked["action"]>
   /** The last sign-in stays until the request ends, checked or not. */
   checking: Arr.NonEmptyReadonlyArray<BlockId> | undefined
@@ -2779,6 +2832,7 @@ export interface Session {
     answer?: Answer,
     nextFilesVersion?: NextFilesVersion,
     accepting?: ReadonlySet<string>,
+    order?: RequestOrder,
   ) => Effect.Effect<
     RunResult,
     UnknownSession | UnknownBlock | WrongClass | Forbidden | InstructionModeOn
@@ -2787,6 +2841,7 @@ export interface Session {
     block: BlockId,
     nextFilesVersion: NextFilesVersion,
     files: ReadonlyArray<string>,
+    follows?: Follows,
   ) => Effect.Effect<
     RunResult,
     UnknownSession | UnknownBlock | WrongClass | Forbidden | InstructionModeOn
@@ -2884,6 +2939,7 @@ export interface Session {
   readonly resolveApproval: (
     approval: ApprovalId,
     approve: boolean,
+    follows?: Follows,
   ) => Effect.Effect<ResolveResult, UnknownSession | UnknownApproval | InstructionModeOn>
   readonly denyApprovals: Effect.Effect<void>
   readonly instructionModeChanged: Effect.Effect<void>
@@ -3041,11 +3097,20 @@ const openSession = Effect.fnUntraced(function* (
     _tag: "OutOfTime",
     error: `This field's templates took over ${LIMITS.previewTimeLimitMillis} ms to render together. They render again when a value or an output changes, or the runbook reloads.`,
   }
+  let missingRenders:
+    | { readonly form: number; readonly fields: ReadonlyArray<string>; readonly keys: Set<string> }
+    | undefined
   const renderOfValue =
     (index: number): LinkLookup["render"] =>
     (template, variables, field, secret) => {
       const key = JSON.stringify(secret ? [template, variables, valuesSent] : [template, variables])
       const known = valueRenders.get(key)
+      if (
+        known === undefined &&
+        missingRenders !== undefined &&
+        (index !== missingRenders.form || missingRenders.fields.includes(field))
+      )
+        missingRenders.keys.add(JSON.stringify([template, variables]))
       if (typeof world !== "string") {
         const spent = recordAt(index).fieldRenders.get(field)?.spentMillis ?? 0
         return known ?? (spent >= LIMITS.previewTimeLimitMillis ? BUDGET_SPENT : undefined)
@@ -3184,10 +3249,24 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const waitingRuns = new Set<WaitingRun>()
+  const namedSubmits = new Map<SubmitName, PressedSubmit>()
 
-  const readsRendering = (block: BlockId): boolean => {
-    const slot = runbook.slots.find((candidate) => candidate.id === block)
-    return slot !== undefined && renderingRead(slot).length > 0
+  const submittedForms = (
+    block: BlockId,
+    press: SubmitPress | undefined,
+  ): ReadonlyMap<number, BlockForm> => {
+    if (press === undefined || press.documents !== documentsTaken) return NONE_SUPPOSED
+    const index = runbook.blockIndices.get(block) ?? -1
+    const held = records.get(index)?.form
+    return held === undefined ? NONE_SUPPOSED : new Map([[index, { ...held, now: press.entries }]])
+  }
+
+  const asPressed = <A>({ block, values }: WaitingRun, work: () => A): A =>
+    values === undefined ? work() : readingAs("now", work, submittedForms(block, values))
+
+  const readsRendering = (wait: WaitingRun): boolean => {
+    const slot = runbook.slots.find((candidate) => candidate.id === wait.block)
+    return slot !== undefined && asPressed(wait, () => renderingRead(slot).length > 0)
   }
   const lock = yield* Semaphore.make(1)
   const diskReads = yield* Semaphore.make(1)
@@ -3245,7 +3324,11 @@ const openSession = Effect.fnUntraced(function* (
     const record = records.get(index)
     if (record?.wrote !== undefined) record.wrote = { ...record.wrote, written: turned }
   }
-  const formNowAt = (index: number): Form | undefined => records.get(index)?.form?.now
+  const NONE_SUPPOSED: ReadonlyMap<number, BlockForm> = new Map()
+  let supposed = NONE_SUPPOSED
+  const formHeld = (index: number): BlockForm | undefined =>
+    supposed.get(index) ?? records.get(index)?.form
+  const formNowAt = (index: number): Form | undefined => formHeld(index)?.now
   let nextRequestOrder = 0
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
   const requestsAsked = (): ReadonlyArray<PersonRequest> =>
@@ -3342,8 +3425,7 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const submitStateOf = (index: number): Submit["state"] =>
-    records.get(index)?.form?.submit.state ?? "never"
+  const submitStateOf = (index: number): Submit["state"] => formHeld(index)?.submit.state ?? "never"
   let ticks: ReadonlyMap<TickKey, boolean> = resume?.ticks ?? new Map()
   let sessionName = options.name
 
@@ -3439,16 +3521,20 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const readingAs = <A>(as: "trusted" | Press, work: () => A): A => {
+  const readingAs = <A>(as: "now" | "trusted" | Press, work: () => A, forms = NONE_SUPPOSED): A => {
+    const heldWorld = world
+    const heldSupposed = supposed
     const held = currentPass
     const heldRead = readSoFar
     currentPass = undefined
     readSoFar = undefined
     world = as
+    supposed = forms
     try {
       return inOnePass(work)
     } finally {
-      world = "now"
+      world = heldWorld
+      supposed = heldSupposed
       currentPass = held
       readSoFar = heldRead
     }
@@ -3470,12 +3556,12 @@ const openSession = Effect.fnUntraced(function* (
 
   const readFormAt = (index: number): Form | undefined => {
     if (typeof world !== "string") return world.forms.get(index)?.read
-    return readsLive(index) ? formNowAt(index) : records.get(index)?.form?.start
+    return readsLive(index) ? formNowAt(index) : formHeld(index)?.start
   }
 
   const signInFormAt = (index: number): Form | undefined => {
     if (typeof world !== "string") return world.forms.get(index)?.signIn
-    const submit = records.get(index)?.form?.submit
+    const submit = formHeld(index)?.submit
     return instructionMode ||
       options.formValues === "live" ||
       submit === undefined ||
@@ -3510,20 +3596,48 @@ const openSession = Effect.fnUntraced(function* (
 
   const readsLive = (index: number): boolean => instructionMode || submittedOrLive(index)
 
+  const unsubmittedReadBy = (slot: Slot): ReadonlyArray<Blocker> => {
+    if (instructionMode || ifClass(slot.node, "form") !== undefined) return []
+    const found: Blocker[] = []
+    const seen = new Set<number>()
+    const visit = (form: { readonly index: number; readonly id: BlockId }): void => {
+      const { index } = form
+      if (seen.has(index)) return
+      seen.add(index)
+      const now = formNowAt(index)
+      if (now === undefined) return
+      if (!submittedOrLive(index) && isChanged(now, formSourcesOf(index)) && !hiddenAt(index))
+        found.push(
+          fieldErrors(now, formSourcesOf(index)).length > 0
+            ? { _tag: "WaitingFor", block: form.id, capability: "values" }
+            : { _tag: "Unsubmitted", block: form.id },
+        )
+      const read = readFormAt(index)
+      const from = runbook.slotAt.get(index)?.reads ?? []
+      if (read === undefined || from.length === 0) return
+      for (const name of namesReadElsewhere(read)) {
+        const owner = [...from]
+          .reverse()
+          .find(({ index: at }) => formNowAt(at)?.some(({ field }) => field.name === name))
+        if (owner !== undefined) visit(owner)
+      }
+    }
+    for (const read of slot.reads) visit(read)
+    return found
+  }
+
   const unsubmittedFor = (
     slot: Slot,
     origin: Origin,
+    held = unsubmittedReadBy(slot),
   ): Extract<Refusal, { readonly _tag: "Blocked" }> | undefined => {
-    switch (origin) {
-      case "person":
-        return undefined
-      case "agent":
-        break
-    }
-    const form = slot.reads.find(({ index }) => !submittedOrLive(index))
-    return form === undefined
-      ? undefined
-      : { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: form.id, capability: "values" }] }
+    const neverSubmitted =
+      origin === "agent" ? slot.reads.find(({ index }) => !submittedOrLive(index)) : undefined
+    const by: ReadonlyArray<Blocker> =
+      neverSubmitted === undefined
+        ? held
+        : [{ _tag: "WaitingFor", block: neverSubmitted.id, capability: "values" }]
+    return Arr.isReadonlyArrayNonEmpty(by) ? { _tag: "Blocked", by } : undefined
   }
 
   const isSatisfied = (
@@ -3895,51 +4009,206 @@ const openSession = Effect.fnUntraced(function* (
       )
     })
 
+  const isLost = ({ form, submit }: Followed): boolean => {
+    if (submit === undefined) return true
+    if (!Deferred.isDoneUnsafe(submit.ended)) return false
+    return (
+      !submit.wentThrough || submitStateOf(runbook.blockIndices.get(form) ?? -1) !== "submitted"
+    )
+  }
+
+  const lostRefusal = ({ follows }: WaitingRun): Refusal | undefined => {
+    const forms = new Set(follows.filter(isLost).map(({ form }) => form))
+    const by = Array.from(forms, (block): Blocker => ({
+      _tag: "WaitingFor",
+      block,
+      capability: "values",
+    }))
+    return Arr.isReadonlyArrayNonEmpty(by) ? { _tag: "Blocked", by } : undefined
+  }
+
   const beginWait = (wait: WaitingRun): Effect.Effect<Effect.Effect<void> | undefined> =>
     Effect.suspend(() => {
-      if (wait.renderRefusal === undefined || isSecondRun(wait)) return beginCheck(wait)
+      if (lostRefusal(wait) !== undefined) return Effect.succeed(undefined)
+      if (isSecondRun(wait) || wait.unsubmitted.length > 0) return Effect.succeed(undefined)
+      const ahead = wait.follows.flatMap(({ submit }) =>
+        submit === undefined || Deferred.isDoneUnsafe(submit.ended) ? [] : [submit.ended],
+      )
+      if (ahead.length === 0 && wait.renderRefusal === undefined) return beginCheck(wait)
+      const rendered = Effect.forEach(ahead, (ended) => Deferred.await(ended), {
+        discard: true,
+      }).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            wait.behindSubmit = false
+            return lostRefusal(wait) === undefined
+              ? rendersEnd(() => readsRendering(wait))
+              : Effect.void
+          }),
+        ),
+      )
       const afterRenders = Effect.suspend(() =>
-        isStopped(wait) || targetChecks(wait.block).length === 0
+        isStopped(wait) || lostRefusal(wait) !== undefined || targetChecks(wait.block).length === 0
           ? Effect.void
           : Effect.flatMap(lock.withPermit(beginCheck(wait)), (check) => check ?? Effect.void),
       )
       return Effect.succeed(
-        Effect.raceFirst(
-          rendersEnd(() => readsRendering(wait.block)),
-          Deferred.await(wait.stopped),
-        ).pipe(Effect.andThen(afterRenders)),
+        Effect.raceFirst(rendered, Deferred.await(wait.stopped)).pipe(Effect.andThen(afterRenders)),
       )
     })
 
   const release = (wait: WaitingRun): Effect.Effect<void> =>
-    Effect.suspend(() =>
-      waitingRuns.delete(wait) &&
-      (wait.renderRefusal !== undefined || wait.checking !== undefined) &&
-      !closing()
+    Effect.suspend(() => {
+      if (wait.submit !== undefined) Deferred.doneUnsafe(wait.submit.ended, Effect.void)
+      return waitingRuns.delete(wait) &&
+        (wait.renderRefusal !== undefined ||
+          wait.checking !== undefined ||
+          wait.follows.length > 0) &&
+        !closing()
         ? update(() => undefined)
-        : Effect.void,
+        : Effect.void
+    })
+
+  const formsReadThrough = (slot: Slot): ReadonlySet<BlockId> => {
+    const conditions = [slot.index, ...(runbook.enclosing.get(slot.index) ?? [])].flatMap(
+      (index) => {
+        const node = runbook.document.blocks[index]
+        const named = node === undefined ? undefined : conditionOf(node)?.block
+        const at = named === undefined ? undefined : runbook.blockIndices.get(named)
+        return at === undefined ? [] : [at]
+      },
     )
+    const reached = new Set([slot.index, ...conditions])
+    for (const index of reached) {
+      if (index !== slot.index && ifClass(runbook.document.blocks[index], "task") !== undefined)
+        continue
+      const from = runbook.slotAt.get(index)
+      if (from !== undefined) {
+        const { places, sources } = walkReads(from)
+        for (const read of [...places, ...sources]) reached.add(read)
+      }
+      for (const edge of runbook.document.edges) if (edge.from === index) reached.add(edge.to)
+    }
+    return new Set(
+      Array.from(reached).flatMap((index) => {
+        const block = runbook.document.blocks[index]?.id
+        return block === undefined ? [] : [block]
+      }),
+    )
+  }
+
+  const supposedSubmitted = (submits: ReadonlyArray<WaitingRun>): ReadonlyMap<number, BlockForm> =>
+    new Map(
+      submits.flatMap(({ block, origin, values }) => {
+        const index = runbook.blockIndices.get(block) ?? -1
+        const held = records.get(index)?.form
+        return held === undefined || values === undefined || values.documents !== documentsTaken
+          ? []
+          : [
+              [
+                index,
+                { ...held, submit: { state: "submitted", last: values.entries, by: origin } },
+              ] as const,
+            ]
+      }),
+    )
+
+  const followedBy = (slot: Slot, presser: Origin, named: Follows) => {
+    const open = Array.from(waitingRuns).filter(
+      (wait) => wait.submit !== undefined && wait.block !== slot.id && isLive(wait),
+    )
+    const followed: ReadonlyArray<Followed> =
+      presser === "agent"
+        ? Array.from(
+            new Map(open.map(({ block, submit }) => [block, submit])),
+            ([form, submit]) => ({ form, submit }),
+          )
+        : named.flatMap(({ form, submit: name }) => {
+            const submit = namedSubmits.get(name)
+            return submit?.origin === "agent"
+              ? []
+              : [{ form, submit: submit?.form === form ? submit : undefined }]
+          })
+    if (followed.length === 0) return { follows: [], forms: NONE_SUPPOSED }
+    const waiting = open.filter((wait) => followed.some(({ submit }) => submit === wait.submit))
+    const read = readingAs("trusted", () => formsReadThrough(slot), supposedSubmitted(waiting))
+    const follows = followed.filter(({ form }) => form !== slot.id && read.has(form))
+    return {
+      follows,
+      forms: supposedSubmitted(
+        waiting.filter((wait) => follows.some(({ submit }) => submit === wait.submit)),
+      ),
+    }
+  }
+
+  const pressedSubmit = (
+    form: BlockId,
+    origin: Origin,
+    name: SubmitName | undefined,
+  ): PressedSubmit => {
+    const submit = { form, origin, ended: Deferred.makeUnsafe<void>(), wentThrough: false }
+    if (name === undefined) return submit
+    namedSubmits.delete(name)
+    namedSubmits.set(name, submit)
+    for (const oldest of namedSubmits.keys()) {
+      if (namedSubmits.size <= LIMITS.maxNamedSubmits) break
+      namedSubmits.delete(oldest)
+    }
+    return submit
+  }
+
+  const submitPressOf = (slot: Slot): SubmitPress | undefined => {
+    const entries = formNowAt(slot.index)
+    return entries === undefined
+      ? undefined
+      : {
+          ...pressOf(slot),
+          entries,
+          rendering: renderingFieldsOf(entries, formSourcesOf(slot.index)),
+        }
+  }
 
   const waitingRun = (
     slot: Slot,
     origin: Origin,
     startsItself: boolean,
+    order: RequestOrder,
     approval?: ApprovalId,
   ): Effect.Effect<WaitingRun, never, Scope.Scope> =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        const late = stillRendering(slot)
+        const presser = approval === undefined ? origin : "person"
+        const { follows, forms } = followedBy(slot, presser, order.follows ?? [])
+        const press = () => {
+          const late = stillRendering(slot)
+          return {
+            unsubmitted: unsubmittedReadBy(slot),
+            asked:
+              ifClass(slot.node, "task") !== undefined && Option.isSome(slot.runnable)
+                ? runPressOf(slot, slot.runnable.value)
+                : undefined,
+            values: ifClass(slot.node, "form") === undefined ? undefined : submitPressOf(slot),
+            renderRefusal:
+              late === undefined
+                ? undefined
+                : (notReady(slot, origin === "agent" ? blockersOf(slot) : undefined) ?? late),
+          }
+        }
         const wait: WaitingRun = {
-          asked:
-            ifClass(slot.node, "task") !== undefined && Option.isSome(slot.runnable)
-              ? pressOf(slot, slot.runnable.value)
-              : undefined,
+          ...(forms.size === 0 ? press() : readingAs("trusted", press, forms)),
+          submit:
+            ifClass(slot.node, "form") === undefined
+              ? undefined
+              : pressedSubmit(slot.id, origin, order.submit),
+          follows,
+          behindSubmit: follows.some(
+            ({ submit }) => submit !== undefined && !Deferred.isDoneUnsafe(submit.ended),
+          ),
           block: slot.id,
           origin,
           startsItself,
           approval,
           approved: false,
-          renderRefusal: late === undefined ? undefined : (notReady(slot) ?? late),
           stopped: Deferred.makeUnsafe<StopAsked["action"]>(),
           checking: undefined,
           second: false,
@@ -3957,7 +4226,7 @@ const openSession = Effect.fnUntraced(function* (
     isStopped(wait)
       ? Effect.map(Deferred.await(wait.stopped), (action) => {
           const reason: Refusal =
-            wait.checking === undefined && wait.renderRefusal !== undefined
+            wait.checking === undefined && wait.renderRefusal !== undefined && !wait.behindSubmit
               ? wait.renderRefusal
               : { _tag: "Stopped", action }
           return { _tag: "Refused", reason } as const
@@ -3983,10 +4252,25 @@ const openSession = Effect.fnUntraced(function* (
         : Effect.succeed(found.length > 0)
     })
 
+  // A run that was let through keeps what it was pressed with: nothing typed since holds its step.
+  const unsubmittedHolding = (slot: Slot): ReadonlyArray<Blocker> =>
+    liveWaits(slot.id).some(({ unsubmitted }) => unsubmitted.length === 0)
+      ? []
+      : unsubmittedReadBy(slot)
+
+  const waitsOf = (slot: Slot, unsubmitted = unsubmittedHolding(slot)): ReadonlyArray<Blocker> => {
+    const by = blockersOf(slot)
+    const named = new Set(by.flatMap((blocker) => ("block" in blocker ? [blocker.block] : [])))
+    return [
+      ...by,
+      ...unsubmitted.filter((blocker) => !("block" in blocker && named.has(blocker.block))),
+    ]
+  }
+
   const notReady = (
     slot: Slot,
+    by: ReadonlyArray<Blocker> = waitsOf(slot),
   ): Extract<BlockStatus, { readonly _tag: "Blocked" | "NeedsInput" }> | undefined => {
-    const by = blockersOf(slot)
     if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
     const fields = needsInput(slot.index)
     return fields.length > 0 ? { _tag: "NeedsInput", fields } : undefined
@@ -4376,7 +4660,7 @@ const openSession = Effect.fnUntraced(function* (
   const conditionReads: ConditionReads = {
     status: ({ block }) => {
       const target = runbook.slotAt.get(runbook.blockIndices.get(block) ?? -1)
-      return target === undefined ? undefined : statusOf(target)
+      return target === undefined ? undefined : runStatusOf(target)
     },
     output: ({ block, key }) => {
       const target = runbook.slotAt.get(runbook.blockIndices.get(block) ?? -1)
@@ -4395,7 +4679,7 @@ const openSession = Effect.fnUntraced(function* (
   const runsTaskAt = (index: number): boolean => {
     const slot = runbook.slotAt.get(index)
     if (slot === undefined || ifClass(slot.node, "task") === undefined) return false
-    return statusOf(slot)?._tag === "Running"
+    return runStatusOf(slot)?._tag === "Running"
   }
 
   const showsByOwn = (index: number): boolean => runsTaskAt(index) || conditionMetAt(index)
@@ -4463,7 +4747,13 @@ const openSession = Effect.fnUntraced(function* (
   const movedPlaces = new Set<number>()
   const movePlace = (at: number) => {
     currentPass?.outputs.clear()
-    movedPlaces.add(at)
+    // While a Run that was let through waits, typing no step reads mustn't renew what it sends.
+    const unread =
+      !readsLive(at) &&
+      Array.from(waitingRuns).some(
+        (wait) => wait.asked !== undefined && wait.unsubmitted.length === 0 && isLive(wait),
+      )
+    if (!unread) movedPlaces.add(at)
     moves += 1
     for (const { fieldRenders } of records.values()) giveTimeAgain(fieldRenders)
   }
@@ -4861,15 +5151,17 @@ const openSession = Effect.fnUntraced(function* (
     slot: Slot,
     origin: Origin,
     nextRunVersion: NextRunVersion | undefined,
-    second: boolean,
+    wait: WaitingRun | undefined,
   ): Refusal | undefined => {
-    if (second || runAt(slot.index)?.state._tag === "Running") return { _tag: "AlreadyRunning" }
+    const pressed = wait?.unsubmitted ?? unsubmittedReadBy(slot)
+    if (wait?.second || runAt(slot.index)?.state._tag === "Running")
+      return { _tag: "AlreadyRunning" }
     if (inOnePass(() => hiddenAt(slot.index))) return { _tag: "Hidden" }
     if (keptDone(slot, statusOf(slot))) return { _tag: "AlreadyDone" }
     return (
-      notReady(slot) ??
+      notReady(slot, origin === "agent" ? blockersOf(slot) : waitsOf(slot, pressed)) ??
       stillRendering(slot) ??
-      unsubmittedFor(slot, origin) ??
+      unsubmittedFor(slot, origin, pressed) ??
       reviewFor(slot, origin) ??
       nextRunChanged(slot, nextRunVersion)
     )
@@ -5105,10 +5397,14 @@ const openSession = Effect.fnUntraced(function* (
       .digest("hex")
   }
 
-  const pressOf = (slot: Slot, runnable: Runnable): Press => ({
-    documents: documentsTaken,
+  const runPressOf = (slot: Slot, runnable: Runnable): RunPress => ({
+    ...pressOf(slot),
     uses: usesKeyOf(slot, runnable),
     reads: stillRendering(slot) === undefined ? inOnePass(() => readsKeyOf(slot)) : undefined,
+  })
+
+  const pressOf = (slot: Slot): Press => ({
+    documents: documentsTaken,
     forms: new Map(
       Array.from(records.keys()).flatMap((index) => {
         const now = formNowAt(index)
@@ -5137,7 +5433,7 @@ const openSession = Effect.fnUntraced(function* (
   const startRefusal = (
     slot: Slot,
     runnable: Runnable,
-    press: Press | undefined,
+    press: RunPress | undefined,
     kept?: KeptRender,
   ): Refusal | undefined => {
     const late = stillRendering(slot)
@@ -5150,6 +5446,29 @@ const openSession = Effect.fnUntraced(function* (
     const then =
       press.documents === documentsTaken ? readingAs(press, () => readsKeyOf(slot)) : press.reads
     return then === inOnePass(() => readsKeyOf(slot)) ? undefined : refused
+  }
+
+  const changedSincePress = (slot: Slot, press: SubmitPress): boolean => {
+    if (press.documents !== documentsTaken) return true
+    if (press.rendering.length === 0) return false
+    const read = () => {
+      const missing = new Set<string>()
+      missingRenders = { form: slot.index, fields: press.rendering, keys: missing }
+      try {
+        const linked = linkedFieldsOf(press.entries, formSourcesOf(slot.index))
+        const fields = press.rendering.map((name) => linked.get(name))
+        return {
+          values: JSON.stringify(fields.map(comparableLinked)),
+          rendering: fields.some((field) => field?._tag === "Rendering"),
+          renders: JSON.stringify(Array.from(missing).sort()),
+        }
+      } finally {
+        missingRenders = undefined
+      }
+    }
+    const then = readingAs(press, read)
+    const now = readingAs("now", read, submittedForms(slot.id, press))
+    return then.values !== now.values || (then.rendering && then.renders !== now.renders)
   }
 
   const statusOf = (slot: Slot): BlockStatus | undefined => {
@@ -5188,20 +5507,23 @@ const openSession = Effect.fnUntraced(function* (
     if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
     if (submitStateOf(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
       return notReady(slot) ?? { _tag: "Done", outcome: "success" }
+    return runStatusOf(slot) ?? notReady(slot) ?? { _tag: "Idle" }
+  }
+
+  const runStatusOf = (slot: Slot): BlockStatus | undefined => {
     const run = runAt(slot.index)
-    if (run !== undefined) {
-      switch (run.state._tag) {
-        case "Running":
-          return { _tag: "Running" }
-        case "Done": {
-          const { outcome, exitCode } = run.state
-          return { _tag: "Done", outcome, ...(exitCode === undefined ? {} : { exitCode }) }
-        }
-        case "Failed":
-          return { _tag: "Failed", error: run.state.error }
+    switch (run?.state._tag) {
+      case "Running":
+        return { _tag: "Running" }
+      case "Done": {
+        const { outcome, exitCode } = run.state
+        return { _tag: "Done", outcome, ...(exitCode === undefined ? {} : { exitCode }) }
       }
+      case "Failed":
+        return { _tag: "Failed", error: run.state.error }
+      case undefined:
+        return undefined
     }
-    return notReady(slot) ?? { _tag: "Idle" }
   }
 
   const credentialStatusOf = (slot: Slot): BlockStatus => {
@@ -5217,6 +5539,14 @@ const openSession = Effect.fnUntraced(function* (
     if (world === "trusted" && credentials.comesBack(slot.index))
       return { _tag: "Done", outcome: "success" }
     const state = credentials.shown(slot.index, credentials.stateOf(slot.index))
+    const comingBack = credentials.comesBack(slot.index)
+    const unsubmitted = unsubmittedReadBy(slot)
+    if (
+      Arr.isReadonlyArrayNonEmpty(unsubmitted) &&
+      !comingBack &&
+      (state === undefined || state._tag === "SignedOut" || state._tag === "Found")
+    )
+      return { _tag: "Blocked", by: unsubmitted }
     if (state !== undefined) return credentialStatus(state)
     const request = credentialRequestOf(slot)
     if (Result.isSuccess(request)) return { _tag: "Idle" }
@@ -5291,7 +5621,7 @@ const openSession = Effect.fnUntraced(function* (
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.statusLogged
       const actions = actionsOf(slot, status)
-      const offered = `${actions.join()} ${runNeedsInput(slot, status)} ${checkingSignIns(slot.id)?.join() ?? ""} ${signingOut(slot)}`
+      const offered = `${actions.join()} ${runNeedsInput(slot, status)} ${checkingSignIns(slot.id)?.join() ?? ""} ${signingOut(slot)} ${JSON.stringify(waitsForSubmit(slot, status))}`
       const offeredBefore = blockRecord.actionsLogged
       blockRecord.actionsLogged = offered
       if (before === undefined || !sameStatus(before, status)) {
@@ -5430,6 +5760,7 @@ const openSession = Effect.fnUntraced(function* (
     )
       return undefined
     if (blockersOf(slot).length > 0) return undefined
+    if (!credentials.comesBack(index) && unsubmittedReadBy(slot).length > 0) return undefined
     const request = credentialRequestOf(slot)
     return Result.isSuccess(request) ? request.success : undefined
   }
@@ -6730,10 +7061,27 @@ const openSession = Effect.fnUntraced(function* (
           ? derivedOutputs(slot, press.forms.get(slot.index)?.now)
           : undefined
       case "credential":
+        return renewed(slot, press.outputs.get(slot.index))
       case "display":
       case "task":
         return press.outputs.get(slot.index)
     }
+  }
+
+  const renewed = (
+    slot: Slot,
+    then: ReadonlyMap<string, Held<string>> | undefined,
+  ): ReadonlyMap<string, Held<string>> | undefined => {
+    const credential = runbook.credentialSlotAt.get(slot.index)
+    const now = outputsLogged(slot)
+    if (credential === undefined || then === undefined || now === undefined) return then
+    const declared = credential.node.block.outputs(credential.node.props)
+    return new Map(
+      Array.from(then, ([key, value]) => [
+        key,
+        (declared[key]?.renews === true ? now.get(key) : undefined) ?? value,
+      ]),
+    )
   }
 
   const derivedOnceTrusted = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined => {
@@ -7378,6 +7726,13 @@ const openSession = Effect.fnUntraced(function* (
       )
     })
 
+  const earlierSubmits = (wait: WaitingRun): ReadonlyArray<WaitingRun> => {
+    const waiting = Array.from(waitingRuns)
+    return waiting
+      .slice(0, waiting.indexOf(wait))
+      .filter((other) => other.block === wait.block && other.submit !== undefined && isLive(other))
+  }
+
   const submit = (
     slot: Slot,
     origin: Origin,
@@ -7385,22 +7740,37 @@ const openSession = Effect.fnUntraced(function* (
     wait: WaitingRun,
   ) =>
     Effect.gen(function* () {
+      if (wait.second) return { _tag: "Submitted" } as const
       if (slot.node._tag === "Misconfigured")
         return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
-      const reason =
-        notReady(slot) ??
-        unsubmittedFor(slot, origin) ??
-        reviewFor(slot, origin) ??
-        nextRunChanged(slot, nextRunVersion)
+      if (wait.values !== undefined && changedSincePress(slot, wait.values))
+        return { _tag: "Refused", reason: { _tag: "ValueChanged" } } as const
+      const reason = asPressed(
+        wait,
+        () =>
+          notReady(slot) ??
+          unsubmittedFor(slot, origin) ??
+          reviewFor(slot, origin) ??
+          nextRunChanged(slot, nextRunVersion),
+      )
       if (reason !== undefined) return { _tag: "Refused", reason } as const
       yield* update(() => {
         const { form } = recordAt(slot.index)
         if (form === undefined) return
         const held = form.submit
+        const overtaken = earlierSubmits(wait)
         // An agent's submit over a person's leaves the form theirs.
         const by =
-          origin === "agent" && held.state === "submitted" && held.by !== "agent" ? held.by : origin
-        form.submit = { state: "submitted", last: form.now, by }
+          origin === "agent" && held.state === "submitted" && held.by !== "agent"
+            ? held.by
+            : (overtaken.find((other) => other.origin === "person")?.origin ?? origin)
+        form.submit = { state: "submitted", last: wait.values?.entries ?? form.now, by }
+        for (const other of overtaken) {
+          other.second = true
+          if (other.submit !== undefined) other.submit.wentThrough = true
+          moveStop(slot, other)
+        }
+        if (wait.submit !== undefined) wait.submit.wentThrough = true
         moveStop(slot, wait)
       }, origin)
       return { _tag: "Submitted" } as const
@@ -7496,6 +7866,17 @@ const openSession = Effect.fnUntraced(function* (
     status?._tag === "Done" &&
     status.outcome === "success" &&
     Option.exists(slot.runnable, ({ staysDone }) => staysDone)
+
+  const waitsForSubmit = (slot: Slot, status: BlockStatus) => {
+    if (
+      ifClass(slot.node, "task") === undefined ||
+      (status._tag !== "Done" && status._tag !== "Failed") ||
+      keptDone(slot, status)
+    )
+      return undefined
+    const by = unsubmittedHolding(slot)
+    return Arr.isReadonlyArrayNonEmpty(by) ? by : undefined
+  }
 
   const runActionsOf = (
     slot: Slot,
@@ -7734,10 +8115,12 @@ const openSession = Effect.fnUntraced(function* (
           ...(signingOut(slot) ? { signingOut: true as const } : {}),
           ...(Arr.isReadonlyArrayNonEmpty(taken) ? { credentialActions: taken } : {}),
         }
-      case "task":
+      case "task": {
+        const held = waitsForSubmit(slot, summary.status)
         return {
           ...summary,
           ...every,
+          ...(held === undefined ? {} : { waitsForSubmit: held }),
           ...(conditionMetAt(slot.index) || summary.hidden === true
             ? {}
             : { heldInView: true as const }),
@@ -7764,6 +8147,7 @@ const openSession = Effect.fnUntraced(function* (
           ...read,
           ...(notices === undefined ? {} : { notices }),
         }
+      }
     }
   }
 
@@ -7877,7 +8261,11 @@ const openSession = Effect.fnUntraced(function* (
           const nextRecords = read.document.blocks.map((node) => {
             const slot = taken.slotAt.get(node.index)
             const was = beforeOf(slot)
-            const made = reloadedRecord(was, read.forms.get(node.index))
+            const made = reloadedRecord(
+              was,
+              read.forms.get(node.index),
+              ifClass(node, "form") !== undefined && node.nestedIn === undefined,
+            )
             const held = was._tag === "New" ? undefined : was.record.form?.now
             if (slot !== undefined && made.form !== undefined && made.form.now !== held)
               formsChanged.push(slot)
@@ -8500,7 +8888,7 @@ const openSession = Effect.fnUntraced(function* (
         }
       }),
 
-    runBlock: (block, origin, nextRunVersion, answer, nextFilesVersion, accepting) =>
+    runBlock: (block, origin, nextRunVersion, answer, nextFilesVersion, accepting, order = {}) =>
       Effect.gen(function* () {
         const forbidsChoice = (slot: Slot) =>
           origin === "agent" && answer !== undefined && personOnly(slot, answer.choice)
@@ -8518,6 +8906,8 @@ const openSession = Effect.fnUntraced(function* (
             const asks = yield* asksApproval(origin, "RunBlock")
             const slot = yield* formOrTaskSlot(block)
             yield* forbidsChoice(slot)
+            const lost = wait.submit !== undefined && wait.second ? undefined : lostRefusal(wait)
+            if (lost !== undefined) return { _tag: "Refused", reason: lost } as const
             if (ifClass(slot.node, "form") !== undefined)
               return answer === undefined
                 ? yield* submit(slot, origin, nextRunVersion, wait)
@@ -8530,7 +8920,7 @@ const openSession = Effect.fnUntraced(function* (
               return { _tag: "Refused", reason: { _tag: "NotOffered", offered } } as const
             if (answer !== undefined && "ahead" in answer && repliesOnly(slot, answer.choice))
               return { _tag: "Refused", reason: { _tag: "ReplyOnly" } } as const
-            const reason = runRefusal(slot, origin, nextRunVersion, wait.second)
+            const reason = runRefusal(slot, origin, nextRunVersion, wait)
             if (reason !== undefined) return { _tag: "Refused", reason } as const
             const files = yield* nextFilesFor(slot, origin, nextFilesVersion)
             if (files?._tag === "Changed")
@@ -8547,6 +8937,12 @@ const openSession = Effect.fnUntraced(function* (
             if (origin === "agent" && !asks && files !== undefined && overwritesEdit(files.kept))
               return { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
             const asked = runAsked(slot, runnable, answer, files?.kept.version)
+            // What answers a question or an approval is a press of its own, which these hold.
+            const unsubmitted = unsubmittedFor(slot, origin)
+            const heldBack =
+              unsubmitted === undefined
+                ? undefined
+                : ({ _tag: "Refused", reason: unsubmitted } as const)
             if (trust._tag === "Trusted") {
               const verdict = questionVerdict(
                 yield* questionMet(slot, runnable, trust.runner),
@@ -8556,11 +8952,14 @@ const openSession = Effect.fnUntraced(function* (
               switch (verdict._tag) {
                 case "TooLong": {
                   if (asks)
-                    return yield* ask(slot, "run", {
-                      ...asked,
-                      answer: undefined,
-                      fails: verdict.fails,
-                    })
+                    return (
+                      heldBack ??
+                      (yield* ask(slot, "run", {
+                        ...asked,
+                        answer: undefined,
+                        fails: verdict.fails,
+                      }))
+                    )
                   const untaken = startRefusal(slot, runnable, wait.asked)
                   if (untaken !== undefined) return { _tag: "Refused", reason: untaken } as const
                   return yield* start(
@@ -8575,7 +8974,7 @@ const openSession = Effect.fnUntraced(function* (
                   )
                 }
                 case "Ask":
-                  return yield* askQuestion(slot, verdict.met, origin, asked)
+                  return heldBack ?? (yield* askQuestion(slot, verdict.met, origin, asked))
                 case "NotOffered":
                   return {
                     _tag: "Refused",
@@ -8593,7 +8992,7 @@ const openSession = Effect.fnUntraced(function* (
                   Function.absurd(verdict)
               }
             }
-            if (asks) return yield* ask(slot, "run", asked)
+            if (asks) return heldBack ?? (yield* ask(slot, "run", asked))
             const policy = yield* options.editedFiles
             const late = startRefusal(slot, runnable, wait.asked, files?.kept)
             if (late !== undefined) return { _tag: "Refused", reason: late } as const
@@ -8627,7 +9026,7 @@ const openSession = Effect.fnUntraced(function* (
             yield* forbidsChoice(named)
             if (asks && options.opener === "agent" && Option.isSome(named.runnable))
               return { answered: OPENED_BY_AGENT }
-            const wait = yield* waitingRun(named, origin, !asks)
+            const wait = yield* waitingRun(named, origin, !asks, order)
             const waiting = yield* beginWait(wait)
             return waiting === undefined ? { answered: yield* decide(wait) } : { wait, waiting }
           }),
@@ -8637,8 +9036,10 @@ const openSession = Effect.fnUntraced(function* (
         return yield* lock.withPermit(decide(entered.wait))
       }).pipe(Effect.scoped),
 
-    acceptNextFiles: (block, nextFilesVersion, files) =>
-      session.runBlock(block, "person", undefined, undefined, nextFilesVersion, new Set(files)),
+    acceptNextFiles: (block, nextFilesVersion, files, follows) =>
+      session.runBlock(block, "person", undefined, undefined, nextFilesVersion, new Set(files), {
+        follows,
+      }),
 
     keepNextFiles: (block, nextFilesVersion, files) =>
       lock.withPermit(
@@ -8902,7 +9303,7 @@ const openSession = Effect.fnUntraced(function* (
         }),
       ),
 
-    resolveApproval: (approval, approve) =>
+    resolveApproval: (approval, approve, follows) =>
       Effect.gen(function* () {
         const entered = yield* lock.withPermit(
           Effect.gen(function* () {
@@ -8911,7 +9312,7 @@ const openSession = Effect.fnUntraced(function* (
               ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
               : undefined
             if (held?.asked._tag !== "run") return undefined
-            const wait = yield* waitingRun(held.slot, "agent", true, approval)
+            const wait = yield* waitingRun(held.slot, "agent", true, { follows }, approval)
             return { run: held.asked, wait, waiting: yield* beginWait(wait) }
           }),
         )
@@ -8959,11 +9360,12 @@ const openSession = Effect.fnUntraced(function* (
                   }
                   if (asked._tag === "run") {
                     const reason: Refusal | undefined =
+                      (entered === undefined ? undefined : lostRefusal(entered.wait)) ??
                       runRefusal(
                         slot,
                         "person",
                         held.approval.action === "run" ? held.approval.nextRunVersion : undefined,
-                        entered?.wait.second === true,
+                        entered?.wait,
                       ) ??
                       startRefusal(slot, asked.runnable, entered?.wait.asked) ??
                       (files?._tag === "Changed"

@@ -33,7 +33,7 @@ export function trackLastUsed(scroller: HTMLElement): LastUsed {
   let step: WeakRef<Element> | undefined
   const take = (element: Element) => {
     control = new WeakRef(element)
-    const frame = element.closest(".block, .block-bare")
+    const frame = element.closest(".block-frame, .block-bare")
     step = frame === null ? undefined : new WeakRef(frame)
   }
   const used = ({ target }: Event) => {

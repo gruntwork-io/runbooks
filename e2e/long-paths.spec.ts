@@ -86,7 +86,7 @@ function findOverflows(): { frames: number; overflows: Overflow[] } {
     return true
   }
   const found: Overflow[] = []
-  const frames = Array.from(document.querySelectorAll("section.block, section.block-bare"))
+  const frames = Array.from(document.querySelectorAll("section.block-frame, section.block-bare"))
   for (const frame of frames) {
     const limit = frame.getBoundingClientRect().right + 1
     const block = frame.id === "" ? describe(frame) : frame.id

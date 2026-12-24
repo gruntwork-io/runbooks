@@ -16,6 +16,7 @@ import {
   DocumentBlock,
   DocumentView,
   type PlanView,
+  RunBlock,
   SessionView,
   ShownChanged,
   ShownView,
@@ -173,6 +174,10 @@ const encodedAs = <A>(schema: Schema.Codec<A, unknown>) => ({
   schema,
   encode: (success: A) => Schema.encodeEffect(Schema.toCodecJson(schema))(success),
 })
+
+export const AGENT_PAYLOADS: { readonly [C in AgentCommand]?: Schema.Codec<unknown, unknown> } = {
+  RunBlock: RunBlock.payloadSchema.mapFields(Struct.omit(["submit", "follows"])),
+}
 
 export const AGENT_RESULTS: { readonly [C in AgentCommand]?: AgentResult<SuccessOf<C>> } = {
   OpenSession: { ...encodedAs(AgentOpenResult), project: openResultForAgent },

@@ -7,7 +7,13 @@ import { Cause, Effect, Exit, Predicate, Schema } from "effect"
 import { RpcSchema } from "effect/rpc"
 import { bugInRunbooksError } from "@runbooks/core/errors/bug"
 import { type EngineClient, EngineProtocol, InstructionModeOn } from "@runbooks/core/protocol"
-import { AGENT_RESULTS, type AgentResult, markedJson, type SuccessOf } from "./agentViews.ts"
+import {
+  AGENT_PAYLOADS,
+  AGENT_RESULTS,
+  type AgentResult,
+  markedJson,
+  type SuccessOf,
+} from "./agentViews.ts"
 import {
   type AgentCommand,
   instructionModeWords,
@@ -128,6 +134,9 @@ const COMMANDS = (Object.keys(TOOLS) as Array<AgentCommand>).map((tag) => {
   return [tag, rpc] as const
 })
 
+const inputSchemaOf = (tag: AgentCommand, rpc: Schemas): Schema.Codec<unknown, unknown> =>
+  AGENT_PAYLOADS[tag] ?? payloadOf(rpc)
+
 const resultSchemaOf = (tag: AgentCommand, rpc: Schemas): Schema.Codec<unknown, unknown> =>
   AGENT_RESULTS[tag]?.schema ?? rpc.successSchema
 
@@ -186,7 +195,7 @@ export function makeToolServer(call: ToolCall, version: string, served: ToolsSer
       {
         title,
         description,
-        inputSchema: standardOf(payloadOf(rpc), true),
+        inputSchema: standardOf(inputSchemaOf(tag, rpc), true),
         outputSchema: standardOf(Schema.Struct({ result: resultSchemaOf(tag, rpc) }), false),
         annotations: { title, ...hints },
       },

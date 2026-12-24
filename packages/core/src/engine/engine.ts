@@ -1379,8 +1379,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             block,
             nextFilesVersion,
             files: named,
+            follows,
           }) {
-            return yield* (yield* lookup(session)).acceptNextFiles(block, nextFilesVersion, named)
+            return yield* (yield* lookup(session)).acceptNextFiles(
+              block,
+              nextFilesVersion,
+              named,
+              follows,
+            )
           }),
 
           keepNextFiles: Effect.fn("Engine.keepNextFiles")(function* ({
@@ -1505,9 +1511,19 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             nextRunVersion,
             answer,
             nextFilesVersion,
+            submit,
+            follows,
           }) {
             const { origin, found } = yield* askedOf(session)
-            return yield* found.runBlock(block, origin, nextRunVersion, answer, nextFilesVersion)
+            return yield* found.runBlock(
+              block,
+              origin,
+              nextRunVersion,
+              answer,
+              nextFilesVersion,
+              undefined,
+              { submit, follows },
+            )
           }),
 
           cancelBlock: Effect.fn("Engine.cancelBlock")(function* ({ session, block, subject }) {
@@ -1558,8 +1574,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             session,
             approval,
             approve,
+            follows,
           }) {
-            return yield* (yield* lookup(session)).resolveApproval(approval, approve)
+            return yield* (yield* lookup(session)).resolveApproval(approval, approve, follows)
           }),
 
           watchLoginPath: options.liveEnvironment?.reads ?? NO_PATH_READS,

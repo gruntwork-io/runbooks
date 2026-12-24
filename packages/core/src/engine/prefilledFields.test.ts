@@ -519,10 +519,11 @@ const agrees = (rb: Session, model: Model) =>
     expect(yield* rb.shows("Account", "own")).toBe(own)
     expect(yield* rb.shows("Account", "inherits")).toBe(read === WAITS ? "" : read)
     const given = [read, name, other, read === WAITS ? WAITS : `${read}-x`]
+    const held = (!model.submitted && model.typed !== undefined) || given.includes(WAITS)
     const runs = {
       own: own === WAITS ? "refused" : own,
-      inherits: given.includes(WAITS) ? "refused" : read,
-      reads: given.includes(WAITS) ? "refused" : given.join("|"),
+      inherits: held ? "refused" : read,
+      reads: held ? "refused" : given.join("|"),
     }
     for (const [block, value] of Object.entries(runs)) {
       const gave = yield* rb.run(block)

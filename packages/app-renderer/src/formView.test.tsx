@@ -1518,6 +1518,31 @@ describe("FormView's lists and maps", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
+  it("gives the focus back to the picker on Escape, and closes the options at the first click beside them, which counts", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("AllowedRegions", "list", {
+        items: { _tag: "Choices", options: ["us-east-1", "eu-west-1"] },
+        value: shown(["us-east-1"]),
+      }),
+    ])
+    engine.page()
+    const picker = screen.getByRole("combobox", { name: "Allowed Regions" })
+    await user.click(picker)
+    await user.keyboard("west{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(document.activeElement).toBe(picker)
+
+    await user.click(picker)
+    expect(screen.getByRole("combobox", { name: "Search Allowed Regions" })).toHaveProperty(
+      "value",
+      "",
+    )
+    await user.click(screen.getByRole("button", { name: "Remove us-east-1" }))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(engine.sent).toEqual([{ AllowedRegions: [] }])
+  })
+
   it("stores an option that holds invisible characters as it is written when it is picked, in a list with x-options", async () => {
     const user = userEvent.setup()
     const hostile = "us\u202Eeast\u200B1"

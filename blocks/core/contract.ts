@@ -216,6 +216,12 @@ export interface OutputDecl {
 
 export type OutputDecls<K extends string> = { readonly [Key in K]: OutputDecl }
 
+export interface CredentialOutputDecl extends OutputDecl {
+  readonly renews?: true
+}
+
+export type CredentialOutputDecls = { readonly [output: string]: CredentialOutputDecl }
+
 export interface FormOutputDecl {
   readonly field: string
 }
@@ -1010,7 +1016,7 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly envNames: ReadonlyArray<string>
   /** The groups of `envNames` that hold one value. Absent: none. */
   readonly envGroups?: ReadonlyArray<ReadonlyArray<string>>
-  readonly outputs: (p: P) => OutputDecls<string>
+  readonly outputs: (p: P) => CredentialOutputDecls
   readonly request: (p: P) => CredentialRequest
   /** Its provider uses a login already on this computer as the block opens, whatever `request` asks it to look for. */
   readonly alwaysFindsSignIns?: true

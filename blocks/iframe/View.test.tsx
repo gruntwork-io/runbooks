@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { assetUrl } from "@runbooks/core/document/assetUrl"
+import { PAGE_MESSAGE_CHANNEL } from "@runbooks/core/document/embedMessages"
 import { installDom } from "@runbooks/ui/test-dom"
 import { iframeForm, iframePage } from "./block.ts"
 import { IframeView } from "./View.tsx"
@@ -142,7 +143,12 @@ describe("Iframe's view", () => {
     const ready = () => {
       fireEvent(webview, new Event("dom-ready"))
     }
-    return { sent, ready }
+    const asks = () => {
+      const args = [{ type: "runbooks:get-inputs" }]
+      const event = new Event("ipc-message")
+      fireEvent(webview, Object.assign(event, { channel: PAGE_MESSAGE_CHANNEL, args }))
+    }
+    return { sent, ready, asks }
   }
 
   it("sends a page loaded before its values came the values once, again when they change, and not when the same come anew", () => {
@@ -157,6 +163,20 @@ describe("Iframe's view", () => {
     rerender(frameWith(given({ env: "production" })))
     expect(page.sent).toEqual([{ env: "staging" }, { env: "production" }])
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("answers a page that asks for the values while it has them, and not before they come or once they are taken back", () => {
+    const { container, rerender } = render(frameWith(undefined))
+    const page = loadedPage(container)
+    page.asks()
+    expect(page.sent).toEqual([])
+    rerender(frameWith(given({ env: "staging" })))
+    page.asks()
+    expect(page.sent).toEqual([{ env: "staging" }, { env: "staging" }])
+    rerender(frameWith(undefined))
+    page.asks()
+    page.ready()
+    expect(page.sent).toHaveLength(2)
   })
 
   it("says under a local page why it gets no values, and nothing of a site's", () => {

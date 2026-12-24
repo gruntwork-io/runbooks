@@ -263,9 +263,8 @@ function Connect({ url, headersFile }: { readonly url: string; readonly headersF
           with an earlier version of Runbooks, first choose <strong>{INSTALL_CLI_LABEL}</strong> in
           the command palette.
         </p>
-        {/* `[display:block]`, not `block`: app.css's `.block` is a block's frame. */}
         <CopyBox text={STDIO_COMMAND} label="Copy Claude Code command">
-          <code className="min-w-0 rounded bg-muted p-2 pr-9 text-xs break-all whitespace-pre-wrap select-text [display:block]">
+          <code className="block min-w-0 rounded bg-muted p-2 pr-9 text-xs break-all whitespace-pre-wrap select-text">
             {STDIO_COMMAND}
           </code>
         </CopyBox>

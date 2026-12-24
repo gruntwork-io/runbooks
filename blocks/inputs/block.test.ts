@@ -1324,9 +1324,13 @@ describe("Inputs", () => {
     const runbook = [CONFIG, '<Echo id="deploy" inputsId="config" />'].join("\n\n")
     const runs = await withSession(runbook, (s) =>
       Effect.gen(function* () {
+        yield* s.run("deploy")
         yield* s.set("config", { Region: "eu-west-1" })
         expect(yield* s.shown("deploy")).toBe("Region=us-east-1 Count=3")
-        yield* s.run("deploy")
+        expect(yield* s.submit("deploy")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [{ _tag: "Unsubmitted", block: blockId("config") }] },
+        })
         expect(yield* s.submit("config")).toEqual({ _tag: "Submitted" })
         expect(yield* s.shown("deploy")).toBe("Region=eu-west-1 Count=3")
         yield* s.set("config", { Region: "ap-south-1" })

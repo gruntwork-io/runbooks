@@ -1224,6 +1224,8 @@ describe("a field with `prefill: current`, after a Reload", () => {
         expect(yield* status("form")).toEqual(FREE)
         expect(yield* status("reads")).toEqual(heldBy(waitsFor("form", "values")))
         yield* awsSso((action, state) => act(action, state, "cloud"))
+        expect(yield* status("reads")).toEqual(heldBy({ _tag: "Unsubmitted", block: "form" }))
+        yield* run("form")
         expect(yield* status("reads")).toEqual(FREE)
       }),
     ))

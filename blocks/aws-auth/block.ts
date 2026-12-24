@@ -214,10 +214,12 @@ export const awsAuth = defineCredential({
   taskProp: { name: "awsAuthId" },
   envNames: AWS_NAMES,
   envGroups: ENV_GROUPS,
-  outputs: () =>
-    Object.fromEntries(
+  outputs: () => ({
+    ...Object.fromEntries(
       [...IDENTITY_OUTPUTS, ...OUTPUT_ONLY].map((name) => [name, { sensitive: false }] as const),
     ),
+    AWS_CREDENTIAL_EXPIRATION: { sensitive: false, renews: true as const },
+  }),
   suggests: () => ({
     principal: "AWS_PRINCIPAL_ARN",
     lists: {

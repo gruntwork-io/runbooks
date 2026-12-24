@@ -198,7 +198,7 @@ test.describe("Inputs in the window", () => {
     await expectOutputs(show, { where: "production@eu-west-1" })
   })
 
-  test("prefilled: a reader gets the form's starting values until its first Submit, then each change as it is typed", async ({
+  test("prefilled: a reader of a changed form waits until its first Submit, then gets each change as it is typed", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("prefilled")] })
@@ -207,9 +207,12 @@ test.describe("Inputs in the window", () => {
     const region = settings.getByRole("textbox", { name: "Region" })
     await trust(page)
 
-    await renewing(show, () => region.fill("ap-south-1"))
-    await run(show)
-    await expectOutputs(show, { where: "production@eu-west-1" })
+    await region.fill("ap-south-1")
+    await expect(show).toHaveAttribute("data-status", "Blocked")
+    await expect(show.locator(".block-blockers p")).toHaveText(
+      "settings has changes that aren't submitted. Submit it first, or change it back.",
+    )
+    await expect(show.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
     await settings.getByRole("button", { name: "Submit" }).click()
     await expect(settings).toHaveAttribute("data-status", "Done")
@@ -217,12 +220,37 @@ test.describe("Inputs in the window", () => {
     await run(show)
     await expectOutputs(show, { where: "production@ap-south-1" })
 
-    await region.fill("us-west-2")
+    await renewing(show, () => region.fill("us-west-2"))
     await expect(show.getByRole("region", { name: "Environment variables" })).toContainText(
       "us-west-2",
     )
     await run(show)
     await expectOutputs(show, { where: "production@us-west-2" })
+  })
+
+  test("prefilled: a reader that has run says which form's changes hold its next run", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("prefilled")] })
+    const settings = page.locator("#runbook-block-settings")
+    const show = page.locator("#runbook-block-show")
+    const line = show.locator(".block-blockers p")
+    await trust(page)
+    await run(show)
+    await expectOutputs(show, { where: "production@eu-west-1" })
+
+    await settings.getByRole("textbox", { name: "Region" }).fill("ap-south-1")
+    await expect(line).toHaveText(
+      "settings has changes that aren't submitted. Submit it first, or change it back.",
+    )
+    await expect(line.getByRole("link")).toHaveAttribute("href", "#runbook-block-settings")
+    await expect(show).toHaveAttribute("data-status", "Done")
+    await expect(show.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
+
+    await settings.getByRole("button", { name: "Submit" }).click()
+    await expect(line).toHaveCount(0)
+    await run(show)
+    await expectOutputs(show, { where: "production@ap-south-1" })
   })
 
   test("all-types: a control for each type, with its default and description; an empty map says it has no entries; the sensitive field is a password box", async ({

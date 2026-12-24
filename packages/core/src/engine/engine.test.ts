@@ -2339,37 +2339,41 @@ describe("Engine exclusive runs", () => {
     )
   })
 
-  // SessionWork can't count each status's read of the running tasks, so the clock bounds it; on a loaded machine 500 blocks can't separate one read an update from one per task.
-  it("resets 60 tasks of a 1000-block runbook in under 2 seconds", async () => {
-    const length = 1000
-    const resets = 60
-    const boundMillis = 2_000
-    const ids = Array.from({ length }, (_, k) => `r${k}`)
-    const took = await withEngine(
-      ids.map((id) => `<Run id="${id}" command="ok" />`).join("\n\n"),
-      { ok },
-      Effect.gen(function* () {
-        const rb = yield* commandsFor(yield* open)
-        yield* rb.trust
-        const reset = ids.slice(0, resets)
-        for (const id of reset) {
-          yield* rb.run(id)
-          yield* rb.wait(id)
-        }
-        const statuses = Effect.map(
-          rb.view,
-          ({ blocks }) => new Set(blocks.map((b) => statusOf(b)._tag)),
-        )
-        expect(yield* statuses).toEqual(new Set(["Done", "Idle"]))
-        const started = performance.now()
-        for (const id of reset) yield* rb.reset(id)
-        const ended = performance.now()
-        expect(yield* statuses).toEqual(new Set(["Idle"]))
-        return ended - started
-      }),
-    )
-    expect(took).toBeLessThan(boundMillis)
-  }, 60_000)
+  // SessionWork can't count each status's read of the running tasks, so the clock compares the fastest reset of two lengths: 8 to 10 times as slow where a reset costs the runbook's length, 36 and more where it costs the square.
+  it("resets a task of a runbook eight times as long in about eight times the time, not sixty-four", async () => {
+    const fastestReset = (length: number) => {
+      const ids = Array.from({ length }, (_, k) => `r${k}`)
+      return withEngine(
+        ids.map((id) => `<Run id="${id}" command="ok" />`).join("\n\n"),
+        { ok },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          yield* rb.trust
+          const reset = ids.slice(0, 60)
+          for (const id of reset) {
+            yield* rb.run(id)
+            yield* rb.wait(id)
+          }
+          const statuses = Effect.map(
+            rb.view,
+            ({ blocks }) => new Set(blocks.map((b) => statusOf(b)._tag)),
+          )
+          expect(yield* statuses).toEqual(new Set(["Done", "Idle"]))
+          const took: number[] = []
+          for (const id of reset) {
+            const started = performance.now()
+            yield* rb.reset(id)
+            took.push(performance.now() - started)
+          }
+          expect(yield* statuses).toEqual(new Set(["Idle"]))
+          return Math.min(...took)
+        }),
+      )
+    }
+    const short = await fastestReset(125)
+    const long = await fastestReset(1000)
+    expect(long / short).toBeLessThan(20)
+  }, 120_000)
 })
 
 describe("Engine values", () => {
@@ -3296,9 +3300,14 @@ describe("Engine values", () => {
         yield* rb.set("config", { count: 5 })
         yield* rb.run("config")
         yield* rb.set("extra", { region: "ap-south-1" })
+        expect(yield* rb.run("deploy")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [{ _tag: "Unsubmitted", block: blockId("extra") }] },
+        })
+        yield* rb.run("extra")
         yield* rb.run("deploy")
         yield* rb.wait("deploy")
-        expect(seen).toEqual([{ region: "eu-west-1", count: 5, tier: "silver" }])
+        expect(seen).toEqual([{ region: "ap-south-1", count: 5, tier: "silver" }])
       }),
     )
   })
@@ -5680,9 +5689,13 @@ describe("a form's readers", () => {
         const says = (markdown: string) =>
           ({ kind: "text", markdown, tree: expect.anything() }) as const
 
+        yield* deploy
         yield* rb.set("config", { region: "eu-west-1" })
         expect(yield* shown).toEqual(says("region=us-east-1 count=3"))
-        yield* deploy
+        expect(yield* rb.run("deploy")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [{ _tag: "Unsubmitted", block: blockId("config") }] },
+        })
 
         expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
         expect(yield* shown).toEqual(says("region=eu-west-1 count=3"))
@@ -5754,7 +5767,7 @@ describe("an agent's run of a block that reads a form not yet Submitted", () => 
     },
   })
 
-  it("is refused, naming the form, while a person's runs with the form's starting values", async () => {
+  it("is refused, naming the form, and a person's is too, for the changes not submitted", async () => {
     const { script, seen } = recorder()
     await withEngine(
       `${CONFIG}\n\n<Run id="deploy" command="record" inputsId={["config"]} />`,
@@ -5765,15 +5778,18 @@ describe("an agent's run of a block that reads a form not yet Submitted", () => 
         yield* asAgent(rb.set("config", { region: "eu-west-1" }))
         yield* asAgent(rb.confirm("config"))
         expect(yield* asAgent(rb.run("deploy"))).toEqual(notSubmitted("config"))
-        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
-        expect((yield* rb.run("deploy"))._tag).toBe("Started")
-        yield* rb.wait("deploy")
-        expect(seen.map((values) => values.region)).toEqual(["us-east-1"])
+        const changed = {
+          _tag: "Blocked",
+          by: [{ _tag: "Unsubmitted", block: blockId("config") }],
+        } as const
+        expect(yield* rb.status("deploy")).toEqual(changed)
+        expect(yield* rb.run("deploy")).toEqual({ _tag: "Refused", reason: changed })
+        expect(seen).toEqual([])
 
         expect(yield* asAgent(rb.run("config"))).toEqual({ _tag: "Submitted" })
         expect((yield* asAgent(rb.run("deploy")))._tag).toBe("Started")
         yield* rb.wait("deploy")
-        expect(seen.map((values) => values.region)).toEqual(["us-east-1", "eu-west-1"])
+        expect(seen.map((values) => values.region)).toEqual(["eu-west-1"])
       }),
       "person",
       memorySessionDatabase(),

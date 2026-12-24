@@ -69,7 +69,7 @@ const cantRun = (page: Page) =>
 const heard = (page: Page) =>
   page.getByRole("banner").getByRole("status").filter({ hasText: "step" })
 
-const frame = (page: Page, title: string) => page.locator("section.block", { hasText: title })
+const frame = (page: Page, title: string) => page.locator("section.block-frame", { hasText: title })
 
 test.describe("the steps that can't run", () => {
   test("are counted beside the steps done, and the button goes to the first", async ({

@@ -3,6 +3,7 @@ import { BlockId, Capability, CredentialError, TaskError } from "./contract.ts"
 
 export const Blocker = Schema.Union([
   Schema.TaggedStruct("WaitingFor", { block: BlockId, capability: Capability }),
+  Schema.TaggedStruct("Unsubmitted", { block: BlockId }),
   Schema.TaggedStruct("Untrusted", {}),
   Schema.TaggedStruct("EmptyInput", { block: BlockId, input: Schema.String }),
   Schema.TaggedStruct("Exclusive", {

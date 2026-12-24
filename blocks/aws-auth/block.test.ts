@@ -233,7 +233,7 @@ describe("AwsAuth's request", () => {
     expect(awsAuth.outputs(props({}))).toEqual({
       AWS_REGION: { sensitive: false },
       AWS_DEFAULT_REGION: { sensitive: false },
-      AWS_CREDENTIAL_EXPIRATION: { sensitive: false },
+      AWS_CREDENTIAL_EXPIRATION: { sensitive: false, renews: true },
       ...IDENTITY_UNSHOWN,
     })
   })

@@ -3544,9 +3544,11 @@ describe("auto-accept", () => {
         const same = yield* settled(rb, yield* rb.state)
         expect([same.total, yield* rb.runs]).toEqual([0, 1])
         yield* rb.reload(WITH_FIELD)
-        const next = yield* settled(rb, yield* rb.state)
+        yield* Effect.sleep("300 millis")
         expect([yield* rb.exists("more.txt"), yield* rb.runs]).toEqual([false, 1])
-        expect(rb.listed(next).map(([at]) => at)).toContain("more.txt")
+        yield* rb.run("cfg")
+        const next = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.exists("more.txt"), next.total, yield* rb.runs]).toEqual([true, 0, 2])
       }),
       ON,
     )
@@ -3567,8 +3569,11 @@ describe("auto-accept", () => {
         const written = yield* settled(rb, yield* rb.state)
         expect([yield* rb.read("main.txt"), written.total, yield* rb.runs]).toEqual(["two\n", 0, 2])
         yield* rb.reload(WITH_FIELD)
-        yield* settled(rb, yield* rb.state)
+        yield* Effect.sleep("300 millis")
         expect([yield* rb.exists("more.txt"), yield* rb.runs]).toEqual([false, 2])
+        yield* rb.run("cfg")
+        yield* settled(rb, yield* rb.state)
+        expect([yield* rb.exists("more.txt"), yield* rb.runs]).toEqual([true, 3])
       }),
     )
   })

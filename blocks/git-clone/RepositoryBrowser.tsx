@@ -133,7 +133,6 @@ function Picker({
   }, [search])
   return (
     <div>
-      {/* Not Tailwind's `block`: app.css's `.block` draws a block's card. */}
       <label id={`${id}-label`} className="mb-1 flex text-sm font-medium text-foreground">
         {label}
       </label>

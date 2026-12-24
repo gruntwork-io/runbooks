@@ -53,6 +53,7 @@ An output its block declares sensitive can't decide what shows: naming one is a 
 - A block in hidden content keeps its state, and its outputs stay available to other blocks. A command that's running when its content hides keeps running.
 - A block in hidden content isn't a [step](/authoring/blocks/#progress) while it's hidden, so it doesn't hold up the runbook's progress. It counts again once its content shows.
 - A block that runs, such as a Command, Check or Finish, can't be started in hidden content, by you or by an agent, until its content shows. A form, such as `<Inputs>`, and a sign-in block aren't held back: an agent can still fill or submit one that's hidden.
+- A hidden form [doesn't make a step wait for **Submit**](/authoring/blocks/inputs/#when-other-blocks-get-the-values). If it was never submitted, a step you run gets the values it started with, even if you changed them. An agent's run of the step is still refused until the form is submitted. A form that was submitted gives what was submitted.
 
 A block that the rest of the runbook needs, such as one that publishes outputs that later blocks read, belongs outside any `<ShowWhen>`.
 
