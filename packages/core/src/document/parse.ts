@@ -215,7 +215,6 @@ class Parse {
   readonly patterns = new PatternScope()
   private frontMatterRead: FrontMatter = {}
   private tree: TreeNode = { type: "root", children: [] }
-  private stopped: ParseResult | undefined
 
   private readonly source: string
   private readonly registry: Registry
@@ -236,7 +235,6 @@ class Parse {
     const { yaml, body } = splitFrontMatter(this.source)
     if (yaml !== undefined) this.frontMatterRead = this.frontMatter(yaml)
     if (this.findings.has("versionRequired")) {
-      this.stopped = this.invalid()
       return []
     }
 
@@ -244,7 +242,6 @@ class Parse {
     if ("problem" in parsed) {
       const { reason, at } = parsed.problem
       this.findings.add(error("syntax", reason, { start: at, end: at }))
-      this.stopped = this.invalid()
       return []
     }
 
@@ -259,7 +256,6 @@ class Parse {
           },
         ),
       )
-      this.stopped = this.invalid()
       return []
     }
 
@@ -275,7 +271,6 @@ class Parse {
           },
         ),
       )
-      this.stopped = this.invalid()
       return []
     }
 
@@ -302,7 +297,6 @@ class Parse {
     readonly named: number
     readonly unread: ReadonlyArray<RunbookPath>
   } {
-    if (this.stopped !== undefined) return { named: 0, unread: [] }
     let named = 0
     const unread = new Set<RunbookPath>()
     for (const [index, further] of this.further) {
@@ -350,7 +344,6 @@ class Parse {
   }
 
   finish(files: ReadonlyMap<RunbookPath, FileFact>, folder?: RunbookFolderRead): ParseResult {
-    if (this.stopped !== undefined) return this.stopped
     while (this.more(files).named > 0);
     const {
       blocks: filled,
