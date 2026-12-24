@@ -10,7 +10,13 @@ import {
 import { withFullStop } from "@runbooks/core/cut-text"
 import { isSafeShellWord, namedWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
-import { ended, type GitFailure, gitFailureOf, lastLineOf } from "@runbooks/core/domain/git/failure"
+import {
+  ended,
+  type GitFailure,
+  gitFailureOf,
+  isNoOrigin,
+  lastLineOf,
+} from "@runbooks/core/domain/git/failure"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import {
   createMergeRequest,
@@ -18,6 +24,7 @@ import {
   deleteBranch,
   type CreatePullRequestParams,
   type OpenedPullRequest,
+  whileAsking,
 } from "@runbooks/core/domain/git/operations"
 import { type VariablesToken, variablesTokens } from "@runbooks/core/domain/git/token-host"
 import { isHttpRemoteUrl } from "@runbooks/core/domain/git/url"
@@ -69,15 +76,17 @@ import {
   textOf,
 } from "./fields.ts"
 
-const branchThere = (branch: string, current: string, noun: string): string => {
+const branchThere = (branch: string, current: string | undefined, noun: string): string => {
   const named = namedWord(branch, MAX_BRANCH_CHARS)
   const on =
-    current === "" || current === "HEAD"
-      ? "has no branch checked out"
-      : `is on ${namedWord(current, MAX_BRANCH_CHARS)}`
+    current === undefined
+      ? ""
+      : current === "" || current === "HEAD"
+        ? ", which has no branch checked out"
+        : `, which is on ${namedWord(current, MAX_BRANCH_CHARS)}`
   const command = isSafeShellWord(branch) ? ` (git switch ${shellWord(branch)})` : ""
   return (
-    `${named} is already a branch in the repository, which ${on}. ` +
+    `${named} is already a branch in the repository${on}. ` +
     `To add changes to the ${noun} open from ${named}, as Git Push does, check out ${named} in the repository${command}, then run this block again. ` +
     `To open a new ${noun}, set Replace Existing Branch to delete ${named} first, or choose another Branch Name.`
   )
@@ -235,9 +244,6 @@ const refuseEndedRequest = (
     )
   })
 
-const queryFailed = (repo: string) => () =>
-  failed(`Runbooks could not ask git about the repository at ${repo}.`)
-
 const refuseLinksIntoGit = (repo: string, changes: ReadonlyArray<StatusEntry>) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -281,6 +287,10 @@ const reasonOf = (error: OpenError, secret: string): string => {
       return quoted(error.refusal, secret)
   }
 }
+
+const gitUnread =
+  (lead: string, secrets: ReadonlyArray<string>) => (error: GitError | SpawnError) =>
+    failed(redactSecrets(reasonOf(whileAsking(lead)(error), ""), secrets))
 
 interface ApiCall {
   readonly provider: Provider
@@ -379,13 +389,22 @@ const pullRequest = (
       )
 
     const gitClient = yield* GitClient
+    const held = [
+      ...tokens.map((found) => Redacted.value(found.token)),
+      ...(input.gitCredential === undefined ? [] : [Redacted.value(input.gitCredential.token)]),
+    ]
     const remoteUrl = yield* gitClient
       .getRemoteUrl(repo)
       .pipe(
-        Effect.mapError(() =>
-          failed(
-            `The repository at ${repo} has no origin remote, so there is no ${named.lower} to open. Add an origin that points at the repository on your ${decided === undefined ? "GitHub or GitLab" : TOKEN_VARIABLES[decided].name} host.`,
-          ),
+        Effect.mapError((error) =>
+          isNoOrigin(error)
+            ? failed(
+                `The repository at ${repo} has no origin remote, so there is no ${named.lower} to open. Add an origin that points at the repository on your ${decided === undefined ? "GitHub or GitLab" : TOKEN_VARIABLES[decided].name} host.`,
+              )
+            : gitUnread(
+                `Runbooks could not read the origin of the repository at ${repo}, so nothing was committed.`,
+                held,
+              )(error),
         ),
       )
     const provider =
@@ -428,9 +447,24 @@ const pullRequest = (
 
     if (
       isSet(values, names.replaceExistingBranch) &&
-      (yield* gitClient.hasLocalBranch(repo, branch).pipe(Effect.mapError(queryFailed(repo))))
+      (yield* gitClient
+        .hasLocalBranch(repo, branch)
+        .pipe(
+          Effect.mapError(
+            gitUnread(`Runbooks could not ask git about the repository at ${repo}.`, held),
+          ),
+        ))
     ) {
-      const current = yield* gitClient.getCurrentBranch(repo).pipe(Effect.orElseSucceed(() => ""))
+      const current = yield* gitClient
+        .getCurrentBranch(repo)
+        .pipe(
+          Effect.mapError(
+            gitUnread(
+              "Runbooks could not read which branch is checked out, so it deleted nothing and committed nothing.",
+              held,
+            ),
+          ),
+        )
       if (current !== branch) {
         say(`Deleting the local branch ${branch}…`)
         yield* deleteBranch(repo, branch).pipe(
@@ -526,10 +560,11 @@ const pullRequest = (
         if (error._tag === "GitError") {
           const failure = gitFailureOf(error)
           if (isBranchExists(failure))
-            return gitClient.getCurrentBranch(repo).pipe(
-              Effect.orElseSucceed(() => ""),
+            return Effect.option(gitClient.getCurrentBranch(repo)).pipe(
               Effect.flatMap((current) =>
-                Effect.fail(failed(branchThere(branch, current, noun.lower))),
+                Effect.fail(
+                  failed(branchThere(branch, Option.getOrUndefined(current), noun.lower)),
+                ),
               ),
             )
           const refusal = isHttpRemoteUrl(remoteUrl)

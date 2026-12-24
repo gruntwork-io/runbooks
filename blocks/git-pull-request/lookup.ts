@@ -1,7 +1,8 @@
 import { Effect, Option, Order } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
-import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
+import { isNoOrigin } from "@runbooks/core/domain/git/failure"
+import type { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
 import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { ForgeLabels, PullRequestState } from "@runbooks/core/services/ForgeClient"
@@ -56,6 +57,16 @@ const noLabelsOf = (refused: OriginRefused): NoLabels => {
   }
 }
 
+const gitUnread = (secret: string) => (error: GitError | SpawnError) =>
+  new LookupFailed({
+    message: quoted(
+      error._tag === "SpawnError"
+        ? `Runbooks could not start ${error.command}. Install Git and try again.`
+        : `${error.command} failed: ${error.stderr}`,
+      secret,
+    ),
+  })
+
 export interface Located {
   readonly folder: string
   readonly provider: Provider
@@ -68,7 +79,13 @@ export interface Located {
 export const locateIn = (folder: string, provider: Provider, credential: Credential) =>
   Effect.gen(function* () {
     const git = yield* GitClient
-    const remoteUrl = yield* git.getRemoteUrl(folder).pipe(Effect.mapError(() => none("noOrigin")))
+    const remoteUrl = yield* git
+      .getRemoteUrl(folder)
+      .pipe(
+        Effect.mapError((error) =>
+          isNoOrigin(error) ? none("noOrigin") : gitUnread(credential.token)(error),
+        ),
+      )
     const bound = yield* boundCredential(provider, credential, remoteUrl).pipe(
       Effect.mapError(noLabelsOf),
     )
@@ -219,14 +236,7 @@ const stateOf = (
     const [state, branchLocal] = yield* Effect.all(
       [
         Effect.option(requestState(found, number)),
-        git
-          .hasLocalBranch(found.folder, branch)
-          .pipe(
-            Effect.mapError(
-              () =>
-                new LookupFailed({ message: "Runbooks could not ask git about the repository." }),
-            ),
-          ),
+        git.hasLocalBranch(found.folder, branch).pipe(Effect.mapError(gitUnread(found.token))),
       ],
       { concurrency: 2 },
     )

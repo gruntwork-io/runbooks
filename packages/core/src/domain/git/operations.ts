@@ -68,7 +68,7 @@ export const deleteBranch = (repoPath: string, branch: string) =>
     return yield* gitClient.deleteBranch(repoPath, branch)
   })
 
-const whileAsking = (lead: string) => (error: GitError | SpawnError) =>
+export const whileAsking = (lead: string) => (error: GitError | SpawnError) =>
   error._tag === "SpawnError"
     ? error
     : new GitError({
