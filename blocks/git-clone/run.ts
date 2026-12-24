@@ -41,11 +41,11 @@ import {
 import {
   FORGE_TOKEN_ENV_VARS,
   HOST_VARIABLE,
-  type TokenProvider,
   tokensFor,
   type VariablesToken,
   variablesTokens,
 } from "@runbooks/core/domain/git/token-host"
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import {
   addressWithoutCredentials,
   gitCredentialUsername,
@@ -430,7 +430,7 @@ interface CloneAuth {
   readonly token: string
   readonly username: string
   readonly host: string
-  readonly provider: "github" | "gitlab"
+  readonly provider: GitProvider
   readonly source: BlockId | undefined
   readonly variable: string | undefined
   readonly own: boolean
@@ -451,7 +451,7 @@ const SELF_HOSTED = {
 const ownTokenHint = (tokens: ReadonlyArray<VariablesToken>, host: string): string => {
   const known = isGitHubHost(host) ? "github" : host === DEFAULT_GITLAB_HOST ? "gitlab" : undefined
   const providers = [
-    ...new Set<TokenProvider>(
+    ...new Set<GitProvider>(
       tokens
         .filter((token) => token.own && token.host === undefined)
         .map((token) => token.provider)

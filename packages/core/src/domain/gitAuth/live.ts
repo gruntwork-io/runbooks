@@ -27,7 +27,8 @@ import {
   makeGitProvider,
   type TokenCheck,
 } from "./provider.ts"
-import { cutHost, type GitProvider, PROVIDER_LABELS } from "./request.ts"
+import type { GitProvider } from "../git/providers.ts"
+import { cutHost, PROVIDER_LABELS } from "./request.ts"
 
 const RETRY = "Check again or sign in again"
 

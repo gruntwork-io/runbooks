@@ -52,18 +52,16 @@ import {
   DEFAULT_GITLAB_BASE_URL,
   tryNormalizeGitLabHost,
 } from "@runbooks/core/domain/git/gitlab-host"
+import { GIT_PROVIDERS, type GitProvider, isGitProvider } from "@runbooks/core/domain/git/providers"
 import { TOKEN_NAMES } from "@runbooks/core/domain/git/token-host"
 import {
   CLI_SOURCE,
   DEFAULT_HOSTS,
   DEFAULT_OAUTH_SCOPES,
   GIT_PROVIDER_OUTPUT,
-  GIT_PROVIDERS,
   GITHUB_NAMES,
   GITLAB_NAMES,
-  type GitProvider,
   IDENTITY_OUTPUTS,
-  isGitProvider,
   LEVELS,
   METHODS,
   normalizeHost,

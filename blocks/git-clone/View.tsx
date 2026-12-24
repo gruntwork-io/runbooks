@@ -1,3 +1,4 @@
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import { CheckCircle, FolderOpen, Info } from "lucide-react"
 import type { ReactNode } from "react"
 import { type BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
@@ -6,7 +7,6 @@ import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { CopyPath } from "@runbooks/ui/copy-path"
 import type { Lookup } from "@runbooks/ui/lookup"
-import type { Forge } from "./browse.ts"
 import { Destination } from "./Destination.tsx"
 import { previewOf } from "./cloneFolder.ts"
 import type { CloneFindings } from "./findings.ts"
@@ -117,7 +117,7 @@ const enteredText = (
   return held._tag === "Shown" && typeof held.value === "string" ? held.value : undefined
 }
 
-const placeholderOf = (forge: Forge, host: string): string =>
+const placeholderOf = (forge: GitProvider, host: string): string =>
   forge === "gitlab" ? `https://${host}/group/project.git` : `https://${host}/org/repo.git`
 
 const seedOf = (url: string | undefined, host: string): string | undefined => {
@@ -133,7 +133,7 @@ function SshUrlNote({
   locked,
   onUseHttps,
 }: {
-  readonly forge: Forge
+  readonly forge: GitProvider
   readonly host: string
   readonly url: string
   readonly locked: boolean

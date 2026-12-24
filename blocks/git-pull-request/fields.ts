@@ -1,8 +1,6 @@
 import { Redacted } from "effect"
 import type { TaskValues } from "@runbooks/blocks-core/contract"
-
-export const PROVIDERS = ["github", "gitlab"] as const
-export type Provider = (typeof PROVIDERS)[number]
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 
 export const NOUN = {
   github: { abbrev: "PR", lower: "pull request", title: "Pull Request" },
@@ -24,7 +22,7 @@ export const COMMIT_SECTION = "Customize commit"
 
 export const MAX_BRANCH_CHARS = 80
 
-export const formNoun = (provider: Provider | undefined) => NOUN[provider ?? "github"]
+export const formNoun = (provider: GitProvider | undefined) => NOUN[provider ?? "github"]
 
 export const textOf = (values: TaskValues, name: string): string => {
   const held = values.get(name)

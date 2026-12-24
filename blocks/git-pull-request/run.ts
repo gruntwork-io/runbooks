@@ -1,3 +1,4 @@
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import { Clock, Effect, Option, Queue, Redacted, Schema, Stream } from "effect"
 import {
   type BlockId,
@@ -72,7 +73,6 @@ import {
   listOf,
   MAX_BRANCH_CHARS,
   NOUN,
-  type Provider,
   textOf,
 } from "./fields.ts"
 
@@ -146,7 +146,7 @@ const runProviderOf = (
   tokens: ReadonlyArray<VariablesToken>,
 ) => {
   const named = providerOf(p, input.gitCredential)
-  if (named !== undefined) return Effect.succeed<Provider | undefined>(named)
+  if (named !== undefined) return Effect.succeed<GitProvider | undefined>(named)
   const [one, two] = [...new Set(tokens.map((token) => token.provider))]
   if (one === undefined)
     return Effect.fail(
@@ -154,11 +154,11 @@ const runProviderOf = (
         `This block has no ${tokenNames("github", "gitlab")}. Name the block that signs in to GitHub or GitLab in \`envFrom\`, such as envFrom={["github"]}, or set provider="github" or provider="gitlab".`,
       ),
     )
-  return Effect.succeed<Provider | undefined>(two === undefined ? one : undefined)
+  return Effect.succeed<GitProvider | undefined>(two === undefined ? one : undefined)
 }
 
 const credentialOf = (
-  provider: Provider,
+  provider: GitProvider,
   input: PullRequestInput,
   tokens: ReadonlyArray<VariablesToken>,
   remoteUrl: string,
@@ -182,7 +182,7 @@ const credentialOf = (
   })
 
 const credentialFor = (
-  provider: Provider,
+  provider: GitProvider,
   input: PullRequestInput,
   tokens: ReadonlyArray<VariablesToken>,
   remoteUrl: string,
@@ -289,7 +289,7 @@ const reasonOf = (error: OpenError, secret: string, held: ReadonlyArray<string> 
 }
 
 interface ApiCall {
-  readonly provider: Provider
+  readonly provider: GitProvider
   readonly credential: Bound
   readonly branch: string
   readonly trust: Option.Option<SystemTrustShape>
@@ -342,7 +342,7 @@ const apiFailure = (error: ForgeApiError, call: ApiCall): TaskFailed | undefined
 
 const notAdopted = (
   error: PullRequestAlreadyOpen,
-  provider: Provider,
+  provider: GitProvider,
   branch: string,
   base: string,
   repository: string,

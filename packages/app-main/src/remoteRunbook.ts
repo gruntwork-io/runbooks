@@ -5,6 +5,7 @@ import { isSafeShellWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { isGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { githubHostKind, isGitHubHost } from "@runbooks/core/domain/git/github-host"
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import { githubHosts, providerOfHost, tokenForHost } from "@runbooks/core/domain/git/hostToken"
 import { gitCredentialUsername } from "@runbooks/core/domain/git/url"
 import { installCliNote } from "@runbooks/core/domain/gitAuth/request"
@@ -27,7 +28,7 @@ import { LAYOUT_FOLDER } from "./system/userData.ts"
 /** A GHES host can have any name: only the user's configuration, `provider`, can place it. */
 export function authHintForHost(
   host: string,
-  provider?: "github" | "gitlab",
+  provider?: GitProvider,
 ): { envRemedy: string; cliCmd: string; installNote: string } | undefined {
   const lower = host.toLowerCase()
   const github = installCliNote(["github"])
@@ -72,7 +73,7 @@ export function classifyCloneError(opts: {
   repo: string
   stderr: string
   hadToken: boolean
-  provider?: "github" | "gitlab" | undefined
+  provider?: GitProvider | undefined
   transport?: Transport | undefined
 }): ClassifiedCloneError {
   const { host, owner, repo, stderr, hadToken, provider, transport } = opts

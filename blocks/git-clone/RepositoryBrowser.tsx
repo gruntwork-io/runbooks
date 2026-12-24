@@ -1,3 +1,4 @@
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import {
   Check as Tick,
   ChevronDown,
@@ -23,14 +24,7 @@ import {
 import { listPlace } from "@runbooks/ui/list-place"
 import type { Listing, Lookup } from "@runbooks/ui/lookup"
 import { Popover, PopoverContent, PopoverTrigger } from "@runbooks/ui/popover"
-import {
-  type BrowseReply,
-  type Forge,
-  MAX_LISTED,
-  type Owner,
-  type Ref,
-  type Repository,
-} from "./browse.ts"
+import { type BrowseReply, MAX_LISTED, type Owner, type Ref, type Repository } from "./browse.ts"
 import { GitHubIcon, GitLabIcon } from "./forgeIcons.tsx"
 import { useSearched } from "./useListing.ts"
 
@@ -59,7 +53,7 @@ const WORDS = {
     ownerFirst: "Select a group first",
     unlisted: "Showing the most recently active",
   },
-} as const satisfies Record<Forge, Record<string, string>>
+} as const satisfies Record<GitProvider, Record<string, string>>
 
 const insideOwner = (path: string, owner: Owner | undefined): string =>
   owner !== undefined && path.toLowerCase().startsWith(`${owner.path.toLowerCase()}/`)
@@ -199,7 +193,7 @@ export function RepositoryBrowser({
   onRepository,
   onRef,
 }: {
-  readonly forge: Forge
+  readonly forge: GitProvider
   readonly lookup: Lookup
   readonly locked: boolean
   readonly seed: string | undefined

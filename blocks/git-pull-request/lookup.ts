@@ -1,3 +1,4 @@
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import { Effect, Option, Order } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
@@ -21,7 +22,6 @@ import {
 } from "./asks.ts"
 import type { GitPullRequestProps } from "./block.ts"
 import { branchProblem } from "./branch.ts"
-import type { Provider } from "./fields.ts"
 import {
   boundCredential,
   type Credential,
@@ -69,14 +69,14 @@ const gitUnread = (secret: string) => (error: GitError | SpawnError) =>
 
 export interface Located {
   readonly folder: string
-  readonly provider: Provider
+  readonly provider: GitProvider
   readonly token: string
   readonly host: string
   readonly owner: string
   readonly repo: string
 }
 
-export const locateIn = (folder: string, provider: Provider, credential: Credential) =>
+export const locateIn = (folder: string, provider: GitProvider, credential: Credential) =>
   Effect.gen(function* () {
     const git = yield* GitClient
     const remoteUrl = yield* git

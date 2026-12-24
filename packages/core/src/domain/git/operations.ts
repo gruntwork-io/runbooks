@@ -14,6 +14,7 @@ import { GitLabClient } from "../../services/GitLabClient.ts"
 import { SystemTrust } from "../../services/SystemTrust.ts"
 import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
 import type { SpawnError } from "../../errors/index.ts"
+import type { GitProvider } from "./providers.ts"
 import { isNoOrigin } from "./failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
@@ -208,7 +209,7 @@ const adoptOpenRequest = (
   { owner, repo, baseBranch, headBranch }: OpenPullRequestQuery,
   host: string | undefined,
   refusal: string,
-  provider: "github" | "gitlab",
+  provider: GitProvider,
   changed: boolean,
   onProgress?: (line: string) => void,
 ) =>
@@ -248,7 +249,7 @@ const makeReport = (onProgress?: (line: string) => void) => (line: string) =>
 
 const runGitSteps = (
   token: string,
-  provider: "github" | "gitlab",
+  provider: GitProvider,
   params: CreatePullRequestParams,
   author: GitIdentity | undefined,
   onProgress?: (line: string) => void,

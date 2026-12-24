@@ -1,3 +1,4 @@
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import { Effect, Option, Redacted } from "effect"
 import { defineLookup, type GitCredentialRef, LookupFailed } from "@runbooks/blocks-core/contract"
 import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
@@ -10,7 +11,6 @@ import { SystemTrust } from "@runbooks/core/services/SystemTrust"
 import {
   BrowseReply,
   BrowseRequest,
-  type Forge,
   MAX_LISTED,
   type Owner,
   type Ref,
@@ -20,13 +20,13 @@ import {
 export type LookupServices = GitHubClient | GitLabClient
 
 interface Account {
-  readonly forge: Forge
+  readonly forge: GitProvider
   readonly host: string
   readonly shown: string
   readonly token: Redacted.Redacted<string>
 }
 
-const NAMES: Readonly<Record<Forge, string>> = { github: "GitHub", gitlab: "GitLab" }
+const NAMES: Readonly<Record<GitProvider, string>> = { github: "GitHub", gitlab: "GitLab" }
 
 const accountOf = (
   credential: GitCredentialRef,

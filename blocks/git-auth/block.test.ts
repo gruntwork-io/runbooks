@@ -31,10 +31,10 @@ import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asCredential } from "@runbooks/core/test-utils/views"
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import {
   GITHUB_NAMES,
   GITLAB_NAMES,
-  type GitProvider,
   METHODS,
   oauthClientIdFor,
   TOKEN_FIELD,

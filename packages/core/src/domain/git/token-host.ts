@@ -13,8 +13,7 @@ import {
   tryNormalizeGitLabBaseUrl,
   tryNormalizeGitLabHost,
 } from "./gitlab-host.ts"
-
-export type TokenProvider = "github" | "gitlab"
+import type { GitProvider } from "./providers.ts"
 
 /** Every variable gh and glab read a token from. */
 export const FORGE_TOKEN_ENV_VARS = [
@@ -31,7 +30,7 @@ export const TOKEN_NAMES = {
 export const HOST_VARIABLE = { github: "GITHUB_HOST", gitlab: "GITLAB_HOST" } as const
 
 export interface VariablesToken {
-  readonly provider: TokenProvider
+  readonly provider: GitProvider
   readonly variable: string
   readonly token: Redacted.Redacted<string>
   readonly source: BlockId | undefined
@@ -95,7 +94,7 @@ const enterpriseBinding = (env: RunEnv): Binding | undefined => {
 }
 
 interface Kind {
-  readonly provider: TokenProvider
+  readonly provider: GitProvider
   readonly names: ReadonlyArray<string>
   readonly hosts: ReadonlyArray<string>
   readonly binding: (env: RunEnv) => Binding | undefined
@@ -165,7 +164,7 @@ const tokenOf = (
 }
 
 /** A token the runbook gives, blank too, takes the place of the person's own tokens and hosts of its provider. */
-const withoutOwn = (provider: TokenProvider, env: RunEnv, envSources: EnvSources): RunEnv => {
+const withoutOwn = (provider: GitProvider, env: RunEnv, envSources: EnvSources): RunEnv => {
   const kinds = KINDS.filter((kind) => kind.provider === provider)
   if (!kinds.some(({ names }) => names.some((name) => envSources.has(name)))) return env
   const variables = new Set(kinds.flatMap(({ names, hosts }) => [...names, ...hosts]))
@@ -185,6 +184,6 @@ export const variablesTokens = (
 
 export const tokensFor = (
   tokens: ReadonlyArray<VariablesToken>,
-  hostAs: (provider: TokenProvider) => string | undefined,
+  hostAs: (provider: GitProvider) => string | undefined,
 ): ReadonlyArray<VariablesToken> =>
   tokens.filter((token) => token.host !== undefined && token.host === hostAs(token.provider))

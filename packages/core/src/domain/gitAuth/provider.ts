@@ -57,6 +57,7 @@ import {
   oauthUnavailableMessage,
   resolveOAuthClientId,
 } from "../github/auth.ts"
+import { GIT_PROVIDERS, type GitProvider, isGitProvider } from "../git/providers.ts"
 import { mayAutoSendEnvToken } from "../gitlab/auth.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import {
@@ -65,11 +66,8 @@ import {
   DEFAULT_HOSTS,
   DEFAULT_OAUTH_SCOPES,
   GIT_PROVIDER_OUTPUT,
-  GIT_PROVIDERS,
   GITHUB_NAMES,
   GITLAB_NAMES,
-  type GitProvider,
-  isGitProvider,
   LEVELS,
   METHODS,
   normalizeHost,

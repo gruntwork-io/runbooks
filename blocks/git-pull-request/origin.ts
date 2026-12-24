@@ -1,3 +1,4 @@
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import { Effect, Redacted, Schema } from "effect"
 import {
   type BlockId,
@@ -21,7 +22,7 @@ import {
 } from "@runbooks/core/domain/git/token-host"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { GitPullRequestProps } from "./block.ts"
-import { NOUN, type Provider } from "./fields.ts"
+import { NOUN } from "./fields.ts"
 
 export const TOKEN_VARIABLES = {
   github: { host: HOST_VARIABLE.github, name: "GitHub" },
@@ -55,7 +56,7 @@ export interface Credential {
   readonly own?: boolean
 }
 
-const hostFor = (provider: Provider, written: string): string | undefined =>
+const hostFor = (provider: GitProvider, written: string): string | undefined =>
   provider === "github" ? tryNormalizeGitHubHost(written) : tryNormalizeGitLabHost(written)
 
 const providerName = (provider: string): string =>
@@ -64,14 +65,14 @@ const providerName = (provider: string): string =>
 export const providerOf = (
   p: GitPullRequestProps,
   named: GitCredentialRef | undefined,
-): Provider | undefined => {
+): GitProvider | undefined => {
   if (p.provider !== undefined) return p.provider
   const provider = named?.provider
   return provider === "github" || provider === "gitlab" ? provider : undefined
 }
 
 export const gitCredentialOf = (
-  provider: Provider,
+  provider: GitProvider,
   named: GitCredentialRef,
 ): Effect.Effect<Credential, OriginRefused> => {
   if (named.provider !== provider) {
@@ -108,7 +109,7 @@ const tokenFix = (origin: string): string => {
 export const providerByOrigin = (
   tokens: ReadonlyArray<VariablesToken>,
   remoteUrl: string,
-): Effect.Effect<Provider, OriginRefused> => {
+): Effect.Effect<GitProvider, OriginRefused> => {
   const remoteHost = gitHostFromRemoteUrl(remoteUrl)
   if (remoteHost === undefined)
     return Effect.fail(
@@ -133,7 +134,7 @@ export const providerByOrigin = (
 }
 
 export const variableTokenFor = (
-  provider: Provider,
+  provider: GitProvider,
   tokens: ReadonlyArray<VariablesToken>,
   remoteUrl: string,
 ): VariablesToken | undefined => {
@@ -143,7 +144,7 @@ export const variableTokenFor = (
   return tokensFor(own, () => host)[0] ?? own[0]
 }
 
-export const tokenNames = (...providers: ReadonlyArray<Provider>): string => {
+export const tokenNames = (...providers: ReadonlyArray<GitProvider>): string => {
   const names = providers.flatMap((provider) => TOKEN_NAMES[provider])
   const last = names.at(-1) ?? ""
   return names.length < 2 ? last : `${names.slice(0, -1).join(", ")} or ${last}`
@@ -158,7 +159,7 @@ export interface Bound {
 }
 
 export const boundCredential = (
-  provider: Provider,
+  provider: GitProvider,
   credential: Credential,
   remoteUrl: string,
 ): Effect.Effect<Bound, OriginRefused> => {
@@ -204,7 +205,7 @@ export const boundCredential = (
 }
 
 export const ownerRepoOf = (
-  provider: Provider,
+  provider: GitProvider,
   remoteUrl: string,
   host: string,
 ): Effect.Effect<GitRemoteOwnerRepo, OriginRefused> => {

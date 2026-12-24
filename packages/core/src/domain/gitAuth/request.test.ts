@@ -7,11 +7,11 @@ import {
   GITHUB_NAMES,
   GITLAB_NAMES,
   IDENTITY_OUTPUTS,
-  isGitProvider,
   normalizeHost,
   oauthClientIdFor,
   oauthClientIdSetting,
 } from "./request.ts"
+import { isGitProvider } from "../git/providers.ts"
 
 describe("GitAuth's names", () => {
   it("cover every variable a GitHub login sets, on github.com and an enterprise server, and every one gh reads a token from", () => {

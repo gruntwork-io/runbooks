@@ -1,9 +1,10 @@
+import type { GitProvider } from "./providers.ts"
 import { parseGitRemoteUrl } from "./remote-url.ts"
 
 const isHttpUrl = (parsed: URL): boolean =>
   parsed.protocol === "https:" || parsed.protocol === "http:"
 
-export const gitCredentialUsername = (provider?: "github" | "gitlab"): string =>
+export const gitCredentialUsername = (provider?: GitProvider): string =>
   provider === "gitlab" ? "oauth2" : "x-access-token"
 
 /** What a URL parser refuses, such as an address whose password holds a `/`: all before the last `@` may be its user and password, and `[REDACTED]/@` in their place is refused too. */

@@ -1,11 +1,12 @@
 import type { BlockId, CredentialFailure } from "@runbooks/blocks-core/contract"
 import type { GitFailure } from "./failure.ts"
-import { TOKEN_NAMES, type TokenProvider } from "./token-host.ts"
+import type { GitProvider } from "./providers.ts"
+import { TOKEN_NAMES } from "./token-host.ts"
 
 const PROVIDER_NAMES = { github: "GitHub", gitlab: "GitLab" } as const
 
 export interface GitAccess {
-  readonly provider: TokenProvider
+  readonly provider: GitProvider
   readonly host: string
   readonly source: BlockId | undefined
   readonly variable: string | undefined
