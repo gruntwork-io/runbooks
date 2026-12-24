@@ -5,6 +5,7 @@ import { Effect, Result, Schema } from "effect"
 import { TestReport } from "@runbooks/cli/contract"
 import { FAKE_CREDENTIALS } from "@runbooks/cli/credentialProviders"
 import { parseTestFile, type TestFile } from "@runbooks/cli/testFile"
+import { isGitVariableToForget } from "../../scripts/forget-git-variables.ts"
 import {
   type UnwrittenSkip,
   unwrittenSkipMessage,
@@ -28,7 +29,11 @@ export const FIXTURE_FOLDERS: ReadonlyArray<string> = FIXTURES.map((file) => pat
 export function realEnvironment(
   env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined> {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => name !== FAKE_CREDENTIALS))
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([name]) => name !== FAKE_CREDENTIALS && !isGitVariableToForget(name),
+    ),
+  )
 }
 
 export function refusalOutsideCi(
