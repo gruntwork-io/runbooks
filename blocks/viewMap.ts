@@ -75,6 +75,7 @@ export interface ViewProps<P, F = never, V = never> {
   readonly sectionSlot: (section: string, content: { readonly node?: ReactNode }) => ReactNode
   readonly hidden: Hidden
   readonly fields?: ReadonlyArray<FieldView>
+  readonly locked?: boolean
   readonly viewData?: ViewDataDecoded<V>
   readonly blockers?: (by: ReadonlyArray<Blocker>) => ReactNode
   readonly oneLine: (text: string) => ReactNode

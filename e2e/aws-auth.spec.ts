@@ -180,6 +180,38 @@ test.describe("AwsAuth in the window", () => {
     }
   })
 
+  test("sign-in: a slow sign-out says so in the buttons' room and gives the line the focus", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    await trust(page)
+    const keys = blockOf(page, "keys")
+    await keys.getByLabel(/^Access Key ID/).fill("AKIAFAKESLOW0001")
+    await keys.getByLabel(/^Secret Access Key/).fill("fake-aws-slow-secret-0001")
+    await keys.getByRole("button", { name: "Authenticate" }).click()
+    await expect(keys.getByText("Signed in.")).toBeVisible()
+
+    const signOut = keys.getByRole("button", { name: "Sign out" })
+    await signOut.focus()
+    const deploy = blockOf(page, "deploy")
+    const where = () =>
+      deploy.evaluate((element) => ({
+        top: Math.round(element.getBoundingClientRect().top),
+        scrolled: Math.round(element.closest(".app-main")?.scrollTop ?? window.scrollY),
+      }))
+    const before = await where()
+    await page.keyboard.press("Enter")
+
+    const line = keys.locator(".auth-leaving")
+    await expect(line).toHaveText("Signing out…")
+    await expect(line).toBeFocused()
+    await expect(keys.locator(".block-actions").getByRole("button")).toHaveCount(0)
+    expect(await where()).toEqual(before)
+
+    await expect(keys.getByRole("button", { name: "Authenticate" })).toBeVisible()
+    await expect(line).toHaveCount(0)
+  })
+
   test("sign-in: an AWS SSO sign-in asks for the account, then the role, and the card shows both", async ({
     launch,
   }) => {

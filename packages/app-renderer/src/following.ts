@@ -29,7 +29,7 @@ import type {
   TrustState,
   Unwatched,
 } from "@runbooks/core/protocol"
-import { fieldLabel, LIMITS, markedOneLine } from "@runbooks/core/protocol"
+import { approvalOf, fieldLabel, ifClass, LIMITS, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn, makeNotKeptStore, type NotKeptStore } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
@@ -41,6 +41,7 @@ import {
   type NextFilesStore,
 } from "./nextFiles.ts"
 import { lookUp } from "./lookup.ts"
+import { makePressed, NOTHING_PRESSED, type PressedStore } from "./pressed.ts"
 import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
 import { type Previewed, previewMarkdown } from "./previewMarkdown.ts"
 import { sendAppCommand } from "./system/commands.ts"
@@ -88,6 +89,7 @@ export interface Following {
   readonly nextFiles: NextFilesStore
   readonly notKept: NotKeptStore
   readonly sessionFolder: SessionFolderStore
+  readonly pressed: PressedStore
   readonly act: (
     block: BlockView["block"],
     request: ViewRequest,
@@ -131,6 +133,7 @@ export const FollowingContext = createContext<Following>({
   nextFiles: NO_NEXT_FILES,
   notKept: makeNotKeptStore(),
   sessionFolder: NO_SESSION_FOLDER,
+  pressed: NOTHING_PRESSED,
   act: () => Effect.succeed(undefined),
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
   enterOutput: () => Effect.succeed(undefined),
@@ -162,6 +165,38 @@ export function useBlockView(block: string | undefined): BlockView | undefined {
   const { live } = useContext(FollowingContext)
   const select = () => (block === undefined ? undefined : live.get().blocks.get(block))
   return useSyncExternalStore(live.subscribe, select, select)
+}
+
+type FormPlace = { readonly id?: BlockView["block"] | undefined; readonly nestedIn?: number }
+
+export function formLocked(
+  { live, pressed, settings }: Pick<Following, "live" | "pressed" | "settings">,
+  { id, nestedIn }: FormPlace,
+): boolean {
+  const block = nestedIn === undefined ? id : live.get().document?.blocks[nestedIn]?.id
+  if (block === undefined) return false
+  const view = ifClass(live.get().blocks.get(block), "task")
+  if (view === undefined) return false
+  if (pressed.get().has(block)) return true
+  const agentStarting =
+    view.checkingSignIns !== undefined && settings.get()?.confirmAgentRuns === false
+  const runsByItself =
+    settings.get()?.autoAccept === true && live.get().generated?.has(block) === true
+  return (view.status._tag === "Running" || agentStarting) && !runsByItself
+}
+
+export function useFormLocked(place: FormPlace): boolean {
+  const following = useContext(FollowingContext)
+  const subscribe = (listener: () => void) => {
+    const stops = [following.live, following.pressed, following.settings].map((store) =>
+      store.subscribe(listener),
+    )
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }
+  const select = () => formLocked(following, place)
+  return useSyncExternalStore(subscribe, select, select)
 }
 
 export function useBlockViews(): ReadonlyMap<string, BlockView> {
@@ -338,6 +373,7 @@ export function followingOf(
   const notKept = makeNotKeptStore()
   const sessionFolder = makeSessionFolderStore()
   const inOrder = makeRequestOrder()
+  const pressed = makePressed(engine, session, live)
   const classOf = (block: BlockId) =>
     (live.get().document ?? opened.document).blocks.find(({ id }) => id === block)?.class
   const hidesInTurn = Semaphore.makeUnsafe(1)
@@ -351,8 +387,14 @@ export function followingOf(
     nextFiles,
     notKept,
     sessionFolder,
-    act: (block, request) =>
-      inOrder(block, kindOf(request, classOf(block)), ask(engine, session, block, request)),
+    pressed,
+    act: (block, request) => {
+      const kind = kindOf(request, classOf(block))
+      const sent = inOrder(block, kind, ask(engine, session, block, request))
+      const runs =
+        (request._tag === "RunBlock" && kind !== "submit") || request._tag === "AcceptNextFiles"
+      return runs ? pressed.during(block, sent) : sent
+    },
     enter: (block, values, parts) => {
       const long = valuesTooLong(values, parts)
       return long === undefined
@@ -386,8 +428,8 @@ export function followingOf(
       ),
     tick: (tick, ticked) =>
       inOrder(undefined, "entry", Effect.ignore(engine.TickItem({ session, tick, ticked }))),
-    resolve: (block, approval, approve, stopped) =>
-      inOrder(
+    resolve: (block, approval, approve, stopped) => {
+      const sent = inOrder(
         block,
         "run",
         answered(
@@ -398,7 +440,10 @@ export function followingOf(
           block,
           (said) => said,
         ),
-      ),
+      )
+      const runs = approve && approvalOf(live.get().blocks.get(block))?.action === "run"
+      return runs ? pressed.during(block, sent) : sent
+    },
     trust: (remember) =>
       Effect.suspend(() => {
         const { document } = live.get()
@@ -602,7 +647,10 @@ const ask = (
         )
       }
       case "ActOnCredential":
-        return Effect.map(engine.ActOnCredential({ session, block, action: request.action }), acted)
+        return Effect.map(
+          engine.ActOnCredential({ session, block, action: request.action }),
+          (result) => acted(result, request.action._tag),
+        )
       case "AcceptNextFiles":
         return Effect.map(
           engine.AcceptNextFiles({
@@ -847,14 +895,31 @@ function enteredOutputs(result: EnterOutputsResult): string | undefined {
   }
 }
 
-function acted(result: ActResult): string | undefined {
+type CredentialActionTag = Extract<
+  ViewRequest,
+  { readonly _tag: "ActOnCredential" }
+>["action"]["_tag"]
+
+function notAllowed(
+  { state, signingOut }: Extract<ActResult, { readonly _tag: "NotAllowed" }>,
+  action: CredentialActionTag,
+): string | undefined {
+  if (signingOut === true) return "It didn't do that: it is signing out."
+  if (action === "Confirm" && (state === "Confirming" || state === "Ready")) return undefined
+  if (state !== "Ready") return `It can't do that while it is ${state}.`
+  return action === "ChangeTarget" || action === "ChooseTarget" || action === "Switch"
+    ? "It didn't do that: the login changed in the meantime. Check it, then try again."
+    : "It didn't do that: it is signed in now."
+}
+
+function acted(result: ActResult, action: CredentialActionTag): string | undefined {
   switch (result._tag) {
     case "Accepted":
       return undefined
     case "AwaitingApproval":
       return "It goes ahead once you approve it."
     case "NotAllowed":
-      return `It can't do that while it is ${result.state}.`
+      return notAllowed(result, action)
     case "NotOffered":
       return result.message !== undefined
         ? result.message

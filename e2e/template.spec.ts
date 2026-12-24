@@ -107,6 +107,56 @@ test.describe("Template in the window", () => {
     await expect(vpc.getByRole("button", { name: "Accept all" })).toHaveCount(0)
   })
 
+  test("takes every letter typed while it writes the changes by itself, and ends with the whole word written", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const runbook = testInfo.outputPath("many-files")
+    fs.cpSync(GENERATE, runbook, { recursive: true })
+    for (let file = 0; file < 150; file++)
+      fs.writeFileSync(
+        path.join(runbook, "templates", "vpc", `subnet-${file}.tf`),
+        "# {{ .VpcName }}\n",
+      )
+    const { page } = await launch({ args: [runbook] })
+    await expectCleanRunbook(page)
+    const vpc = page.locator("#runbook-block-vpc")
+    await trust(page)
+    await vpc.getByRole("button", { name: "Generate" }).click()
+    await expect(vpc).toHaveAttribute("data-outcome", "success", { timeout: 20_000 })
+    const name = vpc.getByRole("textbox", { name: "Vpc Name" })
+    await name.fill("")
+    await name.evaluate((box) => {
+      const block = box.closest<HTMLElement>("[data-status]")!
+      const seen: { status: string | undefined; letters: number }[] = []
+      Object.assign(globalThis, { seen })
+      new MutationObserver(() => {
+        const letters = (box as HTMLInputElement).value.length
+        seen.push({ status: block.dataset["status"], letters })
+      }).observe(block, { attributeFilter: ["data-status"] })
+    })
+
+    const [start, rest] = ["production-network", "-of-the-platform-team"]
+    const word = `${start}${rest}`
+    await name.pressSequentially(start)
+    await vpc.and(page.locator('[data-status="Running"]')).waitFor()
+    await name.pressSequentially(rest, { delay: 40 })
+    await expect(name).toHaveValue(word)
+    const main = path.join(userDataDir, writtenNamed(userDataDir, "main.tf")[0]!)
+    await expect
+      .poll(() => fs.readFileSync(main, "utf8"), { timeout: 20_000 })
+      .toContain(`Name        = "${word}"`)
+    await expect(vpc).toHaveAttribute("data-outcome", "success", { timeout: 20_000 })
+    await expect(name).toHaveValue(word)
+    const seen = await page.evaluate(
+      () => (globalThis as unknown as { seen: { status: string; letters: number }[] }).seen,
+    )
+    const typedAcross = seen.some(
+      ({ status, letters }, at) => status === "Running" && (seen[at + 1]?.letters ?? 0) > letters,
+    )
+    expect(typedAcross, `letters typed across a run: ${JSON.stringify(seen)}`).toBe(true)
+  })
+
   test("with auto-accept off, a changed input waits: the block says so, the Pending tab shows what it would write, and Accept all writes it", async ({
     launch,
     userDataDir,

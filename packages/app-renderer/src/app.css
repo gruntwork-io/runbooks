@@ -35,6 +35,9 @@
       right 1rem center;
     background-size: 0.25rem 0.25rem;
   }
+  .block-body > :has(~ .form[data-gray]) select[aria-disabled="true"] {
+    @apply cursor-not-allowed bg-muted text-muted-foreground;
+  }
 }
 
 @layer components {
@@ -1409,6 +1412,30 @@
     @apply mt-px size-3.5 shrink-0;
   }
 
+  .auth-contents {
+    @apply contents;
+  }
+  :where(.auth-contents > *) {
+    @apply mb-3;
+  }
+  .auth-holds {
+    @apply grid grid-cols-1;
+  }
+  .auth-holds > * {
+    grid-area: 1 / 1;
+  }
+  .auth-holds > .auth-leaving {
+    @apply self-start justify-self-start;
+  }
+  .block .auth-over {
+    @apply absolute m-0 flex h-8 items-center;
+  }
+  .auth-leaving {
+    @apply inline-flex items-center gap-2 text-sm font-semibold text-info;
+  }
+  .auth-leaving > svg {
+    @apply size-4 shrink-0;
+  }
   .auth-tabs {
     @apply mb-4 flex gap-1 border-b border-warning/30;
   }
@@ -1794,6 +1821,26 @@
   }
   .form-field :where(input, select, textarea):disabled {
     @apply cursor-not-allowed bg-muted text-muted-foreground;
+  }
+  .form[data-gray] .form-field :where(input, select, textarea),
+  .form[data-gray] .form-markdown-preview,
+  .form[data-gray] .form-choices-picker,
+  .form[data-gray] .form-entry-box,
+  .form[data-gray] .form-entry-box .form-entry-list li {
+    @apply cursor-not-allowed bg-muted text-muted-foreground;
+  }
+  .form[data-gray] input[type="checkbox"] {
+    @apply accent-muted-foreground;
+  }
+  .form[data-gray] .form-tabs > button {
+    @apply cursor-not-allowed text-muted-foreground;
+  }
+  .form[data-gray] .form-tabs > button[aria-selected="true"] {
+    @apply border-muted-foreground;
+  }
+  .form[data-gray] .form-reset,
+  .form[data-gray] .form-chips button {
+    @apply cursor-not-allowed opacity-50 hover:text-muted-foreground;
   }
   .form-choices,
   .form-entries,

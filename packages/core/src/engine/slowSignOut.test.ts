@@ -4,6 +4,7 @@ import {
   DateTime,
   Deferred,
   Effect,
+  Exit,
   Fiber,
   Layer,
   Option,
@@ -100,6 +101,7 @@ const world = ({ levels = "after", expires = false }: Script = {}) => {
     env?: CredentialError
     signOut?: CredentialError
     needsSignIn?: boolean
+    signOutDies?: boolean
   } = {}
   const gated = (method: Gated) =>
     Effect.suspend(() => {
@@ -207,7 +209,12 @@ const world = ({ levels = "after", expires = false }: Script = {}) => {
         ),
       signInTo: () => Stream.fromEffect(Effect.andThen(gated("signInTo"), Effect.never)),
       env: Effect.andThen(Effect.andThen(gated("env"), failing("env")), Effect.succeed(env)),
-      signOut: Effect.andThen(gated("signOut"), failing("signOut")),
+      signOut: Effect.andThen(
+        gated("signOut"),
+        Effect.suspend(() =>
+          trouble.signOutDies === true ? Effect.die(new Error("broken")) : failing("signOut"),
+        ),
+      ),
     }
   }
   return {
@@ -354,6 +361,11 @@ type Refused = Extract<ActResult, { readonly _tag: "NotAllowed" }>
 
 const ACCEPTED: ActResult = { _tag: "Accepted" }
 const notAllowed = (state: Refused["state"]): ActResult => ({ _tag: "NotAllowed", state })
+const heldBack = (state: Refused["state"]): ActResult => ({
+  _tag: "NotAllowed",
+  state,
+  signingOut: true,
+})
 
 const SIGN_IN = { _tag: "SignIn", method: "sso", fields: {} } as const
 const CHECK = { _tag: "CheckAgain" } as const
@@ -454,7 +466,7 @@ describe("an action during a slow sign-out", () => {
             expect(rb.calls.length).toBe(before)
             yield* cloud.open("signOut")
             expect(yield* Fiber.join(acting)).toEqual(
-              waits ? ACCEPTED : notAllowed(from as CredentialStateTag),
+              waits ? ACCEPTED : heldBack(from as CredentialStateTag),
             )
             expect(yield* Fiber.join(signingOut)).toEqual(ACCEPTED)
             yield* TestClock.adjust(EXPIRES_AT)
@@ -482,19 +494,19 @@ const WAITING: { readonly [what: string]: Waiting } = {
     script: {},
     method: "targets",
     action: CHOOSE,
-    answer: notAllowed("Ready"),
+    answer: heldBack("Ready"),
   },
   "a change of level": {
     script: {},
     method: "targets",
     action: { _tag: "ChangeTarget", level: "role" },
-    answer: notAllowed("Ready"),
+    answer: heldBack("Ready"),
   },
   "a Switch": {
     script: { levels: "before" },
     method: "targets",
     action: { _tag: "Switch", level: "account" },
-    answer: notAllowed("Ready"),
+    answer: heldBack("Ready"),
   },
   "a Check again": { script: {}, method: "env", action: CHECK, answer: ACCEPTED },
   "a Check again that finds the login gone": {
@@ -550,7 +562,11 @@ describe("a save during a slow sign-out", () => {
           const signingOut = yield* rb.under(rb.send(SIGN_OUT))
           const opened = rb.made("open")
           for (const page of saves) yield* rb.save(page)
-          if (there) expect(yield* rb.state).toBe("Detecting")
+          if (there)
+            expect(yield* rb.view).toMatchObject({
+              credential: { _tag: "Detecting" },
+              signingOut: true,
+            })
           expect([rb.made("open"), rb.closed.count]).toEqual([opened, 0])
           yield* cloud.open("signOut")
           expect(yield* Fiber.join(signingOut)).toEqual(ACCEPTED)
@@ -667,7 +683,7 @@ describe("a sign-out the provider doesn't finish", () => {
         yield* cloud.hold("signOut")
         const signingOut = yield* rb.under(rb.send(SIGN_OUT))
         const givingUp = yield* rb.under(Fiber.interrupt(signingOut))
-        expect(yield* rb.act(CHECK)).toEqual(notAllowed("Ready"))
+        expect(yield* rb.act(CHECK)).toEqual(heldBack("Ready"))
         yield* cloud.open("signOut")
         yield* Fiber.join(givingUp)
         expect(yield* rb.state).toBe("SignedOut")
@@ -954,7 +970,7 @@ describe("what is saved of a login while the block signs out", () => {
         const signingOut = yield* signingOutOf(rb, cloud)
         yield* rb.person.CloseSession({ session: rb.session })
         yield* cloud.open("signOut")
-        expect(yield* Fiber.join(signingOut)).toEqual(notAllowed("Ready"))
+        expect(yield* Fiber.join(signingOut)).toEqual(heldBack("Ready"))
         expect(stored(rb.database)).toEqual(NOTHING_STORED)
         expect(yield* rb.open).toBe(rb.session)
         expect(yield* rb.state).toBe("SignedOut")
@@ -1008,6 +1024,66 @@ describe("what an agent and a step are told during a slow sign-out", () => {
           yield* Fiber.join(signingOut)
         }),
       pageOf(LOGIN, DEPLOY),
+    )
+  })
+})
+
+describe("the view of a block while it signs out", () => {
+  const events = (rb: Rig, after: number) =>
+    Effect.map(rb.person.ReadEvents({ session: rb.session, after, limit: 1000 }), (page) =>
+      page.events.flatMap(({ event }) =>
+        event._tag === "BlockActionsChanged" || event._tag === "BlockStatusChanged"
+          ? [event.block]
+          : [],
+      ),
+    )
+  const flags = (rb: Rig) =>
+    Effect.gen(function* () {
+      const person = asCredential(yield* rb.person.GetBlock(rb.target))
+      const agent = asCredential(yield* rb.agent.GetBlock(rb.target))
+      return [person.signingOut, agent.signingOut]
+    })
+
+  for (const [from, start] of Object.entries(STARTS))
+    it(`says so from ${from}, to the person and an agent, with an event at each end`, () => {
+      const cloud = world(start.script)
+      return withRig(cloud, (rb) =>
+        Effect.gen(function* () {
+          yield* start.reach(rb, cloud)
+          expect(yield* flags(rb)).toEqual([undefined, undefined])
+          yield* cloud.hold("signOut")
+          const before = (yield* rb.view).sequence!
+          const signingOut = yield* rb.under(rb.send(start.by))
+          expect(yield* flags(rb)).toEqual([true, true])
+          expect(yield* events(rb, before)).toContain(CLOUD)
+          const session = yield* rb.agent.GetSession({ session: rb.session })
+          expect(session.blocks[0]).not.toHaveProperty("signingOut")
+          const during = (yield* rb.view).sequence!
+          yield* cloud.open("signOut")
+          yield* Fiber.join(signingOut)
+          expect(yield* flags(rb)).toEqual([undefined, undefined])
+          expect(yield* events(rb, during)).toContain(CLOUD)
+        }),
+      )
+    })
+
+  it("stops saying so, with an event, when the sign-out dies", () => {
+    const cloud = world()
+    return withRig(cloud, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.ready
+        cloud.trouble.signOutDies = true
+        yield* cloud.hold("signOut")
+        const signingOut = yield* rb.under(rb.send(SIGN_OUT))
+        expect(yield* flags(rb)).toEqual([true, true])
+        const during = (yield* rb.view).sequence!
+        yield* cloud.open("signOut")
+        expect(Exit.isFailure(yield* Fiber.await(signingOut))).toBe(true)
+        expect(yield* flags(rb)).toEqual([undefined, undefined])
+        expect(yield* events(rb, during)).toContain(CLOUD)
+        delete cloud.trouble.signOutDies
+        expect(yield* rb.act(SIGN_OUT)).toEqual(ACCEPTED)
+      }),
     )
   })
 })

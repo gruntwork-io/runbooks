@@ -362,7 +362,7 @@ You can embed Inputs directly inside a Command or Check block:
 </Command>
 `````
 
-When embedded, the Inputs form renders inline within the parent block without a separate Submit button, and the parent can use its variables. It isn't a step of the runbook of its own: its parent is.
+When embedded, the Inputs form renders inline within the parent block without a separate Submit button, and the parent can use its variables. It isn't a step of the runbook of its own: its parent is. While the `<Command>` or `<Check>` runs, the form can't be changed. A second form in the same block, or one inside a `<ShowWhen>` or an `<Admonition>` there, has its own **Submit** and stays open.
 
 Other blocks can still reference embedded Inputs using the standard `inputsId` pattern.
 

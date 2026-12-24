@@ -200,6 +200,7 @@ interface DrawOptions {
   readonly prefilled?: string
   readonly shown?: BlockStatus
   readonly instructionMode?: boolean
+  readonly locked?: boolean
   readonly holds?: (request: BrowseRequest) => boolean
 }
 
@@ -220,11 +221,13 @@ function draw(answers: Answers, options: DrawOptions = {}): Drawn {
     prefilled,
     shown = IDLE,
     instructionMode = false,
+    locked = false,
   }: DrawOptions) => (
     <GitCloneView
       status={shown}
       oneLine={(text) => text}
       instructionMode={instructionMode}
+      locked={locked}
       act={(request) => sent.push(request)}
       lookup={lookup}
       fields={[field("gitUrl", urlValue, prefilled), field("ref", refValue)]}
@@ -391,10 +394,76 @@ describe("the GitHub browser", () => {
     expect(await screen.findByText("The window can't read what GitClone listed.")).toBeTruthy()
   })
 
-  it("disables the browser while the block clones", async () => {
-    draw(GITHUB, { shown: status({ _tag: "Running" }) })
-    const button = await browserButton("Browse GitHub repositories")
-    expect((button as HTMLButtonElement).disabled).toBe(true)
+  it("keeps the focus on the browser's button while the form is locked, and opens nothing by click or key", async () => {
+    const user = userEvent.setup()
+    const { asked, redraw } = draw(GITHUB, { locked: true })
+    const button = (await browserButton("Browse GitHub repositories")) as HTMLButtonElement
+    expect([button.disabled, button.getAttribute("aria-disabled")]).toEqual([false, "true"])
+    await user.click(button)
+    expect(document.activeElement).toBe(button)
+    await user.keyboard("{Enter}")
+    await user.keyboard(" ")
+    expect(screen.queryByRole("combobox")).toBeNull()
+    expect(asked).toEqual([{ _tag: "Source" }])
+    redraw({})
+    expect(button.getAttribute("aria-disabled")).toBeNull()
+    await user.click(button)
+    expect(await screen.findByRole("combobox", { name: /Select organization/ })).toBeTruthy()
+  })
+
+  it.each([
+    ["organization", /^Organization/],
+    ["repository", /^Repository/],
+    ["ref", /^Ref/],
+  ])(
+    "closes the open %s list as the form locks, keeps it shut, and opens it again only when asked",
+    async (_list, name) => {
+      const user = userEvent.setup()
+      const { redraw, sent } = draw(GITHUB)
+      await user.click(await browserButton("Browse GitHub repositories"))
+      await pickIn(user, /Select organization/, /^acme$/)
+      await pickIn(user, /Select repository/, /infra/)
+      await waitFor(() => expect(sentValues(sent)).toContainEqual({ ref: "main" }))
+      const count = sent.length
+      const closed = (await screen.findByRole("combobox", { name })) as HTMLButtonElement
+      await user.click(closed)
+      await user.keyboard("zz")
+      expect(screen.getByRole("dialog")).toBeTruthy()
+      redraw({ locked: true })
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect([closed.disabled, closed.getAttribute("aria-disabled")]).toEqual([false, "true"])
+      await user.click(closed)
+      expect(document.activeElement).toBe(closed)
+      await user.keyboard("{Enter}")
+      await user.keyboard(" ")
+      await user.keyboard("{ArrowDown}")
+      expect(screen.queryByRole("dialog")).toBeNull()
+      redraw({})
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(sent).toHaveLength(count)
+      await user.click(closed)
+      const search = inside(screen.getByRole("dialog")).getByRole("combobox")
+      expect((search as HTMLInputElement).value).toBe("")
+    },
+  )
+
+  it("takes a default branch that arrives while the form is locked once, when the lock ends, and leaves a Ref picked since alone after a later lock", async () => {
+    const user = userEvent.setup()
+    const { redraw, reply, sent } = draw(GITHUB, { holds: (request) => request._tag === "Refs" })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /Select repository/, /infra/)
+    redraw({ locked: true })
+    await reply(ofRefs("acme/infra"), fromAccount(GITHUB))
+    expect(sentValues(sent)).not.toContainEqual({ ref: "main" })
+    const count = sent.length
+    redraw({})
+    expect(sentValues(sent).slice(count)).toEqual([{ ref: "main" }])
+    await pickIn(user, /^Ref/, /^release$/)
+    const picked = sent.length
+    redraw({ locked: true })
+    redraw({})
+    expect(sent).toHaveLength(picked)
   })
 
   it("draws no browser in instruction mode, which asks for no trust and so lists nothing", () => {
@@ -599,20 +668,24 @@ describe("the browsers' search, over a list the lookup cut and one it did not", 
   })
 })
 
-describe("the note under the Git URL, while the block runs", () => {
-  it("offers the HTTPS URL's button disabled while it clones, and enabled otherwise", async () => {
+describe("the note under the Git URL, while the form is locked", () => {
+  it("keeps the focus on the HTTPS URL's button, sends nothing by click or key, and sends it once unlocked", async () => {
+    const user = userEvent.setup()
     const ssh = { urlValue: "git@gitlab.acme.dev:acme/platform/vpc.git" }
-    draw(GITLAB, { ...ssh, shown: status({ _tag: "Running" }) })
-    expect(
-      ((await screen.findByRole("button", { name: "Use HTTPS URL" })) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true)
-    cleanup()
-    draw(GITLAB, ssh)
-    expect(
-      ((await screen.findByRole("button", { name: "Use HTTPS URL" })) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false)
+    const { redraw, sent } = draw(GITLAB, { ...ssh, locked: true })
+    const button = (await screen.findByRole("button", {
+      name: "Use HTTPS URL",
+    })) as HTMLButtonElement
+    expect([button.disabled, button.getAttribute("aria-disabled")]).toEqual([false, "true"])
+    await user.click(button)
+    expect(document.activeElement).toBe(button)
+    await user.keyboard("{Enter}")
+    await user.keyboard(" ")
+    expect(sent).toEqual([])
+    redraw(ssh)
+    expect(button.getAttribute("aria-disabled")).toBeNull()
+    await user.click(button)
+    expect(sentValues(sent)).toEqual([{ gitUrl: "https://gitlab.acme.dev/acme/platform/vpc.git" }])
   })
 })
 

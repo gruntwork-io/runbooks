@@ -5281,6 +5281,9 @@ const openSession = Effect.fnUntraced(function* (
     })
   }
 
+  const signingOut = (slot: Slot): boolean =>
+    runbook.credentialSlotAt.has(slot.index) && credentials.signingOut(slot.index)
+
   const statusChanges = (): ReadonlyArray<EngineEvent> =>
     runbook.slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const status = statusOf(slot)
@@ -5288,7 +5291,7 @@ const openSession = Effect.fnUntraced(function* (
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.statusLogged
       const actions = actionsOf(slot, status)
-      const offered = `${actions.join()} ${runNeedsInput(slot, status)} ${checkingSignIns(slot.id)?.join() ?? ""}`
+      const offered = `${actions.join()} ${runNeedsInput(slot, status)} ${checkingSignIns(slot.id)?.join() ?? ""} ${signingOut(slot)}`
       const offeredBefore = blockRecord.actionsLogged
       blockRecord.actionsLogged = offered
       if (before === undefined || !sameStatus(before, status)) {
@@ -7728,6 +7731,7 @@ const openSession = Effect.fnUntraced(function* (
           ...(credential === undefined ? {} : { credential }),
           ...(noun === undefined ? {} : { targetNoun: noun }),
           ...(checkingSavedLogin(slot) ? { checkingSavedLogin: true as const } : {}),
+          ...(signingOut(slot) ? { signingOut: true as const } : {}),
           ...(Arr.isReadonlyArrayNonEmpty(taken) ? { credentialActions: taken } : {}),
         }
       case "task":

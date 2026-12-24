@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
-import { type ReactNode, useContext, useState } from "react"
+import { type ReactNode, useContext, useEffect, useState } from "react"
 import { BlockId, type BlockView, FieldView } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
@@ -114,8 +114,13 @@ function form(
       const given = answer(ask)
       return given instanceof Promise ? Effect.promise(() => given) : Effect.succeed(given)
     }).pipe(Effect.onInterrupt(() => Effect.sync(() => stopped.push(ask))))
+  let setRunning: (locked: boolean) => void = () => {}
   function Page() {
     const [values, setValues] = useState<Values>({})
+    const [locked, setLocked] = useState(false)
+    useEffect(() => {
+      setRunning = setLocked
+    }, [])
     return (
       <>
         <FormView
@@ -124,6 +129,7 @@ function form(
           fields={fields.map((field) => valued(field, values[field.name]))}
           sections={[]}
           sequence={undefined}
+          locked={locked}
           enter={(entered) =>
             Effect.sync(() => {
               sent.push(entered)
@@ -147,7 +153,8 @@ function form(
       <Page />
     </Following>,
   )
-  return { asked, stopped, sent, left, user: userEvent.setup() }
+  const lock = (locked: boolean) => act(() => setRunning(locked))
+  return { asked, stopped, sent, left, lock, user: userEvent.setup() }
 }
 
 const box = (name = "Region") => screen.getByRole<HTMLInputElement>("combobox", { name })
@@ -471,8 +478,8 @@ const EAST = "us-east-1US East (N. Virginia)"
 const WEST = "eu-west-1Europe (Ireland)"
 
 describe("the marked row of a list of suggestions", () => {
-  const opened = async (type: "string" | "list" = "string") => {
-    const page = form([fieldOf("Region", type)])
+  const opened = async (type: "string" | "list" = "string", answer?: () => Answer) => {
+    const page = form([fieldOf("Region", type)], answer)
     await page.user.click(box())
     await rows()
     return page
@@ -586,19 +593,327 @@ describe("the marked row of a list of suggestions", () => {
     expect(arrow("ArrowDown")).toBe(true)
   })
 
-  it.each(["typing", "a new answer", "closing"])("is cleared by %s", async (by) => {
-    const { asked, user } = await opened()
+  it.each(["typing", "closing"])("is cleared by %s", async (by) => {
+    const { user } = await opened()
     pointerMove(row("eu-west-1"))
     if (by === "typing") fireEvent.change(box(), { target: { value: "e" } })
-    else if (by === "a new answer") {
-      await user.click(row("Refresh"))
-      await waitFor(() => expect(asked).toHaveLength(2))
-      await later(20)
-    } else {
-      await user.keyboard("{Escape}{ArrowDown}")
-    }
+    else await user.keyboard("{Escape}{ArrowDown}")
     await rows()
     expect(shaded()).toEqual([])
+  })
+
+  const openedBeforeAnAnswer = async () => {
+    const next = Promise.withResolvers<Suggested>()
+    const answers: Answer[] = [REGIONS, next.promise]
+    const page = await opened("string", () => answers.shift()!)
+    const answerWith = async (reply: Suggested) => {
+      await waitFor(() => expect(page.asked).toHaveLength(2))
+      next.resolve(reply)
+      await later(20)
+    }
+    return { ...page, answerWith }
+  }
+
+  it.each([
+    {
+      does: "stays on its row where a new answer puts it",
+      reply: listOf(["eu-west-1", "Ireland"], ["us-east-1", "Virginia"]),
+      marked: "Virginiaus-east-1",
+      taken: "us-east-1",
+    },
+    {
+      does: "goes when a new answer lacks its row",
+      reply: listOf(["ap-south-1", "Mumbai"]),
+      marked: undefined,
+      taken: "e",
+    },
+  ])("$does, when the keys marked it, and Enter takes what is shown", async (answer) => {
+    const { sent, user, answerWith } = await openedBeforeAnAnswer()
+    await user.type(box(), "e")
+    arrow("ArrowDown")
+    await answerWith(answer.reply)
+    expect(shaded()).toEqual(answer.marked === undefined ? [] : [answer.marked])
+    expect(active()).toBe(answer.marked)
+    await user.keyboard("{Enter}")
+    expect(box().value).toBe(answer.taken)
+    expect(sent.at(-1)).toEqual({ Region: answer.taken })
+  })
+
+  it("stays on Refresh when the keys read the list again and it has another length", async () => {
+    const { user, answerWith } = await openedBeforeAnAnswer()
+    await user.keyboard("{ArrowUp}{Enter}")
+    await answerWith(listOf(["1", "one"]))
+    expect(await rows()).toHaveLength(2)
+    expect(shaded()).toEqual(["Refresh the list"])
+    expect(active()).toBe("Refresh the list")
+  })
+
+  it("stays on the link to the sign-in when what is typed needs it too", async () => {
+    const { asked, user } = form(
+      [fieldOf("Region", "string")],
+      () => ({ _tag: "SignIn", block: LOGIN }),
+      { onPage: ["login"] },
+    )
+    await user.click(box())
+    await rows()
+    await user.type(box(), "e")
+    arrow("ArrowDown")
+    await waitFor(() => expect(asked).toHaveLength(2))
+    await later(20)
+    expect(active()).toBe("Sign in to login for suggestions")
+  })
+
+  it("stays under a pointer that clicked Refresh, when the same rows come back", async () => {
+    const { user, answerWith } = await openedBeforeAnAnswer()
+    pointerMove(row("eu-west-1"))
+    pointerMove(row("Refresh"))
+    await user.click(row("Refresh"))
+    await answerWith(REGIONS)
+    expect(shaded()).toEqual(["Refresh the list"])
+  })
+
+  it("is none when a new answer puts another row under the pointer, until the pointer moves", async () => {
+    const { user, answerWith } = await openedBeforeAnAnswer()
+    await user.type(box(), "e")
+    pointerMove(row("eu-west-1"))
+    await answerWith(listOf(["us-east-1", "Virginia"], ["ap-south-1", "Mumbai"]))
+    expect(shaded()).toEqual([])
+    pointerMove(row("Mumbai"))
+    expect(shaded()).toEqual(["Mumbaiap-south-1"])
+  })
+
+  it("shows only while its row is under the pointer, as the list moves under a resting one", async () => {
+    const { user } = await openedBeforeAnAnswer()
+    await user.type(box(), "e")
+    pointerMove(row("eu-west-1"))
+    await waitFor(() => expect(popup()).toContain("Reading the list…"))
+    fireEvent.pointerEnter(row("us-east-1"))
+    expect(shaded()).toEqual([])
+    fireEvent.pointerEnter(row("eu-west-1"))
+    expect(shaded()).toEqual([WEST])
+    fireEvent.pointerLeave(list()!)
+    expect(shaded()).toEqual([])
+    fireEvent.pointerEnter(row("eu-west-1"))
+    expect(shaded()).toEqual([WEST])
+  })
+
+  it("takes no click of a resting pointer on a row the list moved under it, until the pointer moves", async () => {
+    const { sent } = await openedBeforeAnAnswer()
+    pointerMove(row("Refresh"))
+    fireEvent.click(row("Refresh"))
+    await waitFor(() => expect(popup()).toContain("Reading the list…"))
+    fireEvent.pointerEnter(row("eu-west-1"))
+    fireEvent.click(row("eu-west-1"))
+    expect(sent).toEqual([])
+    expect(box().value).toBe("")
+    expect(list()).not.toBeNull()
+    pointerMove(row("eu-west-1"))
+    fireEvent.click(row("eu-west-1"))
+    expect(sent).toEqual([{ Region: "eu-west-1" }])
+  })
+
+  it("adds no row to a list's field that a new answer put under a resting pointer", async () => {
+    const { asked, sent, user } = form([fieldOf("Region", "list")], ({ query }) =>
+      query === "" ? REGIONS : listOf(["eu-west-1", "Ireland"]),
+    )
+    await user.type(box(), "e")
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2))
+    pointerMove(row("Ireland"))
+    fireEvent.click(row("Ireland"))
+    await waitFor(() => expect(asked.at(-1)?.query).toBe(""))
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(3))
+    fireEvent.pointerEnter(row("us-east-1"))
+    fireEvent.click(row("us-east-1"))
+    expect(sent).toEqual([{ Region: ["eu-west-1"] }])
+  })
+
+  const movedTo = (name: string) => {
+    fireEvent.pointerLeave(list()!)
+    fireEvent.pointerEnter(row(name))
+  }
+  const wheeledTo = (name: string) => {
+    fireEvent.wheel(list()!, { deltaY: 40 })
+    movedTo(name)
+  }
+
+  it.each(["no mark", "the pointer's mark", "the keys' mark"])(
+    "goes to the row the wheel brings under the pointer, from %s, and a click takes it",
+    async (from) => {
+      const { sent } = await opened()
+      if (from === "the pointer's mark") pointerMove(row("us-east-1"))
+      if (from === "the keys' mark") arrow("ArrowDown")
+      wheeledTo("eu-west-1")
+      expect(shaded()).toEqual([WEST])
+      expect(active()).toBeUndefined()
+      wheeledTo("Refresh")
+      movedTo("eu-west-1")
+      expect(shaded()).toEqual([WEST])
+      fireEvent.click(row("eu-west-1"))
+      expect(sent).toEqual([{ Region: "eu-west-1" }])
+    },
+  )
+
+  it("leaves the keys' mark when the wheel brings no other row under the pointer", async () => {
+    await opened()
+    arrow("ArrowDown")
+    fireEvent.wheel(list()!, { deltaY: 40 })
+    expect(active()).toBe(EAST)
+    arrow("ArrowDown")
+    movedTo("us-east-1")
+    expect(active()).toBe(WEST)
+  })
+
+  it.each(["a new answer", "the note of a slow read"])(
+    "is none under a resting pointer when %s moves the list after the wheel",
+    async (moved) => {
+      const { user, answerWith } = await openedBeforeAnAnswer()
+      await user.type(box(), "e")
+      fireEvent.wheel(list()!, { deltaY: 40 })
+      if (moved === "a new answer") await answerWith(REGIONS)
+      else await waitFor(() => expect(popup()).toContain("Reading the list…"))
+      movedTo("eu-west-1")
+      expect(shaded()).toEqual([])
+    },
+  )
+
+  it("takes no click on a row that Refresh moved under the pointer, after a wheel that moved nothing", async () => {
+    const { sent, answerWith } = await openedBeforeAnAnswer()
+    pointerMove(row("Refresh"))
+    fireEvent.wheel(list()!, { deltaY: 40 })
+    fireEvent.click(row("Refresh"))
+    movedTo("eu-west-1")
+    fireEvent.click(row("eu-west-1"))
+    expect(shaded()).toEqual([])
+    await answerWith(REGIONS)
+    movedTo("eu-west-1")
+    fireEvent.click(row("eu-west-1"))
+    expect(sent).toEqual([])
+  })
+
+  it.each(["a move of the pointer", "a pick"])(
+    "needs another wheel to follow a row the list moves under the pointer, after %s",
+    async (after) => {
+      const { sent } = await opened("list")
+      wheeledTo("us-east-1")
+      if (after === "a pick") fireEvent.click(row("us-east-1"))
+      else pointerMove(row("us-east-1"))
+      movedTo("eu-west-1")
+      expect(shaded()).toEqual([])
+      fireEvent.click(row("eu-west-1"))
+      expect(sent).toEqual(after === "a pick" ? [{ Region: ["us-east-1"] }] : [])
+    },
+  )
+
+  const NARROWED = listOf(["ap-south-1", "Mumbai"], ["eu-west-1", "eu-west-1", "Europe (Ireland)"])
+  const narrowedAfterPointing = async (at: string, then: (answer: () => void) => Promise<void>) => {
+    const next = Promise.withResolvers<Suggested>()
+    const answers: Answer[] = [REGIONS, next.promise]
+    const page = await opened("string", () => answers.shift()!)
+    pointerMove(row(at))
+    await then(() => next.resolve(NARROWED))
+    await waitFor(() => row("Mumbai"))
+    return page
+  }
+
+  it.each([
+    { keys: [], between: "nothing" },
+    { keys: [], between: "a leave and an enter" },
+    { keys: ["ArrowDown"], between: "nothing" },
+    { keys: ["ArrowUp"], between: "a leave and an enter" },
+  ] as const)(
+    "takes no click on a row that what was typed put under the pointer, with $keys pressed and $between before it",
+    async ({ keys, between }) => {
+      const { sent, user } = form([fieldOf("Region", "string")], ({ query }) =>
+        query === "" ? REGIONS : NARROWED,
+      )
+      await user.click(box())
+      await rows()
+      pointerMove(row("us-east-1"))
+      await user.type(box(), "a")
+      for (const key of keys) arrow(key)
+      await waitFor(() => row("Mumbai"))
+      if (between === "a leave and an enter") movedTo("Mumbai")
+      const before = sent.length
+      fireEvent.click(row("Mumbai"))
+      expect(sent).toHaveLength(before)
+      expect(box().value).toBe("a")
+      pointerMove(row("Mumbai"))
+      fireEvent.click(row("Mumbai"))
+      expect(box().value).toBe("ap-south-1")
+    },
+  )
+
+  it("takes a click on the pointer's row when it is still there after a letter", async () => {
+    await narrowedAfterPointing("eu-west-1", async (answer) => {
+      fireEvent.change(box(), { target: { value: "e" } })
+      answer()
+    })
+    fireEvent.click(row("eu-west-1"))
+    expect(box().value).toBe("eu-west-1")
+  })
+
+  it("takes a click on the row of a list that opened under a resting pointer, until its rows change", async () => {
+    const { sent, user } = form([fieldOf("Region", "list")], ({ query }) =>
+      query === "" ? REGIONS : NARROWED,
+    )
+    await user.click(box())
+    await rows()
+    fireEvent.pointerEnter(row("us-east-1"))
+    fireEvent.click(row("us-east-1"))
+    expect(sent).toEqual([{ Region: ["us-east-1"] }])
+    await user.type(box(), "a")
+    await waitFor(() => row("Mumbai"))
+    fireEvent.click(row("Mumbai"))
+    expect(sent).toEqual([{ Region: ["us-east-1"] }])
+  })
+
+  it("takes a click that comes with no pointer once the pointer has left the list", async () => {
+    await narrowedAfterPointing("us-east-1", async (answer) => {
+      fireEvent.pointerLeave(list()!)
+      fireEvent.change(box(), { target: { value: "a" } })
+      answer()
+    })
+    fireEvent.click(row("Mumbai"))
+    expect(box().value).toBe("ap-south-1")
+  })
+
+  it("takes a click on the row that is there once the list was closed and opened again", async () => {
+    const answers = [REGIONS, NARROWED]
+    const { user } = await opened("string", () => answers.shift()!)
+    pointerMove(row("us-east-1"))
+    await user.keyboard("{Escape}{ArrowDown}")
+    await rows()
+    fireEvent.pointerEnter(row("Mumbai"))
+    fireEvent.click(row("Mumbai"))
+    expect(box().value).toBe("ap-south-1")
+  })
+
+  it("takes no click on a row an arrow key scrolled under the pointer after the wheel", async () => {
+    const { sent } = await opened()
+    fireEvent.wheel(list()!, { deltaY: 40 })
+    movedTo("us-east-1")
+    arrow("ArrowDown")
+    arrow("ArrowDown")
+    movedTo("eu-west-1")
+    fireEvent.click(row("eu-west-1"))
+    expect(sent).toEqual([])
+  })
+
+  it("takes a second tap on another row, which comes with no pointer move", async () => {
+    const { sent } = await opened("list")
+    for (const name of ["us-east-1", "eu-west-1"]) {
+      fireEvent.pointerEnter(row(name), { pointerType: "touch" })
+      fireEvent.click(row(name))
+    }
+    expect(sent).toEqual([{ Region: ["us-east-1"] }, { Region: ["us-east-1", "eu-west-1"] }])
+  })
+
+  it("takes a click with no pointer move before it, and one on another row than the pointer's", async () => {
+    const { sent } = await opened("list")
+    fireEvent.click(row("us-east-1"))
+    pointerMove(row("us-east-1"))
+    fireEvent.click(row("eu-west-1"))
+    expect(sent).toEqual([{ Region: ["us-east-1"] }, { Region: ["us-east-1", "eu-west-1"] }])
   })
 })
 
@@ -970,7 +1285,10 @@ describe("a list's box with suggestions", () => {
     await user.click(box())
     await rows()
     await user.click(row("eu-west-1"))
+    // user-event's own pointer moves report no movement.
+    pointerMove(row("us-east-1"))
     await user.click(row("us-east-1"))
+    fireEvent.pointerLeave(list()!)
     expect(sent).toEqual([{ Region: ["eu-west-1"] }, { Region: ["eu-west-1", "us-east-1"] }])
     expect(row("eu-west-1").getAttribute("aria-checked")).toBe("true")
     expect(asked).toHaveLength(1)
@@ -1237,5 +1555,83 @@ describe("an open list whose parent or sign-in changes", () => {
     await later(20)
     expect(list()).toBeNull()
     expect(asked).toHaveLength(1)
+  })
+})
+
+describe("a field with suggestions while its step runs", () => {
+  const waitForAnswer = () => later(200)
+
+  it.each([
+    ["focus", null],
+    ["a click", "click"],
+    ["Arrow Down", "{ArrowDown}"],
+    ["Alt and Arrow Down", "{Alt>}{ArrowDown}{/Alt}"],
+    ["typing", "eu"],
+  ])("opens no list, and asks for none, on %s", async (_, how) => {
+    const { asked, sent, lock, user } = form([fieldOf("Region", "string")])
+    lock(true)
+    if (how === "click") await user.click(box())
+    else {
+      act(() => box().focus())
+      if (how !== null) await user.keyboard(how)
+    }
+    await waitForAnswer()
+    expect(list()).toBeNull()
+    expect(box().getAttribute("aria-expanded")).toBe("false")
+    expect([asked.length, sent.length, box().value]).toEqual([0, 0, ""])
+  })
+
+  it("shuts the open list when the run starts, leaves it shut when it ends, then opens and picks as before", async () => {
+    const { sent, lock, user } = form([fieldOf("Region", "string")])
+    await user.click(box())
+    expect(await rows()).toHaveLength(3)
+    lock(true)
+    expect(list()).toBeNull()
+    expect(screen.queryAllByRole("option")).toEqual([])
+    expect(document.activeElement).toBe(box())
+    await user.keyboard("{ArrowDown}{Enter}")
+    expect(list()).toBeNull()
+    lock(false)
+    await waitForAnswer()
+    expect(list()).toBeNull()
+    expect(document.activeElement).toBe(box())
+    expect(sent).toEqual([])
+    await user.keyboard("{ArrowDown}")
+    await rows()
+    await user.click(row("eu-west-1"))
+    expect(sent).toEqual([{ Region: "eu-west-1" }])
+    expect(box().value).toBe("eu-west-1")
+  })
+
+  it("stops reading a list that the run started under, and draws it nowhere when the run ends", async () => {
+    let give: (reply: Suggested) => void = () => {}
+    const { asked, stopped, lock, user } = form(
+      [fieldOf("Region", "string")],
+      () =>
+        new Promise<Suggested>((resolve) => {
+          give = resolve
+        }),
+    )
+    await user.click(box())
+    await waitFor(() => expect(asked).toHaveLength(1))
+    lock(true)
+    await waitFor(() => expect(stopped).toHaveLength(1))
+    await act(async () => give(REGIONS))
+    lock(false)
+    await waitForAnswer()
+    expect(list()).toBeNull()
+    expect(popup()).toBe("")
+  })
+
+  it("keeps what was typed in a list's add box, adds nothing, and adds it after the run", async () => {
+    const { sent, lock, user } = form([fieldOf("Zones", "list")], () => listOf())
+    await user.type(box("Zones"), "mine")
+    lock(true)
+    await user.keyboard("{Enter}")
+    await user.click(screen.getByRole("button", { name: "Add" }))
+    expect([box("Zones").value, sent.length]).toEqual(["mine", 0])
+    lock(false)
+    await user.click(screen.getByRole("button", { name: "Add" }))
+    expect(sent).toEqual([{ Zones: ["mine"] }])
   })
 })

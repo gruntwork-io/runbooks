@@ -6,6 +6,7 @@ import { type Following, FollowingContext } from "./following.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 import { type Live, makeLiveStore } from "./live.ts"
 import { NO_NEXT_FILES } from "./nextFiles.ts"
+import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
@@ -114,6 +115,7 @@ function show(
   const behind: Array<"started" | "dismissed"> = []
   const following: Following = {
     live: store,
+    pressed: NOTHING_PRESSED,
     settings: makeSettingsStore(undefined),
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),

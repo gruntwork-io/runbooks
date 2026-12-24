@@ -15,6 +15,7 @@ import { type Following, FollowingContext } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_NEXT_FILES } from "./nextFiles.ts"
+import { NOTHING_PRESSED } from "./pressed.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { makeSessionFolderStore } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
@@ -96,6 +97,7 @@ const barOf = async (
     scriptFiles: NO_SCRIPT_FILES,
     nextFiles: NO_NEXT_FILES,
     sessionFolder,
+    pressed: NOTHING_PRESSED,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
     markDone: () => Effect.succeed(undefined),

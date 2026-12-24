@@ -31,6 +31,7 @@ import { makeReloadingStore } from "./reload.ts"
 import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
+import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installClipboard, installDom } from "./testDom.ts"
@@ -730,6 +731,7 @@ const followingViews = (...views: BlockView[]): Following => {
     scriptFiles: NO_SCRIPT_FILES,
     nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
+    pressed: NOTHING_PRESSED,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
     markDone: () => Effect.succeed(undefined),
@@ -4623,6 +4625,66 @@ describe("the window asking the engine for a block", () => {
       },
       "That is not a GitLab host, such as gitlab.example.com.",
     ],
+    [
+      { _tag: "NotAllowed", state: "Ready", signingOut: true },
+      { _tag: "ActOnCredential", action: { _tag: "Confirm" } },
+      "It didn't do that: it is signing out.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready", signingOut: true },
+      { _tag: "ActOnCredential", action: { _tag: "ChooseTarget", level: "role", id: "Admin" } },
+      "It didn't do that: it is signing out.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready", signingOut: true },
+      { _tag: "ActOnCredential", action: { _tag: "CheckAgain" } },
+      "It didn't do that: it is signing out.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Confirming" },
+      { _tag: "ActOnCredential", action: { _tag: "Confirm" } },
+      undefined,
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "Confirm" } },
+      undefined,
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "ChangeTarget", level: "role" } },
+      "It didn't do that: the login changed in the meantime. Check it, then try again.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "ChooseTarget", level: "role", id: "Admin" } },
+      "It didn't do that: the login changed in the meantime. Check it, then try again.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "Switch", level: "account" } },
+      "It didn't do that: the login changed in the meantime. Check it, then try again.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "Cancel" } },
+      "It didn't do that: it is signed in now.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Ready" },
+      { _tag: "ActOnCredential", action: { _tag: "SignIn", method: "sso", fields: {} } },
+      "It didn't do that: it is signed in now.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "SignedOut" },
+      { _tag: "ActOnCredential", action: { _tag: "Confirm" } },
+      "It can't do that while it is SignedOut.",
+    ],
+    [
+      { _tag: "NotAllowed", state: "Confirming" },
+      { _tag: "ActOnCredential", action: { _tag: "SignOut" } },
+      "It can't do that while it is Confirming.",
+    ],
   ] as const)("says what the engine answered %j", async (answer, request, line) => {
     expect((await asking(answer, request)).said).toBe(line)
   })
@@ -5087,6 +5149,7 @@ describe("a block's frame, following the engine", () => {
           scriptFiles: NO_SCRIPT_FILES,
           nextFiles: NO_NEXT_FILES,
           sessionFolder: NO_SESSION_FOLDER,
+          pressed: NOTHING_PRESSED,
           act: () => Effect.never,
           enterOutput: () => Effect.succeed(undefined),
           markDone: () => Effect.succeed(undefined),

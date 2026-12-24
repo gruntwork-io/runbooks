@@ -619,6 +619,44 @@ describe("the window following a session", () => {
     )
   })
 
+  it("remembers by its id each block that has shown its next files, through its runs and when a runbook's edit moves it", async () => {
+    const rendered = { nextFiles: { _tag: "Rendered", version: "0".repeat(32) } }
+    let document = documentOf(HASH, "Deploy", ["old", "vpc", "plain"])
+    let session: Record<string, unknown> = { shown: [{ index: 0, ...rendered }, { index: 2 }] }
+    const main = fakeMain((tag, payload) =>
+      tag === "GetDocument" ? document : answering({}, session)(tag, payload),
+    )
+    const shows = (shown: Record<string, unknown>) => event({ _tag: "ShownChanged", shown })
+    const generated = ({ generated: ids }: Live) => (ids === undefined ? undefined : [...ids])
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect(generated(yield* next)).toEqual(["old"])
+        main.stream("Events", [
+          shows({ index: 1, nextFiles: { _tag: "Rendering" } }),
+          shows({ index: 1 }),
+          shows({ index: 2, title: "Plain" }),
+        ])
+        expect(generated(yield* next)).toEqual(["old", "vpc"])
+        document = documentOf(RELOADED, "Deploy", ["plain", "late", "vpc"])
+        session = { sequence: 20, shown: [{ index: 1, ...rendered }] }
+        nextEventIs(20)
+        main.stream("Events", [shows({ index: 0 })])
+        expect(generated(yield* next)).toEqual(["old", "vpc", "late"])
+      }),
+    )
+  })
+
+  it("says of no block that it has generated while none has shown its next files", async () => {
+    const main = fakeMain((tag, payload) =>
+      tag === "GetDocument"
+        ? documentOf(HASH, "Deploy", ["greet"])
+        : answering({ greet: task("greet") }, { shown: [{ index: 0, title: "Hi" }] })(tag, payload),
+    )
+    await following(main, (next) =>
+      Effect.map(next, (live) => expect(live.generated).toBeUndefined()),
+    )
+  })
+
   it("re-reads a block that a ShownChanged hides or shows again, whose actions change with it, and no other", async () => {
     const engine: Engine = { fix: task("fix", { actions: [] }), apply: task("apply") }
     const main = fakeMain((tag, payload) =>

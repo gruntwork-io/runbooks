@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
+import { contrast, resolveVar, themeOf } from "./test-utils/themeColors.ts"
 
 const css = readFileSync(new URL("./app.css", import.meta.url), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,
@@ -60,5 +61,73 @@ it("starts a form's highlighted choice, and no other, with a 2 px bar of the rin
 it("draws the focus ring on a block's ID that is open, as the keyboard opens it", () => {
   expect(utilitiesOf('.block-id[data-open="true"]')).toEqual(
     expect.arrayContaining(["focus-visible:ring-2", "focus-visible:ring-ring"]),
+  )
+})
+
+describe("a form while its step runs", () => {
+  const gray = RULES.flatMap(({ selectors, utilities }) =>
+    selectors
+      .filter((selector) => selector.startsWith(".form[data-gray]"))
+      .map((selector) => ({ selector, utilities })),
+  )
+
+  it.each([
+    ".form[data-gray] .form-field :where(input, select, textarea)",
+    ".form[data-gray] .form-markdown-preview",
+    ".form[data-gray] .form-choices-picker",
+    ".form[data-gray] .form-entry-box",
+    ".form[data-gray] .form-entry-box .form-entry-list li",
+    '.block-body > :has(~ .form[data-gray]) select[aria-disabled="true"]',
+  ])("shows its value in a locked field's grays: %s", (selector) => {
+    expect(utilitiesOf(selector)).toEqual(
+      expect.arrayContaining(["bg-muted", "text-muted-foreground"]),
+    )
+  })
+
+  it("grays the words of its tabs", () => {
+    expect(utilitiesOf(".form[data-gray] .form-tabs > button")).toContain("text-muted-foreground")
+  })
+
+  it("fades nothing but the buttons that take a value away", () => {
+    const faded = gray.filter(({ utilities }) =>
+      utilities.some((utility) => utility.split(":").at(-1)!.startsWith("opacity-")),
+    )
+    expect(new Set(faded.map(({ selector }) => selector))).toEqual(
+      new Set([".form[data-gray] .form-chips button", ".form[data-gray] .form-reset"]),
+    )
+  })
+
+  it("moves nothing: no rule sets a size, a space or a border's width", () => {
+    const SIZES =
+      /^-?(?:[mp][trblxy]?-|(?:min-|max-)?[wh]-|size-|gap-|space-|leading-|font-|text-(?:xs|sm|base|lg|\d?xl)$|border(?:-[trblxy])?(?:-\d+)?$)/
+    expect(gray.length).toBeGreaterThan(0)
+    for (const { selector, utilities } of gray) {
+      const words = utilities.filter((utility) => utility !== "")
+      expect(words[0], `${selector} is written in utilities alone`).toBe("@apply")
+      expect(
+        words.filter((word) => SIZES.test(word.split(":").at(-1)!)),
+        selector,
+      ).toEqual([])
+    }
+  })
+
+  const { MODES, TONES, varsOf } = themeOf(
+    readFileSync(new URL("../../ui/src/theme.css", import.meta.url), "utf8"),
+  )
+
+  it.each(
+    Object.entries(MODES).flatMap(([mode, modeVars]) =>
+      Object.entries(TONES).flatMap(([tone, toneVars]) =>
+        ["muted", "card", "info-muted"].map(
+          (surface) => [surface, mode, tone, varsOf(modeVars, toneVars)] as const,
+        ),
+      ),
+    ),
+  )(
+    "keeps a gray value readable on --%s, in the %s theme on the %s panel",
+    (surface, _mode, _tone, vars) => {
+      const colour = (name: string) => resolveVar(`var(--${name})`, vars)
+      expect(contrast(colour("muted-foreground"), colour(surface))).toBeGreaterThanOrEqual(4.5)
+    },
   )
 })

@@ -150,6 +150,35 @@ test.describe("a form's suggestions in the window", () => {
     await expect(listOf(page)).toHaveCount(0)
   })
 
+  test("marks the row the wheel brings under a still pointer, and takes it on one click", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("inputs")], env: DEV_MODE })
+    await trust(page)
+    await signedInToGcloud(blockOf(page, "gcp"))
+    const region = boxOf(page, "GoogleRegion")
+    await region.click()
+    await expect(rowsOf(page)).toHaveCount(4)
+    // Low enough that the list has to scroll.
+    await listOf(page).evaluate((list) => {
+      list.style.maxHeight = "66px"
+    })
+    const first = rowsOf(page).first()
+    await pointAt(first, async () =>
+      expect.poll(() => shadedRows(page)).toEqual([await first.getAttribute("id")]),
+    )
+
+    await page.mouse.wheel(0, 40)
+    const under = listOf(page).locator('[role="option"]:hover')
+    await expect(under).not.toHaveAttribute("id", (await first.getAttribute("id")) ?? "none")
+    await expect.poll(async () => shadedRows(page)).toEqual([await under.getAttribute("id")])
+    const name = await under.locator("span.min-w-0").first().innerText()
+    await page.mouse.down()
+    await page.mouse.up()
+    await expect(region).toHaveValue(name)
+    await expect(listOf(page)).toHaveCount(0)
+  })
+
   test("opens a list upwards from a field low in the smallest window, and keeps it there when a search leaves one row", async ({
     launch,
   }) => {
