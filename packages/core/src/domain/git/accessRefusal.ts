@@ -1,9 +1,7 @@
 import type { BlockId, CredentialFailure } from "@runbooks/blocks-core/contract"
 import type { GitFailure } from "./failure.ts"
-import type { GitProvider } from "./providers.ts"
+import { GIT_PROVIDER_FACTS, type GitProvider } from "./providers.ts"
 import { TOKEN_NAMES } from "./token-host.ts"
-
-const PROVIDER_NAMES = { github: "GitHub", gitlab: "GitLab" } as const
 
 export interface GitAccess {
   readonly provider: GitProvider
@@ -24,7 +22,7 @@ export const accessRefusal = (
   again: string,
   operation: "clone" | "push",
 ): AccessRefusal | undefined => {
-  const name = PROVIDER_NAMES[provider]
+  const name = GIT_PROVIDER_FACTS[provider].name
   const at = `${name} at ${host}`
   const token = variable ?? TOKEN_NAMES[provider][0]
   const credential: Pick<AccessRefusal, "credential"> =

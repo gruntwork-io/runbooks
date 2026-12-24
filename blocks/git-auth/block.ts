@@ -52,7 +52,12 @@ import {
   DEFAULT_GITLAB_BASE_URL,
   tryNormalizeGitLabHost,
 } from "@runbooks/core/domain/git/gitlab-host"
-import { GIT_PROVIDERS, type GitProvider, isGitProvider } from "@runbooks/core/domain/git/providers"
+import {
+  GIT_PROVIDER_FACTS,
+  GIT_PROVIDERS,
+  type GitProvider,
+  isGitProvider,
+} from "@runbooks/core/domain/git/providers"
 import { TOKEN_NAMES } from "@runbooks/core/domain/git/token-host"
 import {
   CLI_SOURCE,
@@ -69,7 +74,6 @@ import {
   oauthClientIdFor,
   oauthClientIdSetting,
   installCliNote,
-  PROVIDER_LABELS,
   SETTINGS,
   TOKEN_FIELD,
 } from "@runbooks/core/domain/gitAuth/request"
@@ -139,7 +143,7 @@ const loginCommand = (provider: GitProvider, host: string | undefined): string =
 }
 
 const autoQuestion = (provider: GitProvider, host: string | undefined, reload = false) => {
-  const label = PROVIDER_LABELS[provider]
+  const label = GIT_PROVIDER_FACTS[provider].name
   return {
     question: `How can I authenticate to ${label} automatically?`,
     answer: `Runbooks can detect your ${label} credentials so you don't have to sign in each time.
@@ -178,7 +182,7 @@ const hostLookOf = (p: GitAuthProps): LevelLook | undefined => {
   if (writtenHost(p) !== undefined) return undefined
   if (provider === undefined) return { label: "Host" }
   return {
-    label: `${PROVIDER_LABELS[provider]} host`,
+    label: `${GIT_PROVIDER_FACTS[provider].name} host`,
     ...(provider === "gitlab" ? { typed: INSTANCE_URL_FIELD } : {}),
   }
 }
@@ -206,12 +210,12 @@ const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => 
     },
     [METHODS.pat]: {
       icon: "key-round",
-      description: `Enter a ${eitherOf(offered.map((provider) => PROVIDER_LABELS[provider]))} Personal Access Token.`,
+      description: `Enter a ${eitherOf(offered.map((provider) => GIT_PROVIDER_FACTS[provider].name))} Personal Access Token.`,
       help: [
         ...offered.map((provider) => ({
           question:
             pinned === undefined
-              ? `How do I create a ${PROVIDER_LABELS[provider]} token?`
+              ? `How do I create a ${GIT_PROVIDER_FACTS[provider].name} token?`
               : "How do I create a token?",
           answer: createSteps(provider, pinned === undefined ? undefined : host),
         })),
@@ -235,7 +239,7 @@ const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => 
                   help: "Fine-grained tokens start with `github_pat_`, classic tokens with `ghp_`",
                 }
               : {
-                  placeholder: `Your ${eitherOf(offered.map((provider) => PROVIDER_LABELS[provider]))} access token (${eitherOf(offered.flatMap((provider) => TOKEN_PREFIXES[provider]))})`,
+                  placeholder: `Your ${eitherOf(offered.map((provider) => GIT_PROVIDER_FACTS[provider].name))} access token (${eitherOf(offered.flatMap((provider) => TOKEN_PREFIXES[provider]))})`,
                 },
       },
     },
@@ -653,7 +657,7 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
     return [
       {
         kind: "text",
-        markdown: `Log into ${GIT_PROVIDERS.map((each) => PROVIDER_LABELS[each]).join(" or ")}.`,
+        markdown: `Log into ${GIT_PROVIDERS.map((each) => GIT_PROVIDER_FACTS[each].name).join(" or ")}.`,
       },
     ]
   const host = pinnedHost(p)
@@ -671,7 +675,7 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
   const shownScopes = scopes.flatMap((scope) => pastedCode(scope) ?? [])
   const scopeWhy = scopes.flatMap((scope) => unsafeShellWord(scope) ?? [])[0]
   return [
-    { kind: "text", markdown: `Log into ${PROVIDER_LABELS[provider]}${at}.` },
+    { kind: "text", markdown: `Log into ${GIT_PROVIDER_FACTS[provider].name}${at}.` },
     ...(scopes.length === 0
       ? []
       : [

@@ -27,15 +27,15 @@ import {
   makeGitProvider,
   type TokenCheck,
 } from "./provider.ts"
-import type { GitProvider } from "../git/providers.ts"
-import { cutHost, PROVIDER_LABELS } from "./request.ts"
+import { GIT_PROVIDER_FACTS, type GitProvider } from "../git/providers.ts"
+import { cutHost } from "./request.ts"
 
 const RETRY = "Check again or sign in again"
 
 const refusalOf =
   (provider: GitProvider, host: string, trust: Option.Option<SystemTrustShape>, secret?: string) =>
   (error: ForgeApiError): CredentialError => {
-    const at = `${PROVIDER_LABELS[provider]} at ${cutHost(host)}`
+    const at = `${GIT_PROVIDER_FACTS[provider].name} at ${cutHost(host)}`
     const certificate = certificateFailureText(error, at, RETRY, trust, secret)
     if (certificate !== undefined)
       return new CredentialError({ kind: "tlsError", message: certificate })

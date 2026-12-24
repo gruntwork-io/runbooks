@@ -1,15 +1,10 @@
+import { GIT_PROVIDER_FACTS, type GitProvider } from "../git/providers.ts"
 import { MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "../git/github-host.ts"
 import { DEFAULT_GITLAB_BASE_URL, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
-import type { GitProvider } from "../git/providers.ts"
-
-export const PROVIDER_LABELS: { readonly [P in GitProvider]: string } = {
-  github: "GitHub",
-  gitlab: "GitLab",
-}
 
 export const installCliNote = (providers: ReadonlyArray<GitProvider>): string =>
-  `(install ${providers.map((provider) => `the ${PROVIDER_LABELS[provider]} CLI`).join(" or ")} first if you don't have it)`
+  `(install ${providers.map((provider) => `the ${GIT_PROVIDER_FACTS[provider].name} CLI`).join(" or ")} first if you don't have it)`
 
 export const LEVELS = { provider: "provider", host: "host" } as const
 

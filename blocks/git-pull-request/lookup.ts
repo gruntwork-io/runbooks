@@ -1,4 +1,4 @@
-import type { GitProvider } from "@runbooks/core/domain/git/providers"
+import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/providers"
 import { Effect, Option, Order } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
@@ -29,7 +29,6 @@ import {
   type OriginRefused,
   ownerRepoOf,
   providerOf,
-  TOKEN_VARIABLES,
 } from "./origin.ts"
 
 type Services = GitClient | GitHubClient | GitLabClient | FileSystem
@@ -121,7 +120,7 @@ const failureText = (
 ): Effect.Effect<string> =>
   Effect.map(Effect.serviceOption(SystemTrust), (trust) =>
     lookupFailureText(error, {
-      at: `${TOKEN_VARIABLES[provider].name} at ${host}`,
+      at: `${GIT_PROVIDER_FACTS[provider].name} at ${host}`,
       secret: token,
       trust,
       ...(provider === "gitlab" ? { scopeHint: gitlabScopeHint } : {}),

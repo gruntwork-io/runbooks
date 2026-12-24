@@ -1,4 +1,8 @@
-import type { GitProvider } from "@runbooks/core/domain/git/providers"
+import {
+  GIT_PROVIDER_FACTS,
+  type GitProvider,
+  isGitProvider,
+} from "@runbooks/core/domain/git/providers"
 import { Effect, Redacted, Schema } from "effect"
 import {
   type BlockId,
@@ -25,8 +29,8 @@ import type { GitPullRequestProps } from "./block.ts"
 import { NOUN } from "./fields.ts"
 
 export const TOKEN_VARIABLES = {
-  github: { host: HOST_VARIABLE.github, name: "GitHub" },
-  gitlab: { host: HOST_VARIABLE.gitlab, name: "GitLab" },
+  github: { host: HOST_VARIABLE.github },
+  gitlab: { host: HOST_VARIABLE.gitlab },
 } as const
 
 export class OriginRefused extends Schema.TaggedError<OriginRefused>()("OriginRefused", {
@@ -60,7 +64,7 @@ const hostFor = (provider: GitProvider, written: string): string | undefined =>
   provider === "github" ? tryNormalizeGitHubHost(written) : tryNormalizeGitLabHost(written)
 
 const providerName = (provider: string): string =>
-  provider === "github" || provider === "gitlab" ? TOKEN_VARIABLES[provider].name : provider
+  isGitProvider(provider) ? GIT_PROVIDER_FACTS[provider].name : provider
 
 export const providerOf = (
   p: GitPullRequestProps,
@@ -76,7 +80,7 @@ export const gitCredentialOf = (
   named: GitCredentialRef,
 ): Effect.Effect<Credential, OriginRefused> => {
   if (named.provider !== provider) {
-    const { name } = TOKEN_VARIABLES[provider]
+    const { name } = GIT_PROVIDER_FACTS[provider]
     return Effect.fail(
       refusedFor(
         "otherProvider",
@@ -163,7 +167,8 @@ export const boundCredential = (
   credential: Credential,
   remoteUrl: string,
 ): Effect.Effect<Bound, OriginRefused> => {
-  const { name, host } = TOKEN_VARIABLES[provider]
+  const { name } = GIT_PROVIDER_FACTS[provider]
+  const { host } = TOKEN_VARIABLES[provider]
   const remoteHost = gitHostFromRemoteUrl(remoteUrl)
   if (isPlainHttpRemoteUrl(remoteUrl))
     return Effect.fail(

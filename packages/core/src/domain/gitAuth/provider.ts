@@ -57,7 +57,12 @@ import {
   oauthUnavailableMessage,
   resolveOAuthClientId,
 } from "../github/auth.ts"
-import { GIT_PROVIDERS, type GitProvider, isGitProvider } from "../git/providers.ts"
+import {
+  GIT_PROVIDER_FACTS,
+  GIT_PROVIDERS,
+  type GitProvider,
+  isGitProvider,
+} from "../git/providers.ts"
 import { mayAutoSendEnvToken } from "../gitlab/auth.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import {
@@ -73,7 +78,6 @@ import {
   normalizeHost,
   NOT_A_HOST,
   oauthClientIdFor,
-  PROVIDER_LABELS,
   SETTINGS,
   TOKEN_FIELD,
   typedHost,
@@ -273,7 +277,7 @@ const shownHost = (host: string) => host.replace(/^https:\/\//, "")
 
 const providerTarget = (provider: GitProvider): Target => ({
   id: provider,
-  name: PROVIDER_LABELS[provider],
+  name: GIT_PROVIDER_FACTS[provider].name,
 })
 
 const hostTarget = (
@@ -407,7 +411,7 @@ export const makeGitProvider =
             )
           const host = normalizeHost(owner, rawHost)
           if (host === undefined)
-            return yield* invalid(`The host pin is not a ${PROVIDER_LABELS[owner]} host.`)
+            return yield* invalid(`The host pin is not a ${GIT_PROVIDER_FACTS[owner].name} host.`)
           return { provider: owner, host }
         })
 
@@ -449,7 +453,7 @@ export const makeGitProvider =
           if (Option.exists(check.expiresAt, (at) => DateTime.isLessThanOrEqualTo(at, now)))
             return yield* refuse(
               "expired",
-              `The ${PROVIDER_LABELS[candidate.provider]} token has expired: make a new one.`,
+              `The ${GIT_PROVIDER_FACTS[candidate.provider].name} token has expired: make a new one.`,
             )
           const identity = identityOf(candidate, check)
           yield* Ref.set(
@@ -911,7 +915,7 @@ export const makeGitProvider =
         if (Option.exists(expiresAt, (at) => DateTime.isLessThanOrEqualTo(at, now)))
           return yield* refuse(
             "expired",
-            `The ${PROVIDER_LABELS[current.provider]} token has expired.`,
+            `The ${GIT_PROVIDER_FACTS[current.provider].name} token has expired.`,
           )
         const value = (
           name: string,

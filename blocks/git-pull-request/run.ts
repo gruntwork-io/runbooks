@@ -1,4 +1,4 @@
-import type { GitProvider } from "@runbooks/core/domain/git/providers"
+import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/providers"
 import { Clock, Effect, Option, Queue, Redacted, Schema, Stream } from "effect"
 import {
   type BlockId,
@@ -61,7 +61,6 @@ import {
   ownerRepoOf,
   providerByOrigin,
   providerOf,
-  TOKEN_VARIABLES,
   tokenNames,
   variableTokenFor,
 } from "./origin.ts"
@@ -188,7 +187,7 @@ const credentialFor = (
   remoteUrl: string,
 ) =>
   Effect.gen(function* () {
-    const { name } = TOKEN_VARIABLES[provider]
+    const { name } = GIT_PROVIDER_FACTS[provider]
     const noun = NOUN[provider].lower
     const credential = yield* credentialOf(provider, input, tokens, remoteUrl)
     if (credential === undefined)
@@ -299,7 +298,7 @@ interface ApiCall {
 
 const apiFailure = (error: ForgeApiError, call: ApiCall): TaskFailed | undefined => {
   const { credential, branch } = call
-  const { name } = TOKEN_VARIABLES[call.provider]
+  const { name } = GIT_PROVIDER_FACTS[call.provider]
   const token = credential.from
   const at = `${name} at ${credential.host}`
   const again = `run this block again with Branch Name ${branch}`
@@ -355,7 +354,7 @@ const notAdopted = (
     lookup._tag === "NotFound"
       ? `Runbooks found no ${lower} open from ${branch} in ${repository} into ${base}, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name.`
       : `Runbooks could not look it up, so this block has no outputs: ${withFullStop(failure)} Run this block again with Branch Name ${branch} to look again.`
-  return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${TOKEN_VARIABLES[provider].name} said: ${reasonOf(error, secret)})`
+  return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${GIT_PROVIDER_FACTS[provider].name} said: ${reasonOf(error, secret)})`
 }
 
 const pullRequest = (
@@ -395,7 +394,7 @@ const pullRequest = (
         Effect.mapError((error) =>
           isNoOrigin(error)
             ? failed(
-                `The repository at ${repo} has no origin remote, so there is no ${named.lower} to open. Add an origin that points at the repository on your ${decided === undefined ? "GitHub or GitLab" : TOKEN_VARIABLES[decided].name} host.`,
+                `The repository at ${repo} has no origin remote, so there is no ${named.lower} to open. Add an origin that points at the repository on your ${decided === undefined ? "GitHub or GitLab" : GIT_PROVIDER_FACTS[decided].name} host.`,
               )
             : failed(
                 gitUnread(

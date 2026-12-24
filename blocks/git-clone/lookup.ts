@@ -1,4 +1,4 @@
-import type { GitProvider } from "@runbooks/core/domain/git/providers"
+import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/providers"
 import { Effect, Option, Redacted } from "effect"
 import { defineLookup, type GitCredentialRef, LookupFailed } from "@runbooks/blocks-core/contract"
 import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
@@ -26,8 +26,6 @@ interface Account {
   readonly token: Redacted.Redacted<string>
 }
 
-const NAMES: Readonly<Record<GitProvider, string>> = { github: "GitHub", gitlab: "GitLab" }
-
 const accountOf = (
   credential: GitCredentialRef,
 ): Effect.Effect<Option.Option<Account>, LookupFailed> => {
@@ -40,7 +38,7 @@ const accountOf = (
   return shown === undefined
     ? Effect.fail(
         new LookupFailed({
-          message: `${credential.block}'s ${NAMES[provider]} host isn't one Runbooks can reach, so it lists nothing.`,
+          message: `${credential.block}'s ${GIT_PROVIDER_FACTS[provider].name} host isn't one Runbooks can reach, so it lists nothing.`,
         }),
       )
     : Effect.succeed(
@@ -54,7 +52,7 @@ const failureText = (
 ): Effect.Effect<string> =>
   Effect.map(Effect.serviceOption(SystemTrust), (trust) =>
     lookupFailureText(error, {
-      at: `${NAMES[forge]} at ${shown}`,
+      at: `${GIT_PROVIDER_FACTS[forge].name} at ${shown}`,
       secret: Redacted.value(token),
       trust,
       ...(forge === "gitlab"
