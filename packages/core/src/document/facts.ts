@@ -1,12 +1,13 @@
 import { Option, Predicate, Schema } from "effect"
 import type { Document, LineCounter } from "yaml"
 import { BlockId } from "@runbooks/blocks-core/contract"
-import type { Registry } from "@runbooks/blocks-core/registry"
+import { type Registry, repositoryOutputOf } from "@runbooks/blocks-core/registry"
 import { credentialPropOf, takes, type TargetList, type TaskProp } from "./blockProps.ts"
 import type { Span } from "./configError.ts"
 import type { NodePlace, ReadableProps } from "./document.ts"
 import type { GraphBlock } from "./graph.ts"
 import type { PropValue } from "./mdx.ts"
+import { outputsRead } from "./templateReferences.ts"
 
 export interface Written {
   readonly value: PropValue
@@ -126,4 +127,16 @@ export function envFromSuggestedBy({ written, uses }: ReadBlock): ReadonlySet<Bl
         : [],
     ),
   )
+}
+
+/** The block that makes the repository a path is read in. */
+export function repositoryRead(
+  blocks: ReadonlyArray<ReadBlock | undefined>,
+  path: string,
+): Walked | undefined {
+  for (const { block, key } of outputsRead(path)) {
+    const from = blocks.find((each) => each?.node.id === block)?.node
+    if (from !== undefined && repositoryOutputOf(from.block) === key) return from
+  }
+  return undefined
 }

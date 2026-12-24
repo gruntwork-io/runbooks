@@ -26,6 +26,7 @@ import {
   BlockId,
   type Capability,
   ifClass,
+  type IgnoredSetting,
   MAX_REACH_ROLE_NAME,
   MAX_REACH_ROLES,
   type NestedReference,
@@ -45,7 +46,6 @@ import {
   outputDeclsOf,
   ownFieldsOf,
   type Registry,
-  repositoryOutputOf,
   type Resolved,
   resolveTag,
   scriptSourcesOf,
@@ -87,6 +87,7 @@ import {
   type PropUse,
   type ReadBlock,
   type RunbookRead,
+  repositoryRead,
   type ScriptProp,
   strings,
   suggestFromOf,
@@ -165,7 +166,6 @@ import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
 import {
   distinctOutputs,
-  outputsRead,
   referencesIn,
   rootReads,
   type TemplateReference,
@@ -240,7 +240,7 @@ interface NamedFile {
 
 interface ScriptTexts {
   readonly named: NamedFile
-  readonly texts: ReadonlyArray<FileText>
+  readonly texts: RunbookTexts
 }
 
 interface Further {
@@ -269,17 +269,12 @@ class Parse {
   private builtForFiles = 0
   private readonly blocks: Array<ReadBlock | undefined> = []
   private readonly references: WrittenReference[] = []
-  private readonly templateFiles: Array<{
-    readonly named: NamedFile
-    readonly texts: ReadonlyArray<FileText>
-  }> = []
-  private readonly pastInputs = new Set<number>()
-  private inputsRead = 0
   private readonly refused = new Set<MdxNode>()
   private topLevel: ReadonlySet<MdxNode> = new Set()
   private readonly named: NamedFile[] = []
   private readonly further = new Map<number, Further>()
   private readonly scriptBlocks = new Set<number>()
+  private unreadFiles: ReadonlySet<number> = new Set()
   private readonly formsRead = new Map<number, ReadonlyArray<Field> | undefined>()
   readonly patterns = new PatternScope()
   private frontMatterRead: FrontMatter = {}
@@ -397,8 +392,8 @@ class Parse {
     return { named, unread: [...unread] }
   }
 
-  private read(): RunbookRead {
-    const blocks = this.blocks.filter((block) => block !== undefined)
+  private read(walked: ReadonlyArray<ReadBlock | undefined> = this.blocks): RunbookRead {
+    const blocks = walked.filter((block) => block !== undefined)
     const byId = new Map<BlockId, ReadBlock>()
     for (const block of blocks) {
       const { id } = block.node
@@ -421,44 +416,31 @@ class Parse {
   finish(files: ReadonlyMap<RunbookPath, FileFact>, folder?: RunbookFolderRead): ParseResult {
     if (this.stopped !== undefined) return this.stopped
     while (this.more(files).named > 0);
-    const hashes = new Map<RunbookPath, ContentHash>()
-    const texts = new Map<number, Map<string, string>>()
-    const fileBytes = new Map<number, Map<string, RunbookFile>>()
-    const scriptTexts: ScriptTexts[] = []
-    for (const named of this.named) {
-      const fact = files.get(named.path)
-      if (fact?._tag !== "Found") {
-        this.badFile(named, fact)
-        continue
-      }
-      const script = this.blocks[named.index]?.scriptFiles.has(named.path) === true
-      const notText = script ? notTextIn(fact.texts) : undefined
-      if (notText !== undefined) {
-        this.badFile(named, notText)
-        continue
-      }
-      hashes.set(named.path, fact.hash)
-      const own = texts.get(named.index) ?? new Map<string, string>()
-      const ownBytes = fileBytes.get(named.index) ?? new Map<string, RunbookFile>()
-      for (const file of fact.texts) {
-        own.set(file.path, file.text)
-        ownBytes.set(file.path, { bytes: file.bytes, mode: file.mode })
-      }
-      texts.set(named.index, own)
-      fileBytes.set(named.index, ownBytes)
-      if (named.holdsFields === true) this.longFieldNamesAt(named, textsByPath(fact.texts))
-      if (script) {
-        scriptTexts.push({ named, texts: fact.texts })
-        this.scriptFileReferences(named, fact.texts)
-      } else this.fileReads(named, fact.texts)
-    }
-    const read = this.read()
+    const {
+      blocks: filled,
+      unread,
+      templateFiles,
+      scriptFiles,
+      ...found
+    } = readFiles(
+      this.options.file,
+      this.blocks,
+      this.named,
+      files,
+      this.findings,
+      (named, texts) => this.scriptFileReferences(named, texts),
+    )
+    const { hashes, texts, fileBytes } = found
+    this.unreadFiles = unread
+    const read = this.read(filled)
     const blocks = read.blocks.map((block) => block.node)
-    for (const block of read.blocks) this.ignoredSettings(block, texts.get(block.node.index))
+    const ignored = ignoredSettingsOf(read.blocks, texts)
+    for (const block of read.blocks)
+      this.ignoredSettings(block, ignored.get(block.node.index) ?? [])
     const refused = new Set<string>()
     const edges = referenceGraph(
       blocks,
-      this.toCheck(read.blocks, texts),
+      this.toCheck(read.blocks, texts, templateFiles),
       this.registry,
       this.options.file,
       (code, message, span, more) => {
@@ -473,10 +455,10 @@ class Parse {
         built.location.prop !== undefined &&
         refused.has(placeOf(built.location.prop, built.location.span)),
     )
-    if (this.findings.refuses()) return this.invalid()
+    if (this.findings.refuses()) return this.invalid(read)
     this.envNameConflicts(blocks, edges)
     this.unnamedGitCredentials(blocks, edges)
-    this.unnamedRepositories(read, edges, scriptTexts)
+    this.unnamedRepositories(read, edges, scriptFiles)
     this.sourcesOutsideRunbook(blocks, texts)
     this.unlistedTargets(read, edges)
     this.unknownFields(read.blocks, texts)
@@ -508,7 +490,7 @@ class Parse {
         tree: tickedTree(
           this.tree,
           {},
-          (index) => this.blocks[index]?.node.id ?? this.blocks[index]?.node.tag,
+          (index) => filled[index]?.node.id ?? filled[index]?.node.tag,
         ),
         blocks: blocks.map((walked) =>
           nodeOf(
@@ -577,7 +559,7 @@ class Parse {
       const task = ifClass(walked.block, "task")
       if (task?.sourceFolders === undefined || readable === undefined) continue
       for (const source of task.sourceFolders(readable.props, texts.get(index) ?? new Map())) {
-        const from = this.repositoryRead(source.folder)
+        const from = repositoryRead(this.blocks, source.folder)
         const why =
           from === undefined
             ? source.elsewhere &&
@@ -598,14 +580,6 @@ class Parse {
         )
       }
     }
-  }
-
-  private repositoryRead(path: string): Walked | undefined {
-    for (const { block, key } of outputsRead(path)) {
-      const from = this.blocks.find((each) => each?.node.id === block)?.node
-      if (from !== undefined && repositoryOutputOf(from.block) === key) return from
-    }
-    return undefined
   }
 
   private unusedSignIns({ blocks: reads, taskProps }: RunbookRead): void {
@@ -1293,19 +1267,15 @@ class Parse {
 
   private ignoredSettings(
     { node: walked, yaml }: ReadBlock,
-    texts: RunbookTexts | undefined,
+    settings: ReadonlyArray<IgnoredSetting>,
   ): void {
-    const settingsOf = walked.block.ignoredSettings
-    const { readable } = walked
-    if (settingsOf === undefined || readable === undefined) return
     const where = {
       tag: walked.tag,
       ...(walked.idAsWritten === undefined ? {} : { id: walked.idAsWritten }),
     }
     const children = walked.block.children
     const childrenProp = children.kind === "yaml" ? children.prop : undefined
-    const written = yaml === undefined ? () => undefined : writtenIn(yaml.doc)
-    for (const setting of settingsOf(readable.props, texts ?? new Map(), written)) {
+    for (const setting of settings) {
       if (setting._tag === "InFile") {
         this.findings.add(
           warning(
@@ -1338,101 +1308,20 @@ class Parse {
     }
   }
 
-  private readonly unreadFiles = new Set<number>()
-
-  private badFile(named: NamedFile, fact: BadFileFact | undefined): void {
-    this.unreadFiles.add(named.index)
-    const { where, prop } = named
-    const block = blockName({
-      tag: where.tag,
-      ...(where.id === undefined ? {} : { idAsWritten: where.id }),
-    })
-    const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${saidPath(named.path)}`
-    const from = fact?._tag === "Missing" ? this.repositoryRead(named.path) : undefined
-    const message =
-      from !== undefined
-        ? `${subject}, ${inRepository(from, `set \`${prop ?? "path"}\` to its path there`)}`
-        : fact?._tag === "Missing" && holdsAction(named.path)
-          ? `${subject}, which holds a \`{{ }}\`. Runbooks reads the files a block names when the runbook opens, before any value is known: name the file as it is.`
-          : `${subject}${fileProblem(named.path, fact, named.noun)}`
-    this.findings.add(
-      error("badFile", message, named.span, {
-        index: named.index,
-        block: where,
-        ...(prop !== undefined ? { prop } : {}),
-      }),
-    )
-  }
-
-  private readonly fieldNameFiles = new Set<string>()
-
-  private longFieldNamesAt({ path, where, prop }: NamedFile, texts: RunbookTexts): void {
-    const config = boilerplateFileIn(texts, path)
-    if (config === undefined) return
-    const file = namedFileLocation(this.options.file, config.file)
-    if (this.fieldNameFiles.has(file)) return
-    this.fieldNameFiles.add(file)
-    for (const { line, column, message } of longFieldNamesInFile(config.file, config.text))
-      this.findings.add(
-        error("nameTooLong", message, pointSpan(line, column), {
-          block: where,
-          ...(prop === undefined ? {} : { prop }),
-          file,
-        }),
-      )
-  }
-
-  private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
-    const block = this.blocks[named.index]
-    const inputs = new Map((block?.node.inputs ?? []).map((input) => [input.path, input]))
-    const files = textsByPath(texts)
-    read: for (const { path: relative, text } of texts) {
-      if (this.pastInputs.has(named.index)) break
-      const picks = this.parentsOf(named, files, relative, text)
-      for (const reference of fileReferences(named.path, relative, text)) {
-        if (reference._tag !== "Input" || inputs.has(reference.path) || picks(reference.span))
-          continue
-        const over =
-          inputs.size >= RUNBOOK_FILE_LIMITS.inputs
-            ? "inputs"
-            : this.inputsRead >= RUNBOOK_FILE_LIMITS.runbookInputs
-              ? "runbookInputs"
-              : undefined
-        if (over !== undefined) {
-          this.pastInputs.add(named.index)
-          this.badFile(named, { _tag: "OverLimit", limit: over, path: relative })
-          break read
-        }
-        this.inputsRead += 1
-        inputs.set(reference.path, {
-          path: reference.path,
-          ...(named.prop !== undefined ? { prop: named.prop } : {}),
-          span: reference.span,
-          inFile: relative,
-        })
-      }
-    }
-    this.templateFiles.push({ named, texts })
-    if (block !== undefined)
-      this.blocks[named.index] = {
-        ...block,
-        node: { ...block.node, inputs: [...inputs.values()] },
-      }
-  }
-
   private *toCheck(
     reads: ReadonlyArray<ReadBlock>,
     files: ReadonlyMap<number, RunbookTexts>,
+    templateFiles: ReadonlyArray<TemplateFiles>,
   ): Generator<WrittenReference> {
     yield* this.references
-    for (const { named, texts } of this.templateFiles) {
+    for (const { named, texts } of templateFiles) {
       const own = textsByPath(texts)
       for (const { path: relative, text } of texts) {
         const inFile = {
           path: relative,
           location: namedFileLocation(this.options.file, relative),
         }
-        const picks = this.parentsOf(named, own, relative, text)
+        const picks = parentsOf(reads, named, own, relative, text)
         const read = Array.from(fileReferences(named.path, relative, text))
         for (const shown of [false, true])
           for (const reference of distinctOutputs(read.filter(({ span }) => picks(span) === shown)))
@@ -1467,19 +1356,6 @@ class Parse {
         }
       }
     }
-  }
-
-  private parentsOf(
-    named: NamedFile,
-    texts: RunbookTexts,
-    relative: string,
-    text: string,
-  ): (at: Span) => boolean {
-    const block = this.blocks[named.index]?.node.block
-    const isConfig = boilerplateFileIn(texts, named.path)?.file === relative
-    return block !== undefined && takes(block, "suggestFrom") && isConfig
-      ? parentsIn(text)
-      : () => false
   }
 
   private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
@@ -1523,8 +1399,7 @@ class Parse {
     if (more > 0) this.findings.add({ _tag: "Unbuilt", code, count: more })
   }
 
-  private invalid(): ParseResult {
-    const read = this.read()
+  private invalid(read: RunbookRead = this.read()): ParseResult {
     const { errors, more } = this.findings.listedErrors(read)
     const [first, ...rest] = [
       ...errors.map((each) => each.error).sort(byPlace(this.options.file)),
@@ -2711,6 +2586,188 @@ function propNaming(
   return suggestion === undefined ? undefined : [only[0], suggestion]
 }
 
+interface TemplateFiles {
+  readonly named: NamedFile
+  readonly texts: ReadonlyArray<FileText>
+}
+
+/** What the files step has found so far. */
+interface Reading {
+  readonly runbook: string
+  readonly findings: Findings
+  readonly blocks: Array<ReadBlock | undefined>
+  readonly unread: Set<number>
+  readonly pastInputs: Set<number>
+  inputsRead: number
+  readonly fieldNameFiles: Set<string>
+  readonly templateFiles: TemplateFiles[]
+}
+
+/** Reads the files the blocks name, in the order they were named. */
+function readFiles(
+  runbook: string,
+  walked: ReadonlyArray<ReadBlock | undefined>,
+  named: ReadonlyArray<NamedFile>,
+  files: ReadonlyMap<RunbookPath, FileFact>,
+  findings: Findings,
+  onScript: (file: NamedFile, texts: ReadonlyArray<FileText>) => void,
+) {
+  const reading: Reading = {
+    runbook,
+    findings,
+    blocks: [...walked],
+    unread: new Set(),
+    pastInputs: new Set(),
+    inputsRead: 0,
+    fieldNameFiles: new Set(),
+    templateFiles: [],
+  }
+  const hashes = new Map<RunbookPath, ContentHash>()
+  const texts = new Map<number, Map<string, string>>()
+  const fileBytes = new Map<number, Map<string, RunbookFile>>()
+  const scriptFiles: ScriptTexts[] = []
+  for (const file of named) {
+    const fact = files.get(file.path)
+    if (fact?._tag !== "Found") {
+      badFile(reading, file, fact)
+      continue
+    }
+    const script = reading.blocks[file.index]?.scriptFiles.has(file.path) === true
+    const notText = script ? notTextIn(fact.texts) : undefined
+    if (notText !== undefined) {
+      badFile(reading, file, notText)
+      continue
+    }
+    hashes.set(file.path, fact.hash)
+    const own = texts.get(file.index) ?? new Map<string, string>()
+    const ownBytes = fileBytes.get(file.index) ?? new Map<string, RunbookFile>()
+    for (const each of fact.texts) {
+      own.set(each.path, each.text)
+      ownBytes.set(each.path, { bytes: each.bytes, mode: each.mode })
+    }
+    texts.set(file.index, own)
+    fileBytes.set(file.index, ownBytes)
+    if (file.holdsFields === true) longFieldNamesAt(reading, file, textsByPath(fact.texts))
+    if (script) {
+      scriptFiles.push({ named: file, texts: textsByPath(fact.texts) })
+      onScript(file, fact.texts)
+    } else fileReads(reading, file, fact.texts)
+  }
+  const { blocks, unread, templateFiles } = reading
+  return { blocks, unread, templateFiles, scriptFiles, hashes, texts, fileBytes }
+}
+
+function badFile(reading: Reading, named: NamedFile, fact: BadFileFact | undefined): void {
+  reading.unread.add(named.index)
+  const { where, prop } = named
+  const block = blockName({
+    tag: where.tag,
+    ...(where.id === undefined ? {} : { idAsWritten: where.id }),
+  })
+  const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${saidPath(named.path)}`
+  const from = fact?._tag === "Missing" ? repositoryRead(reading.blocks, named.path) : undefined
+  const message =
+    from !== undefined
+      ? `${subject}, ${inRepository(from, `set \`${prop ?? "path"}\` to its path there`)}`
+      : fact?._tag === "Missing" && holdsAction(named.path)
+        ? `${subject}, which holds a \`{{ }}\`. Runbooks reads the files a block names when the runbook opens, before any value is known: name the file as it is.`
+        : `${subject}${fileProblem(named.path, fact, named.noun)}`
+  reading.findings.add(
+    error("badFile", message, named.span, {
+      index: named.index,
+      block: where,
+      ...(prop !== undefined ? { prop } : {}),
+    }),
+  )
+}
+
+function longFieldNamesAt(
+  reading: Reading,
+  { path, where, prop }: NamedFile,
+  texts: RunbookTexts,
+): void {
+  const config = boilerplateFileIn(texts, path)
+  if (config === undefined) return
+  const file = namedFileLocation(reading.runbook, config.file)
+  if (reading.fieldNameFiles.has(file)) return
+  reading.fieldNameFiles.add(file)
+  for (const { line, column, message } of longFieldNamesInFile(config.file, config.text))
+    reading.findings.add(
+      error("nameTooLong", message, pointSpan(line, column), {
+        block: where,
+        ...(prop === undefined ? {} : { prop }),
+        file,
+      }),
+    )
+}
+
+function fileReads(reading: Reading, named: NamedFile, texts: ReadonlyArray<FileText>): void {
+  const block = reading.blocks[named.index]
+  const inputs = new Map((block?.node.inputs ?? []).map((input) => [input.path, input]))
+  const files = textsByPath(texts)
+  read: for (const { path: relative, text } of texts) {
+    if (reading.pastInputs.has(named.index)) break
+    const picks = parentsOf(reading.blocks, named, files, relative, text)
+    for (const reference of fileReferences(named.path, relative, text)) {
+      if (reference._tag !== "Input" || inputs.has(reference.path) || picks(reference.span))
+        continue
+      const over =
+        inputs.size >= RUNBOOK_FILE_LIMITS.inputs
+          ? "inputs"
+          : reading.inputsRead >= RUNBOOK_FILE_LIMITS.runbookInputs
+            ? "runbookInputs"
+            : undefined
+      if (over !== undefined) {
+        reading.pastInputs.add(named.index)
+        badFile(reading, named, { _tag: "OverLimit", limit: over, path: relative })
+        break read
+      }
+      reading.inputsRead += 1
+      inputs.set(reference.path, {
+        path: reference.path,
+        ...(named.prop !== undefined ? { prop: named.prop } : {}),
+        span: reference.span,
+        inFile: relative,
+      })
+    }
+  }
+  reading.templateFiles.push({ named, texts })
+  if (block !== undefined)
+    reading.blocks[named.index] = {
+      ...block,
+      node: { ...block.node, inputs: [...inputs.values()] },
+    }
+}
+
+function parentsOf(
+  blocks: ReadonlyArray<ReadBlock | undefined>,
+  named: NamedFile,
+  texts: RunbookTexts,
+  relative: string,
+  text: string,
+): (at: Span) => boolean {
+  const block = blocks[named.index]?.node.block
+  const isConfig = boilerplateFileIn(texts, named.path)?.file === relative
+  return block !== undefined && takes(block, "suggestFrom") && isConfig
+    ? parentsIn(text)
+    : () => false
+}
+
+function ignoredSettingsOf(
+  blocks: ReadonlyArray<ReadBlock>,
+  texts: ReadonlyMap<number, RunbookTexts>,
+): ReadonlyMap<number, ReadonlyArray<IgnoredSetting>> {
+  return new Map(
+    blocks.flatMap(({ node, yaml }) => {
+      const { block, readable, index } = node
+      if (block.ignoredSettings === undefined || readable === undefined) return []
+      const written = yaml === undefined ? () => undefined : writtenIn(yaml.doc)
+      const settings = block.ignoredSettings(readable.props, texts.get(index) ?? new Map(), written)
+      return [[index, settings] as const]
+    }),
+  )
+}
+
 function nodeOf(
   { block, props, readable, ...fields }: Walked,
   files: ReadonlyArray<RunbookPath>,
@@ -3213,9 +3270,8 @@ function repoFilesIn(
 ): string | undefined {
   if (scriptProps.some(({ text }) => readsRepoFiles(text))) return ""
   for (const { named, texts } of scriptTexts) {
-    const read =
-      named.index === node.index ? texts.find(({ text }) => readsRepoFiles(text)) : undefined
-    if (read !== undefined) return ` in ${saidPath(read.path)}`
+    if (named.index !== node.index) continue
+    for (const [path, text] of texts) if (readsRepoFiles(text)) return ` in ${saidPath(path)}`
   }
   return undefined
 }
