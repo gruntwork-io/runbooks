@@ -185,7 +185,7 @@ describe("the git credential provider's sign-in error", () => {
       )
     })
 
-  // The 4,037 other invisible characters take about 1.2 s on a laptop, and past bun's 5 s default on CI.
+  // The 4,037 other invisible characters take about 1.2 s on a laptop, and over 5 s on CI.
   for (const kind of SPLIT_KINDS)
     it(
       `leaves no run of a secret split by ${kind.title}`,

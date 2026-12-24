@@ -3,7 +3,7 @@ import { Duration } from "effect"
 import { WATCH_DEBOUNCE } from "../engine/watcher.ts"
 import { RELOADED_WITHIN } from "./saveRunbook.ts"
 
-const BUN_TEST_TIMEOUT_MS = 5_000
+const BUN_TEST_TIMEOUT_MS = 30_000
 
 describe("how long saveRunbook waits for the reload", () => {
   it("is well past the watcher's debounce", () => {

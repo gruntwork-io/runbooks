@@ -147,7 +147,9 @@ describe("a preview's markdown, read in a worker thread of its own", () => {
     const before = workers.length
     for (const text of texts) {
       const expected = inProcess(text)
-      expect(await shared.runPromise(previewOf(text))).toEqual(expected)
+      // The clock stands still: how long a text takes is not what this compares.
+      const read = previewOf(text).pipe(Effect.provide(TestClock.layer()))
+      expect(await shared.runPromise(read)).toEqual(expected)
     }
     expect(texts.map((text) => inProcess(text)._tag)).toEqual([
       "Tree",

@@ -56,7 +56,17 @@ function write(file: string, content: string | Uint8Array): void {
 
 function git(cwd: string, ...args: string[]): string {
   const run = Bun.spawnSync(
-    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
+    [
+      "git",
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      // git's upkeep after a commit runs on behind the test, and its lock file comes and goes in .git.
+      "-c",
+      "maintenance.auto=false",
+      ...args,
+    ],
     {
       cwd,
       env: {

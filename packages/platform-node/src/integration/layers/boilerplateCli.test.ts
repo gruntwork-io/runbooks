@@ -1007,11 +1007,11 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     })
 
     it.each([
-      ["{{ .A }}.txt", SHELL],
-      ["{{ .A }}.txt", INCLUDE],
-      ["{{ .outputs.b.k }}.txt", SHELL],
-      ["{{ .outputs.b.k }}.txt", INCLUDE],
-    ])("refuses the name %p filled in with %p, running nothing", async (name, value) => {
+      ["{{ .A }}.txt", "a shell call", SHELL],
+      ["{{ .A }}.txt", "an include", INCLUDE],
+      ["{{ .outputs.b.k }}.txt", "a shell call", SHELL],
+      ["{{ .outputs.b.k }}.txt", "an include", INCLUDE],
+    ])("refuses the name %p filled in with %s, running nothing", async (name, _, value) => {
       const { root, result } = await render(
         { "boilerplate.yml": "variables: []\n", [name]: "x\n" },
         { A: value, outputs: { b: { k: value } } },

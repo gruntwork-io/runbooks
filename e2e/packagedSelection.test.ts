@@ -13,7 +13,13 @@ interface Listed {
 function listed(config: string): ReadonlyArray<Listed> {
   const run = Bun.spawnSync(
     [process.execPath, "x", "playwright", "test", "--config", config, "--list", "--reporter=json"],
-    { cwd: path.dirname(E2E), stdout: "pipe", stderr: "pipe" },
+    {
+      cwd: path.dirname(E2E),
+      // Playwright takes the number bun gives a worker for a Jest run, and refuses.
+      env: { ...process.env, JEST_WORKER_ID: undefined },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
   )
   expect({ code: run.exitCode, err: run.stderr.toString() }).toEqual({ code: 0, err: "" })
   const found: Array<Listed> = []

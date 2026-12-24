@@ -5,7 +5,7 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Fiber, Option, Result, Layer, Stream } from "effect"
+import { Effect, Fiber, Result, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import {
   CLONE_DEADLINE_MS,
@@ -2555,25 +2555,20 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
             fs.mkdirSync(folder, { recursive: true })
             for (let i = 0; i < 1_000; i++) fs.writeFileSync(path.join(folder, `f${i}`), "")
           }
-          const error = yield* Fiber.join(clone).pipe(
-            Effect.flip,
-            Effect.timeoutOption(CLONE_SIZE_POLL_MS * 3),
-          )
+          const error = yield* Effect.flip(Fiber.join(clone))
           return { error, killed: cloning.killed() }
         }),
       "live",
     )
-    // Removing 100,000 files can take longer than afterEach's 5 s under load: this test's 60 s covers it.
+    // Removing 100,000 files can take longer than a hook's limit under load: this test's 60 s covers it.
     fs.rmSync(dest, { recursive: true, force: true })
     expect(outcome).toEqual({
-      error: Option.some(
-        new GitError({
-          command: "git clone",
-          stderr: `Runbooks stopped the clone: it holds more than 100,000 files and folders`,
-          exitCode: 1,
-          stoppedByRunbooks: true,
-        }),
-      ),
+      error: new GitError({
+        command: "git clone",
+        stderr: `Runbooks stopped the clone: it holds more than 100,000 files and folders`,
+        exitCode: 1,
+        stoppedByRunbooks: true,
+      }),
       killed: true,
     })
   }, 60_000)

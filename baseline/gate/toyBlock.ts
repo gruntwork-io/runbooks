@@ -412,8 +412,6 @@ async function throughMcp(
     [
       process.execPath,
       "test",
-      "--timeout",
-      "120000",
       "baseline/step3Fixtures.test.ts",
       "--test-name-pattern",
       folders.join("|"),

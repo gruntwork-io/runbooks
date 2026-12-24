@@ -395,7 +395,7 @@ describe("which characters are invisible", () => {
     )
     const sequence = `${tone.repeat(400_000)}${WOMAN_TECHNOLOGIST}`
     expect(markedInvisible(sequence)).toBe(sequence)
-  })
+  }, 5_000)
 
   describe("reads a megabyte of any shape within a test's time", () => {
     const BOUND_MILLIS = 2_000
@@ -672,7 +672,7 @@ describe("where a text's invisible characters are", () => {
       { line: 1, column: LIMITS.maxScriptChars, codePoint: 0x200b },
       { line: 2, column: 2, codePoint: 0x200b },
     ])
-  })
+  }, 5_000)
 })
 
 describe("markedKeepingColour", () => {

@@ -645,6 +645,6 @@ describe("remote-source resolveRef ssh command (real git)", () => {
     const args = fs.readFileSync(fakeSsh.log, "utf8")
     expect(args).toContain(`-i /keys/id_work ${SSH_OPTIONS}`)
     expect(args).toContain("git-upload-pack")
-    // Real git and ssh processes: more than bun's 5 s default, which a loaded full-suite run can exceed.
+    // Real git and ssh processes: slow when the whole suite loads the machine.
   }, 30_000)
 })

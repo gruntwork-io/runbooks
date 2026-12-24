@@ -1,6 +1,7 @@
 /** Bun doesn't hold a worker to its resourceLimits, so the heap test runs this under Node. */
 import { readFileSync } from "node:fs"
-import { Effect, ManagedRuntime } from "effect"
+import { Duration, Effect, ManagedRuntime } from "effect"
+import { TestClock } from "effect/testing"
 import { LIMITS } from "@runbooks/core/protocol"
 import { PreviewParser } from "@runbooks/core/services/PreviewParser"
 import { nodePreviewParser } from "../layers/NodePreviewParser.ts"
@@ -19,6 +20,8 @@ for (let at = 0; at + 1 < pairs.length; at += 2) {
         MarkdownNotPreviewed: ({ reason }) => Effect.succeed({ _tag: "Refused", reason }),
         PreviewFailed: ({ message }) => Effect.succeed({ _tag: "Failed", message }),
       }),
+      // No deadline runs out on a busy machine; the clock's warning would be a line of the output.
+      Effect.provide(TestClock.layer({ warningDelay: Duration.infinity })),
     ),
   )
   await runtime.dispose()

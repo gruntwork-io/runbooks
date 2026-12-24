@@ -31,7 +31,7 @@ beforeEach(() => {
   nodeFs.mkdirSync(at("home"))
   nodeFs.writeFileSync(
     at("gitconfig"),
-    "[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgSign = false\n[init]\n\tdefaultBranch = main\n",
+    "[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgSign = false\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n",
   )
   process.env.HOME = at("home")
   process.env.GIT_CONFIG_GLOBAL = at("gitconfig")
