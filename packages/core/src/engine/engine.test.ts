@@ -498,11 +498,10 @@ const openAndAsk = async (length: number, views = 0) => {
       return lastStatus
     }).pipe(
       Effect.provideService(SessionWork, {
+        ...SessionWork.defaultValue(),
         decided: () => {
           decided++
         },
-        read: () => {},
-        reloaded: () => {},
       }),
     ),
   )
@@ -4391,11 +4390,10 @@ describe("Engine values", () => {
         return field
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
+          ...SessionWork.defaultValue(),
           read: () => {
             read++
           },
-          reloaded: () => {},
         }),
       ),
     )

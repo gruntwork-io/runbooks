@@ -12438,11 +12438,10 @@ describe("the redactor's lists a session compiles from the values it holds", () 
           }),
           SessionWork,
           {
+            ...SessionWork.defaultValue(),
             decided: () => {
               throw new Error("The session's first status fails.")
             },
-            read: () => {},
-            reloaded: () => {},
           },
         ).pipe(
           Effect.provide(

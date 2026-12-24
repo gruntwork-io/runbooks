@@ -1995,11 +1995,10 @@ describe("the work a value's render makes", () => {
         expect(reads).toBeGreaterThan(0)
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
+          ...SessionWork.defaultValue(),
           read: () => {
             reads++
           },
-          reloaded: () => {},
         }),
       ),
     )

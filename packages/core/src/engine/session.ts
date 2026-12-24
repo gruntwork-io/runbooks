@@ -2953,7 +2953,7 @@ export interface Session {
   readonly askedBy: (origin: Origin) => void
 }
 
-export interface SessionWork {
+export interface SessionWorkShape {
   readonly decided: () => void
   readonly read: () => void
   readonly reloaded: (held: {
@@ -2963,7 +2963,7 @@ export interface SessionWork {
   }) => void
 }
 
-export const SessionWork = Context.Reference<SessionWork>("runbooks/engine/SessionWork", {
+export const SessionWork = Context.Reference<SessionWorkShape>("runbooks/engine/SessionWork", {
   defaultValue: () => ({ decided: () => {}, read: () => {}, reloaded: () => {} }),
 })
 
