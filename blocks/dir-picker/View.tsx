@@ -104,6 +104,7 @@ export function DirPickerView({
   viewData,
   act,
   instructionMode = false,
+  locked = false,
 }: {
   readonly props: typeof dirPickerShape.props.Type
   readonly markdown: { readonly pathLabelDescription?: ReactNode }
@@ -113,6 +114,7 @@ export function DirPickerView({
     readonly values: { readonly path: string }
   }) => void
   readonly instructionMode?: boolean
+  readonly locked?: boolean
 }) {
   const id = useId()
   const folders = listingOf(viewData)
@@ -121,6 +123,7 @@ export function DirPickerView({
   const { names, levels } = shownOf(folders, pick)
   const labelOf = (index: number) => markedOneLine(props.dirLabels?.[index] ?? `Level ${index + 1}`)
   const choose = (index: number, name: string) => {
+    if (locked) return
     const path = pickedPath(names, index, name)
     setPick(pickOf(path, folders, pick))
     act({ _tag: "SetValues", values: { path } })
@@ -137,6 +140,7 @@ export function DirPickerView({
           level={level}
           label={labelOf(index)}
           picked={names[index]}
+          locked={locked}
           choose={(name) => choose(index, name)}
         />
       ))}
@@ -170,12 +174,14 @@ function LevelView({
   level,
   label,
   picked,
+  locked,
   choose,
 }: {
   readonly id: string
   readonly level: Level
   readonly label: string
   readonly picked: string | undefined
+  readonly locked: boolean
   readonly choose: (name: string) => void
 }) {
   switch (level._tag) {
@@ -193,6 +199,7 @@ function LevelView({
             <select
               id={id}
               value={selected}
+              aria-disabled={locked || undefined}
               onChange={(event) => choose(event.target.value)}
               className="rounded-md border border-input bg-card py-1.5 pl-2 text-sm text-foreground focus:border-ring focus:ring-2 focus:ring-ring focus:outline-none"
             >

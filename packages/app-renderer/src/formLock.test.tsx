@@ -97,16 +97,20 @@ const placed = (index: number, id: string, kind: string) => ({
   effects: kind === "task" ? ["process"] : [],
 })
 
-const documentOf = (...blocks: Array<ReturnType<typeof placed>>) =>
-  Schema.decodeUnknownSync(DocumentView)({
+type Placed = ReturnType<typeof placed> & { nestedIn?: number }
+
+const documentOf = (blocks: ReadonlyArray<Placed>, inside: Record<number, number> = {}) => {
+  const nodes = (parent: number | undefined): ReadonlyArray<Raw> =>
+    blocks
+      .filter(({ index, nestedIn }) => (nestedIn ?? inside[index]) === parent)
+      .map(({ index }) => ({ type: "block", index, children: nodes(index) }))
+  return Schema.decodeUnknownSync(DocumentView)({
     hash: HASH,
-    tree: {
-      type: "root",
-      children: blocks.map(({ index }) => ({ type: "block", index, children: [] })),
-    },
+    tree: { type: "root", children: nodes(undefined) },
     blocks,
     warnings: [],
   })
+}
 
 const turns = () =>
   act(async () => {
@@ -126,9 +130,17 @@ interface Options {
   readonly views?: ReadonlyArray<Raw>
   readonly settings?: Partial<Record<keyof typeof SETTINGS, unknown>>
   readonly generated?: ReadonlyArray<string>
+  readonly blocks?: ReadonlyArray<Placed>
+  readonly inside?: Record<number, number>
 }
 
-const page = async ({ views = [task()], settings = {}, generated }: Options = {}) => {
+const page = async ({
+  views = [task()],
+  settings = {},
+  generated,
+  blocks,
+  inside,
+}: Options = {}) => {
   const held: Array<{ tag: string; done: (value: unknown) => void }> = []
   let logged = 1
   const nextSequence = () => (logged += 1)
@@ -156,7 +168,9 @@ const page = async ({ views = [task()], settings = {}, generated }: Options = {}
     ),
   )
   const document = documentOf(
-    ...views.map((view, index) => placed(index, String(view["block"]), String(view["class"]))),
+    blocks ??
+      views.map((view, index) => placed(index, String(view["block"]), String(view["class"]))),
+    inside,
   )
   const following = followingOf(client, SESSION, {
     document,
@@ -710,5 +724,153 @@ describe("a form block that a running step reads", () => {
     expect(gray()).toBe(false)
     await type(box("Zone"), "b")
     expect(engine.entered()).toEqual([{ zone: "ab" }])
+  })
+})
+
+const zone = (more: Raw = {}): Raw => ({
+  block: "config",
+  tag: "Example",
+  class: "form",
+  status: { _tag: "Idle" },
+  actions: ["setValues"],
+  outputs: {},
+  sequence: 1,
+  fields: [field("zone", "a", more)],
+})
+
+const embedded = (index: number, nestedIn: number): Placed => ({
+  ...placed(index, "config", "form"),
+  step: false,
+  nestedIn,
+})
+
+const embeddedIn = (options: Options = {}, more: Raw = {}) =>
+  page({
+    views: [task(), zone(more)],
+    blocks: [placed(0, "deploy", "task"), embedded(1, 0)],
+    ...options,
+  })
+
+const zoneGray = () => box("Zone").closest(".form[data-gray]") !== null
+
+const expectZoneOpen = async (engine: Page) => {
+  expect(locked("Zone")).toBe(false)
+  expect(zoneGray()).toBe(false)
+  expect(box("Zone").value).toBe("a")
+  await type(box("Zone"), "b")
+  expect(engine.entered()).toEqual([{ zone: "ab" }])
+}
+
+describe("a form written inside a step while that step runs", () => {
+  const ENDINGS: ReadonlyArray<readonly [string, (engine: Page) => Promise<void>]> = [
+    [
+      "is done",
+      async (engine) => {
+        await engine.answer("RunBlock", STARTED)
+        await engine.answer("GetBlock", running(2))
+        await engine.show(running(2))
+        expect(locked("Zone")).toBe(true)
+        await engine.show(done(3))
+      },
+    ],
+    [
+      "fails",
+      async (engine) => {
+        await engine.answer("RunBlock", STARTED)
+        await engine.answer("GetBlock", running(2))
+        await engine.show(running(2))
+        await engine.show(failed(3, { _tag: "TaskTimedOut", afterMillis: 1 }))
+      },
+    ],
+    [
+      "is refused",
+      async (engine) => {
+        await engine.answer("RunBlock", refusedWith({ _tag: "AlreadyRunning" }))
+      },
+    ],
+  ]
+
+  it.each(ENDINGS)(
+    "is read-only and gray from the press, and open again once the run %s",
+    async (_, end) => {
+      const engine = await embeddedIn()
+      fireEvent.click(button("Run"))
+      expect(locked("Zone")).toBe(true)
+      await type(box("Zone"), "x")
+      expect(engine.entered()).toEqual([])
+      expect(box("Zone").value).toBe("a")
+      expect(zoneGray()).toBe(false)
+      await wait(300)
+      expect(zoneGray()).toBe(true)
+      await end(engine)
+      await expectZoneOpen(engine)
+    },
+  )
+
+  it("takes nothing from a folder dialog opened before the press and answered during the run", async () => {
+    const engine = await embeddedIn({}, { browse: { kind: "folder" } })
+    await press("Browse for Zone")
+    await press("Run")
+    await engine.answer("PickPath", { _tag: "Picked", path: "/elsewhere" })
+    expect(engine.entered()).toEqual([])
+    expect(box("Zone").value).toBe("a")
+  })
+
+  it("stays open while another step that reads it runs", async () => {
+    const engine = await page({
+      views: [task({ block: "earlier" }), zone(), task()],
+      blocks: [placed(0, "earlier", "task"), embedded(1, 0), placed(2, "deploy", "task")],
+    })
+    const other = screen.getAllByRole("button", { name: "Run" })[1]
+    if (other === undefined) throw new Error("the second step isn't drawn")
+    fireEvent.click(other)
+    await turns()
+    await wait(300)
+    expect(engine.asked("RunBlock").map(({ payload }) => payload)).toMatchObject([
+      { block: "deploy" },
+    ])
+    await expectZoneOpen(engine)
+  })
+
+  const BY_ITSELF: Options = {
+    settings: { autoAccept: true, confirmAgentRuns: false },
+    generated: ["deploy"],
+  }
+
+  it("stays open while the step runs by itself to write the change", async () => {
+    const engine = await embeddedIn(BY_ITSELF)
+    await engine.show(checking(2))
+    await engine.show(running(3))
+    await wait(300)
+    await expectZoneOpen(engine)
+  })
+
+  it("is locked by a press on the button of a step that also runs by itself", async () => {
+    const engine = await embeddedIn(BY_ITSELF)
+    fireEvent.click(button("Run"))
+    expect(locked("Zone")).toBe(true)
+    await type(box("Zone"), "x")
+    expect(engine.entered()).toEqual([])
+  })
+
+  it("is locked while an agent's run that needs no approval has its sign-ins checked", async () => {
+    const engine = await embeddedIn({ settings: { confirmAgentRuns: false } })
+    await engine.show(checking(2))
+    expect(locked("Zone")).toBe(true)
+    await type(box("Zone"), "x")
+    expect(engine.entered()).toEqual([])
+  })
+
+  it("leaves a form with its own Submit inside the step open", async () => {
+    const engine = await page({
+      views: [task(), zone()],
+      blocks: [placed(0, "deploy", "task"), placed(1, "config", "form")],
+      inside: { 1: 0 },
+    })
+    await startRunning(engine)
+    await wait(300)
+    expect(locked()).toBe(true)
+    expect(button("Submit")).toBeDefined()
+    await expectZoneOpen(engine)
   })
 })

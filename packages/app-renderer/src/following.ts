@@ -167,10 +167,13 @@ export function useBlockView(block: string | undefined): BlockView | undefined {
   return useSyncExternalStore(live.subscribe, select, select)
 }
 
+type FormPlace = { readonly id?: BlockView["block"] | undefined; readonly nestedIn?: number }
+
 export function formLocked(
   { live, pressed, settings }: Pick<Following, "live" | "pressed" | "settings">,
-  block: BlockView["block"] | undefined,
+  { id, nestedIn }: FormPlace,
 ): boolean {
+  const block = nestedIn === undefined ? id : live.get().document?.blocks[nestedIn]?.id
   if (block === undefined) return false
   const view = ifClass(live.get().blocks.get(block), "task")
   if (view === undefined) return false
@@ -182,7 +185,7 @@ export function formLocked(
   return (view.status._tag === "Running" || agentStarting) && !runsByItself
 }
 
-export function useFormLocked(block: BlockView["block"] | undefined): boolean {
+export function useFormLocked(place: FormPlace): boolean {
   const following = useContext(FollowingContext)
   const subscribe = (listener: () => void) => {
     const stops = [following.live, following.pressed, following.settings].map((store) =>
@@ -192,7 +195,7 @@ export function useFormLocked(block: BlockView["block"] | undefined): boolean {
       for (const stop of stops) stop()
     }
   }
-  const select = () => formLocked(following, block)
+  const select = () => formLocked(following, place)
   return useSyncExternalStore(subscribe, select, select)
 }
 

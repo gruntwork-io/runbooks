@@ -291,7 +291,7 @@ export function BlockFrame({
   const task = ifClass(view, "task")
   const withForm = task ?? ifClass(view, "form")
   const following = useContext(FollowingContext)
-  const locked = useFormLocked(block.id)
+  const locked = useFormLocked(block)
   const instructionMode = useInstructionMode()
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
@@ -328,7 +328,7 @@ export function BlockFrame({
       ? Effect.void
       : Effect.asVoid(sayingAnswer(block.id, read(request)))
   const act = (request: ViewRequest) => {
-    if (request._tag === "SetValues" && formLocked(following, block.id)) return
+    if (request._tag === "SetValues" && formLocked(following, { id: block.id })) return
     if (request._tag === "RunBlock") {
       const held = runNeedsInputOf(view) && answeredView
       setRevealed(held ? HELD : PRESSED)
@@ -369,7 +369,7 @@ export function BlockFrame({
     const id = block.id
     if (id === undefined) return Effect.succeed(undefined)
     return Effect.suspend(() => {
-      if (formLocked(following, id)) return Effect.succeed(undefined)
+      if (formLocked(following, block)) return Effect.succeed(undefined)
       setEntering((before) => ({ ...before, waiting: before.waiting + 1 }))
       return following.enter(id, values, parts).pipe(
         Effect.onExit((exit) =>

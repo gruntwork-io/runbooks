@@ -35,6 +35,9 @@
       right 1rem center;
     background-size: 0.25rem 0.25rem;
   }
+  .block-body > :has(~ .form[data-gray]) select[aria-disabled="true"] {
+    @apply cursor-not-allowed bg-muted text-muted-foreground;
+  }
 }
 
 @layer components {
