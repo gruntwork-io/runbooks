@@ -25,8 +25,9 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { type Following, FollowingContext, followingOf } from "../following.ts"
+import { type Following, FollowingContext, followingOf, useDocument } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
+import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 
 const { RunbookMarkdown } = await import("../runbookMarkdown.tsx")
@@ -177,7 +178,7 @@ const github = makeTestGitHubClient({
 })
 
 interface Window {
-  readonly window: Following
+  readonly window: ReturnType<typeof followingOf>
   /** A second client of the same engine, as a connected agent is. */
   readonly agent: EngineClient
   readonly client: EngineClient
@@ -471,3 +472,108 @@ describe("a step that has generated, as the engine has it and the window draws i
           { submits: false },
         ))
 })
+
+const realSleep = (millis: number) =>
+  Effect.promise(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, millis)
+      }),
+  )
+
+const drawnStep = (window: Window["window"]) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      const uninstall = installDom()
+      const { render, cleanup } = await import("@testing-library/react/pure")
+      const Page = () => {
+        const document = useDocument()
+        return document === undefined
+          ? null
+          : createElement(RunbookMarkdown, { document, runbook: RUNBOOK, session: "s-1" })
+      }
+      const stop = window.start()
+      const { container } = render(
+        createElement(FollowingContext, { value: window }, createElement(Page)),
+      )
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false })
+      const step = () => container.querySelector('[data-class="task"]')
+      const read = () => ({
+        waits: Array.from(step()?.querySelectorAll(".block-blockers li") ?? [], (li) =>
+          String(li.textContent),
+        ),
+        offered: Array.from(
+          step()?.querySelectorAll<HTMLButtonElement>(".block-actions button") ?? [],
+          (button) => (button.disabled ? "" : String(button.textContent)),
+        ).filter(Boolean),
+      })
+      const close = async () => {
+        stop()
+        cleanup()
+        await uninstall()
+      }
+      return { container, read, close }
+    }),
+    ({ close }) => Effect.promise(close),
+  )
+
+describe("a step whose run waits behind a sign-out", () => {
+  it("says it waits for the sign-in, and never offers Run, until the run is answered", () =>
+    inWindow("clone", false, ({ window, generated }) =>
+      Effect.gen(function* () {
+        const { container, read } = yield* drawnStep(window)
+        yield* realSleep(100)
+        yield* settle
+        const before = read()
+        const run = before.offered[0]!
+        expect(before.waits).toEqual([])
+
+        const { submitting, ended } = yield* submittedWhileRendering(window)
+        const signingOut = yield* forked(
+          window.act(id("azure"), { _tag: "ActOnCredential", action: { _tag: "SignOut" } }),
+        )
+        const running = yield* forked(window.act(id("gen"), { _tag: "RunBlock" }))
+        yield* realSleep(400)
+
+        const states: Array<ReturnType<typeof read>> = [read()]
+        const record = () => void states.push(read())
+        const later = () => queueMicrotask(record)
+        const observer = new MutationObserver(record)
+        observer.observe(container, { subtree: true, childList: true, attributes: true })
+        const stops = [window.live.subscribe(later), window.pressed.held.subscribe(later)]
+        yield* ended
+        yield* Fiber.join(submitting)
+        yield* Fiber.join(signingOut)
+        yield* Fiber.join(running)
+        for (let round = 0; round < 5; round++) {
+          yield* realSleep(50)
+          yield* settle
+        }
+        observer.disconnect()
+        for (const stop of stops) stop()
+
+        expect(states.length).toBeGreaterThan(3)
+        for (const state of states) {
+          expect(state.waits).toEqual(["azure to run successfully"])
+          expect(state.offered).not.toContain(run)
+        }
+        expect(window.pressed.held.get().size).toBe(0)
+        expect(yield* ranWith(generated)).toEqual([])
+      }).pipe(Effect.scoped),
+    ))
+})
+
+const submittedWhileRendering = (window: Following) =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>()
+    renderGate = gate
+    yield* forked(window.enter(id("config"), { Name: "web" }))
+    const submitting = yield* forked(window.act(id("config"), { _tag: "RunBlock" }))
+    return {
+      submitting,
+      ended: Effect.suspend(() => {
+        renderGate = undefined
+        return release(gate)
+      }),
+    }
+  })

@@ -119,13 +119,17 @@ const orderOf = (seed: number) => {
   const random = seededBy(seed)
   const pick = <T>(from: ReadonlyArray<T>): T => from[Math.floor(random() * from.length)]!
   const asked: Asked[] = []
+  const dropped = new Set<Asked>()
   let clock = 0
   return withEngine(({ following, sent, answer, ask }) =>
     Effect.gen(function* () {
       let seen = 0
       const note = () => {
         for (const name of sent().slice(seen)) {
-          asked.find((each) => each.name === name && each.sentAt === Infinity)!.sentAt = ++clock
+          const one = asked.find(
+            (each) => each.name === name && each.sentAt === Infinity && !dropped.has(each),
+          )
+          if (one !== undefined) one.sentAt = ++clock
           seen += 1
         }
       }
@@ -142,6 +146,11 @@ const orderOf = (seed: number) => {
         const block = pick(kind === "enter" ? ["config", "size", "a"] : ["a", "b"])
         if (random() < 0.4) yield* reply
         const name = `${TAGS[kind]} ${block}`
+        // A Stop drops each run of its step that the window still holds.
+        if (kind === "stop")
+          for (const one of asked)
+            if (one.kind === "run" && one.block === block && one.sentAt === Infinity)
+              dropped.add(one)
         asked.push({ at: ++clock, kind, block, name, sentAt: Infinity, answeredAt: Infinity })
         yield* ask<unknown>(
           kind === "enter"
@@ -151,9 +160,11 @@ const orderOf = (seed: number) => {
         yield* SETTLE
         note()
       }
-      while (asked.some((each) => each.answeredAt === Infinity)) yield* reply
+      while (asked.some((each) => each.answeredAt === Infinity && !dropped.has(each))) yield* reply
+      // None of the dropped runs was sent.
+      expect(sent()).toHaveLength(asked.length - dropped.size)
     }),
-  ).then(() => asked)
+  ).then(() => asked.filter((each) => !dropped.has(each)))
 }
 
 const ORDERS = 40

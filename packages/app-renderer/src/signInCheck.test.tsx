@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun
 import { Effect, Exit, Schema, Scope } from "effect"
 import { BlockView, DocumentView, SessionId, Settings, TrustState } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
-import { fakeMain } from "./fakeMain.ts"
+import { fails, fakeMain } from "./fakeMain.ts"
 import { makeLiveStore } from "./live.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
@@ -10,7 +10,7 @@ import { SETTINGS } from "./test-utils/settings.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
-const { FollowingContext, followingOf } = await import("./following.ts")
+const { FollowingContext, followingOf, formLocked, useDocument } = await import("./following.ts")
 const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { NextStep } = await import("./nextStep.tsx")
 const { ProgressCount, useProgress } = await import("./progress.tsx")
@@ -85,7 +85,8 @@ const wait = (millis: number) =>
     jest.advanceTimersByTime(millis)
   })
 
-const opened = async () => {
+/** `followed` sets the store the window itself reads, so that a run's release can see it. */
+const opened = async (document = DOCUMENT, followed = false) => {
   const held: Array<{ tag: string; done: (value: unknown) => void }> = []
   const main = fakeMain(
     (tag) =>
@@ -96,19 +97,21 @@ const opened = async () => {
   const scope = Effect.runSync(Scope.make())
   scopes.push(scope)
   const client = await Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
-  const live = makeLiveStore()
-  const following = {
-    ...followingOf(client, Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"), {
-      document: DOCUMENT,
+  const made = followingOf(
+    client,
+    Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"),
+    {
+      document,
       settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
-    }),
-    live,
-  }
+    },
+  )
+  const live = followed ? (made.live as ReturnType<typeof makeLiveStore>) : makeLiveStore()
+  const following = { ...made, live }
   const trust = Schema.decodeSync(TrustState)({ trusted: true, hash: HASH })
-  const show = (view: BlockView, more: { instructionMode?: boolean } = {}) =>
+  const show = (view: BlockView, more: { instructionMode?: boolean; ended?: string } = {}) =>
     act(async () => {
       live.set({
-        document: DOCUMENT,
+        document,
         blocks: new Map([[view.block, view]]),
         shown: new Map(),
         trust,
@@ -123,7 +126,14 @@ const opened = async () => {
     request.done(value)
     await turns()
   }
-  return { following, show, answer, asked: () => main.asked.map(({ tag }) => tag) }
+  return {
+    following,
+    live,
+    show,
+    answer,
+    asked: () => main.asked.map(({ tag }) => tag),
+    payloads: () => main.asked.map(({ payload }) => payload),
+  }
 }
 
 const Steps = () => {
@@ -136,8 +146,8 @@ const Steps = () => {
   )
 }
 
-const page = async (view = task()) => {
-  const engine = await opened()
+const page = async (view = task(), followed = false) => {
+  const engine = await opened(DOCUMENT, followed)
   await engine.show(view)
   render(
     <FollowingContext value={engine.following}>
@@ -351,5 +361,257 @@ describe("a step stopped while its sign-in was checked", () => {
     await show(task())
     expect(said()).toEqual([...line])
     expect(document.querySelector(".block-approval")).toBeNull()
+  })
+})
+
+const blockId = Schema.decodeSync(BlockView.members[0].fields.block)
+
+/** A sign-in's action is held behind an entry, so what is pressed next is held behind it. */
+const holdSignOut = async ({ following }: Awaited<ReturnType<typeof opened>>) => {
+  Effect.runFork(following.enter(blockId("other"), {}))
+  Effect.runFork(
+    following.act(blockId("azure"), { _tag: "ActOnCredential", action: { _tag: "SignOut" } }),
+  )
+  await turns()
+}
+
+const ENTERED = { errors: {}, rejected: {}, unreviewed: [] }
+
+describe("a step whose run the window holds behind a sign-in's action", () => {
+  const held = async (view = task()) => {
+    const engine = await page(view, true)
+    await holdSignOut(engine)
+    await press("Run")
+    return engine
+  }
+
+  it("shows nothing for 0.3 s, then names the sign-in and offers Stop for Run", async () => {
+    const { following } = await held()
+    expect(formLocked(following, blockId("deploy"))).toBe(true)
+    await wait(270)
+    expect(lines()).toEqual([])
+    await wait(30)
+    expect(strips().length).toBe(1)
+    expect(strips()[0]?.textContent).toStartWith("Waiting for:")
+    expect(lines()).toEqual(["azure to run successfully"])
+    expect([button("Run").disabled, button("Stop").disabled]).toEqual([true, false])
+  })
+
+  it("lists a sign-in the box already has once", async () => {
+    const waiting = task({
+      waitsForSubmit: [{ _tag: "WaitingFor", block: "azure", capability: "env" }],
+    })
+    await held(waiting)
+    await wait(300)
+    expect(lines()).toEqual(["azure to run successfully"])
+  })
+
+  it("takes the box away at a Stop, and never asks for the run", async () => {
+    const { following, answer, asked } = await held()
+    await wait(300)
+    await press("Stop")
+    expect(lines()).toEqual([])
+    expect(said()).toEqual([STOPPED])
+    expect(formLocked(following, blockId("deploy"))).toBe(false)
+    expect(button("Run").disabled).toBe(false)
+    await answer("CancelBlock", "notRunning")
+    expect(said()).toEqual([STOPPED])
+    await answer("SetValues", ENTERED)
+    expect(asked()).toEqual(["SetValues", "CancelBlock", "ActOnCredential"])
+  })
+
+  it.each([
+    ["Running", RUNNING, []],
+    ["being checked", CHECKING, ["azure, which is being checked"]],
+  ])("never shows its box when the run is sent within 0.3 s and is %s", async (_, next, own) => {
+    const { answer, show, asked } = await held()
+    await answer("SetValues", ENTERED)
+    expect(asked()).toEqual(["SetValues", "ActOnCredential", "RunBlock"])
+    await show(task(next))
+    await wait(1_000)
+    expect(lines()).toEqual([...own])
+  })
+
+  it("makes no entry and reads nothing more for a run that waited for no sign-in", async () => {
+    const { following, answer, asked } = await page(task(), true)
+    await press("Run")
+    expect(following.pressed.held.get().size).toBe(0)
+    await answer("RunBlock", { _tag: "Refused", reason: { _tag: "AlreadyRunning" } })
+    expect(asked()).toEqual(["RunBlock"])
+  })
+})
+
+describe("a held run that was sent", () => {
+  const at = (sequence: number, more: Record<string, unknown> = {}) => task({ sequence, ...more })
+  const sent = async () => {
+    const engine = await page(at(3), true)
+    await holdSignOut(engine)
+    await press("Run")
+    await wait(300)
+    await engine.answer("SetValues", ENTERED)
+    return engine
+  }
+  const answeredRun = async () => {
+    const engine = await sent()
+    expect(strips().length).toBe(1)
+    await engine.answer("RunBlock", { _tag: "Refused", reason: { _tag: "AlreadyRunning" } })
+    expect(strips().length).toBe(1)
+    return engine
+  }
+
+  it("keeps the box until the window's view is as new as one read after the answer", async () => {
+    const { answer, show } = await answeredRun()
+    await answer("GetBlock", at(5, RUNNING))
+    await show(at(4))
+    expect(lines()).toEqual(["azure to run successfully"])
+    await show(at(5, { actions: ["run", "reset"] }))
+    expect(lines()).toEqual([])
+    expect(button("Run").disabled).toBe(false)
+  })
+
+  it("takes the box away for a view that shows what was read, though its number is behind", async () => {
+    const { answer } = await answeredRun()
+    await answer("GetBlock", at(9))
+    expect(lines()).toEqual([])
+  })
+
+  it("takes the box away when the read fails", async () => {
+    const { answer } = await answeredRun()
+    await answer(
+      "GetBlock",
+      fails({
+        _tag: "UnknownBlock",
+        session: "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed",
+        block: "deploy",
+      }),
+    )
+    expect(lines()).toEqual([])
+  })
+
+  it.each([
+    [
+      "the block is gone",
+      (engine: Awaited<ReturnType<typeof sent>>) => engine.show(at(1, { block: "gone" })),
+    ],
+    [
+      "the session ended",
+      (engine: Awaited<ReturnType<typeof sent>>) => engine.show(at(3), { ended: "Closed." }),
+    ],
+  ])("drops the entry when %s", async (_, change) => {
+    const engine = await answeredRun()
+    await engine.answer("GetBlock", at(9, RUNNING))
+    expect(engine.following.pressed.held.get().size).toBe(1)
+    await change(engine)
+    expect(engine.following.pressed.held.get().size).toBe(0)
+  })
+
+  it("shows the engine's own words once the view no longer offers Run", async () => {
+    const { show } = await sent()
+    await show(
+      at(4, {
+        status: {
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: "azure", capability: "env" }],
+        },
+        actions: [],
+      }),
+    )
+    expect(lines()).toEqual(["azure to run successfully"])
+    expect([button("Run").disabled, button("Stop").disabled]).toEqual([true, true])
+  })
+})
+
+const WITH_FORM = (before: boolean) =>
+  Schema.decodeUnknownSync(DocumentView)({
+    hash: HASH,
+    tree: {
+      type: "root",
+      children: (before ? [0, 1, 2, 3] : [0, 1, 2]).map((index) => ({
+        type: "block",
+        index,
+        children: [],
+      })),
+    },
+    blocks: [...(before ? ["added"] : []), "config", "azure", "other"].map((id, index) => ({
+      ...placed(index, id, id === "config" || id === "added" ? "form" : "credential"),
+      effects: [],
+    })),
+    warnings: [],
+  })
+
+const FORM = Schema.decodeUnknownSync(BlockView)({
+  block: "config",
+  tag: "Example",
+  class: "form",
+  status: { _tag: "Idle" },
+  actions: ["run", "setValues"],
+  outputs: {},
+  fields: [
+    {
+      name: "region",
+      type: "string",
+      description: { type: "root", children: [] },
+      required: false,
+      sensitive: false,
+      validations: [],
+      reviewed: false,
+      linkedDefault: false,
+      unresolved: [],
+      value: { _tag: "Shown", value: "eu" },
+    },
+  ],
+})
+
+describe("what is typed while a sign-in's action is held", () => {
+  const typing = async () => {
+    const engine = await opened(WITH_FORM(false), true)
+    await engine.show(FORM)
+    const Shown = () => {
+      const document = useDocument()
+      return document === undefined ? null : (
+        <Markdown document={document} runbook="/work/runbook.mdx" session="s-1" />
+      )
+    }
+    render(
+      <FollowingContext value={engine.following}>
+        <Shown />
+      </FollowingContext>,
+    )
+    await holdSignOut(engine)
+    const field = () => screen.getByRole<HTMLInputElement>("textbox")
+    fireEvent.change(field(), { target: { value: "us-east" } })
+    await turns()
+    return { ...engine, field }
+  }
+  const entered = [
+    { block: "other", values: {} },
+    { block: "config", values: { region: "us-east" } },
+  ]
+  const sentValues = (engine: Awaited<ReturnType<typeof typing>>) =>
+    engine.payloads().filter((_, at) => engine.asked()[at] === "SetValues")
+
+  it("stands in the field at once and all through the wait, and goes after the action", async () => {
+    const engine = await typing()
+    expect(engine.field().value).toBe("us-east")
+    await wait(5_000)
+    expect(engine.field().value).toBe("us-east")
+    expect(engine.asked()).toEqual(["SetValues"])
+    await engine.answer("SetValues", ENTERED)
+    expect(engine.asked()).toEqual(["SetValues", "ActOnCredential", "SetValues"])
+    expect(sentValues(engine)).toMatchObject(entered)
+    expect(engine.field().value).toBe("us-east")
+  })
+
+  it("is sent for its block when the runbook on screen changes during the wait", async () => {
+    const engine = await typing()
+    const frames = () => screen.getAllByRole("region", { name: "<Example> block" }).length
+    const before = frames()
+    await act(async () => engine.live.set({ ...engine.live.get(), document: WITH_FORM(true) }))
+    await turns()
+    expect(frames()).toBe(before + 1)
+    expect(engine.field().value).toBe("us-east")
+    await engine.answer("SetValues", ENTERED)
+    expect(sentValues(engine)).toMatchObject(entered)
+    expect(engine.field().value).toBe("us-east")
   })
 })

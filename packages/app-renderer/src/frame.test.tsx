@@ -4829,7 +4829,7 @@ describe("the window asking the engine for a block", () => {
             following.act(block, { _tag: "SetValues", values: { region: "e" } }),
             following.enter(block, { region: "eu" }),
             following.act(block, { _tag: "RunBlock" }),
-            following.resolve(block, Schema.decodeSync(ApprovalId)("a-1"), false),
+            following.resolve(block, Schema.decodeSync(ApprovalId)("a-1"), true),
           ]
           const all = yield* Effect.forkChild(Effect.all(asks, { concurrency: "unbounded" }))
           yield* Effect.sleep("50 millis")

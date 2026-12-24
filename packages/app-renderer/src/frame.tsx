@@ -83,6 +83,7 @@ import {
   formLocked,
   useBlockView,
   useFormLocked,
+  useHeldRun,
   useHidden,
   useInstructionMode,
   useNextFiles,
@@ -955,19 +956,37 @@ interface Waiting {
 
 type Cancel = (block: BlockView["block"]) => void
 
+function useHeldBehind(view: ViewOf<"task"> | undefined): ReadonlyArray<BlockId> | undefined {
+  const held = useHeldRun(view?.block)
+  const offered = view?.actions.includes("run") === true
+  const slow = useSlow(offered && held !== undefined)
+  return slow && offered ? held : undefined
+}
+
 function TaskWaits({
   view,
+  heldBy = [],
   onPage,
   cancel,
 }: {
   readonly view: ViewOf<"task">
+  readonly heldBy: ReadonlyArray<BlockId> | undefined
   readonly onPage: ReadonlySet<string>
   readonly cancel: Cancel | undefined
 }) {
   const slow = useSlow(view.checkingSignIns !== undefined)
+  const by = waitingLineOf(view)
+  const added = heldBy
+    .filter(
+      (signIn) =>
+        !by.some(
+          (one) => one._tag === "WaitingFor" && one.block === signIn && one.capability === "env",
+        ),
+    )
+    .map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "env" }))
   return (
     <Blockers
-      by={waitingLineOf(view)}
+      by={[...by, ...added]}
       checking={slow ? view.checkingSignIns : undefined}
       onPage={onPage}
       cancel={cancel}
@@ -1345,6 +1364,8 @@ function Body({
   const following = useContext(FollowingContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const sessionFolder = useSessionFolder()
+  const task = ifClass(view, "task")
+  const heldBy = useHeldBehind(task)
   const assetOf = (url: string) => assetUrl(url, session)
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
     <Blockers by={by} onPage={onPage} cancel={cancel} />
@@ -1384,7 +1405,6 @@ function Body({
       </div>
     )
   const form = ifClass(view, "form")
-  const task = ifClass(view, "task")
   const ownFields = form?.fields ?? task?.fields
   const findings = task?.findings ?? foldedFor
   const own =
@@ -1422,10 +1442,17 @@ function Body({
             {fields}
             {nextRun}
             <TaskView
-              view={task}
+              view={
+                task === undefined || heldBy === undefined
+                  ? task
+                  : {
+                      ...task,
+                      actions: [...task.actions.filter((action) => action !== "run"), "cancel"],
+                    }
+              }
               blockers={
                 task === undefined ? null : (
-                  <TaskWaits view={task} onPage={onPage} cancel={cancel} />
+                  <TaskWaits view={task} heldBy={heldBy} onPage={onPage} cancel={cancel} />
                 )
               }
               row={
