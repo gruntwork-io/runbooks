@@ -6,13 +6,16 @@ export const isGitProvider = (name: string): name is GitProvider =>
 
 export interface GitProviderFacts {
   readonly name: string
+  readonly sign: "#" | "!"
 }
 
 export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts } = {
   github: {
     name: "GitHub",
+    sign: "#",
   },
   gitlab: {
     name: "GitLab",
+    sign: "!",
   },
 }

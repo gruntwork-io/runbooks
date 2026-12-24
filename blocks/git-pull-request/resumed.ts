@@ -1,3 +1,4 @@
+import { GIT_PROVIDER_FACTS } from "@runbooks/core/domain/git/providers"
 import { Effect, Option, Redacted, Schema } from "effect"
 import type { ResumedCheck, ResumedRun } from "@runbooks/blocks-core/contract"
 import { namedWord } from "@runbooks/core/domain/exec/blockEnv"
@@ -47,7 +48,7 @@ export const checkResumed = (
       .pipe(Effect.orElseSucceed(() => true))
     const state = yield* stateOf(resumed, opened, folder)
     const noun = NOUN[opened.provider]
-    const number = `${noun.abbrev} ${opened.provider === "gitlab" ? "!" : "#"}${opened.number}`
+    const number = `${noun.abbrev} ${GIT_PROVIDER_FACTS[opened.provider].sign}${opened.number}`
     const branch = namedWord(opened.branch, MAX_BRANCH_CHARS)
     const another = `Create another ${noun.abbrev} to open a new ${noun.lower}.`
     const goneBranch = branchLocal ? "" : ` ${branch} isn't a branch of this repository either.`

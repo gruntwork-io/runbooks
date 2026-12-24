@@ -239,7 +239,7 @@ const refuseEndedRequest = (
     emit({ _tag: "Findings", findings: { ...earlier.value, ended: state.value } })
     const noun = NOUN[provider]
     return yield* failed(
-      `${noun.abbrev} ${provider === "gitlab" ? "!" : "#"}${number}, from ${namedWord(branch, MAX_BRANCH_CHARS)}, was ${state.value === "merged" ? "merged" : "closed without being merged"}, so Git Push can't add to it. Nothing was pushed. Empty Branch Name, or enter another, and run again.`,
+      `${noun.abbrev} ${GIT_PROVIDER_FACTS[provider].sign}${number}, from ${namedWord(branch, MAX_BRANCH_CHARS)}, was ${state.value === "merged" ? "merged" : "closed without being merged"}, so Git Push can't add to it. Nothing was pushed. Empty Branch Name, or enter another, and run again.`,
     )
   })
 
@@ -521,7 +521,7 @@ const pullRequest = (
             },
           },
           log(
-            `${!request.alreadyOpen ? "Opened" : request.changed ? "Updated" : "No change to"} ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${url}`,
+            `${!request.alreadyOpen ? "Opened" : request.changed ? "Updated" : "No change to"} ${noun.lower} ${GIT_PROVIDER_FACTS[provider].sign}${request.number}: ${url}`,
           ),
           { _tag: "Output", key: "PR_ID", value: String(request.number) },
           { _tag: "Output", key: "PR_URL", value: url },

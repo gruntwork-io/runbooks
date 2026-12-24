@@ -14,7 +14,7 @@ import { GitLabClient } from "../../services/GitLabClient.ts"
 import { SystemTrust } from "../../services/SystemTrust.ts"
 import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
 import type { SpawnError } from "../../errors/index.ts"
-import type { GitProvider } from "./providers.ts"
+import { GIT_PROVIDER_FACTS, type GitProvider } from "./providers.ts"
 import { isNoOrigin } from "./failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
@@ -224,8 +224,8 @@ const adoptOpenRequest = (
       )
     if (Option.isNone(found))
       return yield* new PullRequestAlreadyOpen({ refusal, lookup: { _tag: "NotFound" } })
-    const [noun, symbol] = provider === "github" ? ["pull request", "#"] : ["merge request", "!"]
-    const open = `A ${noun} from ${query.headBranch} is already open (${symbol}${found.value.number})`
+    const noun = provider === "github" ? "pull request" : "merge request"
+    const open = `A ${noun} from ${query.headBranch} is already open (${GIT_PROVIDER_FACTS[provider].sign}${found.value.number})`
     yield* makeReport(onProgress)(
       changed
         ? `${open}, so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.`
