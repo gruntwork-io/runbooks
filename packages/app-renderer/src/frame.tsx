@@ -508,7 +508,7 @@ export function BlockFrame({
       : undefined
   return (
     <section
-      className={bare ? "block-bare" : "block"}
+      className={bare ? "block-bare" : "block-frame"}
       hidden={shown?.hidden === true && !instructionMode}
       aria-label={`<${block.tag}> block`}
       id={block.id === undefined ? undefined : frameId(block.id)}

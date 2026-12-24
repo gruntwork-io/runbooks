@@ -3511,14 +3511,14 @@ const laidOutRunbook = (steps = 1) => (
   <>
     <nav className="page-bar" />
     <div data-runbook-page="1" data-at="0" data-tall="4000">
-      <section className="block" aria-label="First step" data-at="600" data-tall="300">
+      <section className="block-frame" aria-label="First step" data-at="600" data-tall="300">
         <button type="button" data-at="640">
           Verify
         </button>
         <input aria-label="Name" data-at="700" />
       </section>
       {Array.from({ length: steps }, (_, at) => (
-        <section key={at} className="block" data-at={1500 + at * 200} data-tall="100">
+        <section key={at} className="block-frame" data-at={1500 + at * 200} data-tall="100">
           <p>A step</p>
         </section>
       ))}

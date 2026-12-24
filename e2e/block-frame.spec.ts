@@ -180,7 +180,7 @@ test.describe("a block's frame", () => {
       "background-color",
       await page.evaluate(() => {
         const done = document.createElement("section")
-        done.className = "block"
+        done.className = "block-frame"
         done.dataset["status"] = "Done"
         document.body.append(done)
         const color = getComputedStyle(done).backgroundColor

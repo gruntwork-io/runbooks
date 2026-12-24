@@ -604,70 +604,70 @@
   }
 
   /* A rule that meets one of github-markdown.css's names the block too, to outrank it. */
-  .block {
+  .block-frame {
     @apply relative mb-5 rounded-sm border border-border bg-muted p-4;
   }
-  .block[data-class="form"] {
+  .block-frame[data-class="form"] {
     @apply mb-4 rounded-lg p-6 shadow-sm;
   }
-  .block .block[data-class="form"] {
+  .block-frame .block-frame[data-class="form"] {
     @apply mx-0 mt-0 mb-4 rounded-none border-0 bg-transparent p-0 shadow-none;
   }
-  .block[data-class="credential"] {
+  .block-frame[data-class="credential"] {
     @apply border-warning/30 bg-warning-muted/50;
   }
-  .block[data-class="credential"][data-status="Running"] {
+  .block-frame[data-class="credential"][data-status="Running"] {
     @apply bg-warning-muted;
   }
-  .block[data-class="task"][data-status="Running"] {
+  .block-frame[data-class="task"][data-status="Running"] {
     @apply border-info/40 bg-info-muted;
   }
-  .block[data-status="Done"] {
+  .block-frame[data-status="Done"] {
     @apply border-success/30 bg-success-muted;
   }
-  .block[data-status="Done"][data-outcome="warning"] {
+  .block-frame[data-status="Done"][data-outcome="warning"] {
     @apply border-warning/30 bg-warning-muted;
   }
-  .block[data-status="Failed"],
-  .block[data-status="Misconfigured"],
-  .block:has(> .block-errors) {
+  .block-frame[data-status="Failed"],
+  .block-frame[data-status="Misconfigured"],
+  .block-frame:has(> .block-errors) {
     @apply border-destructive/30 bg-destructive-muted;
   }
   /* `[data-status]` adds the weight to outrank a warning's and a running sign-in's tint. */
-  .block[data-status][data-completed="true"] {
+  .block-frame[data-status][data-completed="true"] {
     @apply border-success/30 bg-success-muted;
   }
 
-  .block:has(> .block-header > .block-icon) {
+  .block-frame:has(> .block-header > .block-icon) {
     padding-left: calc(var(--spacing) * 4 + 3rem + 1px);
   }
-  .block:has(> .block-header > .block-icon)::before {
+  .block-frame:has(> .block-header > .block-icon)::before {
     content: "";
     @apply absolute top-4 bottom-4 left-12 w-px bg-border;
   }
   .block-icon {
     @apply absolute top-4 left-4 size-6 text-muted-foreground;
   }
-  .block[data-class="credential"] > .block-header > .block-icon {
+  .block-frame[data-class="credential"] > .block-header > .block-icon {
     @apply text-warning;
   }
-  .block[data-class="task"][data-status="Running"] > .block-header > .block-icon {
+  .block-frame[data-class="task"][data-status="Running"] > .block-header > .block-icon {
     @apply animate-spin text-info;
   }
-  .block[data-class="credential"][data-status="Running"] > .block-header > .block-icon {
+  .block-frame[data-class="credential"][data-status="Running"] > .block-header > .block-icon {
     @apply animate-spin;
   }
-  .block[data-status="Done"] > .block-header > .block-icon {
+  .block-frame[data-status="Done"] > .block-header > .block-icon {
     @apply text-success;
   }
-  .block[data-status="Done"][data-outcome="warning"] > .block-header > .block-icon {
+  .block-frame[data-status="Done"][data-outcome="warning"] > .block-header > .block-icon {
     @apply text-warning;
   }
-  .block[data-status="Failed"] > .block-header > .block-icon,
-  .block[data-status="Misconfigured"] > .block-header > .block-icon {
+  .block-frame[data-status="Failed"] > .block-header > .block-icon,
+  .block-frame[data-status="Misconfigured"] > .block-header > .block-icon {
     @apply text-destructive;
   }
-  .block[data-status][data-completed="true"] > .block-header > .block-icon {
+  .block-frame[data-status][data-completed="true"] > .block-header > .block-icon {
     @apply text-success;
   }
 
@@ -677,7 +677,7 @@
   .block-header:not(:has(> .block-title)) {
     @apply mb-0 min-h-0;
   }
-  .block:not([data-class="form"]):has(> .block-corner > .block-id):not(
+  .block-frame:not([data-class="form"]):has(> .block-corner > .block-id):not(
       :has(> .block-header > .block-title)
     ) {
     @apply pr-16;
@@ -688,7 +688,7 @@
   .block-corner {
     @apply absolute top-3 right-3 z-20 flex items-center gap-1;
   }
-  .block[data-class="form"] > .block-corner {
+  .block-frame[data-class="form"] > .block-corner {
     @apply top-2;
   }
   .block-id {
@@ -715,22 +715,22 @@
   .block-mark > svg {
     @apply size-3.5 shrink-0;
   }
-  .block:has(> .block-corner > .block-mark) > .block-header {
+  .block-frame:has(> .block-corner > .block-mark) > .block-header {
     @apply mr-44;
   }
-  .block:has(> .block-corner > .block-mark) > .block-header:not(:has(> .block-title)) {
+  .block-frame:has(> .block-corner > .block-mark) > .block-header:not(:has(> .block-title)) {
     @apply mb-2 min-h-6;
   }
   .block-fold {
     @apply cursor-pointer rounded px-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring;
   }
-  .block[data-folded="true"] > .block-header {
+  .block-frame[data-folded="true"] > .block-header {
     @apply mb-0;
   }
   .block-condition {
     @apply mb-2 text-sm text-muted-foreground italic;
   }
-  .block > .block-description {
+  .block-frame > .block-description {
     @apply mb-3 text-muted-foreground;
     overflow-wrap: anywhere;
   }
@@ -848,23 +848,23 @@
     @apply text-muted-foreground italic;
   }
 
-  .block > .block-status {
+  .block-frame > .block-status {
     @apply mb-3 text-sm font-semibold text-muted-foreground;
   }
-  .block[data-status="NeedsInput"] > .block-status {
+  .block-frame[data-status="NeedsInput"] > .block-status {
     @apply text-warning-foreground;
   }
-  .block[data-status="Running"] > .block-status {
+  .block-frame[data-status="Running"] > .block-status {
     @apply text-info;
   }
-  .block[data-status="Done"] > .block-status {
+  .block-frame[data-status="Done"] > .block-status {
     @apply text-success;
   }
-  .block[data-status="Done"][data-outcome="warning"] > .block-status {
+  .block-frame[data-status="Done"][data-outcome="warning"] > .block-status {
     @apply text-warning;
   }
-  .block[data-status="Failed"] > .block-status,
-  .block[data-status="Misconfigured"] > .block-status {
+  .block-frame[data-status="Failed"] > .block-status,
+  .block-frame[data-status="Misconfigured"] > .block-status {
     @apply text-destructive;
   }
   .block-blockers {
@@ -876,76 +876,76 @@
   .block-blockers > div {
     @apply min-w-0 space-y-1;
   }
-  .block .block-blockers p {
+  .block-frame .block-blockers p {
     @apply m-0 font-semibold;
   }
-  .block .block-blockers ul {
+  .block-frame .block-blockers ul {
     @apply m-0 list-none p-0;
   }
-  .block .block-blockers p.block-blockers-hint {
+  .block-frame .block-blockers p.block-blockers-hint {
     @apply text-xs font-normal;
   }
   .block-link {
     @apply rounded bg-warning-muted px-1 font-mono text-xs;
   }
-  .block a.block-link {
+  .block-frame a.block-link {
     @apply cursor-pointer bg-warning-muted text-warning-foreground underline underline-offset-2;
   }
-  .block:focus,
+  .block-frame:focus,
   .block-bare:focus {
     outline: none;
   }
   /* Inside the edge: a block's frame clips what is drawn outside it. */
-  .block:focus-visible,
+  .block-frame:focus-visible,
   .block-bare:focus-visible,
   .trust:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
   }
-  .block .block-blockers code:not(.block-link) {
+  .block-frame .block-blockers code:not(.block-link) {
     @apply rounded bg-warning-muted px-1 text-xs;
   }
 
   .block-actions {
     @apply flex flex-wrap items-center gap-2;
   }
-  .block[data-class="form"] .block-actions,
-  .block[data-class="task"] > .block-body > .block-actions {
+  .block-frame[data-class="form"] .block-actions,
+  .block-frame[data-class="task"] > .block-body > .block-actions {
     @apply mt-6 border-t border-border pt-4;
   }
-  .block .block-said,
-  .block .block-log-part {
+  .block-frame .block-said,
+  .block-frame .block-log-part {
     @apply m-0 text-sm text-muted-foreground;
   }
-  .block .block-written {
+  .block-frame .block-written {
     @apply mb-3 overflow-hidden rounded-md border border-border bg-background;
   }
-  .block .block-written-row {
+  .block-frame .block-written-row {
     @apply flex items-center gap-2.5 px-3 py-2 text-[13px] leading-[19px] [&>span]:min-w-0 [&>span]:flex-1 [&>svg]:size-4 [&>svg]:shrink-0 [&>button]:shrink-0;
   }
-  .block .block-written-row:not([data-tone]) > svg {
+  .block-frame .block-written-row:not([data-tone]) > svg {
     @apply text-success;
   }
-  .block .block-written-row[data-tone] {
+  .block-frame .block-written-row[data-tone] {
     @apply items-start [&>svg]:mt-0.5;
   }
-  .block .block-written-row[data-tone]:not(:first-child) {
+  .block-frame .block-written-row[data-tone]:not(:first-child) {
     @apply border-t border-border;
   }
-  .block .block-written-row[data-tone="waits"] {
+  .block-frame .block-written-row[data-tone="waits"] {
     @apply bg-info-muted text-info;
   }
-  .block .block-written-row[data-tone="held"] {
+  .block-frame .block-written-row[data-tone="held"] {
     @apply border-warning/30 bg-warning-muted text-warning-foreground [&>button]:font-semibold [&>button]:text-warning-foreground;
   }
-  .block .block-written-row[data-tone="kept"] {
+  .block-frame .block-written-row[data-tone="kept"] {
     @apply text-foreground [&>svg]:text-muted-foreground;
   }
-  .block .next-files-note {
+  .block-frame .next-files-note {
     @apply mb-2 text-sm text-muted-foreground;
   }
 
-  .block .block-log {
+  .block-frame .block-log {
     @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-panel-log p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
   }
   /* Its gap is padding, not margin, so its tint covers the icon column's rule. */
@@ -955,22 +955,22 @@
   .block-foot:empty {
     @apply hidden;
   }
-  .block:has(> .block-header > .block-icon) > .block-foot {
+  .block-frame:has(> .block-header > .block-icon) > .block-foot {
     margin-left: calc(-3rem - 1px);
   }
   .block-foot > .source-view {
     @apply mt-0;
   }
-  .block .block-logs {
+  .block-frame .block-logs {
     @apply overflow-hidden rounded-sm border border-border;
   }
-  .block .block-logs-bar {
+  .block-frame .block-logs-bar {
     @apply flex items-center justify-between gap-2 px-3 py-2 transition-colors hover:bg-panel-selected;
   }
-  .block .block-logs .block-log-part {
+  .block-frame .block-logs .block-log-part {
     @apply border-t border-border px-3 py-1;
   }
-  .block .block-logs .block-log {
+  .block-frame .block-logs .block-log {
     @apply rounded-none border-0 border-t;
   }
   .issues {
@@ -1045,10 +1045,10 @@
   .log-running {
     @apply block animate-pulse font-mono text-xs text-gray-400;
   }
-  .block .block-log.block-log-nowrap {
+  .block-frame .block-log.block-log-nowrap {
     @apply whitespace-pre;
   }
-  .block .block-log:empty {
+  .block-frame .block-log:empty {
     @apply hidden;
   }
   ::highlight(runbooks-log-match) {
@@ -1147,28 +1147,28 @@
   .block-output-copy > svg[data-copied] {
     @apply text-success;
   }
-  .block .block-outputs-not-copied {
+  .block-frame .block-outputs-not-copied {
     @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
   }
-  .block .block-outputs-list {
+  .block-frame .block-outputs-list {
     @apply max-h-96 overflow-y-auto border-t border-border bg-panel px-3 pb-3;
   }
-  .block .block-outputs-list:has(> .block-outputs[hidden]) {
+  .block-frame .block-outputs-list:has(> .block-outputs[hidden]) {
     @apply hidden;
   }
-  .block .block-outputs-head {
+  .block-frame .block-outputs-head {
     @apply sticky top-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] bg-panel pt-3 text-sm font-medium text-panel-muted-foreground;
   }
   .block-outputs-head > span {
     @apply border-b border-border px-2 py-1;
   }
-  .block .block-outputs {
+  .block-frame .block-outputs {
     @apply m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] font-mono text-xs;
   }
-  .block :is(.block-outputs, .block-outputs-head)[hidden] {
+  .block-frame :is(.block-outputs, .block-outputs-head)[hidden] {
     @apply hidden;
   }
-  .block .block-outputs dd:has(> .block-output-copy) {
+  .block-frame .block-outputs dd:has(> .block-output-copy) {
     @apply flex items-start justify-between gap-2;
   }
   .block-output-copy {
@@ -1177,17 +1177,17 @@
   .block-output-value {
     @apply line-clamp-3 min-w-0;
   }
-  .block .block-outputs dt,
-  .block .block-outputs dd {
+  .block-frame .block-outputs dt,
+  .block-frame .block-outputs dd {
     @apply m-0 border-b border-border px-2 py-1.5;
   }
-  .block .block-outputs dt {
+  .block-frame .block-outputs dt {
     @apply font-normal text-foreground not-italic;
   }
-  .block .block-outputs dd {
+  .block-frame .block-outputs dd {
     @apply break-all whitespace-pre-wrap text-panel-muted-foreground;
   }
-  .block .block-outputs :is(dt, dd):nth-last-child(-n + 2) {
+  .block-frame .block-outputs :is(dt, dd):nth-last-child(-n + 2) {
     @apply border-b-0;
   }
   .block-output-hidden {
@@ -1210,26 +1210,26 @@
   .block-instruction {
     @apply space-y-3;
   }
-  .block .block-command {
+  .block-frame .block-command {
     @apply m-0 rounded bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100 select-all;
   }
-  .block .block-errors {
+  .block-frame .block-errors {
     @apply m-0 list-none p-0 text-sm text-destructive;
   }
 
   .block-approval {
     @apply mb-3 space-y-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
   }
-  .block .block-approval p {
+  .block-frame .block-approval p {
     @apply m-0;
   }
-  .block .block-approval-target {
+  .block-frame .block-approval-target {
     @apply m-0 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5;
   }
-  .block .block-approval-target dt {
+  .block-frame .block-approval-target dt {
     @apply font-medium;
   }
-  .block .block-approval-target dd {
+  .block-frame .block-approval-target dd {
     @apply m-0 break-all;
   }
   .block-approval-actions {
@@ -1238,7 +1238,7 @@
   .block-approval-next-run {
     @apply rounded border border-border bg-background p-3 text-foreground;
   }
-  .block .block-approval-next-run .next-run {
+  .block-frame .block-approval-next-run .next-run {
     @apply mb-0;
   }
 
@@ -1251,7 +1251,7 @@
   .block-question > div {
     @apply min-w-0 flex-1 space-y-1;
   }
-  .block .block-question p {
+  .block-frame .block-question p {
     @apply m-0;
   }
   .block-question strong {
@@ -1270,25 +1270,25 @@
   .script-change {
     @apply mb-3 space-y-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
   }
-  .block .script-change p {
+  .block-frame .script-change p {
     @apply m-0;
   }
   .script-change-diff {
     @apply max-h-80 overflow-auto rounded-sm border border-border bg-background font-mono text-xs text-foreground;
   }
-  .block .diff-path {
+  .block-frame .diff-path {
     @apply border-b border-border px-3 py-1 text-muted-foreground;
   }
-  .block .diff-file > p:not(.diff-path) {
+  .block-frame .diff-file > p:not(.diff-path) {
     @apply px-3 py-1 text-muted-foreground italic;
   }
-  .block .diff-hunk {
+  .block-frame .diff-hunk {
     @apply m-0 rounded-none bg-transparent px-3 py-1 text-xs whitespace-pre;
   }
   .script-change-actions {
     @apply flex flex-wrap items-center gap-3;
   }
-  .block .script-change-said ul {
+  .block-frame .script-change-said ul {
     @apply m-0 list-disc pl-5;
   }
 
@@ -1309,45 +1309,45 @@
   .source-view-facts {
     @apply text-xs text-panel-muted-foreground;
   }
-  .block .source-view-path code {
+  .block-frame .source-view-path code {
     @apply bg-panel-selected;
   }
-  .block .source-view-note,
-  .block .source-view-facts {
+  .block-frame .source-view-note,
+  .block-frame .source-view-facts {
     @apply m-0 px-3 pb-2;
   }
   .source-view-facts {
     @apply flex flex-wrap gap-x-2 gap-y-1;
   }
-  .block .source-view-facts dt {
+  .block-frame .source-view-facts dt {
     @apply m-0 p-0 font-semibold not-italic;
   }
-  .block .source-view-facts dd {
+  .block-frame .source-view-facts dd {
     @apply m-0 p-0;
   }
   .source-view-facts dd + dt {
     @apply ml-2;
   }
-  .block .source-view-code {
+  .block-frame .source-view-code {
     @apply m-0 max-h-96 overflow-auto rounded-none border-t border-border bg-panel p-3 font-mono text-xs whitespace-pre;
   }
-  .block .source-view-head .source-view-facts {
+  .block-frame .source-view-head .source-view-facts {
     @apply p-0;
   }
 
-  .block .next-run {
+  .block-frame .next-run {
     @apply mb-3 space-y-3;
   }
-  .block .next-run-heading {
+  .block-frame .next-run-heading {
     @apply m-0 mb-1 text-xs font-semibold text-muted-foreground;
   }
-  .block .next-run-vars {
+  .block-frame .next-run-vars {
     @apply m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-3 gap-y-0.5 p-0 font-mono text-xs;
   }
-  .block .next-run-vars dt {
+  .block-frame .next-run-vars dt {
     @apply m-0 p-0 font-normal break-all text-muted-foreground not-italic;
   }
-  .block .next-run-vars dd {
+  .block-frame .next-run-vars dd {
     @apply m-0 p-0 break-all whitespace-pre-wrap text-foreground;
   }
   .next-run-ref {
@@ -1378,31 +1378,31 @@
   .next-run-too-large {
     @apply mt-0.5 block font-sans text-destructive;
   }
-  .block .next-run-code {
+  .block-frame .next-run-code {
     @apply m-0 max-h-64 overflow-auto rounded bg-gray-900 p-3 font-mono text-xs text-gray-100;
   }
-  .block .next-run-script .source-view-facts {
+  .block-frame .next-run-script .source-view-facts {
     @apply mb-1 px-0 pb-0;
   }
-  .block .next-run-script .source-view-facts code {
+  .block-frame .next-run-script .source-view-facts code {
     @apply bg-transparent p-0 font-mono text-xs;
   }
-  .block .next-run-code > code {
+  .block-frame .next-run-code > code {
     @apply bg-transparent p-0 whitespace-pre-wrap wrap-anywhere;
   }
   /* Two classes, so github-markdown.css's `.markdown-body mark` doesn't win. */
-  .block .next-run-invisible,
+  .block-frame .next-run-invisible,
   .runbook .next-run-invisible,
   .files-panel .next-run-invisible,
   .app-header .next-run-invisible {
     @apply mx-px rounded-sm bg-amber-300 px-0.5 font-sans text-[10px] font-semibold text-black;
   }
-  .block .next-run-cut,
+  .block-frame .next-run-cut,
   .runbook .next-run-cut,
   .files-panel .next-run-cut {
     @apply mt-1 inline-block rounded-sm bg-amber-300 px-1 font-sans text-black;
   }
-  .block .next-run-invisible-note {
+  .block-frame .next-run-invisible-note {
     @apply m-0 mb-2 flex items-start gap-1.5 text-xs text-warning-foreground;
   }
   .next-run-invisible-note > svg {
@@ -1424,7 +1424,7 @@
   .auth-holds > .auth-leaving {
     @apply self-start justify-self-start;
   }
-  .block .auth-over {
+  .block-frame .auth-over {
     @apply absolute m-0 flex h-8 items-center;
   }
   .auth-leaving {
@@ -1445,7 +1445,7 @@
   .auth-tabs [role="tab"] svg {
     @apply mr-2 inline size-4;
   }
-  .block .auth-lead {
+  .block-frame .auth-lead {
     @apply m-0 text-sm text-muted-foreground;
   }
   .auth-secret {
@@ -1460,13 +1460,13 @@
   .auth-secret > button > svg {
     @apply size-4;
   }
-  .block .auth-field-help {
+  .block-frame .auth-field-help {
     @apply m-0 text-xs text-muted-foreground;
   }
   .auth-helps {
     @apply grid gap-2;
   }
-  .block .auth-help {
+  .block-frame .auth-help {
     @apply m-0 text-sm;
   }
   .auth-help > summary {
@@ -1475,16 +1475,16 @@
   .auth-help > div {
     @apply mt-2 rounded border border-border bg-muted p-3 text-muted-foreground;
   }
-  .block .auth-help > div :where(p, ol, ul) {
+  .block-frame .auth-help > div :where(p, ol, ul) {
     @apply m-0;
   }
-  .block .auth-help > div > * + * {
+  .block-frame .auth-help > div > * + * {
     @apply mt-2;
   }
-  .block .auth-help ol {
+  .block-frame .auth-help ol {
     @apply list-decimal pl-4;
   }
-  .block .auth-help ul {
+  .block-frame .auth-help ul {
     @apply list-disc pl-4;
   }
   .auth-help a {
@@ -1515,13 +1515,13 @@
   .auth-choice > label {
     @apply text-muted-foreground;
   }
-  .block .auth-choice > select {
+  .block-frame .auth-choice > select {
     @apply w-auto rounded border border-border bg-background px-2 py-1 text-foreground;
   }
   .auth-more {
     @apply text-muted-foreground;
   }
-  .block .auth-badges {
+  .block-frame .auth-badges {
     @apply m-0 flex list-none items-center gap-1 p-0;
   }
   .auth-badges > li {
@@ -1536,7 +1536,7 @@
   .auth-form .form-required {
     @apply text-destructive;
   }
-  .block .auth-form input {
+  .block-frame .auth-form input {
     @apply font-mono text-sm;
   }
   .auth-picker-picked {
@@ -1570,7 +1570,7 @@
   .auth-targets {
     @apply space-y-2;
   }
-  .block .auth-search {
+  .block-frame .auth-search {
     @apply w-full rounded border border-border bg-background px-2 py-1 text-sm text-foreground;
   }
   .auth-targets button[aria-current="true"] {
@@ -1579,59 +1579,59 @@
   .auth-targets .auth-current {
     @apply text-xs font-normal text-muted-foreground;
   }
-  .block[data-class="credential"] > .block-header > .block-title {
+  .block-frame[data-class="credential"] > .block-header > .block-title {
     @apply text-foreground;
   }
   .block-body .block-status {
     @apply m-0 text-sm font-semibold text-muted-foreground;
   }
-  .block[data-status="Done"] .block-body .block-status {
+  .block-frame[data-status="Done"] .block-body .block-status {
     @apply text-success;
   }
   .block-body .block-outputs {
     @apply mt-3;
   }
-  .block .auth-identity {
+  .block-frame .auth-identity {
     @apply my-3 grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] items-baseline gap-x-2 gap-y-2 rounded border border-border bg-card p-3 text-sm;
   }
-  .block .auth-identity dt {
+  .block-frame .auth-identity dt {
     @apply m-0 p-0 font-normal text-muted-foreground not-italic;
   }
-  .block .auth-identity dd {
+  .block-frame .auth-identity dd {
     @apply m-0 p-0 font-mono text-xs break-all text-foreground;
   }
-  .block .auth-tenants {
+  .block-frame .auth-tenants {
     @apply my-3 grid list-none gap-2 p-0;
   }
-  .block .auth-tenants > li {
+  .block-frame .auth-tenants > li {
     @apply m-0 flex items-start gap-2 rounded border border-border bg-background/60 p-2 text-sm;
   }
-  .block .auth-tenant-icon {
+  .block-frame .auth-tenant-icon {
     @apply mt-0.5 size-4 shrink-0;
   }
-  .block .auth-tenant-line {
+  .block-frame .auth-tenant-line {
     @apply m-0 flex flex-wrap items-baseline gap-x-2 text-sm break-words;
   }
-  .block .auth-tenant-role {
+  .block-frame .auth-tenant-role {
     @apply font-medium text-foreground;
   }
-  .block .auth-tenant-status {
+  .block-frame .auth-tenant-status {
     @apply text-xs;
   }
-  .block .auth-tenant-when,
-  .block .auth-tenant-message {
+  .block-frame .auth-tenant-when,
+  .block-frame .auth-tenant-message {
     @apply m-0 mt-0.5 text-xs break-words text-muted-foreground;
   }
-  .block[data-status="Done"] .auth-identity {
+  .block-frame[data-status="Done"] .auth-identity {
     @apply border-transparent bg-success-muted/50;
   }
-  .block .auth-found {
+  .block-frame .auth-found {
     @apply rounded-lg border border-info/40 bg-info-muted p-4;
   }
-  .block .auth-found .block-status {
+  .block-frame .auth-found .block-status {
     @apply font-normal text-foreground;
   }
-  .block .auth-found .auth-identity {
+  .block-frame .auth-found .auth-identity {
     @apply border-info/40;
   }
   .block-notice {
@@ -1643,14 +1643,14 @@
   .block-notice > div {
     @apply min-w-0;
   }
-  .block .block-notice-heading {
+  .block-frame .block-notice-heading {
     @apply m-0 text-sm font-medium text-warning-foreground;
   }
-  .block .block-notice-message {
+  .block-frame .block-notice-message {
     @apply m-0 mt-0.5 text-xs break-words whitespace-pre-wrap text-warning-foreground;
   }
 
-  .block .auth-warning {
+  .block-frame .auth-warning {
     @apply my-3 flex items-start gap-2 rounded border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
   }
   .auth-warning > svg {
@@ -1670,32 +1670,32 @@
   .form-required {
     @apply ml-1 text-muted-foreground;
   }
-  .block .form-error {
+  .block-frame .form-error {
     @apply m-0 text-sm text-destructive;
   }
-  .block .form-value-note {
+  .block-frame .form-value-note {
     @apply m-0 text-sm break-words text-muted-foreground;
   }
-  .block .form-earlier-run {
+  .block-frame .form-earlier-run {
     @apply m-0 text-xs text-warning-foreground;
   }
   .form-earlier-run > svg {
     @apply mr-1 inline size-3 align-[-2px];
   }
-  .block .form-options-waiting {
+  .block-frame .form-options-waiting {
     @apply m-0 text-sm text-warning-foreground;
   }
-  .block .auth-provider-words {
+  .block-frame .auth-provider-words {
     @apply m-0 text-sm break-words whitespace-pre-wrap text-muted-foreground;
   }
   .form-read-only {
     @apply ml-1 text-sm font-normal text-muted-foreground;
   }
   .form-description,
-  .block .form-hidden {
+  .block-frame .form-hidden {
     @apply m-0 text-sm text-muted-foreground;
   }
-  .block .form-description p {
+  .block-frame .form-description p {
     @apply m-0;
   }
   .form-hidden {
@@ -1707,14 +1707,14 @@
   .form-section-slot {
     @apply contents;
   }
-  .block .form-section-name {
+  .block-frame .form-section-name {
     @apply m-0 border-b border-border pt-5 pb-1 text-lg font-semibold text-foreground;
   }
   /* No arrow as generated content: it would join the button's accessible name. */
   .form-section-name button {
     @apply flex w-full cursor-pointer items-center gap-1.5 text-left;
   }
-  .block .form-section-name.form-section-folds {
+  .block-frame .form-section-name.form-section-folds {
     @apply border-0 pt-0 pb-0 text-sm font-medium text-muted-foreground;
   }
   .form-section-folds button {
@@ -1854,7 +1854,7 @@
   .form-entry-add > input {
     @apply min-w-0 flex-1;
   }
-  .block .form-entry-new {
+  .block-frame .form-entry-new {
     @apply m-0 space-y-3 rounded-md border border-border bg-muted p-4;
   }
   .form-entry-new legend {
@@ -1873,21 +1873,21 @@
   .form-entry-box {
     @apply rounded-md border border-border bg-card;
   }
-  .block .form-entry-count {
+  .block-frame .form-entry-count {
     @apply rounded-t-md border-b border-border bg-muted px-3 py-2 text-sm font-medium text-foreground;
   }
-  .block .form-entries-none {
+  .block-frame .form-entries-none {
     @apply rounded-md border border-border bg-muted p-3 text-center text-sm text-muted-foreground;
   }
-  .block .form-entry-count,
-  .block .form-entries-none,
-  .block .form-entry-list {
+  .block-frame .form-entry-count,
+  .block-frame .form-entries-none,
+  .block-frame .form-entry-list {
     margin: 0;
   }
-  .block .form-entry-list {
+  .block-frame .form-entry-list {
     @apply list-none p-0;
   }
-  .block .form-entry-list li {
+  .block-frame .form-entry-list li {
     @apply m-0 flex items-center justify-between px-3 py-2 text-sm text-foreground transition-colors hover:bg-accent;
   }
   .form-entry-list li > span {
@@ -1902,10 +1902,10 @@
   .form-choices-picker > svg {
     @apply ml-2 size-4 shrink-0 opacity-50;
   }
-  .block .form-entry-list.form-chips {
+  .block-frame .form-entry-list.form-chips {
     @apply flex flex-wrap gap-1.5 p-2;
   }
-  .block .form-entry-list.form-chips li {
+  .block-frame .form-entry-list.form-chips li {
     @apply items-center gap-1 rounded border border-border px-2 py-0.5 font-mono text-xs hover:bg-transparent;
   }
   .form-entry-list.form-chips li + li {

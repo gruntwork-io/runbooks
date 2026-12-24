@@ -294,7 +294,7 @@ describe("the GitHub browser", () => {
       "empty",
     ])
     expect(asked.map(({ _tag }) => _tag)).toEqual(["Source", "Owners", "Repositories"])
-    expect(screen.getByTestId("slot-gitUrl").querySelector(".block")).toBeNull()
+    expect(screen.getByTestId("slot-gitUrl").querySelector(".block-frame")).toBeNull()
   })
 
   it("fills the Git URL with the repository picked, clears the Ref, and fills the Ref with the repository's default branch once its refs are listed", async () => {

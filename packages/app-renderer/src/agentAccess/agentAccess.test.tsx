@@ -171,8 +171,7 @@ describe("the AI Agent Access dialog", () => {
       },
     })
     expect(dialog().textContent).not.toContain("Bearer")
-    // Tailwind's `block` utility would draw the command as a block's card: app.css's `.block`.
-    expect(dialog().querySelectorAll(".block")).toHaveLength(0)
+    expect(dialog().querySelectorAll(".block-frame")).toHaveLength(0)
   })
 
   it("says between the heading and the command that the command has to be installed, naming the palette's own entry", async () => {

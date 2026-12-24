@@ -435,14 +435,14 @@ describe("the walk", () => {
       [0, 1, 2, 3].map((index) => block({ id: `b${index}`, index })),
     )
     expect(shown).toContain(
-      '<div style="overflow:visible"><section style="overflow:visible"><section class="block"',
+      '<div style="overflow:visible"><section style="overflow:visible"><section class="block-frame"',
     )
     expect(shown).toContain('<div style="color:red" title="kept">beside</div>')
-    expect(shown).toContain('<span style="overflow:visible"><section class="block"')
+    expect(shown).toContain('<span style="overflow:visible"><section class="block-frame"')
     expect(shown).toContain(
-      '<ol style="overflow:visible" start="3"><li style="overflow:visible"><section class="block"',
+      '<ol style="overflow:visible" start="3"><li style="overflow:visible"><section class="block-frame"',
     )
-    expect(shown).toContain('<td style="overflow:visible" colSpan="2"><section class="block"')
+    expect(shown).toContain('<td style="overflow:visible" colSpan="2"><section class="block-frame"')
     expect(shown).not.toContain("Safe: read only")
     expect(shown).toContain('<ol start="3"><li>no block</li></ol>')
   })
@@ -481,11 +481,11 @@ describe("the walk", () => {
     )
     expect(shown).toContain(
       '<table style="overflow:visible"><tr style="overflow:visible">' +
-        '<td style="min-width:100000px">pad</td><td style="overflow:visible"><section class="block"',
+        '<td style="min-width:100000px">pad</td><td style="overflow:visible"><section class="block-frame"',
     )
-    expect(shown).toContain('<pre style="overflow:visible"><section class="block"')
+    expect(shown).toContain('<pre style="overflow:visible"><section class="block-frame"')
     expect(shown).toContain(
-      '<table style="overflow:visible"><thead><tr><th>pad</th><th><section class="block"',
+      '<table style="overflow:visible"><thead><tr><th>pad</th><th><section class="block-frame"',
     )
     expect(shown).toContain("<table><thead><tr><th>no block</th></tr></thead></table>")
     expect(shown).toContain('<table style="width:50%"><tr><td>no block</td></tr></table>')
@@ -500,8 +500,8 @@ describe("the walk", () => {
       ),
       [block({ id: "task" }), block({ id: "note", index: 1, class: "display", step: false })],
     )
-    expect(shown).toContain(`<section class="block" `)
-    expect(shown.match(/<section class="block(-bare)?" [^>]*>/g)).toEqual([
+    expect(shown).toContain(`<section class="block-frame" `)
+    expect(shown.match(/<section class="block-(?:frame|bare)" [^>]*>/g)).toEqual([
       expect.stringContaining(` style="${FRAME_STYLE}">`),
       expect.stringContaining(` style="${FRAME_STYLE}">`),
     ])
@@ -534,14 +534,16 @@ describe("the walk", () => {
       ),
       holders.map((_, index) => block({ id: `b${index}`, index })),
     )
-    expect(shown.match(/<section class="block"/g)).toHaveLength(holders.length)
+    expect(shown.match(/<section class="block-frame"/g)).toHaveLength(holders.length)
     expect(shown).not.toMatch(/<(a|u|ins|s|del|abbr|summary)\b[^>]*>(?:(?!<\/\1>).)*<section/)
-    expect(shown).toContain('<span class="unlinked">Go <section class="block"')
+    expect(shown).toContain('<span class="unlinked">Go <section class="block-frame"')
     expect(shown).toContain('<span class="unlinked-url"> (https://example.com/run)</span>')
     expect(shown).toContain('<span class="unlinked-url"> (#x)</span>')
-    expect(shown).toContain('<span class="unlinked">Markdown <section class="block"')
-    expect(shown).toContain('<span class="unlinked">Reference <section class="block"')
-    expect(shown).toContain('<details style="overflow:visible" open="">More <section class="block"')
+    expect(shown).toContain('<span class="unlinked">Markdown <section class="block-frame"')
+    expect(shown).toContain('<span class="unlinked">Reference <section class="block-frame"')
+    expect(shown).toContain(
+      '<details style="overflow:visible" open="">More <section class="block-frame"',
+    )
     expect(shown).toContain('<a href="https://example.com/plain">plain</a>')
     expect(shown).toContain("<del>old</del>")
     expect(shown).toContain('<abbr title="kept">A</abbr>')
@@ -571,19 +573,19 @@ describe("the walk", () => {
       ),
       [0, 1, 2, 3].map((index) => block({ id: `b${index}`, index })),
     )
-    expect(shown).toContain('<hr style="color:red"/><section class="block"')
+    expect(shown).toContain('<hr style="color:red"/><section class="block-frame"')
     expect(shown).toContain("<br/>after the break")
     expect(shown).toContain(
-      `<video src="${ASSETS}/demo.webm" controls=""><source src="${ASSETS}/a.webm"/></video><section class="block"`,
+      `<video src="${ASSETS}/demo.webm" controls=""><source src="${ASSETS}/a.webm"/></video><section class="block-frame"`,
     )
     expect(shown).toContain(
-      `<audio controls=""><source src="${ASSETS}/tone.wav"/></audio><section class="block"`,
+      `<audio controls=""><source src="${ASSETS}/tone.wav"/></audio><section class="block-frame"`,
     )
     expect(shown).toContain(
-      `<span class="media" data-media="video">Video</span><source src="${ASSETS}/c.webm"/><section class="block"`,
+      `<span class="media" data-media="video">Video</span><source src="${ASSETS}/c.webm"/><section class="block-frame"`,
     )
     expect(shown).toContain(`<video controls=""><source src="${ASSETS}/b.webm"/>Fallback.</video>`)
-    expect(shown.match(/<section class="block"/g)).toHaveLength(4)
+    expect(shown.match(/<section class="block-frame"/g)).toHaveLength(4)
   })
 
   it("draws a block in a <template>, <noscript>, <select>, <option> or <textarea> as its own", () => {
@@ -609,10 +611,10 @@ describe("the walk", () => {
       [block({ id: "first" }), block({ id: "second", index: 1 })],
     )
     expect(shown).toContain(
-      '<details style="overflow:visible" open=""><summary>More</summary><section class="block"',
+      '<details style="overflow:visible" open=""><summary>More</summary><section class="block-frame"',
     )
     expect(shown).toContain(
-      '<details style="overflow:visible" open=""><div style="overflow:visible"><section class="block"',
+      '<details style="overflow:visible" open=""><div style="overflow:visible"><section class="block-frame"',
     )
     expect(shown).toContain("<details><summary>Notes</summary><p>Just text.</p></details>")
     expect(shown).toContain('<details open=""><p>Open text.</p></details>')

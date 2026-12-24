@@ -59,13 +59,11 @@ export const ACTION_FILL: Record<TabKey, string> = {
 
 export const KEEP_COLORS = "[forced-color-adjust:none]"
 
-const DISPLAY_BLOCK = "[display:block]"
-
 export function SegmentFill({ action }: { action: TabKey }) {
   return (
     <span
       aria-hidden
-      className={cn(DISPLAY_BLOCK, "h-2.5 w-full rounded-[1px]", KEEP_COLORS, ACTION_FILL[action])}
+      className={cn("block h-2.5 w-full rounded-[1px]", KEEP_COLORS, ACTION_FILL[action])}
     />
   )
 }
@@ -82,7 +80,7 @@ export function NoneMark({ action }: { action: PlanAction }) {
   return (
     <span
       aria-hidden
-      className={cn(DISPLAY_BLOCK, "h-0.5 w-full rounded-full", KEEP_COLORS, NONE_LINE[action])}
+      className={cn("block h-0.5 w-full rounded-full", KEEP_COLORS, NONE_LINE[action])}
     />
   )
 }
