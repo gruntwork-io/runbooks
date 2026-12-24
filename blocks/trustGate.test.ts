@@ -254,18 +254,19 @@ describe("the sign-in blocks said to look for sign-ins on this computer (findsSi
     blocksOf(registry, tag).some(
       (block) => block.class === "credential" && block.alwaysFindsSignIns === true,
     )
-  const LOGIN_OUTPUTS = [
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "GOOGLE_CREDENTIALS",
-    "AZURE_CONFIG_DIR",
-    "GITHUB_TOKEN",
-    "GITLAB_TOKEN",
-  ]
+  const loginOutputs = (tag: string) =>
+    blocksOf(registry, tag).flatMap((block) => {
+      if (block.class !== "credential") return []
+      const props = Schema.decodeUnknownSync(block.props)({ id: "auth", title: "Sign in" })
+      const { detectCredentials } = block.references ?? {}
+      return typeof detectCredentials === "object"
+        ? (detectCredentials.needsOneOf?.(props) ?? []).flat()
+        : []
+    })
   const signInsFound = async (tag: string, detect: string) => {
     const opened = await openedUntrustedThenTrusted({
       files: {
-        [RUNBOOK]: `<${registry.Command.name} id="login" command="true" outputs={${JSON.stringify(LOGIN_OUTPUTS)}} />\n\n<${tag} id="auth" title="Sign in" ${detect} />`,
+        [RUNBOOK]: `<${registry.Command.name} id="login" command="true" outputs={${JSON.stringify(loginOutputs(tag))}} />\n\n<${tag} id="auth" title="Sign in" ${detect} />`,
       },
       folders: [ROOT, "/state", "/work"],
     })
