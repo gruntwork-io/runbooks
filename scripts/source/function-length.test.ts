@@ -23,7 +23,6 @@ const LONGER = [
   "packages/core/src/credential/fake.ts fakeCredentialPlugin > (inline) > Effect.sync",
   "packages/core/src/credential/plugin.ts openPluginProvider",
   "packages/core/src/credential/plugin.ts openPluginProvider > Effect.gen",
-  "packages/core/src/document/parse.ts Parse > block",
   "packages/core/src/domain/git/gitCliClient.ts makeGitClient",
   "packages/core/src/domain/gitAuth/provider.ts makeGitProvider",
   "packages/core/src/domain/gitAuth/provider.ts makeGitProvider > (inline)",
@@ -177,6 +176,6 @@ describe("a function's length", () => {
     const functions = files.flatMap((file) =>
       functionsIn(file, readFileSync(path.join(REPO, file), "utf8")),
     )
-    expect(problemsOf(functions, shrinkOnly(LONGER, 25))).toEqual([])
+    expect(problemsOf(functions, shrinkOnly(LONGER, 24))).toEqual([])
   })
 })

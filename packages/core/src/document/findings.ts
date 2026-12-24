@@ -8,13 +8,13 @@ import {
   type RunbookErrorCode,
   type Span,
 } from "./configError.ts"
-import type { Where } from "./facts.ts"
+import type { RunbookRead, Where } from "./facts.ts"
 import { type FoundError, FoundErrors, type ListedErrors } from "./foundErrors.ts"
 
-type Late = FoundError
+type Late = FoundError<RunbookRead>
 
 /** Finds, once the runbook is read, a warning's suggestion, or what to say in place of one. */
-type Search = () => string | { readonly instead: string } | undefined
+type Search = (read: RunbookRead) => string | { readonly instead: string } | undefined
 
 export interface ErrorDetail extends Pick<Late, "expected" | "received" | "suggestion"> {
   readonly block?: Where
@@ -75,7 +75,7 @@ export const warning = (
 ): Finding => ({ _tag: "Warning", code, message, span, block, prop, suggestion, file })
 
 export class Findings {
-  private readonly errors: FoundErrors
+  private readonly errors: FoundErrors<RunbookRead>
   private warnings: ConfigWarning[] = []
   private readonly searches = new Map<ConfigWarning, Search>()
   private readonly unbuilt = new Map<ConfigWarningCode, number>()
@@ -145,14 +145,14 @@ export class Findings {
     return this.errors.refuses()
   }
 
-  listedErrors(): ListedErrors {
-    return this.errors.list()
+  listedErrors(read: RunbookRead): ListedErrors {
+    return this.errors.list(read)
   }
 
-  listedWarnings(): ReadonlyArray<ConfigWarning> {
+  listedWarnings(read: RunbookRead): ReadonlyArray<ConfigWarning> {
     const sorted = [...this.warnings].sort(byPlace(this.runbook))
     return firstWarnings(sorted, this.unbuilt).map((built) => {
-      const found = this.searches.get(built)?.()
+      const found = this.searches.get(built)?.(read)
       return found === undefined
         ? built
         : new ConfigWarning({
