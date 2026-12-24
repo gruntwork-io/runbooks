@@ -137,7 +137,6 @@ export interface GitClientShape {
     repoPath: string,
     branch: string,
   ) => Effect.Effect<boolean, GitError | SpawnError>
-  /** `ref` is a full ref name, or HEAD, which a repository with no commit yet doesn't have. */
   readonly hasRef: (repoPath: string, ref: string) => Effect.Effect<boolean, GitError | SpawnError>
   readonly getInfo: (repoPath: string) => Effect.Effect<GitInfo, GitError | SpawnError>
   readonly diff: (

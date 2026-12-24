@@ -93,6 +93,7 @@ describe("createMergeRequest", () => {
 
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
         createBranch: () => Effect.sync(() => void steps.push("createBranch")),
@@ -128,6 +129,7 @@ describe("createMergeRequest", () => {
 
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("https://gitlab.acme.com/group/subgroup/project.git"),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
         createBranch: () => Effect.void,
@@ -162,6 +164,7 @@ describe("createMergeRequest", () => {
 
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed(remoteUrl),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
         createBranch: () => Effect.void,
@@ -183,16 +186,18 @@ describe("createMergeRequest", () => {
     expect(mrBaseUrl).toBe(expected)
   })
 
+  const unnamed = /GitLab instance.*origin.*before creating a merge request/
   it.each([
-    ["can't be read", undefined],
-    ["is a local path", "/srv/git/group/subgroup/project.git"],
-    ["has an IPv6 zone id", "git@[fe80::1%eth0]:group/subgroup/project.git"],
-    ["names a host no URL can carry", "git@ho%st:group/subgroup/project.git"],
-  ])("refuses, without using the token, when the remote %s", async (_, remoteUrl) => {
+    ["can't be read", undefined, /could not read this repository's origin.*GitLab token nowhere/],
+    ["is a local path", "/srv/git/group/subgroup/project.git", unnamed],
+    ["has an IPv6 zone id", "git@[fe80::1%eth0]:group/subgroup/project.git", unnamed],
+    ["names a host no URL can carry", "git@ho%st:group/subgroup/project.git", unnamed],
+  ])("refuses, without using the token, when the remote %s", async (_, remoteUrl, said) => {
     const used: string[] = []
 
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         ...(remoteUrl === undefined ? {} : { getRemoteUrl: () => Effect.succeed(remoteUrl) }),
         status: () => Effect.succeed([]),
         createBranch: () => Effect.sync(() => void used.push("createBranch")),
@@ -225,9 +230,7 @@ describe("createMergeRequest", () => {
     expect(result._tag).toBe("Failure")
     if (result._tag === "Failure") {
       expect(result.failure).toBeInstanceOf(GitError)
-      expect((result.failure as GitError).stderr).toMatch(
-        /GitLab instance.*origin.*before creating a merge request/,
-      )
+      expect((result.failure as GitError).stderr).toMatch(said)
     }
     expect(used).toEqual([])
   })
@@ -236,6 +239,7 @@ describe("createMergeRequest", () => {
     const refused = new GitLabApiError({ status: 403, message: "403 Forbidden" })
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
         createBranch: () => Effect.void,
@@ -274,6 +278,7 @@ describe("createMergeRequest", () => {
     const layer = makeTestLayer({
       files: { "/repo/sub/.git": "gitdir: ..." },
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
         status: () =>
           Effect.sync(() => [
@@ -316,6 +321,7 @@ describe("createMergeRequest", () => {
         "/repo/tools/cli/.git": "gitdir: ...",
       },
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
         status: () =>
           Effect.sync(() => [
@@ -360,6 +366,7 @@ describe("a new branch with nothing new", () => {
         getCurrentBranch: () => Effect.succeed("runbook/1"),
         status: () => Effect.succeed([]),
         stageAll: () => Effect.sync(() => void steps.push("stageAll")),
+        hasRef: () => Effect.succeed(true),
         hasCommitsNotIn: () => Effect.succeed(true),
         hasCommitsNotOnRemote: () => Effect.succeed(false),
         createBranch: () => Effect.sync(() => void steps.push("createBranch")),
@@ -399,6 +406,7 @@ describe("the commit's fallback author", () => {
   let displayName: string | undefined
   const layer = makeTestLayer({
     git: {
+      getCurrentBranch: () => Effect.succeed("main"),
       getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
       status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
       createBranch: () => Effect.void,
@@ -497,6 +505,7 @@ describe("the commit's fallback author, when the token's check fails", () => {
       })
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
         createBranch: () => Effect.sync(() => void used.push("branch")),
@@ -576,6 +585,7 @@ describe("push credential username, and the URL its token is for", () => {
   }
 
   const recordPush = (onPush: (options: PushOptions | undefined) => void) => ({
+    getCurrentBranch: () => Effect.succeed("main"),
     getRemoteUrl: () => Effect.succeed("git@gitlab.com:acme/infra.git"),
     status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
     createBranch: () => Effect.void,

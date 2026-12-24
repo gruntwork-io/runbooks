@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
-import type { GitIdentity } from "../../services/GitClient.ts"
+import type { GitClientShape, GitIdentity } from "../../services/GitClient.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type {
   ForgeApiError,
@@ -13,6 +13,7 @@ import { GitHubClient } from "../../services/GitHubClient.ts"
 import { GitLabClient } from "../../services/GitLabClient.ts"
 import { SystemTrust } from "../../services/SystemTrust.ts"
 import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
+import type { SpawnError } from "../../errors/index.ts"
 import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
 import { gitCredentialUsername } from "./url.ts"
 import { withTrustReread } from "../vcs/forge-failure.ts"
@@ -66,6 +67,17 @@ export const deleteBranch = (repoPath: string, branch: string) =>
     return yield* gitClient.deleteBranch(repoPath, branch)
   })
 
+const whileAsking = (lead: string) => (error: GitError | SpawnError) =>
+  error._tag === "SpawnError"
+    ? error
+    : new GitError({
+        command: error.command,
+        stderr: `${lead} ${error.command} failed:\n${error.stderr}`,
+        ...(error.stoppedByRunbooks
+          ? { exitCode: 1, stoppedByRunbooks: true }
+          : { exitCode: error.exitCode }),
+      })
+
 const inRepo = (repoPath: string, rel: string) =>
   repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`
 
@@ -73,7 +85,15 @@ const detectEmbeddedRepos = (repoPath: string) =>
   Effect.gen(function* () {
     const git = yield* GitClient
     const fs = yield* FileSystem
-    const entries = yield* git.status(repoPath)
+    const entries = yield* git
+      .status(repoPath)
+      .pipe(
+        Effect.mapError(
+          whileAsking(
+            "Runbooks could not tell which folders are repositories of their own, so it committed nothing.",
+          ),
+        ),
+      )
     const dirs = entries
       .filter((e) => e.status === "??" && e.path.endsWith("/"))
       .map((e) => e.path.replace(/\/+$/, ""))
@@ -84,7 +104,7 @@ const detectEmbeddedRepos = (repoPath: string) =>
       }
     }
     return embedded
-  }).pipe(Effect.catch(() => Effect.succeed<string[]>([])))
+  })
 
 const FALLBACK_COMMIT_EMAIL = "runbooks-noreply@gruntwork.io"
 
@@ -125,30 +145,49 @@ export const gitlabInstanceForRemoteUrl = (remoteUrl: string, purpose: string) =
   )
 }
 
+const isNoSuchRemote = (error: GitError | SpawnError) =>
+  error._tag === "GitError" && error.exitCode === 2
+
 const gitlabInstanceForRepo = (repoPath: string, purpose: string) =>
   Effect.gen(function* () {
     const gitClient = yield* GitClient
-    const remoteUrl = yield* gitClient.getRemoteUrl(repoPath).pipe(Effect.orElseSucceed(() => ""))
+    const remoteUrl = yield* gitClient.getRemoteUrl(repoPath).pipe(
+      Effect.catchIf(isNoSuchRemote, () => Effect.succeed("")),
+      Effect.mapError(
+        whileAsking(
+          "Runbooks could not read this repository's origin, so it sent the GitLab token nowhere.",
+        ),
+      ),
+    )
     return yield* gitlabInstanceForRemoteUrl(remoteUrl, purpose)
   })
 
-const hasCommitsNotOnBase = (repoPath: string, baseBranch: string) =>
+const againstBase = <A>(
+  repoPath: string,
+  baseBranch: string,
+  unborn: A,
+  count: (git: GitClientShape, ref: string) => Effect.Effect<A, GitError | SpawnError>,
+) =>
   Effect.gen(function* () {
-    const gitClient = yield* GitClient
-    return yield* gitClient.hasCommitsNotIn(repoPath, `refs/remotes/origin/${baseBranch}`).pipe(
-      Effect.catch(() => gitClient.hasCommitsNotIn(repoPath, `refs/heads/${baseBranch}`)),
-      Effect.orElseSucceed(() => false),
-    )
+    const git = yield* GitClient
+    for (const ref of [`refs/remotes/origin/${baseBranch}`, `refs/heads/${baseBranch}`]) {
+      if (!(yield* git.hasRef(repoPath, ref))) continue
+      const counted = yield* count(git, ref).pipe(
+        Effect.catch((error) =>
+          Effect.flatMap(git.hasRef(repoPath, "HEAD"), (born) =>
+            born ? Effect.fail(error) : Effect.succeed(unborn),
+          ),
+        ),
+      )
+      return Option.some(counted)
+    }
+    return Option.none<A>()
   })
 
 export const commitsAheadOfBase = (repoPath: string, baseBranch: string) =>
-  Effect.gen(function* () {
-    const gitClient = yield* GitClient
-    return yield* gitClient.countCommitsNotIn(repoPath, `refs/remotes/origin/${baseBranch}`).pipe(
-      Effect.catch(() => gitClient.countCommitsNotIn(repoPath, `refs/heads/${baseBranch}`)),
-      Effect.orElseSucceed(() => 0),
-    )
-  })
+  againstBase(repoPath, baseBranch, 0, (git, ref) => git.countCommitsNotIn(repoPath, ref)).pipe(
+    Effect.map(Option.getOrElse(() => 0)),
+  )
 
 export type OpenedPullRequest = PullRequestResult & {
   readonly alreadyOpen: boolean
@@ -224,7 +263,13 @@ const runGitSteps = (
 
     const current = yield* gitClient
       .getCurrentBranch(params.repoPath)
-      .pipe(Effect.orElseSucceed(() => ""))
+      .pipe(
+        Effect.mapError(
+          whileAsking(
+            "Runbooks could not read which branch is checked out, so it committed nothing.",
+          ),
+        ),
+      )
     const resuming = current === params.headBranch
 
     const embedded = yield* detectEmbeddedRepos(params.repoPath)
@@ -241,10 +286,21 @@ const runGitSteps = (
 
     const hasStaged = (yield* gitClient.status(params.repoPath)).some((e) => e.status !== "??")
     if (!hasStaged) {
-      if (!(yield* hasCommitsNotOnBase(params.repoPath, params.baseBranch))) {
+      const onBase = yield* againstBase(params.repoPath, params.baseBranch, false, (git, ref) =>
+        git.hasCommitsNotIn(params.repoPath, ref),
+      ).pipe(
+        Effect.mapError(
+          whileAsking(
+            `Runbooks could not tell whether this branch has commits that ${params.baseBranch} doesn't have, so it committed nothing.`,
+          ),
+        ),
+      )
+      if (!Option.getOrElse(onBase, () => false)) {
         return yield* new GitError({
           command: "commit",
-          stderr: `Nothing to commit: no files changed, and there are no commits that ${params.baseBranch} doesn't already have.`,
+          stderr: Option.isNone(onBase)
+            ? `Nothing to commit: no files changed. Runbooks found no branch ${params.baseBranch} in this repository, neither origin's copy nor a local one, so it has no commits to compare with it. Check Base Branch.`
+            : `Nothing to commit: no files changed, and there are no commits that ${params.baseBranch} doesn't already have.`,
           exitCode: 1,
         })
       }

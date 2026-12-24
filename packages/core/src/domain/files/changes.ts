@@ -306,7 +306,18 @@ export const repositoryChangeSummary = (
       .filter((file) => !file.folder)
       .slice(0, MAX_FILES_LISTED)
       .map(({ path, change }): ListedChange => ({ path: cutPath(path), change }))
-    const ahead = base === undefined ? 0 : yield* commitsAheadOfBase(folder, base)
+    const ahead =
+      base === undefined
+        ? 0
+        : yield* commitsAheadOfBase(folder, base).pipe(
+            Effect.mapError(
+              (error) =>
+                new RepositoryUnreadable({
+                  folder,
+                  message: `${error.command} failed${gitFailure(error)}`,
+                }),
+            ),
+          )
     return {
       files: listed.length - nested.length,
       counted,
