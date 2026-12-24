@@ -1,4 +1,3 @@
-import { Result, Function, SchemaAST, type Schema } from "effect"
 import {
   type Capability,
   ifClass,
@@ -14,6 +13,7 @@ import {
   SHOWN_SHARED_PROPS,
   shownPropsOf,
 } from "@runbooks/blocks-core/registry"
+import { Function, Result, Schema, SchemaAST, SchemaIssue } from "effect"
 import { SharedProps } from "./document.ts"
 import { provides } from "./graph.ts"
 
@@ -247,4 +247,51 @@ export function propKeys(schema: Schema.Top): ReadonlySet<string> | undefined {
     return false
   }
   return collect(SchemaAST.toEncoded(schema.ast)) ? keys : undefined
+}
+
+export const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
+
+export function writtenSchema({ props, writtenChecks }: AnyBlock): AnyBlock["props"] {
+  return writtenChecks === undefined ? props : props.check(...writtenChecks)
+}
+
+/**
+ * What a block's checks say of its props with one added that they don't say without it.
+ * Undefined where its cross checks can't run.
+ */
+export function refusalsOfAdding(
+  props: AnyBlock["props"],
+  input: Readonly<Record<string, unknown>>,
+  name: string,
+  value: unknown,
+): ReadonlyArray<string> | undefined {
+  const added = { ...input, [name]: value }
+  const fields = withoutCrossChecks(props)
+  if (fields !== props && Result.isFailure(Schema.decodeUnknownResult(fields)(added)))
+    return undefined
+  const problems = (candidate: unknown): ReadonlyArray<string> => {
+    const read = Schema.decodeUnknownResult(props)(candidate, { errors: "all" })
+    return Result.isFailure(read)
+      ? formatIssue(read.failure.issue).issues.map(({ message }) => message)
+      : []
+  }
+  const before = new Set(problems(input))
+  return problems(added).filter((problem) => !before.has(problem))
+}
+
+export const withoutCrossChecks = (props: AnyBlock["props"]): AnyBlock["props"] => {
+  const { ast } = props
+  return SchemaAST.isObjects(ast) && ast.checks !== undefined
+    ? Schema.make(
+        new SchemaAST.Objects(
+          ast.propertySignatures,
+          ast.indexSignatures,
+          ast.annotations,
+          undefined,
+          ast.encoding,
+          ast.context,
+          ast.encodingChecks,
+        ),
+      )
+    : props
 }

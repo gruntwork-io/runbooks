@@ -1,142 +1,43 @@
-import { createHash } from "node:crypto"
-import { posix } from "node:path"
-import { Option, Order, Predicate, Result, Schema, SchemaAST, SchemaIssue } from "effect"
-import { type Document, isMap, isScalar } from "yaml"
-import {
-  boilerplateFileIn,
-  longFieldNames,
-  longFieldNamesInFile,
-  oneValueOf,
-} from "../domain/boilerplate/formSpec.ts"
-import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
-import { keepWholeNumbers } from "../domain/boilerplate/goYaml.ts"
-import { nodeAt, parseYaml, writtenIn, yamlData } from "./yamlData.ts"
 import {
   BlockId,
   type Capability,
   ifClass,
   type IgnoredSetting,
-  MAX_REACH_ROLE_NAME,
-  MAX_REACH_ROLES,
   type NestedReference,
   type ReferenceValue,
   type RunbookFile,
   type RunbookPath,
   type RunbookTexts,
-  roleKey,
   type ShowCondition,
-  type Suggests,
 } from "@runbooks/blocks-core/contract"
-import { type Field, SUGGEST_PRINCIPAL, type Suggest, suggestOf } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
-  blocksOf,
-  lookupOf,
   outputDeclsOf,
   type Registry,
   type Resolved,
   resolveTag,
   scriptSourcesOf,
-  suggestsOf,
   templatedProps,
 } from "@runbooks/blocks-core/registry"
+import { Option, Order, Predicate, Result, Schema, SchemaIssue } from "effect"
+import { createHash } from "node:crypto"
+import { type Document, isMap, isScalar } from "yaml"
 import {
-  type BlockErrorCode,
-  byPlace,
-  type ConfigError,
-  type ConfigWarningCode,
-  MAX_BUILT_PER_SOURCE,
-  type Span,
-} from "./configError.ts"
-import {
-  type BlockNode,
-  type BoundBlock,
-  type DocumentHash,
-  type EnvFromEntry,
-  type FilledTemplate,
-  type FrontMatter,
-  type NodeName,
-  type WrittenInput,
-  type ParseResult,
-  type ReadableProps,
-  SharedProps,
-  valueSources,
-} from "./document.ts"
-import { ContentHash } from "./contentHash.ts"
-import { envNameProblem } from "./envName.ts"
-import {
-  blockIdOf,
-  envFromIdsOf,
-  envFromSuggestedBy,
-  idsAsWritten,
-  idTexts,
-  type NamedFile,
-  type OlderProp,
-  type PropUse,
-  formReader,
-  type ReadBlock,
-  type RunbookFacts,
-  type RunbookRead,
-  repositoryRead,
-  type ScriptProp,
-  strings,
-  suggestFromOf,
-  type Walked,
-  type Where,
-  whereOf,
-  type Written,
-  type YamlRead,
-} from "./facts.ts"
-import { error, type Finding, Findings, warning } from "./findings.ts"
-import { tickedTree } from "./ticks.ts"
-import type { TreeNode } from "./tree.ts"
-import {
-  type FileFact,
-  type FileText,
-  type NotText,
-  RUNBOOK_FILE_LIMITS,
-  type RunbookFileLimit,
-  type RunbookFolderRead,
-} from "./files.ts"
-import { folderWarnings } from "./folderWarnings.ts"
-import {
-  blockName,
-  provides,
-  referenceCapabilities,
-  referenceGraph,
-  type WrittenReference,
-} from "./graph.ts"
-import { said, saidInCode } from "../domain/boilerplate/said.ts"
-import { namedWord } from "../domain/exec/blockEnv.ts"
+  boilerplateFileIn,
+  longFieldNames,
+  longFieldNamesInFile,
+} from "../domain/boilerplate/formSpec.ts"
+import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
+import { keepWholeNumbers } from "../domain/boilerplate/goYaml.ts"
+import { said, saidPath } from "../domain/boilerplate/said.ts"
 import { bugInRunbooksError } from "../errors/bug.ts"
-import { refusals } from "./literalOnly.ts"
-import {
-  attributeValue,
-  expressionValue,
-  MAX_NESTING,
-  type MdxNode,
-  parseMdx,
-  type PropValue,
-  spanOf,
-  splitFrontMatter,
-  type TooSlow,
-} from "./mdx.ts"
-import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
-import { redactedUrl } from "../domain/boilerplate/redactedUrl.ts"
-import { saidPath } from "../domain/boilerplate/said.ts"
-import { markedOneLine, ONE_LINE_CHARACTER } from "./invisible.ts"
-import { cutText, withFullStop } from "../cut-text.ts"
-import { nearest } from "./nearest.ts"
-import { noListOf, parentsIn, splitParents } from "./suggestParents.ts"
-import { prefillOf } from "./suggestFrom.ts"
-import { nameTooLong } from "./nameLimit.ts"
 import {
   childrenPropOf,
   classTakes,
   credentialPropOf,
+  formatIssue,
   hasFields,
   isShared,
-  isSignIn,
   needsId,
   onlyShows,
   propKeys,
@@ -149,19 +50,102 @@ import {
   targetListsOf,
   type TaskProp,
   taskPropsOf,
-  wantsPageRepository,
+  withoutCrossChecks,
   writtenProps,
+  writtenSchema,
 } from "./blockProps.ts"
+import { runChecks } from "./checks.ts"
+import { type BlockErrorCode, byPlace, type ConfigError, type Span } from "./configError.ts"
+import { ContentHash } from "./contentHash.ts"
+import {
+  type BlockNode,
+  type BoundBlock,
+  type DocumentHash,
+  type EnvFromEntry,
+  type FilledTemplate,
+  type FrontMatter,
+  type NodeName,
+  type ParseResult,
+  type ReadableProps,
+  SharedProps,
+  type WrittenInput,
+} from "./document.ts"
+import {
+  andList,
+  blockIdOf,
+  entryText,
+  formReader,
+  idsAsWritten,
+  idTexts,
+  inRepository,
+  LINE_ONE,
+  literalOf,
+  type NamedFile,
+  namedFileLocation,
+  type OlderProp,
+  onlyProvider,
+  placeOf,
+  pointSpan,
+  type PropUse,
+  type ReadBlock,
+  repeatedIds,
+  repositoryRead,
+  type RunbookFacts,
+  type RunbookRead,
+  type ScriptProp,
+  type ScriptTexts,
+  strings,
+  suggestFromOf,
+  type Walked,
+  type Where,
+  type Written,
+  type YamlRead,
+} from "./facts.ts"
+import {
+  type FileFact,
+  type FileText,
+  type NotText,
+  RUNBOOK_FILE_LIMITS,
+  type RunbookFileLimit,
+  type RunbookFolderRead,
+} from "./files.ts"
+import { error, Findings, warning } from "./findings.ts"
+import {
+  blockName,
+  provides,
+  referenceCapabilities,
+  referenceGraph,
+  type WrittenReference,
+} from "./graph.ts"
+import { markedOneLine } from "./invisible.ts"
+import { refusals } from "./literalOnly.ts"
+import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
+import {
+  attributeValue,
+  expressionValue,
+  MAX_NESTING,
+  type MdxNode,
+  parseMdx,
+  type PropValue,
+  spanOf,
+  splitFrontMatter,
+  type TooSlow,
+} from "./mdx.ts"
+import { nameTooLong } from "./nameLimit.ts"
+import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
-import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
+import { prefillOf } from "./suggestFrom.ts"
+import { parentsIn, splitParents } from "./suggestParents.ts"
 import {
   distinctOutputs,
   referencesIn,
-  rootReads,
   type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
+import { tickedTree } from "./ticks.ts"
+import { type TreeNode } from "./tree.ts"
 import { holdsAction, references as mentionsIn, SHOWN_POLICY, templateOf } from "./valueTemplate.ts"
+import { nodeAt, parseYaml, writtenIn, yamlData } from "./yamlData.ts"
 
 export interface ParseOptions {
   readonly file: string
@@ -206,41 +190,17 @@ export function startParse(
 const FURTHER_ROUNDS = 16
 
 export { isShownShared, onlyShows, writtenProps, type WrittenProp } from "./blockProps.ts"
+export { namedFileLocation, pointSpan } from "./facts.ts"
 
 const toHash = Schema.decodeSync(ContentHash)
 
-const idSuggestion = (prop: string, id: string | undefined): string | undefined =>
-  id === undefined || said(id) !== id ? undefined : `${prop}="${id}"`
-
-const saidList = (names: ReadonlyArray<string>): string => namedWord(names.join(", "), 400)
-
 const lineIn = (text: string, offset: number): number => text.slice(0, offset).split("\n").length
-
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
-
-interface ScriptTexts {
-  readonly named: NamedFile
-  readonly texts: RunbookTexts
-}
 
 interface Further {
   readonly name: (texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   readonly at: Omit<NamedFile, "path" | "prop">
   asked: number
   done: boolean
-}
-
-/** The first field of each name a form sees: its own, then those of its `inputsId`, the last first. `whole` says no name is missing from it. */
-interface FieldsSeen {
-  readonly byName: ReadonlyMap<string, Field>
-  readonly whole: boolean
-}
-
-interface Sensitivity {
-  readonly formOf: (block: ReadBlock) => FormAt
-  readonly outputSensitive: (block: BlockId, key: string) => boolean
-  readonly anyOutputSensitive: () => boolean
-  readonly namesUnsure: (block: ReadBlock) => boolean
 }
 
 class Parse {
@@ -1642,63 +1602,11 @@ class Parse {
   }
 }
 
-function onlyProvider(
-  read: RunbookRead,
-  capability: Capability,
-  except: number,
-  prop: string,
-): string | undefined {
-  const [only, ...more] = suggested(read, capability, except)
-  return more.length === 0 ? idSuggestion(prop, only?.idAsWritten) : undefined
-}
-
-function suggested(
-  { blocks }: RunbookRead,
-  capability: Capability,
-  except: number,
-): ReadonlyArray<Walked> {
-  const providers = blocks.flatMap(({ node }) =>
-    node.index !== except && provides(node.block, capability) ? [node] : [],
-  )
-  if (capability !== "repository") return providers
-  const listed = providers.filter(
-    ({ block, readable }) =>
-      readable === undefined ||
-      ifClass(block, "task")?.repository?.listed?.(readable.props) !== false,
-  )
-  return listed.length > 0 ? listed : providers
-}
-
-function propNaming(
-  read: RunbookRead,
-  block: AnyBlock,
-  written: ReadonlyMap<string, Written>,
-  value: PropValue,
-  except: number,
-): readonly [prop: string, suggestion: string] | undefined {
-  const id = typeof value === "string" ? blockIdOf(value) : Option.none<BlockId>()
-  const named = Option.isSome(id)
-    ? read.blocks.find(({ node }) => node.id === id.value && node.index !== except)?.node
-    : undefined
-  if (named === undefined) return undefined
-  const props = referenceCapabilities(block).filter(([prop, capability]) => {
-    if (written.has(prop) || !provides(named.block, capability)) return false
-    if (capability !== "repository" || !wantsPageRepository(block)) return true
-    const [first, ...others] = suggested(read, capability, except)
-    return first === named && others.length === 0
-  })
-  const [only, ...more] = props
-  if (only === undefined || more.length > 0) return undefined
-  const suggestion = idSuggestion(only[0], named.idAsWritten)
-  return suggestion === undefined ? undefined : [only[0], suggestion]
-}
-
 interface TemplateFiles {
   readonly named: NamedFile
   readonly texts: ReadonlyArray<FileText>
 }
 
-/** What the files step has found so far. */
 interface Reading {
   readonly runbook: string
   readonly findings: Findings
@@ -1710,7 +1618,6 @@ interface Reading {
   readonly templateFiles: TemplateFiles[]
 }
 
-/** Reads the files the blocks name, in the order they were named. */
 function readFiles(
   runbook: string,
   walked: ReadonlyArray<ReadBlock | undefined>,
@@ -1872,825 +1779,6 @@ function ignoredSettingsOf(
   )
 }
 
-function* envNameConflicts({ blocks, edges }: RunbookFacts): Generator<Finding> {
-  const byIndex = new Map(blocks.map(({ node }) => [node.index, node]))
-  const envNamesOf = ({ block }: Walked) => ifClass(block, "credential")?.envNames ?? []
-  for (const { node: reader } of blocks) {
-    const sources = edges.flatMap((edge) => {
-      const target = byIndex.get(edge.to)
-      return edge.from === reader.index &&
-        edge.source._tag === "Prop" &&
-        edge.source.capability === "env" &&
-        target !== undefined
-        ? [{ target, names: envNamesOf(target), span: edge.span }]
-        : []
-    })
-    for (const [position, later] of sources.entries()) {
-      for (const earlier of sources.slice(0, position)) {
-        const shared = later.names.filter((name) => earlier.names.includes(name))
-        if (shared.length === 0) continue
-        yield warning(
-          "envConflict",
-          `\`envFrom\` on ${blockName(reader)} names ${blockName(earlier.target)} and ${blockName(later.target)}, which both declare ${shared.join(", ")}. A run gets ${shared.length === 1 ? "it" : "them"} from ${blockName(later.target)}, the later one.`,
-          later.span,
-          {
-            tag: reader.tag,
-            ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-          },
-          "envFrom",
-        )
-      }
-    }
-  }
-}
-
-function* unnamedGitCredentials(
-  { blocks, edges }: RunbookFacts,
-  errored: ReadonlySet<number>,
-): Generator<Finding> {
-  const nodes = blocks.map((read) => read.node)
-  const [signIn, ...others] = nodes.filter(({ block }) => provides(block, "git-credential"))
-  if (signIn?.idAsWritten === undefined || others.length > 0) return
-  const id = said(signIn.idAsWritten)
-  const named = new Set(
-    edges.flatMap(({ from, source }) =>
-      source._tag === "Prop" && source.capability === "git-credential" ? [from] : [],
-    ),
-  )
-  for (const reader of nodes) {
-    const prop = credentialPropOf(reader.block)
-    if (prop === undefined || named.has(reader.index) || errored.has(reader.index)) continue
-    const loses = `${lookupOf(reader.block) === undefined ? "" : "the block's form lists nothing from the git host, and "}its run uses a token only from its variables`
-    yield warning(
-      "unnamedGitCredential",
-      `${blockName(reader)} names no git credential, and the runbook has one, ${blockName(signIn)}. Without \`${prop}\`, ${loses}. Add ${prop}="${id}" to name it; the block then waits for it to sign in.`,
-      reader.span,
-      {
-        tag: reader.tag,
-        ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-      },
-      prop,
-    )
-  }
-}
-
-function* unnamedRepositories(
-  facts: RunbookFacts,
-  errored: ReadonlySet<number>,
-): Generator<Finding> {
-  const reads = facts.blocks
-  if (!reads.some(({ node }) => provides(node.block, "repository"))) return
-  const naming = new Set(
-    facts.edges.flatMap(({ from, source }) =>
-      source._tag === "Prop" && source.capability === "repository" ? [from] : [],
-    ),
-  )
-  for (const read of reads) {
-    const reader = read.node
-    const within = repoFilesIn(read, facts.scriptFiles)
-    const prop = referenceCapabilities(reader.block).find(
-      ([, gives]) => gives === "repository",
-    )?.[0]
-    if (within === undefined || prop === undefined || naming.has(reader.index)) continue
-    if (errored.has(reader.index)) continue
-    const add = onlyProvider(facts, "repository", reader.index, prop)
-    yield warning(
-      "unnamedRepository",
-      `${blockName(reader)} reads $REPO_FILES${within}, which is set only in a block that names a repository. This one names none, so it is unset. Add ${
-        add ?? `\`${prop}\`, with the id of the block that gives the repository`
-      }: the script then starts in that repository's folder, which $REPO_FILES names.`,
-      reader.span,
-      whereOf(reader),
-      prop,
-    )
-  }
-}
-
-function* sourcesOutsideRunbook({ file, blocks, texts }: RunbookFacts): Generator<Finding> {
-  for (const { node: walked } of blocks) {
-    const { readable, index } = walked
-    const task = ifClass(walked.block, "task")
-    if (task?.sourceFolders === undefined || readable === undefined) continue
-    for (const source of task.sourceFolders(readable.props, texts.get(index) ?? new Map())) {
-      const from = repositoryRead(blocks, source.folder)
-      const why =
-        from === undefined
-          ? source.elsewhere &&
-            outsideRunbook(source.elsewhere.is, source.instead, source.elsewhere.where)
-          : inRepository(from, source.instead)
-      if (why === undefined) continue
-      yield error(
-        "badFile",
-        `${source.of} comes from ${saidPath(redactedUrl(source.folder))}, ${why}`,
-        pointSpan(source.line, source.column),
-        {
-          index,
-          block: whereOf(walked),
-          file: namedFileLocation(file, source.file),
-        },
-      )
-    }
-  }
-}
-
-function* unlistedTargets({ blocks, edges, targetLists }: RunbookFacts): Generator<Finding> {
-  // Unlike `byId`, this keeps the last block of an id.
-  const lastById = new Map(blocks.map(({ node }) => [node.id, node]))
-  for (const { node: reader, written } of blocks) {
-    const where = { index: reader.index, block: whereOf(reader), prop: "envFrom" }
-    const span = written.get("envFrom")?.span ?? reader.span
-    for (const { id, needs } of reader.shared.envFrom ?? []) {
-      const source = lastById.get(id)
-      if (needs === undefined || source === undefined) continue
-      const read = edges.some(
-        (edge) =>
-          edge.from === reader.index &&
-          edge.to === source.index &&
-          edge.source._tag === "Prop" &&
-          edge.source.capability === "env",
-      )
-      if (!read) continue
-      const names = `\`envFrom\` on ${blockName(reader)} names`
-      const reach = reachOf(source.block)
-      if (reach === undefined) {
-        const kinds = targetLists.map(({ tag, list }) => `<${tag}>'s \`${list}\``)
-        yield error(
-          "badProp",
-          `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, which has no list of its own to name from. Only a sign-in block with one has: ${kinds.join(", ")}. Name ${blockName(source)} by its id alone.`,
-          span,
-          where,
-        )
-        continue
-      }
-      if (reach.prop !== needs.list) {
-        yield error(
-          "badProp",
-          `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, whose list is \`${reach.prop}\`.`,
-          span,
-          { ...where, suggestion: reach.prop },
-        )
-        continue
-      }
-      if (source.readable === undefined || source.readable.without.has(reach.prop)) continue
-      const listed = reach.roles(source.readable.props).map(({ role }) => role)
-      for (const name of needs.names) {
-        if (listed.some((role) => roleKey(role) === roleKey(name))) continue
-        const suggestion = nearest(name, listed)
-        yield error(
-          "unknownRole",
-          `${names} "${said(name)}" in \`${reach.prop}\`, ${
-            listed.length === 0
-              ? `but ${blockName(source)} has no \`${reach.prop}\`. List it there first.`
-              : `which ${blockName(source)} doesn't list. It lists: ${saidList(listed)}.`
-          }`,
-          span,
-          { ...where, ...(suggestion === undefined ? {} : { suggestion }) },
-        )
-      }
-    }
-  }
-}
-
-function* unknownFields(
-  { blocks, byId, fieldsOf }: RunbookFacts,
-  errored: ReadonlySet<number>,
-): Generator<Finding> {
-  const known = new Map<number, ReadonlySet<string> | undefined>()
-  const namesOf = (block: ReadBlock | undefined): ReadonlySet<string> | undefined => {
-    if (block === undefined) return undefined
-    const { index } = block.node
-    if (!known.has(index)) {
-      const fields = errored.has(index) ? undefined : fieldsOf(block)
-      known.set(index, fields === undefined ? undefined : new Set(fields.map(({ name }) => name)))
-    }
-    return known.get(index)
-  }
-  for (const { node: reader, written } of blocks) {
-    const at = written.get("env")?.span
-    const mentions = Object.entries(reader.shared.env ?? {}).flatMap(([variable, value]) =>
-      mentionsIn(templateOf(value, SHOWN_POLICY)).flatMap(({ reference }) =>
-        reference._tag === "Input" ? [{ variable, path: reference.path.join(".") }] : [],
-      ),
-    )
-    if (at === undefined || mentions.length === 0) continue
-    const fields = valueSources(reader, reader, (id) => byId.get(id)?.node).map((source) =>
-      namesOf(source === undefined ? undefined : blocks[source.index]),
-    )
-    if (fields.includes(undefined)) continue
-    const forms = [...new Set(fields)].filter((names) => names !== undefined)
-    const where = {
-      tag: reader.tag,
-      ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-    }
-    const warned = new Set<string>()
-    for (const { variable, path } of mentions) {
-      const [field = path] = path.split(".")
-      if (forms.some((names) => names.has(field)) || warned.has(`${variable}.${field}`)) continue
-      warned.add(`${variable}.${field}`)
-      yield warning(
-        "unknownField",
-        `\`${said(variable)}\` in \`env\` reads \`{{ .inputs.${said(path)} }}\`, but no form ${blockName(reader)} reads has a field \`${said(field)}\`, so its run fails before it starts. Name the form that has it in \`inputsId\`, or write the field's name as that form does.`,
-        at,
-        where,
-        "env",
-        () =>
-          nearest(
-            field,
-            forms.flatMap((names) => [...names]),
-          ),
-      )
-    }
-  }
-}
-
-function sensitivityOf({ byId, unread, fieldsOf }: RunbookFacts): Sensitivity {
-  const forms = new Map<number, FormAt>()
-  const formOf = (block: ReadBlock): FormAt => {
-    const walked = block.node
-    const known = forms.get(walked.index)
-    if (known !== undefined) return known
-    const form: FormAt = {
-      index: walked.index,
-      fields: fieldsOf(block) ?? [],
-      inherits: ifClass(walked.block, "task")?.inheritsFields === true,
-      reads: () =>
-        (walked.shared.inputsId ?? []).flatMap((id) => {
-          const named = byId.get(id)
-          return named === undefined ? [] : [formOf(named)]
-        }),
-    }
-    forms.set(walked.index, form)
-    return form
-  }
-  const outputSensitive = (block: BlockId, key: string): boolean => {
-    const named = byId.get(block)
-    const target = named?.node
-    if (named === undefined || target?.props === undefined) return false
-    const decl = Object.entries(outputDeclsOf(target.block, target.props)).find(
-      ([name]) => name === key,
-    )?.[1]
-    if (decl === undefined) return false
-    return "sensitive" in decl
-      ? decl.sensitive
-      : fieldSensitive(formOf(named), decl.field, outputSensitive)
-  }
-  const anyOutputSensitive = (): boolean =>
-    [...byId].some(
-      ([id, { node }]) =>
-        node.props !== undefined &&
-        Object.keys(outputDeclsOf(node.block, node.props)).some((key) => outputSensitive(id, key)),
-    )
-  // Whether a file left unread, or a form `inputsId` names that can't be read, leaves open what a
-  // name reads.
-  const namesUnsure = ({ node: { index, shared }, wrongShared }: ReadBlock): boolean =>
-    unread.has(index) ||
-    wrongShared.has("inputsId") ||
-    (shared.inputsId ?? []).some((id) => {
-      const named = byId.get(id)
-      return (
-        named === undefined ||
-        !provides(named.node.block, "values") ||
-        fieldsOf(named) === undefined
-      )
-    })
-  return { formOf, outputSensitive, anyOutputSensitive, namesUnsure }
-}
-
-function* sensitiveNames(facts: RunbookFacts, errored: ReadonlySet<number>): Generator<Finding> {
-  const { blocks, texts } = facts
-  const { formOf, outputSensitive, anyOutputSensitive, namesUnsure } = sensitivityOf(facts)
-  const found = blocks.flatMap((read) => {
-    const { node: reader, written } = read
-    const { props } = reader
-    const task = ifClass(reader.block, "task")
-    if (
-      task?.writtenNames === undefined ||
-      props === undefined ||
-      (errored.has(reader.index) && namesUnsure(read))
-    )
-      return []
-    const form = formOf(read)
-    const refused = refusedName(
-      task.writtenNames(props, texts.get(reader.index) ?? new Map()),
-      (source) =>
-        source._tag === "Input"
-          ? fieldSensitive(form, source.name, outputSensitive)
-          : outputSensitive(source.block, source.key),
-      () => anyFieldSensitive(form, outputSensitive) || anyOutputSensitive(),
-    )
-    return refused === undefined ? [] : [{ reader, written, ...refused }]
-  })
-  for (const { reader, written, prop, message } of found) {
-    yield error("badProp", message, written.get(prop)?.span ?? reader.span, {
-      index: reader.index,
-      block: {
-        tag: reader.tag,
-        ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-      },
-      prop,
-    })
-  }
-}
-
-function* suggestions(facts: RunbookFacts, errored: ReadonlySet<number>): Generator<Finding> {
-  const { registry, byId, fieldsOf, blocks: reads } = facts
-  const { formOf, outputSensitive } = sensitivityOf(facts)
-  const ids = reads.flatMap(({ node }) =>
-    node.idAsWritten === undefined ? [] : [node.idAsWritten],
-  )
-  for (const read of reads) {
-    const reader = read.node
-    const written = suggestFromOf(read)
-    const listed = reader.shared.suggestFrom ?? []
-    const named = [...new Set(listed)]
-    const sound = !errored.has(reader.index)
-    const fields = fieldsOf(read)
-    const suggesting = (fields ?? []).flatMap((field) => {
-      const suggest = suggestOf(field)
-      return suggest === undefined ? [] : [{ field, suggest }]
-    })
-    const where = {
-      tag: reader.tag,
-      ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-    }
-    const span = written?.span ?? reader.span
-    const detail = {
-      block: where,
-      index: reader.index,
-      ...(written === undefined ? {} : { prop: "suggestFrom" }),
-    }
-    const asWritten = idsAsWritten(written)
-    const providers = new Map<string, Walked>()
-    const suggestsOfProvider = new Map<string, Suggests>()
-    const signsIn = new Set<string>()
-    const repeated = named.filter((id) => listed.indexOf(id) !== listed.lastIndexOf(id))
-    if (repeated.length > 0)
-      yield error(
-        "badProp",
-        `\`suggestFrom\` on ${blockName(reader)} names ${repeatedIds(repeated, asWritten)} more than once. Name each block once.`,
-        span,
-        detail,
-      )
-    for (const id of named) {
-      const target = byId.get(id)?.node
-      const shown = said(asWritten.get(id) ?? id)
-      if (target === undefined) {
-        yield error(
-          "missingReference",
-          `\`suggestFrom\` on ${blockName(reader)} names "${shown}", and no block has that id.`,
-          span,
-          { ...detail, suggestion: () => nearest(asWritten.get(id) ?? id, ids) },
-        )
-        continue
-      }
-      const signIn = ifClass(target.block, "credential")
-      if (signIn !== undefined) signsIn.add(signIn.provider)
-      if (signIn?.suggests === undefined) {
-        yield error(
-          "badProp",
-          `\`suggestFrom\` on ${blockName(reader)} names ${blockName(target)}, which ${signIn === undefined ? "is not a sign-in block" : "offers nothing for a form to suggest"}. A form can suggest from: ${suggestingKinds(registry)}.`,
-          span,
-          detail,
-        )
-        continue
-      }
-      const { provider } = signIn
-      const earlier = providers.get(provider)
-      if (earlier !== undefined) {
-        yield error(
-          "badProp",
-          `\`suggestFrom\` on ${blockName(reader)} names ${blockName(earlier)} and ${blockName(target)}, which both sign in to ${said(provider)}. Name one block for each provider.`,
-          span,
-          detail,
-        )
-        continue
-      }
-      providers.set(provider, target)
-      const suggests = target.props === undefined ? undefined : suggestsOf(signIn, target.props)
-      if (suggests !== undefined) suggestsOfProvider.set(provider, suggests)
-    }
-    // A block with an error may have fields that weren't read.
-    if (sound && fields !== undefined && named.length > 0 && suggesting.length === 0)
-      yield warning(
-        "ignoredSetting",
-        `\`suggestFrom\` on ${blockName(reader)} does nothing: none of the block's fields has an \`x-suggest\`. Remove it, or add an \`x-suggest\` to a field.`,
-        span,
-        where,
-        "suggestFrom",
-      )
-    let seen: FieldsSeen | undefined
-    for (const { field, suggest } of suggesting) {
-      const list = `${said(suggest.provider)}/${said(suggest.list)}`
-      const subject = `the field "${said(field.name)}" suggests from "${list}" in its \`x-suggest\``
-      const parent = suggest.parent === undefined ? undefined : oneValueOf(suggest.parent)
-      const name = parent?._tag === "Input" ? parent.path[0] : undefined
-      let above: Field | undefined
-      if (name !== undefined) {
-        const { byName, whole } = (seen ??= fieldsSeen(read, facts, errored))
-        above = byName.get(name)
-        if (above === undefined && whole) {
-          yield error(
-            "badProp",
-            `${subject}, with a \`parent\` that reads "${said(name)}", but no field of this form, or of the forms it reads, has that name.`,
-            span,
-            { ...detail, suggestion: () => nearest(name, [...byName.keys()]) },
-          )
-          continue
-        }
-      }
-      if (!signsIn.has(suggest.provider)) {
-        if (!sound) continue
-        yield warning(
-          "ignoredSetting",
-          `${subject}, but ${written === undefined ? "the block has no `suggestFrom`" : `\`suggestFrom\` names no ${said(suggest.provider)} sign-in block`}, so the field has no suggestions.`,
-          span,
-          where,
-          written === undefined ? undefined : "suggestFrom",
-        )
-        continue
-      }
-      const suggests = suggestsOfProvider.get(suggest.provider)
-      if (suggests === undefined) continue
-      const problem = suggestProblem(subject, suggest, suggests, () => {
-        if (parent === undefined) return undefined
-        const sensitive =
-          parent._tag === "Input"
-            ? fieldSensitive(formOf(read), parent.path[0] ?? "", outputSensitive)
-            : outputSensitive(parent.block, parent.key)
-        return sensitive ? suggest.parent : undefined
-      })
-      if (problem !== undefined)
-        yield error("badProp", problem.message, span, {
-          ...detail,
-          ...(problem.suggestion === undefined ? {} : { suggestion: problem.suggestion }),
-        })
-      const noList = problem === undefined ? noListOf(suggest, suggests, above) : undefined
-      if (noList !== undefined)
-        yield warning("ignoredSetting", `${subject}, ${noList}.`, span, where, "suggestFrom")
-    }
-  }
-}
-
-function fieldsSeen(
-  reader: ReadBlock,
-  { byId, fieldsOf }: RunbookFacts,
-  errored: ReadonlySet<number>,
-): FieldsSeen {
-  const byName = new Map<string, Field>()
-  const later = [...new Set(reader.node.shared.inputsId)].reverse().map((id) => byId.get(id))
-  for (const form of [reader, ...later]) {
-    const fields = form === undefined ? undefined : fieldsOf(form)
-    for (const field of fields ?? []) if (!byName.has(field.name)) byName.set(field.name, field)
-    // A field that wasn't read may hide one of a form further on, so the search ends here.
-    if (form === undefined || fields === undefined || errored.has(form.node.index))
-      return { byName, whole: false }
-  }
-  return { byName, whole: true }
-}
-
-function suggestProblem(
-  subject: string,
-  suggest: Suggest,
-  suggests: Suggests,
-  sensitiveParent: () => string | undefined,
-): { readonly message: string; readonly suggestion?: string } | undefined {
-  const { provider, list: named } = suggest
-  const list = said(`${provider}/${named}`)
-  const principal = named === SUGGEST_PRINCIPAL
-  const declared = Object.hasOwn(suggests.lists, named) ? suggests.lists[named] : undefined
-  if (principal ? suggests.principal === undefined : declared === undefined) {
-    const offered = [
-      ...Object.keys(suggests.lists),
-      ...(suggests.principal === undefined ? [] : [SUGGEST_PRINCIPAL]),
-    ]
-    const near = nearest(named, offered)
-    return {
-      message: `${subject}, but the ${said(provider)} sign-in block offers no such list. It offers: ${offered.map((offer) => `"${said(provider)}/${offer}"`).join(", ")}.`,
-      ...(near === undefined ? {} : { suggestion: `${provider}/${near}` }),
-    }
-  }
-  if (suggest.parent !== undefined && declared !== undefined) {
-    const above = declared.under === undefined ? undefined : suggests.lists[declared.under]
-    if (declared.under === undefined)
-      return {
-        message: `${subject}, with a \`parent\`, but "${list}" is a top-level list, which takes none. Remove \`parent\`.`,
-      }
-    if (declared.from === "choices" && above?.from === "targets")
-      return {
-        message: `${subject}, with a \`parent\`, but "${list}" is read under the sign-in's current ${said(declared.under)}, so it takes none. Remove \`parent\`.`,
-      }
-  }
-  const sensitive = sensitiveParent()
-  if (sensitive !== undefined)
-    return {
-      message: `${subject}, with a \`parent\` that reads \`${saidInCode(sensitive)}\`, which is sensitive: a sensitive value can't pick what a list suggests.`,
-    }
-  if (suggest.prefill === "current" && declared !== undefined) {
-    if (declared.current === undefined)
-      return {
-        message: `${subject}, with \`prefill: current\`, but the sign-in has no current item of "${list}" to start the field with. Remove \`prefill\`.`,
-      }
-    if (suggest.value === "name" && declared.current.name === undefined)
-      return {
-        message: `${subject}, with \`prefill: current\` and \`value: name\`, but the sign-in has the current id of "${list}" and no name. Write \`value: id\`.`,
-      }
-  }
-  return undefined
-}
-
-function suggestingKinds(registry: Registry): string {
-  return [
-    ...new Set(
-      Object.keys(registry)
-        .flatMap((tag) => blocksOf(registry, tag))
-        .flatMap((candidate) =>
-          ifClass(candidate, "credential")?.suggests !== undefined ? [`<${candidate.name}>`] : [],
-        ),
-    ),
-  ].join(", ")
-}
-
-function* unusedSignIns(
-  { blocks: reads, taskProps }: RunbookFacts,
-  errored: ReadonlySet<number>,
-): Generator<Finding> {
-  const nodes = reads.map((read) => read.node)
-  const suggesting = reads.flatMap((read) => [...idsAsWritten(suggestFromOf(read)).keys()])
-  const named = new Set([...reads.flatMap((read) => envFromIdsOf(read, taskProps)), ...suggesting])
-  const others = new Set(
-    nodes.flatMap(({ block, id }) => (!isSignIn(block) && id !== undefined ? [id] : [])),
-  )
-  const scripts = reads.filter((read) => {
-    const { block, props, index } = read.node
-    return (
-      !errored.has(index) &&
-      props !== undefined &&
-      scriptSourcesOf(block, props).length > 0 &&
-      envFromIdsOf(read, taskProps).every((id) => others.has(id))
-    )
-  })
-  for (const signIn of nodes) {
-    if (
-      !isSignIn(signIn.block) ||
-      (signIn.id !== undefined && named.has(signIn.id)) ||
-      errored.has(signIn.index)
-    )
-      continue
-    const [first, ...more] = scripts
-      .filter(
-        (script) =>
-          script.node.index > signIn.index &&
-          (signIn.id === undefined || !envFromSuggestedBy(script).has(signIn.id)),
-      )
-      .map((script) => script.node)
-    if (first === undefined) continue
-    const after =
-      more.length === 0
-        ? `${blockName(first)} runs`
-        : `${blockName(first)} and ${more.length} more after it run`
-    yield warning(
-      "unusedSignIn",
-      `No block names ${blockName(signIn)}, so its credentials reach no script: ${after} with your machine's logins, without this sign-in's variables. To run a script with these credentials, add envFrom={["${said(signIn.idAsWritten ?? "")}"]} to its block.`,
-      signIn.span,
-      whereOf(signIn),
-      undefined,
-    )
-  }
-}
-
-function* folderChecks({ blocks, folder }: RunbookFacts): Generator<Finding> {
-  if (folder === undefined) return
-  for (const message of folderWarnings(folder, blocks.some(readsCopy)))
-    yield warning("notCopied", message, LINE_ONE, undefined, undefined)
-}
-
-function writtenSchema({ props, writtenChecks }: AnyBlock): AnyBlock["props"] {
-  return writtenChecks === undefined ? props : props.check(...writtenChecks)
-}
-
-function* unknownProps({ blocks }: RunbookFacts): Generator<Finding> {
-  for (const { node, written, uses, input } of blocks) {
-    const { block, tag, index } = node
-    for (const [key, prop] of written) {
-      const use = uses.get(key)
-      if (use?._tag === "OfChildren") {
-        const from =
-          block.children.kind === "yaml"
-            ? "its YAML only in a ```yaml code fence"
-            : `its \`${key}\` only from a code fence`
-        yield warning(
-          "unknownProp",
-          `<${tag}> takes ${from} inside it, so the \`${key}\` prop is ignored.`,
-          prop.span,
-          whereOf(node),
-          key,
-        )
-      } else if (use?._tag === "Unknown") {
-        const { near } = use
-        yield warning(
-          "unknownProp",
-          `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
-          prop.span,
-          whereOf(node),
-          key,
-          (read) => {
-            const naming = propNaming(read, block, written, prop.value, index)
-            if (naming === undefined) return near
-            const [name, suggestion] = naming
-            const objections = refusalsOfAdding(writtenSchema(block), input, name, prop.value)
-            if (objections === undefined) return near
-            return objections.length === 0
-              ? suggestion
-              : {
-                  instead: withFullStop(
-                    `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
-                  ),
-                }
-          },
-        )
-      }
-    }
-  }
-}
-
-/** Each warning that an older prop still works, but for those the graph refused the prop of. */
-function* olderProps({ blocks, refusedOlder }: RunbookFacts): Generator<Finding> {
-  const still = (message: string, { node }: ReadBlock, key: string, { span }: Written) =>
-    refusedOlder.has(placeOf(key, span))
-      ? []
-      : [warning("deprecatedProp", message, span, whereOf(node), key)]
-  for (const block of blocks) {
-    const older = [...block.written].flatMap(([key, at]) => {
-      const use = block.uses.get(key)
-      return use?._tag === "OlderCredential" || use?._tag === "OlderSource"
-        ? [{ use, key, at }]
-        : []
-    })
-    const alias = older.filter(({ use }) => use._tag === "OlderCredential").at(-1)
-    const prop = credentialPropOf(block.node.block)
-    const id = alias?.at.value
-    if (alias !== undefined && typeof id === "string" && Option.isSome(blockIdOf(id)))
-      yield* still(
-        `\`${alias.key}\` still works as \`${prop}\`, its generic name: ${prop}="${said(id)}" names the same block.`,
-        block,
-        alias.key,
-        alias.at,
-      )
-    yield* olderSources(
-      block,
-      older.flatMap(({ use, at }) => (use._tag === "OlderSource" ? [{ prop: use.prop, at }] : [])),
-      still,
-    )
-  }
-}
-
-/** The older props that \`envFrom\` replaces, each with the whole \`envFrom\` to write. */
-function* olderSources(
-  block: ReadBlock,
-  sources: ReadonlyArray<OlderProp>,
-  still: (message: string, block: ReadBlock, key: string, at: Written) => ReadonlyArray<Finding>,
-): Generator<Finding> {
-  const { node, written, uses, wrongShared } = block
-  // A moved list has its own error, which says what to write.
-  const moved = [...written].filter(([key]) => uses.get(key)?._tag === "MovedList").at(-1)
-  if (wrongShared.has("envFrom") || (moved !== undefined && strings(moved[1].value).length > 0))
-    return
-  const asWritten = new Map(idsAsWritten(written.get("envFrom")))
-  const read = sources.flatMap(({ prop, at }) => {
-    const named = at.value
-    if (typeof named !== "string") return []
-    const id = blockIdOf(named)
-    if (Option.isNone(id)) return []
-    if (!asWritten.has(id.value)) asWritten.set(id.value, named)
-    return [{ prop, at }]
-  })
-  const replacement = `envFrom={[${(node.shared.envFrom ?? []).map(({ id, needs }) => entryText(`"${said(asWritten.get(id) ?? id)}"`, cutNames(needs))).join(", ")}]}`
-  const replaced = [
-    ...(uses.get("envFrom")?._tag === "Shared" ? ["envFrom"] : []),
-    ...read.map(({ prop }) => prop.name),
-  ].map((key) => `\`${key}\``)
-  const inPlaceOf = replaced.length > 1 ? `, in place of ${andList(replaced)},` : ""
-  for (const {
-    prop: { name: key, newer },
-    at,
-  } of read) {
-    const works =
-      newer !== undefined
-        ? `\`${key}\` still works as \`${newer}\`, its generic name, and \`envFrom\` replaces both`
-        : `\`${key}\` still works, and \`envFrom\` replaces it`
-    yield* still(`${works}: ${replacement}${inPlaceOf} passes the same variables.`, block, key, at)
-  }
-}
-
-function* builtFirst(
-  code: ConfigWarningCode,
-  { first, more }: Reads<ScriptReference>,
-  warn: (reference: ScriptReference) => Finding,
-): Generator<Finding> {
-  for (const reference of first) yield warn(reference)
-  if (more > 0) yield { _tag: "Unbuilt", code, count: more }
-}
-
-/** The \`{{ }}\` references in the scripts written in props, then in the script files. */
-function* referencesInScripts({ file, blocks, scriptFiles }: RunbookFacts): Generator<Finding> {
-  for (const { node, scriptProps } of blocks) {
-    const where = whereOf(node)
-    for (const { prop, text, span } of scriptProps)
-      yield* builtFirst(
-        "referenceInScript",
-        firstReads(distinctReferences(scriptReferences(text))),
-        (reference) =>
-          warning("referenceInScript", referenceInScript(where, reference), span, where, prop),
-      )
-  }
-  // A script file several blocks name is read once, and the warnings the files get have one limit.
-  const scanned = new Map<string, Reads<ScriptReference>>()
-  let built = 0
-  for (const { named, texts } of scriptFiles)
-    for (const [relative, text] of texts) {
-      const reads = scanned.get(relative) ?? firstReads(scriptReferences(text))
-      const first = reads.first.slice(0, Math.max(0, MAX_BUILT_PER_SOURCE - built))
-      built += first.length
-      scanned.set(
-        relative,
-        built < MAX_BUILT_PER_SOURCE ? reads : { first: [], more: reads.more + reads.first.length },
-      )
-      const own = { first, more: reads.more + reads.first.length - first.length }
-      yield* builtFirst("referenceInScript", own, (reference) =>
-        warning(
-          "referenceInScript",
-          referenceInScript(named.where, reference),
-          reference.span,
-          named.where,
-          named.prop,
-          undefined,
-          namedFileLocation(file, relative),
-        ),
-      )
-    }
-}
-
-function* ignoredSettings({ file, blocks, ignored }: RunbookFacts): Generator<Finding> {
-  for (const { node, yaml } of blocks) {
-    const where = whereOf(node)
-    const { children } = node.block
-    const childrenProp = children.kind === "yaml" ? children.prop : undefined
-    for (const setting of ignored.get(node.index) ?? []) {
-      if (setting._tag === "InFile") {
-        yield warning(
-          setting.code ?? "ignoredSetting",
-          setting.message,
-          pointSpan(setting.at.line, setting.at.column),
-          where,
-          setting.prop,
-          undefined,
-          namedFileLocation(file, setting.at.file),
-        )
-        continue
-      }
-      const offset =
-        yaml === undefined ? undefined : nodeAt(yaml.doc.contents, setting.path)?.range?.[0]
-      const at = yaml === undefined || offset === undefined ? undefined : yaml.lines.linePos(offset)
-      const has = setting.code === undefined ? "a setting that does nothing" : "a number to check"
-      yield warning(
-        setting.code ?? "ignoredSetting",
-        `The YAML in <${node.tag}> has ${has}: ${setting.message}.`,
-        yaml === undefined || at === undefined
-          ? node.span
-          : pointSpan(yaml.start.line + at.line, yaml.start.column - 1 + at.col),
-        where,
-        childrenProp ?? "",
-      )
-    }
-  }
-}
-
-type Check = (facts: RunbookFacts, errored: ReadonlySet<number>) => Iterable<Finding>
-
-const CHECKS: ReadonlyArray<{ readonly check: Check; readonly runs: "always" | "whenItOpens" }> = [
-  { check: unknownProps, runs: "always" },
-  { check: olderProps, runs: "always" },
-  { check: referencesInScripts, runs: "always" },
-  { check: ignoredSettings, runs: "always" },
-  { check: envNameConflicts, runs: "whenItOpens" },
-  { check: unnamedGitCredentials, runs: "whenItOpens" },
-  { check: unnamedRepositories, runs: "whenItOpens" },
-  { check: sourcesOutsideRunbook, runs: "whenItOpens" },
-  { check: unlistedTargets, runs: "whenItOpens" },
-  { check: unknownFields, runs: "whenItOpens" },
-  { check: sensitiveNames, runs: "whenItOpens" },
-  { check: suggestions, runs: "whenItOpens" },
-  { check: unusedSignIns, runs: "whenItOpens" },
-  { check: folderChecks, runs: "whenItOpens" },
-]
-
-function runChecks(facts: RunbookFacts, findings: Findings): void {
-  for (const { check, runs } of CHECKS) {
-    if (runs === "whenItOpens" && findings.refuses()) continue
-    for (const finding of check(facts, findings.erroredSoFar())) findings.add(finding)
-  }
-}
-
 function nodeOf(
   { block, props, readable, ...fields }: Walked,
   files: ReadonlyArray<RunbookPath>,
@@ -2754,47 +1842,6 @@ function withoutWrongScripts(
   )
 }
 
-/**
- * What a block's checks say of its props with one added that they don't say without it.
- * Undefined where its cross checks can't run.
- */
-function refusalsOfAdding(
-  props: AnyBlock["props"],
-  input: Readonly<Record<string, unknown>>,
-  name: string,
-  value: unknown,
-): ReadonlyArray<string> | undefined {
-  const added = { ...input, [name]: value }
-  const fields = withoutCrossChecks(props)
-  if (fields !== props && Result.isFailure(Schema.decodeUnknownResult(fields)(added)))
-    return undefined
-  const problems = (candidate: unknown): ReadonlyArray<string> => {
-    const read = Schema.decodeUnknownResult(props)(candidate, { errors: "all" })
-    return Result.isFailure(read)
-      ? formatIssue(read.failure.issue).issues.map(({ message }) => message)
-      : []
-  }
-  const before = new Set(problems(input))
-  return problems(added).filter((problem) => !before.has(problem))
-}
-
-const withoutCrossChecks = (props: AnyBlock["props"]): AnyBlock["props"] => {
-  const { ast } = props
-  return SchemaAST.isObjects(ast) && ast.checks !== undefined
-    ? Schema.make(
-        new SchemaAST.Objects(
-          ast.propertySignatures,
-          ast.indexSignatures,
-          ast.annotations,
-          undefined,
-          ast.encoding,
-          ast.context,
-          ast.encodingChecks,
-        ),
-      )
-    : props
-}
-
 function bound(block: AnyBlock): BoundBlock {
   switch (block.class) {
     case "display":
@@ -2848,77 +1895,6 @@ function propNamingFile(
   return holding.find(changes) ?? holding[0]
 }
 
-interface ScriptReference {
-  readonly written: string
-  readonly shown: string
-  readonly whole: boolean
-  readonly entry: { readonly variable: string; readonly value: string } | undefined
-  readonly span: Span
-}
-
-function* scriptReferences(script: string): Generator<ScriptReference> {
-  for (const read of rootReads(script)) {
-    const { span } = read
-    switch (read._tag) {
-      case "Input": {
-        const written = `{{ .inputs.${read.path} }}`
-        const shown = `{{ .inputs.${said(read.path)} }}`
-        const variable = variableFor(read.path.split(".").at(-1) ?? read.path)
-        const entry = shown === written ? { variable, value: written } : undefined
-        yield { written, shown, whole: false, entry, span }
-        break
-      }
-      case "Output": {
-        const written = `{{ .outputs.${read.blockAsWritten}.${read.key} }}`
-        const shown = `{{ .outputs.${said(read.blockAsWritten)}.${said(read.key)} }}`
-        const entry =
-          shown === written ? { variable: variableFor(read.key), value: written } : undefined
-        yield { written, shown, whole: false, entry, span }
-        break
-      }
-      case "Whole": {
-        const written = `.${read.root}`
-        const value = read.root === "inputs" ? "{{ .inputs.NAME }}" : "{{ .outputs.BLOCK.NAME }}"
-        yield { written, shown: written, whole: true, entry: { variable: "NAME", value }, span }
-        break
-      }
-    }
-  }
-}
-
-interface Reads<Read> {
-  readonly first: ReadonlyArray<Read>
-  readonly more: number
-}
-
-function firstReads<Read>(reads: Iterable<Read>): Reads<Read> {
-  const first: Read[] = []
-  let more = 0
-  for (const read of reads) {
-    if (first.length < MAX_BUILT_PER_SOURCE) first.push(read)
-    else more += 1
-  }
-  return { first, more }
-}
-
-function* distinctReferences(references: Iterable<ScriptReference>): Generator<ScriptReference> {
-  const seen = new Set<string>()
-  for (const reference of references) {
-    if (seen.has(reference.written)) continue
-    seen.add(reference.written)
-    yield reference
-  }
-}
-
-const variableFor = (name: string): string => (envNameProblem(name) === undefined ? name : "VALUE")
-
-const referenceInScript = (where: Where, { shown, whole, entry }: ScriptReference): string =>
-  `${blockName({ tag: where.tag, ...(where.id === undefined ? {} : { idAsWritten: where.id }) })}'s script ${whole ? `reads \`${shown}\` in a \`{{ }}\`` : `holds \`${shown}\``}, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass ${whole ? "each value it reads" : "the value"} in \`env\`${
-    entry === undefined
-      ? ", and read its variable in the script. A name in it is too long to show the entry."
-      : `, as env={{ ${entry.variable}: "${entry.value}" }}, and read the variable ${entry.variable} in the script.`
-  }`
-
 function lastFence(node: MdxNode): { readonly value: string; readonly span: Span } | undefined {
   let last: { readonly value: string; readonly span: Span } | undefined
   for (const child of node.children ?? []) {
@@ -2942,50 +1918,8 @@ function namedBy(
   return isReferenceValue(value) ? { capability: entry, ids: value } : undefined
 }
 
-const placeOf = (prop: string, span: Span): string =>
-  `${prop} ${span.start.line}:${span.start.column}`
-
 /** A replacement that would take a message this far isn't printed: a cut one can't be pasted. */
 const MAX_MOVED_MESSAGE = 2_000
-
-const UNSEEN = new RegExp(ONE_LINE_CHARACTER.source, "gu")
-
-const escaped = (character: string): string =>
-  character
-    .split("")
-    .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
-    .join("")
-
-/** A JavaScript string that reads back as the text, with each character a reader doesn't see as its escape. */
-const literalOf = (text: string): string => JSON.stringify(text).replace(UNSEEN, escaped)
-
-/** An entry of an `envFrom` to write, from its id as it is quoted there. */
-const entryText = (id: string, needs: EnvFromEntry["needs"]): string =>
-  needs === undefined
-    ? id
-    : `{ id: ${id}, ${said(needs.list)}: [${needs.names.map(literalOf).join(", ")}] }`
-
-/** The names a warning quotes, cut as a message cuts the author's words. */
-const cutNames = (needs: EnvFromEntry["needs"]): EnvFromEntry["needs"] => {
-  if (needs === undefined) return undefined
-  const names = needs.names
-    .slice(0, MAX_REACH_ROLES)
-    .map((name) =>
-      name.length <= MAX_REACH_ROLE_NAME ? name : `${cutText(name, MAX_REACH_ROLE_NAME)}…`,
-    )
-  return { list: needs.list, names: needs.names.length > names.length ? [...names, "…"] : names }
-}
-
-const andList = (items: ReadonlyArray<string>): string =>
-  items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : (items[0] ?? "")
-
-const MAX_LISTED_IDS = 10
-
-function repeatedIds(ids: ReadonlyArray<BlockId>, asWritten: ReadonlyMap<BlockId, string>): string {
-  const shown = ids.slice(0, MAX_LISTED_IDS).map((id) => `"${said(asWritten.get(id) ?? id)}"`)
-  const others = ids.length - shown.length
-  return andList(others > 0 ? [...shown, `${others} others`] : shown)
-}
 
 function namingProp(
   condition: Extract<ShowCondition, { readonly _tag: "Output" }>,
@@ -3038,8 +1972,6 @@ function tooSlow(of: TooSlow["of"]): { readonly message: string; readonly expect
   }
 }
 
-const LINE_ONE: Span = { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } }
-
 function lineSpan(line: number): Span {
   return { start: { line, column: 1 }, end: { line: line + 1, column: 1 } }
 }
@@ -3052,14 +1984,6 @@ function* fileReferences(
   const name = relative === named ? "" : relative.slice(named.length + 1)
   for (const reference of referencesIn(name)) yield { ...reference, span: LINE_ONE }
   yield* referencesIn(text)
-}
-
-export function namedFileLocation(runbook: string, relative: string): string {
-  return posix.join(posix.dirname(runbook), relative)
-}
-
-export function pointSpan(line: number, column: number): Span {
-  return { start: { line, column }, end: { line: line + 1, column: 1 } }
 }
 
 function topLevelOf(root: MdxNode): ReadonlySet<MdxNode> {
@@ -3174,35 +2098,3 @@ function documentHash(source: string, files: ReadonlyMap<RunbookPath, ContentHas
 }
 
 const sha256 = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`
-
-const outsideRunbook = (why: string, instead: string, where = ""): string =>
-  `${why}. A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and ${instead}${where}.`
-
-const inRepository = (from: Walked, instead: string): string =>
-  outsideRunbook(`which is in the repository ${blockName(from)} makes`, instead)
-
-// These run before trust on any script, so each takes linear time: no run of spaces or lines is
-// read again from each place in it.
-const COMMENT_LINES = /^[ \t]*#.*$/gm
-const REPO_FILES_READ = /\$(?:REPO_FILES\b|\{#?REPO_FILES\b)/
-const REPO_FILES_HANDLED = /\$(?<!-z[ \t]+"?\$)\{REPO_FILES:?[-=+]|(?:^|[\s;&|(])REPO_FILES=/m
-
-function repoFilesIn(
-  { node, scriptProps }: ReadBlock,
-  scriptTexts: ReadonlyArray<ScriptTexts>,
-): string | undefined {
-  if (scriptProps.some(({ text }) => readsRepoFiles(text))) return ""
-  for (const { named, texts } of scriptTexts) {
-    if (named.index !== node.index) continue
-    for (const [path, text] of texts) if (readsRepoFiles(text)) return ` in ${saidPath(path)}`
-  }
-  return undefined
-}
-
-const readsCopy = ({ scriptFiles, scriptProps }: ReadBlock): boolean =>
-  scriptFiles.size > 0 || scriptProps.some(({ text }) => text.includes("RUNBOOK_SOURCE_FILES"))
-
-function readsRepoFiles(script: string): boolean {
-  const code = script.replace(COMMENT_LINES, "")
-  return REPO_FILES_READ.test(code) && !REPO_FILES_HANDLED.test(code)
-}

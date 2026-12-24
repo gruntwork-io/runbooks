@@ -1385,6 +1385,7 @@
         "packages/core/src/credential/heldRequest.ts",
         "packages/core/src/credential/plugin.ts",
         "packages/core/src/credential/shownState.ts",
+        "packages/core/src/document/checks/fields.ts",
         "packages/core/src/document/fill.ts",
         "packages/core/src/document/graph.ts",
         "packages/core/src/document/markdown.ts",

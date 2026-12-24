@@ -1,19 +1,38 @@
-import { Cause, Effect, Exit, Option, Predicate, Result, Schema } from "effect"
-import type { Document, LineCounter } from "yaml"
 import {
   BlockId,
+  type Capability,
+  ifClass,
   type IgnoredSetting,
+  MAX_REACH_ROLE_NAME,
+  MAX_REACH_ROLES,
   type RunbookPath,
   type RunbookTexts,
 } from "@runbooks/blocks-core/contract"
-import type { Field } from "@runbooks/blocks-core/form"
-import { ownFieldsOf, type Registry, repositoryOutputOf } from "@runbooks/blocks-core/registry"
-import { credentialPropOf, takes, type TargetList, type TaskProp } from "./blockProps.ts"
-import type { Span } from "./configError.ts"
-import type { Edge, NodePlace, ReadableProps } from "./document.ts"
-import type { RunbookFolderRead } from "./files.ts"
-import type { GraphBlock } from "./graph.ts"
-import type { PropValue } from "./mdx.ts"
+import { type Field } from "@runbooks/blocks-core/form"
+import {
+  type AnyBlock,
+  ownFieldsOf,
+  type Registry,
+  repositoryOutputOf,
+} from "@runbooks/blocks-core/registry"
+import { Cause, Effect, Exit, Option, Predicate, Result, Schema } from "effect"
+import { posix } from "node:path"
+import { type Document, type LineCounter } from "yaml"
+import { cutText } from "../cut-text.ts"
+import { said } from "../domain/boilerplate/said.ts"
+import {
+  credentialPropOf,
+  takes,
+  type TargetList,
+  type TaskProp,
+  wantsPageRepository,
+} from "./blockProps.ts"
+import { type Span } from "./configError.ts"
+import { type Edge, type EnvFromEntry, type NodePlace, type ReadableProps } from "./document.ts"
+import { type RunbookFolderRead } from "./files.ts"
+import { blockName, type GraphBlock, provides, referenceCapabilities } from "./graph.ts"
+import { ONE_LINE_CHARACTER } from "./invisible.ts"
+import { type PropValue } from "./mdx.ts"
 import { outputsRead } from "./templateReferences.ts"
 
 export interface Written {
@@ -23,13 +42,11 @@ export interface Written {
 
 export type Where = { readonly tag: string; readonly id?: string }
 
-/** A prop written by an older name. */
 export interface OlderProp {
   readonly prop: TaskProp
   readonly at: Written
 }
 
-/** What the reading made of a written prop. */
 export type PropUse =
   | { readonly _tag: "Own" }
   | { readonly _tag: "Shared"; readonly own: boolean }
@@ -73,11 +90,9 @@ export interface RunbookRead {
   readonly taskProps: ReadonlyMap<string, TaskProp>
   readonly targetLists: ReadonlyArray<TargetList>
   readonly blocks: ReadonlyArray<ReadBlock>
-  /** The first block of each id. */
   readonly byId: ReadonlyMap<BlockId, ReadBlock>
 }
 
-/** A file a block names, in the order the runbook named it. */
 export interface NamedFile {
   readonly index: number
   readonly path: RunbookPath
@@ -88,16 +103,13 @@ export interface NamedFile {
   readonly holdsFields?: boolean
 }
 
-/** What a check reads: nothing here changes once the files and the graph are read. */
 export interface RunbookFacts extends RunbookRead {
   readonly texts: ReadonlyMap<number, RunbookTexts>
   readonly scriptFiles: ReadonlyArray<{ readonly named: NamedFile; readonly texts: RunbookTexts }>
-  /** The blocks with a file left unread. */
   readonly unread: ReadonlySet<number>
   readonly folder: RunbookFolderRead | undefined
   readonly ignored: ReadonlyMap<number, ReadonlyArray<IgnoredSetting>>
   readonly edges: ReadonlyArray<Edge>
-  /** The older props the graph refused, so no warning says they still work. */
   readonly refusedOlder: ReadonlySet<string>
   /** Asks a block for its fields the first time only, and no sooner: its patterns count against the runbook's budget. */
   readonly fieldsOf: (block: ReadBlock) => ReadonlyArray<Field> | undefined
@@ -137,7 +149,6 @@ export function idsAsWritten(at: Written | undefined): ReadonlyMap<BlockId, stri
 export const suggestFromOf = ({ node, written }: ReadBlock): Written | undefined =>
   takes(node.block, "suggestFrom") ? written.get("suggestFrom") : undefined
 
-/** The ids the block's props name as sources of its environment. */
 export function envFromIdsOf(
   { node, written }: ReadBlock,
   taskProps: ReadonlyMap<string, TaskProp>,
@@ -150,7 +161,6 @@ export function envFromIdsOf(
   )
 }
 
-/** The ids of a prop that looks like a misspelt `envFrom`, in a block that has none. */
 export function envFromSuggestedBy({ written, uses }: ReadBlock): ReadonlySet<BlockId> {
   if (written.has("envFrom")) return new Set()
   return new Set(
@@ -162,7 +172,6 @@ export function envFromSuggestedBy({ written, uses }: ReadBlock): ReadonlySet<Bl
   )
 }
 
-/** The block that makes the repository a path is read in. */
 export function repositoryRead(
   blocks: ReadonlyArray<ReadBlock | undefined>,
   path: string,
@@ -203,3 +212,123 @@ function readFormFields(
     defect.success.fiber.interruptUnsafe()
   return undefined
 }
+
+const idSuggestion = (prop: string, id: string | undefined): string | undefined =>
+  id === undefined || said(id) !== id ? undefined : `${prop}="${id}"`
+
+export interface ScriptTexts {
+  readonly named: NamedFile
+  readonly texts: RunbookTexts
+}
+
+export function onlyProvider(
+  read: RunbookRead,
+  capability: Capability,
+  except: number,
+  prop: string,
+): string | undefined {
+  const [only, ...more] = suggested(read, capability, except)
+  return more.length === 0 ? idSuggestion(prop, only?.idAsWritten) : undefined
+}
+
+function suggested(
+  { blocks }: RunbookRead,
+  capability: Capability,
+  except: number,
+): ReadonlyArray<Walked> {
+  const providers = blocks.flatMap(({ node }) =>
+    node.index !== except && provides(node.block, capability) ? [node] : [],
+  )
+  if (capability !== "repository") return providers
+  const listed = providers.filter(
+    ({ block, readable }) =>
+      readable === undefined ||
+      ifClass(block, "task")?.repository?.listed?.(readable.props) !== false,
+  )
+  return listed.length > 0 ? listed : providers
+}
+
+export function propNaming(
+  read: RunbookRead,
+  block: AnyBlock,
+  written: ReadonlyMap<string, Written>,
+  value: PropValue,
+  except: number,
+): readonly [prop: string, suggestion: string] | undefined {
+  const id = typeof value === "string" ? blockIdOf(value) : Option.none<BlockId>()
+  const named = Option.isSome(id)
+    ? read.blocks.find(({ node }) => node.id === id.value && node.index !== except)?.node
+    : undefined
+  if (named === undefined) return undefined
+  const props = referenceCapabilities(block).filter(([prop, capability]) => {
+    if (written.has(prop) || !provides(named.block, capability)) return false
+    if (capability !== "repository" || !wantsPageRepository(block)) return true
+    const [first, ...others] = suggested(read, capability, except)
+    return first === named && others.length === 0
+  })
+  const [only, ...more] = props
+  if (only === undefined || more.length > 0) return undefined
+  const suggestion = idSuggestion(only[0], named.idAsWritten)
+  return suggestion === undefined ? undefined : [only[0], suggestion]
+}
+
+export const placeOf = (prop: string, span: Span): string =>
+  `${prop} ${span.start.line}:${span.start.column}`
+
+const UNSEEN = new RegExp(ONE_LINE_CHARACTER.source, "gu")
+
+const escaped = (character: string): string =>
+  character
+    .split("")
+    .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    .join("")
+
+/** A JavaScript string that reads back as the text, with each character a reader doesn't see as its escape. */
+export const literalOf = (text: string): string => JSON.stringify(text).replace(UNSEEN, escaped)
+
+/** An entry of an `envFrom` to write, from its id as it is quoted there. */
+export const entryText = (id: string, needs: EnvFromEntry["needs"]): string =>
+  needs === undefined
+    ? id
+    : `{ id: ${id}, ${said(needs.list)}: [${needs.names.map(literalOf).join(", ")}] }`
+
+/** The names a warning quotes, cut as a message cuts the author's words. */
+export const cutNames = (needs: EnvFromEntry["needs"]): EnvFromEntry["needs"] => {
+  if (needs === undefined) return undefined
+  const names = needs.names
+    .slice(0, MAX_REACH_ROLES)
+    .map((name) =>
+      name.length <= MAX_REACH_ROLE_NAME ? name : `${cutText(name, MAX_REACH_ROLE_NAME)}…`,
+    )
+  return { list: needs.list, names: needs.names.length > names.length ? [...names, "…"] : names }
+}
+
+export const andList = (items: ReadonlyArray<string>): string =>
+  items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : (items[0] ?? "")
+
+const MAX_LISTED_IDS = 10
+
+export function repeatedIds(
+  ids: ReadonlyArray<BlockId>,
+  asWritten: ReadonlyMap<BlockId, string>,
+): string {
+  const shown = ids.slice(0, MAX_LISTED_IDS).map((id) => `"${said(asWritten.get(id) ?? id)}"`)
+  const others = ids.length - shown.length
+  return andList(others > 0 ? [...shown, `${others} others`] : shown)
+}
+
+export const LINE_ONE: Span = { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } }
+
+export function namedFileLocation(runbook: string, relative: string): string {
+  return posix.join(posix.dirname(runbook), relative)
+}
+
+export function pointSpan(line: number, column: number): Span {
+  return { start: { line, column }, end: { line: line + 1, column: 1 } }
+}
+
+export const outsideRunbook = (why: string, instead: string, where = ""): string =>
+  `${why}. A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and ${instead}${where}.`
+
+export const inRepository = (from: Walked, instead: string): string =>
+  outsideRunbook(`which is in the repository ${blockName(from)} makes`, instead)
