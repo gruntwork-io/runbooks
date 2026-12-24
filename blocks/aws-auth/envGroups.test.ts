@@ -43,10 +43,7 @@ const session = <A>(
   database = memorySessionDatabase(),
 ) => {
   const login = AWS_FAKE.logins[0]!
-  const found = [
-    ...fakeName(AWS_FAKE, "token"),
-    ...(AWS_FAKE.tokenVariable === undefined ? [] : [AWS_FAKE.tokenVariable]),
-  ].map((name) => [name, login.token] as const)
+  const found = fakeName(AWS_FAKE, "token").map((name) => [name, login.token] as const)
   const parts = Object.entries(login.values ?? {}).flatMap(([part, value]) =>
     fakeName(AWS_FAKE, part).map((name) => [name, value] as const),
   )

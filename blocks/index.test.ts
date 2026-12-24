@@ -568,14 +568,7 @@ describe("every credential block's envGroups", () => {
   const secretInFake = (provider: string): ReadonlySet<string> => {
     const script = (fakeScripts as { readonly [name: string]: FakeScript })[provider]
     if (script === undefined) return new Set()
-    const parts = Object.entries(script.parts ?? {}).flatMap(([part, { sensitive }]) =>
-      sensitive === true ? [part] : [],
-    )
-    return new Set([
-      ...["token", ...parts].flatMap((part) => fakeName(script, part)),
-      ...(script.tokenVariable === undefined ? [] : [script.tokenVariable]),
-      ...(script.moreTokenVariables ?? []),
-    ])
+    return new Set(["token", "sessionToken"].flatMap((part) => fakeName(script, part)))
   }
 
   it("has a block with a group to hold to them", () => {

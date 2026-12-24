@@ -571,7 +571,11 @@ describe.if(PINNED)("what a block copies from its plugin", () => {
   it(
     "has the cloud names the Azure plugin takes, spelled as it takes them",
     async () => {
-      const clouds = fakes.azure.settings?.["cloud"] ?? []
+      const refused = fakes.azure.configure?.({ cloud: "nowhere" }, {}, fakes.azure.methods)
+      const clouds =
+        typeof refused === "string"
+          ? (/must be (.+), not/.exec(refused)?.[1]?.split(" or ") ?? [])
+          : []
       expect(clouds.length).toBeGreaterThan(0)
       const spellings = clouds.flatMap((cloud) => [
         cloud.toUpperCase(),
