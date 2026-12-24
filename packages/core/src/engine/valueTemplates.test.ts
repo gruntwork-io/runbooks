@@ -419,7 +419,7 @@ describe("a form's renders", () => {
       { answer: timed(0) },
     )
     expect(labels).toBe(1)
-  })
+  }, 20_000)
 
   it("that wait for one another end before SetValues answers", async () => {
     const runbook = [

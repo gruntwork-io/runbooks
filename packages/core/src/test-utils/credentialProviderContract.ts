@@ -299,6 +299,8 @@ export interface CredentialSubject {
   /** A fresh provider, with a state folder of its own, for each case. */
   readonly open: (reach: Reach) => Promise<OpenedSubject>
   readonly scenarios: ContractScenarios
+  /** A provider that asks nothing outside this process gives one, and each case's time passes on its clock. */
+  readonly clock?: <A, E>(program: Effect.Effect<A, E>) => Effect.Effect<A, E>
 }
 
 const constraintsOf = (signIn: {
@@ -393,7 +395,7 @@ export const withCase = async <A>(
           })
           return yield* use({ provider, files, stateDir, expand, homeChanged, hide: hideAll })
         }),
-      ).pipe(Effect.provide(opened.layer)),
+      ).pipe(Effect.provide(opened.layer), subject.clock ?? ((program) => program)),
     )
     if (Exit.isSuccess(exit)) return exit.value
     throw new Error(hideAll(Cause.pretty(exit.cause)))

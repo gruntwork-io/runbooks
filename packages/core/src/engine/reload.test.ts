@@ -44,6 +44,7 @@ import {
 } from "../test-utils/TestCredentialProviders.ts"
 import { eventually } from "../test-utils/eventually.ts"
 import { settle } from "../test-utils/settle.ts"
+import { runOnQuickClock } from "../test-utils/quickClock.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   makeHold,
@@ -305,7 +306,7 @@ const withEngine = <A, E>(
     readonly boilerplate?: Parameters<typeof makeTestBoilerplate>[0]
   } = {},
 ): Promise<A> =>
-  Effect.runPromise(
+  runOnQuickClock(
     program.pipe(
       Effect.provide(
         Engine.layer({

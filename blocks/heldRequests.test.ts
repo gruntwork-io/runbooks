@@ -11,6 +11,7 @@ import type { CredentialAction, CredentialState } from "@runbooks/core/credentia
 import { type TrustedSession, openTrusted } from "@runbooks/core/test-utils/credentialSession"
 import { firstLeak } from "@runbooks/core/test-utils/secretLeaks"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { runOnQuickClock } from "@runbooks/core/test-utils/quickClock"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -110,7 +111,7 @@ const trusted = <A>(
 ): Promise<A> => {
   const block = credentialBlocks.find((each) => each.name === tag)
   if (block === undefined) throw new Error(`No credential block is named ${tag}.`)
-  return Effect.runPromise(
+  return runOnQuickClock(
     Effect.scoped(
       Effect.gen(function* () {
         return yield* use(yield* openTrusted(RUNBOOK))

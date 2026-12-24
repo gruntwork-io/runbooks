@@ -6,6 +6,7 @@ import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { eventually } from "../test-utils/eventually.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { runOnQuickClock } from "../test-utils/quickClock.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { makeHold, memorySessionDatabase } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
@@ -29,7 +30,7 @@ describe("a read of a block's view data that ends while a reset persists", () =>
     const second = Deferred.makeUnsafe<void>()
     const latches = [first, second]
     let renders = 0
-    const shown = await Effect.runPromise(
+    const shown = await runOnQuickClock(
       Effect.gen(function* () {
         const engine = yield* Engine
         const opened = yield* engine.openSession({ path: RUNBOOK })

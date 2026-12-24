@@ -24,6 +24,7 @@ import {
   FAKE_SCENARIOS,
 } from "../test-utils/credentialProviderContract.ts"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
+import { onQuickClock } from "../test-utils/quickClock.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../test-utils/TestSpawner.ts"
 import {
@@ -1816,7 +1817,11 @@ const openFake = async (_reach?: unknown, script: FakeScript = FAKE_SCRIPT) => {
   }
 }
 
-credentialProviderContract("the fake, in memory", { scenarios: FAKE_SCENARIOS, open: openFake })
+credentialProviderContract("the fake, in memory", {
+  scenarios: FAKE_SCENARIOS,
+  open: openFake,
+  clock: onQuickClock,
+})
 
 const REACHING_SCRIPT: FakeScript = {
   ...FAKE_SCRIPT,
@@ -1829,6 +1834,7 @@ credentialProviderContract("the fake, in memory, with a level that checks target
     reach: { level: "account", id: "111111111111", notAnId: "not an account id" },
   },
   open: (reach) => openFake(reach, REACHING_SCRIPT),
+  clock: onQuickClock,
 })
 
 const fakeAccount = FAKE_SCENARIOS.account
@@ -1845,6 +1851,7 @@ credentialProviderContract("the fake, in memory, with no requirementNotMet scena
     },
   },
   open: openFake,
+  clock: onQuickClock,
 })
 
 credentialProviderContract("the fake, in memory, with no pinMismatch scenario", {
@@ -1858,4 +1865,5 @@ credentialProviderContract("the fake, in memory, with no pinMismatch scenario", 
     },
   },
   open: openFake,
+  clock: onQuickClock,
 })

@@ -30,6 +30,7 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { once, openTrusted, type TrustedSession } from "@runbooks/core/test-utils/credentialSession"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { runOnQuickClock } from "@runbooks/core/test-utils/quickClock"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -2754,7 +2755,7 @@ const trusted = <A>(
       })
     }),
   ).pipe(Layer.provide(plugins))
-  return Effect.runPromise(
+  return runOnQuickClock(
     Effect.scoped(
       Effect.gen(function* () {
         const agent = yield* makeInProcessClient("agent")

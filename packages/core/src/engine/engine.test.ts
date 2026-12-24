@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import {
+  Clock,
   DateTime,
   Deferred,
   Effect,
@@ -45,6 +46,7 @@ import {
 import { eventually } from "../test-utils/eventually.ts"
 import { settle } from "../test-utils/settle.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { runOnQuickClock } from "../test-utils/quickClock.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import * as markdownModule from "../document/markdown.ts"
 import { MAX_BLOCK_MARKDOWN_CHARS } from "../document/markdown.ts"
@@ -301,7 +303,7 @@ const withEngine = <A, E>(
   fileSystem: Layer.Layer<FileSystem> = makeTestFileSystem({ [RUNBOOK]: runbook }),
   agentOpens?: "apart" | "shared",
 ): Promise<A> =>
-  Effect.runPromise(
+  runOnQuickClock(
     program.pipe(
       Effect.provide(
         Engine.layer({
@@ -1654,7 +1656,6 @@ describe("Engine", () => {
         { _tag: "Output", key: "undeclared", value: "x" },
         { _tag: "Warning", message: "careful" },
       )
-    const before = Date.now()
     await withEngine(
       '<Run id="a" command="noisy" />',
       { noisy },
@@ -1662,9 +1663,10 @@ describe("Engine", () => {
         const rb = yield* commandsFor(yield* open)
         const recording = yield* rb.record
         yield* rb.trust
+        const before = yield* Clock.currentTimeMillis
         yield* rb.run("a")
         yield* rb.wait("a")
-        const after = Date.now()
+        const after = yield* Clock.currentTimeMillis
         const lines = (yield* rb.task("a")).log?.lines ?? []
         const stamped = (line: LogLine) => DateTime.toEpochMillis(line.at)
         expect(lines).toHaveLength(3)
@@ -6936,12 +6938,14 @@ describe("a run's lines", () => {
         const rb = yield* commandsFor(view)
         yield* rb.trust
         yield* rb.run("slow")
+        const started = yield* Clock.currentTimeMillis
         const after = (yield* rb.view).sequence
         const page = yield* engine.readEvents({
           session: view.session,
           ...(after === undefined ? {} : { after }),
           timeoutMillis: 5_000,
         })
+        expect((yield* Clock.currentTimeMillis) - started).toBeLessThan(500)
         expect((yield* rb.task("slow")).log?.total).toBe(1)
         expect(
           page.events.map(({ event }) =>

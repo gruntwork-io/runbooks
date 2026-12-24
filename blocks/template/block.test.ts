@@ -46,6 +46,7 @@ import {
 } from "@runbooks/core/test-utils/TestSessionDatabase"
 import { settle } from "@runbooks/core/test-utils/settle"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { onQuickClock } from "@runbooks/core/test-utils/quickClock"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -348,7 +349,7 @@ const withSession = <A>(
         Effect.provide(makeTestGitClient()),
         Effect.provide(Layer.succeed(BoilerplateRenderer, shape)),
         Effect.provide(Layer.succeed(FileSystem, fs)),
-        options.testClock === true ? Effect.provide(TestClock.layer()) : (effect) => effect,
+        options.testClock === true ? Effect.provide(TestClock.layer()) : onQuickClock,
       ),
     ),
   )

@@ -22,6 +22,7 @@ import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSy
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { eventually } from "@runbooks/core/test-utils/eventually"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { runOnQuickClock } from "@runbooks/core/test-utils/quickClock"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -95,7 +96,7 @@ const withSession = <A>(
 ) => {
   const memory = testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"], disk.links)
   const fs = disk.through?.(memory) ?? memory
-  return Effect.runPromise(
+  return runOnQuickClock(
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person")

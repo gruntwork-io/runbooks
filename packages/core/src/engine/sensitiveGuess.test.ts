@@ -5,6 +5,7 @@ import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { runOnQuickClock } from "../test-utils/quickClock.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
@@ -50,7 +51,7 @@ const inEngine = <A>(
       }),
     renderTemplate: () => Effect.die("renderTemplate"),
   })
-  return Effect.runPromise(
+  return runOnQuickClock(
     Effect.gen(function* () {
       const engine = yield* Engine
       const result = yield* engine.openSession({ path: RUNBOOK })

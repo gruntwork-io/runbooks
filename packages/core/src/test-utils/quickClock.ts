@@ -5,7 +5,7 @@ const START = 1_800_000_000_000
 const MOST_MILLIS = 5_000
 const TURNS = 20
 
-/** Runs `program` on a clock of its own, which goes on by a millisecond every few turns, so a wait takes its turns, not its time. Not for a program that waits for a real file, process or digest. */
+/** Runs `program` on a clock of its own, which goes on by a millisecond every few turns, so a wait takes its turns, not its time. Not for a program that waits for a real file, process or digest. A test's layers go on the clock too: half on it, a test passes only until the real date passes the clock's start. */
 export const onQuickClock = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.gen(function* () {
     yield* TestClock.setTime(START)
@@ -18,3 +18,6 @@ export const onQuickClock = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.E
       yield* TestClock.adjust(1)
     }
   }).pipe(Effect.provide(TestClock.layer()))
+
+export const runOnQuickClock = <A, E>(program: Effect.Effect<A, E>): Promise<A> =>
+  Effect.runPromise(onQuickClock(program))
