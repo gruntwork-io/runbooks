@@ -4,7 +4,6 @@ import {
   Cause,
   Effect,
   Exit,
-  Function,
   Option,
   Order,
   Predicate,
@@ -30,7 +29,6 @@ import {
   MAX_REACH_ROLE_NAME,
   MAX_REACH_ROLES,
   type NestedReference,
-  type Reach,
   type ReferenceValue,
   type RunbookFile,
   type RunbookPath,
@@ -43,7 +41,6 @@ import { type Field, SUGGEST_PRINCIPAL, type Suggest, suggestOf } from "@runbook
 import {
   type AnyBlock,
   blocksOf,
-  effectsOf,
   lookupOf,
   outputDeclsOf,
   ownFieldsOf,
@@ -51,10 +48,7 @@ import {
   repositoryOutputOf,
   type Resolved,
   resolveTag,
-  rolesPropOf,
   scriptSourcesOf,
-  SHOWN_SHARED_PROPS,
-  shownPropsOf,
   suggestsOf,
   templatedProps,
 } from "@runbooks/blocks-core/registry"
@@ -131,6 +125,28 @@ import { nearest } from "./nearest.ts"
 import { noListOf, parentsIn, splitParents } from "./suggestParents.ts"
 import { prefillOf } from "./suggestFrom.ts"
 import { nameTooLong } from "./nameLimit.ts"
+import {
+  childrenPropOf,
+  classTakes,
+  credentialPropOf,
+  hasFields,
+  isShared,
+  isSignIn,
+  needsId,
+  onlyShows,
+  propKeys,
+  reachOf,
+  readAsOf,
+  SHARED_REFERENCES,
+  showConditionOf,
+  takes,
+  type TargetList,
+  targetListsOf,
+  type TaskProp,
+  taskPropsOf,
+  wantsPageRepository,
+  writtenProps,
+} from "./blockProps.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
 import {
@@ -185,223 +201,11 @@ export function startParse(
 
 const FURTHER_ROUNDS = 16
 
-interface TaskProp {
-  readonly name: string
-  readonly scope: string
-  readonly gitCredential: boolean
-  readonly newer?: string
-}
-
-function taskPropsOf(registry: Registry): ReadonlyMap<string, TaskProp> {
-  const declared = Object.keys(registry)
-    .flatMap((tag) => blocksOf(registry, tag))
-    .flatMap((block): ReadonlyArray<TaskProp> => {
-      const signIn = ifClass(block, "credential")
-      if (signIn?.taskProp === undefined) return []
-      const { name, older } = signIn.taskProp
-      const gitCredential = provides(block, "git-credential")
-      const prop = { name, scope: signIn.scope, gitCredential }
-      return [...(older === undefined ? [] : [{ ...prop, name: older, newer: name }]), prop]
-    })
-  return new Map(declared.map((prop) => [prop.name, prop]))
-}
-
-interface TargetList {
-  readonly tag: string
-  readonly list: string
-  readonly before: string | undefined
-  /** The older prop that names the sign-in block with this list. */
-  readonly signInProp: string | undefined
-}
-
-function targetListsOf(registry: Registry): ReadonlyArray<TargetList> {
-  const blocks = new Set(Object.keys(registry).flatMap((tag) => blocksOf(registry, tag)))
-  return [...blocks].flatMap((block) => {
-    const reach = reachOf(block)
-    return reach === undefined
-      ? []
-      : [
-          {
-            tag: block.name,
-            list: reach.prop,
-            before: reach.taskPropBefore,
-            signInProp: ifClass(block, "credential")?.taskProp?.name,
-          },
-        ]
-  })
-}
-
-/** The prop a block reads an older name as: its own git credential prop, or else the newer name among its `envFrom` sources. */
-const readAsOf = (block: AnyBlock, prop: TaskProp): string | undefined =>
-  prop.newer === undefined
-    ? undefined
-    : ((prop.gitCredential ? credentialPropOf(block) : undefined) ??
-      (takes(block, "envFrom") ? prop.newer : undefined))
+export { isShownShared, onlyShows, writtenProps, type WrittenProp } from "./blockProps.ts"
 
 interface WrittenTaskProp {
   readonly prop: TaskProp
   readonly at: Written
-}
-
-type SharedKey = keyof typeof SharedProps.fields
-const SHARED_KEYS: ReadonlySet<string> = new Set(Object.keys(SharedProps.fields))
-const isShared = (key: string): key is SharedKey => SHARED_KEYS.has(key)
-
-const SHOWN_SHARED: ReadonlySet<string> = new Set(
-  SHOWN_SHARED_PROPS satisfies ReadonlyArray<SharedKey>,
-)
-
-export const isShownShared = (prop: string): boolean => SHOWN_SHARED.has(prop)
-
-const drawsProp = (block: AnyBlock, prop: string): boolean =>
-  isShownShared(prop) || shownPropsOf(block).includes(prop) || rolesPropOf(block) === prop
-
-export function onlyShows(block: AnyBlock, prop: string): boolean {
-  switch (block.class) {
-    case "display":
-      return true
-    case "form":
-    case "task":
-    case "credential":
-      return drawsProp(block, prop)
-  }
-}
-
-function showConditionOf(
-  block: AnyBlock,
-  props: Result.Result<unknown, unknown>,
-  named: SharedProps["showWhenBlock"],
-): ShowCondition | undefined {
-  switch (block.class) {
-    case "task":
-      return named === undefined
-        ? undefined
-        : { _tag: "Result", block: named.id, endings: named.status }
-    case "display":
-      return Result.isSuccess(props) ? block.showWhen?.(props.success) : undefined
-    case "form":
-    case "credential":
-      return undefined
-    default:
-      return Function.absurd(block)
-  }
-}
-
-function wantsPageRepository(block: AnyBlock): boolean {
-  switch (block.class) {
-    case "task":
-      return true
-    case "display":
-    case "form":
-    case "credential":
-      return false
-  }
-}
-
-function isSignIn(block: AnyBlock): boolean {
-  switch (block.class) {
-    case "credential":
-      return true
-    case "display":
-    case "form":
-    case "task":
-      return false
-  }
-}
-
-const SHARED_REFERENCES = [
-  ["inputsId", "values"],
-  ["dependsOn", "run"],
-  ["envFrom", "env"],
-] as const satisfies ReadonlyArray<readonly [SharedKey, Capability]>
-
-function takes(block: AnyBlock, key: SharedKey): boolean {
-  switch (key) {
-    case "title":
-    case "inputsId":
-      return true
-    case "description":
-    case "autoCollapse":
-      return classTakes(block).header
-    case "dependsOn":
-    case "showWhenBlock":
-      return classTakes(block).run
-    case "envFrom":
-    case "env":
-    case "exclusive":
-      return classTakes(block).run && effectsOf(block).includes("process")
-    case "suggestFrom":
-      return classTakes(block).fields && block.ignoredSettings !== undefined
-  }
-}
-
-function classTakes(block: AnyBlock): {
-  readonly header: boolean
-  readonly run: boolean
-  readonly id: boolean
-  readonly fields: boolean
-  readonly fillsEachProp: boolean
-} {
-  switch (block.class) {
-    case "display":
-      return { header: false, run: false, id: false, fields: false, fillsEachProp: false }
-    case "form":
-      return { header: true, run: false, id: true, fields: true, fillsEachProp: false }
-    case "credential":
-      return { header: true, run: false, id: true, fields: false, fillsEachProp: true }
-    case "task":
-      return {
-        header: true,
-        run: true,
-        id: true,
-        fields: block.fields !== undefined,
-        fillsEachProp: false,
-      }
-  }
-}
-
-const needsId = (block: AnyBlock): boolean => classTakes(block).id
-
-const hasFields = (block: AnyBlock): boolean => classTakes(block).fields
-
-const childrenPropOf = (block: AnyBlock): string | undefined =>
-  block.children.kind === "yaml" || block.children.kind === "fence"
-    ? block.children.prop
-    : undefined
-
-const credentialPropOf = (block: AnyBlock): string | undefined =>
-  Object.entries(block.references).find(([, entry]) => entry === "git-credential")?.[0]
-
-export type WrittenProp =
-  | { readonly kind: "id"; readonly required: boolean }
-  | { readonly kind: "own"; readonly name: string }
-  | { readonly kind: "shared"; readonly name: SharedKey }
-  | { readonly kind: "deprecated"; readonly name: string; readonly readAs: string }
-
-export function writtenProps(registry: Registry, block: AnyBlock): ReadonlyArray<WrittenProp> {
-  const own = propKeys(block.props) ?? new Set<string>()
-  const childrenProp = childrenPropOf(block)
-  const credentialProp = credentialPropOf(block)
-  const deprecated: WrittenProp[] = []
-  for (const prop of taskPropsOf(registry).values()) {
-    const { name } = prop
-    if (own.has(name)) continue
-    if (prop.newer !== undefined && prop.gitCredential && credentialProp !== undefined)
-      deprecated.push({ kind: "deprecated", name, readAs: credentialProp })
-    else if (takes(block, "envFrom"))
-      deprecated.push({ kind: "deprecated", name, readAs: "envFrom" })
-  }
-  return [
-    { kind: "id", required: needsId(block) },
-    ...[...own]
-      .filter((name) => name !== childrenProp)
-      .map((name) => ({ kind: "own" as const, name })),
-    ...[...SHARED_KEYS]
-      .filter(isShared)
-      .filter((name) => !own.has(name) && takes(block, name))
-      .map((name) => ({ kind: "shared" as const, name })),
-    ...deprecated,
-  ]
 }
 
 const blockIdOf = (written: unknown): Option.Option<BlockId> =>
@@ -3035,8 +2839,6 @@ function namedBy(
 const placeOf = (prop: string, span: Span): string =>
   `${prop} ${span.start.line}:${span.start.column}`
 
-const reachOf = (block: AnyBlock): Reach<any> | undefined => ifClass(block, "credential")?.reach
-
 /** A replacement that would take a message this far isn't printed: a cut one can't be pasted. */
 const MAX_MOVED_MESSAGE = 2_000
 
@@ -3187,19 +2989,6 @@ function topLevelOf(root: MdxNode): ReadonlySet<MdxNode> {
   }
   add(root.children ?? [])
   return top
-}
-
-function propKeys(schema: Schema.Top): ReadonlySet<string> | undefined {
-  const keys = new Set<string>()
-  const collect = (ast: SchemaAST.AST): boolean => {
-    if (ast._tag === "Objects") {
-      for (const signature of ast.propertySignatures) keys.add(String(signature.name))
-      return ast.indexSignatures.length === 0
-    }
-    if (ast._tag === "Union") return ast.types.every(collect)
-    return false
-  }
-  return collect(SchemaAST.toEncoded(schema.ast)) ? keys : undefined
 }
 
 const receivedOf = (value: unknown): { readonly received?: string } =>
