@@ -1517,6 +1517,35 @@ describe("a clone", () => {
     })
   })
 
+  it("never shows a token it holds and didn't send, where git's words hold it, in a clone or a push", async () => {
+    const held = "SECONDFAKESECRET99"
+    const tokens = JSON.stringify({ GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: held })
+    const runbook = `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${tokens}} />`
+    const cloned = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const
+        }),
+      { cloneError: `remote: refused ${held}` },
+    )
+    const pushed = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          yield* s.ask("c", "seed", `${s.working}/infra`)
+          return [yield* s.wait("c")] as const
+        }),
+      { remotes: { [REPO_URL]: { commits: false } }, pushError: [`remote: refused ${held}`] },
+    )
+    expect(cloned[1]).toContain("remote: refused [REDACTED]")
+    expect(pushed[0]?._tag).toBe("Failed")
+    expect(JSON.stringify([cloned, pushed])).not.toContain(held)
+  })
+
   it("fails a Local Path that leaves the working folder, is it, or names a folder git reads as .git, with no git run", async () => {
     for (const localPath of ["../elsewhere", "/etc", ".", ".GIT", "infra/.git"]) {
       const [ended, spawns] = await withSession(

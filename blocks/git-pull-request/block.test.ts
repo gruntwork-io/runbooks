@@ -564,6 +564,7 @@ interface World {
     GitLabApiError
   >
   readonly push?: () => Effect.Effect<void, GitError>
+  readonly commit?: () => Effect.Effect<void, GitError>
   readonly aheadOfOrigin?: boolean
   readonly uncounted?: GitError
   readonly originUnread?: GitError
@@ -757,10 +758,13 @@ const run = async (
               exitCode: 128,
             }),
           )
-        : Effect.sync(() => {
-            steps.push(`commit ${message}`)
-            authors.push(commit?.author?.name)
-          }),
+        : Effect.andThen(
+            world.commit?.() ?? Effect.void,
+            Effect.sync(() => {
+              steps.push(`commit ${message}`)
+              authors.push(commit?.author?.name)
+            }),
+          ),
     push: (_path, _remote, branch, push) =>
       Effect.andThen(
         Effect.sync(
@@ -2419,6 +2423,19 @@ describe("GitPullRequest's run", () => {
       for (const result of [push, merge]) {
         expect(shown(result)).not.toContain(SECRET)
         expect(result.failedFor).toEqual({ block: blockId("signin"), kind: "accessDenied" })
+      }
+    })
+
+    it("shows no token it holds and didn't send in the words of a refused push or commit", async () => {
+      const held = "SECONDFAKESECRET99"
+      const refused = (command: string) => () =>
+        Effect.fail(new GitError({ command, stderr: `remote: refused ${held}`, exitCode: 128 }))
+      const withHeld = { ...options, env: { GITLAB_TOKEN: held } }
+      const push = await run({}, { repo: github(), push: refused("git push") }, withHeld)
+      const commit = await run({}, { repo: github(), commit: refused("git commit") }, withHeld)
+      for (const result of [push, commit]) {
+        expect(result.failure).toContain("remote: refused [REDACTED]")
+        expect(shown(result)).not.toContain(held)
       }
     })
 
