@@ -232,7 +232,7 @@ test.describe("links inside a runbook", () => {
     launch,
   }, testInfo) => {
     const { app, page } = await opened(launch, testInfo, LAUNCH, { trusted: false })
-    await sizeWindow(app, page, 1440, 900)
+    await sizeWindow(app, page, 1240, 900)
     const next = bar(page).getByRole("button", { name: /^Next chapter/ })
     await next.click()
     await next.click()
@@ -253,7 +253,7 @@ test.describe("links inside a runbook", () => {
 
     await page.keyboard.press(`${MOD}+b`)
     await expect(
-      page.getByRole("menu", { name: "Contents" }).locator('[role="menuitem"]:focus'),
+      page.getByRole("navigation", { name: "Contents", exact: true }).locator("[data-key]:focus"),
     ).toHaveText("Rollback plan")
     await page.keyboard.press("Escape")
 

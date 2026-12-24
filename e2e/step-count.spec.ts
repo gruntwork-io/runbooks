@@ -153,8 +153,10 @@ test("the header, Contents and the Sessions dialog give one count as steps show,
   const folder = testInfo.outputPath("counted")
   fs.mkdirSync(folder, { recursive: true })
   fs.writeFileSync(path.join(folder, "runbook.mdx"), COUNTED)
-  const { page } = await launch({ args: [folder] })
+  const { app, page } = await launch({ args: [folder] })
   await expect(runbookHeading(page, "Counted")).toBeVisible()
+  await resizeMainWindow(app, 1240, 900)
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1240)
   const banner = page.getByRole("banner")
   const step = (id: string) => page.locator(`#runbook-block-${id}`)
   const chapterNamed = (name: string) =>
@@ -165,7 +167,7 @@ test("the header, Contents and the Sessions dialog give one count as steps show,
       `${done} of ${total} steps done`,
     )
     await page.keyboard.press("ControlOrMeta+b")
-    const contents = page.getByRole("menu", { name: "Contents" })
+    const contents = page.getByRole("navigation", { name: "Contents", exact: true })
     await expect(contents.locator('[data-kind="chapter"]')).toHaveText(
       chapters.map((tally) => new RegExp(`${tally}$`)),
     )

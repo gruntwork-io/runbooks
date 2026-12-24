@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, List } from "lucide-react"
+import { ChevronLeft, ChevronRight, List } from "lucide-react"
 import { flushSync } from "react-dom"
 import {
   type Dispatch,
@@ -6,6 +6,7 @@ import {
   type ReactNode,
   type Ref,
   type SetStateAction,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -15,7 +16,8 @@ import { type DocumentView, framedBlocksIn, markedOneLine } from "@runbooks/core
 import { Button } from "@runbooks/ui/button"
 import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
 import { pageOf } from "./byClass.ts"
-import { ContentsMenu } from "./contents/contentsMenu.tsx"
+import { OpensContents } from "./contents/contentsButtons.tsx"
+import { PanelStandsContext } from "./contents/open.ts"
 import { capitalized, pageNameOf } from "./contents/rows.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { onShowChapter, onShowIntroduction } from "./find/opening.ts"
@@ -27,6 +29,7 @@ import { lendFocus } from "./lendFocus.ts"
 import { introductionOf } from "./markdown.tsx"
 import { requestsOf } from "./opening.ts"
 import type { Place } from "./place.ts"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { ScriptText } from "./scriptText.tsx"
 import { bringIntoView, placeAtOnce, scrollParent } from "./scrolling.ts"
 
@@ -376,17 +379,14 @@ function PageBar({
 }
 
 function ContentsButton() {
+  if (useContext(PanelStandsContext) === "beside") return null
   return (
-    <ContentsMenu place="bar">
+    <OpensContents place="bar">
       <Button type="button" variant="ghost" size="sm" className="page-contents h-8 gap-1.5">
         <List aria-hidden="true" />
         <span className="page-contents-text">Contents</span>
-        <ChevronDown
-          aria-hidden="true"
-          className="page-contents-chevron size-3.5 text-muted-foreground"
-        />
       </Button>
-    </ContentsMenu>
+    </OpensContents>
   )
 }
 
@@ -403,12 +403,16 @@ function PageLinks({
   if (shown === undefined) return null
   const previous = entries[current - 1]
   const next = entries[current + 1]
+  const press = (page: number) => {
+    ignoreRepeatedClicks()
+    goTo(page)
+  }
   return (
     <nav className="page-links" aria-label={`Previous and next ${shown.noun}`} {...FIND_IGNORE}>
       {previous === undefined ? (
         <span />
       ) : (
-        <button type="button" className="page-link" onClick={() => goTo(current - 1)}>
+        <button type="button" className="page-link" onClick={() => press(current - 1)}>
           <span className="page-link-way">
             <ChevronLeft aria-hidden="true" />
             Previous
@@ -424,7 +428,7 @@ function PageLinks({
         <button
           type="button"
           className="page-link page-link-next"
-          onClick={() => goTo(current + 1)}
+          onClick={() => press(current + 1)}
         >
           <span className="page-link-way">
             Next

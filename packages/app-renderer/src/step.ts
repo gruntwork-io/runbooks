@@ -129,7 +129,6 @@ export function goToPage(
   flushSync(() => navigation?.pages?.goTo(page))
 }
 
-/** Goes where a row of the contents stands, with the focus. */
 export function landOnRow(
   published: Pick<Published, "files" | "navigation">,
   row: ContentsRow,

@@ -42,6 +42,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { NO_ROW } from "@runbooks/ui/command"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import {
   anyShown,
@@ -94,6 +95,7 @@ export function AuthView({
   const keep = (method: string, field: string, text: string) =>
     setTyped((before) => new Map(before).set(method, new Map(before.get(method)).set(field, text)))
   const send = (action: Action) => act({ _tag: "ActOnCredential", action })
+  const tell = (action: Action) => ask({ _tag: "ActOnCredential", action })
   const formId = useId()
   const [picks, setPicks] = useState<Picks>(() => new Map())
   const [refused, setRefused] = useState<string>()
@@ -139,11 +141,7 @@ export function AuthView({
     const form = formTargets(choices, picks)
     const signIn = (action: Action) => {
       if (form.typed === undefined) return send(action)
-      Effect.runFork(
-        Effect.flatMap(ask({ _tag: "ActOnCredential", action }), (said) =>
-          Effect.sync(() => setRefused(said)),
-        ),
-      )
+      Effect.runFork(Effect.flatMap(tell(action), (said) => Effect.sync(() => setRefused(said))))
     }
     return {
       rows: (
@@ -323,7 +321,7 @@ export function AuthView({
             id={`${formId}-picker`}
             state={state}
             send={send}
-            ask={(action) => ask({ _tag: "ActOnCredential", action })}
+            ask={tell}
           />
           {state.lastError === undefined ? null : (
             <p className="form-error" role="alert">
@@ -1349,6 +1347,7 @@ function SearchPopover({
     return () => observer.disconnect()
   }
   const close = () => {
+    ignoreRepeatedClicks()
     setOpen(false)
     setSearch("")
   }

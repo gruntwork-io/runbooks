@@ -56,9 +56,23 @@ export function keepHeight(
 
 type Column = "shown" | "hidden"
 
-export function useKeptAcross(split: RefObject<HTMLElement | null>, files: Column, wide: boolean) {
-  const was = useRef(files)
-  const across = useRef<(box: HTMLElement, from: Column, to: Column) => void>(undefined)
+export interface Beside {
+  readonly files: Column
+  readonly contents: Column
+}
+
+function show(split: HTMLElement, { files, contents }: Beside): void {
+  split.dataset.files = files
+  split.parentElement!.dataset.contents = contents
+}
+
+export function useKeptAcross(
+  split: RefObject<HTMLElement | null>,
+  { files, contents }: Beside,
+  wide: boolean,
+) {
+  const was = useRef<Beside>({ files, contents })
+  const across = useRef<(box: HTMLElement, from: Beside, to: Beside) => void>(undefined)
 
   useLayoutEffect(() => {
     const scroller = split.current?.querySelector<HTMLElement>(
@@ -75,7 +89,7 @@ export function useKeptAcross(split: RefObject<HTMLElement | null>, files: Colum
     scroller.addEventListener("scroll", scrolled, { passive: true })
     across.current = (box, from, to) => {
       if (holds.get(scroller)?.holds() === true) return
-      box.dataset.files = from
+      show(box, from)
       scroller.scrollTop = scrolledTo
       let anchor: Anchor | undefined = lastUsed.anchor()
       if (anchor === undefined && scroller.scrollTop > 0) {
@@ -85,7 +99,7 @@ export function useKeptAcross(split: RefObject<HTMLElement | null>, files: Colum
       const heightOf = ({ element, edge }: Anchor) =>
         element.getBoundingClientRect()[edge] - scroller.getBoundingClientRect().top
       const before = anchor && heightOf(anchor)
-      box.dataset.files = to
+      show(box, to)
       if (anchor !== undefined && before !== undefined)
         scroller.scrollTop += heightOf(anchor) - before
       scrolled()
@@ -99,8 +113,9 @@ export function useKeptAcross(split: RefObject<HTMLElement | null>, files: Colum
 
   useLayoutEffect(() => {
     const from = was.current
-    was.current = files
-    if (from !== files && wide && split.current !== null)
-      across.current?.(split.current, from, files)
-  }, [split, files, wide])
+    was.current = { files, contents }
+    const changed = from.files !== files || from.contents !== contents
+    if (changed && wide && split.current !== null)
+      across.current?.(split.current, from, { files, contents })
+  }, [split, files, contents, wide])
 }
