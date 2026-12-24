@@ -20,19 +20,20 @@ export const contentsTip = (open: boolean): string =>
 interface DataContents {
   readonly "data-contents"?: ContentsPlace
 }
+type ContentsButton = ReactElement<ComponentProps<"button"> & DataContents>
 
 export function OpensContents({
   place,
   children,
 }: {
   readonly place: ContentsPlace
-  readonly children: ReactElement
+  readonly children: ContentsButton
 }) {
   const commands = useContext(WindowCommandsContext)
   const panel = useContentsPanel(commands?.published)
   return (
     <Tipped tip={contentsWay(panel) === "Show" ? contentsTip(false) : "Go to contents"}>
-      {cloneElement(children as ReactElement<ComponentProps<"button"> & DataContents>, {
+      {cloneElement(children, {
         "data-contents": place,
         onClick: () => commands?.published.get().contentsPanel?.open("press"),
       })}
@@ -68,7 +69,7 @@ function WordsButton() {
   )
 }
 
-export function HeaderContents({ children }: { readonly children: ReactElement }) {
+export function HeaderContents({ children }: { readonly children: ContentsButton }) {
   return <OpensContents place="header">{children}</OpensContents>
 }
 

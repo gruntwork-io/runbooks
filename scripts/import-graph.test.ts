@@ -390,6 +390,99 @@ describe("each file of the window", () => {
   })
 })
 
+const WINDOW_ENGINE: ReadonlySet<string> = new Set(
+  ["protocol", "byClass", "label", "envLimits", "stopAsk"].map(
+    (name) => `packages/core/src/engine/${name}.ts`,
+  ),
+)
+const NOT_THE_WINDOWS =
+  /^(?:packages\/(?:platform-node|app-main|cli)\/|packages\/core\/src\/(?:services\/|engine\/|document\/(?:parse|mdx)\.ts$)|blocks\/[^/]+\/(?:block|run)\.ts$)/
+
+const notTheWindows = ({ files }: ImportGraph) =>
+  files.filter(({ name }) => NOT_THE_WINDOWS.test(name) && !WINDOW_ENGINE.has(name)).map(chain)
+
+describe("what the window loads", () => {
+  const entries = [
+    "packages/app-renderer/src/main.tsx",
+    "packages/app-renderer/src/files/syntaxWorker.ts",
+  ]
+
+  it("starts at its page's script and at each worker it starts", () => {
+    const pages = [...new Bun.Glob("packages/app-renderer/**/*.html").scanSync({ cwd: REPO })]
+    const text = (file: string) => readFileSync(path.join(REPO, file), "utf8")
+    const code = ["packages/{app-renderer,ui}/src/**/*.{ts,tsx}", "blocks/**/*.{ts,tsx}"]
+      .flatMap((glob) => [...new Bun.Glob(glob).scanSync({ cwd: REPO })])
+      .filter((file) => !/\.test\.tsx?$|\/test-utils\//.test(file))
+    const beside = (file: string, target: string) =>
+      path.posix.join(path.posix.dirname(file), target)
+    const scripts = pages.flatMap((page) =>
+      Array.from(text(page).matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g), ([, to = ""]) =>
+        beside(page, to),
+      ),
+    )
+    const workers = code.flatMap((file) =>
+      Array.from(
+        text(file).matchAll(/\bnew (?:Shared)?Worker\((?:\s*new URL\(\s*"([^"]+)")?/g),
+        ([, to]) =>
+          to === undefined ? `${file}: a worker with no literal path` : beside(file, to),
+      ),
+    )
+    expect([...scripts, ...workers].sort()).toEqual([...entries].sort())
+  })
+
+  it.each(entries)(
+    "%s loads no service, parser or engine, no other program and no block's block.ts or run.ts",
+    (entry) => {
+      expect(notTheWindows(importGraph(REPO, entry))).toEqual([])
+    },
+  )
+
+  it("allows only the engine files it loads", () => {
+    const loaded = new Set(
+      entries.flatMap((entry) => importGraph(REPO, entry).files.map(({ name }) => name)),
+    )
+    expect([...WINDOW_ENGINE].filter((file) => !loaded.has(file))).toEqual([])
+  })
+
+  it("names the way to each of those, and leaves a type-only import and the protocol alone", () => {
+    const entry = "packages/app-renderer/src/a.tsx"
+    const engine = (name: string) => `packages/core/src/engine/${name}.ts`
+    const graph = graphOf(
+      {
+        [entry]: [
+          'import "./b.ts"',
+          'import type { S } from "../../core/src/engine/session.ts"',
+          'import "../../core/src/engine/protocol.ts"',
+          'import "../../core/src/engine/credentialMachine.ts"',
+          'import "../../core/src/document/parse.ts"',
+          'import "../../../blocks/command/run.ts"',
+          'import "../../../blocks/command/View.tsx"',
+        ].join("\n"),
+        "packages/app-renderer/src/b.ts": 'import "../../core/src/services/FileSystem.ts"\n',
+        ...Object.fromEntries(
+          [
+            engine("session"),
+            engine("protocol"),
+            engine("credentialMachine"),
+            "packages/core/src/document/parse.ts",
+            "packages/core/src/services/FileSystem.ts",
+            "blocks/command/run.ts",
+            "blocks/command/View.tsx",
+          ].map((file) => [file, ""]),
+        ),
+      },
+      {},
+      entry,
+    )
+    expect(notTheWindows(graph).sort()).toEqual([
+      `${entry} -> blocks/command/run.ts`,
+      `${entry} -> packages/app-renderer/src/b.ts -> packages/core/src/services/FileSystem.ts`,
+      `${entry} -> packages/core/src/document/parse.ts`,
+      `${entry} -> ${engine("credentialMachine")}`,
+    ])
+  })
+})
+
 /** Loaded with no page, Radix's popover never opens: React DOM's client and Radix decide as they load. */
 const DECIDES_AS_IT_LOADS =
   /^(react-dom\/client|@testing-library\/(react|dom)(\/|$)|@radix-ui\/|cmdk$)/

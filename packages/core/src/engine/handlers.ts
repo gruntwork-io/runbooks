@@ -72,7 +72,6 @@ const handlers = EngineProtocol.toLayer(
   Effect.gen(function* () {
     const engine = yield* Engine
     const settings = yield* SettingsStore
-    // Only the app's main provides the agent listener, URL opener, CLI installer, path picker, folder opener, launch notice and custom CA trust; every other engine takes each one's default.
     const listener = Option.match(yield* Effect.serviceOption(AgentListener), {
       onNone: () => NEVER_LISTENING,
       onSome: ({ watch }) => watch,

@@ -1,4 +1,4 @@
-import { Option, Redacted, Result, Schema } from "effect"
+import { Option, Predicate, Redacted, Result, Schema } from "effect"
 import {
   type Alias,
   type CredentialRequest,
@@ -471,8 +471,7 @@ const GitAuthProps = Schema.Struct({
     const start = startOf(p)
     const instanceUrl = given(p.instanceUrl)
     const host = given(p.host)
-    const clientHosts =
-      typeof p.oauthClientId === "object" ? Object.keys(p.oauthClientId) : ([] as string[])
+    const clientHosts = Predicate.isObject(p.oauthClientId) ? Object.keys(p.oauthClientId) : []
     return [
       ...sourceIssues(p),
       ...(instanceUrl !== undefined && p.provider === "github"

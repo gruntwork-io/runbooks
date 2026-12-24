@@ -129,14 +129,11 @@ type JsonView = View<Schema.Json, Schema.Json, Schema.Json>
 
 const unread = (what: string) => createElement("p", { className: "block-no-view" }, what)
 
-const decodedOf = <K extends string, A>(
-  key: K,
+const decodedOf = (
   json: unknown,
-  decode: ((json: unknown) => Option.Option<A>) | undefined,
-): Option.Option<{ readonly [_ in K]?: A }> =>
-  json === undefined || decode === undefined
-    ? Option.some({})
-    : Option.map(decode(json), (value) => ({ [key]: value }) as { readonly [_ in K]?: A })
+  decode: ((json: unknown) => Option.Option<unknown>) | undefined,
+): Option.Option<unknown> =>
+  json === undefined || decode === undefined ? Option.some(undefined) : decode(json)
 
 function fromJson(tag: string, shape: ViewShape, Own: View<any, any, any>): JsonView {
   const decode = Schema.decodeUnknownOption(shape.props)
@@ -152,23 +149,22 @@ function fromJson(tag: string, shape: ViewShape, Own: View<any, any, any>): Json
   }: ViewProps<Schema.Json, Schema.Json, Schema.Json>) {
     const decoded = decode(props)
     if (Option.isNone(decoded)) return unread(`The window can't read the props of <${tag}>.`)
-    const findings = decodedOf("findings", found, decodeFindings)
+    const findings = decodedOf(found, decodeFindings)
     if (Option.isNone(findings))
       return unread(`The window can't read what <${tag}>'s latest run found.`)
     const read = viewData?._tag === "Read" ? viewData.data : undefined
-    const data = decodedOf("data", read, decodeData)
+    const data = decodedOf(read, decodeData)
     if (Option.isNone(data)) return unread(`The window can't read what <${tag}> read for its view.`)
-    const { data: decodedData } = data.value
     const shown: ViewDataDecoded<unknown> | undefined =
       viewData?._tag !== "Read"
         ? viewData
-        : decodedData === undefined
+        : data.value === undefined
           ? undefined
-          : { _tag: "Read", data: decodedData }
+          : { _tag: "Read", data: data.value }
     return createElement(Own, {
       ...rest,
       props: decoded.value,
-      ...findings.value,
+      ...(findings.value === undefined ? {} : { findings: findings.value }),
       ...(shown === undefined ? {} : { viewData: shown }),
     })
   }

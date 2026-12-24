@@ -30,8 +30,7 @@ const methods: Record<string, (id: number, params: Params) => void> = {
       return
     }
     configured = true
-    const given = params.callTimeoutsMillis
-    limits = typeof given === "object" && given !== null ? { ...given } : {}
+    limits = { ...(params.callTimeoutsMillis as Params | undefined) }
     answer(id, {
       protocolVersion: process.env.STUB_ANSWERS ?? speaks,
       driverVersion: "0.0.0",

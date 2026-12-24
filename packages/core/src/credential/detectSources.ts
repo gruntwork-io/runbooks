@@ -1,4 +1,4 @@
-import { Effect, Option, Schema, SchemaIssue } from "effect"
+import { Effect, Option, Predicate, Schema, SchemaIssue } from "effect"
 import { BlockId, type DetectSource, type OutputNames } from "@runbooks/blocks-core/contract"
 import { EnvPrefix } from "@runbooks/blocks-core/given"
 
@@ -11,9 +11,7 @@ type Written =
 const blocksOf = (sources: Written): ReadonlyArray<BlockId> =>
   sources === false
     ? []
-    : sources.flatMap((source) =>
-        typeof source === "object" && "block" in source ? [source.block] : [],
-      )
+    : sources.flatMap((source) => (Predicate.hasProperty(source, "block") ? [source.block] : []))
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 

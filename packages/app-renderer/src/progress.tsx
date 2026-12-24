@@ -6,7 +6,14 @@ import {
   TooltipTrigger,
 } from "@radix-ui/react-tooltip"
 import { CircleCheck, LoaderCircle, PanelLeft } from "lucide-react"
-import { type ComponentType, type ReactElement, useContext, useEffect, useState } from "react"
+import {
+  type ComponentProps,
+  type ComponentType,
+  type ReactElement,
+  useContext,
+  useEffect,
+  useState,
+} from "react"
 import {
   countSteps,
   type DocumentView,
@@ -71,7 +78,7 @@ export function ProgressCount({
   within: Within,
 }: {
   readonly progress: StepCount
-  readonly within: ComponentType<{ readonly children: ReactElement }>
+  readonly within: ComponentType<{ readonly children: ReactElement<ComponentProps<"button">> }>
 }) {
   const { done, total, running } = progress
   const finished = done === total

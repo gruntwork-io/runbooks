@@ -1,4 +1,9 @@
-import type { BlockId, Capability, OutputNames } from "@runbooks/blocks-core/contract"
+import {
+  type BlockId,
+  type Capability,
+  ifClass,
+  type OutputNames,
+} from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
   blocksOf,
@@ -337,7 +342,7 @@ function tagsWhere(registry: Registry, test: (block: AnyBlock) => boolean): Read
 }
 
 function fills(block: AnyBlock, scope: string): boolean {
-  return block.class === "credential" && block.scope === scope
+  return ifClass(block, "credential")?.scope === scope
 }
 
 export function referenceCapabilities(

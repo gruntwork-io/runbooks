@@ -1161,6 +1161,24 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(answers[1]?.message).toBe("ids[1] is neither a tenant id nor a domain")
   })
 
+  it.each([
+    ["needsMfa", "The tenant wants multi-factor authentication: sign in to it."],
+    ["needsSignIn", "The sign-in has no token for the tenant: sign in to it."],
+  ] as const)(
+    "names the level it checks in what it says of one that %s",
+    async (status, message) => {
+      const answers = await withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            yield* signIn(provider, "token", { token: TOKEN })
+            return yield* reach(provider, [BILLING])
+          }),
+        { script: tenantsScript({ refused: { [BILLING]: status } }) },
+      )
+      expect(answers).toMatchObject([{ status, message }])
+    },
+  )
+
   it("answers an id of 256 characters, the most the plugin's schema takes, and the app sends none longer: the engine bounds each id first, so one would be a bug in Runbooks", async () => {
     const result = await withFake(
       (provider) =>
@@ -1480,14 +1498,23 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       expect(pinnedByDomain).toMatchObject(asks)
     })
 
-    it("says it in az's own words, as the plugin passes on the refusal of the token of the sign-in's tenant", async () => {
-      const error = await withFake(
-        (provider) =>
-          Effect.flip(signIn(provider, "token", { token: OWN }, { pins: {}, requirements: [] })),
-        { script: OWNED },
-      )
-      expect(error.message).toBe(
-        'az account get-access-token failed: "AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication".',
+    it("says it in the words its script gives for the sign-in's own tenant, else as it asks for any other", async () => {
+      const wordsOf = async (script: FakeScript) => {
+        const error = await withFake(
+          (provider) =>
+            Effect.flip(signIn(provider, "token", { token: OWN }, { pins: {}, requirements: [] })),
+          { script },
+        )
+        return error.message
+      }
+      expect(
+        await wordsOf({
+          ...OWNED,
+          reach: tenantsScript({ ownNeedsMfaWords: "You must use MFA." }).reach!,
+        }),
+      ).toBe("You must use MFA.")
+      expect(await wordsOf(OWNED)).toBe(
+        "Sign in to Billing to use it: this sign-in holds no account there.",
       )
     })
 
@@ -1618,12 +1645,10 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(result).toEqual({ shown: 1, env: "notSignedIn" })
   })
 
-  it.each([
-    ["internal", 'az account set failed: "The subscription could not be set".'],
-    ["timedOut", "az account set did not finish within 60 seconds"],
-  ] as const)(
+  it.each(["internal", "timedOut"] as const)(
     "can end a signInTo with the chosen target not put back: env fails, %s, until a choice",
-    async (kind, message) => {
+    async (kind) => {
+      const putBackFails = { kind, message: "It could not go back." }
       const result = await withFake(
         (provider) =>
           Effect.gen(function* () {
@@ -1639,9 +1664,9 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
             const after = yield* revealedEnv(provider)
             return { env, tenant: after.find((v) => v.name === "FAKE_TENANT")?.value }
           }),
-        { script: tenantsScript({ putBackFails: kind }) },
+        { script: tenantsScript({ putBackFails }) },
       )
-      expect(result.env).toMatchObject({ kind, message })
+      expect(result.env).toMatchObject(putBackFails)
       expect(result.tenant).toBe(HOME)
     },
   )

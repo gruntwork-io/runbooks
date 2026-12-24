@@ -17,6 +17,7 @@ import {
   defineLookup,
   defineTask,
   endWithExitCode,
+  ifClass,
   ONLY_MARKS_DONE,
   LookupBadRequest,
   LookupFailed,
@@ -101,6 +102,39 @@ describe("BlockId", () => {
       expect(() => decode(written)).toThrow("an id is letters, digits, `-` and `_`")
     },
   )
+})
+
+describe("ifClass", () => {
+  type Block =
+    | DisplayBlock<unknown>
+    | FormBlock<unknown>
+    | TaskBlock<unknown, never, never>
+    | CredentialBlock<unknown>
+
+  it("gives a value of that class as it is, and nothing for another class or for no value", () => {
+    const given = (value: { readonly class: BlockClass } | undefined) => [
+      ifClass(value, "task"),
+      ifClass(value, "form"),
+    ]
+    const task = { class: "task" } as const
+    expect(given(task)[0]).toBe(task)
+    expect(given(task)).toStrictEqual([task, undefined])
+    expect(given(undefined)).toStrictEqual([undefined, undefined])
+  })
+
+  it("types it as that class alone, so a member of another class can't be read", () => {
+    const reads = (block: Block) => [
+      ifClass(block, "task")?.effects,
+      // @ts-expect-error A form declares no effects.
+      ifClass(block, "form")?.effects,
+    ]
+    const never = (form: Extract<Block, { readonly class: "form" }>) =>
+      // @ts-expect-error A form is never a task.
+      ifClass(form, "task")
+    const ofTwo = (block: { readonly class: "form" | "credential" }) => ifClass(block, "form")
+    expectTypeOf<NonNullable<ReturnType<typeof ofTwo>>["class"]>().toEqualTypeOf<"form">()
+    expect([reads, never, ofTwo]).toHaveLength(3)
+  })
 })
 
 describe("CredentialError's checked targets", () => {
