@@ -595,6 +595,44 @@ describe("GitCliClientLive.getInfo on a repository with no commit yet", () => {
   })
 })
 
+describe("GitCliClientLive.hasRef (real repo)", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  const has = (folder: string, ref: string) =>
+    Effect.runPromise(
+      Effect.flatMap(GitClient, (client) => client.hasRef(folder, ref)).pipe(
+        Effect.result,
+        Effect.provide(layer),
+      ),
+    )
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitref-"))
+    git(repoPath, "init")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("says whether the repository has a ref, HEAD included", async () => {
+    expect(await has(repoPath, "HEAD")).toEqual(Result.succeed(false))
+
+    git(repoPath, "commit", "--allow-empty", "-m", "first")
+
+    expect(await has(repoPath, "HEAD")).toEqual(Result.succeed(true))
+    expect(await has(repoPath, "refs/heads/main")).toEqual(Result.succeed(true))
+    expect(await has(repoPath, "refs/remotes/origin/main")).toEqual(Result.succeed(false))
+  })
+
+  it("fails, not says no, when git can't answer", async () => {
+    fs.writeFileSync(path.join(repoPath, ".git", "config"), "[broken\n")
+
+    expect(Result.isFailure(await has(repoPath, "HEAD"))).toBe(true)
+  })
+})
+
 describe("GitCliClientLive.getCurrentBranch (real repo)", () => {
   let repoPath: string
   sandboxGitConfig()
