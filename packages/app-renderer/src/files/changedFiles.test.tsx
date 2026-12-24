@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { markedOneLine, RepositoryChanges } from "@runbooks/core/protocol"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -12,6 +13,7 @@ const { pathCopying } = await import("../system/pathCopying.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+quickTimers()
 
 afterEach(cleanup)
 

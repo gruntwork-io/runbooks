@@ -13,6 +13,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -22,6 +23,7 @@ const { WindowCommandsContext, makeWindowCommands } = await import("./palette/wi
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+quickTimers()
 afterEach(() => {
   fireEvent.keyDown(window, { key: "Tab" })
   cleanup()

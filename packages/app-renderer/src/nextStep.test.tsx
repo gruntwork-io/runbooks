@@ -15,6 +15,7 @@ import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 // jsdom's platform is not macOS, so the shortcut is Ctrl+J.
 const uninstall = installDom()
@@ -32,6 +33,7 @@ const { pageSources } = await import("./pageSources.ts")
 const { CommandPalette } = await import("./palette/palette.tsx")
 const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
 const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
+quickTimers()
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {

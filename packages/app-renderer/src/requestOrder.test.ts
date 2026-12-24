@@ -12,6 +12,8 @@ import {
   SESSION,
   SETTLE,
 } from "./test-utils/heldMain.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
+quickTimers()
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 

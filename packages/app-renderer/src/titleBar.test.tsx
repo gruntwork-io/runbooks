@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
 import {
   BlockView,
@@ -48,7 +48,7 @@ const summary = Schema.decodeUnknownSync(SessionSummary)({
 
 const FOLDER = `/data/v1/sessions/${SESSION}`
 
-quickTimers({ beforeEach, afterEach, jest })
+quickTimers()
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
   cleanup()
@@ -59,7 +59,7 @@ afterEach(async () => {
 const comesAfter = async (millis: number, done: () => boolean) => {
   const from = Date.now()
   await waitFor(() => expect(done()).toBe(true), { timeout: 2 * millis + 1_000 })
-  expect(Date.now() - from).toBeWithin(millis, millis + 50)
+  expect(Date.now() - from).toBeWithin(millis - 5, millis + 5)
 }
 
 const clientOf = async (main: FakeMain): Promise<EngineClient> => {

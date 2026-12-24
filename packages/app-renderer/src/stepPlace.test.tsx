@@ -15,6 +15,7 @@ import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -31,6 +32,7 @@ const { pageSources } = await import("./pageSources.ts")
 const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
 const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
 const { landOnRow } = await import("./step.ts")
+quickTimers()
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {

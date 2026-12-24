@@ -5,6 +5,7 @@ import { type EngineClient, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -14,6 +15,7 @@ const { Welcome } = await import("../welcome.tsx")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+quickTimers()
 
 const SHOWN = 5
 
@@ -252,6 +254,7 @@ describe("the welcome screen's recent sessions", () => {
     await user.click(again)
     await waitFor(() => expect(opened).toBe(1))
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await act(() => Bun.sleep(100))
     expect(resumes(main).map(({ payload }) => payload)).toEqual([
       { session: id(1) },
       { session: id(1) },
@@ -287,6 +290,7 @@ describe("the welcome screen's recent sessions", () => {
     await user.click(again)
     await user.click(again)
     expect(again.getAttribute("aria-disabled")).toBe("true")
+    await act(() => Bun.sleep(100))
     expect(resumes(main)).toHaveLength(2)
     second.answer(fails({ _tag: "UnknownSession", session: id(1) }))
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
@@ -313,6 +317,7 @@ describe("the welcome screen's recent sessions", () => {
     second.answer(end)
     const row = await firstRow()
     await waitFor(() => expect(row.getAttribute("aria-disabled")).not.toBe("true"))
+    await act(() => Bun.sleep(100))
     expect(screen.queryByRole("dialog")).toBeNull()
     expect(screen.queryByRole("alert")).toBeNull()
     await user.click(row)
@@ -483,6 +488,7 @@ describe("a session deleted in the Sessions dialog over the start screen", () =>
     await remove(2)
     expect((await within(dialog()).findByRole("alert")).textContent).toBe(why)
     await answersArrive()
+    await act(() => Bun.sleep(100))
     expect(recentNames()).toEqual(named(1, 2, 3))
     expect(dialogNames()).toEqual(named(1, 2, 3))
     expect(reads(main)).toBe(before)
@@ -708,6 +714,7 @@ describe("the recent sessions, told that one was deleted", () => {
       await waitFor(() => expect(main.interrupted).toHaveLength(first + 1))
       deleted(2)
       for (const read of answers.keys()) await answer(read, several(1, 3))
+      await act(() => Bun.sleep(100))
       expect(reads(main)).toBe(first + 1)
       expect(logging.flatMap((level) => level.mock.calls)).toEqual([])
     } finally {

@@ -5,6 +5,7 @@ import { INVISIBLE_CHARACTER, type LaunchNotice } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
 import { installClipboard, installDom } from "../testDom.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -16,6 +17,7 @@ const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { pageSources } = await import("../pageSources.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { makeDialogOpener } = await import("./customCaDialog.tsx")
+quickTimers()
 
 type NotOpened = Extract<LaunchNotice, { _tag: "NotOpened" }>
 

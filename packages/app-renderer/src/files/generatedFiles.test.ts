@@ -11,6 +11,8 @@ import {
   readGenerated,
 } from "./generatedFiles.ts"
 import { writesKey } from "./reread.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
+quickTimers()
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const FOLDER = "/work/3fa85f64/generated"

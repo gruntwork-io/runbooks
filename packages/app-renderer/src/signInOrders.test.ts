@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Fiber } from "effect"
 import { blockId, heldEngine, SETTLE } from "./test-utils/heldMain.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
+quickTimers()
 
 const seededBy = (seed: number) => {
   let state = seed

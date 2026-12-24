@@ -14,6 +14,7 @@ import type { PathBrowse, Picked } from "./pickPath.ts"
 import type { Previewed } from "./previewMarkdown.ts"
 import { installDom } from "./testDom.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -29,6 +30,7 @@ const {
 } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FormView } = await import("./formView.tsx")
+quickTimers()
 afterEach(cleanup)
 
 type TreeNode = FieldView["description"]

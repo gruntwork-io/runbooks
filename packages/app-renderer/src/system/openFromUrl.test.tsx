@@ -3,6 +3,7 @@ import { Effect, Exit, Scope } from "effect"
 import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, dies, fails, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -11,6 +12,7 @@ const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+quickTimers()
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -184,6 +186,7 @@ describe("the Open from URL dialog", () => {
     expect(screen.queryByRole("alert")).toBeNull()
     await user.click(openButton())
     await screen.findByRole("alert")
+    await act(() => Bun.sleep(100))
     expect(sources(main)).toEqual(["not a url", "not a url!"])
   })
 

@@ -5,6 +5,7 @@ import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 // jsdom has no media queries: a test gives the window its width (`layout`).
 const uninstall = installDom()
@@ -13,6 +14,7 @@ const { App } = await import("../app.tsx")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+quickTimers()
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {

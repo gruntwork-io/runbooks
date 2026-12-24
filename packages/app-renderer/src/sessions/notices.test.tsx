@@ -22,6 +22,7 @@ import { makeTrustingStore } from "../trust.ts"
 import type { SessionRequests } from "./requests.ts"
 import { installDom } from "../testDom.ts"
 import { makeNotKeptStore } from "../hidden.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -29,6 +30,7 @@ const { OpenedNotice } = await import("./notices.tsx")
 const { makeSessionRequests } = await import("./requests.ts")
 const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+quickTimers()
 afterEach(() => {
   cleanup()
   window.sessionStorage.clear()

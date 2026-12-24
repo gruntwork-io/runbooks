@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
-import { CARD_TIME_MS, makeColourer, type SyntaxWorker } from "./colourer.ts"
+import { CARD_TIME_MS, makeColourer, PAGE_TIME_MS, type SyntaxWorker } from "./colourer.ts"
 import type { Token } from "./syntaxTokens.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const linesOf = (line: string, size: number) =>
   `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
@@ -79,24 +80,6 @@ describe("the colourer", () => {
     expect(workers).toEqual({ started: 2, ended: 1, asked: [SLOW, HCL] })
   })
 
-  it("leaves a page's later cards plain once its slow cards used its time, while another page's colour", async () => {
-    const { colourer, workers } = counted()
-    const page = {}
-    const slow = Array.from({ length: 4 }, () => ask(colourer, page, SLOW, "markdown"))
-    const after = ask(colourer, page, HCL)
-    const other = ask(colourer, {}, HCL)
-    const answers = await Promise.all(slow.map(({ answer }) => answer))
-    expect(answers.map(({ tokens }) => tokens)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ])
-    expect((await after.answer).tokens).toBeUndefined()
-    expect(runs((await other.answer).tokens)).toBe(HCL)
-    expect(workers.asked.filter((text) => text === HCL)).toHaveLength(1)
-  }, 10_000)
-
   it("drops a card that withdraws while it waits, and ends the worker on one it is on", async () => {
     const { colourer, workers } = counted()
     const page = {}
@@ -120,6 +103,7 @@ describe("the colourer", () => {
 })
 
 const THROWS = Symbol("throws")
+const SAYS_NOTHING = Symbol("says nothing")
 
 class StandIn implements SyntaxWorker {
   readonly #target = new EventTarget()
@@ -140,7 +124,7 @@ class StandIn implements SyntaxWorker {
     queueMicrotask(() => {
       const reply = this.#reply(request)
       if (reply === THROWS) this.#fail()
-      else this.#say(reply)
+      else if (reply !== SAYS_NOTHING) this.#say(reply)
     })
   }
   terminate() {
@@ -155,6 +139,43 @@ class StandIn implements SyntaxWorker {
     this.#target.dispatchEvent(failed)
   }
 }
+
+describe("the colourer, with a worker that stays on a slow card", () => {
+  quickTimers()
+
+  it("leaves a page's later cards plain once its slow cards used its time, while another page's colour", async () => {
+    const asked: string[] = []
+    const colourer = makeColourer(
+      () =>
+        new StandIn((request) => {
+          asked.push(request.text)
+          return request.text === SLOW
+            ? SAYS_NOTHING
+            : { _tag: "Coloured", id: request.id, tokens: [["", request.text]] }
+        }),
+    )
+    const page = {}
+    const slow = Array.from({ length: 4 }, () => ask(colourer, page, SLOW, "markdown"))
+    const after = ask(colourer, page, HCL)
+    const other = ask(colourer, {}, HCL)
+    const answers = await Promise.all(slow.map(({ answer }) => answer))
+    expect(answers.map(({ tokens }) => tokens)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ])
+    expect(answers.map(({ after: millis }) => Math.round(millis))).toEqual([
+      CARD_TIME_MS,
+      2 * CARD_TIME_MS,
+      PAGE_TIME_MS,
+      PAGE_TIME_MS,
+    ])
+    expect((await after.answer).tokens).toBeUndefined()
+    expect(runs((await other.answer).tokens)).toBe(HCL)
+    expect(asked).toEqual([SLOW, SLOW, SLOW, HCL])
+  })
+})
 
 describe("the colourer, with a worker that fails", () => {
   beforeEach(() => {

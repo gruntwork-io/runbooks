@@ -21,6 +21,7 @@ import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -38,6 +39,7 @@ const { Runbook } = await import("./runbook.tsx")
 const { BlockLink } = await import("./blockLink.tsx")
 const { FilesSplit } = await import("./files/filesPanel.tsx")
 const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
+quickTimers()
 afterEach(cleanup)
 
 type TreeNode = DocumentView["tree"]

@@ -4,6 +4,7 @@ import type { WindowCommand } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fakeMain, SETTINGS_VIEW } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -17,6 +18,7 @@ const { AgentAccess } = await import("../agentAccess/agentAccess.tsx")
 const { act, cleanup, fireEvent, render, renderHook, screen, waitFor } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+quickTimers()
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {

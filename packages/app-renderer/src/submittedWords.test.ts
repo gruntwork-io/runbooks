@@ -3,6 +3,8 @@ import { Effect, Fiber, Schema, type Scope } from "effect"
 import { DocumentView, NextFilesVersion } from "@runbooks/core/protocol"
 import { APPROVAL, blockId, type Engine, heldEngine, SETTLE } from "./test-utils/heldMain.ts"
 import type { makeLiveStore } from "./live.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
+quickTimers()
 
 const refused = (reason: unknown) => ({ _tag: "Refused", reason })
 
