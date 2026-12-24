@@ -2016,6 +2016,34 @@ describe("Engine", () => {
     )
   })
 
+  it("refuses an agent's open of a runbook with a long name, with its errors, and starts no session", async () => {
+    const database = memorySessionDatabase()
+    await withEngine(
+      `<Run id="${"n".repeat(101)}" command="ok" />`,
+      {},
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const opened = yield* engine
+          .openSession({ path: RUNBOOK })
+          .pipe(Effect.provideService(Caller, { origin: "agent" }))
+        expect(opened).toMatchObject({
+          _tag: "Invalid",
+          errors: [
+            {
+              code: "nameTooLong",
+              message: `the id "${"n".repeat(60)}…" of <Run> is 101 characters long, and can have at most 100.`,
+            },
+          ],
+        })
+        expect(yield* engine.listSessions).toEqual([])
+      }),
+      "person",
+      database,
+      { agentAccess: true },
+    )
+    expect(database.sessions()).toEqual([])
+  })
+
   it("does not open a runbook file over 256 KiB, naming its size and the cap at its first line", async () => {
     const cap = 256 * 1024
     await withEngine(
@@ -4110,8 +4138,8 @@ describe("Engine values", () => {
   })
 
   it("quotes at most 60 characters of each name a key of a field that isn't a map is refused with", async () => {
-    // The runbook may hold 256 KiB, so 30,000 characters each is the most that fits here.
-    const [form, run, field, key] = ["f", "r", "n", "k"].map((letter) => letter.repeat(30_000))
+    const [form, run, field] = ["f", "r", "n"].map((letter) => letter.repeat(100))
+    const key = "k".repeat(30_000)
     const runbook = [
       withFields(`<Form id="${form}">`, [`- name: ${field}`, "  type: string"]),
       `<Run id="${run}" command="record" inputsId={["${form}"]} env={{ V: "{{ .inputs.${field}.${key} }}" }} />`,

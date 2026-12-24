@@ -4,6 +4,7 @@ import type { BlockView, FilesOnDisk } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { BlockLink } from "./blockLink.tsx"
+import { ErrorList } from "./errorList.tsx"
 import { FollowingContext, useDocument, useInstructionMode, useReloading } from "./following.ts"
 import { reloadOver, type Reloading } from "./reload.ts"
 
@@ -15,10 +16,12 @@ export function ScriptChange({
   block,
   onDisk,
   onPage,
+  runbook,
 }: {
   readonly block: BlockView["block"]
   readonly onDisk: FilesOnDisk
   readonly onPage: ReadonlySet<string>
+  readonly runbook: string
 }) {
   const following = useContext(FollowingContext)
   const instructionMode = useInstructionMode()
@@ -63,7 +66,7 @@ export function ScriptChange({
           </span>
         ) : null}
       </div>
-      {answer === undefined ? null : <Answer answer={answer} onPage={onPage} />}
+      {answer === undefined ? null : <Answer answer={answer} onPage={onPage} runbook={runbook} />}
     </section>
   )
 }
@@ -71,9 +74,11 @@ export function ScriptChange({
 function Answer({
   answer,
   onPage,
+  runbook,
 }: {
   readonly answer: Reloading["answer"]
   readonly onPage: ReadonlySet<string>
+  readonly runbook: string
 }) {
   switch (answer._tag) {
     case "Asking":
@@ -98,6 +103,17 @@ function Answer({
               </li>
             ))}
           </ul>
+        </div>
+      )
+    case "Invalid":
+      return (
+        <div className="script-change-said">
+          <p>
+            {`The script wasn't reloaded, so this block still uses the old version. The new one has ${
+              answer.errors.length === 1 ? "an error" : "errors"
+            }:`}
+          </p>
+          <ErrorList errors={answer.errors} runbook={runbook} />
         </div>
       )
     case "Failed":

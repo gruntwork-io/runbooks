@@ -1,7 +1,7 @@
 import { CheckIcon, Copy } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { type LaunchNotice, markedOneLine } from "@runbooks/core/protocol"
+import { fileIn, type LaunchNotice, markedOneLine } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
@@ -12,8 +12,6 @@ import { ignoreHeldKey } from "../heldKey.ts"
 
 export type NotOpened = Extract<LaunchNotice, { readonly _tag: "NotOpened" }>
 type Invalid = Extract<NotOpened["reason"], { readonly _tag: "Invalid" }>
-
-const fileName = (file: string): string => file.split(/[\\/]/).at(-1) ?? file
 
 const titleOf = (notice: LaunchNotice): string => {
   switch (notice._tag) {
@@ -30,11 +28,11 @@ const titleOf = (notice: LaunchNotice): string => {
   }
 }
 
-const invalidText = ({ remote, runbook = "" }: NotOpened, { count }: Invalid): string => {
+const invalidText = ({ remote }: NotOpened, { count }: Invalid): string => {
   const errors = count === 1 ? "1 error" : `${count} errors`
   if (remote === true)
     return `The runbook at this URL has ${errors}. Once ${count === 1 ? "it is" : "they are"} fixed there, try again.`
-  return `${markedOneLine(fileName(runbook))} has ${errors}. Fix ${count === 1 ? "it" : "them"} and save the file, then try again.`
+  return `This runbook has ${errors}. Fix ${count === 1 ? "it and save the file" : "them and save"}, then try again.`
 }
 
 const reasonText = (notice: NotOpened): string => {
@@ -108,9 +106,7 @@ function Errors({ runbook, reason }: { readonly runbook: string; readonly reason
         {rows.map(({ location: { file, span }, message }, at) => (
           <li key={at} className="flex gap-3">
             <span className="shrink-0 font-semibold">
-              {file === runbook
-                ? `Line ${span.start.line}`
-                : `${markedOneLine(fileName(file))}, line ${span.start.line}`}
+              {`${fileIn(file, runbook)}, line ${span.start.line}`}
             </span>
             <span className="min-w-0 wrap-anywhere">{markedOneLine(message)}</span>
           </li>

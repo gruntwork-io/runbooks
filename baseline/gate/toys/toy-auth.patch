@@ -10,7 +10,7 @@ diff --git a/blocks/index.ts b/blocks/index.ts
 +export { toyAuth as ToyAuth } from "./toy-auth/block.ts"
 diff --git a/blocks/toy-auth/block.ts b/blocks/toy-auth/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a9267c9e46b4500cde190a8d3ccbecc3ac4da81e
+index 0000000000000000000000000000000000000000..84365a5b1ceada83e425a3c03dc4b6e2ffe1767a
 --- /dev/null
 +++ b/blocks/toy-auth/block.ts
 @@ -0,0 +1,61 @@
@@ -58,7 +58,7 @@ index 0000000000000000000000000000000000000000..a9267c9e46b4500cde190a8d3ccbecc3
 +  class: "credential",
 +  props: ToyAuthProps,
 +  children: { kind: "none" },
-+  references: { detectCredentials: sourceBlocks },
++  references: { detectCredentials: sourceBlocks(() => [["TOY_TOKEN"]]) },
 +  effects: [],
 +  scope: "toy",
 +  provider: "toy",
@@ -113,10 +113,10 @@ index 0000000000000000000000000000000000000000..0b999e90f49a0fbd122710e83bf514d5
 +ToyAuth shared title text
 diff --git a/blocks/toy-auth/docs.mdx b/blocks/toy-auth/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ca33ba8f0132175ee74c174936dd35bc56e99fb
+index 0000000000000000000000000000000000000000..18bb2db119fa520435ee71be3eb601e45c76f8fe
 --- /dev/null
 +++ b/blocks/toy-auth/docs.mdx
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,35 @@
 +---
 +title: <ToyAuth>
 +---
@@ -131,13 +131,17 @@ index 0000000000000000000000000000000000000000..1ca33ba8f0132175ee74c174936dd35b
 +
 +Its provider, `toy`, runs in the app and reaches no network. It finds a token in `TOY_TOKEN` and takes it as it is. It offers no way to sign in: with no token found, the block waits. A block that names it in `envFrom` gets the token as `TOY_TOKEN`, and who it signed in as in `TOY_USER`. `TOY_USER` is also the block's output.
 +
++### A source must run
++
++A `{ block }` source names a block that runs a script and declares `TOY_TOKEN` among its outputs.
++
 +## Props
 +
 +{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 +
 +| Prop | Type | Required | Default | Shown | Description |
 +| --- | --- | --- | --- | --- | --- |
-+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 +| `user` | `string` | No | `"toy"` | No | Who the toy signs in as. |
 +| `detectCredentials` | `false \| ("env" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env"]` | No | Where the block looks for a token, in order: `"env"`, `TOY_TOKEN`; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
 +| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |

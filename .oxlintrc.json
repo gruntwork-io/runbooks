@@ -424,6 +424,14 @@
               {
                 "name": "@radix-ui/react-dialog",
                 "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-popover",
+                "message": "The kit has the window's popover (@runbooks/ui/popover): it leaves the Escape of an unfinished composition to the input method, and gives every list one look. Open a list with it."
+              },
+              {
+                "name": "@radix-ui/react-dropdown-menu",
+                "message": "The kit has the window's menu (@runbooks/ui/dropdown-menu): it gives every menu one look. Draw a menu with it."
               }
             ]
           }
@@ -483,6 +491,14 @@
               {
                 "name": "@radix-ui/react-dialog",
                 "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-popover",
+                "message": "The kit has the window's popover (@runbooks/ui/popover): it leaves the Escape of an unfinished composition to the input method, and gives every list one look. Open a list with it."
+              },
+              {
+                "name": "@radix-ui/react-dropdown-menu",
+                "message": "The kit has the window's menu (@runbooks/ui/dropdown-menu): it gives every menu one look. Draw a menu with it."
               },
               {
                 "name": "@runbooks/ui/test-dom",
@@ -767,6 +783,14 @@
               {
                 "name": "@radix-ui/react-dialog",
                 "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-popover",
+                "message": "The kit has the window's popover (@runbooks/ui/popover): it leaves the Escape of an unfinished composition to the input method, and gives every list one look. Open a list with it."
+              },
+              {
+                "name": "@radix-ui/react-dropdown-menu",
+                "message": "The kit has the window's menu (@runbooks/ui/dropdown-menu): it gives every menu one look. Draw a menu with it."
               },
               {
                 "name": "@runbooks/ui/test-dom",
@@ -1154,6 +1178,14 @@
               {
                 "name": "@radix-ui/react-dialog",
                 "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-popover",
+                "message": "The kit has the window's popover (@runbooks/ui/popover): it leaves the Escape of an unfinished composition to the input method, and gives every list one look. Open a list with it."
+              },
+              {
+                "name": "@radix-ui/react-dropdown-menu",
+                "message": "The kit has the window's menu (@runbooks/ui/dropdown-menu): it gives every menu one look. Draw a menu with it."
               }
             ],
             "patterns": [

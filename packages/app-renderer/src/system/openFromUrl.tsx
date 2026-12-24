@@ -105,7 +105,7 @@ function OpenFromUrlForm({
             setSaid(undefined)
           }}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || cloning) return
+            if (event.key !== "Enter" || event.nativeEvent.isComposing || cloning) return
             event.preventDefault()
             submit()
           }}

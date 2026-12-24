@@ -15,6 +15,7 @@ import {
 import {
   BlockId,
   defineCredential,
+  defineForm,
   defineTask,
   RunbookPath,
   type TaskError,
@@ -53,7 +54,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { SettingsStore } from "./settings.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
-import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { toyFormSpec, TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { Engine, type LiveEnvironment, RunbookReloads } from "./engine.ts"
 import { type ReloadBy, type ReloadFilesFrom, SessionWork } from "./session.ts"
@@ -96,6 +97,17 @@ const renderedAt: number[] = []
 
 const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   ...TOY_REGISTRY,
+  FileForm: defineForm({
+    name: "FileForm",
+    since: "0.1.0",
+    class: "form",
+    props: Schema.Struct({ path: RunbookPath }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: (p) => [p.path],
+    outputs: () => ({}),
+    fields: () => Effect.succeed(toyFormSpec([{ name: "region", type: "string" }])),
+  }),
   Run: defineTask({
     ...TOY_REGISTRY.Run,
     run: (p, input) => scripts[p.command ?? ""]?.(input) ?? Stream.empty,
@@ -1731,6 +1743,246 @@ describe("reloading a session's runbook", () => {
       }),
       { scripts: SCRIPTS },
     ))
+
+  it("holds a runbook saved with a long id, then one whose boilerplate.yml gets a long field, and the run goes on", () => {
+    const gate = makeGate()
+    const runbook = runbookOf(
+      '<Run id="kept" command="kept" />',
+      '<FileForm id="vars" path="vars.yml" />',
+    )
+    const long = "n".repeat(101)
+    const cut = `${"n".repeat(60)}…`
+    const tooLong = "is 101 characters long, and can have at most 100."
+    return withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.start("kept")
+        yield* Deferred.await(gate.taken)
+        const held = (file: string, line: number, message: string) => ({
+          _tag: "Invalid" as const,
+          errors: [{ code: "nameTooLong", message, location: { file, span: { start: { line } } } }],
+        })
+
+        const withId = yield* rb.save(`${runbook}\n\n<Run id="${long}" />`)
+        expect(withId).toMatchObject(held(RUNBOOK, 5, `the id "${cut}" of <Run> ${tooLong}`))
+        expect((yield* rb.session).reloadHeld).toMatchObject(withId)
+        expect((yield* rb.document).hash).toBe(rb.view.trust.hash)
+
+        expect(yield* rb.save(runbook)).toEqual({ _tag: "Unchanged" })
+        yield* rb.write("/rb/vars.yml", `variables:\n  - name: ${long}`)
+        const withField = yield* rb.reload
+        expect(withField).toMatchObject(
+          held(
+            "/rb/vars.yml",
+            2,
+            `The YAML in vars.yml isn't valid: the name of the field "${cut}" ${tooLong}`,
+          ),
+        )
+        expect((yield* rb.session).reloadHeld).toMatchObject(withField)
+        expect((yield* rb.document).hash).toBe(rb.view.trust.hash)
+        expect(yield* rb.status("kept")).toMatchObject({ _tag: "Running" })
+
+        yield* Deferred.succeed(gate.open, undefined)
+        expect(statusOf((yield* rb.wait("kept")).block)).toEqual(DONE)
+      }),
+      { scripts: { kept: gated(gate) }, files: { "/rb/vars.yml": "variables:\n  - name: region" } },
+    )
+  })
+
+  const vars = (name: string) => `variables:\n  - name: ${name}`
+  const LONG = "n".repeat(101)
+  const refusedFor = (...files: ReadonlyArray<string>) => ({
+    _tag: "Invalid",
+    errors: files.map((file) => ({ code: "nameTooLong", location: { file } })),
+  })
+  const TWO_FORMS = runbookOf(
+    '<Run id="kept" command="kept" />',
+    '<FileForm id="a" path="a.yml" />',
+    '<FileForm id="b" path="b.yml" />',
+  )
+  const TWO_FILES = { "/rb/a.yml": vars("region"), "/rb/b.yml": vars("region") }
+  const reread = (session: SessionView["session"]) =>
+    Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "reread"))
+
+  it("takes nothing at Reload script for a file whose new field name is too long, says why, and takes it once it is mended", () =>
+    withEngine(
+      runbookOf('<Run id="kept" command="kept" />', '<FileForm id="vars" path="vars.yml" />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("kept")
+        const { hash } = yield* rb.document
+        const { trust } = yield* rb.session
+        yield* rb.write("/rb/vars.yml", vars(LONG))
+        yield* rb.seen("vars.yml")
+        const shown = (yield* rb.block("vars")).filesOnDisk
+        if (shown === undefined) throw new Error("vars shows no files on disk")
+
+        expect(yield* rb.reloadFiles("vars", shown.hash)).toMatchObject(refusedFor("/rb/vars.yml"))
+
+        expect((yield* rb.document).hash).toBe(hash)
+        expect((yield* rb.session).trust).toEqual(trust)
+        expect((yield* rb.session).reloadHeld).toBeUndefined()
+        expect(yield* rb.status("kept")).toEqual(DONE)
+        expect((yield* rb.block("vars")).filesOnDisk).toEqual(shown)
+
+        yield* rb.write("/rb/vars.yml", vars("zone"))
+        yield* rb.seen("vars.yml")
+        const mended = (yield* rb.block("vars")).filesOnDisk
+        if (mended === undefined) throw new Error("vars shows no files on disk")
+        expect(yield* rb.reloadFiles("vars", mended.hash)).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.block("vars")).filesOnDisk).toBeUndefined()
+        expect((yield* rb.document).hash).not.toBe(hash)
+      }),
+      { scripts: { kept: says("kept ran", "k") }, files: { "/rb/vars.yml": vars("region") } },
+    ))
+
+  it("holds a reload that the files the session holds refuse, though the ones on disk parse", () => {
+    const before = '<Script id="s" path="vars.yml" />'
+    return withEngine(
+      before,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.write("/rb/vars.yml", vars("region"))
+
+        const saved = yield* rb.saveHeld(
+          runbookOf(before, '<FileForm id="vars" path="vars.yml" />'),
+        )
+
+        expect(saved).toMatchObject(refusedFor("/rb/vars.yml"))
+        expect((yield* rb.session).reloadHeld).toMatchObject(refusedFor("/rb/vars.yml"))
+        expect((yield* rb.document).hash).toBe(rb.view.trust.hash)
+      }),
+      { files: { "/rb/vars.yml": vars(LONG) } },
+    )
+  })
+
+  it("refuses Reload script on the second block that names a file, with the one error of the first", () =>
+    withEngine(
+      runbookOf('<FileForm id="a" path="vars.yml" />', '<FileForm id="b" path="vars.yml" />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const { hash } = yield* rb.document
+        const onSecond = Effect.gen(function* () {
+          yield* rb.seen("vars.yml")
+          const shown = (yield* rb.block("b")).filesOnDisk
+          if (shown === undefined) throw new Error("b shows no files on disk")
+          return yield* rb.reloadFiles("b", shown.hash)
+        })
+        const oneOfTheFirst = {
+          _tag: "Invalid",
+          errors: [{ code: "nameTooLong", location: { block: { id: "a" } } }],
+        }
+
+        yield* rb.write("/rb/vars.yml", vars(LONG))
+        const refused = yield* onSecond
+        expect(refused).toMatchObject(oneOfTheFirst)
+        expect(refused._tag === "Invalid" ? refused.errors : []).toHaveLength(1)
+        expect((yield* rb.document).hash).toBe(hash)
+
+        expect(yield* reread(rb.view.session)).toMatchObject(oneOfTheFirst)
+        expect((yield* rb.session).reloadHeld).toMatchObject(oneOfTheFirst)
+
+        yield* rb.write("/rb/vars.yml", vars("zone"))
+        expect(yield* onSecond).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.session).reloadHeld).toBeUndefined()
+        expect((yield* rb.document).hash).not.toBe(hash)
+      }),
+      { files: { "/rb/vars.yml": vars("region") } },
+    ))
+
+  it("lets a View > Reload's refusal for a file go once Reload script took the file mended", () =>
+    withEngine(
+      runbookOf('<FileForm id="vars" path="vars.yml" />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.write("/rb/vars.yml", vars(LONG))
+        yield* rb.seen("vars.yml")
+        expect(yield* reread(rb.view.session)).toMatchObject(refusedFor("/rb/vars.yml"))
+        yield* rb.write("/rb/vars.yml", vars("zone"))
+        yield* rb.seen("vars.yml")
+        const shown = (yield* rb.block("vars")).filesOnDisk
+        if (shown === undefined) throw new Error("vars shows no files on disk")
+        const { sequence } = yield* rb.session
+
+        expect(yield* rb.reloadFiles("vars", shown.hash)).toEqual({ _tag: "Reloaded" })
+
+        expect((yield* rb.session).reloadHeld).toBeUndefined()
+        const held = yield* rb.next("ReloadHeldChanged", sequence)
+        expect(held.event).toEqual({ _tag: "ReloadHeldChanged" })
+      }),
+      { files: { "/rb/vars.yml": vars("region") } },
+    ))
+
+  it("takes a block's files at Reload script while another block's file has a long name, and keeps a refusal for that other file", () =>
+    withEngine(
+      TWO_FORMS,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const reloadScript = (block: string) =>
+          Effect.gen(function* () {
+            const shown = (yield* rb.block(block)).filesOnDisk
+            if (shown === undefined) throw new Error(`${block} shows no files on disk`)
+            return yield* rb.reloadFiles(block, shown.hash)
+          })
+        yield* rb.write("/rb/a.yml", vars("zone"))
+        yield* rb.write("/rb/b.yml", vars(LONG))
+        yield* rb.seen("a.yml", "b.yml")
+        const other = (yield* rb.block("b")).filesOnDisk
+
+        expect(yield* reloadScript("a")).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.block("a")).filesOnDisk).toBeUndefined()
+        expect((yield* rb.block("b")).filesOnDisk).toEqual(other)
+        expect((yield* rb.session).reloadHeld).toBeUndefined()
+
+        yield* rb.write("/rb/a.yml", vars("size"))
+        yield* rb.seen("a.yml")
+        expect(yield* reread(rb.view.session)).toMatchObject(refusedFor("/rb/b.yml"))
+        const held = (yield* rb.session).reloadHeld
+
+        expect(yield* reloadScript("a")).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.session).reloadHeld).toEqual(held)
+      }),
+      { files: TWO_FILES },
+    ))
+
+  it("leaves in a refusal only the files that Reload script has not taken", () => {
+    const gate = makeGate()
+    return withEngine(
+      TWO_FORMS,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        const mend = (block: string) =>
+          Effect.gen(function* () {
+            yield* rb.write(`/rb/${block}.yml`, vars("zone"))
+            yield* rb.seen(`${block}.yml`)
+            const shown = (yield* rb.block(block)).filesOnDisk
+            if (shown === undefined) throw new Error(`${block} shows no files on disk`)
+            return yield* rb.reloadFiles(block, shown.hash)
+          })
+        yield* rb.write("/rb/a.yml", vars(LONG))
+        yield* rb.write("/rb/b.yml", vars(LONG))
+        yield* rb.seen("a.yml", "b.yml")
+        expect(yield* reread(rb.view.session)).toMatchObject(refusedFor("/rb/a.yml", "/rb/b.yml"))
+
+        yield* rb.start("kept")
+        yield* Deferred.await(gate.taken)
+        expect(yield* mend("a")).toMatchObject({ _tag: "Running" })
+        expect((yield* rb.session).reloadHeld).toMatchObject(refusedFor("/rb/a.yml", "/rb/b.yml"))
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.wait("kept")
+
+        expect(yield* mend("a")).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.session).reloadHeld).toMatchObject(refusedFor("/rb/b.yml"))
+        expect(yield* mend("b")).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.session).reloadHeld).toBeUndefined()
+      }),
+      { scripts: { kept: gated(gate) }, files: TWO_FILES },
+    )
+  })
 
   it("holds a runbook it cannot read, saying why, until it takes one", () =>
     withEngine(

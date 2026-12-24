@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Schema, Scope } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { ConfigError } from "@runbooks/core/document/configError"
 import { parseRunbook } from "@runbooks/core/document/parse"
@@ -33,33 +33,15 @@ interface Opened {
   readonly save: (runbook: string) => Effect.Effect<void, unknown>
 }
 
-const opened = <A>(
-  runbook: string,
-  use: (s: Opened) => Effect.Effect<A, unknown>,
-  watch?: WatchMode,
-): Promise<A> => {
-  const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
-  return Effect.runPromise(
+type Served = Layer.Success<ReturnType<typeof serveEngine>> | Scope.Scope
+
+const served = <A, E>(
+  fs: ReturnType<typeof testFileSystem>,
+  program: Effect.Effect<A, E, Served>,
+) =>
+  Effect.runPromise(
     Effect.scoped(
-      Effect.gen(function* () {
-        const client = yield* makeInProcessClient("person")
-        const open = yield* client.OpenSession({
-          path: RUNBOOK,
-          ...(watch === undefined ? {} : { watch }),
-        })
-        if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
-        const { session } = open.session
-        const document = yield* client.GetDocument({ session })
-        return yield* use({
-          document,
-          view: (block) => client.GetBlock({ session, block: blockId(block) }),
-          session: client.GetSession({ session }),
-          client,
-          id: session,
-          trust: Effect.asVoid(client.TrustSession({ session, hash: open.session.trust.hash })),
-          save: (text) => saveRunbook(client, session, fs, RUNBOOK, text),
-        })
-      }).pipe(
+      program.pipe(
         Effect.provide(
           serveEngine({
             registry: REGISTRY,
@@ -79,7 +61,48 @@ const opened = <A>(
       ),
     ),
   )
+
+const opened = <A>(
+  runbook: string,
+  use: (s: Opened) => Effect.Effect<A, unknown>,
+  watch?: WatchMode,
+): Promise<A> => {
+  const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
+  return served(
+    fs,
+    Effect.gen(function* () {
+      const client = yield* makeInProcessClient("person")
+      const open = yield* client.OpenSession({
+        path: RUNBOOK,
+        ...(watch === undefined ? {} : { watch }),
+      })
+      if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
+      const { session } = open.session
+      const document = yield* client.GetDocument({ session })
+      return yield* use({
+        document,
+        view: (block) => client.GetBlock({ session, block: blockId(block) }),
+        session: client.GetSession({ session }),
+        client,
+        id: session,
+        trust: Effect.asVoid(client.TrustSession({ session, hash: open.session.trust.hash })),
+        save: (text) => saveRunbook(client, session, fs, RUNBOOK, text),
+      })
+    }),
+  )
 }
+
+const refusedAt = (runbook: string) =>
+  served(
+    testFileSystem({ [RUNBOOK]: runbook }, ["/rb"]),
+    Effect.gen(function* () {
+      const client = yield* makeInProcessClient("person")
+      const open = yield* client.OpenSession({ path: RUNBOOK })
+      return open._tag === "Invalid"
+        ? open.errors.map((e: ConfigError) => [e.code, e.location.span.start.line, e.message])
+        : []
+    }),
+  )
 
 const errorsIn = (runbook: string) =>
   opened(runbook, ({ document }) =>
@@ -320,6 +343,19 @@ describe("Iframe", () => {
       expect(await refusals(`src="./assets/p.html" outputs={${written}}`)).toEqual([
         'the `outputs` prop of <Iframe>: a list of the names of the outputs the page sets, such as outputs={["region"]}',
       ])
+  })
+
+  it("refuses an output's name of more than 100 characters", async () => {
+    const named = (length: number) =>
+      `<Iframe\n  id="picker"\n  src="./assets/p.html"\n  outputs={["${"n".repeat(length)}"]}\n/>`
+    expect(await errorsIn(named(100))).toEqual([])
+    expect(await refusedAt(named(101))).toEqual([
+      [
+        "nameTooLong",
+        4,
+        `the name of the output "${"n".repeat(60)}…" of <Iframe> is 101 characters long, and can have at most 100.`,
+      ],
+    ])
   })
 
   describe("an output another block reads that it doesn't declare", () => {

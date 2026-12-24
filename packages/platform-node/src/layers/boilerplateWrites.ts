@@ -67,13 +67,13 @@ function inherited(
   name: string | undefined,
   each: string | undefined,
 ): Readonly<Record<string, unknown>> {
-  const given: Record<string, unknown> = { ...values }
-  if (each !== undefined) given["__each__"] = each
+  const given = new Map(Object.entries(values))
+  if (each !== undefined) given.set("__each__", each)
   const prefix = `${name}.`
   if (name !== undefined)
     for (const key of Object.keys(values))
-      if (key.startsWith(prefix)) given[key.slice(prefix.length)] = UNKNOWN
-  return given
+      if (key.startsWith(prefix)) given.set(key.slice(prefix.length), UNKNOWN)
+  return Object.fromEntries(given)
 }
 
 function isLocal(url: string, templateFolder: string): boolean {

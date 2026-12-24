@@ -2872,6 +2872,7 @@ export interface Session {
     ) => Effect.Effect<void, UnknownSession>
     readonly isGone: () => boolean
     readonly refusedAsMissing: () => boolean
+    readonly refusedFiles: () => ReadonlyArray<string>
     readonly refusedUnread: () => boolean
     readonly unwatched: (
       message: string,
@@ -3003,6 +3004,7 @@ const openSession = Effect.fnUntraced(function* (
         readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }>
         readonly files: ReloadFilesFrom
         readonly by: ReloadBy
+        readonly refusedHash: ContentHash | undefined
       }
     | {
         readonly _tag: "Waiting"
@@ -5665,6 +5667,33 @@ const openSession = Effect.fnUntraced(function* (
 
   const refusedAsMissing = () => lastReloadFoundNone && reloadHold?._tag === "Refused"
 
+  const refusedFiles = (): ReadonlyArray<string> =>
+    reloadHold?._tag === "Refused" && reloadHold.why._tag === "Invalid"
+      ? reloadHold.why.errors
+          .map(({ location }) => location.file)
+          .filter((file) => file !== document.file)
+      : []
+
+  const filesNamedBy = (slot: Slot): ReadonlySet<string> =>
+    new Set(
+      pathsOf(slot).flatMap((named) => {
+        const fact = disk.get(named)
+        return fact?._tag === "Found"
+          ? fact.texts.map(({ path }) => namedFileLocation(document.file, path))
+          : []
+      }),
+    )
+
+  const dropRefusalsIn = (files: ReadonlySet<string>) => {
+    if (reloadHold?._tag !== "Refused" || reloadHold.why._tag !== "Invalid") return
+    const { errors } = reloadHold.why
+    const [first, ...rest] = errors.filter((error) => !files.has(error.location.file))
+    reloadHold =
+      first === undefined
+        ? undefined
+        : { ...reloadHold, why: { ...reloadHold.why, errors: [first, ...rest] } }
+  }
+
   const refusedUnread = () =>
     reloadHold?._tag === "Refused" && reloadHold.why._tag === "Unreadable" && !lastReloadFoundNone
 
@@ -5674,7 +5703,8 @@ const openSession = Effect.fnUntraced(function* (
   const see = (seen: RunbookSeen) => {
     if (seen._tag !== "There" || runbookSeen?._tag !== "Text") runbookSeen = seen
     if (options.reloadsOnSave || reloadHold?._tag !== "Refused") return
-    if (refusedAsMissing() ? seen._tag !== "Gone" : isAsHeld(seen)) reloadHold = undefined
+    const putBack = isAsHeld(seen) && reloadHold.refusedHash !== document.hash.runbook
+    if (refusedAsMissing() ? seen._tag !== "Gone" : putBack) reloadHold = undefined
   }
 
   const runbookOnDiskNow = (): RunbookOnDisk | undefined => {
@@ -8209,17 +8239,25 @@ const openSession = Effect.fnUntraced(function* (
       }),
     )
 
+  const parseWith = (
+    text: string,
+    files: ReadonlyMap<RunbookPath, FileFact>,
+    folder: RunbookFolderRead | undefined,
+  ): ParseResult => {
+    const started = startParse(text, registry, { file: document.file, appVersion })
+    return started.finish(files, started.readsFolder ? folder : undefined)
+  }
+
   const parseHeld = (
     text: string,
     files: ReadonlyMap<RunbookPath, FileFact>,
     folder: RunbookFolderRead | undefined,
   ): Effect.Effect<ParsedRunbook> => {
-    const started = startParse(text, registry, { file: document.file, appVersion })
-    const next = started.finish(files, started.readsFolder ? folder : undefined)
+    const next = parseWith(text, files, folder)
     return next._tag === "Parsed"
       ? Effect.succeed(next)
       : bugInRunbooks(
-          `the runbook parsed, but not with the files the session holds or a block showed on disk (${next.errors[0].message})`,
+          `the runbook parsed, but not with the files the session holds (${next.errors[0].message})`,
         )
   }
 
@@ -8251,23 +8289,26 @@ const openSession = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const files = reloadHold?.files === "read" ? "read" : filesNow
       const by = reloadHold?.by === "reread" ? "reread" : byNow
-      reloadHold = read._tag === "Parsed" ? undefined : { _tag: "Refused", why: read, files, by }
-      if (read._tag !== "Parsed") {
-        yield* update(() => undefined)
-        return read
-      }
       const next =
-        files === "read"
+        read._tag !== "Parsed" || files === "read"
           ? read
-          : yield* parseHeld(
+          : parseWith(
               read.source,
               new Map(
                 Array.from(read.files, ([named, fact]) => [named, heldFiles.get(named) ?? fact]),
               ),
               folderRead ?? read.runbookFolder,
             )
+      const refusedHash = lastRead === undefined ? undefined : runbookHash(lastRead)
+      reloadHold =
+        next._tag === "Parsed" ? undefined : { _tag: "Refused", why: next, files, by, refusedHash }
+      if (next._tag !== "Parsed") {
+        yield* update(() => undefined)
+        return next
+      }
       const taken = yield* takeDocument(next, by)
-      if (taken._tag === "Running") reloadHold = { _tag: "Waiting", read, files, by }
+      if (taken._tag === "Running" && read._tag === "Parsed")
+        reloadHold = { _tag: "Waiting", read, files, by }
       yield* update((emit) => refreshOnDisk(emit))
       return taken
     })
@@ -8674,6 +8715,8 @@ const openSession = Effect.fnUntraced(function* (
 
       refusedAsMissing,
 
+      refusedFiles,
+
       refusedUnread,
 
       unwatched: (message, of) =>
@@ -8705,10 +8748,12 @@ const openSession = Effect.fnUntraced(function* (
             const fact = disk.get(named)
             if (fact !== undefined) files.set(named, fact)
           }
-          const taken = yield* takeDocument(
-            yield* parseHeld(source, files, read ?? folderRead),
-            "person",
-          )
+          const next = parseWith(source, files, read ?? folderRead)
+          if (next._tag === "Invalid") return { _tag: "Invalid", errors: next.errors } as const
+          const mended = filesNamedBy(slot)
+          const taken = yield* takeDocument(next, "person")
+          if (taken._tag === "Reloaded" && !options.reloadsOnSave)
+            yield* update(() => dropRefusalsIn(mended))
           return taken._tag === "Unchanged" ? ({ _tag: "NotShown" } as const) : taken
         }),
       ),

@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
+import { posix } from "node:path"
 import { Effect, Result, Schema, Stream } from "effect"
 import {
   ONLY_MARKS_DONE,
@@ -15,7 +16,7 @@ import {
   PermissionBits,
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
-import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
+import { blocksOf, isAlias, isChooser, type Registry } from "@runbooks/blocks-core/registry"
 import * as saidModule from "../domain/boilerplate/said.ts"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
 import { LOG_CHANNELS } from "../domain/exec/logChannels.ts"
@@ -98,6 +99,12 @@ const parsed = (source: string): RunbookDocument => {
   const result = parse(source)
   if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
   return result.document
+}
+
+const refusedParse = (source: string) => {
+  const result = parse(source)
+  if (result._tag !== "Invalid") throw new Error("the runbook was not refused")
+  return result
 }
 
 const errors = (source: string): ReadonlyArray<ConfigError> => {
@@ -2385,6 +2392,170 @@ describe("parseRunbook", () => {
     })
   })
 
+  describe("a name of more than 100 characters", () => {
+    const [longest, over] = ["n".repeat(100), "n".repeat(101)]
+    const cut = `${"n".repeat(60)}…`
+
+    it("refuses a block's id at the id, cut in the error, and nothing that names the block has an error of its own", () => {
+      const source = (name: string) =>
+        [
+          `<Run\n  id="${name}"\n  command="ls"\n  outputs={["k"]}\n/>`,
+          `<Run id="b" command="echo {{ .outputs.${name}.k }}" dependsOn={["${name}"]} />`,
+          `<When of="${name}" key="k" is={["x"]}>shown</When>`,
+        ].join("\n\n")
+      expect(configErrors(parse(source(longest)))).toEqual([])
+      const [error, ...rest] = errors(source(over))
+      expect(rest).toEqual([])
+      expect(error).toMatchObject({
+        code: "nameTooLong",
+        message: `the id "${cut}" of <Run> is 101 characters long, and can have at most 100.`,
+        location: { block: { tag: "Run", id: cut }, prop: "id", span: { start: { line: 2 } } },
+      })
+      expect(parse(source(over))._tag).toBe("Invalid")
+    })
+
+    it("refuses each output a block declares, and nothing that reads one has an error of its own", () => {
+      const source = (key: string) =>
+        [
+          `<Run id="a" command="ls" outputs={["${key}", "x${key.slice(1)}", "ok"]} />`,
+          `<Run id="b" command="echo {{ .outputs.a.${key} }}" />`,
+        ].join("\n\n")
+      expect(configErrors(parse(source(longest)))).toEqual([])
+      const said = (name: string) =>
+        `the name of the output "${name}" of <Run> is 101 characters long, and can have at most 100.`
+      expect(brief(errors(source(over)))).toEqual([
+        ["nameTooLong", 1, said(cut)],
+        ["nameTooLong", 1, said(`x${cut.slice(1)}`)],
+      ])
+    })
+
+    it("refuses a long output's name beside another wrong prop of the block", () => {
+      const source = `<Run id="a" command={5} outputs={["${over}"]} />`
+      expect(brief(errors(source))).toEqual([
+        [
+          "nameTooLong",
+          1,
+          `the name of the output "${cut}" of <Run> is 101 characters long, and can have at most 100.`,
+        ],
+        ["badProp", 1, "the `command` prop of <Run>: Expected string"],
+      ])
+    })
+
+    const Path = Schema.Struct({ path: RunbookPath })
+    const fileForm = defineForm({
+      name: "FileForm",
+      since: "0.1.0",
+      class: "form",
+      props: Path,
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: (p) => [p.path],
+      outputs: () => ({}),
+      fields: () => Effect.succeed(toyFormSpec([])),
+    })
+    const READING: Registry = {
+      ...TOY_REGISTRY,
+      FileForm: fileForm,
+      FolderForm: defineForm({ ...fileForm, name: "FolderForm" }),
+    }
+    const named = (tag: string, block: string, path: string) =>
+      `<${tag} id="${block}" path="${path}" />`
+    const config = (...names: ReadonlyArray<string>) =>
+      ["variables:", ...names.map((name) => `  - name: ${name}`)].join("\n")
+    const refusedWith = (
+      blocks: ReadonlyArray<string>,
+      files: Readonly<Record<string, readonly [string, string]>>,
+    ) =>
+      configErrors(
+        parseRunbook(
+          blocks.join("\n\n"),
+          READING,
+          { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+          new Map(
+            Object.entries(files).map(([namedAs, [path, text]]): [RunbookPath, FileFact] => [
+              toPath(namedAs),
+              {
+                _tag: "Found",
+                hash: toHash(`sha256:${"0".repeat(64)}`),
+                texts: [
+                  {
+                    path,
+                    text,
+                    bytes: new TextEncoder().encode(text),
+                    mode: PermissionBits.make(0o644),
+                  },
+                ],
+              },
+            ]),
+          ),
+        ),
+      ).map(({ code, location }) => [
+        code,
+        location.file,
+        location.span.start.line,
+        location.block?.id,
+        location.prop,
+      ])
+    const inFile = (file: string, block: string, line = 2) => [
+      "nameTooLong",
+      `demo/${file}`,
+      line,
+      block,
+      "path",
+    ]
+    const VPC = "templates/vpc/boilerplate.yml"
+
+    it.each([
+      ["the folder first", "templates/vpc", VPC],
+      ["the file first", VPC, "templates/vpc"],
+      ["the folder with ./ in front", "./templates/vpc", VPC],
+      ["the file with ./ in front", `./${VPC}`, "templates/vpc"],
+    ])(
+      "lists a file's long field name once, for the first block that names it: %s",
+      (_, first, then) => {
+        const files = Object.fromEntries(
+          [first, then].map((path) => {
+            const file = path.endsWith(".yml") ? path : posix.join(path, "boilerplate.yml")
+            return [path, [file, config(over)] as const]
+          }),
+        )
+        const blocks = [
+          named("FileForm", "a", first),
+          named("FolderForm", "b", then),
+          named("FileForm", "c", first),
+        ]
+        expect(refusedWith(blocks, files)).toEqual([inFile(VPC, "a")])
+      },
+    )
+
+    it("lists the long field names of two files of the same name, each under its own folder", () => {
+      const blocks = [named("FileForm", "a", "one"), named("FileForm", "b", "two")]
+      const files = {
+        one: ["one/boilerplate.yml", config(over)],
+        two: ["two/boilerplate.yml", config(over)],
+      } as const
+      expect(refusedWith(blocks, files)).toEqual([
+        inFile("one/boilerplate.yml", "a"),
+        inFile("two/boilerplate.yml", "b"),
+      ])
+    })
+
+    it("lists each of a file's long field names once", () => {
+      const blocks = [named("FileForm", "a", "vars.yml"), named("FileForm", "b", "vars.yml")]
+      const files = { "vars.yml": ["vars.yml", config(over, `x${over}`)] } as const
+      expect(refusedWith(blocks, files)).toEqual([
+        inFile("vars.yml", "a"),
+        inFile("vars.yml", "a", 3),
+      ])
+    })
+
+    it("checks a file's field names for a later block, when the first that names it only runs it", () => {
+      const blocks = [named("Script", "a", "vars.yml"), named("FileForm", "b", "vars.yml")]
+      const files = { "vars.yml": ["vars.yml", config(over)] } as const
+      expect(refusedWith(blocks, files)).toEqual([inFile("vars.yml", "b")])
+    })
+  })
+
   describe("errors beyond those listed", () => {
     const bad = (count: number, first = 0) =>
       Array.from({ length: count }, (_, index) => `<Run id="b${first + index}" command={5} />`)
@@ -2895,7 +3066,7 @@ describe("parseRunbook", () => {
     })
 
     it("holds at most 60 characters of a block's id in the location of its warnings and errors, as its message quotes it", () => {
-      const longId = "i".repeat(100_000)
+      const longId = "i".repeat(100)
       const warned = parsed(`<Run id="${longId}" command="ls" comand="pwd" />`).warnings
       expect(warned.map(({ code }) => code)).toEqual(["unknownProp"])
       expect(warned[0]?.location.block).toEqual({ tag: "Run", id: `${"i".repeat(60)}…` })
@@ -3547,7 +3718,7 @@ describe("parseRunbook", () => {
     it("quotes an id as a message quotes a name, its first 60 characters, in the warning for githubAuthId and for each *AuthId, and suggests none it cut", () => {
       const long = "x".repeat(100_000)
       const cut = `${"x".repeat(60)}…`
-      const alias = parsed(
+      const alias = refusedParse(
         `<Clone id="g" url="https://example.com/r.git" githubAuthId="${long}" />\n\n<GitHubLogin id="${long}" />`,
       )
       const [aliased] = alias.warnings.filter(({ code }) => code === "deprecatedProp")
@@ -3555,7 +3726,7 @@ describe("parseRunbook", () => {
         `\`githubAuthId\` still works as \`gitAuthId\`, its generic name: gitAuthId="${cut}" names the same block.`,
       )
       expect(aliased?.suggestion).toBeUndefined()
-      const read = parsed(
+      const read = refusedParse(
         `<Run id="a" command="ls" awsAuthId="${long}" githubAuthId="gh" />\n\n<CloudLogin id="${long}" />\n\n<GitHubLogin id="gh" />`,
       )
       expect(read.warnings.map((w) => [w.message.length < 1_000, w.suggestion])).toEqual([
@@ -3708,7 +3879,7 @@ describe("parseRunbook", () => {
     })
 
     it("quotes a long id cut at 60 characters", () => {
-      const long = "x".repeat(100_000)
+      const long = "x".repeat(100)
       const [warning] = unnamed(`<GitLogin id="${long}" />\n\n${CLONE}`)
       expect(warning?.message.length).toBeLessThan(1_000)
       expect(warning?.message).toContain(`gitAuthId="${"x".repeat(60)}…"`)
@@ -4019,13 +4190,14 @@ describe("parseRunbook", () => {
 
     it("quotes at most 60 characters of each name the env warning holds", () => {
       const doc = parsed(
-        `<Run id="${"i".repeat(100_000)}" command="ls" env={{ ${"V".repeat(100_000)}: "{{ .inputs.${"p".repeat(100_000)} }}" }} />`,
+        `<Run id="${"i".repeat(100)}" command="ls" env={{ ${"V".repeat(100_000)}: "{{ .inputs.${"p".repeat(100_000)} }}" }} />`,
       )
       expect(doc.warnings.map(({ code }) => code)).toEqual(["unknownField"])
       const message = doc.warnings[0]?.message ?? ""
       expect(message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
       expect(message).toContain(`\`${"V".repeat(60)}…\``)
       expect(message).toContain(`{{ .inputs.${"p".repeat(60)}… }}`)
+      expect(message).not.toContain("i".repeat(61))
     })
 
     it("searches for a suggestion only for a warning it lists", () => {

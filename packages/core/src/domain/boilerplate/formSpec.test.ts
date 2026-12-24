@@ -16,6 +16,8 @@ import {
   boilerplateFileIn,
   joinedPath,
   prefilledProblems,
+  longFieldNames,
+  longFieldNamesInFile,
   readBoilerplateFile,
   readBoilerplateForm,
   withPrefilled,
@@ -542,6 +544,41 @@ describe("a boilerplate config's form", () => {
         message: "`x-sections` must be a list of sections, each with a `name`",
       },
     ])
+  })
+
+  it("finds a field's name of more than 100 characters, an emoji counted as one, and marks what it quotes", () => {
+    const problems = (name: string) => longFieldNames({ variables: [{ name: "Region" }, { name }] })
+    const [face, joiner] = [String.fromCodePoint(0x1f600), String.fromCodePoint(0x200d)]
+    for (const name of ["n".repeat(100), face.repeat(100)]) expect(problems(name)).toEqual([])
+    expect(problems(face.repeat(101))).toEqual([
+      {
+        path: ["variables", 1, "name"],
+        message: `the name of the field "${face.repeat(30)}…" is 101 characters long, and can have at most 100`,
+      },
+    ])
+    expect(problems(joiner + "n".repeat(100))).toEqual([
+      {
+        path: ["variables", 1, "name"],
+        message: `the name of the field "<U+200D>${"n".repeat(52)}…" is 101 characters long, and can have at most 100`,
+      },
+    ])
+  })
+
+  it("places a long name of a file at the line its value is written, and gives none for a file it can't read", () => {
+    const name = "n".repeat(101)
+    const why = `the name of the field "${"n".repeat(60)}…" is 101 characters long, and can have at most 100`
+    const said = (line: number, column: number) => ({
+      line,
+      column,
+      message: `The YAML in vars.yml isn't valid: ${why}.`,
+    })
+    const inFile = (...lines: ReadonlyArray<string>) =>
+      longFieldNamesInFile("vars.yml", lines.join("\n"))
+    expect(inFile("variables:", `  - name: ${name}`)).toEqual([said(2, 5)])
+    expect(inFile(`x-long: &long ${name}`, "variables:", "  - name: *long")).toEqual([said(3, 5)])
+    expect(inFile(`variables: [{ name: ${name} }`)).toEqual([])
+    const merged = [`x-base: &base { name: ${name} }`, "variables:", "  - <<: *base"]
+    expect(inFile(...merged)).toEqual([said(1, 17)])
   })
 
   it("gives the problems of a field with every setting wrong in the order its settings are read", () => {

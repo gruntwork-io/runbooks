@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
-import { Deferred, Effect, Layer, Redacted, Result, Schema, Stream } from "effect"
+import { Deferred, Effect, Layer, Redacted, Result, Schema, Stream, Scope } from "effect"
 import { RE2JS } from "re2js"
 import {
   BlockId,
@@ -8,6 +8,7 @@ import {
   defineTask,
   type Suggests,
 } from "@runbooks/blocks-core/contract"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import { type FieldValue, MAX_PATTERN_CHARS, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
@@ -167,14 +168,15 @@ const SIGN_INS = {
   }),
 }
 
-const withSession = <A>(
+type Served = Layer.Success<ReturnType<typeof serveEngine>> | Scope.Scope
+
+const served = <A, E>(
+  program: Effect.Effect<A, E, Served>,
   runbook: string,
-  use: (s: Session) => Effect.Effect<A, unknown>,
-  files: Record<string, string> = {},
+  files: Record<string, string>,
   providers = testCredentialProviders({}, []),
-  opens: "trusted" | "untrusted" = "trusted",
-): Promise<A> => {
-  const { echo, fill, runs, envs } = reader()
+  toys: Registry = {},
+) => {
   const all = {
     [RUNBOOK]: runbook,
     ...Object.fromEntries(Object.entries(files).map(([file, text]) => [`/rb/${file}`, text])),
@@ -190,64 +192,10 @@ const withSession = <A>(
   ]
   return Effect.runPromise(
     Effect.scoped(
-      Effect.gen(function* () {
-        const client = yield* makeInProcessClient("person")
-        const opened = yield* client.OpenSession({ path: RUNBOOK })
-        if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
-        const { session, trust } = opened.session
-        const trusted = Effect.asVoid(client.TrustSession({ session, hash: trust.hash }))
-        if (opens === "trusted") yield* trusted
-        const document = yield* client.GetDocument({ session })
-        const target = (block: string) => ({ session, block: blockId(block) })
-        const view = (block: string) => client.GetBlock(target(block))
-        return yield* use({
-          client,
-          session,
-          blocks: document.blocks,
-          warnings: document.warnings,
-          runs,
-          envs,
-          trusted,
-          shown: (block) =>
-            Effect.map(view(block), (shown) => {
-              const [part] = asTask(shown).instruction ?? []
-              return part?.kind === "text" ? part.markdown : undefined
-            }),
-          set: (block, values) => Effect.asVoid(client.SetValues({ ...target(block), values })),
-          submit: (block) => client.RunBlock(target(block)),
-          run: (block) =>
-            Effect.andThen(
-              client.RunBlock(target(block)),
-              Effect.map(
-                client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-                (ended) => statusOf(ended.block),
-              ),
-            ),
-          status: (block) => Effect.map(view(block), statusOf),
-          fields: (block) =>
-            Effect.map(Effect.map(view(block), asForm), ({ fields }) =>
-              (fields ?? []).map((field) => [field.name, field.value ?? null]),
-            ),
-          errors: (block) =>
-            Effect.map(Effect.map(view(block), asForm), ({ fields }) =>
-              Object.fromEntries(
-                (fields ?? []).flatMap((field) =>
-                  field.error === undefined ? [] : [[field.name, field.error]],
-                ),
-              ),
-            ),
-        })
-      }).pipe(
+      program.pipe(
         Effect.provide(
           serveEngine({
-            registry: {
-              ...TOY_REGISTRY,
-              ...SIGN_INS,
-              Inputs: inputs,
-              Echo: echo,
-              Fill: fill,
-              ListRegions: listRegions,
-            },
+            registry: { ...TOY_REGISTRY, ...SIGN_INS, Inputs: inputs, ...toys },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -266,6 +214,69 @@ const withSession = <A>(
   )
 }
 
+const withSession = <A>(
+  runbook: string,
+  use: (s: Session) => Effect.Effect<A, unknown>,
+  files: Record<string, string> = {},
+  providers = testCredentialProviders({}, []),
+  opens: "trusted" | "untrusted" = "trusted",
+): Promise<A> => {
+  const { echo, fill, runs, envs } = reader()
+  return served(
+    Effect.gen(function* () {
+      const client = yield* makeInProcessClient("person")
+      const opened = yield* client.OpenSession({ path: RUNBOOK })
+      if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
+      const { session, trust } = opened.session
+      const trusted = Effect.asVoid(client.TrustSession({ session, hash: trust.hash }))
+      if (opens === "trusted") yield* trusted
+      const document = yield* client.GetDocument({ session })
+      const target = (block: string) => ({ session, block: blockId(block) })
+      const view = (block: string) => client.GetBlock(target(block))
+      return yield* use({
+        client,
+        session,
+        blocks: document.blocks,
+        warnings: document.warnings,
+        runs,
+        envs,
+        trusted,
+        shown: (block) =>
+          Effect.map(view(block), (shown) => {
+            const [part] = asTask(shown).instruction ?? []
+            return part?.kind === "text" ? part.markdown : undefined
+          }),
+        set: (block, values) => Effect.asVoid(client.SetValues({ ...target(block), values })),
+        submit: (block) => client.RunBlock(target(block)),
+        run: (block) =>
+          Effect.andThen(
+            client.RunBlock(target(block)),
+            Effect.map(client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }), (ended) =>
+              statusOf(ended.block),
+            ),
+          ),
+        status: (block) => Effect.map(view(block), statusOf),
+        fields: (block) =>
+          Effect.map(Effect.map(view(block), asForm), ({ fields }) =>
+            (fields ?? []).map((field) => [field.name, field.value ?? null]),
+          ),
+        errors: (block) =>
+          Effect.map(Effect.map(view(block), asForm), ({ fields }) =>
+            Object.fromEntries(
+              (fields ?? []).flatMap((field) =>
+                field.error === undefined ? [] : [[field.name, field.error]],
+              ),
+            ),
+          ),
+      })
+    }),
+    runbook,
+    files,
+    providers,
+    { Echo: echo, Fill: fill, ListRegions: listRegions },
+  )
+}
+
 const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> =>
   blocks.flatMap((block) =>
     block._tag === "Misconfigured"
@@ -280,6 +291,24 @@ const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> 
 
 const openErrors = (runbook: string, files: Record<string, string> = {}) =>
   withSession(runbook, (s) => Effect.succeed(errorsOf(s.blocks)), files)
+
+const refusedAt = (runbook: string, files: Record<string, string> = {}) =>
+  served(
+    Effect.gen(function* () {
+      const client = yield* makeInProcessClient("person")
+      const opened = yield* client.OpenSession({ path: RUNBOOK })
+      return opened._tag === "Invalid"
+        ? opened.errors.map((e: ConfigError) => [
+            e.code,
+            e.location.file,
+            e.location.span.start.line,
+            e.message,
+          ])
+        : []
+    }),
+    runbook,
+    files,
+  )
 
 const shown = (value: FieldValue) => ({ _tag: "Shown", value })
 
@@ -1013,14 +1042,21 @@ describe("Inputs", () => {
     ).toEqual([["config", [["badProp", 1, said]]]])
   })
 
-  // A suggestion compares the two names letter by letter: two this long would take minutes.
   it("opens at once with a long `prefilledVariables` name beside a long field's, suggesting none", async () => {
+    const written = `<Inputs id="config" path="vars.yml" prefilledVariables={{ "${"a".repeat(250_000)}": "v" }} />`
+    const vars = (field: string) => ({ "vars.yml": `variables: [{ name: ${field} }]` })
     const started = performance.now()
-    const errors = await openErrors(
-      `<Inputs id="config" path="vars.yml" prefilledVariables={{ "${"a".repeat(250_000)}": "v" }} />`,
-      { "vars.yml": `variables: [{ name: ${"b".repeat(250_000)} }]` },
-    )
+    const errors = await openErrors(written, vars("b".repeat(100)))
+    const refused = await refusedAt(written, vars("b".repeat(250_000)))
     const took = performance.now() - started
+    expect(refused).toEqual([
+      [
+        "nameTooLong",
+        "/rb/vars.yml",
+        1,
+        `The YAML in vars.yml isn't valid: the name of the field "${"b".repeat(60)}…" is 250000 characters long, and can have at most 100.`,
+      ],
+    ])
     expect(errors).toEqual([
       [
         "config",
@@ -1034,6 +1070,127 @@ describe("Inputs", () => {
       ],
     ])
     expect(took).toBeLessThan(1_000)
+  })
+
+  it("refuses a runbook whose field's name has more than 100 characters, at its line, inline and in a file", async () => {
+    const yaml = (name: string) => ["variables:", "  - name: Region", `  - name: ${name}`]
+    const inline = (name: string) => fenced('<Inputs id="config">', yaml(name))
+    const named = '<Inputs id="config" path="vars.yml" />'
+    const vars = (name: string) => ({ "vars.yml": yaml(name).join("\n") })
+    const [longest, over] = ["n".repeat(100), "n".repeat(101)]
+    const problem = `the name of the field "${"n".repeat(60)}…" is 101 characters long, and can have at most 100`
+    expect(await openErrors(inline(longest))).toEqual([])
+    expect(await openErrors(named, vars(longest))).toEqual([])
+    expect(await refusedAt(inline(over))).toEqual([
+      [
+        "nameTooLong",
+        RUNBOOK,
+        5,
+        `The YAML in <Inputs> isn't valid: ${problem} (at variables.1.name).`,
+      ],
+    ])
+    expect(await refusedAt(named, vars(over))).toEqual([
+      ["nameTooLong", "/rb/vars.yml", 3, `The YAML in vars.yml isn't valid: ${problem}.`],
+    ])
+  })
+
+  it("lists every long name of a refused runbook beside its other errors, and a file's once", async () => {
+    const name = (letter: string) => letter.repeat(101)
+    const cut = (letter: string) => `${letter.repeat(60)}…`
+    const long = "is 101 characters long, and can have at most 100"
+    const runbook = [
+      `<Note id="${name("i")}" type="info" />`,
+      fenced('<Inputs id="inline">', [
+        "variables:",
+        `  - name: ${name("a")}`,
+        `  - name: ${name("b")}`,
+      ]),
+      '<Inputs id="one" path="vars.yml" />',
+      '<Inputs id="two" path="vars.yml" />',
+      '<Inputs id="wrong" path={5} />',
+    ].join("\n\n")
+    const inline = (letter: string, line: number, index: number) => [
+      "nameTooLong",
+      RUNBOOK,
+      line,
+      `The YAML in <Inputs> isn't valid: the name of the field "${cut(letter)}" ${long} (at variables.${index}.name).`,
+    ]
+    const inFile = [
+      "nameTooLong",
+      "/rb/vars.yml",
+      2,
+      `The YAML in vars.yml isn't valid: the name of the field "${cut("v")}" ${long}.`,
+    ]
+    expect(await refusedAt(runbook, { "vars.yml": `variables:\n  - name: ${name("v")}` })).toEqual([
+      ["nameTooLong", RUNBOOK, 1, `the id "${cut("i")}" of <Note> ${long}.`],
+      inline("a", 6, 0),
+      inline("b", 7, 1),
+      ["badProp", RUNBOOK, 15, "the `path` prop of <Inputs>: Expected string"],
+      inFile,
+    ])
+  })
+
+  it.each([
+    ["two fields of one name", "variables:\n  - name: A\n  - name: A", "two fields are named"],
+    ["a setting of a wrong type", "variables:\n  - name: A\n    type: 5", "the `type`"],
+    ["YAML that doesn't parse", "variables: [", "isn't valid"],
+  ])("shows %s in a named file at each block that names it", async (_, text, problem) => {
+    const runbook = [
+      '<Inputs id="one" path="vars.yml" />',
+      '<Inputs id="two" path="vars.yml" />',
+    ].join("\n\n")
+    const errors = await openErrors(runbook, { "vars.yml": text })
+    const listed = [["badProp", expect.any(Number), expect.stringContaining(problem)]]
+    expect(errors).toEqual([
+      ["one", listed],
+      ["two", listed],
+    ])
+  })
+
+  it("refuses a long name that a YAML alias gives, in a file and inline", async () => {
+    const name = "n".repeat(101)
+    const yaml = [`x-long: &long ${name}`, "variables:", "  - name: *long"]
+    const problem = `the name of the field "${"n".repeat(60)}…" is 101 characters long, and can have at most 100`
+    expect(
+      await refusedAt('<Inputs id="config" path="vars.yml" />', { "vars.yml": yaml.join("\n") }),
+    ).toEqual([["nameTooLong", "/rb/vars.yml", 3, `The YAML in vars.yml isn't valid: ${problem}.`]])
+    expect(await refusedAt(fenced('<Inputs id="config">', yaml))).toEqual([
+      [
+        "nameTooLong",
+        RUNBOOK,
+        5,
+        `The YAML in <Inputs> isn't valid: ${problem} (at variables.0.name).`,
+      ],
+    ])
+  })
+
+  it("refuses a long name that a YAML merge key gives a field, in a file", async () => {
+    const yaml = [`x-base: &base { name: ${"n".repeat(101)} }`, "variables:", "  - <<: *base"]
+    expect(
+      await refusedAt('<Inputs id="config" path="vars.yml" />', { "vars.yml": yaml.join("\n") }),
+    ).toEqual([
+      [
+        "nameTooLong",
+        "/rb/vars.yml",
+        1,
+        `The YAML in vars.yml isn't valid: the name of the field "${"n".repeat(60)}…" is 101 characters long, and can have at most 100.`,
+      ],
+    ])
+  })
+
+  it("opens a form whose section or column has a name of more than 100 characters", async () => {
+    const long = "n".repeat(101)
+    const yaml = [
+      "variables:",
+      "  - name: Users",
+      "    type: map",
+      `    x-section: ${long}`,
+      `    x-schema: { ${long}: string }`,
+    ]
+    expect(await openErrors(fenced('<Inputs id="config">', yaml))).toEqual([])
+    expect(
+      await openErrors('<Inputs id="config" path="vars.yml" />', { "vars.yml": yaml.join("\n") }),
+    ).toEqual([])
   })
 
   it("refuses each malformed setting, at its own line, naming the field", async () => {
@@ -2180,6 +2337,7 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
   it("quotes marked and cut what a binding message takes from the runbook", async () => {
     const hostile = `a\u001b\u202E\u200B\n\t${"x".repeat(10_000)}`
     const long = "b".repeat(10_000)
+    const longestId = "b".repeat(100)
     const suggesting = (from: string, more = "") =>
       `    x-suggest: { from: ${JSON.stringify(from)}${more} }`
     const cases: ReadonlyArray<readonly [string, string]> = [
@@ -2228,7 +2386,7 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
       ],
       [
         "is not a sign-in block",
-        `<Note id="${long}" type="info" />\n\n${form(`<Inputs id="form" suggestFrom="${long}">`, "  - name: A", suggesting("cloud/org"))}`,
+        `<Note id="${longestId}" type="info" />\n\n${form(`<Inputs id="form" suggestFrom="${longestId}">`, "  - name: A", suggesting("cloud/org"))}`,
       ],
     ]
     for (const [says, runbook] of cases) {

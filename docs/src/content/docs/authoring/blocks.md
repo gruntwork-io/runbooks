@@ -57,7 +57,7 @@ Interactive blocks take an `id` prop, a unique identifier for the block. When on
 - `repository` names the block whose repository a block works in: a `<GitPullRequest>` opens its request from it, a script starts in it, and a `<DirPicker>` lists its folders.
 - `{{ .outputs.<block_id>.<output_name> }}` reads the outputs of a block that has already run. In template syntax, write any hyphens in the ID as underscores. See [Block outputs](/authoring/inputs-and-outputs/#block-outputs).
 
-Each ID must be unique within a runbook. IDs that differ only in hyphens versus underscores (such as `create-account` and `create_account`) count as the same ID.
+Each ID must be unique within a runbook, and can have at most 100 characters: with a longer one, the runbook doesn't open. IDs that differ only in hyphens versus underscores (such as `create-account` and `create_account`) count as the same ID.
 
 Runbook tests use IDs too: each step in `runbook_test.yml` names the block it runs by its ID. See [Testing](/authoring/testing/#block-ids).
 

@@ -1,7 +1,14 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
-import { BlockId, BlockView, DocumentBlock, DocumentView, Settings } from "@runbooks/core/protocol"
+import {
+  BlockId,
+  BlockView,
+  DocumentBlock,
+  DocumentView,
+  ReloadFilesResult,
+  Settings,
+} from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import { type Following, FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
@@ -344,6 +351,49 @@ describe("the notice's Reload script button", () => {
         '<div class="script-change-said"><p>The script didn&#x27;t reload: nothing reloads while a block runs. Reload it once these stop:</p>' +
         '<ul><li><a href="#runbook-block-deploy" class="block-link">deploy</a></li><li><code class="block-link">cleanup</code></li></ul></div></section>',
     )
+  })
+
+  const nameTooLong = (line: number, message: string) => ({
+    _tag: "ConfigError" as const,
+    code: "nameTooLong" as const,
+    message,
+    location: {
+      file: "/work/demo/vars/boilerplate.yml",
+      span: { start: { line, column: 5 }, end: { line: line + 1, column: 1 } },
+    },
+  })
+  const FIRST = nameTooLong(2, "The first name is too long.")
+  const SECOND = nameTooLong(4, "The second name is too long.")
+  const invalid = (errors: ReadonlyArray<unknown>) =>
+    Schema.decodeUnknownSync(ReloadFilesResult)({ _tag: "Invalid", errors })
+  const SAID = "The script wasn&#x27;t reloaded, so this block still uses the old version."
+  const listedAt = (line: number, name: string) =>
+    `<li>vars/boilerplate.yml, line ${line}: The ${name} name is too long.</li>`
+
+  it.each([
+    ["its one error", [FIRST], "an error", [listedAt(2, "first")]],
+    ["both errors", [FIRST, SECOND], "errors", [listedAt(2, "first"), listedAt(4, "second")]],
+  ] as const)(
+    "says why the new version wasn't taken, listing %s with its file and line, beside a button to try again",
+    (_, errors, count, items) => {
+      const answer = invalid(errors)
+      expect(actionsOf(page({ files: [MODIFIED] }, placed(), { reloaded: { answer } }))).toBe(
+        `<div class="script-change-actions">${BUTTON}</div>` +
+          `<div class="script-change-said"><p>${SAID} The new one has ${count}:</p>` +
+          `<ul>${items.join("")}</ul></div></section>`,
+      )
+    },
+  )
+
+  it("drops the errors once the file on disk changes again", () => {
+    const answer = invalid([FIRST])
+    expect(
+      actionsOf(
+        page({ files: [MODIFIED] }, placed(), {
+          reloaded: { answer, hash: `sha256:${"5".repeat(64)}` },
+        }),
+      ),
+    ).toBe(`<div class="script-change-actions">${BUTTON}</div></section>`)
   })
 
   it("says why nothing was reloaded when the ask failed", () => {

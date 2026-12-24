@@ -1,4 +1,3 @@
-import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { DateTime, Effect, Function, Redacted } from "effect"
 import {
@@ -42,7 +41,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { NO_ROW } from "@runbooks/ui/command"
-import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
+import { Popover, PopoverTrigger } from "@runbooks/ui/popover"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import {
   anyShown,
@@ -53,6 +52,7 @@ import {
   type Picks,
 } from "./authChoices.tsx"
 import { BlockLink } from "./blockLink.tsx"
+import { ChoicesContent } from "./choicesPopover.tsx"
 import { ICONS } from "./icons.ts"
 import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
@@ -562,7 +562,7 @@ function Targets({
     )
   }
   const closeOnEscape = (event: KeyboardEvent<HTMLFormElement>) => {
-    if (event.key !== "Escape") return
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) return
     setTyping(false)
     setRefused(undefined)
     opener.current?.focus()
@@ -1347,7 +1347,6 @@ function SearchPopover({
     return () => observer.disconnect()
   }
   const close = () => {
-    ignoreRepeatedClicks()
     setOpen(false)
     setSearch("")
   }
@@ -1376,37 +1375,25 @@ function SearchPopover({
           <ChevronsUpDown aria-hidden="true" />
         </button>
       </PopoverTrigger>
-      <PopoverPortal>
-        <PopoverContent
-          className="form-choices-popover auth-picker-popover"
-          align="start"
-          sideOffset={4}
-          aria-label={label}
+      <ChoicesContent className="auth-picker-popover" aria-label={label}>
+        <CommandRoot
+          ref={followActive}
+          label={`Search ${label}`}
+          defaultValue={selected}
+          {...(filter === undefined ? {} : { filter })}
         >
-          <CommandRoot
-            ref={followActive}
-            label={`Search ${label}`}
-            defaultValue={selected}
-            {...(filter === undefined ? {} : { filter })}
-          >
-            <CommandInput
-              asChild
-              placeholder={placeholder}
-              value={search}
-              onValueChange={setSearch}
-            >
-              <input aria-activedescendant={active} />
-            </CommandInput>
-            <div role="status">
-              <CommandEmpty>{noMatch}</CommandEmpty>
-            </div>
-            {/* Workaround: cmdk 1.1.1 sorts rows before new matches mount, so key the list (https://github.com/dip/cmdk/pull/425). */}
-            <CommandList key={search} label={label} onPointerMoveCapture={ignoreStillPointer()}>
-              {renderRows(close)}
-            </CommandList>
-          </CommandRoot>
-        </PopoverContent>
-      </PopoverPortal>
+          <CommandInput asChild placeholder={placeholder} value={search} onValueChange={setSearch}>
+            <input aria-activedescendant={active} />
+          </CommandInput>
+          <div role="status">
+            <CommandEmpty>{noMatch}</CommandEmpty>
+          </div>
+          {/* Workaround: cmdk 1.1.1 sorts rows before new matches mount, so key the list (https://github.com/dip/cmdk/pull/425). */}
+          <CommandList key={search} label={label} onPointerMoveCapture={ignoreStillPointer()}>
+            {renderRows(close)}
+          </CommandList>
+        </CommandRoot>
+      </ChoicesContent>
     </Popover>
   )
 }
