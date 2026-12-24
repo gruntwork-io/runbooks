@@ -572,7 +572,7 @@ describe("the common auth view", () => {
     expect(document.body.textContent).not.toMatch(/[\u202E\u200B\u2066]/u)
   })
 
-  it("opens a picker with nothing searched for, whether its last search ended in Escape or in a pick", async () => {
+  it("opens a picker with nothing searched for, whether its last search ended in Escape, a click beside it or a pick", async () => {
     const user = userEvent.setup()
     const { none: _none, ...withoutNone } = PICKER
     const regions = {
@@ -594,6 +594,13 @@ describe("the common auth view", () => {
     fireEvent.keyDown(search(), { key: "Escape", isComposing: true })
     expect([search().value, rows()]).toEqual(["oregon", 1])
     await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(document.activeElement).toBe(picker)
+    await user.click(picker)
+    expect([search().value, rows()]).toEqual(["", 3])
+
+    await user.type(search(), "oregon")
+    await user.click(document.body)
     expect(screen.queryByRole("dialog")).toBeNull()
     await user.click(picker)
     expect([search().value, rows()]).toEqual(["", 3])
