@@ -56,11 +56,8 @@ import {
   type BlockErrorCode,
   byPlace,
   type ConfigError,
-  ConfigWarning,
   type ConfigWarningCode,
-  firstWarnings,
   MAX_BUILT_PER_SOURCE,
-  type RunbookErrorCode,
   type Span,
 } from "./configError.ts"
 import {
@@ -81,7 +78,8 @@ import {
 } from "./document.ts"
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
-import { type FoundError, FoundErrors } from "./foundErrors.ts"
+import type { Where } from "./facts.ts"
+import { error, Findings, warning } from "./findings.ts"
 import { tickedTree } from "./ticks.ts"
 import type { TreeNode } from "./tree.ts"
 import {
@@ -118,7 +116,7 @@ import {
 } from "./mdx.ts"
 import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
 import { redactedUrl } from "../domain/boilerplate/redactedUrl.ts"
-import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
+import { saidPath } from "../domain/boilerplate/said.ts"
 import { markedOneLine, ONE_LINE_CHARACTER } from "./invisible.ts"
 import { cutText, withFullStop } from "../cut-text.ts"
 import { nearest } from "./nearest.ts"
@@ -226,15 +224,6 @@ interface Written {
   readonly span: Span
 }
 
-type Where = { readonly tag: string; readonly id?: string }
-
-type ErrorDetail = Partial<Pick<ConfigError, "expected" | "received">> & {
-  readonly suggestion?: NonNullable<FoundError["suggestion"]>
-  readonly block?: Where
-  readonly prop?: string
-  readonly file?: string
-}
-
 interface NamedFile {
   readonly index: number
   readonly path: RunbookPath
@@ -244,9 +233,6 @@ interface NamedFile {
   readonly noun?: string
   readonly holdsFields?: boolean
 }
-
-/** Finds, once the runbook is read, a warning's suggestion, or what to say in place of one. */
-type Search = () => string | { readonly instead: string } | undefined
 
 interface Further {
   readonly name: (texts: RunbookTexts) => ReadonlyArray<RunbookPath>
@@ -271,12 +257,9 @@ interface Sensitivity {
 }
 
 class Parse {
-  private readonly found: FoundErrors
-  private warnings: ConfigWarning[] = []
-  private readonly unbuilt = new Map<ConfigWarningCode, number>()
+  private readonly findings: Findings
   private readonly scanned = new Map<string, Reads<ScriptReference>>()
   private builtForFiles = 0
-  private readonly searches = new Map<ConfigWarning, Search>()
   private readonly blocks: Array<Walked | undefined> = []
   private readonly references: WrittenReference[] = []
   private readonly templateFiles: Array<{
@@ -324,13 +307,13 @@ class Parse {
     this.taskProps = taskPropsOf(registry)
     this.targetLists = targetListsOf(registry)
     this.options = options
-    this.found = new FoundErrors(options.file)
+    this.findings = new Findings(options.file)
   }
 
   start(): ReadonlyArray<RunbookPath> {
     const { yaml, body } = splitFrontMatter(this.source)
     if (yaml !== undefined) this.frontMatterRead = this.frontMatter(yaml)
-    if (this.found.find("versionRequired") !== undefined) {
+    if (this.findings.has("versionRequired")) {
       this.stopped = this.invalid()
       return []
     }
@@ -338,19 +321,21 @@ class Parse {
     const parsed = parseMdx(body)
     if ("problem" in parsed) {
       const { reason, at } = parsed.problem
-      this.error("syntax", reason, { start: at, end: at })
+      this.findings.add(error("syntax", reason, { start: at, end: at }))
       this.stopped = this.invalid()
       return []
     }
 
     if ("tooDeep" in parsed) {
-      this.error(
-        "tooDeep",
-        `Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`,
-        parsed.tooDeep,
-        {
-          expected: `at most ${MAX_NESTING} levels of nesting: each block, element, quote, list, list item and part inside another is a level, and so is each \`[\`, \`{\` and \`(\` inside another in a \`{...}\``,
-        },
+      this.findings.add(
+        error(
+          "tooDeep",
+          `Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`,
+          parsed.tooDeep,
+          {
+            expected: `at most ${MAX_NESTING} levels of nesting: each block, element, quote, list, list item and part inside another is a level, and so is each \`[\`, \`{\` and \`(\` inside another in a \`{...}\``,
+          },
+        ),
       )
       this.stopped = this.invalid()
       return []
@@ -358,13 +343,15 @@ class Parse {
 
     if ("tooSlow" in parsed) {
       const slow = tooSlow(parsed.tooSlow.of)
-      this.error(
-        "tooSlow",
-        slow.message,
-        { start: parsed.tooSlow.at, end: parsed.tooSlow.at },
-        {
-          expected: slow.expected,
-        },
+      this.findings.add(
+        error(
+          "tooSlow",
+          slow.message,
+          { start: parsed.tooSlow.at, end: parsed.tooSlow.at },
+          {
+            expected: slow.expected,
+          },
+        ),
       )
       this.stopped = this.invalid()
       return []
@@ -374,10 +361,12 @@ class Parse {
       this.refused.add(refusal.node)
       const { element } = refusal
       const tag = element !== undefined && /^[A-Z]/.test(element) ? element : undefined
-      this.error("notAllowed", refusal.message, spanOf(refusal.node), {
-        ...(tag !== undefined ? { block: { tag } } : {}),
-        ...(refusal.prop !== undefined ? { prop: refusal.prop } : {}),
-      })
+      this.findings.add(
+        error("notAllowed", refusal.message, spanOf(refusal.node), {
+          ...(tag !== undefined ? { block: { tag } } : {}),
+          ...(refusal.prop !== undefined ? { prop: refusal.prop } : {}),
+        }),
+      )
     }
 
     this.topLevel = topLevelOf(parsed.tree)
@@ -463,16 +452,16 @@ class Parse {
       (code, message, span, more) => {
         if (more.prop !== undefined && this.taskProps.has(more.prop))
           refused.add(placeOf(more.prop, span))
-        this.error(code, message, span, more)
+        this.findings.add(error(code, message, span, more))
       },
     )
-    this.warnings = this.warnings.filter(
-      (warning) =>
-        warning.code !== "deprecatedProp" ||
-        warning.location.prop === undefined ||
-        !refused.has(placeOf(warning.location.prop, warning.location.span)),
+    this.findings.withdraw(
+      (built) =>
+        built.code === "deprecatedProp" &&
+        built.location.prop !== undefined &&
+        refused.has(placeOf(built.location.prop, built.location.span)),
     )
-    if (this.found.refuses()) return this.invalid()
+    if (this.findings.refuses()) return this.invalid()
     this.envNameConflicts(blocks, edges)
     this.unnamedGitCredentials(blocks, edges)
     this.unnamedRepositories(blocks, edges)
@@ -485,11 +474,11 @@ class Parse {
     this.unusedSignIns(blocks)
     if (folder !== undefined)
       for (const message of folderWarnings(folder, this.scriptReadsCopy))
-        this.warn("notCopied", message, LINE_ONE, undefined, undefined)
+        this.findings.add(warning("notCopied", message, LINE_ONE, undefined, undefined))
     const order = byPlace(this.options.file)
-    const { errors, more } = this.found.list()
+    const { errors, more } = this.findings.listedErrors()
     const errorsOf = (index: number) => [
-      ...errors.filter((each) => each.index === index).map(({ error }) => error),
+      ...errors.filter((each) => each.index === index).map((each) => each.error),
       ...(more?.blocks.has(index) === true ? [more.error] : []),
     ]
     // A task whose own form has no id would run without its values, so it shares the id's error.
@@ -521,7 +510,7 @@ class Parse {
         ),
         edges,
         hash: documentHash(this.source, hashes),
-        warnings: this.listed(),
+        warnings: this.findings.listedWarnings(),
       },
       texts,
       fileBytes,
@@ -550,15 +539,17 @@ class Parse {
         for (const earlier of sources.slice(0, position)) {
           const shared = later.names.filter((name) => earlier.names.includes(name))
           if (shared.length === 0) continue
-          this.warn(
-            "envConflict",
-            `\`envFrom\` on ${blockName(reader)} names ${blockName(earlier.target)} and ${blockName(later.target)}, which both declare ${shared.join(", ")}. A run gets ${shared.length === 1 ? "it" : "them"} from ${blockName(later.target)}, the later one.`,
-            later.span,
-            {
-              tag: reader.tag,
-              ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-            },
-            "envFrom",
+          this.findings.add(
+            warning(
+              "envConflict",
+              `\`envFrom\` on ${blockName(reader)} names ${blockName(earlier.target)} and ${blockName(later.target)}, which both declare ${shared.join(", ")}. A run gets ${shared.length === 1 ? "it" : "them"} from ${blockName(later.target)}, the later one.`,
+              later.span,
+              {
+                tag: reader.tag,
+                ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+              },
+              "envFrom",
+            ),
           )
         }
       }
@@ -581,15 +572,17 @@ class Parse {
               outsideRunbook(source.elsewhere.is, source.instead, source.elsewhere.where)
             : inRepository(from, source.instead)
         if (why === undefined) continue
-        this.error(
-          "badFile",
-          `${source.of} comes from ${saidPath(redactedUrl(source.folder))}, ${why}`,
-          pointSpan(source.line, source.column),
-          {
-            index,
-            block: whereOf(walked),
-            file: namedFileLocation(this.options.file, source.file),
-          },
+        this.findings.add(
+          error(
+            "badFile",
+            `${source.of} comes from ${saidPath(redactedUrl(source.folder))}, ${why}`,
+            pointSpan(source.line, source.column),
+            {
+              index,
+              block: whereOf(walked),
+              file: namedFileLocation(this.options.file, source.file),
+            },
+          ),
         )
       }
     }
@@ -611,7 +604,7 @@ class Parse {
     )
     const scripts = blocks.filter(
       ({ block, props, index }) =>
-        !this.found.hasErrorIn(index) &&
+        !this.findings.hasErrorIn(index) &&
         props !== undefined &&
         scriptSourcesOf(block, props).length > 0 &&
         (this.envFromIds.get(index) ?? []).every((id) => others.has(id)),
@@ -620,7 +613,7 @@ class Parse {
       if (
         !isSignIn(signIn.block) ||
         (signIn.id !== undefined && named.has(signIn.id)) ||
-        this.found.hasErrorIn(signIn.index)
+        this.findings.hasErrorIn(signIn.index)
       )
         continue
       const [first, ...more] = scripts.filter(
@@ -633,12 +626,14 @@ class Parse {
         more.length === 0
           ? `${blockName(first)} runs`
           : `${blockName(first)} and ${more.length} more after it run`
-      this.warn(
-        "unusedSignIn",
-        `No block names ${blockName(signIn)}, so its credentials reach no script: ${after} with your machine's logins, without this sign-in's variables. To run a script with these credentials, add envFrom={["${said(signIn.idAsWritten ?? "")}"]} to its block.`,
-        signIn.span,
-        whereOf(signIn),
-        undefined,
+      this.findings.add(
+        warning(
+          "unusedSignIn",
+          `No block names ${blockName(signIn)}, so its credentials reach no script: ${after} with your machine's logins, without this sign-in's variables. To run a script with these credentials, add envFrom={["${said(signIn.idAsWritten ?? "")}"]} to its block.`,
+          signIn.span,
+          whereOf(signIn),
+          undefined,
+        ),
       )
     }
   }
@@ -656,16 +651,18 @@ class Parse {
         ([, gives]) => gives === "repository",
       )?.[0]
       if (within === undefined || prop === undefined || naming.has(reader.index)) continue
-      if (this.found.hasErrorIn(reader.index)) continue
+      if (this.findings.hasErrorIn(reader.index)) continue
       const add = this.onlyProvider("repository", reader.index, prop)
-      this.warn(
-        "unnamedRepository",
-        `${blockName(reader)} reads $REPO_FILES${within}, which is set only in a block that names a repository. This one names none, so it is unset. Add ${
-          add ?? `\`${prop}\`, with the id of the block that gives the repository`
-        }: the script then starts in that repository's folder, which $REPO_FILES names.`,
-        reader.span,
-        whereOf(reader),
-        prop,
+      this.findings.add(
+        warning(
+          "unnamedRepository",
+          `${blockName(reader)} reads $REPO_FILES${within}, which is set only in a block that names a repository. This one names none, so it is unset. Add ${
+            add ?? `\`${prop}\`, with the id of the block that gives the repository`
+          }: the script then starts in that repository's folder, which $REPO_FILES names.`,
+          reader.span,
+          whereOf(reader),
+          prop,
+        ),
       )
     }
   }
@@ -681,18 +678,20 @@ class Parse {
     )
     for (const reader of blocks) {
       const prop = credentialPropOf(reader.block)
-      if (prop === undefined || named.has(reader.index) || this.found.hasErrorIn(reader.index))
+      if (prop === undefined || named.has(reader.index) || this.findings.hasErrorIn(reader.index))
         continue
       const loses = `${lookupOf(reader.block) === undefined ? "" : "the block's form lists nothing from the git host, and "}its run uses a token only from its variables`
-      this.warn(
-        "unnamedGitCredential",
-        `${blockName(reader)} names no git credential, and the runbook has one, ${blockName(signIn)}. Without \`${prop}\`, ${loses}. Add ${prop}="${id}" to name it; the block then waits for it to sign in.`,
-        reader.span,
-        {
-          tag: reader.tag,
-          ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-        },
-        prop,
+      this.findings.add(
+        warning(
+          "unnamedGitCredential",
+          `${blockName(reader)} names no git credential, and the runbook has one, ${blockName(signIn)}. Without \`${prop}\`, ${loses}. Add ${prop}="${id}" to name it; the block then waits for it to sign in.`,
+          reader.span,
+          {
+            tag: reader.tag,
+            ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+          },
+          prop,
+        ),
       )
     }
   }
@@ -717,20 +716,24 @@ class Parse {
         const reach = reachOf(source.block)
         if (reach === undefined) {
           const kinds = this.targetLists.map(({ tag, list }) => `<${tag}>'s \`${list}\``)
-          this.error(
-            "badProp",
-            `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, which has no list of its own to name from. Only a sign-in block with one has: ${kinds.join(", ")}. Name ${blockName(source)} by its id alone.`,
-            span,
-            where,
+          this.findings.add(
+            error(
+              "badProp",
+              `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, which has no list of its own to name from. Only a sign-in block with one has: ${kinds.join(", ")}. Name ${blockName(source)} by its id alone.`,
+              span,
+              where,
+            ),
           )
           continue
         }
         if (reach.prop !== needs.list) {
-          this.error(
-            "badProp",
-            `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, whose list is \`${reach.prop}\`.`,
-            span,
-            { ...where, suggestion: reach.prop },
+          this.findings.add(
+            error(
+              "badProp",
+              `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, whose list is \`${reach.prop}\`.`,
+              span,
+              { ...where, suggestion: reach.prop },
+            ),
           )
           continue
         }
@@ -739,15 +742,17 @@ class Parse {
         for (const name of needs.names) {
           if (listed.some((role) => roleKey(role) === roleKey(name))) continue
           const suggestion = nearest(name, listed)
-          this.error(
-            "unknownRole",
-            `${names} "${said(name)}" in \`${reach.prop}\`, ${
-              listed.length === 0
-                ? `but ${blockName(source)} has no \`${reach.prop}\`. List it there first.`
-                : `which ${blockName(source)} doesn't list. It lists: ${saidList(listed)}.`
-            }`,
-            span,
-            { ...where, ...(suggestion === undefined ? {} : { suggestion }) },
+          this.findings.add(
+            error(
+              "unknownRole",
+              `${names} "${said(name)}" in \`${reach.prop}\`, ${
+                listed.length === 0
+                  ? `but ${blockName(source)} has no \`${reach.prop}\`. List it there first.`
+                  : `which ${blockName(source)} doesn't list. It lists: ${saidList(listed)}.`
+              }`,
+              span,
+              { ...where, ...(suggestion === undefined ? {} : { suggestion }) },
+            ),
           )
         }
       }
@@ -860,17 +865,19 @@ class Parse {
         const [field = path] = path.split(".")
         if (forms.some((names) => names.has(field)) || warned.has(`${variable}.${field}`)) continue
         warned.add(`${variable}.${field}`)
-        this.warn(
-          "unknownField",
-          `\`${said(variable)}\` in \`env\` reads \`{{ .inputs.${said(path)} }}\`, but no form ${blockName(reader)} reads has a field \`${said(field)}\`, so its run fails before it starts. Name the form that has it in \`inputsId\`, or write the field's name as that form does.`,
-          at,
-          where,
-          "env",
-          () =>
-            nearest(
-              field,
-              forms.flatMap((names) => [...names]),
-            ),
+        this.findings.add(
+          warning(
+            "unknownField",
+            `\`${said(variable)}\` in \`env\` reads \`{{ .inputs.${said(path)} }}\`, but no form ${blockName(reader)} reads has a field \`${said(field)}\`, so its run fails before it starts. Name the form that has it in \`inputsId\`, or write the field's name as that form does.`,
+            at,
+            where,
+            "env",
+            () =>
+              nearest(
+                field,
+                forms.flatMap((names) => [...names]),
+              ),
+          ),
         )
       }
     }
@@ -944,7 +951,7 @@ class Parse {
       if (
         task?.writtenNames === undefined ||
         props === undefined ||
-        (this.found.hasErrorIn(reader.index) && namesUnsure(reader))
+        (this.findings.hasErrorIn(reader.index) && namesUnsure(reader))
       )
         return []
       const form = formOf(reader)
@@ -959,18 +966,20 @@ class Parse {
       return refused === undefined ? [] : [{ reader, ...refused }]
     })
     for (const { reader, prop, message } of found) {
-      this.error(
-        "badProp",
-        message,
-        this.writtenAt.get(reader.index)?.get(prop)?.span ?? reader.span,
-        {
-          index: reader.index,
-          block: {
-            tag: reader.tag,
-            ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+      this.findings.add(
+        error(
+          "badProp",
+          message,
+          this.writtenAt.get(reader.index)?.get(prop)?.span ?? reader.span,
+          {
+            index: reader.index,
+            block: {
+              tag: reader.tag,
+              ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+            },
+            prop,
           },
-          prop,
-        },
+        ),
       )
     }
   }
@@ -987,7 +996,7 @@ class Parse {
       walked.idAsWritten === undefined ? [] : [walked.idAsWritten],
     )
     const errored = new Set(
-      blocks.flatMap(({ index }) => (this.found.hasErrorIn(index) ? [index] : [])),
+      blocks.flatMap(({ index }) => (this.findings.hasErrorIn(index) ? [index] : [])),
     )
     for (const reader of blocks) {
       const written = this.suggestAt.get(reader.index)
@@ -1015,43 +1024,51 @@ class Parse {
       const signsIn = new Set<string>()
       const repeated = named.filter((id) => listed.indexOf(id) !== listed.lastIndexOf(id))
       if (repeated.length > 0)
-        this.error(
-          "badProp",
-          `\`suggestFrom\` on ${blockName(reader)} names ${repeatedIds(repeated, asWritten)} more than once. Name each block once.`,
-          span,
-          detail,
+        this.findings.add(
+          error(
+            "badProp",
+            `\`suggestFrom\` on ${blockName(reader)} names ${repeatedIds(repeated, asWritten)} more than once. Name each block once.`,
+            span,
+            detail,
+          ),
         )
       for (const id of named) {
         const target = byId.get(id)
         const shown = said(asWritten.get(id) ?? id)
         if (target === undefined) {
-          this.error(
-            "missingReference",
-            `\`suggestFrom\` on ${blockName(reader)} names "${shown}", and no block has that id.`,
-            span,
-            { ...detail, suggestion: () => nearest(asWritten.get(id) ?? id, ids) },
+          this.findings.add(
+            error(
+              "missingReference",
+              `\`suggestFrom\` on ${blockName(reader)} names "${shown}", and no block has that id.`,
+              span,
+              { ...detail, suggestion: () => nearest(asWritten.get(id) ?? id, ids) },
+            ),
           )
           continue
         }
         const signIn = ifClass(target.block, "credential")
         if (signIn !== undefined) signsIn.add(signIn.provider)
         if (signIn?.suggests === undefined) {
-          this.error(
-            "badProp",
-            `\`suggestFrom\` on ${blockName(reader)} names ${blockName(target)}, which ${signIn === undefined ? "is not a sign-in block" : "offers nothing for a form to suggest"}. A form can suggest from: ${this.suggestingKinds()}.`,
-            span,
-            detail,
+          this.findings.add(
+            error(
+              "badProp",
+              `\`suggestFrom\` on ${blockName(reader)} names ${blockName(target)}, which ${signIn === undefined ? "is not a sign-in block" : "offers nothing for a form to suggest"}. A form can suggest from: ${this.suggestingKinds()}.`,
+              span,
+              detail,
+            ),
           )
           continue
         }
         const { provider } = signIn
         const earlier = providers.get(provider)
         if (earlier !== undefined) {
-          this.error(
-            "badProp",
-            `\`suggestFrom\` on ${blockName(reader)} names ${blockName(earlier)} and ${blockName(target)}, which both sign in to ${said(provider)}. Name one block for each provider.`,
-            span,
-            detail,
+          this.findings.add(
+            error(
+              "badProp",
+              `\`suggestFrom\` on ${blockName(reader)} names ${blockName(earlier)} and ${blockName(target)}, which both sign in to ${said(provider)}. Name one block for each provider.`,
+              span,
+              detail,
+            ),
           )
           continue
         }
@@ -1061,12 +1078,14 @@ class Parse {
       }
       // A block with an error may have fields that weren't read.
       if (sound && fields !== undefined && named.length > 0 && suggesting.length === 0)
-        this.warn(
-          "ignoredSetting",
-          `\`suggestFrom\` on ${blockName(reader)} does nothing: none of the block's fields has an \`x-suggest\`. Remove it, or add an \`x-suggest\` to a field.`,
-          span,
-          where,
-          "suggestFrom",
+        this.findings.add(
+          warning(
+            "ignoredSetting",
+            `\`suggestFrom\` on ${blockName(reader)} does nothing: none of the block's fields has an \`x-suggest\`. Remove it, or add an \`x-suggest\` to a field.`,
+            span,
+            where,
+            "suggestFrom",
+          ),
         )
       let seen: FieldsSeen | undefined
       for (const { field, suggest } of suggesting) {
@@ -1079,23 +1098,27 @@ class Parse {
           const { byName, whole } = (seen ??= this.fieldsSeen(reader, byId, texts, errored))
           above = byName.get(name)
           if (above === undefined && whole) {
-            this.error(
-              "badProp",
-              `${subject}, with a \`parent\` that reads "${said(name)}", but no field of this form, or of the forms it reads, has that name.`,
-              span,
-              { ...detail, suggestion: () => nearest(name, [...byName.keys()]) },
+            this.findings.add(
+              error(
+                "badProp",
+                `${subject}, with a \`parent\` that reads "${said(name)}", but no field of this form, or of the forms it reads, has that name.`,
+                span,
+                { ...detail, suggestion: () => nearest(name, [...byName.keys()]) },
+              ),
             )
             continue
           }
         }
         if (!signsIn.has(suggest.provider)) {
           if (!sound) continue
-          this.warn(
-            "ignoredSetting",
-            `${subject}, but ${written === undefined ? "the block has no `suggestFrom`" : `\`suggestFrom\` names no ${said(suggest.provider)} sign-in block`}, so the field has no suggestions.`,
-            span,
-            where,
-            written === undefined ? undefined : "suggestFrom",
+          this.findings.add(
+            warning(
+              "ignoredSetting",
+              `${subject}, but ${written === undefined ? "the block has no `suggestFrom`" : `\`suggestFrom\` names no ${said(suggest.provider)} sign-in block`}, so the field has no suggestions.`,
+              span,
+              where,
+              written === undefined ? undefined : "suggestFrom",
+            ),
           )
           continue
         }
@@ -1110,13 +1133,17 @@ class Parse {
           return sensitive ? suggest.parent : undefined
         })
         if (problem !== undefined)
-          this.error("badProp", problem.message, span, {
-            ...detail,
-            ...(problem.suggestion === undefined ? {} : { suggestion: problem.suggestion }),
-          })
+          this.findings.add(
+            error("badProp", problem.message, span, {
+              ...detail,
+              ...(problem.suggestion === undefined ? {} : { suggestion: problem.suggestion }),
+            }),
+          )
         const noList = problem === undefined ? noListOf(suggest, suggests, above) : undefined
         if (noList !== undefined)
-          this.warn("ignoredSetting", `${subject}, ${noList}.`, span, where, "suggestFrom")
+          this.findings.add(
+            warning("ignoredSetting", `${subject}, ${noList}.`, span, where, "suggestFrom"),
+          )
       }
     }
   }
@@ -1205,7 +1232,7 @@ class Parse {
     walked: Walked,
     texts: ReadonlyMap<number, RunbookTexts>,
   ): ReadonlySet<string> | undefined {
-    if (this.found.hasErrorIn(walked.index)) return undefined
+    if (this.findings.hasErrorIn(walked.index)) return undefined
     const fields = this.formFields(walked, texts)
     return fields === undefined ? undefined : new Set(fields.map(({ name }) => name))
   }
@@ -1252,14 +1279,16 @@ class Parse {
     const written = yaml === undefined ? () => undefined : writtenIn(yaml.doc)
     for (const setting of settingsOf(readable.props, texts ?? new Map(), written)) {
       if (setting._tag === "InFile") {
-        this.warn(
-          setting.code ?? "ignoredSetting",
-          setting.message,
-          pointSpan(setting.at.line, setting.at.column),
-          where,
-          setting.prop,
-          undefined,
-          namedFileLocation(this.options.file, setting.at.file),
+        this.findings.add(
+          warning(
+            setting.code ?? "ignoredSetting",
+            setting.message,
+            pointSpan(setting.at.line, setting.at.column),
+            where,
+            setting.prop,
+            undefined,
+            namedFileLocation(this.options.file, setting.at.file),
+          ),
         )
         continue
       }
@@ -1267,14 +1296,16 @@ class Parse {
         yaml === undefined ? undefined : nodeAt(yaml.doc.contents, setting.path)?.range?.[0]
       const at = yaml === undefined || offset === undefined ? undefined : yaml.lines.linePos(offset)
       const has = setting.code === undefined ? "a setting that does nothing" : "a number to check"
-      this.warn(
-        setting.code ?? "ignoredSetting",
-        `The YAML in <${walked.tag}> has ${has}: ${setting.message}.`,
-        yaml === undefined || at === undefined
-          ? walked.span
-          : pointSpan(yaml.start.line + at.line, yaml.start.column - 1 + at.col),
-        where,
-        childrenProp ?? "",
+      this.findings.add(
+        warning(
+          setting.code ?? "ignoredSetting",
+          `The YAML in <${walked.tag}> has ${has}: ${setting.message}.`,
+          yaml === undefined || at === undefined
+            ? walked.span
+            : pointSpan(yaml.start.line + at.line, yaml.start.column - 1 + at.col),
+          where,
+          childrenProp ?? "",
+        ),
       )
     }
   }
@@ -1296,11 +1327,13 @@ class Parse {
         : fact?._tag === "Missing" && holdsAction(named.path)
           ? `${subject}, which holds a \`{{ }}\`. Runbooks reads the files a block names when the runbook opens, before any value is known: name the file as it is.`
           : `${subject}${fileProblem(named.path, fact, named.noun)}`
-    this.error("badFile", message, named.span, {
-      index: named.index,
-      block: where,
-      ...(prop !== undefined ? { prop } : {}),
-    })
+    this.findings.add(
+      error("badFile", message, named.span, {
+        index: named.index,
+        block: where,
+        ...(prop !== undefined ? { prop } : {}),
+      }),
+    )
   }
 
   private readonly fieldNameFiles = new Set<string>()
@@ -1312,11 +1345,13 @@ class Parse {
     if (this.fieldNameFiles.has(file)) return
     this.fieldNameFiles.add(file)
     for (const { line, column, message } of longFieldNamesInFile(config.file, config.text))
-      this.error("nameTooLong", message, pointSpan(line, column), {
-        block: where,
-        ...(prop === undefined ? {} : { prop }),
-        file,
-      })
+      this.findings.add(
+        error("nameTooLong", message, pointSpan(line, column), {
+          block: where,
+          ...(prop === undefined ? {} : { prop }),
+          file,
+        }),
+      )
   }
 
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
@@ -1426,14 +1461,16 @@ class Parse {
           : { first: [], more: reads.more + reads.first.length },
       )
       this.warnEach("referenceInScript", own, (reference) =>
-        this.warn(
-          "referenceInScript",
-          referenceInScript(named.where, reference),
-          reference.span,
-          named.where,
-          named.prop,
-          undefined,
-          namedFileLocation(this.options.file, relative),
+        this.findings.add(
+          warning(
+            "referenceInScript",
+            referenceInScript(named.where, reference),
+            reference.span,
+            named.where,
+            named.prop,
+            undefined,
+            namedFileLocation(this.options.file, relative),
+          ),
         ),
       )
     }
@@ -1451,94 +1488,21 @@ class Parse {
     warnAt: (read: Read) => void,
   ): void {
     for (const read of first) warnAt(read)
-    if (more > 0) this.unbuilt.set(code, (this.unbuilt.get(code) ?? 0) + more)
+    if (more > 0) this.findings.add({ _tag: "Unbuilt", code, count: more })
   }
 
   private invalid(): ParseResult {
-    const { errors, more } = this.found.list()
+    const { errors, more } = this.findings.listedErrors()
     const [first, ...rest] = [
-      ...errors.map(({ error }) => error).sort(byPlace(this.options.file)),
+      ...errors.map((each) => each.error).sort(byPlace(this.options.file)),
       ...(more === undefined ? [] : [more.error]),
     ]
     if (first === undefined) throw new Error("A runbook was refused with no error that refuses it.")
     return {
       _tag: "Invalid",
       errors: [first, ...rest],
-      warnings: this.listed(),
+      warnings: this.findings.listedWarnings(),
     }
-  }
-
-  private listed(): ReadonlyArray<ConfigWarning> {
-    return firstWarnings([...this.warnings].sort(byPlace(this.options.file)), this.unbuilt).map(
-      (warning) => {
-        const found = this.searches.get(warning)?.()
-        return found === undefined
-          ? warning
-          : new ConfigWarning({
-              code: warning.code,
-              location: warning.location,
-              ...(typeof found === "string"
-                ? { message: warning.message, suggestion: found }
-                : { message: `${warning.message} ${found.instead}` }),
-            })
-      },
-    )
-  }
-
-  private error(
-    code: RunbookErrorCode,
-    message: string | (() => string),
-    span: Span,
-    more?: ErrorDetail,
-  ): void
-  private error(
-    code: BlockErrorCode,
-    message: string | (() => string),
-    span: Span,
-    more: ErrorDetail & { readonly index: number },
-  ): void
-  private error(
-    code: RunbookErrorCode | BlockErrorCode,
-    message: string | (() => string),
-    span: Span,
-    more: ErrorDetail & { readonly index?: number } = {},
-  ): void {
-    const { block, prop, file, ...detail } = more
-    this.found.add({
-      code,
-      message,
-      location: {
-        file: file ?? this.options.file,
-        span,
-        ...(block ? { block } : {}),
-        ...(prop !== undefined ? { prop } : {}),
-      },
-      ...detail,
-    })
-  }
-
-  private warn(
-    code: ConfigWarning["code"],
-    message: string,
-    span: Span,
-    block: { readonly tag: string; readonly id?: string } | undefined,
-    prop: string | undefined,
-    suggestion?: string | Search,
-    file?: string,
-  ): void {
-    const warning = new ConfigWarning({
-      code,
-      message,
-      location: {
-        file: file ?? this.options.file,
-        span,
-        ...(block === undefined ? {} : { block: saidBlock(block) }),
-        ...(prop === undefined ? {} : { prop: said(prop) }),
-      },
-      ...(typeof suggestion === "string" ? { suggestion } : {}),
-    })
-    this.warnings.push(warning)
-    if (typeof suggestion === "function") this.searches.set(warning, suggestion)
   }
 
   private frontMatter(yaml: string): FrontMatter {
@@ -1547,20 +1511,24 @@ class Parse {
       problems: [problem],
     } = parseYaml(yaml)
     if (problem) {
-      this.error(
-        "syntax",
-        `The front matter isn't valid YAML: ${problem.reason}.`,
-        pointSpan(1 + problem.line, problem.column),
+      this.findings.add(
+        error(
+          "syntax",
+          `The front matter isn't valid YAML: ${problem.reason}.`,
+          pointSpan(1 + problem.line, problem.column),
+        ),
       )
       return {}
     }
     const data = yamlData(doc)
     if (Result.isFailure(data)) {
       const line = 1 + lineIn(yaml, data.failure.offset)
-      this.error(
-        "syntax",
-        `The front matter isn't valid YAML: ${data.failure.message}`,
-        lineSpan(line),
+      this.findings.add(
+        error(
+          "syntax",
+          `The front matter isn't valid YAML: ${data.failure.message}`,
+          lineSpan(line),
+        ),
       )
       return {}
     }
@@ -1571,21 +1539,25 @@ class Parse {
     const frontMatter: { runbooks?: string; title?: string } = {}
     if (typeof record.title === "string") frontMatter.title = record.title
     else if ("title" in record)
-      this.warn(
-        "ignoredSetting",
-        `The front matter's \`title\` is ${kindOf(record.title)}, not text, so it is ignored. Quote it, as in title: "2024".`,
-        lineSpan(1 + lineIn(yaml, keyOffset(doc, "title"))),
-        undefined,
-        undefined,
+      this.findings.add(
+        warning(
+          "ignoredSetting",
+          `The front matter's \`title\` is ${kindOf(record.title)}, not text, so it is ignored. Quote it, as in title: "2024".`,
+          lineSpan(1 + lineIn(yaml, keyOffset(doc, "title"))),
+          undefined,
+          undefined,
+        ),
       )
     if (REQUIREMENT_KEY in record) {
       const requirement = record[REQUIREMENT_KEY]
       const unmet = versionProblem(requirement, this.options.appVersion)
       if (unmet !== undefined) {
         const line = 1 + lineIn(yaml, keyOffset(doc, REQUIREMENT_KEY))
-        this.error("versionRequired", unmet, lineSpan(line), {
-          expected: `a version range such as ${REQUIREMENT_KEY}: ">= 0.28"`,
-        })
+        this.findings.add(
+          error("versionRequired", unmet, lineSpan(line), {
+            expected: `a version range such as ${REQUIREMENT_KEY}: ">= 0.28"`,
+          }),
+        )
       } else if (typeof requirement === "string") {
         frontMatter.runbooks = requirement
       }
@@ -1666,17 +1638,19 @@ class Parse {
     const span = spanOf(node)
     const resolved = resolveTag(this.registry, tag, this.asWritten(node))
     if (resolved === undefined) {
-      this.error(
-        "unknownBlock",
-        `This runbook uses <${said(tag)}>, a block that Runbooks ${this.options.appVersion} doesn't have. If a later version of Runbooks added it, update Runbooks to use this runbook. Otherwise, check its name.`,
-        span,
-        {
-          block: { tag },
-          suggestion: () => {
-            const near = nearest(tag, Object.keys(this.registry))
-            return near === undefined ? undefined : `<${near}>`
+      this.findings.add(
+        error(
+          "unknownBlock",
+          `This runbook uses <${said(tag)}>, a block that Runbooks ${this.options.appVersion} doesn't have. If a later version of Runbooks added it, update Runbooks to use this runbook. Otherwise, check its name.`,
+          span,
+          {
+            block: { tag },
+            suggestion: () => {
+              const near = nearest(tag, Object.keys(this.registry))
+              return near === undefined ? undefined : `<${near}>`
+            },
           },
-        },
+        ),
       )
       return []
     }
@@ -1688,11 +1662,13 @@ class Parse {
     const where = { tag, ...(id ? { id: id.asWritten } : {}) }
     const page = ifClass(block, "display")?.page
     if (page !== undefined && !this.topLevel.has(node)) {
-      this.error(
-        "nestedPage",
-        `A <${tag}> must be at the top level of the runbook, not inside another block or ${page.noun}.`,
-        span,
-        { block: where, index },
+      this.findings.add(
+        error(
+          "nestedPage",
+          `A <${tag}> must be at the top level of the runbook, not inside another block or ${page.noun}.`,
+          span,
+          { block: where, index },
+        ),
       )
     }
     const own = propKeys(block.props)
@@ -1716,11 +1692,13 @@ class Parse {
       const ownsKey = key !== childrenProp && (own === undefined ? !isShared(key) : own.has(key))
       if (isShared(key) && (ownsKey || takes(block, key))) shared[key] = prop.value
       else if (!ownsKey && readAs !== undefined && written.has(readAs)) {
-        this.error(
-          "badProp",
-          `\`${key}\` is the old name of \`${readAs}\`, and the block has both. Write only \`${readAs}\`.`,
-          prop.span,
-          { block: where, prop: key, index, expected: `only \`${readAs}\`` },
+        this.findings.add(
+          error(
+            "badProp",
+            `\`${key}\` is the old name of \`${readAs}\`, and the block has both. Write only \`${readAs}\`.`,
+            prop.span,
+            { block: where, prop: key, index, expected: `only \`${readAs}\`` },
+          ),
         )
       } else if (
         taskProp !== undefined &&
@@ -1736,12 +1714,14 @@ class Parse {
           block.children.kind === "yaml"
             ? "its YAML only in a ```yaml code fence"
             : `its \`${key}\` only from a code fence`
-        this.warn(
-          "unknownProp",
-          `<${tag}> takes ${from} inside it, so the \`${key}\` prop is ignored.`,
-          prop.span,
-          where,
-          key,
+        this.findings.add(
+          warning(
+            "unknownProp",
+            `<${tag}> takes ${from} inside it, so the \`${key}\` prop is ignored.`,
+            prop.span,
+            where,
+            key,
+          ),
         )
       } else if (
         !ownsKey &&
@@ -1749,11 +1729,13 @@ class Parse {
         this.targetLists.some(({ before }) => before === key)
       ) {
         moved = strings(prop.value).length > 0
-        this.error("badProp", () => this.movedTargets(index, key, written, aliases), prop.span, {
-          block: where,
-          prop: key,
-          index,
-        })
+        this.findings.add(
+          error("badProp", () => this.movedTargets(index, key, written, aliases), prop.span, {
+            block: where,
+            prop: key,
+            index,
+          }),
+        )
       } else if (!ownsKey) {
         const known = new Map(
           writtenProps(this.registry, block).flatMap((p): Array<[string, string]> => {
@@ -1763,26 +1745,28 @@ class Parse {
         )
         const closest = nearest(key, known.keys())
         const near = closest === undefined ? undefined : known.get(closest)
-        this.warn(
-          "unknownProp",
-          `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
-          prop.span,
-          where,
-          key,
-          () => {
-            const naming = this.propNaming(block, written, prop.value, index)
-            if (naming === undefined) return near
-            const [name, suggestion] = naming
-            const objections = refusalsOfAdding(asWritten, input, name, prop.value)
-            if (objections === undefined) return near
-            return objections.length === 0
-              ? suggestion
-              : {
-                  instead: withFullStop(
-                    `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
-                  ),
-                }
-          },
+        this.findings.add(
+          warning(
+            "unknownProp",
+            `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
+            prop.span,
+            where,
+            key,
+            () => {
+              const naming = this.propNaming(block, written, prop.value, index)
+              if (naming === undefined) return near
+              const [name, suggestion] = naming
+              const objections = refusalsOfAdding(asWritten, input, name, prop.value)
+              if (objections === undefined) return near
+              return objections.length === 0
+                ? suggestion
+                : {
+                    instead: withFullStop(
+                      `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
+                    ),
+                  }
+            },
+          ),
         )
         if (near === "envFrom" && !written.has("envFrom")) {
           const names = this.envFromSuggested.get(index) ?? new Set<BlockId>()
@@ -1799,11 +1783,13 @@ class Parse {
     for (const key of Object.keys(locked)) {
       const prop = written.get(key)
       if (prop) {
-        this.error(
-          "lockedProp",
-          `<${tag}> sets \`${key}\` itself. Remove the prop, or use <${block.name}>.`,
-          prop.span,
-          { block: where, prop: key, index },
+        this.findings.add(
+          error(
+            "lockedProp",
+            `<${tag}> sets \`${key}\` itself. Remove the prop, or use <${block.name}>.`,
+            prop.span,
+            { block: where, prop: key, index },
+          ),
         )
       }
     }
@@ -1920,12 +1906,14 @@ class Parse {
           "referenceInScript",
           firstReads(typeof value === "string" ? distinctReferences(scriptReferences(value)) : []),
           (reference) =>
-            this.warn(
-              "referenceInScript",
-              referenceInScript(where, reference),
-              at ?? span,
-              where,
-              prop,
+            this.findings.add(
+              warning(
+                "referenceInScript",
+                referenceInScript(where, reference),
+                at ?? span,
+                where,
+                prop,
+              ),
             ),
         )
         continue
@@ -2034,11 +2022,13 @@ class Parse {
         typeof idValue === "string" && Option.isSome(blockIdOf(idValue))
           ? `<${said(inner.name ?? "")} id="${said(idValue)}">`
           : `<${said(inner.name ?? "")}>`
-      this.error(
-        "badChildren",
-        `<${where.tag}> ${reads}, so ${name} in it never appears or runs. Move it out of <${where.tag}>.`,
-        spanOf(inner),
-        { block: where, index },
+      this.findings.add(
+        error(
+          "badChildren",
+          `<${where.tag}> ${reads}, so ${name} in it never appears or runs. Move it out of <${where.tag}>.`,
+          spanOf(inner),
+          { block: where, index },
+        ),
       )
     }
   }
@@ -2065,11 +2055,13 @@ class Parse {
       }
       if (this.refused.has(attribute)) continue
       if (value === undefined) {
-        this.error(
-          "badProp",
-          `the \`${said(attribute.name)}\` prop of <${tag}> holds a regular expression or a bigint, which no block takes.`,
-          span,
-          { block: { tag }, prop: attribute.name, index },
+        this.findings.add(
+          error(
+            "badProp",
+            `the \`${said(attribute.name)}\` prop of <${tag}> holds a regular expression or a bigint, which no block takes.`,
+            span,
+            { block: { tag }, prop: attribute.name, index },
+          ),
         )
         continue
       }
@@ -2092,34 +2084,40 @@ class Parse {
       if (Option.isSome(id) && typeof prop.value === "string") {
         const tooLong = nameTooLong(prop.value)
         if (tooLong !== undefined)
-          this.error(
-            "nameTooLong",
-            `the id "${said(prop.value)}" of <${tag}> ${tooLong}.`,
-            prop.span,
-            { block: { tag, id: prop.value }, prop: "id" },
+          this.findings.add(
+            error(
+              "nameTooLong",
+              `the id "${said(prop.value)}" of <${tag}> ${tooLong}.`,
+              prop.span,
+              { block: { tag, id: prop.value }, prop: "id" },
+            ),
           )
         return { id: id.value, asWritten: prop.value }
       }
-      this.error(
-        "badProp",
-        `the \`id\` of <${tag}> must be letters, digits, \`-\` and \`_\`, such as id="deploy".`,
-        prop.span,
-        {
-          block: { tag },
-          prop: "id",
-          index,
-          expected: "a block id",
-          received: kindOf(prop.value),
-        },
+      this.findings.add(
+        error(
+          "badProp",
+          `the \`id\` of <${tag}> must be letters, digits, \`-\` and \`_\`, such as id="deploy".`,
+          prop.span,
+          {
+            block: { tag },
+            prop: "id",
+            index,
+            expected: "a block id",
+            received: kindOf(prop.value),
+          },
+        ),
       )
       return undefined
     }
     if (needsId(block)) {
-      this.error(
-        "missingId",
-        `<${tag}> needs an id, such as id="deploy", so other blocks and the runbook's tests can name it.`,
-        span,
-        { block: { tag }, prop: "id", index, expected: "a block id" },
+      this.findings.add(
+        error(
+          "missingId",
+          `<${tag}> needs an id, such as id="deploy", so other blocks and the runbook's tests can name it.`,
+          span,
+          { block: { tag }, prop: "id", index, expected: "a block id" },
+        ),
       )
     }
     return undefined
@@ -2136,11 +2134,13 @@ class Parse {
     for (const name of Object.keys(outputDeclsOf(block, props))) {
       const tooLong = nameTooLong(name)
       if (tooLong === undefined) continue
-      this.error(
-        "nameTooLong",
-        `the name of the output "${said(name)}" of <${where.tag}> ${tooLong}.`,
-        (prop === undefined ? undefined : written.get(prop)?.span) ?? span,
-        { block: where, ...(prop === undefined ? {} : { prop }) },
+      this.findings.add(
+        error(
+          "nameTooLong",
+          `the name of the output "${said(name)}" of <${where.tag}> ${tooLong}.`,
+          (prop === undefined ? undefined : written.get(prop)?.span) ?? span,
+          { block: where, ...(prop === undefined ? {} : { prop }) },
+        ),
       )
     }
   }
@@ -2164,25 +2164,29 @@ class Parse {
     } = parseYaml(fence.value)
     if (problem) {
       const { start } = spanOf(fence)
-      this.error(
-        "badChildren",
-        `The YAML in <${where.tag}> isn't valid: ${problem.reason}.`,
-        pointSpan(start.line + problem.line, start.column - 1 + problem.column),
-        {
-          block: where,
-          prop,
-          index,
-        },
+      this.findings.add(
+        error(
+          "badChildren",
+          `The YAML in <${where.tag}> isn't valid: ${problem.reason}.`,
+          pointSpan(start.line + problem.line, start.column - 1 + problem.column),
+          {
+            block: where,
+            prop,
+            index,
+          },
+        ),
       )
       return false
     }
     const data = Result.flatMap(keepWholeNumbers(doc), () => yamlData(doc))
     if (Result.isFailure(data)) {
-      this.error(
-        "badChildren",
-        `The YAML in <${where.tag}> isn't valid: ${data.failure.message}`,
-        lineSpan(spanOf(fence).start.line + lineIn(fence.value, data.failure.offset)),
-        { block: where, prop, index },
+      this.findings.add(
+        error(
+          "badChildren",
+          `The YAML in <${where.tag}> isn't valid: ${data.failure.message}`,
+          lineSpan(spanOf(fence).start.line + lineIn(fence.value, data.failure.offset)),
+          { block: where, prop, index },
+        ),
       )
       return false
     }
@@ -2192,11 +2196,13 @@ class Parse {
     if (hasFields(block))
       for (const { path, message } of longFieldNames(data.success)) {
         const { line, col } = lines.linePos(nodeAt(doc.contents, path)?.range?.[0] ?? 0)
-        this.error(
-          "nameTooLong",
-          `The YAML in <${where.tag}> isn't valid: ${message} (at ${path.map(String).join(".")}).`,
-          pointSpan(start.line + line, start.column - 1 + col),
-          { block: where, prop },
+        this.findings.add(
+          error(
+            "nameTooLong",
+            `The YAML in <${where.tag}> isn't valid: ${message} (at ${path.map(String).join(".")}).`,
+            pointSpan(start.line + line, start.column - 1 + col),
+            { block: where, prop },
+          ),
         )
       }
     return true
@@ -2210,28 +2216,32 @@ class Parse {
     index: number,
   ): void {
     if (typeof alias.value !== "string" || Option.isNone(blockIdOf(alias.value))) {
-      this.error(
-        "badProp",
-        `\`${name}\` must be a block id, such as ${prop}="${scope}".`,
-        alias.span,
-        {
-          block: where,
-          prop: name,
-          index,
-          expected: "a block id",
-          received: kindOf(alias.value),
-        },
+      this.findings.add(
+        error(
+          "badProp",
+          `\`${name}\` must be a block id, such as ${prop}="${scope}".`,
+          alias.span,
+          {
+            block: where,
+            prop: name,
+            index,
+            expected: "a block id",
+            received: kindOf(alias.value),
+          },
+        ),
       )
       return
     }
     input[prop] = alias.value
     const shown = said(alias.value)
-    this.warn(
-      "deprecatedProp",
-      `\`${name}\` still works as \`${prop}\`, its generic name: ${prop}="${shown}" names the same block.`,
-      alias.span,
-      where,
-      name,
+    this.findings.add(
+      warning(
+        "deprecatedProp",
+        `\`${name}\` still works as \`${prop}\`, its generic name: ${prop}="${shown}" names the same block.`,
+        alias.span,
+        where,
+        name,
+      ),
     )
   }
 
@@ -2376,11 +2386,13 @@ class Parse {
     ]
     const asWritten = new Map(idsAsWritten(written.get("envFrom")))
     if (repeated.length > 0) {
-      this.error(
-        "badProp",
-        `\`envFrom\` names ${repeatedIds(repeated, asWritten)} more than once. Name each block once, in the order the run reads them: a later one's variables override an earlier one's.`,
-        written.get("envFrom")?.span ?? span,
-        { block: where, prop: "envFrom", index, expected: "each block id once" },
+      this.findings.add(
+        error(
+          "badProp",
+          `\`envFrom\` names ${repeatedIds(repeated, asWritten)} more than once. Name each block once, in the order the run reads them: a later one's variables override an earlier one's.`,
+          written.get("envFrom")?.span ?? span,
+          { block: where, prop: "envFrom", index, expected: "each block id once" },
+        ),
       )
     }
     const read: WrittenTaskProp[] = []
@@ -2391,13 +2403,15 @@ class Parse {
       const id = typeof named === "string" ? blockIdOf(named) : Option.none<BlockId>()
       if (typeof named !== "string" || Option.isNone(id)) {
         const example = `${newer ?? key}="${scope}"`
-        this.error("badProp", `\`${key}\` must be a block id, such as ${example}.`, prop.span, {
-          block: where,
-          prop: key,
-          index,
-          expected: "a block id",
-          received: kindOf(prop.value),
-        })
+        this.findings.add(
+          error("badProp", `\`${key}\` must be a block id, such as ${example}.`, prop.span, {
+            block: where,
+            prop: key,
+            index,
+            expected: "a block id",
+            received: kindOf(prop.value),
+          }),
+        )
         continue
       }
       read.push(alias)
@@ -2424,12 +2438,14 @@ class Parse {
         newer !== undefined
           ? `\`${key}\` still works as \`${newer}\`, its generic name, and \`envFrom\` replaces both`
           : `\`${key}\` still works, and \`envFrom\` replaces it`
-      this.warn(
-        "deprecatedProp",
-        `${works}: ${replacement}${inPlaceOf} passes the same variables.`,
-        prop.span,
-        where,
-        key,
+      this.findings.add(
+        warning(
+          "deprecatedProp",
+          `${works}: ${replacement}${inPlaceOf} passes the same variables.`,
+          prop.span,
+          where,
+          key,
+        ),
       )
     }
     return envFrom.length > 0 ? { ...decoded, envFrom } : decoded
@@ -2461,11 +2477,13 @@ class Parse {
       if (prop === childrenProp && yaml !== undefined && !skip.has(prop)) {
         const offset = nodeAt(yaml.doc.contents, keys.slice(1))?.range?.[0] ?? 0
         const { line, col } = yaml.lines.linePos(offset)
-        this.error(
-          "badChildren",
-          `The YAML in <${where.tag}> isn't valid: ${message}${at}.`,
-          pointSpan(yaml.start.line + line, yaml.start.column - 1 + col),
-          { block: where, index, prop },
+        this.findings.add(
+          error(
+            "badChildren",
+            `The YAML in <${where.tag}> isn't valid: ${message}${at}.`,
+            pointSpan(yaml.start.line + line, yaml.start.column - 1 + col),
+            { block: where, index, prop },
+          ),
         )
         continue
       }
@@ -2475,11 +2493,13 @@ class Parse {
       if (skip.has(prop)) continue
       if (resolved !== undefined && Object.hasOwn(resolved.locked, prop)) {
         const of = resolved.block.name
-        this.error(
-          "badProp",
-          `<${where.tag}> sets \`${prop}\` itself, to a value <${of}> refuses: ${messages.join("; ")}. The fault is in how Runbooks defines <${where.tag}>, not in this runbook: use <${of}> and set \`${prop}\` yourself.`,
-          fallback,
-          { block: where, index, prop, ...receivedOf(resolved.locked[prop]) },
+        this.findings.add(
+          error(
+            "badProp",
+            `<${where.tag}> sets \`${prop}\` itself, to a value <${of}> refuses: ${messages.join("; ")}. The fault is in how Runbooks defines <${where.tag}>, not in this runbook: use <${of}> and set \`${prop}\` yourself.`,
+            fallback,
+            { block: where, index, prop, ...receivedOf(resolved.locked[prop]) },
+          ),
         )
         continue
       }
@@ -2503,15 +2523,17 @@ class Parse {
         value === undefined && resolved !== undefined
           ? referenceCapabilities(resolved.block).find(([name]) => name === prop)?.[1]
           : undefined
-      this.error(code, message, at ?? fallback, {
-        block: where,
-        index,
-        ...(prop !== "" ? { prop } : {}),
-        ...(value !== undefined ? receivedOf(value.value) : {}),
-        ...(capability === undefined
-          ? {}
-          : { suggestion: () => this.onlyProvider(capability, index, prop) }),
-      })
+      this.findings.add(
+        error(code, message, at ?? fallback, {
+          block: where,
+          index,
+          ...(prop !== "" ? { prop } : {}),
+          ...(value !== undefined ? receivedOf(value.value) : {}),
+          ...(capability === undefined
+            ? {}
+            : { suggestion: () => this.onlyProvider(capability, index, prop) }),
+        }),
+      )
     }
   }
 
@@ -2569,17 +2591,19 @@ class Parse {
       }
       const line = earlier.span.start.line
       const same = earlier.idAsWritten === node.idAsWritten
-      this.error(
-        "duplicateId",
-        same
-          ? `<${earlier.tag}> on line ${line} already has the id "${said(node.idAsWritten ?? "")}". Each block needs its own id.`
-          : `"${said(node.idAsWritten ?? "")}" is the same id as "${said(earlier.idAsWritten ?? "")}" on line ${line}: a hyphen and an underscore are the same in an id. Each block needs its own id.`,
-        node.span,
-        {
-          block: { tag: node.tag, ...(node.idAsWritten ? { id: node.idAsWritten } : {}) },
-          prop: "id",
-          index: node.index,
-        },
+      this.findings.add(
+        error(
+          "duplicateId",
+          same
+            ? `<${earlier.tag}> on line ${line} already has the id "${said(node.idAsWritten ?? "")}". Each block needs its own id.`
+            : `"${said(node.idAsWritten ?? "")}" is the same id as "${said(earlier.idAsWritten ?? "")}" on line ${line}: a hyphen and an underscore are the same in an id. Each block needs its own id.`,
+          node.span,
+          {
+            block: { tag: node.tag, ...(node.idAsWritten ? { id: node.idAsWritten } : {}) },
+            prop: "id",
+            index: node.index,
+          },
+        ),
       )
     }
   }
