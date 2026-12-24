@@ -6,6 +6,7 @@ import {
   expect,
   type Launched,
   runbookHeading,
+  sizeWindow,
   test,
   trust,
 } from "./fixtures.ts"
@@ -155,8 +156,7 @@ test("the header, Contents and the Sessions dialog give one count as steps show,
   fs.writeFileSync(path.join(folder, "runbook.mdx"), COUNTED)
   const { app, page } = await launch({ args: [folder] })
   await expect(runbookHeading(page, "Counted")).toBeVisible()
-  await resizeMainWindow(app, 1240, 900)
-  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1240)
+  await sizeWindow(app, page, 1240, 900)
   const banner = page.getByRole("banner")
   const step = (id: string) => page.locator(`#runbook-block-${id}`)
   const chapterNamed = (name: string) =>

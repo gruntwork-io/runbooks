@@ -18,6 +18,7 @@ import {
   writtenNamed,
   zoomTo200,
   contentsPanel,
+  sizeWindow,
 } from "./fixtures.ts"
 
 const TEMPLATE_FILES: Record<string, string> = {
@@ -1109,7 +1110,7 @@ test("in a narrow window, new files put a blue number on the Files button, which
   )
   const launched = await open(launch)
   const { page } = launched
-  await widthTo(launched, NARROW.width, NARROW.height)
+  await sizeWindow(launched.app, page, NARROW.width, NARROW.height)
   await says(page, "Show files")
   await expect(badgeOf(page)).toHaveCount(0)
   const chapters = (await contentsPanel(page)).locator('[data-kind="chapter"]')
