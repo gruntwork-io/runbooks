@@ -31,7 +31,7 @@ Runbooks draws in light or dark colors as your OS does. To choose one, pick **Li
 :::
 
 :::tip[Template changes]
-The **Template changes** section of the **Menu** sets how a [Template](/authoring/blocks/template/#generate-and-update) block writes its files again after it has generated. **Auto-accept**, on by default, writes a change you make at once. With it off, and for a change an AI agent makes, the changes wait in the Files panel's [**Pending** tab](/intro/files_workspace/#pending-changes). **For a file you changed** says what the block does with a file you edited or deleted since it wrote it: **Always use the template's**, the default, writes over it, **Always use mine** keeps it, and **Ask me** holds it in **Pending** for you to choose. The app keeps both in its [settings file](/commands/mcp/), for every runbook.
+The **Template changes** section of the **Menu** sets how a [Template](/authoring/blocks/template/#generate-and-update) block writes its files again after it has generated. **Auto-accept**, on by default, writes a change you make at once, or at its form's first **Submit**. With it off, and for a change an AI agent makes, the changes wait in the Files panel's [**Pending** tab](/intro/files_workspace/#pending-changes). **For a file you changed** says what the block does with a file you edited or deleted since it wrote it: **Always use the template's**, the default, writes over it, **Always use mine** keeps it, and **Ask me** holds it in **Pending** for you to choose. The app keeps both in its [settings file](/commands/mcp/), for every runbook.
 :::
 
 :::tip[Find in runbook]
