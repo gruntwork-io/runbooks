@@ -111,7 +111,6 @@ export interface RunbookFacts extends RunbookRead {
   readonly ignored: ReadonlyMap<number, ReadonlyArray<IgnoredSetting>>
   readonly edges: ReadonlyArray<Edge>
   readonly refusedOlder: ReadonlySet<string>
-  /** Asks a block for its fields the first time only, and no sooner: its patterns count against the runbook's budget. */
   readonly fieldsOf: (block: ReadBlock) => ReadonlyArray<Field> | undefined
 }
 

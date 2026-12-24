@@ -16,11 +16,15 @@ import { suggestions } from "./checks/suggestions.ts"
 import { type RunbookFacts } from "./facts.ts"
 import { type Finding, Findings } from "./findings.ts"
 
-export type Check = (facts: RunbookFacts, errored: ReadonlySet<number>) => Iterable<Finding>
+export type AfterReadingCheck = (
+  facts: RunbookFacts,
+  errored: ReadonlySet<number>,
+) => Iterable<Finding>
 
-// Listed in the order they report. An error about how a prop is written, at its block, is a line in
-// the reading, not a check.
-const CHECKS: ReadonlyArray<{ readonly check: Check; readonly runs: "always" | "whenItOpens" }> = [
+const CHECKS: ReadonlyArray<{
+  readonly check: AfterReadingCheck
+  readonly runs: "always" | "whenItOpens"
+}> = [
   { check: unknownProps, runs: "always" },
   { check: olderProps, runs: "always" },
   { check: referencesInScripts, runs: "always" },

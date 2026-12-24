@@ -113,7 +113,6 @@ export interface ParseOptions {
 
 const lineIn = (text: string, offset: number): number => text.slice(0, offset).split("\n").length
 
-/** Goes through the page and reads each block. It reports what it can't read as it meets it. */
 export class SourceWalk {
   readonly findings: Findings
   readonly blocks: Array<ReadBlock | undefined> = []

@@ -81,7 +81,6 @@ export function* unnamedGitCredentials(
 }
 
 export function* unlistedTargets({ blocks, edges, targetLists }: RunbookFacts): Generator<Finding> {
-  // Unlike `byId`, this keeps the last block of an id.
   const lastById = new Map(blocks.map(({ node }) => [node.id, node]))
   for (const { node: reader, written } of blocks) {
     const where = { index: reader.index, block: whereOf(reader), prop: "envFrom" }
