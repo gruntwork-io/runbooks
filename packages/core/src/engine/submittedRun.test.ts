@@ -758,6 +758,51 @@ const behindACondition = page(
   `<When id="cond" of="src" key="Name" is={["web", "api"]}>\n\n${step({ V_FIXED: "one" })}\n\n</When>`,
 )
 
+describe("the names of Submits", () => {
+  const runbook = page(slow("src"), read("src"))
+
+  it("are forgotten past the latest ones, so a run that follows an older one doesn't start", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        for (let n = 0; n <= LIMITS.maxNamedSubmits; n++)
+          yield* rb.engine.runBlock({ ...rb.target("src"), submit: named(n) })
+        expect(yield* answer(yield* rb.run([["src", 0]]))).toEqual(unsubmitted("src"))
+        expect(yield* answer(yield* rb.run([["src", 1]]))).toBe("Started")
+      }),
+    ))
+
+  it("stand for the latest Submit that has them", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.set("src", { Req: "" })
+        yield* rb.submit("src", 1)
+        yield* rb.set("src", { Req: "r" })
+        yield* rb.submit("src", 1)
+        expect(yield* answer(yield* rb.run([["src", 1]]))).toBe("Started")
+      }),
+    ))
+})
+
+describe("a session closed while a Submit waits", () => {
+  it("answers the Submit and the run behind it, and starts nothing", () =>
+    test(page(slow("src"), read("src")), (rb) =>
+      Effect.gen(function* () {
+        yield* world.renders.hold("api")
+        yield* rb.set("src", { Name: "api" })
+        const submit = yield* rb.submit("src", 1)
+        const running = yield* rb.run([["src", 1]])
+        waiting(submit, running)
+        yield* rb.engine.closeSession({ session: rb.session })
+        yield* pastTheWait
+        expect([
+          (yield* Effect.flip(Fiber.join(submit)))._tag,
+          (yield* Effect.flip(Fiber.join(running)))._tag,
+          given(),
+        ]).toEqual(["UnknownSession", "UnknownSession", []])
+      }),
+    ))
+})
+
 describe("a form that a step reads only through a condition of a block around it", () => {
   it("holds the run behind its Submit", () =>
     test(behindACondition, (rb) =>

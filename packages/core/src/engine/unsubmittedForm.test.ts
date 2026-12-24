@@ -1742,6 +1742,12 @@ const WAITS = {
     approval: false,
   },
   "a Submit that the Run follows": { check: false, render: true, submits: true, approval: false },
+  "a Submit that the Run follows, and then a sign-in's check": {
+    check: true,
+    render: true,
+    submits: true,
+    approval: false,
+  },
   "an approval's check": { check: true, render: false, submits: false, approval: true },
 }
 type Wait = (typeof WAITS)[keyof typeof WAITS]

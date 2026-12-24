@@ -11,7 +11,7 @@ import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineClient, SessionId } from "@runbooks/core/protocol"
+import { approvalOf, type EngineClient, type SessionId } from "@runbooks/core/protocol"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { SettingsStore } from "@runbooks/core/settings"
@@ -25,7 +25,13 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { type Following, FollowingContext, followingOf, useDocument } from "../following.ts"
+import {
+  type Following,
+  FollowingContext,
+  followingOf,
+  formLocked,
+  useDocument,
+} from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
@@ -431,6 +437,101 @@ for (const kind of KINDS)
             }),
           ))
   })
+
+const CHANGES_OF_LOGIN = {
+  "Sign out": { _tag: "SignOut" },
+  "choice of another subscription": {
+    _tag: "ChooseTarget",
+    level: "subscription",
+    id: "00000000-0000-0000-0000-00000000a002",
+  },
+} as const
+
+describe("two presses on a step behind a Submit that waits for a render", () => {
+  for (const kind of KINDS)
+    it(`starts the ${kind} step once, and locks its form from the press until the run ends`, () =>
+      inWindow(kind, true, ({ window, generated }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* Effect.acquireRelease(Effect.sync(window.start), (stop) => Effect.sync(stop))
+            yield* settle
+            const gen = id("gen")
+            const { submitting, ended } = yield* submittedWhileRendering(window)
+            expect(formLocked(window, { id: gen })).toBe(false)
+            const first = yield* forked(window.act(gen, { _tag: "RunBlock" }))
+            const second = yield* forked(window.act(gen, { _tag: "RunBlock" }))
+            expect(formLocked(window, { id: gen })).toBe(true)
+            yield* ended
+            expect(yield* Fiber.join(submitting)).toBeUndefined()
+            expect(yield* Fiber.join(first)).toBeUndefined()
+            expect(yield* Fiber.join(second)).toBe("It is already running.")
+            yield* settle
+            const ran = yield* ranWith(generated)
+            expect(ran.length).toBeGreaterThan(0)
+            expect(new Set(ran).size).toBe(ran.length)
+            // The clone goes on until the session ends.
+            expect(formLocked(window, { id: gen })).toBe(kind === "clone")
+          }),
+        ),
+      ))
+
+  for (const [name, action] of Object.entries(CHANGES_OF_LOGIN))
+    for (const by of ["the person", "an agent, with approval"])
+      it(`starts nothing with the login from before a ${name} by ${by}, pressed ahead of the Run`, () =>
+        inWindow("clone", false, ({ window, agent, session, generated }) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              yield* Effect.acquireRelease(Effect.sync(window.start), (stop) => Effect.sync(stop))
+              yield* settle
+              const azure = id("azure")
+              const { submitting, ended } = yield* submittedWhileRendering(window)
+              if (by !== "the person")
+                yield* forked(agent.ActOnCredential({ session, block: azure, action }))
+              const asked = approvalOf(window.live.get().blocks.get(azure))
+              expect(asked === undefined).toBe(by === "the person")
+              const changing = yield* forked(
+                asked === undefined
+                  ? window.act(azure, { _tag: "ActOnCredential", action })
+                  : window.resolve(azure, asked.approval, true),
+              )
+              const running = yield* forked(window.act(id("gen"), { _tag: "RunBlock" }))
+              expect([running.pollUnsafe(), yield* ranWith(generated)]).toEqual([undefined, []])
+              yield* ended
+              yield* Fiber.join(submitting)
+              expect(yield* Fiber.join(changing)).toBeUndefined()
+              yield* Fiber.join(running)
+              yield* settle
+              if (action._tag === "SignOut") expect(yield* ranWith(generated)).toEqual([])
+            }),
+          ),
+        ))
+})
+
+describe("a run pressed before a form nobody submitted is typed in", () => {
+  for (const [kind, pressed] of [
+    ["clone", "https://example.com/a/small.git"],
+    ["pullRequest", "open small"],
+  ] as const)
+    it(`starts the ${kind} step with what that form had, after its sign-in's check`, () =>
+      inWindow(
+        kind,
+        true,
+        ({ window, generated }) =>
+          Effect.gen(function* () {
+            yield* window.act(id("config"), { _tag: "RunBlock" })
+            yield* settle
+            const { running, ended } = yield* pressedWhile(window, "check")
+            yield* forked(window.enter(id("size"), { Size: HALF }))
+            expect(yield* outcome(running, generated)).toEqual({ said: "not answered", ran: [] })
+            yield* ended
+            const { said, ran } = yield* outcome(running, generated)
+            expect(said).toBeUndefined()
+            expect(ran.join()).toContain(pressed)
+            expect(ran.join()).not.toContain(HALF)
+          }),
+        { submits: false },
+      ))
+})
 
 describe("a step that has generated, as the engine has it and the window draws it", () => {
   const LINE = "</a> has changes that aren&#x27;t submitted. Submit it first, or change it back."

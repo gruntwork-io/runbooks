@@ -162,7 +162,7 @@ const play = (seed: number, steps: number, confirmAgentRuns: boolean) => {
     })
     let { window, stop } = yield* open
     let presses: Array<Fiber.Fiber<unknown>> = []
-    const isLocked = () => formLocked(window, GEN)
+    const isLocked = () => formLocked(window, { id: GEN })
     const did: Action[] = []
     const settle = Effect.gen(function* () {
       const seen: boolean[] = []

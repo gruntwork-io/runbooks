@@ -248,6 +248,8 @@ interface Page {
   readonly slow?: Fields
   /** A form the step reads renders again when the vault is entered. */
   readonly rerenders?: true
+  /** A form left without a Submit as the page opens. */
+  readonly neverSubmitted?: string
 }
 
 /** Sensitive, so that the vault's entry renders `Shout` again. */
@@ -314,7 +316,10 @@ const openedPage = (page: Page, shape: (page: Page) => Page) =>
     )
     const has = (id: string) => ids.some((block) => block.id === id)
     const signIns = ids.filter((block) => block.class === "credential").map(({ id }) => id)
-    const forms = ids.filter((block) => block.class === "form" && block.id !== "nested")
+    const forms = ids.filter(
+      (block) =>
+        block.class === "form" && block.id !== "nested" && block.id !== page.neverSubmitted,
+    )
     yield* settle
     for (const block of signIns)
       yield* engine.actOnCredential({ ...target(block), action: { _tag: "Confirm" } })
@@ -1131,4 +1136,69 @@ describe("what is kept of a sensitive value while a run waits", () => {
           }),
         )
       })
+})
+
+describe("changes nobody submitted, in a form a waiting run reads", () => {
+  const FRESH = form("fresh", [["Zone", "z0"]])
+  const itself: Page = {
+    neverSubmitted: "fresh",
+    forms: [FRESH],
+    reads: ["fresh"],
+    env: { V_ZONE: "{{ .inputs.Zone }}" },
+  }
+  /** An agent may only ask for a step whose own forms are submitted. */
+  const throughDefault: Page = {
+    neverSubmitted: "fresh",
+    forms: [FRESH, form("via", [["Via", "{{ .inputs.Zone }}"]], ' inputsId="fresh"')],
+    reads: ["via"],
+    env: { V_ZONE: "{{ .inputs.Via }}" },
+  }
+  const zones = () => world.ran.map(({ env }) => env["V_ZONE"])
+
+  for (const [wait, route, page] of [
+    ["sign-in check", "person", itself],
+    ["sign-in check", "person", throughDefault],
+    ["render", "person", itself],
+    ["sign-in check", "approval", throughDefault],
+    ["render", "approval", throughDefault],
+  ] as const)
+    it(`don't refuse it when they come after the press: ${wait}, ${route}, reads ${page.reads?.join()}`, () => {
+      const shape = shapeOf(wait, route)
+      return run(
+        shape(page),
+        route,
+        Effect.gen(function* () {
+          const rb = yield* openedPage(shape(page), shape)
+          const { release, running } = yield* pressed(rb, wait, route)
+          yield* rb.set("fresh", { Zone: "z1" })
+          yield* release
+          expect(yield* Fiber.join(running)).toEqual({ _tag: "Started" })
+          yield* settle
+          expect(zones()).toEqual(["z0"])
+        }),
+      )
+    })
+
+  it("keep an agent's request from starting when they come before Approve", () =>
+    run(
+      throughDefault,
+      "approval",
+      Effect.gen(function* () {
+        const rb = yield* openedPage(throughDefault, (page) => page)
+        yield* rb.review
+        const asked = yield* asAgent(rb.engine.runBlock(rb.target("gen")))
+        if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+        yield* rb.set("fresh", { Zone: "z1" })
+        const answer = yield* said(
+          rb.engine.resolveApproval({
+            session: rb.session,
+            approval: asked.approval,
+            approve: true,
+          }),
+        )
+        yield* settle
+        expect(answer).not.toEqual({ _tag: "Started" })
+        expect(zones()).toEqual([])
+      }),
+    ))
 })
