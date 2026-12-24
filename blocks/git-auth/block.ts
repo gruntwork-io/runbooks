@@ -312,7 +312,7 @@ const plainHttpIssues = (
       },
     ]
   if (p.allowPlainHttp === true || !pinsPlainHttp) return []
-  const normalized = normalizeHost("gitlab", written)
+  const normalized = normalizeHost(start, written)
   const plain =
     normalized === undefined
       ? isTemplateString(written) && PLAIN_HTTP.test(written)
@@ -322,7 +322,7 @@ const plainHttpIssues = (
   return [
     {
       path: [given(p.instanceUrl) === undefined ? "host" : "instanceUrl"],
-      issue: `it names ${named === undefined ? "" : `${named}, `}a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true} to send it over http:// anyway`,
+      issue: `it names ${named === undefined ? "" : `${named}, `}a ${GIT_PROVIDER_FACTS[start].name} instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true} to send it over http:// anyway`,
     },
   ]
 }

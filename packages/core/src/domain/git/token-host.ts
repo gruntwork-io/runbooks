@@ -13,7 +13,7 @@ import {
   tryNormalizeGitLabBaseUrl,
   tryNormalizeGitLabHost,
 } from "./gitlab-host.ts"
-import { GIT_PROVIDER_FACTS, type GitProvider } from "./providers.ts"
+import { GIT_PROVIDER_FACTS, GIT_PROVIDERS, type GitProvider } from "./providers.ts"
 
 /** Every variable gh and glab read a token from. */
 export const FORGE_TOKEN_ENV_VARS = [
@@ -93,26 +93,27 @@ interface Kind {
   readonly binding: (env: RunEnv) => Binding | undefined
 }
 
-const KINDS: ReadonlyArray<Kind> = [
-  {
-    provider: "github",
-    names: GIT_PROVIDER_FACTS.github.tokenVariables,
-    hosts: ["GITHUB_HOST", "GH_HOST"],
-    binding: githubBinding,
-  },
-  {
-    provider: "github",
-    names: GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
-    hosts: ["GH_HOST"],
-    binding: enterpriseBinding,
-  },
-  {
-    provider: "gitlab",
-    names: GIT_PROVIDER_FACTS.gitlab.tokenVariables,
-    hosts: GITLAB_HOSTS,
-    binding: gitlabBinding,
-  },
-]
+const KINDS_OF: Readonly<Record<GitProvider, ReadonlyArray<Omit<Kind, "provider">>>> = {
+  github: [
+    {
+      names: GIT_PROVIDER_FACTS.github.tokenVariables,
+      hosts: ["GITHUB_HOST", "GH_HOST"],
+      binding: githubBinding,
+    },
+    { names: GITHUB_ENTERPRISE_TOKEN_ENV_VARS, hosts: ["GH_HOST"], binding: enterpriseBinding },
+  ],
+  gitlab: [
+    {
+      names: GIT_PROVIDER_FACTS.gitlab.tokenVariables,
+      hosts: GITLAB_HOSTS,
+      binding: gitlabBinding,
+    },
+  ],
+}
+
+const KINDS: ReadonlyArray<Kind> = GIT_PROVIDERS.flatMap((provider) =>
+  KINDS_OF[provider].map((kind): Kind => ({ provider, ...kind })),
+)
 
 type EnvSources = ReadonlyMap<string, BlockId | typeof BLOCK_ENV>
 
