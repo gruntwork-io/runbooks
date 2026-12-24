@@ -9,7 +9,7 @@ export class TrustedCustomCa extends Context.Service<
   {
     readonly changes: Stream.Stream<CustomCaView>
   }
->()("@runbooks/core/domain/system/TrustedCustomCa") {
+>()("@runbooks/core/engine/TrustedCustomCa") {
   static readonly readingTheFile: Layer.Layer<TrustedCustomCa, never, SettingsStore | FileSystem> =
     Layer.effect(
       TrustedCustomCa,
