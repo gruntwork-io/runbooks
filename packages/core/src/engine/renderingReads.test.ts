@@ -2835,6 +2835,83 @@ describe("what a page shows of an output that renders again", () => {
     })
 })
 
+describe("an output read more than once in one step", () => {
+  const reading = (name: string, fields: ReadonlyArray<string>) =>
+    yaml(`<Form id="${name}">`, "</Form>", fields)
+  const required = (name: string, text: string) =>
+    field(name, ["  required: true", `  default: ${text}`])
+  const AGAINST_PAGE_ORDER = page(
+    '<Scripted id="gen" command="echo" env={{ LABEL: "{{ .outputs.src.Label }}" }} />',
+    reading("y", [
+      ...field("Name", ["  default: web"]),
+      ...required("Req", '"{{ .outputs.x.Other }}"'),
+    ]),
+    reading("src", [
+      ...field("Name", [
+        '  default: "{{ if .outputs.w.First }}{{ .outputs.w.First }}{{ else }}{{ .outputs.w.Second }}{{ end }}"',
+      ]),
+      ...field("Label", [`  default: "${UPPER}"`]),
+    ]),
+    reading("x", [
+      ...field("Name", ["  default: web"]),
+      ...field("Other", ["  default: o"]),
+      ...required("Need", "n"),
+    ]),
+    reading("w", [
+      ...field("First", ['  default: "{{ .outputs.y.Name }}"']),
+      ...field("Second", ['  default: "{{ .outputs.x.Name }}"']),
+    ]),
+  )
+
+  it("isn't shown as it was before a form's outputs came back in that step", async () => {
+    await withEngine(
+      AGAINST_PAGE_ORDER,
+      Effect.gen(function* () {
+        const rb = yield* opened(["x", "y", "w", "src"])
+        yield* rb.set("x", { Name: "", Other: "" })
+        yield* shut
+        yield* rb.set("y", { Name: "new" })
+        yield* rb.set("x", { Name: "api" })
+        yield* rb.set("x", { Need: "" })
+        const outputs = yield* rb.engine.getOutputs({ session: rb.session })
+        expect([asForm(yield* rb.block("y")).status, outputs["src"]?.["Name"]]).toEqual([
+          { _tag: "Done", outcome: "success" },
+          { _tag: "Shown", value: "new" },
+        ])
+        expect((yield* rb.shown("gen"))?.nextRun?.env).toMatchObject([
+          { name: "LABEL", parts: [{ state: { _tag: "Waiting" } }] },
+        ])
+      }),
+    )
+  })
+
+  it("is the same at each read, while it renders and in what is run", async () => {
+    await withEngine(
+      page(
+        source(),
+        '<Scripted id="gen" command="echo" env={{ A: "{{ .outputs.src.Label }}", B: "{{ .outputs.src.Label }}" }} />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        const env = Effect.map(rb.shown("gen"), (at) => at?.nextRun?.env)
+        const both = (state: object) => [
+          { name: "A", parts: [{ state }] },
+          { name: "B", parts: [{ state }] },
+        ]
+        yield* shut
+        yield* rb.set("src", { Name: "api" })
+        expect(yield* env).toMatchObject(both({ _tag: "Waiting" }))
+        yield* open
+        yield* settle
+        expect(yield* env).toMatchObject(both({ _tag: "Shown", value: "API" }))
+        expect((yield* rb.run())._tag).toBe("Started")
+        yield* rb.ended()
+        expect([valuesAt(ran, "env.A"), valuesAt(ran, "env.B")]).toEqual([["API"], ["API"]])
+      }),
+    )
+  })
+})
+
 describe("a value a renewed sign-in renders again while a run that is checked reads a setting", () => {
   const RENEWS_AT = 60_000
   const WARNING = 5 * 60_000
