@@ -38,6 +38,7 @@ export const UNIT_TESTS = [
   "blocks/heldRequests.test.ts",
   "blocks/oneUserMembers.test.ts",
   "blocks/returningSignIn.test.ts",
+  "blocks/submittedSignIn.test.ts",
   "blocks/suggest.test.ts",
   "scripts",
   "baseline/baseline.test.ts",

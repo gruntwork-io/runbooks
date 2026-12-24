@@ -27,8 +27,9 @@ import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
-import { RunbookMarkdown } from "../runbookMarkdown.tsx"
 import { SETTINGS } from "../test-utils/settings.ts"
+
+const { RunbookMarkdown } = await import("../runbookMarkdown.tsx")
 
 const CHANGED =
   "It didn't run: a value it uses changed while it was waiting. Check the values, then try again."
