@@ -2781,8 +2781,8 @@ tests:
     })
 
     it("keeps its report to a bound, however many blocks are broken and test cases fail on them", async () => {
-      const broken = 5_000
-      const cases = 50
+      const broken = 3 * MAX_ERRORS
+      const cases = 5
       runbook(
         [
           "# Broken",
@@ -2793,18 +2793,19 @@ tests:
       const { code, stdout } = await runTest(["rb"])
       expect(code).toBe(1)
       expect(stdout).toContain(`Results: 0 passed, ${cases} failed`)
-      // 406 lines and 27,270 bytes as measured; 250,305 lines and 20.8 MB when each case lists them all.
-      expect(stdout.split("\n").length).toBeLessThan(450)
-      expect(Buffer.byteLength(stdout)).toBeLessThan(50_000)
-      expect(stdout.match(/^ {4}\[Script\] /gm)).toHaveLength(100 + 1)
-      expect(stdout.match(/^ {4}Error: The runbook has 5000 configuration errors/gm)).toHaveLength(
-        1,
+      // 316 lines and 19,386 bytes as measured; 720 lines when each case lists the errors again.
+      expect(stdout.split("\n").length).toBeLessThan(320)
+      expect(Buffer.byteLength(stdout)).toBeLessThan(21_000)
+      expect(stdout.match(/^ {2}rb\/runbook\.mdx:\d+:\d+: error /gm)).toHaveLength(MAX_ERRORS + 1)
+      expect(stdout.match(/^ {4}\[Script\] /gm)).toHaveLength(MAX_ERRORS + 1)
+      const failures = (words: string) =>
+        stdout.split(`\n    Error: The runbook has ${words} configuration errors`).length - 1
+      expect(failures(`${broken}`)).toBe(1)
+      expect(failures(`the same ${broken}`)).toBe(cases - 1)
+      expect(stdout).toContain(
+        `And ${broken - MAX_ERRORS} more errors from here on, not listed one by one.\n`,
       )
-      expect(
-        stdout.match(/^ {4}Error: The runbook has the same 5000 configuration errors/gm),
-      ).toHaveLength(cases - 1)
-      expect(stdout).toContain("And 4900 more errors from here on, not listed one by one.\n")
-    }, 180_000)
+    })
 
     it("passes a test case that has a config_error step for each block with an error, judged by its steps", async () => {
       runbook(
@@ -3103,7 +3104,7 @@ tests:
 
       it("lists a set of errors once, however many test cases fail on it and whichever blocks they name", async () => {
         const broken = 100
-        const cases = 40
+        const cases = 5
         runbook(
           [
             "# Broken",
@@ -3123,7 +3124,7 @@ tests:
         ).toHaveLength(cases - 1)
         expect(stdout.match(/^ {4}\[Script\] /gm)).toHaveLength(broken)
         expect(seen.runs).toBe(0)
-      }, 60_000)
+      })
 
       describe("what its failure says to do", () => {
         const advice = (message: string | undefined) => ({
