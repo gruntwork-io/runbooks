@@ -30,7 +30,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 
 ## Key commands
 
-`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests, and hands its arguments to `bun test` (CI runs it in shards, `--shard=1/3`); `just build`, then `just test-e2e-run`, runs the Playwright specs; `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
+`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests, and hands its arguments to `bun test`; `just build`, then `just test-e2e-run`, runs the Playwright specs, and hands its arguments to `playwright test` (CI runs both in shards, `--shard=1/3`); `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
 
 ## Conventions
 
@@ -110,7 +110,7 @@ Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixt
 Maximize real code paths and mock only at true boundaries. Service fakes and contract suites are in `packages/core/src/test-utils/`.
 
 - Unit tests run under bun: `bun test --isolate` for more than one window test file; `just fetch-boilerplate` once before a boilerplate test. Run them from the repository's root, where `bun test` loads `.env.test` and `bunfig.toml`, which keep a test's git from your git settings and from the repository a hook runs in.
-- An e2e spec runs against the build, not the source: `just build`, then `bunx playwright test --config e2e/playwright.config.ts <spec>`.
+- An e2e spec runs against the build, not the source: `just build`, then `bunx playwright test --config e2e/playwright.config.ts <spec>`. On Linux with no display each worker starts an X server of its own (`e2e/screen.ts`), which needs Xvfb, and openbox for `e2e/window-state.spec.ts`.
 - A spec tagged `@packaged` also runs against the package (`just package-local`, `just test-e2e-packaged`), `@packaged-only` only there; `e2e/packagedSelection.test.ts` lists them, and a spec needing a fake provider stays untagged.
 - Credential blocks sign in against fakes (`RUNBOOKS_FAKE_CREDENTIALS=1`); never test with a real cloud or git login. `just test-runbooks` and `just gate-fixtures` sign in with the real logins, so outside CI they stop unless `RUNBOOKS_REAL_CREDENTIALS=1` is set, and `just test` skips them there; `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with the fakes.
 

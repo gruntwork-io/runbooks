@@ -11,6 +11,7 @@ import {
   type Page,
 } from "@playwright/test"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
+import { type Running, startScreen, startWindowManager } from "./screen.ts"
 import {
   APP_PAGES,
   CONSOLE_ERRORS_OPTION,
@@ -75,13 +76,42 @@ export const WIDE_WINDOW = { width: 1280, height: 900 }
 const CONSOLE_CHECK =
   "The window logged errors the test doesn't expect (unexpected), or didn't log ones it does (unmatched). Fix the window, or name each error the test logs on purpose with test.use({ consoleErrors: { named: [...] } })"
 
-export const test = base.extend<{
-  packagedApp: string | undefined
-  consoleErrors: NamedErrors
-  userDataDir: string
-  launch: (options?: LaunchOptions) => Promise<Launched>
-  launchAgain: (args: ReadonlyArray<string>, options?: { readonly cwd?: string }) => Promise<Ended>
-}>({
+export const test = base.extend<
+  {
+    packagedApp: string | undefined
+    consoleErrors: NamedErrors
+    userDataDir: string
+    /** `start` starts one on the worker's own screen, and leaves a person's screen as it is. */
+    windowManager: { readonly start: () => Promise<void> }
+    launch: (options?: LaunchOptions) => Promise<Launched>
+    launchAgain: (
+      args: ReadonlyArray<string>,
+      options?: { readonly cwd?: string },
+    ) => Promise<Ended>
+  },
+  { ownScreen: boolean }
+>({
+  ownScreen: [
+    async ({}, use, { workerIndex }) => {
+      const { DISPLAY, WAYLAND_DISPLAY } = process.env
+      if (process.platform !== "linux" || (DISPLAY ?? WAYLAND_DISPLAY) !== undefined)
+        return use(false)
+      const screen = await startScreen(workerIndex)
+      process.env.DISPLAY = screen.display
+      await use(true)
+      await screen.stop()
+    },
+    { scope: "worker", auto: true },
+  ],
+  windowManager: async ({ ownScreen }, use) => {
+    const started: Running[] = []
+    await use({
+      start: async () => {
+        if (ownScreen) started.push(await startWindowManager())
+      },
+    })
+    for (const manager of started) await manager.stop()
+  },
   packagedApp: [undefined, { option: true }],
   consoleErrors: CONSOLE_ERRORS_OPTION,
   userDataDir: async ({}, use, testInfo) => {

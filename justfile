@@ -188,9 +188,10 @@ dev-runbook path="testdata/sample-runbooks/my-first-runbook": (dev path)
 [doc("Build the app and run its Playwright specs (e2e/)")]
 test-e2e: build test-e2e-run
 
-[doc("Run the Playwright specs (e2e/) against the build in app-out/, without building first")]
-test-e2e-run: _bun-install fetch-boilerplate
-    mise x bun -- bunx playwright test --config e2e/playwright.config.ts
+[positional-arguments]
+[doc("Run the Playwright specs (e2e/) against the build in app-out/, without building first; arguments go to playwright test, such as --shard=1/3")]
+test-e2e-run *args: _bun-install fetch-boilerplate
+    mise x bun -- bunx playwright test --config e2e/playwright.config.ts "$@"
 
 [doc("Package the app for this host into out/ as a folder, on macOS signed ad hoc and with a dmg")]
 package-local: _bun-install build fetch-boilerplate fetch-plugins compile-test-cli

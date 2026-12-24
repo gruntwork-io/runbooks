@@ -58,7 +58,9 @@ just test-unit
 # End-to-end tests (Playwright, e2e/). Builds the app first.
 just test-e2e
 
-# The same specs against the build already in app-out/, without building first
+# The same specs against the build already in app-out/, without building first.
+# Arguments go to `playwright test`: CI runs the specs in parts, such as `just test-e2e-run --shard=1/3`.
+# On Linux with no display, each worker starts an X server of its own, which needs Xvfb, and openbox for `e2e/window-state.spec.ts`.
 just test-e2e-run
 
 # Docs: spellcheck, build, and link check
