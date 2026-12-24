@@ -22,6 +22,25 @@ export const FORGE_TOKEN_ENV_VARS = [
   ...GITLAB_TOKEN_ENV_VARS,
 ] as const
 
+export const FORGE_TOKENS: ReadonlySet<string> = new Set([...FORGE_TOKEN_ENV_VARS, "CI_JOB_TOKEN"])
+
+/** Windows reads variable names case aside, so each name is compared in capitals. */
+export const isForgeToken = (name: string): boolean => FORGE_TOKENS.has(name.toUpperCase())
+
+export const heldTokens = ({
+  env,
+  gitCredential,
+}: {
+  readonly env: RunEnv
+  readonly gitCredential?: { readonly token: Redacted.Redacted<string> } | undefined
+}): ReadonlyArray<string> =>
+  [
+    ...Object.entries(env).flatMap(([name, held]) => (isForgeToken(name) ? [held] : [])),
+    ...(gitCredential === undefined ? [] : [gitCredential.token]),
+  ]
+    .map((held) => Redacted.value(held))
+    .filter((token) => token.trim() !== "")
+
 export interface VariablesToken {
   readonly provider: GitProvider
   readonly variable: string

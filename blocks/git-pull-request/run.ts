@@ -27,7 +27,11 @@ import {
   type OpenedPullRequest,
   gitUnread,
 } from "@runbooks/core/domain/git/operations"
-import { type VariablesToken, variablesTokens } from "@runbooks/core/domain/git/token-host"
+import {
+  heldTokens,
+  type VariablesToken,
+  variablesTokens,
+} from "@runbooks/core/domain/git/token-host"
 import { isHttpRemoteUrl } from "@runbooks/core/domain/git/url"
 import {
   certificateFailureText,
@@ -393,10 +397,7 @@ const pullRequest = (
       )
 
     const gitClient = yield* GitClient
-    const held = [
-      ...tokens.map((found) => Redacted.value(found.token)),
-      ...(input.gitCredential === undefined ? [] : [Redacted.value(input.gitCredential.token)]),
-    ]
+    const held = heldTokens(input)
     const remoteUrl = yield* gitClient
       .getRemoteUrl(repo)
       .pipe(

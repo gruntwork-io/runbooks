@@ -37,7 +37,8 @@ import {
   parseGitRemoteUrl,
 } from "@runbooks/core/domain/git/remote-url"
 import {
-  FORGE_TOKEN_ENV_VARS,
+  heldTokens,
+  isForgeToken,
   tokensFor,
   type VariablesToken,
   variablesTokens,
@@ -124,13 +125,10 @@ const pastBound = (
   )
 }
 
-export const FORGE_TOKENS: ReadonlySet<string> = new Set([...FORGE_TOKEN_ENV_VARS, "CI_JOB_TOKEN"])
-
-/** Windows reads variable names case aside, so each name is compared in capitals. */
 const gitVariables = (env: RunEnv): Record<string, string> =>
   Object.fromEntries(
     Object.entries(env)
-      .filter(([name]) => !FORGE_TOKENS.has(name.toUpperCase()))
+      .filter(([name]) => !isForgeToken(name))
       .map(([name, value]) => [name, Redacted.value(value)]),
   )
 
@@ -271,13 +269,6 @@ const gitAsked = (
 
 const unread = (lead: string, secrets: ReadonlyArray<string>) => (error: GitError | SpawnError) =>
   failed(gitUnread(lead, secrets)(error))
-
-const secretsOf = (
-  input: Pick<CloneInput, "env" | "envSources" | "gitCredential">,
-): ReadonlyArray<string> => [
-  ...variablesTokens(input.env, input.envSources).map((found) => Redacted.value(found.token)),
-  ...(input.gitCredential === undefined ? [] : [Redacted.value(input.gitCredential.token)]),
-]
 
 const listed = (
   args: ReadonlyArray<string>,
@@ -804,7 +795,7 @@ const clone = (
       if (steps._tag === "Failure") return yield* failed(steps.failure.stderr)
 
       const inherited = gitVariables(input.env)
-      const unsecret = (text: string) => redactSecrets(text, secretsOf(input))
+      const unsecret = (text: string) => redactSecrets(text, heldTokens(input))
       const env = yield* (yield* GitClient)
         .environment(
           inherited,
@@ -848,7 +839,7 @@ const clone = (
           (step) =>
             step.skipIfNoCommits
               ? Stream.unwrap(
-                  Effect.map(hasCommits(folder, env, secretsOf(input)), (has) =>
+                  Effect.map(hasCommits(folder, env, heldTokens(input)), (has) =>
                     has
                       ? gitStep(step.args, env, "check out the repository", unsecret)
                       : Stream.empty,
@@ -897,13 +888,13 @@ const clone = (
         Effect.gen(function* () {
           const passed = adopted === undefined ? yield* passedBound(folder) : Option.none()
           if (Option.isSome(passed)) return yield* Effect.fail(passed.value)
-          if (!(yield* hasCommits(folder, env, secretsOf(input)))) {
+          if (!(yield* hasCommits(folder, env, heldTokens(input)))) {
             if (adopted !== undefined) return yield* yield* noCommits(folder, env)
             yield* Ref.set(settled, true)
             return yield* yield* keptEmpty(folder, env)
           }
           if (adopted !== undefined) {
-            const secrets = secretsOf(input)
+            const secrets = heldTokens(input)
             const lacking = yield* unwritten(folder, env, secrets).pipe(
               Effect.mapError(
                 unread(
@@ -972,7 +963,7 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
       return yield* failed(
         `Runbooks can't adopt ${namedPath(source)} into ${namedPath(folder)}: one is in the other, and a clone never deletes or writes anything in the checkout it adopts. Set Local Path to another folder.`,
       )
-    const secrets = secretsOf(input)
+    const secrets = heldTokens(input)
     const env = yield* checkedOut(source, gitVariables(input.env), secrets, {
       written: source,
       where: "",
@@ -1212,7 +1203,7 @@ const checkout = (
   Stream.unwrap(
     Effect.gen(function* () {
       const folder = input.paths.clone
-      const secrets = secretsOf(input)
+      const secrets = heldTokens(input)
       const env = yield* checkedOut(folder, gitVariables(input.env), secrets, {
         written: textOf(input.values, FIELD.localCheckout),
         where: ` in the session's working folder (${namedPath(folder)})`,
@@ -1385,7 +1376,7 @@ const useExisting = (
       const shown = stripUrlCredentials(url)
       const otherwise =
         "Choose Delete & Clone to clone in its place, or set Local Path to another folder."
-      const secrets = secretsOf(input)
+      const secrets = heldTokens(input)
       const env = yield* checkedOut(folder, gitVariables(input.env), secrets, {
         written: folder,
         where: ` in the session's working folder (${namedPath(folder)})`,
@@ -1504,7 +1495,7 @@ const seeded = (
       const shown = stripUrlCredentials(url)
       const otherwise =
         "Choose Delete & Clone to clone it again, or set Local Path to another folder."
-      const secrets = secretsOf(input)
+      const secrets = heldTokens(input)
       const env = yield* checkoutEnv(folder, gitVariables(input.env), secrets, {
         written: folder,
         where: ` in the session's working folder (${namedPath(folder)})`,
@@ -1548,7 +1539,7 @@ const seeded = (
         )
       }
       const { auth, note } = yield* tokenFor(url, input)
-      const unsecret = (text: string) => redactSecrets(text, secretsOf(input))
+      const unsecret = (text: string) => redactSecrets(text, heldTokens(input))
       const gitFailed =
         (
           what: string,

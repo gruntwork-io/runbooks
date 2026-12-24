@@ -5,6 +5,8 @@ import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import { isNoOrigin } from "@runbooks/core/domain/git/failure"
 import type { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
 import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
+import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
+import { heldTokens } from "@runbooks/core/domain/git/token-host"
 import { forgeClientFor } from "@runbooks/core/domain/vcs/forgeClient"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { ForgeLabels, PullRequestState } from "@runbooks/core/services/ForgeClient"
@@ -175,7 +177,7 @@ const tidy = ({ names, truncated }: ForgeLabels) => {
 }
 
 const changes = (
-  { repository }: LookupInput,
+  { repository, gitCredential }: LookupInput,
   base: string | undefined,
 ): Effect.Effect<ChangesReply, LookupFailed, GitClient | FileSystem> => {
   if (Option.isNone(repository)) return Effect.succeed({ _tag: "NoRepository" })
@@ -189,7 +191,10 @@ const changes = (
     named !== undefined && branchProblem(named) === undefined ? named : undefined,
   ).pipe(
     Effect.map((summary): ChangesReply => ({ _tag: "Changes", ...summary })),
-    Effect.mapError((error) => new LookupFailed({ message: quoted(error.message, undefined) })),
+    Effect.mapError((error) => {
+      const held = heldTokens({ env: {}, gitCredential: Option.getOrUndefined(gitCredential) })
+      return new LookupFailed({ message: quoted(redactSecrets(error.message, held), undefined) })
+    }),
   )
 }
 
