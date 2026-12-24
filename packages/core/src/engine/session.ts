@@ -3004,6 +3004,7 @@ const openSession = Effect.fnUntraced(function* (
         readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }>
         readonly files: ReloadFilesFrom
         readonly by: ReloadBy
+        readonly refusedHash: ContentHash | undefined
       }
     | {
         readonly _tag: "Waiting"
@@ -5702,7 +5703,8 @@ const openSession = Effect.fnUntraced(function* (
   const see = (seen: RunbookSeen) => {
     if (seen._tag !== "There" || runbookSeen?._tag !== "Text") runbookSeen = seen
     if (options.reloadsOnSave || reloadHold?._tag !== "Refused") return
-    if (refusedAsMissing() ? seen._tag !== "Gone" : isAsHeld(seen)) reloadHold = undefined
+    const putBack = isAsHeld(seen) && reloadHold.refusedHash !== document.hash.runbook
+    if (refusedAsMissing() ? seen._tag !== "Gone" : putBack) reloadHold = undefined
   }
 
   const runbookOnDiskNow = (): RunbookOnDisk | undefined => {
@@ -8297,7 +8299,9 @@ const openSession = Effect.fnUntraced(function* (
               ),
               folderRead ?? read.runbookFolder,
             )
-      reloadHold = next._tag === "Parsed" ? undefined : { _tag: "Refused", why: next, files, by }
+      const refusedHash = lastRead === undefined ? undefined : runbookHash(lastRead)
+      reloadHold =
+        next._tag === "Parsed" ? undefined : { _tag: "Refused", why: next, files, by, refusedHash }
       if (next._tag !== "Parsed") {
         yield* update(() => undefined)
         return next

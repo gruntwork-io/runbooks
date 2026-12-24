@@ -1184,6 +1184,77 @@ describe("a session's watcher", () => {
     expect(result).toEqual({ refused: "Invalid", held: "Invalid", reloaded: false })
   })
 
+  const askedToReload = (rb: Effect.Success<ReturnType<typeof followed>>) =>
+    Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(rb.view.session, "read", "reread"))
+
+  it("in `notice`, keeps a Reload's refusal for another file through the watch's first looks and an unchanged save, until mended and reloaded", async () => {
+    const { result } = await withWatch(
+      Effect.gen(function* () {
+        const rb = yield* opened("notice")
+        yield* rb.write("/rb/vars.yml", vars(LONG))
+        const refused = (yield* askedToReload(rb))._tag
+        yield* tick(PAST_SECOND_READ)
+        const looked = (yield* rb.session).reloadHeld?._tag
+        yield* rb.write(RUNBOOK, VARS_FORM)
+        yield* tick(DEBOUNCE)
+        const saved = (yield* rb.session).reloadHeld?._tag
+        yield* rb.write("/rb/vars.yml", vars("zone"))
+        const mended = (yield* askedToReload(rb))._tag
+        return { refused, looked, saved, mended, held: (yield* rb.session).reloadHeld }
+      }),
+      { runbook: VARS_FORM, files: { "/rb/vars.yml": vars("region") } },
+    )
+    expect(result).toEqual({
+      refused: "Invalid",
+      looked: "Invalid",
+      saved: "Invalid",
+      mended: "Reloaded",
+      held: undefined,
+    })
+  })
+
+  it("in `notice`, keeps a Reload's refusal for another file through the looks of a watch that starts again", async () => {
+    const both = `${VARS_FORM}\n\n${BESIDE_FORM.replace('"vars"', '"more"')}`
+    const { result } = await withWatch(
+      (watching) =>
+        Effect.gen(function* () {
+          const rb = yield* opened("notice")
+          yield* tick(PAST_SECOND_READ)
+          const watches = watching.calls.length
+          yield* rb.write(RUNBOOK, both)
+          const reloaded = (yield* askedToReload(rb))._tag
+          yield* settle
+          const startedAgain = watching.calls.length > watches
+          yield* rb.write("/rb/vars.yml", vars(LONG))
+          const refused = (yield* askedToReload(rb))._tag
+          yield* tick(PAST_SECOND_READ)
+          return { reloaded, startedAgain, refused, held: (yield* rb.session).reloadHeld?._tag }
+        }),
+      { runbook: VARS_FORM, files: { "/rb/vars.yml": vars("region"), [BESIDE]: vars("zone") } },
+    )
+    expect(result).toEqual({
+      reloaded: "Reloaded",
+      startedAgain: true,
+      refused: "Invalid",
+      held: "Invalid",
+    })
+  })
+
+  it("in `notice`, drops a Reload's refusal for the runbook's own error, pressed before the first look, once the file is put back", async () => {
+    const { result } = await withWatch(
+      Effect.gen(function* () {
+        const rb = yield* opened("notice")
+        yield* rb.write(RUNBOOK, "<Nope />")
+        const refused = (yield* askedToReload(rb))._tag
+        yield* rb.write(RUNBOOK, VARS_FORM)
+        yield* tick(PAST_SECOND_READ)
+        return { refused, held: (yield* rb.session).reloadHeld }
+      }),
+      { runbook: VARS_FORM, files: { "/rb/vars.yml": vars("region") } },
+    )
+    expect(result).toEqual({ refused: "Invalid", held: undefined })
+  })
+
   it("in `runbook`, keeps the refusal of a runbook that Reload script's file doesn't take, until the watcher takes it", async () => {
     const script = '<Run id="s" path="vars.yml" />'
     const { result } = await withWatch(
