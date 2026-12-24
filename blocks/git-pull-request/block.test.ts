@@ -2439,6 +2439,33 @@ describe("GitPullRequest's run", () => {
       }
     })
 
+    it("shows no token the run's variables hold, the person's own set aside too, in the words of a refused push or commit", async () => {
+      const env = {
+        GITHUB_TOKEN: "FAKEVALUE-own-08",
+        GH_TOKEN: "FAKEVALUE-sent-01",
+        GH_ENTERPRISE_TOKEN: "FAKEVALUE-ghes-02",
+        GITHUB_ENTERPRISE_TOKEN: "FAKEVALUE-ghes-03",
+        GITLAB_TOKEN: "FAKEVALUE-lab-04",
+        GITLAB_ACCESS_TOKEN: "FAKEVALUE-lab-05",
+        OAUTH_TOKEN: "FAKEVALUE-oauth-06",
+        CI_JOB_TOKEN: "  FAKEVALUE-job-07  ",
+        Gitlab_Access_Token: "FAKEVALUE-case-09",
+      }
+      const held = [...Object.values(env), "FAKEVALUE-job-07"]
+      const said = `remote: refused ${held.map((value) => `[${value}]`).join(" ")}`
+      const redacted = `remote: refused ${held.map(() => "[[REDACTED]]").join(" ")}`
+      const refused = (command: string) => () =>
+        Effect.fail(new GitError({ command, stderr: said, exitCode: 128 }))
+      const set = { ...options, env, envSources: { GH_TOKEN: "github" } }
+      const props = { provider: "github" } as const
+      const push = await run(props, { repo: github(), push: refused("git push") }, set)
+      const commit = await run(props, { repo: github(), commit: refused("git commit") }, set)
+      for (const result of [push, commit]) {
+        expect(result.failure).toContain(redacted)
+        for (const value of held) expect(shown(result)).not.toContain(value.trim())
+      }
+    })
+
     it("gives the card, the log and the outputs the request's URL without a credential the provider wrote in it", async () => {
       const OTHER = "hunter2hunter2"
       const result = await run(

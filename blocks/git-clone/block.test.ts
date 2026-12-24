@@ -1546,6 +1546,63 @@ describe("a clone", () => {
     expect(JSON.stringify([cloned, pushed])).not.toContain(held)
   })
 
+  it("shows no token the run's variables hold, the person's own set aside too, in a clone or a push", async () => {
+    const given = {
+      GH_TOKEN: "FAKEVALUE-sent-01",
+      GH_ENTERPRISE_TOKEN: "FAKEVALUE-ghes-02",
+      GITHUB_ENTERPRISE_TOKEN: "FAKEVALUE-ghes-03",
+      GITLAB_TOKEN: "FAKEVALUE-lab-04",
+      GITLAB_ACCESS_TOKEN: "FAKEVALUE-lab-05",
+      OAUTH_TOKEN: "FAKEVALUE-oauth-06",
+      CI_JOB_TOKEN: "  FAKEVALUE-job-07  ",
+    }
+    const own = "FAKEVALUE-own-08"
+    const held = [own, ...Object.values(given), "FAKEVALUE-job-07"]
+    const said = `remote: refused ${held.map((value) => `[${value}]`).join(" ")}`
+    const redacted = `remote: refused ${held.map(() => "[[REDACTED]]").join(" ")}`
+    const runbook = `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${JSON.stringify(given)}} />`
+    const env = { GITHUB_TOKEN: own }
+    const cloned = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const
+        }),
+      { cloneError: said },
+      { env },
+    )
+    const pushed = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          yield* s.ask("c", "seed", `${s.working}/infra`)
+          return yield* s.wait("c")
+        }),
+      { remotes: { [REPO_URL]: { commits: false } }, pushError: [said] },
+      { env },
+    )
+    expect(cloned[1]).toContain(redacted)
+    expect(pushed?._tag).toBe("Failed")
+    for (const value of held) expect(JSON.stringify([cloned, pushed])).not.toContain(value.trim())
+  })
+
+  it("redacts nothing for a token variable that is blank", async () => {
+    const line = "remote: kept:        end"
+    const lines = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={{ "CI_JOB_TOKEN": "        " }} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          return (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []
+        }),
+      { cloneError: line },
+    )
+    expect(lines).toContain(line)
+  })
+
   it("fails a Local Path that leaves the working folder, is it, or names a folder git reads as .git, with no git run", async () => {
     for (const localPath of ["../elsewhere", "/etc", ".", ".GIT", "infra/.git"]) {
       const [ended, spawns] = await withSession(

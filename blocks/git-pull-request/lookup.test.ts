@@ -1182,6 +1182,25 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
     )
   })
 
+  it("shows no token of the block's git credential in git's words when git can't list the changes", async () => {
+    const unreadable = new GitError({
+      command: "git status",
+      stderr: `fatal: refused ${ACCOUNTS.gh.token}`,
+      exitCode: 128,
+    })
+    await withLookups(
+      {},
+      ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          const failed = yield* Effect.flip(ask("pr-gh", CHANGES))
+          expect(failed instanceof LookupFailed && failed.message).toContain("fatal: refused")
+          holdsNoToken(failed instanceof LookupFailed ? failed.message : "")
+        }),
+      { world: empty({ unreadable }) },
+    )
+  })
+
   it("is refused to an agent, which has the Changed files of a repository by no tool of the summary's", async () => {
     await withLookups(
       {},
