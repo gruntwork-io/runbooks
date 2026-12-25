@@ -563,6 +563,10 @@ export interface Slot {
   readonly formOutputs: FormOutputDecls
 }
 
+const NONE_SUPPOSED: ReadonlyMap<number, BlockForm> = new Map()
+
+type World = "now" | "trusted" | Press
+
 interface ReadSoFar {
   readonly values: Map<number, ReadonlyMap<string, Linked<Held<FieldValue>>> | undefined>
   readonly outputs: Map<number, FormOutputs | undefined>
@@ -2683,6 +2687,13 @@ const sameForm: SameForm = (now, then) => now === then
 const sameFormEntered: SameForm = (now, then) =>
   now === then || (now !== undefined && then !== undefined && sameEntered(now, then))
 
+interface WalkedReads {
+  readonly places: ReadonlySet<number>
+  readonly sources: ReadonlySet<number>
+  /** The output names read of each block, by this one and by the forms it reads through. */
+  readonly names: ReadonlyMap<number, ReadonlySet<string>>
+}
+
 interface Upstream {
   readonly credential: CredentialState | undefined
   readonly roleIds: Readonly<Record<string, string>>
@@ -3124,7 +3135,7 @@ const openSession = Effect.fnUntraced(function* (
         (index !== missingRenders.form || missingRenders.fields.includes(field))
       )
         missingRenders.keys.add(JSON.stringify([template, variables]))
-      if (typeof world !== "string") {
+      if (readsAPress()) {
         const spent = recordAt(index).fieldRenders.get(field)?.spentMillis ?? 0
         return known ?? (spent >= LIMITS.previewTimeLimitMillis ? BUDGET_SPENT : undefined)
       }
@@ -3287,6 +3298,7 @@ const openSession = Effect.fnUntraced(function* (
   const changed = yield* PubSub.sliding<void>(1)
 
   let trust: Trust = { _tag: "Untrusted" }
+  const trusted = () => trust._tag === "Trusted"
   let remembered = Option.getOrUndefined(options.remembered)
   const trustState = (): TrustState => {
     const hash = runbook().document.hash.combined
@@ -3337,7 +3349,6 @@ const openSession = Effect.fnUntraced(function* (
     const record = records.get(index)
     if (record?.wrote !== undefined) record.wrote = { ...record.wrote, written: turned }
   }
-  const NONE_SUPPOSED: ReadonlyMap<number, BlockForm> = new Map()
   let supposed = NONE_SUPPOSED
   const formHeld = (index: number): BlockForm | undefined =>
     supposed.get(index) ?? records.get(index)?.form
@@ -3515,7 +3526,10 @@ const openSession = Effect.fnUntraced(function* (
   let readSoFar: ReadSoFar | undefined
 
   let currentPass: Pass | undefined
-  let world: "now" | "trusted" | Press = "now"
+  let world: World = "now"
+
+  const worldRead = () => world
+  const readsAPress = () => typeof world !== "string"
 
   const inOnePass = <A>(work: (pass: Pass) => A): A => {
     if (currentPass !== undefined) return work(currentPass)
@@ -3534,7 +3548,7 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const readingAs = <A>(as: "now" | "trusted" | Press, work: () => A, forms = NONE_SUPPOSED): A => {
+  const readingAs = <A>(as: World, work: () => A, forms = NONE_SUPPOSED): A => {
     const heldWorld = world
     const heldSupposed = supposed
     const held = currentPass
@@ -3553,6 +3567,23 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
+  const inOneRead = <A>(index: number, work: (soFar: ReadSoFar) => A): A => {
+    const outermost = readSoFar === undefined
+    const soFar: ReadSoFar = readSoFar ?? { values: new Map(), outputs: new Map() }
+    readSoFar = soFar
+    reading.add(index)
+    try {
+      return work(soFar)
+    } finally {
+      reading.delete(index)
+      if (outermost) readSoFar = undefined
+    }
+  }
+
+  const outputsMoved = () => {
+    currentPass?.outputs.clear()
+  }
+
   const isDone = (index: number): boolean => {
     const slot = runbook().slotAt.get(index)
     if (slot === undefined || deciding.has(index)) return false
@@ -3568,12 +3599,14 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const readFormAt = (index: number): Form | undefined => {
-    if (typeof world !== "string") return world.forms.get(index)?.read
+    const as = worldRead()
+    if (typeof as !== "string") return as.forms.get(index)?.read
     return readsLive(index) ? formNowAt(index) : formHeld(index)?.start
   }
 
   const signInFormAt = (index: number): Form | undefined => {
-    if (typeof world !== "string") return world.forms.get(index)?.signIn
+    const as = worldRead()
+    if (typeof as !== "string") return as.forms.get(index)?.signIn
     const submit = formHeld(index)?.submit
     return instructionMode() ||
       options.formValues === "live" ||
@@ -3851,7 +3884,7 @@ const openSession = Effect.fnUntraced(function* (
       .filter((wait) => !enteredInPlace(slot, wait))
       .map((wait) => wait.blocker)
     const listed: ReadonlyArray<Blocker> = [
-      ...(trust._tag === "Trusted" || world === "trusted" ? [] : [{ _tag: "Untrusted" as const }]),
+      ...(trusted() || worldRead() === "trusted" ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
       ...(heldByInputs(slot.node.class) ? [...prefillHeld(slot), ...heldByOwnTyped(slot)] : []),
@@ -4431,14 +4464,9 @@ const openSession = Effect.fnUntraced(function* (
       readonly values: (index: number) => ReadonlyMap<string, Linked<Held<FieldValue>>> | undefined
       readonly outputs: (slot: Slot) => FormOutputs | undefined
     }) => A,
-  ): A => {
-    const outermost = readSoFar === undefined
-    const soFar: ReadSoFar = readSoFar ?? { values: new Map(), outputs: new Map() }
-    readSoFar = soFar
-    const { values, outputs } = soFar
-    reading.add(index)
-    try {
-      return work({
+  ): A =>
+    inOneRead(index, ({ values, outputs }) =>
+      work({
         values: (at) => {
           if (!values.has(at)) {
             tally.read()
@@ -4457,12 +4485,8 @@ const openSession = Effect.fnUntraced(function* (
           }
           return outputs.get(slot.index)
         },
-      })
-    } finally {
-      reading.delete(index)
-      if (outermost) readSoFar = undefined
-    }
-  }
+      }),
+    )
 
   const formValuesOf = (
     node: BlockNode,
@@ -4761,7 +4785,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const movedPlaces = new Set<number>()
   const movePlace = (at: number) => {
-    currentPass?.outputs.clear()
+    outputsMoved()
     // While a Run that was let through waits, typing no step reads mustn't renew what it sends.
     const unread =
       !readsLive(at) &&
@@ -4864,7 +4888,8 @@ const openSession = Effect.fnUntraced(function* (
 
   const enteredOf = (slot: Slot, block: BlockId, key: string): Held<string> | undefined => {
     if (slot.envOutputs.get(block)?.has(key) !== true) return undefined
-    const entered = typeof world !== "string" ? world.entered : records.get(slot.index)?.entered
+    const as = worldRead()
+    const entered = typeof as !== "string" ? as.entered : records.get(slot.index)?.entered
     return entered?.get(block)?.get(key)
   }
 
@@ -5552,7 +5577,7 @@ const openSession = Effect.fnUntraced(function* (
         : [{ _tag: "WaitingFor" as const, block: waiting, capability: "run" as const }]),
     ]
     if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
-    if (world === "trusted" && credentials.comesBack(slot.index))
+    if (worldRead() === "trusted" && credentials.comesBack(slot.index))
       return { _tag: "Done", outcome: "success" }
     const state = credentials.shown(slot.index, credentials.stateOf(slot.index))
     const comingBack = credentials.comesBack(slot.index)
@@ -6504,7 +6529,7 @@ const openSession = Effect.fnUntraced(function* (
     network: options.network,
     rereadTrust: options.rereadTrust,
     resuming: resume?.credentials ?? new Map(),
-    secretsRead: credentialSecretsOf,
+    secretsRead: (block) => credentialSecretsOf(block),
     roles: (block) => {
       const target = runbook().slots.find((candidate) => candidate.id === block)
       const credential =
@@ -6617,7 +6642,7 @@ const openSession = Effect.fnUntraced(function* (
       })
     })
 
-  const walkReads = (slot: Slot) => {
+  const walkReads = (slot: Slot): WalkedReads => {
     const isForm = (index: number) =>
       ifClass(runbook().document.blocks[index], "form") !== undefined
     const places = new Set([
@@ -6625,7 +6650,6 @@ const openSession = Effect.fnUntraced(function* (
       ...slot.readsOutputs.map((from) => from.index).filter(isForm),
     ])
     const sources = new Set<number>()
-    /** The output names read of each block, by this one and by the forms it reads through. */
     const names = new Map<number, Set<string>>()
     const named = (index: number, keys: ReadonlySet<string>) =>
       names.set(index, new Set([...(names.get(index) ?? []), ...keys]))
@@ -7061,7 +7085,7 @@ const openSession = Effect.fnUntraced(function* (
         )
 
   const outputsPublished = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
-    world === "now" ? outputsLogged(slot) : outputsInWorld(slot)
+    worldRead() === "now" ? outputsLogged(slot) : outputsInWorld(slot)
 
   const outputsLogged = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
     outputsOfRun(runAt(slot.index)) ?? records.get(slot.index)?.published
@@ -7070,10 +7094,11 @@ const openSession = Effect.fnUntraced(function* (
     inOnePass(({ published }) => {
       if (!published.has(slot.index)) {
         tally.derived()
+        const as = worldRead()
         published.set(slot.index, undefined)
         published.set(
           slot.index,
-          typeof world !== "string" ? derivedAsAsked(slot, world) : derivedOnceTrusted(slot),
+          typeof as !== "string" ? derivedAsAsked(slot, as) : derivedOnceTrusted(slot),
         )
       }
       return published.get(slot.index)
