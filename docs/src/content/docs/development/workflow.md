@@ -78,6 +78,8 @@ just test-docs
 just test-runbooks
 ```
 
+CI runs the specs in four parts. `e2e/partReporter.ts` deals the tests out to them in turn, in list order, there and back (1 2 3 4 4 3 2 1 and again), so `just test-e2e-run --shard=2/4` runs CI's part 2 on your machine. To add a reporter, use `--add-reporter`: `--reporter` takes `partReporter.ts` away, and Playwright then cuts the parts its own way. CI Summary compares what the parts ran with a list of all the tests. `Ran in no part` there means that no part's report has a result for a listed test: it never ran, or its part's report is missing.
+
 The runbook tests sign in with the real logins: the sign-in plugins run without the fakes, with your HOME, so they read your own AWS, gh and glab logins. Outside CI (`GITHUB_ACTIONS` isn't `true`; `CI=1` doesn't count), `just test` skips them and prints one line, and `just test-runbooks` stops before it fetches the boilerplate CLI or the plugin binaries, or runs a runbook. `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with fake sign-ins.
 
 To test one runbook, run `runbooks test` from source: `bun packages/cli/src/main.ts test <path>`. `<path>/...` tests every runbook under a folder.
