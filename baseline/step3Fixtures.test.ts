@@ -363,10 +363,11 @@ describe("the specs NOT_DRIVEN says open each fixture, read as the ledger reads 
 describe("step 3's fixtures, through runbooks test", () => {
   it("passes every test case of each", () => {
     const home = freshFolder()
+    const tmp = freshFolder()
     try {
       const ran = spawnSync(process.execPath, [MAIN, "test", "--output", "json", ...RUNBOOKS], {
         cwd: ROOT,
-        env: isolated(home),
+        env: { ...isolated(home), TMPDIR: tmp },
         encoding: "utf8",
         timeout: 120_000,
       })
@@ -391,8 +392,11 @@ describe("step 3's fixtures, through runbooks test", () => {
         })
       }
       expect(ran.status).toBe(0)
+      expect(nodeFs.readdirSync(home)).toEqual([])
+      expect(ran.stdout + ran.stderr).not.toContain("fake-gitlab-token-0001")
     } finally {
       nodeFs.rmSync(home, { recursive: true, force: true })
+      nodeFs.rmSync(tmp, { recursive: true, force: true })
     }
   }, 120_000)
 })

@@ -770,6 +770,13 @@ tests:
     })
   })
 
+  it("fails a step that ends in a warning where it expects success", async () => {
+    runbook(BUILD, `version: 1\ntests:\n  - name: one\n    steps:\n      - block: lint\n`)
+    const { code, stdout } = await runTest(["rb"])
+    expect(code).toBe(1)
+    expect(stdout).toContain("✗ lint: warn (expected success")
+  })
+
   it("expects success of a step that does not say", async () => {
     runbook(DEPLOY, `version: 1\ntests:\n  - name: one\n    steps:\n      - block: deploy\n`)
     const { code, stdout } = await runTest(["rb", "--output", "json"])
