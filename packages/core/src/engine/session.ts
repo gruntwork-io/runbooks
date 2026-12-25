@@ -256,17 +256,7 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
-import { makeCommands } from "./sessionRequests/commands.ts"
-import { makeApprovalCommands } from "./sessionRequests/resolveApproval.ts"
-import { makeRunCommands } from "./sessionRequests/runBlock.ts"
-import { makeRequestChanges } from "./sessionRequests/changes.ts"
-import { makeRefusals } from "./sessionRequests/refusals.ts"
-import { makeAsks } from "./sessionRequests/asks.ts"
-import { makeAsked } from "./sessionRequests/asked.ts"
-import { makeNewWaits } from "./sessionRequests/newWaits.ts"
-import { makePresses } from "./sessionRequests/presses.ts"
-import { makeWaits } from "./sessionRequests/waits.ts"
-import { makeOpenRequests } from "./sessionRequests/requests.ts"
+import { makeRequests } from "./sessionRequests.ts"
 import { makeRuns } from "./sessionRuns.ts"
 import { decodeRunId } from "./sessionRuns/start.ts"
 import { keptFindings, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
@@ -4892,269 +4882,54 @@ const openSession = Effect.fnUntraced(function* (
       () => Effect.sync(() => (rereadsAsked -= 1)),
     )
 
-  const {
-    approvalsAsked,
-    askingsAsked,
-    requestsAsked,
-    requestOf,
-    approvalOf,
-    askingOf,
-    settle,
-    unasked,
-    dismissed,
-  } = makeOpenRequests({ runbook, records })
-
-  const {
-    waitingRuns,
-    targetChecks,
-    isStopped,
-    isLive,
-    liveWaits,
-    letThroughWaits,
-    personsWait,
-    checkingSignIns,
-    isSecondRun,
-    beginCheck,
-    lostRefusal,
-    release,
-    stoppedRun,
-    stopWaiting,
-  } = makeWaits({
+  const sessionRequests = makeRequests({
     ...sessionReads,
+    runReadsOf,
+    start,
+    stop,
+    options,
     scope,
-    runbook,
-    credentials,
-    update,
+    lock,
+    diskReads,
     closing,
-    approvalOf,
-  })
-
-  const {
-    submittedForms,
-    asPressed,
-    readsRendering,
-    submitPressOf,
-    readsKeyOf,
-    usesKeyOf,
-    runPressOf,
-  } = makePresses({
-    ...sessionReads,
-    runbook,
-    documentsTaken,
-    records,
-    runAt,
-    credentials,
-    propsKeyOf,
-  })
-
-  const { waitingRun, beginWait } = makeNewWaits({
-    ...sessionReads,
-    lock,
-    runbook,
-    documentsTaken,
-    records,
-    rendersEnd,
-    waitingRuns,
-    isLive,
-    isStopped,
-    isSecondRun,
-    lostRefusal,
-    targetChecks,
-    beginCheck,
-    release,
-    readsRendering,
-    runPressOf,
-    submitPressOf,
-  })
-
-  const { copyFor, stopAsked, holdsPersons, runHolds, runAsked, moveStop, overtakeWaits } =
-    makeAsked({
-      ...sessionReads,
-      runbook,
-      recordAt,
-      runAt,
-      waitingRuns,
-      personsWait,
-    })
-
-  const {
-    takenBy,
-    personAsked,
-    askToStop,
-    withdrawAsking,
-    withdrawAsked,
-    questionMet,
-    askQuestion,
-    ask,
-    asksApproval,
-  } = makeAsks({
-    ...sessionReads,
-    options,
-    records,
-    recordAt,
-    credentials,
-    update,
-    requestOf,
-    askingOf,
-    unasked,
-    dismissed,
-    stopAsked,
-  })
-
-  const {
-    overwritesEdit,
-    nextRunChanged,
-    runRefusal,
-    actRefusal,
-    startRefusal,
-    changedSincePress,
-  } = makeRefusals({
-    ...sessionReads,
-    documentsTaken,
-    records,
-    runAt,
-    credentials,
-    keptDone,
-    readMissing,
-    submittedForms,
-    readsKeyOf,
-    usesKeyOf,
-  })
-
-  const {
-    withdrawAtReload,
-    askingChanges,
-    withdrawn,
-    approvalChanges,
-    renewedApprovals,
-    withdraw,
-    denyAll,
-  } = makeRequestChanges({
-    ...sessionReads,
-    records,
-    recordAt,
-    runAt,
-    credentials,
-    update,
-    keptVersion,
-    requestsAsked,
-    approvalsAsked,
-    askingsAsked,
-    approvalOf,
-    unasked,
-    dismissed,
-    waitingRuns,
-    isLive,
-    isStopped,
-    copyFor,
-    stopAsked,
-    holdsPersons,
-    runHolds,
-  })
-
-  const { runBlock, acceptNextFiles } = makeRunCommands({
-    ...sessionReads,
-    options,
-    lock,
     notClosing,
     takenNow,
+    runbook,
+    documentsTaken,
     byId,
+    taskSlot,
     formOrTaskSlot,
+    records,
     recordAt,
+    runAt,
+    credentials,
     trustedRunner,
     update,
+    rendersEnd,
+    readMissing,
+    propsKeyOf,
+    keptDone,
     submitForm,
+    reset,
+    keptVersion,
     nextFilesFor,
     takeKept,
     acceptsOf,
     failedCheck,
-    runReadsOf,
-    start,
+  })
+  const {
+    requestOf,
+    approvalOf,
     askingOf,
-    takenBy,
-    waitingRuns,
-    isLive,
-    stoppedRun,
-    lostRefusal,
-    release,
-    asPressed,
-    waitingRun,
-    beginWait,
-    runAsked,
-    moveStop,
-    asksApproval,
-    questionMet,
-    ask,
-    askQuestion,
-    personAsked,
-    withdrawAsking,
-    overwritesEdit,
-    nextRunChanged,
-    runRefusal,
-    startRefusal,
-    changedSincePress,
-  })
-
-  const { resolveApproval, denyApprovals } = makeApprovalCommands({
-    options,
-    lock,
-    diskReads,
-    notClosing,
-    takenNow,
-    credentials,
-    trustedRunner,
-    update,
-    nextFilesFor,
-    takeKept,
-    acceptsOf,
-    runReadsOf,
-    start,
-    stop,
-    reset,
-    approvalsAsked,
-    approvalOf,
-    settle,
-    stoppedRun,
-    lostRefusal,
-    stopWaiting,
-    release,
-    waitingRun,
-    beginWait,
-    copyFor,
-    questionMet,
-    runRefusal,
-    startRefusal,
-    withdrawn,
-    denyAll,
-  })
-
-  const { cancelBlock, resetBlock, actOnCredential } = makeCommands({
-    options,
-    lock,
-    notClosing,
-    takenNow,
-    byId,
-    taskSlot,
-    formOrTaskSlot,
-    runbook,
-    runAt,
-    credentials,
-    trustedRunner,
-    stop,
-    reset,
-    approvalOf,
-    personsWait,
-    stopWaiting,
-    holdsPersons,
-    asksApproval,
-    personAsked,
-    ask,
-    askToStop,
-    withdrawAsked,
-    withdrawAsking,
-    actRefusal,
-    withdraw,
-  })
+    liveWaits,
+    letThroughWaits,
+    checkingSignIns,
+    overtakeWaits,
+  } = sessionRequests
+  const { withdrawAtReload, approvalChanges, askingChanges, renewedApprovals, denyAll } =
+    sessionRequests
+  const { runBlock, acceptNextFiles, cancelBlock, resetBlock, actOnCredential } = sessionRequests
+  const { resolveApproval, denyApprovals } = sessionRequests
 
   const session: Session = {
     id,

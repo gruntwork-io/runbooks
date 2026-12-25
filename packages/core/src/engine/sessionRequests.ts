@@ -17,6 +17,17 @@ import type {
 } from "./protocol.ts"
 import type { Accepts, BlockRecord, HeldRunbook, KeptRender, Run, Runner, Slot } from "./session.ts"
 import type { SessionReads } from "./sessionReads.ts"
+import { type Asked, makeAsked } from "./sessionRequests/asked.ts"
+import { makeAsks } from "./sessionRequests/asks.ts"
+import { makeRequestChanges, type RequestChanges } from "./sessionRequests/changes.ts"
+import { type Commands, makeCommands } from "./sessionRequests/commands.ts"
+import { makeNewWaits } from "./sessionRequests/newWaits.ts"
+import { makePresses } from "./sessionRequests/presses.ts"
+import { makeRefusals } from "./sessionRequests/refusals.ts"
+import { makeOpenRequests, type OpenRequests } from "./sessionRequests/requests.ts"
+import { type ApprovalCommands, makeApprovalCommands } from "./sessionRequests/resolveApproval.ts"
+import { makeRunCommands, type RunCommands } from "./sessionRequests/runBlock.ts"
+import { makeWaits, type Waits } from "./sessionRequests/waits.ts"
 import type { SessionRuns } from "./sessionRuns.ts"
 
 export interface RequestsHost
@@ -112,4 +123,33 @@ export interface RequestsHost
     only?: ReadonlySet<string>,
   ) => Accepts
   readonly failedCheck: (slot: Slot) => TaskFailed | undefined
+}
+
+export interface SessionRequests
+  extends
+    Pick<OpenRequests, "requestOf" | "approvalOf" | "askingOf">,
+    Pick<Waits, "liveWaits" | "letThroughWaits" | "checkingSignIns">,
+    Pick<Asked, "overtakeWaits">,
+    Pick<
+      RequestChanges,
+      "withdrawAtReload" | "approvalChanges" | "askingChanges" | "renewedApprovals" | "denyAll"
+    >,
+    RunCommands,
+    ApprovalCommands,
+    Commands {}
+
+export const makeRequests = (host: RequestsHost): SessionRequests => {
+  const requests = makeOpenRequests(host)
+  const waits = makeWaits({ ...host, ...requests })
+  const presses = makePresses(host)
+  const newWaits = makeNewWaits({ ...host, ...waits, ...presses })
+  const asked = makeAsked({ ...host, ...waits })
+  const asks = makeAsks({ ...host, ...requests, ...asked })
+  const refusals = makeRefusals({ ...host, ...presses })
+  const changes = makeRequestChanges({ ...host, ...requests, ...waits, ...asked })
+  const made = { ...host, ...requests, ...waits, ...newWaits, ...asked, ...asks, ...refusals }
+  const runs = makeRunCommands({ ...made, ...presses })
+  const approvals = makeApprovalCommands({ ...made, ...changes })
+  const commands = makeCommands({ ...made, ...changes })
+  return { ...requests, ...waits, ...asked, ...changes, ...runs, ...approvals, ...commands }
 }
