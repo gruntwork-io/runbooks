@@ -74,7 +74,7 @@ test: test-unit test-e2e test-docs
     if [ -z "$skipped" ]; then just test-runbooks; else echo "$skipped"; fi
 
 [positional-arguments]
-[doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs; arguments go to bun test, such as --shard=1/3")]
+[doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs; arguments go to bun test, such as --shard=1/4")]
 test-unit *args: _no-nested-node-modules _bun-install fetch-boilerplate
     mise x bun -- bun test --isolate --parallel=4 --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' "$@"
 
