@@ -33,6 +33,7 @@ import {
   type TrustChanges,
 } from "./protocol.ts"
 import { trustChangesOf } from "./rememberedTrust.ts"
+import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const sourceOf = (clone: string) => `https://git.example.com/acme${clone}`
@@ -69,6 +70,7 @@ const start = async <A, E>(
   program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>,
   origin: Origin = "person",
   files: FileSystemShape = testFileSystem(on.files, ["/rb"]),
+  settings: Layer.Layer<SettingsStore> = testSettingsStore({ agentAccess: true }),
 ) => {
   const warnings: string[] = []
   const logger = Logger.make(({ logLevel, message }) => {
@@ -87,7 +89,7 @@ const start = async <A, E>(
         }),
       ),
       Effect.provide(testCredentialProviders({}, on.calls)),
-      Effect.provide(testSettingsStore({ agentAccess: true })),
+      Effect.provide(settings),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database: on.database })),
@@ -398,6 +400,49 @@ describe("trusting a runbook until it changes", () => {
       },
     )
     expect(result).toEqual({ trusted: false, hash: result.hash })
+    expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
+  })
+
+  it("asks again in every saved session once the trust is forgotten, though the caller of an opening goes meanwhile", async () => {
+    const on = machine()
+    // Holds the settings read that the opening session's trust starts with.
+    const gate: { hold?: Hold; opening?: Effect.Effect<boolean> } = {}
+    const settings = Layer.effect(
+      SettingsStore,
+      Effect.map(SettingsStore, (store) => ({
+        ...store,
+        get: Effect.gen(function* () {
+          const hold = gate.hold
+          if (hold !== undefined && (yield* gate.opening!)) {
+            delete gate.hold
+            yield* Deferred.succeed(hold.reached, undefined)
+            yield* Deferred.await(hold.release)
+          }
+          return yield* store.get
+        }),
+      })),
+    ).pipe(Layer.provide(testSettingsStore({ agentAccess: true })))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        yield* trust(session, true)
+        const hold = makeHold()
+        gate.opening = Effect.map(engine.listSessions, (sessions) => sessions.length === 2)
+        gate.hold = hold
+        const now = { startImmediately: true }
+        const opening = yield* Effect.forkChild(open, now)
+        yield* Deferred.await(hold.reached)
+        yield* engine.forgetTrust({ session })
+        const gone = yield* Effect.forkChild(Fiber.interrupt(opening), now)
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(gone)
+      }),
+      "person",
+      undefined,
+      settings,
+    )
     expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
   })
 

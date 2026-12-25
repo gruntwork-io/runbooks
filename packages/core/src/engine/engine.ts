@@ -898,9 +898,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           const trusted = Option.exists(remembered, (hashes) => hashes.combined === held)
             ? Option.some(held)
             : Option.flatMap(saved, (found) => found.trusted)
-          if (Option.isSome(trusted) && !forgotten.has(file))
-            yield* session.trust(trusted.value, runner)
-          if (forgotten.has(file)) yield* session.forgetTrust
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (Option.isSome(trusted) && !forgotten.has(file))
+                yield* session.trust(trusted.value, runner)
+              if (forgotten.has(file)) yield* session.forgetTrust
+            }),
+          )
           if (Option.isSome(recents))
             yield* opener === "person" && !remoteRunbooks.has(file)
               ? recents.value.opened(file)
