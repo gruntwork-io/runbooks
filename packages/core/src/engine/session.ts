@@ -270,11 +270,12 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { decodeRunId, makeRunStarts } from "./sessionRuns/start.ts"
 import { makeRunTask } from "./sessionRuns/task.ts"
 import { makeResumedRuns } from "./sessionRuns/resumed.ts"
-import { makeRunEnvs, type RunReadsTaken } from "./sessionRuns/runEnv.ts"
+import { makeRunEnvs } from "./sessionRuns/runEnv.ts"
 import { keptFindings, makeRunEvents, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
-import { makeRunRecords, wroteOf } from "./sessionRuns/records.ts"
+import { makeRunRecords } from "./sessionRuns/records.ts"
 import { makeReads } from "./sessionReads.ts"
 import { outputsOfRun } from "./sessionReads/outputs.ts"
 import { NONE_SUPPOSED } from "./sessionReads/pass.ts"
@@ -575,18 +576,6 @@ interface NextFilesHeld {
 const inNameOrder = <K extends string, A>(named: Iterable<readonly [K, A]>): ReadonlyMap<K, A> =>
   new Map(Array.from(named).sort(([a], [b]) => (a < b ? -1 : 1)))
 
-const outputsByOf = (run: Run | undefined): Origin | undefined => {
-  switch (run?.state._tag) {
-    case "Done":
-      return run.origin
-    case "Failed":
-      return run.keptBy
-    case "Running":
-    case undefined:
-      return undefined
-  }
-}
-
 export type Submit =
   | { readonly state: "never" }
   | { readonly state: "submitted"; readonly last: Form; readonly by: Origin | undefined }
@@ -762,7 +751,6 @@ const listedTitle = (title: string): string =>
   title.length > LIMITS.maxListedTitleChars
     ? `${cutText(title, LIMITS.maxListedTitleChars)}…`
     : title
-const decodeRunId = Schema.decodeSync(RunId)
 
 const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
 const sameWarnings = Schema.toEquivalence(Schema.Array(ConfigWarning))
@@ -5053,6 +5041,19 @@ const openSession = Effect.fnUntraced(function* (
     runEnv,
     settleKeptElsewhere: (index, before, output) => settleKeptElsewhere(index, before, output),
   })
+  const { start, stop, dropRun } = makeRunStarts({
+    scope,
+    recordAt,
+    runAt,
+    trustedRunner,
+    update,
+    wroteAt,
+    clearNotices,
+    envSourcesFor,
+    task,
+    settleFilesAtStart: (index, accepts) => settleFilesAtStart(index, accepts),
+    overtakeWaits: (slot, wait) => overtakeWaits(slot, wait),
+  })
   const suggestions = makeSuggestions(scope)
 
   const approvalWaits = (approval: ApprovalId): boolean =>
@@ -5529,91 +5530,6 @@ const openSession = Effect.fnUntraced(function* (
     moveStop(slot, wait)
   }
 
-  const start = (
-    slot: Slot,
-    runnable: Runnable,
-    answer: string | undefined,
-    fails: TaskFailed | undefined,
-    accepts: Accepts | undefined,
-    origin: Origin,
-    read: RunReadsTaken,
-    wait?: WaitingRun,
-  ) =>
-    Effect.gen(function* () {
-      const runner = trustedRunner()
-      if (runner === undefined)
-        return yield* bugInRunbooks("a block was ready in an untrusted session")
-      const previous = runAt(slot.index)
-      const wrote = wroteAt(slot.index)
-      const { at, reads, sensitive, roleIds } = read
-      const refused = fails ?? Result.getOrThrow(read.refused)
-      const sources = yield* envSourcesFor(slot, roleIds)
-      return yield* Effect.uninterruptible(
-        Effect.gen(function* () {
-          const runScope = yield* Scope.fork(scope)
-          if (accepts !== undefined)
-            yield* Scope.addFinalizer(runScope, Scope.close(accepts.kept.scope, Exit.void))
-          const run: Run = {
-            id: decodeRunId(crypto.randomUUID()),
-            slot,
-            log: makeWindow(RUN_LOG),
-            flushed: 0,
-            files: new Map(),
-            filesTruncated: false,
-            findings: undefined,
-            plan: undefined,
-            awaitsCheck: false,
-            written: wrote?.written,
-            origin,
-            keptBy: outputsByOf(previous),
-            fromEarlierRun: previous?.fromEarlierRun === true,
-            state: {
-              _tag: "Running",
-              scope: runScope,
-              outputs: new Map(),
-              env: new Map(),
-              warned: false,
-              exitCode: undefined,
-              repository: Option.none(),
-              branch: Option.none(),
-              kept: Option.fromUndefinedOr(outputsOfRun(previous)),
-            },
-          }
-          yield* update((emit) => {
-            if (outputsOfRun(previous) !== undefined)
-              emit({ _tag: "OutputsWithdrawn", block: slot.id })
-            const blockRecord = recordAt(slot.index)
-            blockRecord.run = run
-            blockRecord.wrote = undefined
-            settleFilesAtStart(slot.index, accepts)
-            clearNotices(slot, emit)
-            overtakeWaits(slot, wait)
-          })
-          yield* Effect.forkIn(
-            task(
-              run,
-              runnable,
-              runScope,
-              at,
-              reads,
-              sensitive,
-              sources,
-              runner,
-              answer,
-              refused,
-              { written: wrote?.written, accepts },
-              previous?.findings,
-            ),
-            runScope,
-            {
-              startImmediately: true,
-            },
-          )
-          return { _tag: "Started", run: run.id } as const
-        }),
-      )
-    })
-
   const earlierSubmits = (wait: WaitingRun): ReadonlyArray<WaitingRun> => {
     const waiting = Array.from(waitingRuns)
     return waiting
@@ -5671,23 +5587,6 @@ const openSession = Effect.fnUntraced(function* (
       case "person":
         return form
     }
-  }
-
-  const stop = (slot: Slot, outputs: "keep" | "drop") => {
-    const run = runAt(slot.index)
-    if (run?.state._tag !== "Running") return Effect.succeed(false)
-    if (outputs === "drop") run.state.kept = Option.none()
-    return Effect.as(Scope.close(run.state.scope, Exit.void), true)
-  }
-
-  const dropRun = (slot: Slot, emit: (event: EngineEvent) => void) => {
-    const blockRecord = recordAt(slot.index)
-    const { run } = blockRecord
-    if (run === undefined) return
-    if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
-    if (Option.exists(slot.runnable, ({ node }) => node.block.renderOutput !== undefined))
-      blockRecord.wrote = wroteOf(run)
-    blockRecord.run = undefined
   }
 
   const reset = (slot: Slot) =>
