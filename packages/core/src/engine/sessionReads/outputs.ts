@@ -3,6 +3,7 @@ import { BlockStatus } from "@runbooks/blocks-core/status"
 import { Option, Result } from "effect"
 import { enteredRead, type FormOutputs, inputReader, outputReadOf, outputsOf } from "../form.ts"
 import type { Held } from "../held.ts"
+import { isWaiting } from "../linked.ts"
 import type { ReadReference, ReferenceRead } from "../nextRun.ts"
 import { configuredAs } from "../nodeReads.ts"
 import type { Press, Run, Slot } from "../session.ts"
@@ -42,6 +43,8 @@ export interface OutputReads {
   readonly outputsPublished: (slot: Slot) => Outputs | undefined
   readonly outputsAsRead: (slot: Slot, formAt: FormAt) => FormOutputs | undefined
   readonly outputRead: (block: BlockId, key: string, decides?: boolean) => ReferenceRead
+  /** The blocks that the field behind a form's output waits for, however many forms are between. */
+  readonly blocksBehind: (block: BlockId, key: string, formAt: FormAt) => ReadonlyArray<BlockId>
   readonly enteredOf: (slot: Slot, block: BlockId, key: string) => Held<string> | undefined
   readonly referenceReaderOf: (slot: Slot, formAt?: FormAt) => ReadReference
   readonly declaredOutputsOf: (target: Slot) => OutputDecls<string>
@@ -97,12 +100,18 @@ export const makeOutputReads = (host: OutputReadsHost): OutputReads => {
     const given = outputsPublished(target)
     const held = given?.get(key)
     const sensitive = held?.sensitive === true || declaresSensitive(target, key)
-    if (
-      given === undefined ||
-      (held === undefined && outputsInPass(target)?.get(key) === "rendering")
-    )
+    if (given === undefined || (held === undefined && outputsInPass(target)?.has(key) === true))
       return { _tag: "Waiting", sensitive }
     return outputReadOf(held, sensitive, decides)
+  }
+
+  const blocksBehind = (block: BlockId, key: string, formAt: FormAt): ReadonlyArray<BlockId> => {
+    const target = runbook().slotAt.get(runbook().blockIndices.get(block) ?? -1)
+    if (target === undefined) return []
+    // The pass keeps what a step reads, so forty readers of a form work its outputs out once.
+    const outputs = formAt === readFormAt ? outputsInPass(target) : outputsAsRead(target, formAt)
+    const given = outputs?.get(key)
+    return isWaiting(given) ? [...given.outputs.keys()] : []
   }
 
   const enteredOf = (slot: Slot, block: BlockId, key: string): Held<string> | undefined => {
@@ -145,7 +154,7 @@ export const makeOutputReads = (host: OutputReadsHost): OutputReads => {
         const outputs = outputsOf(form, slot.formOutputs, formSourcesOf(slot.index))
         return new Map(
           Array.from(outputs).flatMap(([key, value]) =>
-            value === "rendering" ? [] : [[key, value] as const],
+            value === "rendering" || isWaiting(value) ? [] : [[key, value] as const],
           ),
         )
       }
@@ -254,6 +263,7 @@ export const makeOutputReads = (host: OutputReadsHost): OutputReads => {
     outputsPublished,
     outputsAsRead,
     outputRead,
+    blocksBehind,
     enteredOf,
     referenceReaderOf,
     declaredOutputsOf,

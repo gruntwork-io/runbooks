@@ -281,7 +281,7 @@ import {
   type Versioned,
 } from "./nextRun.ts"
 import { type Held, hold, outputsView, reveal, sameOutputs, shownValue } from "./held.ts"
-import { type LinkLookup, type ValueRender } from "./linked.ts"
+import { isWaiting, type LinkLookup, type ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
 import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
@@ -3048,6 +3048,10 @@ const openSession = Effect.fnUntraced(function* (
         continue
       }
       const got = given.get(read.key)
+      if (isWaiting(got)) {
+        for (const block of got.outputs.keys()) unpublished.add(block)
+        continue
+      }
       rendering ||= got === "rendering"
       const held = got === "rendering" ? undefined : got
       outputs.set(

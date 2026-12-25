@@ -7,6 +7,7 @@ import {
   type ConditionReads,
   describeHidden,
 } from "../../document/showCondition.ts"
+import { isWaiting } from "../linked.ts"
 import type { Slot } from "../session.ts"
 import type { ReadsHost } from "../sessionReads.ts"
 import type { FormReads } from "./forms.ts"
@@ -45,7 +46,7 @@ export const makeConditionsRead = (host: ConditionReadsHost): ConditionsRead => 
       const target = runbook().slotAt.get(runbook().blockIndices.get(block) ?? -1)
       if (target === undefined) return undefined
       const value = outputsAsRead(target, readFormAt)?.get(key)
-      return value === "rendering" ? undefined : value?.value
+      return value === "rendering" || isWaiting(value) ? undefined : value?.value
     },
   }
 

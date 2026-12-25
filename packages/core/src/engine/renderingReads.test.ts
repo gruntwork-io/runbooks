@@ -1194,6 +1194,26 @@ describe("what a step that needs tenants is blocked by", () => {
 
   const setup = { _tag: "WaitingFor", block: blockId("setup"), capability: "run" }
 
+  it("names the block that a form's output waits for, when an id reads that output", async () => {
+    await withEngine(
+      page(
+        SETUP,
+        yaml('<Form id="src">', "</Form>", field("Name", [`  default: "${FROM_SETUP}"`])),
+        signIn("cloud", { billing: "{{ .outputs.src.Name }}" }),
+        '<Needy id="gen" envFrom={[{ id: "cloud", tenants: ["billing"] }]} />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        yield* rb.engine.actOnCredential({ ...rb.target("cloud"), action: { _tag: "Confirm" } })
+        yield* settle
+        expect((yield* rb.block()) as object).toMatchObject({
+          status: { _tag: "Blocked", by: [setup] },
+        })
+      }),
+      { providers: { cloud: reaching("user") } },
+    )
+  })
+
   it("lists a block once that two ids of one sign-in read", async () => {
     const runbook = page(
       SETUP,
@@ -1925,49 +1945,6 @@ describe("a sign-in block whose prop reads an output that renders", () => {
         `<When id="cond" of="src" key="Label" is={["WEB"]}>\n\n${BLANK}\n\n</When>`,
       ),
     ).toEqual({ _tag: "Blocked", by: [empty("src", "Label")] })
-  })
-})
-
-describe("a run past the wait whose value renders again while it checks its question", () => {
-  const RUNBOOK_TEXT = page(
-    '<Emit id="up" />',
-    yaml('<Form id="src">', "</Form>", [
-      ...field("Name", ['  default: "{{ .outputs.up.v }}"']),
-      ...field("Label", [`  default: "${UPPER}"`]),
-    ]),
-    '<Waits id="gen" env={{ LABEL: "{{ .outputs.src.Label }}" }} />',
-  )
-
-  it("doesn't run with the blank: it is refused, naming the field", async () => {
-    await withEngine(
-      RUNBOOK_TEXT,
-      Effect.gen(function* () {
-        const rb = yield* opened()
-        yield* rb.run("up")
-        yield* rb.ended("up")
-        yield* settle
-        yield* rb.run("src")
-        yield* settle
-        const release = yield* Deferred.make<void>()
-        upstream = release
-        yield* rb.run("up")
-        yield* settle
-        question = yield* Deferred.make<void>()
-        const running = yield* Effect.forkChild(rb.run())
-        yield* settle
-        expect([asking, running.pollUnsafe()]).toEqual([1, undefined])
-        yield* shut
-        yield* Deferred.succeed(release, undefined)
-        yield* settle
-        yield* Deferred.succeed(question, undefined)
-        const answer = yield* Fiber.join(running)
-        yield* settle
-        expect([answer, valuesAt(ran, "env.LABEL")]).toEqual([
-          { _tag: "Refused", reason: { _tag: "Blocked", by: [empty("src", "Label")] } },
-          [],
-        ])
-      }),
-    )
   })
 })
 
@@ -2876,7 +2853,7 @@ describe("an output read more than once in one step", () => {
         const outputs = yield* rb.engine.getOutputs({ session: rb.session })
         expect([asForm(yield* rb.block("y")).status, outputs["src"]?.["Name"]]).toEqual([
           { _tag: "Done", outcome: "success" },
-          { _tag: "Shown", value: "new" },
+          undefined,
         ])
         expect((yield* rb.shown("gen"))?.nextRun?.env).toMatchObject([
           { name: "LABEL", parts: [{ state: { _tag: "Waiting" } }] },
@@ -3054,44 +3031,38 @@ describe("an accept whose value renders while it checks its question", () => {
   it("is refused naming the field", async () => {
     await withEngine(
       page(
-        '<Emit id="up" />',
+        '<GitLogin id="git" form />',
         yaml('<Form id="src">', "</Form>", [
-          ...field("Name", ['  default: "{{ .outputs.up.v }}"']),
+          ...field("Name", ['  default: "{{ .outputs.git.user }}"']),
           ...field("Label", [`  default: "${UPPER}"`]),
           ...field("Other", ["  default: o"]),
         ]),
         '<Waits id="gen" env={{ LABEL: "{{ .outputs.src.Label }}{{ .outputs.src.Other }}" }} />',
       ),
       Effect.gen(function* () {
-        const rb = yield* opened()
-        yield* rb.run("up")
-        yield* rb.ended("up")
-        yield* settle
-        yield* rb.run("src")
-        yield* settle
+        const rb = yield* signedIn
         yield* rb.run()
         yield* rb.ended()
         yield* rb.set("src", { Other: "p" })
-        const release = yield* Deferred.make<void>()
-        upstream = release
-        yield* rb.run("up")
-        yield* settle
         yield* eventually(rb.nextFiles, (state) => state?._tag === "Rendered")
         const next = yield* rb.engine.getNextFiles(rb.target("gen"))
-        question = yield* Deferred.make<void>()
+        const asked = yield* Deferred.make<void>()
+        question = asked
+        // Near the renewal, so the question isn't given up on before it.
+        yield* TestClock.setTime(SIGN_IN_RENEWS_AT - 1_000)
         const accepting = yield* Effect.forkChild(
           rb.engine.runBlock({ ...rb.target("gen"), nextFilesVersion: next.version }),
         )
         yield* settle
-        yield* shut
-        yield* Deferred.succeed(release, undefined)
-        yield* settle
-        yield* Deferred.succeed(question, undefined)
+        expect([asking, accepting.pollUnsafe()]).toEqual([2, undefined])
+        yield* renews
+        yield* Deferred.succeed(asked, undefined)
         expect(yield* Fiber.join(accepting)).toEqual({
           _tag: "Refused",
           reason: { _tag: "Blocked", by: [empty("src", "Label")] },
         })
       }),
+      { providers: { git: renewingGit } },
     )
   })
 })

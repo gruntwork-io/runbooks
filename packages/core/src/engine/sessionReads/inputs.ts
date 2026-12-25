@@ -47,6 +47,10 @@ type BlockedRefusal = Extract<Refusal, { readonly _tag: "Blocked" }>
 
 export interface InputReads {
   readonly outputKeysHeld: (slot: Slot, block: BlockId) => ReadonlySet<string>
+  readonly outputKeysTaken: (
+    slot: Slot,
+    read: Slot["readsOutputs"][number],
+  ) => ReadonlyArray<string>
   readonly heldByInputs: (kind: BlockNode["class"]) => boolean
   readonly emptyInputsOf: (slot: Slot) => ReadonlyArray<Blocker>
   readonly waitingInputsIn: (
@@ -106,11 +110,7 @@ export const makeInputReads = (host: InputReadsHost): InputReads => {
     for (const read of heldByInputs(slot.node.class) ? slot.readsOutputs : []) {
       const target = givingForm(read.index)
       if (target === undefined) continue
-      const held = read.filledOnly.size === 0 ? undefined : outputKeysHeld(slot, read.id)
-      const fields = Array.from(read.keys)
-        .filter((key) => !read.filledOnly.has(key) || held?.has(key) === true)
-        .filter((key) => enteredOf(slot, read.id, key) === undefined)
-        .map((key) => target.formOutputs[key]?.field)
+      const fields = outputKeysTaken(slot, read).map((key) => target.formOutputs[key]?.field)
       add(read.id, read.index, formAt(read.index), formAt, new Set(fields))
     }
     for (const index of [slot.index, ...(runbook().enclosing.get(slot.index) ?? [])]) {
@@ -203,6 +203,16 @@ export const makeInputReads = (host: InputReadsHost): InputReads => {
         reference._tag === "Output" && reference.block === block ? [reference.key] : [],
       ),
     )
+
+  const outputKeysTaken = (
+    slot: Slot,
+    { id, keys, filledOnly }: Slot["readsOutputs"][number],
+  ): ReadonlyArray<string> => {
+    const held = filledOnly.size === 0 ? undefined : outputKeysHeld(slot, id)
+    return Array.from(keys)
+      .filter((key) => !filledOnly.has(key) || held?.has(key) === true)
+      .filter((key) => enteredOf(slot, id, key) === undefined)
+  }
 
   const inputsHeld = (slot: Slot): ReadonlyArray<string> => [
     ...new Set([
@@ -330,6 +340,7 @@ export const makeInputReads = (host: InputReadsHost): InputReads => {
 
   return {
     outputKeysHeld,
+    outputKeysTaken,
     heldByInputs,
     emptyInputsOf,
     waitingInputsIn,

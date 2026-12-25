@@ -2,6 +2,7 @@ import { type BlockId, ifClass, roleKey } from "@runbooks/blocks-core/contract"
 import { Blocker } from "@runbooks/blocks-core/status"
 import { Array as Arr, Option, Schema } from "effect"
 import { holdsRun } from "../../credential/lifecycle.ts"
+import { outputsRead } from "../../document/templateReferences.ts"
 import { fieldOutputsOf, isReadable, optionsWaitFor, prefillWaits, typedWaits } from "../form.ts"
 import type { ConfiguredCredential, Run, Slot, Wait } from "../session.ts"
 import type { ReadsHost } from "../sessionReads.ts"
@@ -19,10 +20,11 @@ interface BlockerReadsHost
     Pick<ReadPass, "worldRead" | "inOnePass">,
     Pick<FormReads, "formNowAt" | "signInFormAt" | "formReaderOf" | "formSourcesOf">,
     Pick<SignInReads, "rolesOfCredential" | "rolesNeededBy" | "ignoresTargetsOf">,
-    Pick<OutputReads, "enteredOf" | "keptAt">,
+    Pick<OutputReads, "blocksBehind" | "enteredOf" | "keptAt">,
     Pick<
       InputReads,
       | "outputKeysHeld"
+      | "outputKeysTaken"
       | "heldByInputs"
       | "emptyInputsOf"
       | "waitingInputsIn"
@@ -40,8 +42,9 @@ export interface BlockerReads {
 export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
   const { tally, runbook, records, credentials, trusted, worldRead, inOnePass } = host
   const { formNowAt, signInFormAt, formReaderOf, formSourcesOf } = host
-  const { rolesOfCredential, rolesNeededBy, ignoresTargetsOf, enteredOf, keptAt } = host
-  const { outputKeysHeld, heldByInputs, emptyInputsOf, waitingInputsIn, emptyInputsIn } = host
+  const { rolesOfCredential, rolesNeededBy, ignoresTargetsOf } = host
+  const { blocksBehind, enteredOf, keptAt, outputKeysHeld, outputKeysTaken } = host
+  const { heldByInputs, emptyInputsOf, waitingInputsIn, emptyInputsIn } = host
   const { renderingRead, isDone } = host
 
   const isSatisfied = ({ target, blocker, outputsOnly }: Wait, formAt: FormAt): boolean => {
@@ -135,7 +138,9 @@ export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
       ...(trusted() || worldRead() === "trusted" ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
-      ...(heldByInputs(slot.node.class) ? [...prefillHeld(slot), ...heldByOwnTyped(slot)] : []),
+      ...(heldByInputs(slot.node.class)
+        ? [...prefillHeld(slot), ...heldByOwnTyped(slot), ...heldBehindForms(slot)]
+        : []),
       ...targetBlockersOf(slot),
       ...exclusiveOf(slot),
     ]
@@ -176,8 +181,11 @@ export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
           const forms = runbook().slotAt.get(signIn.index)?.reads ?? []
           const held = waitingInputsIn(forms, read.id.waited ?? [], signInFormAt)
           const empty = emptyInputsIn(forms, read.id.inputs, signInFormAt)
-          if (waiting.length > 0 || held.length > 0 || empty.length > 0)
-            return [...waiting, ...held, ...empty]
+          const behind = outputsRead(read.role.id ?? "").flatMap(({ block, key }) =>
+            waitedFor(blocksBehind(block, key, signInFormAt)),
+          )
+          const by = [...waiting, ...held, ...empty, ...behind]
+          if (by.length > 0) return by
           return renderingRead(slot).length > 0 ? [] : [unreachable]
         }
         case "Own":
@@ -190,21 +198,23 @@ export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
     })
   }
 
+  const waitedFor = (blocks: ReadonlyArray<BlockId>): ReadonlyArray<Blocker> =>
+    blocks.map((block) => ({ _tag: "WaitingFor", block, capability: "run" }))
+
+  const heldBehindForms = (slot: Slot): ReadonlyArray<Blocker> => {
+    const formAt = formReaderOf(slot.node.class)
+    return slot.readsOutputs.flatMap((read) =>
+      outputKeysTaken(slot, read).flatMap((key) => waitedFor(blocksBehind(read.id, key, formAt))),
+    )
+  }
+
   const heldByOwnTyped = (slot: Slot): ReadonlyArray<Blocker> => {
     const form = formNowAt(slot.index)
-    return form === undefined
-      ? []
-      : typedWaits(form, formSourcesOf(slot.index)).map((block) => ({
-          _tag: "WaitingFor",
-          block,
-          capability: "run",
-        }))
+    return form === undefined ? [] : waitedFor(typedWaits(form, formSourcesOf(slot.index)))
   }
 
   const prefillHeld = (slot: Slot): ReadonlyArray<Blocker> => {
     if (!runbook().reachingPrefill.has(slot.index)) return []
-    const waitedFor = (blocks: ReadonlyArray<BlockId>) =>
-      blocks.map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "run" }))
     const formAt = formReaderOf(slot.node.class)
     const read = slot.reads.flatMap(({ index }) => {
       const form = runbook().reachingPrefill.has(index) ? formAt(index) : undefined
