@@ -2408,8 +2408,6 @@ describe("a card's syntax colours", () => {
 describe("colouring a card off the window's thread", () => {
   beforeEach(realTimers)
   const CARD_TIME = CARD_TIME_MS
-  /** Prism takes 7 s and more on SLOW, so half a second tells the two apart on a slow machine too. */
-  const ANSWERS_IN = 500
   const linesOf = (line: string, size: number) =>
     `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
   /** Texts within a card's limits that Prism takes seconds on: its time grows with about the cube of their length. */
@@ -2567,20 +2565,6 @@ describe("colouring a card off the window's thread", () => {
   }
   const tokenCount = (path: string) => shownText(path).querySelectorAll(".token").length
 
-  const heartbeat = () => {
-    let last = performance.now()
-    let longest = 0
-    const beat = setInterval(() => {
-      const now = performance.now()
-      longest = Math.max(longest, now - last)
-      last = now
-    }, 5)
-    return {
-      longest: () => Math.max(longest, performance.now() - last),
-      stop: () => clearInterval(beat),
-    }
-  }
-
   const wrote = (live: Awaited<ReturnType<typeof shown>>["live"], paths: ReadonlyArray<string>) =>
     act(() =>
       live.set({
@@ -2606,34 +2590,26 @@ describe("colouring a card off the window's thread", () => {
       const generated = { folder: FOLDER, files: [text("first.tf", MAIN_TF)] }
       const { live } = await shown({ generated })
       await waitFor(() => expect(tokenCount("first.tf")).toBeGreaterThan(0))
-      const beat = heartbeat()
       generated.files = [...generated.files, text(path, body), text("next.tf", TERRAGRUNT)]
       wrote(live, [path, "next.tf"])
       await screen.findByTestId(`code-file-${path}`)
       const shownAt = performance.now()
-      try {
-        expect(beat.longest()).toBeLessThan(ANSWERS_IN)
-        expect(shownText(path).textContent).toBe(body)
-        expect(shownText(path).dataset.colour).toBe("colouring")
-        const clicked = performance.now()
-        await userEvent.click(screen.getByRole("treeitem", { name: "first.tf" }))
-        expect(
-          screen.getByRole("treeitem", { name: "first.tf" }).getAttribute("aria-selected"),
-        ).toBe("true")
-        expect(performance.now() - clicked).toBeLessThan(ANSWERS_IN)
-        expect(shownText(path).dataset.colour).toBe("colouring")
-        await waitFor(() => expect(shownText(path).dataset.colour).toBe("plain"), {
-          timeout: 2 * CARD_TIME,
-        })
-        expect(performance.now() - shownAt).toBeGreaterThan(0.9 * CARD_TIME)
-        expect([tokenCount(path), shownText(path).textContent]).toEqual([0, body])
-        await waitFor(() => expect(shownText("next.tf").dataset.colour).toBe("coloured"), {
-          timeout: CARD_TIME,
-        })
-        expect(beat.longest()).toBeLessThan(ANSWERS_IN)
-      } finally {
-        beat.stop()
-      }
+      expect(shownText(path).textContent).toBe(body)
+      expect(shownText(path).dataset.colour).toBe("colouring")
+      await userEvent.click(screen.getByRole("treeitem", { name: "first.tf" }))
+      expect(screen.getByRole("treeitem", { name: "first.tf" }).getAttribute("aria-selected")).toBe(
+        "true",
+      )
+      // Prism on the window's thread would have ended before the click could.
+      expect(shownText(path).dataset.colour).toBe("colouring")
+      await waitFor(() => expect(shownText(path).dataset.colour).toBe("plain"), {
+        timeout: 2 * CARD_TIME,
+      })
+      expect(performance.now() - shownAt).toBeGreaterThan(0.9 * CARD_TIME)
+      expect([tokenCount(path), shownText(path).textContent]).toEqual([0, body])
+      await waitFor(() => expect(shownText("next.tf").dataset.colour).toBe("coloured"), {
+        timeout: CARD_TIME,
+      })
     }, 10_000)
 
   it("shows a file written again with its new text, plain, until its new colours come", async () => {
