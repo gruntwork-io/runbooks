@@ -3764,7 +3764,7 @@ export function makeCredentials(
             return accepted
           }
           let back = readyBefore(credential)
-          if (back !== undefined && credential.switched) {
+          if (back !== undefined && credential.switched && !credential.settled.isOpen()) {
             yield* host.unlocked(credential.settled.await)
             back = stillAt(credential) ? readyBefore(credential) : undefined
             if (back === undefined) return notAllowedNow(credential)

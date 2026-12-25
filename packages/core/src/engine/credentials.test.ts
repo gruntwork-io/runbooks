@@ -305,6 +305,28 @@ const withCloud = <A>(
   )
 }
 
+/** Holds the settings read that comes after `pass` others, once `gate.hold` is set. */
+const heldSettings = (pass: number) => {
+  const gate: { hold?: Hold } = {}
+  let reads = 0
+  const settings = Layer.effect(
+    SettingsStore,
+    Effect.map(SettingsStore, (store) => ({
+      ...store,
+      get: Effect.suspend(() => {
+        const { hold } = gate
+        if (hold === undefined || ++reads <= pass) return store.get
+        delete gate.hold
+        return Deferred.succeed(hold.reached, undefined).pipe(
+          Effect.andThen(Deferred.await(hold.release)),
+          Effect.andThen(store.get),
+        )
+      }),
+    })),
+  ).pipe(Layer.provide(testSettingsStore({ agentAccess: true })))
+  return { gate, settings }
+}
+
 const roleLogin = defineCredential({
   name: "RoleLogin",
   since: "0.1.0",
@@ -851,22 +873,7 @@ describe("detecting a credential", () => {
     "goes on from %s after %o, though the request for it ends meanwhile",
     async (from, action, to) => {
       // Holds the second settings read, before the action's change; for `Confirming`, the end of the call it stops.
-      const gate: { hold?: Hold; reads: number } = { reads: 0 }
-      const settings = Layer.effect(
-        SettingsStore,
-        Effect.map(SettingsStore, (store) => ({
-          ...store,
-          get: Effect.suspend(() => {
-            const { hold } = gate
-            if (hold === undefined || ++gate.reads < 2) return store.get
-            delete gate.hold
-            return Deferred.succeed(hold.reached, undefined).pipe(
-              Effect.andThen(Deferred.await(hold.release)),
-              Effect.andThen(store.get),
-            )
-          }),
-        })),
-      ).pipe(Layer.provide(testSettingsStore({ agentAccess: true })))
+      const { gate, settings } = heldSettings(1)
       let looks = 0
       const hold = makeHold()
       const stopping = () =>
@@ -9207,6 +9214,40 @@ describe("changing a ready block's target", () => {
             CLOUD_TOKEN: `tok-${shown.identity.targets.role?.id}`,
           })
         }),
+      )
+    })
+
+    it("finishes a Cancel before the choice made behind it, after an earlier change of role", async () => {
+      const { gate, settings } = heldSettings(0)
+      await withCloud(
+        BLOCK,
+        { cloud: changing() },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            yield* rb.act("cloud", READ_ONLY)
+            yield* rb.until("cloud", "Ready")
+            yield* rb.act("cloud", changeRole)
+            yield* rb.until("cloud", "ChoosingTarget")
+            const hold = makeHold()
+            gate.hold = hold
+            const now = { startImmediately: true }
+            const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }), now)
+            yield* Deferred.await(hold.reached)
+            const choosing = yield* Effect.forkChild(
+              rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Admin" }),
+              now,
+            )
+            yield* Deferred.succeed(hold.release, undefined)
+            expect(yield* Fiber.join(cancelling)).toEqual({ _tag: "Accepted" })
+            expect(yield* Fiber.join(choosing)).toEqual({ _tag: "Accepted" })
+            yield* settle
+            expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+              _tag: "Ready",
+              identity: { targets: { role: { id: "Admin" } } },
+            })
+          }),
+        { settings },
       )
     })
 
