@@ -7,7 +7,7 @@ import {
   isAbsoluteAnywhere,
   staysInside,
 } from "./relative-path.ts"
-import { holds, textOf } from "./test-utils/holds.ts"
+import { anyOf, holds, textOf } from "./test-utils/holds.ts"
 
 describe("hasUpPart", () => {
   it("finds a `..` part anywhere, by either separator", () => {
@@ -59,13 +59,17 @@ describe("staysInside", () => {
       "../x/../x",
       "./..",
       ".//..",
+      "a\\a/../..",
     ])
       expect([p, staysInside(p)]).toEqual([p, false])
   })
 })
 
 describe("a path made of any parts", () => {
-  const paths = textOf(["a", "/", "\\", "..", ".", " ", "C:", "...", ". .", "b "], 8)
+  const paths = anyOf(
+    textOf(["a", "/", "\\", "..", ".", " ", "C:", "...", ". .", "b "], 8),
+    textOf(["a/", "a\\", "../", "..", "./"], 6),
+  )
   const tries = { runs: 5_000, size: 20 }
 
   it("resolves under the folder it is read from where it stays inside, by POSIX and by Windows", () =>
