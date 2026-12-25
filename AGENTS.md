@@ -106,7 +106,7 @@ The credential blocks must stay consistent: a change to one is evaluated for all
 
 ### Adding a block
 
-Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixtures and tests, and changes outside its folder only its registry lines, the lines of `blocks/oneUserMembers.test.ts` it makes true or false, `e2e/<name>.spec.ts`, its docs entries, its row in `e2e/map/features.ts`, in `scripts/packages.ts` an export no block imported yet, a "New Features" entry in `.github/release-notes/unreleased.md`, and for a credential block its provider's line (`blocks/fakes.ts` and `resources/plugins.lock`, or `blocks/inProcess.ts`); `just gate-toy-block-count` and `just gate-toy-block` hold each class's toy block to that.
+Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixtures and tests, and changes outside its folder only its registry lines, the lines of `blocks/oneUserMembers.test.ts` it makes true or false, `e2e/<name>.spec.ts`, its docs entries, its row in `e2e/map/features.ts`, the ways of `blocks/tokenHosts.test.ts` for a block that makes a call with a git login's token, in `scripts/packages.ts` an export no block imported yet, a "New Features" entry in `.github/release-notes/unreleased.md`, and for a credential block its provider's line (`blocks/fakes.ts` and `resources/plugins.lock`, or `blocks/inProcess.ts`); `just gate-toy-block-count` and `just gate-toy-block` hold each class's toy block to that.
 
 ## Testing
 
