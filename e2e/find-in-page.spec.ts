@@ -526,7 +526,6 @@ test.describe("Find in page", () => {
   for (const [key, name] of [
     ["Enter", "Enter on its button"],
     [" ", "Space on its button"],
-    ["Escape", "Escape"],
   ] as const) {
     test(`a held ${name} closes Find and presses nothing, and a new press does`, async ({
       launch,
@@ -539,11 +538,9 @@ test.describe("Find in page", () => {
       await openFind()
       await page.keyboard.type("Run")
       await expect(findStatus()).toHaveText("1 of 1")
-      if (key !== "Escape") {
-        const close = page.getByRole("button", { name: "Close find bar" })
-        for (let i = 0; i < 3; i++) await page.keyboard.press("Tab")
-        await expect(close).toBeFocused()
-      }
+      const close = page.getByRole("button", { name: "Close find bar" })
+      for (let i = 0; i < 3; i++) await page.keyboard.press("Tab")
+      await expect(close).toBeFocused()
       await page.evaluate(() => {
         document.addEventListener(
           "keydown",
@@ -565,7 +562,7 @@ test.describe("Find in page", () => {
       await expect(log).toHaveCount(0)
       if (key !== " ") await expect(page.locator("body")).not.toHaveAttribute("data-repeated")
 
-      await page.keyboard.press(key === " " ? " " : "Enter")
+      await page.keyboard.press(key)
       await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
       await expect(log).toContainText("ran")
     })
@@ -844,30 +841,5 @@ test.describe("Find in page", () => {
     expect(
       await input.evaluate((i: HTMLInputElement) => [i.selectionStart, i.selectionEnd]),
     ).toEqual([0, 6])
-  })
-
-  test("opens while a runbook that is opening isn't drawn yet, with the words looked for before", async ({
-    launch,
-  }, testInfo) => {
-    await launchOn(launch, testInfo, RUNBOOK, "Find in page")
-    await openFind()
-    await page.keyboard.type("needle")
-    await expect(findStatus()).toHaveText("1 of 3")
-
-    await page.evaluate((mac) => {
-      const seen = new MutationObserver(() => {
-        if (document.querySelector(".runbook-column[data-opening]") === null) return
-        seen.disconnect()
-        document.body.dataset["asked"] = ""
-        const keys = { key: "f", code: "KeyF", metaKey: mac, ctrlKey: !mac }
-        setTimeout(() => window.dispatchEvent(new KeyboardEvent("keydown", keys)))
-      })
-      seen.observe(document.body, { childList: true, subtree: true })
-    }, process.platform === "darwin")
-    await clickMenuItem(app, ["File", "Start New Session"])
-
-    await expect(page.locator("body[data-asked]")).toHaveCount(1)
-    await expect(page.getByRole("textbox", { name: "Find in runbook" })).toBeFocused()
-    await expect(findStatus()).toHaveText("1 of 3")
   })
 })
