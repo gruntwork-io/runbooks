@@ -1,0 +1,39 @@
+# GitClone of a checkout already in the working folder
+
+`runbooks test` runs this runbook with a real git and no network (`baseline/step3Fixtures.test.ts`). The app's engine test (`packages/app-main/src/engine.test.ts`) runs it, then starts the app again with one checkout gone and the other on another branch.
+
+`make` makes two checkouts in the working folder, `gone` and `moved`, each on `main` with one commit.
+
+<Command
+  id="make"
+  title="Make two checkouts"
+  command={`set -e
+for name in gone moved; do
+  git init -q -b main "$name"
+  git -C "$name" -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -q --allow-empty -m "First commit"
+done`}
+/>
+
+`gone` uses the first checkout as it is, and `after-gone` prints the path it gives.
+
+<GitClone id="gone" title="Use the first checkout" prefilledRepoDir="gone" dependsOn={["make"]} />
+
+<Command
+  id="after-gone"
+  title="Print the first checkout's path"
+  outputs={["repo"]}
+  env={{ CLONE_PATH: "{{ .outputs.gone.clone_path }}" }}
+  command={`echo "repo=$CLONE_PATH" | tee -a "$RUNBOOK_OUTPUT"`}
+/>
+
+`moved` and `after-moved` do the same with the second.
+
+<GitClone id="moved" title="Use the second checkout" prefilledRepoDir="moved" dependsOn={["make"]} />
+
+<Command
+  id="after-moved"
+  title="Print the second checkout's path"
+  outputs={["repo"]}
+  env={{ CLONE_PATH: "{{ .outputs.moved.clone_path }}" }}
+  command={`echo "repo=$CLONE_PATH" | tee -a "$RUNBOOK_OUTPUT"`}
+/>
