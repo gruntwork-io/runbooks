@@ -2319,6 +2319,36 @@ describe("Template's Update", () => {
     )
   })
 
+  it("shows no next files while a field it needs is empty, and shows them again once it is filled", async () => {
+    await withSession(
+      '<Template id="t" path="templates/unit" />',
+      (s) =>
+        Effect.gen(function* () {
+          const shown = Effect.map(
+            s.client.GetSession({ session: s.session }),
+            (view) => view.shown.find(({ index }) => index === 0)?.nextFiles?._tag,
+          )
+          const drafted = nextFilesOf(s, "t", (got) => got.files.length > 0)
+          expect(yield* s.run("t")).toEqual({ _tag: "Done", outcome: "success" })
+          yield* s.set("t", { Name: "api" })
+          expect((yield* drafted).files).toHaveLength(1)
+          yield* s.set("t", { Name: "" })
+          expect(statusOf(yield* s.view("t"))._tag).toBe("Done")
+          expect(yield* shown).toBeUndefined()
+          yield* s.set("t", { Name: "api" })
+          expect((yield* drafted).files).toHaveLength(1)
+        }),
+      {
+        files: {
+          "templates/unit/boilerplate.yml":
+            "variables:\n  - name: Name\n    default: web\n    validations:\n      - required\n",
+          "templates/unit/name.txt": "{{ .Name }}\n",
+        },
+        settings: { autoAccept: false },
+      },
+    )
+  })
+
   it("writes the files a changed value gives at once by default, once Generate ran, and shows nothing left to accept", async () => {
     await withSession(
       '<Template id="vpc" path="templates/vpc" />',

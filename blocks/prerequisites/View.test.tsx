@@ -38,7 +38,7 @@ const FAILED = Schema.decodeUnknownSync(BlockStatus)({
 
 const drawn = (
   status: BlockStatus | undefined,
-  props: Omit<Props, "yaml"> = {},
+  props: Partial<Props> & { readonly failMessage?: string } = {},
   markdown: Markdown = {},
   {
     findings,
@@ -230,14 +230,20 @@ describe("Prerequisites' view", () => {
     expect(/data-status="([a-z]+)"/.exec(item(html, "any-of-gh-glab"))?.[1]).toBe("met")
   })
 
-  it("marks an anyOf list it found none of as the list's problem, each tool a problem too", () => {
+  it("marks an anyOf list it found none of as the list's problem, each tool a problem too: a failure, or a warning when it is optional", () => {
     const none = Schema.decodeUnknownSync(Findings)({
       tools: { ...FOUND.tools, glab: { status: "missing" } },
     })
-    const html = drawn(FAILED, {}, {}, { findings: none })
-    expect(markOf(html, "any-of-gh-glab")).toBe("x text-warning")
-    expect(/data-status="([a-z]+)"/.exec(item(html, "any-of-gh-glab"))?.[1]).toBe("unmet")
-    expect(markOf(html, "tool-gh")).toBe("x text-warning")
+    const marks = (optional: boolean) => {
+      const either = Schema.decodeUnknownSync(ToolListYaml)({
+        tools: [{ anyOf: ["gh", "glab"], optional }],
+      })
+      const html = drawn(FAILED, { yaml: either }, {}, { findings: none })
+      expect(/data-status="([a-z]+)"/.exec(item(html, "any-of-gh-glab"))?.[1]).toBe("unmet")
+      return ["any-of-gh-glab", "tool-gh", "tool-glab"].map((id) => markOf(html, id))
+    }
+    expect(marks(true)).toEqual(Array(3).fill("x text-warning"))
+    expect(marks(false)).toEqual(Array(3).fill("x text-destructive"))
   })
 
   it("shows no problem of a tool its anyOf list doesn't need: no install hint and no error", () => {

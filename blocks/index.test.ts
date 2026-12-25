@@ -23,7 +23,7 @@ import type { TreeNode } from "@runbooks/core/document/tree"
 import { IDENTIFIER } from "@runbooks/core/document/envName"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
-import { markdownTree } from "@runbooks/core/document/markdown"
+import { drawsAsMarkdown, markdownTree } from "@runbooks/core/document/markdown"
 import { parseRunbook, writtenProps } from "@runbooks/core/document/parse"
 import { type FakeScript, fakeCredentialProviders, fakeName } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
@@ -753,6 +753,34 @@ describe("every credential block's provider", () => {
   })
 })
 
+const CREDENTIAL_FIXTURES = testdataBlocks().then((blocks) =>
+  blocks.flatMap(({ runbook, node, block }) =>
+    block.class === "credential" ? [{ block, runbook, props: node.props as object }] : [],
+  ),
+)
+
+describe("every credential block's sign-in form", () => {
+  it("answers each question in few enough characters to be drawn as markdown, with no props and as each fixture writes it", async () => {
+    const bare = CREDENTIAL_BLOCKS.map((block) => ({
+      block,
+      runbook: "no props",
+      props: { title: "Sign in" },
+    }))
+    const answers = [...bare, ...(await CREDENTIAL_FIXTURES)].flatMap(({ block, runbook, props }) =>
+      Object.values(
+        block.request(Schema.decodeUnknownSync(block.props)(props)).methodLooks ?? {},
+      ).flatMap(({ help = [] }) =>
+        help.map(({ question, answer }) => ({
+          asked: `${block.name}, ${runbook}: ${question}`,
+          drawn: drawsAsMarkdown(answer),
+        })),
+      ),
+    )
+    expect(answers.length).toBeGreaterThan(CREDENTIAL_BLOCKS.length)
+    expect(answers.filter(({ drawn }) => !drawn)).toEqual([])
+  })
+})
+
 describe("every credential block's text props", () => {
   const refuses = (block: (typeof CREDENTIAL_BLOCKS)[number], props: unknown) =>
     Result.isFailure(Schema.decodeUnknownResult(block.props)(props))
@@ -760,15 +788,11 @@ describe("every credential block's text props", () => {
     Result.map(Schema.decodeUnknownResult(block.props)(props), (decoded) =>
       inspect(block.request(decoded), { depth: 20, sorted: true }),
     )
-  const written = testdataBlocks().then((blocks) =>
-    blocks.flatMap(({ runbook, node, block }) =>
-      block.class !== "credential"
-        ? []
-        : Object.entries(node.props as Readonly<Record<string, unknown>>).flatMap(([prop, text]) =>
-            typeof text !== "string" || prop === "title"
-              ? []
-              : [{ block, runbook, prop, text, props: node.props as object }],
-          ),
+  const written = CREDENTIAL_FIXTURES.then((fixtures) =>
+    fixtures.flatMap(({ block, runbook, props }) =>
+      Object.entries(props).flatMap(([prop, text]: [string, unknown]) =>
+        typeof text !== "string" || prop === "title" ? [] : [{ block, runbook, prop, text, props }],
+      ),
     ),
   )
 

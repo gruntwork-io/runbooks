@@ -668,23 +668,20 @@ describe("AzureAuth's tenants", () => {
   it("says how many roles a block names when it names more than it checks", () => {
     const many = Array.from({ length: MAX_REACH_ROLES + 1 }, (_, i) => `{ role: "r${i}" }`)
     const [error] = errorsIn(`<AzureAuth id="many" title="t" tenants={[${many.join(", ")}]} />`)
-    expect(error?.prop).toBe("tenants")
+    expect([error?.line, error?.prop]).toEqual([1, "tenants"])
     expect(error?.message).toContain(`${MAX_REACH_ROLES + 1} roles`)
     expect(error?.message).toContain(`at most ${MAX_REACH_ROLES}`)
   })
 
-  it("refuses tenants that are not a list of roles with text, and more roles than it checks", () => {
-    const many = Array.from({ length: MAX_REACH_ROLES + 1 }, (_, i) => `{ role: "r${i}" }`)
+  it("refuses tenants that are not a list, and an id that is not text, saying what each takes", () => {
     expect(
       errorsIn(
         '<AzureAuth id="as_text" title="t" tenants="billing" />',
         '<AzureAuth id="bad_id" title="t" tenants={[{ role: "billing", id: 7 }]} />',
-        `<AzureAuth id="many" title="t" tenants={[${many.join(", ")}]} />`,
-      ).map(({ line, prop }) => [line, prop]),
+      ).map(({ line, prop, message }) => [line, prop, message]),
     ).toEqual([
-      [1, "tenants"],
-      [3, "tenants"],
-      [5, "tenants"],
+      [1, "tenants", "the `tenants` prop of <AzureAuth>: Expected array"],
+      [3, "tenants", "the `tenants` prop of <AzureAuth>: Expected string (at 0.id)"],
     ])
   })
 })
