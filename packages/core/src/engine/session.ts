@@ -264,6 +264,7 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeAsked, sameForm, sameFormEntered } from "./sessionRequests/asked.ts"
 import { makeNewWaits } from "./sessionRequests/newWaits.ts"
 import { makePresses } from "./sessionRequests/presses.ts"
 import { makeWaits } from "./sessionRequests/waits.ts"
@@ -2133,7 +2134,7 @@ export type ReloadBy = "watcher" | "reread"
 
 export type RunbookReload = ReloadResult | Exclude<ReloadHeld, { readonly _tag: "Running" }>
 
-interface RunAsked {
+export interface RunAsked {
   readonly _tag: "run"
   readonly runnable: Runnable
   readonly run: Run | undefined
@@ -2262,15 +2263,6 @@ const sameAsked = (held: Pending["asked"], asked: Pending["asked"]): boolean => 
 }
 
 export type ReadSource = Form | CredentialState | ReadonlyMap<string, Held<string>> | undefined
-
-type SameForm = (now: Form | undefined, then: Form | undefined) => boolean
-
-/** What an approval shows the person holds only while its forms are the very ones. */
-const sameForm: SameForm = (now, then) => now === then
-
-/** A question holds while what is entered in its forms stays. */
-const sameFormEntered: SameForm = (now, then) =>
-  now === then || (now !== undefined && then !== undefined && sameEntered(now, then))
 
 export interface Upstream {
   readonly credential: CredentialState | undefined
@@ -4474,7 +4466,7 @@ const openSession = Effect.fnUntraced(function* (
   const { emptyInputsIn, stillRendering, unsubmittedReadBy, unsubmittedFor } = sessionReads
   const { unsubmittedHolding, reviewFor, blockersOf, usersRunning } = sessionReads
   const { waitsOf, notReady, statusOf, lifecycleStatusOf } = sessionReads
-  const { repositoryRunOf, repositoryFor, readsFor, walkReads, readsOf, upstreamOf } = sessionReads
+  const { repositoryRunOf, repositoryFor, readsFor, walkReads, readsOf } = sessionReads
   const { sensitiveNameRefusal } = sessionReads
 
   const saving = yield* makeSaving({
@@ -4556,40 +4548,6 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const copyFor = (slot: Slot): number | undefined =>
-    runbook().scriptBlocks.has(slot.index) ? runbook().copy.version : undefined
-
-  const stopAsked = (slot: Slot, action: StopAsked["action"]): StopAsked => {
-    const { run, form, markedDone } = recordAt(slot.index)
-    const covers = run?.state._tag === "Running" ? undefined : personsWait(slot.id)
-    return {
-      _tag: "stop",
-      action,
-      covers,
-      run,
-      state: run?.state._tag,
-      submit: form?.submit,
-      markedDone,
-    }
-  }
-
-  const keepsPersons = (run: Run | undefined): boolean =>
-    (run?.state._tag === "Running" || run?.state._tag === "Failed") &&
-    Option.isSome(run.state.kept) &&
-    run.keptBy !== "agent"
-
-  /** What a reset would drop that a person started, submitted or marked. */
-  const holdsPersons = (slot: Slot): boolean => {
-    const { run, form, markedDone } = recordAt(slot.index)
-    return (
-      markedDone ||
-      (run !== undefined && run.origin !== "agent") ||
-      personsWait(slot.id) !== undefined ||
-      keepsPersons(run) ||
-      (form?.submit.state === "submitted" && form.submit.by !== "agent")
-    )
-  }
-
   const personAsked = (slot: Slot, subject?: string): boolean => {
     const asking = askingOf(slot.id)
     return (
@@ -4601,46 +4559,6 @@ const openSession = Effect.fnUntraced(function* (
     options.opener === "person" && hiddenAt(slot.index)
       ? Effect.succeed({ _tag: "Refused", reason: { _tag: "Hidden" } } as const)
       : ask(slot, action, stopAsked(slot, action))
-
-  const runHolds = (slot: Slot, asked: RunAsked, formsHold: SameForm): boolean => {
-    const reads = readsOf(slot)
-    return (
-      runAt(slot.index) === asked.run &&
-      copyFor(slot) === asked.copy &&
-      reads.every((read, i) => {
-        const then = asked.reads[i]
-        return (
-          read === then || (Array.isArray(read) && Array.isArray(then) && formsHold(read, then))
-        )
-      }) &&
-      upstreamOf(slot).every((now, i) => {
-        const then = asked.upstream[i]
-        return (
-          now.credential === then?.credential &&
-          formsHold(now.form, then?.form) &&
-          sameRecord(now.roleIds, then?.roleIds ?? {})
-        )
-      }) &&
-      notReady(slot) === undefined &&
-      !hiddenAt(slot.index)
-    )
-  }
-
-  const runAsked = (
-    slot: Slot,
-    runnable: Runnable,
-    answer: Answer | undefined,
-    nextFilesVersion: NextFilesVersion | undefined,
-  ): RunAsked => ({
-    _tag: "run",
-    runnable,
-    run: runAt(slot.index),
-    reads: readsOf(slot),
-    upstream: upstreamOf(slot),
-    answer,
-    nextFilesVersion,
-    copy: copyFor(slot),
-  })
 
   const askingChanges = (): ReadonlyArray<EngineEvent> => {
     const dropped = withdrawnByReload.flatMap(askingIn)
@@ -4962,24 +4880,6 @@ const openSession = Effect.fnUntraced(function* (
       before.kept.size > 0
     )
       elsewhere.set(before.output, before.kept)
-  }
-
-  const moveStop = (slot: Slot, started: WaitingRun | undefined): void => {
-    const blockRecord = recordAt(slot.index)
-    const { request } = blockRecord
-    if (request?._tag !== "Approval") return
-    const { asked } = request.pending
-    if (asked._tag === "stop" && asked.covers !== undefined && asked.covers === started)
-      blockRecord.request = {
-        ...request,
-        pending: { ...request.pending, asked: stopAsked(slot, asked.action) },
-      }
-  }
-
-  const overtakeWaits = (slot: Slot, wait: WaitingRun | undefined): void => {
-    for (const other of waitingRuns)
-      if (other !== wait && other.block === slot.id && other.startsItself) other.second = true
-    moveStop(slot, wait)
   }
 
   const earlierSubmits = (wait: WaitingRun): ReadonlyArray<WaitingRun> => {
@@ -5759,6 +5659,16 @@ const openSession = Effect.fnUntraced(function* (
     runPressOf,
     submitPressOf,
   })
+
+  const { copyFor, stopAsked, holdsPersons, runHolds, runAsked, moveStop, overtakeWaits } =
+    makeAsked({
+      ...sessionReads,
+      runbook,
+      recordAt,
+      runAt,
+      waitingRuns,
+      personsWait,
+    })
 
   const runBlock: Session["runBlock"] = (
     block,
