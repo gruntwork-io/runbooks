@@ -493,6 +493,25 @@ const pressedThrough = (
     return answer
   })
 
+const sentMeanwhile = <A, B>(
+  first: Effect.Effect<A, unknown, Needs>,
+  then: Effect.Effect<B, unknown, Needs>,
+) =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>()
+    held = false
+    gates.set("folder", gate)
+    const before = yield* Effect.forkChild(first)
+    yield* settle
+    expect(held).toBe(true)
+    const after = yield* Effect.forkChild(then)
+    yield* settle
+    yield* Deferred.succeed(gate, undefined)
+    const answers = [yield* Fiber.join(before), yield* Fiber.join(after)] as const
+    yield* settle
+    return answers
+  })
+
 for (const place of ["folder", "settings", "question"] as const) {
   describe(`while the ${place} ${place === "settings" ? "are" : "is"} read`, () => {
     for (const who of WHO) {
@@ -775,6 +794,125 @@ it("lets go of a render that ends overtaken by a change that is still being save
       expect(yield* rb.renders).not.toContain(overtaken)
     }),
   )
+})
+
+describe("a command sent while an accept reads the folder", () => {
+  it("waits for auto-accept, which writes the person's change before an agent's", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        yield* sentMeanwhile(
+          rb.setSettings({ autoAccept: true }),
+          asAgent(rb.engine.setValues({ ...rb.target("cfg"), values: { extra: "agent" } })),
+        )
+        expect(yield* rb.onDisk).toEqual(ALL)
+        const next = yield* rb.nextFiles
+        expect(next._tag === "Success" ? next.success.waits : next).toBe("agentChange")
+      }),
+    )
+  })
+
+  it("waits for a person's Accept all, which writes what they saw though they then Keep a file", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        yield* rb.edit("main.txt", "mine")
+        yield* rb.set({ extra: "e3" })
+        const { version } = yield* rb.engine.getNextFiles(rb.target("gen"))
+        const next = { ...rb.target("gen"), nextFilesVersion: version }
+        const [accepted, kept] = yield* sentMeanwhile(
+          rb.engine.runBlock(next),
+          rb.engine.keepNextFiles({ ...next, files: ["main.txt"] }),
+        )
+        expect(accepted).toMatchObject({ _tag: "Started" })
+        expect(kept).toEqual(REFUSED)
+        expect(yield* rb.onDisk).toEqual(["m2", "e3", "one"])
+      }),
+    )
+  })
+
+  it("waits for the held files to be written once ask turns to the template's file", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        yield* rb.change({ autoAccept: true, editedFiles: "ask" })
+        yield* rb.edit("main.txt", "mine")
+        yield* rb.set({ main: "m3", extra: "e3" })
+        expect(yield* rb.onDisk).toEqual(["mine", "e3", "one"])
+        yield* sentMeanwhile(
+          rb.setSettings({ editedFiles: "template" }),
+          asAgent(rb.engine.setValues({ ...rb.target("cfg"), values: { extra: "agent" } })),
+        )
+        expect(yield* rb.onDisk).toEqual(["m3", "e3", "one"])
+      }),
+    )
+  })
+
+  it("waits for the run auto-accept starts, which a person's reset then ends", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        yield* sentMeanwhile(
+          rb.setSettings({ autoAccept: true }),
+          rb.engine.resetBlock(rb.target("gen")),
+        )
+        expect(yield* runs(rb)).toBe(2)
+        expect(yield* rb.status).toEqual({ _tag: "Idle" })
+      }),
+    )
+  })
+})
+
+describe("auto-accept starts no run", () => {
+  it("of a block that asks the person first", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        yield* rb.change({ autoAccept: true })
+        yield* rb.set({ main: "m3" })
+        expect(yield* rb.onDisk).toEqual(BEFORE)
+        expect(yield* runs(rb)).toBe(1)
+      }),
+      "Asking",
+    )
+  })
+
+  it("for a person's change beside an agent's, whatever the agent reads and asks for", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        yield* rb.change({ autoAccept: true, confirmAgentRuns: true })
+        expect(yield* rb.onDisk).toEqual(ALL)
+        const { engine, session, target } = rb
+        yield* asAgent(engine.setValues({ ...target("cfg"), values: { main: "agent" } }))
+        yield* settle
+        yield* rb.set({ extra: "e3" })
+        yield* asAgent(engine.getSession({ session }))
+        yield* asAgent(engine.getNextFiles(target("gen")))
+        yield* asAgent(engine.confirmValues(target("cfg")))
+        yield* settle
+        const asked = yield* asAgent(engine.runBlock(target("gen")))
+        expect(asked._tag).toBe("AwaitingApproval")
+        yield* settle
+        expect(yield* rb.onDisk).toEqual(ALL)
+        expect(yield* runs(rb)).toBe(2)
+      }),
+    )
+  })
+
+  it("once the only files it would write are edited ones, which the setting now keeps", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        yield* rb.edit("main.txt", "mine")
+        yield* rb.edit("extra.txt", "mine")
+        yield* rb.set({ main: "m3" })
+        yield* pressedThrough(rb, AUTO, "folder", rb.setSettings({ editedFiles: "mine" }))
+        expect(yield* rb.onDisk).toEqual(["mine", "mine", "one"])
+        expect(yield* runs(rb)).toBe(1)
+      }),
+    )
+  })
 })
 
 it("leaves a run auto-accept started the person's, so an agent's reset of it asks", async () => {
