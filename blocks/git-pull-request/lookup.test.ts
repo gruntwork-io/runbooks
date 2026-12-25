@@ -121,7 +121,7 @@ interface World {
   readonly ahead: (ref: string) => ReturnType<GitClientShape["countCommitsNotIn"]>
   readonly unreadable?: GitError
   readonly branches?: ReadonlySet<string>
-  readonly branchUnreadable?: boolean
+  readonly branchUnreadable?: string
   readonly originUnread?: GitError
 }
 
@@ -235,9 +235,13 @@ const withLookups = <A>(
       ? {}
       : {
           hasLocalBranch: (_folder: string, branch: string) =>
-            world.branchUnreadable === true
+            world.branchUnreadable !== undefined
               ? Effect.fail(
-                  new GitError({ command: "git rev-parse", stderr: "fatal: no", exitCode: 128 }),
+                  new GitError({
+                    command: "git rev-parse",
+                    stderr: world.branchUnreadable,
+                    exitCode: 128,
+                  }),
                 )
               : Effect.succeed(world.branches?.has(branch) === true),
         }),
@@ -769,6 +773,24 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
             expect(message).not.toContain("hunter2pw")
           }
           expect(calls).toEqual([])
+        }),
+      { world: { status: [], ahead: () => Effect.succeed(0), originUnread } },
+    )
+  })
+
+  it("shows no login's token where git's words about an origin it can't read hold it", async () => {
+    const originUnread = new GitError({
+      command: "git remote get-url origin",
+      stderr: `fatal: bad config ${ACCOUNTS.gh.token}`,
+      exitCode: 128,
+    })
+    await withLookups(
+      never,
+      ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          for (const request of [LABELS, { _tag: "State", number: 7, branch: "add-vpc" }])
+            expect(yield* Effect.flip(ask("pr-gh", request))).toBeInstanceOf(LookupFailed)
         }),
       { world: { status: [], ahead: () => Effect.succeed(0), originUnread } },
     )
@@ -1349,7 +1371,19 @@ describe("GitPullRequest's lookup, for the state of a request it opened", () => 
           expect(failed).toBeInstanceOf(LookupFailed)
           expect(messageOf(failed)).toBe("git rev-parse failed: fatal: no")
         }),
-      { world: world({ branchUnreadable: true }) },
+      { world: world({ branchUnreadable: "fatal: no" }) },
+    )
+  })
+
+  it("shows no login's token where git's words about the branch hold it", async () => {
+    await withLookups(
+      answering("open"),
+      ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          expect(yield* Effect.flip(ask("pr-gh", STATE))).toBeInstanceOf(LookupFailed)
+        }),
+      { world: world({ branchUnreadable: `fatal: no ${ACCOUNTS.gh.token}` }) },
     )
   })
 

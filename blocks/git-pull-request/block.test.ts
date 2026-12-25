@@ -29,7 +29,7 @@ import {
   RetryAfterMillis,
 } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
+import { GitClient, type GitClientShape, type StatusEntry } from "@runbooks/core/services/GitClient"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type {
@@ -572,6 +572,7 @@ interface World {
   readonly uncounted?: GitError
   readonly originUnread?: GitError
   readonly currentUnread?: (read: number) => boolean
+  readonly git?: Partial<GitClientShape>
   readonly state?: (
     request: PullRequestRef,
   ) => Effect.Effect<PullRequestState, GitHubApiError | GitLabApiError>
@@ -790,6 +791,7 @@ const run = async (
         ? Effect.succeed(world.aheadOfOrigin !== undefined)
         : Effect.fail(world.uncounted),
     hasCommitsNotOnRemote: () => Effect.succeed(world.aheadOfOrigin === true),
+    ...world.git,
   })
   const stateOf =
     <E>(error: (cause: GitHubApiError | GitLabApiError) => E) =>
@@ -2464,6 +2466,58 @@ describe("GitPullRequest's run", () => {
         expect(result.failure).toContain(redacted)
         for (const value of held) expect(shown(result)).not.toContain(value.trim())
       }
+    })
+
+    it("shows no token it holds, sent or not, in git's words about the repository, a branch it replaces, a push the host refuses, or in the request's URL", async () => {
+      const held = "fake-gitlab-token-held-91d4"
+      const env = { GITLAB_TOKEN: held }
+      const replacing = {
+        ...options,
+        env,
+        values: { ...options.values, replaceExistingBranch: true },
+      }
+      const failing = (command: string, stderr = `fatal: read ${SECRET} ${held}`) => {
+        const error = new GitError({ command, stderr, exitCode: 128 })
+        return () => Effect.fail(error)
+      }
+      const taken = (): Repo => ({ ...github(), branches: new Set(["main", "add-vpc"]) })
+      const broken = (git: Partial<GitClientShape>) => run({}, { repo: taken(), git }, replacing)
+      const results = {
+        status: await broken({ status: failing("git status") }),
+        branch: await broken({ hasLocalBranch: failing("git rev-parse") }),
+        current: await broken({ getCurrentBranch: failing("git rev-parse") }),
+        deletion: await broken({ deleteBranch: failing("git branch -D") }),
+        refused: await run(
+          {},
+          {
+            repo: github(),
+            push: failing(
+              "git push",
+              `fatal: Authentication failed for 'https://github.com/acme/${held}/'`,
+            ),
+          },
+          replacing,
+        ),
+      }
+      for (const [read, result] of Object.entries(results)) {
+        expect(result.failure, read).toContain("[REDACTED]")
+        for (const token of [SECRET, held]) expect(shown(result), read).not.toContain(token)
+      }
+      const opened = await run(
+        {},
+        {
+          repo: github(),
+          github: (p) =>
+            Effect.succeed({
+              url: `https://github.com/acme/infra/pull/7?at=${held}`,
+              number: 7,
+              branch: p.headBranch,
+            }),
+        },
+        replacing,
+      )
+      expect(opened.outputs.PR_URL).toBe("https://github.com/acme/infra/pull/7?at=[REDACTED]")
+      expect(shown(opened)).not.toContain(held)
     })
 
     it("gives the card, the log and the outputs the request's URL without a credential the provider wrote in it", async () => {

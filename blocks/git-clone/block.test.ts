@@ -6300,6 +6300,10 @@ describe("a git that fails in a GitClone", () => {
   const BAD_REMOTE = "fatal: bad boolean config value 'maybe' for 'remote.origin.prune'"
   const CORRUPT = `fatal: loose object ${"a".repeat(40)} (stored in .git/objects/aa/a) is corrupt`
   const NO_START = /Runbooks could not start \S*git\. Install Git and try again\./
+  const PACKS = "rev-parse --path-format=absolute --git-path objects/pack"
+  const URLS = "config --local -z --get-regexp ^remote\\..*\\.url$"
+  const PARTIAL_KEYS =
+    "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$"
   const said = (...lines: ReadonlyArray<string>) => ({ exit: 128, said: lines })
 
   const local = (checkout: Checkout, env?: Record<string, string>, runbook = LOCAL) =>
@@ -6464,7 +6468,7 @@ describe("a git that fails in a GitClone", () => {
     expect(error.message).not.toContain(TOKEN)
   })
 
-  const seeding = async (fails: NonNullable<Checkout["fails"]>) => {
+  const seeding = async (fails: NonNullable<Checkout["fails"]>, env?: Record<string, string>) => {
     const broken: Record<string, GitFault> = {}
     return withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
@@ -6477,6 +6481,7 @@ describe("a git that fails in a GitClone", () => {
           return messageOf(yield* s.wait("c"))
         }),
       { remotes: { [REPO_URL]: { commits: false } }, checkouts: { infra: { fails: broken } } },
+      env === undefined ? {} : { env },
     )
   }
 
@@ -6505,6 +6510,62 @@ describe("a git that fails in a GitClone", () => {
     expect(message).not.toContain(TOKEN)
   })
 
+  it("shows no token it holds in git's words about a checkout it adopts, a clone it checks or an empty clone it pushes", async () => {
+    const env = { GITHUB_TOKEN: TOKEN }
+    const source = "/home/me/infra"
+    const leak = said(`fatal: read ${TOKEN}`)
+    const messages = new Map<string, string>()
+    const adopting = (broken: "source" | "clone", command: string) => {
+      const fails = { [command]: leak }
+      return withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.fs.mkdir(source, { recursive: true })
+            yield* s.set("c", { adoptCheckout: source })
+            expect((yield* s.ask("c"))._tag).toBe("Started")
+            return messageOf(yield* s.wait("c"))
+          }),
+        {
+          checkouts: {
+            [source]: { remotes: { origin: REPO_URL }, ...(broken === "source" ? { fails } : {}) },
+            ...(broken === "clone" ? { infra: { fails } } : {}),
+          },
+          remotes: { [source]: { files: ["README.md"] } },
+        },
+        { env },
+      )
+    }
+    for (const command of [PARTIAL_KEYS, PACKS, URLS])
+      messages.set(`adopting: ${command}`, await adopting("source", command))
+    for (const command of [HEAD, "ls-files --deleted"])
+      messages.set(`adopted: ${command}`, await adopting("clone", command))
+    for (const path of ["", ' prefilledRepoPath="modules"'])
+      messages.set(
+        `cloned:${path}`,
+        await withSession(
+          `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}"${path} />`,
+          (s) => Effect.map(s.run("c"), messageOf),
+          {
+            remotes: { [REPO_URL]: { files: ["modules/a.tf"] } },
+            checkouts: { infra: { fails: { [HEAD]: leak } } },
+          },
+          { env },
+        ),
+      )
+    for (const command of [
+      HEAD,
+      URLS,
+      "branch --show-current",
+      "remote get-url --push --all origin",
+    ])
+      messages.set(`pushing: ${command}`, await seeding({ [command]: leak }, env))
+    for (const [read, message] of messages) {
+      expect(message, read).toContain("fatal: read [REDACTED]")
+      expect(message, read).not.toContain(TOKEN)
+    }
+  })
+
   it("says what git said where an adoption can't read the checkout", async () => {
     const source = "/home/me/infra"
     const adopting = (fails: NonNullable<Checkout["fails"]>) =>
@@ -6519,15 +6580,11 @@ describe("a git that fails in a GitClone", () => {
           }),
         { checkouts: { [source]: { remotes: { origin: REPO_URL }, fails } } },
       )
-    const packs = "rev-parse --path-format=absolute --git-path objects/pack"
-    const urls = "config --local -z --get-regexp ^remote\\..*\\.url$"
-    const keys =
-      "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$"
     for (const [command, fault, words] of [
-      [keys, "floods", /config --get-regexp .* failed:\nRunbooks stopped it: /],
-      [keys, "cannotStart", NO_START],
-      [packs, said(BAD_CONFIG), `git ${packs} failed:\n${BAD_CONFIG}`],
-      [urls, said(BAD_CONFIG), `git ${urls} failed:\n${BAD_CONFIG}`],
+      [PARTIAL_KEYS, "floods", /config --get-regexp .* failed:\nRunbooks stopped it: /],
+      [PARTIAL_KEYS, "cannotStart", NO_START],
+      [PACKS, said(BAD_CONFIG), `git ${PACKS} failed:\n${BAD_CONFIG}`],
+      [URLS, said(BAD_CONFIG), `git ${URLS} failed:\n${BAD_CONFIG}`],
     ] as const)
       expect(await adopting({ [command]: fault }), command).toMatch(words)
   })
