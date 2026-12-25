@@ -1665,7 +1665,7 @@ describe("scrolling down past the generated files' marks", () => {
     await scrollTo(750)
     expect(reviews().at(-1)).toEqual([{ path: "config/app.yaml", hash: hashOf("b") }])
     // Not an element: printing one hangs bun's diff.
-    await waitFor(() => expect(screen.queryByText(/^\d+ changed$/) === null).toBe(true))
+    await waitFor(() => expect(screen.queryByText(/^\d+ not reviewed$/) === null).toBe(true))
     expect(partIn(panel, "files-review-room") === null).toBe(true)
     expect(reviews()).toHaveLength(2)
   })

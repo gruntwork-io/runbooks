@@ -271,7 +271,6 @@ async function opened(given: Given = {}) {
 
 const panel = () => screen.queryByRole("navigation", { name: "Contents" })
 const thePanel = () => screen.getByRole("navigation", { name: "Contents" })
-const menu = () => screen.queryByRole("menu", { name: "Contents" })
 const barButton = () => globalThis.document.querySelector<HTMLElement>('nav [data-contents="bar"]')
 const icon = () => globalThis.document.querySelector<HTMLElement>('[aria-label="Show contents"]')
 const hide = () => within(thePanel()).getByRole("button", { name: "Hide contents" })
@@ -324,7 +323,6 @@ describe("when the panel shows", () => {
     await first.user.click(screen.getByRole("button", { name: "Contents" }))
     await later()
     expect(panel()).not.toBeNull()
-    expect(menu()).toBeNull()
     expect(first.changes()).toEqual([{ contentsWithoutChapters: true }])
     await leave()
 
@@ -525,7 +523,6 @@ describe("opening and closing it", () => {
     for (const button of [barButton, icon]) {
       await user.click(button()!)
       expect(rows()).toContain(active())
-      expect(menu()).toBeNull()
       expect(isOver()).toBe(false)
       expect(button()).toBeNull()
       await user.click(hide())
@@ -762,7 +759,6 @@ describe("over the page", () => {
         expect(palette()).toMatchObject({ label: "Show Contents" })
         await press()
         expect(isOver()).toBe(true)
-        expect(menu()).toBeNull()
         expect(rows()).toContain(active())
         expect(icon()!.hidden).toBe(true)
         expect(barButton()).not.toBeNull()

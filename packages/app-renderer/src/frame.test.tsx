@@ -598,7 +598,7 @@ describe("a block's id", () => {
     expect(badge().textContent).toBe("ID")
     expect(badge().getAttribute("aria-description")).toBe("check-git")
     expect(screen.queryByText("<Example>")).toBeNull()
-    expect(screen.queryByRole("img", { name: /^Step:/ })).toBeNull()
+    expect(screen.queryByRole("img")).toBeNull()
     expect(screen.queryByText("check_git")).toBeNull()
   })
 
