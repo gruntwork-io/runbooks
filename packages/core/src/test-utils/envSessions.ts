@@ -117,6 +117,18 @@ export const planOf = (unit: string, resources: number, depth = 0): string => {
   return `{"format_version":"1.2","resource_changes":[${changes.join(",")}]}`
 }
 
+export const outputsOnlyPlan = (count: number): string =>
+  JSON.stringify({
+    format_version: "1.2",
+    resource_changes: [],
+    output_changes: Object.fromEntries(
+      Array.from({ length: count }, (_, i) => [
+        `output_${i}_${"x".repeat(2_500)}`,
+        { actions: ["create"] },
+      ]),
+    ),
+  })
+
 const declared = (names: ReadonlyArray<string> | undefined) =>
   Object.fromEntries((names ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]))
 
@@ -168,6 +180,7 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
         plans: Schema.optionalKey(Schema.Array(Schema.String)),
         planResources: Schema.optionalKey(Schema.Int),
         planDepth: Schema.optionalKey(Schema.Int),
+        planOutputs: Schema.optionalKey(Schema.Int),
         reports: Schema.optionalKey(Schema.Int),
         repository: Schema.optionalKey(BlockId),
         declares: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -199,7 +212,9 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
                 (unit) =>
                   [
                     `${unit}/tfplan.json`,
-                    planOf(unit, p.planResources ?? 1, p.planDepth ?? 0),
+                    p.planOutputs === undefined
+                      ? planOf(unit, p.planResources ?? 1, p.planDepth ?? 0)
+                      : outputsOnlyPlan(p.planOutputs),
                   ] as const,
               ),
               "RUNBOOK_PLAN_DIR",

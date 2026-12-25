@@ -124,6 +124,21 @@ The tools are the same in the app, through `runbooks mcp --app`, and without the
 
 Every tool writes each character a reader doesn't see by its code point, as `[U+202E]`, in each string and each key of its result or error: a runbook's and a block's title and description, a field's name, description, options, pattern and error, a script, a log line, an output, a configuration error and what it suggests. A runbook's author can put in a character no person sees but an agent reads, such as a tag character (U+E0000 to U+E007F), which spells words an agent could take for an instruction, or one that reverses the text after it. Half of a character, a lone surrogate that no UTF-8 holds, is written so too, as `[U+D800]`. The window marks the same characters where it draws them. A mark is not the character: an agent that sends `Caf[U+00AD]e` back, as a field's value, name or option, sends 12 characters, not the 4 the runbook holds. So every tool refuses an argument, or the key of an object in one, that holds a mark: the error names where, and says to send the character itself, such as U+00AD, not the text `[U+00AD]`. In JSON that is `\u00AD`. No tool gives the text unmarked beside the marked text, which would undo the marking. [DirPicker](/authoring/blocks/dirpicker/#view-data)'s path refuses a path with a mark in it in the window too, where you pick such a folder. Marks make a string longer: a result over 2,097,152 characters with them is `ResultTooLarge`, and a block's `viewData` past the bound below is `TooLarge`. Runbooks keeps a block's data of up to 524,288 characters as JSON, or 1,048,576 for the forms' values it passes to its view. JSON writes a quote, a backslash, a line break or a tab as two characters and another control character as six. Data past it, with `get_block`'s marks counted, is `{ "_tag": "TooLarge" }`.
 
+Each unit of a task's `plan` has `outcome`, what became of it, which [View Plan](/authoring/blocks/command/#showing-a-plan) shows too. It stays the same when the plan leaves out detail to fit its limit.
+
+| `outcome` | The unit |
+|-----------|----------|
+| `planned` | Was planned, and changes a resource or an output. |
+| `plannedOnRetry` | The same, after Terragrunt tried the unit again. |
+| `noChanges` | Changes nothing, not even an output. |
+| `failed` | Failed. `reason` and `cause` say why, where the report does. |
+| `errorIgnored` | Failed, and an `ignore` block in its `errors` let the whole run go on. `cause` names the block, when the report does. |
+| `erroredPartway` | Has a plan that stopped at an error, and holds what it got to. |
+| `stoppedEarly` | Wasn't planned: a unit it depends on failed first (`cause`), or the run stopped early. |
+| `excluded` | Was left out of the run (`reason`). |
+| `unreadable` | Has a plan file that can't be read, or is more than Runbooks reads (`error`). |
+| `noPlan` | Is in the report, but no plan was written. |
+
 A task's `plan` in `get_block` and `wait_for_block` marks each character a reader doesn't see in its text, such as a unit's name, a resource's address, or an attribute's path or value, by its code point in the same way. The plan is at most 1,048,576 characters as JSON, with the marks counted: past it, the plan lists less from the last unit back, and counts what it left out.
 
 A block's `viewData` is one of:

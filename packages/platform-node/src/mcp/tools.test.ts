@@ -123,6 +123,21 @@ const PLAN_FILES: Readonly<Record<string, ReadonlyArray<readonly [string, string
       ),
     ],
   ],
+  outputs: [
+    [
+      "live/tfplan.json",
+      JSON.stringify({
+        format_version: "1.2",
+        resource_changes: [],
+        output_changes: Object.fromEntries(
+          Array.from({ length: 500 }, (_, i) => [
+            `output_${i}_${"x".repeat(2_500)}`,
+            { actions: ["create"] },
+          ]),
+        ),
+      }),
+    ],
+  ],
 }
 
 const REGISTRY = {
@@ -665,6 +680,7 @@ const FILES = () =>
       [PLANNING]: [
         '<Plan id="hostile" command="hostile" />',
         '<Plan id="marked" command="marked" />',
+        '<Plan id="outputs" command="outputs" />',
       ].join("\n\n"),
       [NOTES]: [RUNBOOK_TEXT.split("\n\n")[0], '<Notes id="notes" inputsId={["config"]} />'].join(
         "\n\n",
@@ -1822,6 +1838,19 @@ describe("the MCP tools", () => {
           client.GetBlock({ session, block: blockId("hostile") }),
         ).then((view) => view as { plan?: { summary: { units: Array<{ name: string }> } } })
         expect(plan?.summary.units[0]?.name).toBe(HOSTILE_UNIT)
+      })
+    })
+
+    it("says in get_block and wait_for_block that a unit planned when its outputs, its only changes, are too many to list", async () => {
+      await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
+        const session = await person((client) => openTrusted(client, PLANNING))
+        const waited = await runPlan(mcp, session, "outputs")
+        const got = await call(mcp, "get_block", { session, block: "outputs" })
+        for (const answer of [waited.structured?.result.block, got.structured?.result]) {
+          expect(answer.plan.summary.units).toMatchObject([
+            { outcome: "planned", outputs: [], omittedOutputs: 500 },
+          ])
+        }
       })
     })
 

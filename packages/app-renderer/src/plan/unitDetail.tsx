@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactElement,
   type Ref,
 } from "react"
 import {
@@ -22,7 +23,6 @@ import { CopyButton } from "./copyButton.tsx"
 import { Breakable, PlanCode } from "./planCode.tsx"
 import {
   ACTION_WORD,
-  errorIgnored,
   firstResource,
   groupAddresses,
   resourceGroups,
@@ -221,7 +221,7 @@ export function UnitDetail({
         </span>
       </div>
 
-      {unit.result === "failed" && tabs.length > 0 && (
+      {unit.outcome === "failed" && tabs.length > 0 && (
         <div className="flex flex-col gap-2 border-b border-border px-3 py-2.5 text-xs text-foreground">
           <PlanFailed unit={unit} />
         </div>
@@ -231,7 +231,7 @@ export function UnitDetail({
           The plan errored partway. This is what it got to.
         </p>
       )}
-      {errorIgnored(unit) && tabs.length > 0 && (
+      {unit.outcome === "errorIgnored" && tabs.length > 0 && (
         <p className="border-b border-border px-3 py-2 text-xs text-foreground">
           Its run failed, and <IgnoreBlock cause={unit.cause} /> let the run go on past the error.
           This is the plan it wrote.
@@ -314,64 +314,81 @@ function Because({ reason }: { reason: string | undefined }) {
   )
 }
 
-function UnitMessage({
+function UnitMessage(props: Pick<UnitDetailProps, "unit" | "onOpenUnit" | "hasUnit">) {
+  return (
+    <div className="flex flex-col gap-2.5 px-3 py-3.5 text-[13px] text-foreground">
+      <WhatBecameOfIt {...props} />
+    </div>
+  )
+}
+
+function WhatBecameOfIt({
   unit,
   onOpenUnit,
   hasUnit,
-}: Pick<UnitDetailProps, "unit" | "onOpenUnit" | "hasUnit">) {
-  const failedFirst = unit.result === "early exit" && unit.cause ? unit.cause : null
-  return (
-    <div className="flex flex-col gap-2.5 px-3 py-3.5 text-[13px] text-foreground">
-      {unit.result === "failed" ? (
-        <PlanFailed unit={unit} />
-      ) : unit.result === "early exit" ? (
-        failedFirst ? (
-          <p>
-            Not planned: it depends on{" "}
-            {hasUnit(failedFirst) ? (
-              <button
-                type="button"
-                onClick={() => onOpenUnit(failedFirst)}
-                className="cursor-pointer font-mono underline underline-offset-2"
-              >
-                <ScriptText text={failedFirst} oneLine />
-              </button>
-            ) : (
-              <span className="font-mono">
-                <ScriptText text={failedFirst} oneLine />
-              </span>
-            )}
-            , which failed first
-            <Because reason={unit.reason} />.
-          </p>
-        ) : (
+}: Pick<UnitDetailProps, "unit" | "onOpenUnit" | "hasUnit">): ReactElement {
+  switch (unit.outcome) {
+    case "failed":
+      return <PlanFailed unit={unit} />
+    case "stoppedEarly": {
+      const failedFirst = unit.cause
+      if (!failedFirst) {
+        return (
           <p>
             Not planned: the run stopped early
             <Because reason={unit.reason} />.
           </p>
         )
-      ) : unit.result === "excluded" ? (
+      }
+      return (
+        <p>
+          Not planned: it depends on{" "}
+          {hasUnit(failedFirst) ? (
+            <button
+              type="button"
+              onClick={() => onOpenUnit(failedFirst)}
+              className="cursor-pointer font-mono underline underline-offset-2"
+            >
+              <ScriptText text={failedFirst} oneLine />
+            </button>
+          ) : (
+            <span className="font-mono">
+              <ScriptText text={failedFirst} oneLine />
+            </span>
+          )}
+          , which failed first
+          <Because reason={unit.reason} />.
+        </p>
+      )
+    }
+    case "excluded":
+      return (
         <p>
           Not planned: an <ScriptText text={unit.reason || "exclude"} oneLine /> leaves it out of
           this run.
         </p>
-      ) : errorIgnored(unit) ? (
+      )
+    case "errorIgnored":
+      return (
         <p>
           The plan failed, and <IgnoreBlock cause={unit.cause} /> let the run go on past its error.
         </p>
-      ) : unit.error ? (
+      )
+    case "unreadable":
+      return (
         <p>
-          The plan file could not be read: <ScriptText text={unit.error} oneLine />
+          The plan file could not be read: <ScriptText text={unit.error ?? ""} oneLine />
         </p>
-      ) : !unit.planned ? (
-        <p>No plan was written for this unit.</p>
-      ) : unit.errored ? (
-        <p>The plan errored before it got to any change.</p>
-      ) : (
-        <p>Planned. No resource in this unit changes.</p>
-      )}
-    </div>
-  )
+      )
+    case "noPlan":
+      return <p>No plan was written for this unit.</p>
+    case "erroredPartway":
+      return <p>The plan errored before it got to any change.</p>
+    case "planned":
+    case "plannedOnRetry":
+    case "noChanges":
+      return <p>Planned. No resource in this unit changes.</p>
+  }
 }
 
 function PlanFailed({ unit }: { unit: PlanUnit }) {

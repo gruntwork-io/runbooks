@@ -1,5 +1,4 @@
 import {
-  hasChanges,
   PLAN_ACTIONS,
   type PlanAction,
   type PlanCounts,
@@ -58,41 +57,64 @@ export const barPhrases = (counts: PlanCounts): CountPhrase[] => countPhrases(co
 
 export type ResultKind = "planned" | "unchanged" | "failed" | "early" | "excluded"
 
-export const errorIgnored = (unit: PlanUnit): boolean => unit.reason === "error ignored"
-
-export function unitResult(unit: PlanUnit): { kind: ResultKind; text: string } {
-  if (unit.result === "failed" || unit.error || unit.errored || errorIgnored(unit))
-    return { kind: "failed", text: "Failed" }
-  if (unit.result === "early exit") return { kind: "early", text: "Stopped early" }
-  if (unit.result === "excluded") return { kind: "excluded", text: "Excluded" }
-  if (!unit.planned) return { kind: "failed", text: "No plan" }
-  if (!hasChanges(unit.counts) && unit.outputs.length === 0) {
-    return { kind: "unchanged", text: "No changes" }
-  }
-  return {
-    kind: "planned",
-    text: unit.reason === "retry succeeded" ? "Planned on retry" : "Planned",
+export function unitResult(unit: PlanUnit): { kind: ResultKind; text: string; note: string } {
+  switch (unit.outcome) {
+    case "planned":
+      return { kind: "planned", text: "Planned", note: "Only outputs change" }
+    case "plannedOnRetry":
+      return { kind: "planned", text: "Planned on retry", note: "Only outputs change" }
+    case "noChanges":
+      return { kind: "unchanged", text: "No changes", note: "Nothing changes" }
+    case "failed":
+      return {
+        kind: "failed",
+        text: "Failed",
+        note: `Plan failed: ${unit.reason || "error"}. Open it to see why.`,
+      }
+    case "errorIgnored":
+      return {
+        kind: "failed",
+        text: "Failed",
+        note: unit.cause
+          ? `Plan failed; error ignored by ${unit.cause}`
+          : "Plan failed; error ignored",
+      }
+    case "erroredPartway":
+      return {
+        kind: "failed",
+        text: "Failed",
+        note:
+          unit.resources.length > 0
+            ? "The plan errored partway. Open it to see what it got to."
+            : "The plan errored before it got to any change.",
+      }
+    case "unreadable":
+      return {
+        kind: "failed",
+        text: "Failed",
+        note: unit.error || "The plan file could not be read",
+      }
+    case "noPlan":
+      return { kind: "failed", text: "No plan", note: "No plan was written" }
+    case "stoppedEarly":
+      return {
+        kind: "early",
+        text: "Stopped early",
+        note: unit.cause ? `Skipped: ${unit.cause} failed first` : unit.reason || "Stopped early",
+      }
+    case "excluded":
+      return {
+        kind: "excluded",
+        text: "Excluded",
+        note: `Left out by an ${unit.reason || "exclude"}, not planned`,
+      }
   }
 }
 
 export const isQuiet = (unit: PlanUnit): boolean => unitResult(unit).kind === "unchanged"
 
-export function unplannedNote(unit: PlanUnit): string {
-  if (errorIgnored(unit)) {
-    return unit.cause ? `Plan failed; error ignored by ${unit.cause}` : "Plan failed; error ignored"
-  }
-  if (unit.result === "early exit") {
-    return unit.cause ? `Skipped: ${unit.cause} failed first` : unit.reason || "Stopped early"
-  }
-  if (unit.result === "excluded") return `Left out by an ${unit.reason || "exclude"}, not planned`
-  if (unit.result === "failed") return `Plan failed: ${unit.reason || "error"}. Open it to see why.`
-  if (unit.errored) {
-    return unit.resources.length > 0
-      ? "The plan errored partway. Open it to see what it got to."
-      : "The plan errored before it got to any change."
-  }
-  return unit.error || "No plan was written"
-}
+export const changedOutputs = (unit: PlanUnit): number =>
+  unit.outputs.length + (unit.omittedOutputs ?? 0)
 
 export function unitCrumb(name: string): { parent: string; leaf: string } {
   const slash = name.lastIndexOf("/")
@@ -293,7 +315,7 @@ export function unitTabs(unit: PlanUnit): UnitTab[] {
       ...(group ? {} : { unlisted: true }),
     })
   }
-  const outputs = unit.outputs.length + (unit.omittedOutputs ?? 0)
+  const outputs = changedOutputs(unit)
   if (outputs > 0) {
     tabs.push({
       key: "outputs",

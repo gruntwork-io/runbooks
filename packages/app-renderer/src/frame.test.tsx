@@ -3647,6 +3647,7 @@ describe("a task's default view", () => {
     const creates = (name: string) => ({
       name,
       planned: true,
+      outcome: "planned",
       counts: counts({ add: 1 }),
       resources: [{ address: "terraform_data.this", action: "create", attributes: [] }],
       outputs: [],

@@ -132,7 +132,13 @@ import {
   templateOf,
   writtenOf,
 } from "../document/valueTemplate.ts"
-import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
+import {
+  decidedPlan,
+  fitPlan,
+  fitSavedPlan,
+  type PlanSummary,
+  SavedPlan,
+} from "../domain/plan/summary.ts"
 import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
 import { enclosingConditions } from "../document/showCondition.ts"
 import { configuredAs, inputsReadBy, lookupOrder } from "./nodeReads.ts"
@@ -1563,20 +1569,20 @@ function restoredFindings(slot: Slot, saved: Schema.Json | undefined): Schema.Js
 const savedFindingsOf = (run: Run): { readonly findings?: Schema.Json } =>
   run.findings === undefined ? {} : { findings: run.findings }
 
-const encodePlan = Schema.encodeSync(PlanSummary)
-const decodePlan = Schema.decodeUnknownOption(PlanSummary)
+const encodePlan = Schema.encodeSync(SavedPlan)
+const decodePlan = Schema.decodeUnknownOption(SavedPlan)
 
 const savedPlanOf = (run: Run): { readonly plan?: Schema.Json } =>
   run.plan === undefined
     ? {}
-    : { plan: encodePlan(fitPlan(run.plan.summary, MAX_SAVED_PLAN_CHARS)) }
+    : { plan: encodePlan(fitSavedPlan(run.plan.summary, MAX_SAVED_PLAN_CHARS)) }
 
 const restoredPlan = (saved: Schema.Json | undefined): PlanView | undefined =>
   saved === undefined
     ? undefined
     : Option.getOrUndefined(
-        Option.map(decodePlan(saved), (summary) => ({
-          summary: fitPlan(summary, LIMITS.maxPlanChars),
+        Option.map(decodePlan(saved), (plan) => ({
+          summary: fitPlan(decidedPlan(plan), LIMITS.maxPlanChars),
           fromEarlierRun: true as const,
         })),
       )
