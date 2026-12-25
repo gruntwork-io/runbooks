@@ -64,7 +64,6 @@ import {
   PropError,
   type PropErrors,
   roleKey,
-  TaskCancelled,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
 import {
@@ -91,12 +90,7 @@ import {
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import { type EnvPrefix, trimLikeRust } from "@runbooks/blocks-core/given"
-import {
-  Blocker,
-  BlockStatus,
-  finishesSessionWith,
-  type Outcome,
-} from "@runbooks/blocks-core/status"
+import { Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
 import { CredentialAction, targetText } from "../credential/lifecycle.ts"
 import { type HeldRequest, maskRequest, revealRequest } from "../credential/heldRequest.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
@@ -279,6 +273,7 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { keptFindings, makeRunEvents, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
 import { makeRunRecords, wroteOf } from "./sessionRuns/records.ts"
 import { makeReads } from "./sessionReads.ts"
 import { outputsOfRun } from "./sessionReads/outputs.ts"
@@ -373,11 +368,6 @@ import {
 import { countSteps, stepNameOf } from "../stepCount.ts"
 import { batches, makeWindow, type Window, type WindowBounds } from "./window.ts"
 
-const cutNote = (cut: number): string =>
-  ` … [Runbooks cut the rest of this line: ${cut} characters]`
-
-const CUT_LINE_KEEPS = LIMITS.maxLogLineLength - cutNote(Number.MAX_SAFE_INTEGER).length
-
 /** At least this many, or `LIMITS.maxValues` for each field the forms hold, if more. */
 const VALUE_RENDERS_KEPT = 1_024
 
@@ -385,12 +375,6 @@ export interface TimedRender {
   readonly render: ValueRender
   readonly millis: number
   readonly tookTooLong: boolean
-}
-
-function logLine(at: DateTime.Utc, stream: LogLine["stream"], text: string, cut = 0): LogLine {
-  if (cut === 0 && text.length <= LIMITS.maxLogLineLength) return { stream, text, at }
-  const start = cutText(text, CUT_LINE_KEEPS)
-  return { stream, text: start + cutNote(cut + text.length - start.length), at }
 }
 const LOG_FLUSH_INTERVAL: Duration.Input = "250 millis"
 
@@ -455,16 +439,8 @@ type Trust =
   | { readonly _tag: "Untrusted" }
   | { readonly _tag: "Trusted"; readonly runner: Runner; readonly chosen: boolean }
 
-const lineChars = (line: LogLine) => JSON.stringify(line).length
-
 const encodeEnvelope = Schema.encodeSync(Schema.toCodecJson(EventEnvelope))
 const envelopeChars = (envelope: EventEnvelope) => JSON.stringify(encodeEnvelope(envelope)).length
-
-const RUN_LOG: WindowBounds<LogLine> = {
-  items: LIMITS.maxRunLogLines,
-  chars: LIMITS.maxRunLogChars,
-  charsOf: (line) => line.text.length,
-}
 
 const EVENT_LOG: WindowBounds<EventEnvelope> = {
   items: LIMITS.keptEvents,
@@ -543,8 +519,6 @@ export type RunState =
       readonly error: TaskError
       readonly kept: Option.Option<ReadonlyMap<string, Held<string>>>
     }
-
-type Running = Extract<RunState, { readonly _tag: "Running" }>
 
 export interface Run {
   readonly id: RunId
@@ -861,11 +835,6 @@ const taskInput = (
 type RunEnvBuilt = Pick<TaskInput, "env" | "envSources">
 
 type Notices = Arr.NonEmptyReadonlyArray<Notice>
-
-const pathNotReadNotice = ({ message }: PathNotRead): Notice => ({
-  heading: "The run used the PATH from before",
-  message,
-})
 
 interface Met {
   readonly question: QuestionWords
@@ -1891,9 +1860,6 @@ function runnableOf(written: BlockNode): Option.Option<Runnable> {
   })
 }
 
-const unlistedIf = (slot: Slot): { readonly unlisted?: true } =>
-  Option.exists(slot.runnable, ({ listsRepository }) => !listsRepository) ? { unlisted: true } : {}
-
 const sameOutput = (a: Held<string> | undefined, b: Held<string> | undefined): boolean =>
   a === undefined || b === undefined
     ? a === b
@@ -1910,16 +1876,6 @@ const sourceChanged = (had: ReadSource, now: ReadSource): boolean => {
   if (now instanceof Map) return !(had instanceof Map) || !sameOutputs(had, now)
   if (Array.isArray(now)) return !Array.isArray(had) || !sameEntered(had, now)
   return had instanceof Map || Array.isArray(had)
-}
-
-function taskErrorOf(cause: Cause.Cause<TaskError>): TaskError {
-  const error = Cause.findErrorOption(cause)
-  if (Option.isSome(error)) return error.value
-  if (Cause.hasInterruptsOnly(cause)) return new TaskCancelled({})
-  const defect = Cause.squash(cause)
-  return new TaskFailed({
-    message: `The block stopped with an unexpected error: ${defect instanceof Error ? defect.message : String(defect)}`,
-  })
 }
 
 const comparableLinked = (linked: Linked<Held<FieldValue>> | undefined) => {
@@ -1985,30 +1941,6 @@ const planIsRead = (ran: Exit.Exit<unknown, TaskError>): boolean =>
     Cause.findErrorOption(ran.cause),
     (error) => error._tag === "TaskFailed" || error._tag === "TaskTimedOut",
   )
-
-function keptFindings(
-  block: TaskOf<AnyBlock>,
-  findings: unknown,
-): Result.Result<Schema.Json, string> {
-  const schema = block.findings
-  if (schema === undefined)
-    return Result.fail(
-      "Runbooks did not keep what the run found: its block declares no findings. This is a bug in Runbooks, not in the runbook.",
-    )
-  const encoded = Result.flatMap(Schema.encodeUnknownResult(schema)(findings), (json) =>
-    Schema.decodeUnknownResult(Schema.Json)(json),
-  )
-  if (Result.isFailure(encoded))
-    return Result.fail(
-      `Runbooks did not keep what the run found: its block could not encode it (${encoded.failure.message.replace(/\s+/g, " ")}). This is a bug in Runbooks, not in the runbook.`,
-    )
-  const chars = JSON.stringify(encoded.success).length
-  return chars > LIMITS.maxFindingsChars
-    ? Result.fail(
-        `Runbooks did not keep what the run found for the block's view: it is ${chars} characters as JSON, over the limit of ${LIMITS.maxFindingsChars}.`,
-      )
-    : Result.succeed(encoded.success)
-}
 
 function restoredFindings(slot: Slot, saved: Schema.Json | undefined): Schema.Json | undefined {
   if (saved === undefined || Option.isNone(slot.runnable)) return undefined
@@ -5146,15 +5078,18 @@ const openSession = Effect.fnUntraced(function* (
 
   const { wroteAt, setWritten, turnSeed, isCurrent, holderOf, postNotice, clearNotices } =
     makeRunRecords({ runbook, records, recordAt, runAt })
-  const suggestions = makeSuggestions(scope)
-
-  const sayPathNotRead = (run: Run, why: PathNotRead) =>
-    update((emit, at) => {
-      if (run.state._tag !== "Running") return
-      run.log.push([logLine(at, "stderr", `${why.message} The run used the PATH from before.`)])
-      const holder = holderOf(run)
-      if (holder !== undefined) postNotice(holder, pathNotReadNotice(why), emit)
+  const { flush, logRestored, sayPathNotRead, record, recordWrote, recordCopied, finish } =
+    makeRunEvents({
+      runAt,
+      update,
+      updateRunning,
+      finishBy,
+      repositoryRunOf,
+      isCurrent,
+      holderOf,
+      postNotice,
     })
+  const suggestions = makeSuggestions(scope)
 
   const checkRun = (run: Run, runner: Runner, env: RunEnv) =>
     Effect.gen(function* () {
@@ -5593,194 +5528,6 @@ const openSession = Effect.fnUntraced(function* (
       : Effect.flatMap(options.instructionMode, (on) =>
           on ? Effect.fail(new InstructionModeOn({ command: request._tag })) : Effect.void,
         )
-
-  /** Logs the run's lines not yet sent. */
-  const flush = (run: Run, emit: (event: EngineEvent) => void) => {
-    const start = Math.max(run.flushed, run.log.start())
-    const lines = run.log.slice(start)
-    run.flushed = run.log.end()
-    if (!isCurrent(run)) return
-    for (const [at, batch] of batches(lines, lineChars, LIMITS.maxLogBatchChars))
-      emit({ _tag: "LogLines", block: run.slot.id, run: run.id, offset: start + at, lines: batch })
-  }
-
-  const logRestored = (slot: Slot, emit: (event: EngineEvent) => void) => {
-    const run = runAt(slot.index)
-    if (run === undefined) return
-    flush(run, emit)
-    if (run.state._tag === "Done")
-      emit({ _tag: "OutputsPublished", block: slot.id, outputs: outputsView(run.state.outputs) })
-  }
-
-  const holdOutput = (
-    state: Running,
-    runnable: Runnable,
-    key: string,
-    value: string,
-    marked: boolean,
-    lines: LogLine[],
-    at: DateTime.Utc,
-  ) => {
-    const decl = Object.hasOwn(runnable.outputs, key) ? runnable.outputs[key] : undefined
-    if (decl === undefined)
-      lines.push(
-        logLine(at, "stderr", `Output "${said(key)}" was dropped: the block does not declare it.`),
-      )
-    else state.outputs.set(key, hold(decl.sensitive || marked, value))
-  }
-
-  const recordWrote = (run: Run, runnable: Runnable, wrote: RunWrote) =>
-    update((_, at) => {
-      const state = run.state
-      if (state._tag !== "Running") return
-      const lines: LogLine[] = []
-      for (const [key, { value, marked }] of wrote.outputs)
-        holdOutput(state, runnable, key, Redacted.value(value), marked, lines, at)
-      for (const [name, value] of wrote.env) state.env.set(name, value)
-      run.log.push(lines)
-    })
-
-  const leaveRepositoryOn = (run: Run, branch: string) =>
-    update(() => {
-      const owner = repositoryRunOf(run.slot)
-      if (run.state._tag !== "Running" || owner?.state._tag !== "Done") return
-      if (Option.isSome(owner.state.repository))
-        owner.state = { ...owner.state, checkedOut: Option.some(branch) }
-    })
-
-  const record = (
-    run: Run,
-    runnable: Runnable,
-    batch: ReadonlyArray<TaskEvent<string, unknown>>,
-  ) => {
-    const left = Arr.findLast(batch, (event) =>
-      event._tag === "CheckedOut" ? Option.some(event.branch) : Option.none(),
-    )
-    return Effect.andThen(
-      recordRunning(run, runnable, batch),
-      runnable.node.block.repository === undefined && Option.isSome(left)
-        ? leaveRepositoryOn(run, left.value)
-        : Effect.void,
-    )
-  }
-
-  const recordRunning = (
-    run: Run,
-    runnable: Runnable,
-    batch: ReadonlyArray<TaskEvent<string, unknown>>,
-  ) =>
-    updateRunning((emit, at) => {
-      const state = run.state
-      if (state._tag !== "Running") return
-      const lines: LogLine[] = []
-      const files: FileChange[] = []
-      for (const event of batch) {
-        switch (event._tag) {
-          case "Log":
-            lines.push(logLine(at, event.stream, event.line, event.cut))
-            break
-          case "Output":
-            holdOutput(state, runnable, event.key, event.value, false, lines, at)
-            break
-          case "File":
-            files.push({ path: event.path, change: event.change })
-            break
-          case "Warning":
-            state.warned = true
-            lines.push(logLine(at, "stderr", event.message))
-            break
-          case "ExitWarning":
-            state.warned = true
-            state.exitCode = event.exitCode
-            break
-          case "Findings": {
-            const kept = keptFindings(runnable.node.block, event.findings)
-            run.findings = Result.getOrUndefined(kept)
-            if (Result.isFailure(kept)) lines.push(logLine(at, "stderr", kept.failure))
-            break
-          }
-          case "CheckedOut":
-            if (runnable.node.block.repository !== undefined)
-              state.branch = Option.some(event.branch)
-            break
-        }
-      }
-      run.log.push(lines)
-      touched(run, files, emit)
-    })
-
-  const touched = (
-    run: Run,
-    changes: ReadonlyArray<FileChange>,
-    emit: (event: EngineEvent) => void,
-  ) => {
-    const listed = changes.filter(({ path: file, change }) => {
-      if (!run.files.has(file) && run.files.size >= LIMITS.maxRunFiles) {
-        run.filesTruncated = true
-        return false
-      }
-      run.files.set(file, change)
-      return true
-    })
-    if (listed.length > 0 && isCurrent(run))
-      emit({ _tag: "FilesChanged", block: run.slot.id, files: listed })
-  }
-
-  const recordCopied = (run: Run, { changes, truncated, links }: Copied) =>
-    update((emit, at) => {
-      if (run.state._tag !== "Running") return
-      if (truncated) run.filesTruncated = true
-      run.log.push(
-        links.map((link) =>
-          logLine(
-            at,
-            "stderr",
-            `Runbooks did not copy ${saidPath(link)} from $GENERATED_FILES: it is a symbolic link.`,
-          ),
-        ),
-      )
-      touched(run, changes, emit)
-    })
-
-  const finish = (run: Run, exit: Exit.Exit<void, TaskError>) =>
-    update((emit, at) => {
-      const state = run.state
-      if (state._tag !== "Running") return
-      flush(run, emit)
-      if (Exit.isSuccess(exit)) {
-        const outcome = state.warned ? "warning" : "success"
-        if (finishesSessionWith(outcome)) finishBy(run.slot, at)
-        run.state = {
-          _tag: "Done",
-          outcome,
-          ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
-          outputs: state.outputs,
-          env: state.env,
-          repository: Option.map(state.repository, (folder) => ({
-            block: run.slot.id,
-            path: folder,
-            remoteUrl: Option.none(),
-            branch: state.branch,
-            ...unlistedIf(run.slot),
-          })),
-          checkedOut: Option.none(),
-        }
-        run.fromEarlierRun = false
-        if (isCurrent(run))
-          emit({
-            _tag: "OutputsPublished",
-            block: run.slot.id,
-            outputs: outputsView(state.outputs),
-          })
-      } else {
-        const error = taskErrorOf(exit.cause)
-        const kept = error._tag === "TaskCancelled" ? state.kept : Option.none()
-        run.state = { _tag: "Failed", error, kept }
-        run.fromEarlierRun &&= Option.isSome(kept)
-        if (Option.isSome(kept) && isCurrent(run))
-          emit({ _tag: "OutputsPublished", block: run.slot.id, outputs: outputsView(kept.value) })
-      }
-    }, run.origin)
 
   const envSourcesFor = (
     slot: Slot,
