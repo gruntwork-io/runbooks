@@ -243,10 +243,7 @@ import {
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
 import { makeNextFiles } from "./sessionNextFiles.ts"
-import { makeRereading } from "./sessionReload/read.ts"
-import { makeTaking } from "./sessionReload/take.ts"
-import { makeHeldReload } from "./sessionReload/held.ts"
-import { makeNamedFiles } from "./sessionReload/namedFiles.ts"
+import { makeReload } from "./sessionReload.ts"
 import { giveTimeAgain, NEW, reloadedRecord } from "./sessionReload/records.ts"
 import { makeRequests } from "./sessionRequests.ts"
 import { makeRuns } from "./sessionRuns.ts"
@@ -3926,32 +3923,20 @@ const openSession = Effect.fnUntraced(function* (
   const { runBlock, acceptNextFiles, cancelBlock, resetBlock, actOnCredential } = sessionRequests
   const { resolveApproval, denyApprovals } = sessionRequests
 
-  const { disk, pathsOf, filesNamedBy, refreshOnDisk } = makeNamedFiles({ runbook, recordAt })
-
-  const {
-    runningIds,
-    heldChanges,
-    reloadHoldNow,
-    setReloadHold,
-    refusedAsMissing,
-    refusedFiles,
-    dropRefusalsIn,
-    refusedUnread,
-    see,
-    isGone,
-    lastReadNow,
-    noteRead,
-    noteUnwatched,
-    runbookOnDiskChanges,
-    reloadView,
-  } = makeHeldReload({ options, runbook, inOnePass, statusOf })
-
-  const { documentsTaken, isReloading, takeDocument, askedByPerson } = makeTaking({
+  const sessionReload = makeReload({
     ...sessionReads,
+    unkeep,
+    withdrawAtReload,
+    options,
+    lock,
+    diskReads,
+    closing,
+    notClosing,
     runbook,
     setRunbook,
     copyAfter,
     readNext,
+    byId,
     records,
     recordAt,
     runAt,
@@ -3959,8 +3944,6 @@ const openSession = Effect.fnUntraced(function* (
     credentials,
     store,
     saving,
-    unkeep,
-    withdrawAtReload,
     trustState,
     trustAfterReload,
     viewDataAskOf,
@@ -3968,40 +3951,10 @@ const openSession = Effect.fnUntraced(function* (
     update,
     changed,
     tally,
-    disk,
-    refreshOnDisk,
-    runningIds,
   })
-
-  const { letThrough, fromDisk, reloadFiles } = makeRereading({
-    options,
-    lock,
-    diskReads,
-    closing,
-    notClosing,
-    runbook,
-    byId,
-    recordAt,
-    update,
-    disk,
-    pathsOf,
-    filesNamedBy,
-    refreshOnDisk,
-    runningIds,
-    takeDocument,
-    askedByPerson,
-    reloadHoldNow,
-    setReloadHold,
-    refusedAsMissing,
-    refusedFiles,
-    dropRefusalsIn,
-    refusedUnread,
-    see,
-    isGone,
-    lastReadNow,
-    noteRead,
-    noteUnwatched,
-  })
+  const { heldChanges, runbookOnDiskChanges, reloadView, documentsTaken, isReloading } =
+    sessionReload
+  const { letThrough, fromDisk, reloadFiles } = sessionReload
 
   const session: Session = {
     id,

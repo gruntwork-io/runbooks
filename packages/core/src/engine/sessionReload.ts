@@ -27,6 +27,10 @@ import type {
 import type { SessionNextFiles } from "./sessionNextFiles.ts"
 import type { SessionReads } from "./sessionReads.ts"
 import type { SessionRequests } from "./sessionRequests.ts"
+import { type HeldReload, makeHeldReload } from "./sessionReload/held.ts"
+import { makeNamedFiles } from "./sessionReload/namedFiles.ts"
+import { makeRereading, type Rereading } from "./sessionReload/read.ts"
+import { makeTaking, type Taking } from "./sessionReload/take.ts"
 
 export interface ReloadHost
   extends
@@ -74,4 +78,18 @@ export interface ReloadHost
   readonly update: <A>(change: (emit: (event: EngineEvent) => void) => A) => Effect.Effect<A>
   readonly changed: PubSub.PubSub<void>
   readonly tally: Pick<SessionWorkShape, "reloaded">
+}
+
+export interface SessionReload
+  extends
+    Pick<HeldReload, "heldChanges" | "runbookOnDiskChanges" | "reloadView">,
+    Pick<Taking, "documentsTaken" | "isReloading">,
+    Rereading {}
+
+export const makeReload = (host: ReloadHost): SessionReload => {
+  const named = makeNamedFiles(host)
+  const held = makeHeldReload(host)
+  const taking = makeTaking({ ...host, ...named, ...held })
+  const rereading = makeRereading({ ...host, ...named, ...held, ...taking })
+  return { ...held, ...taking, ...rereading }
 }
