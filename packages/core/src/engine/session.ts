@@ -321,6 +321,7 @@ import {
   renderKey,
   sameKeeps,
   wasCut,
+  withoutPerson,
   writesBeyond,
   type Written,
   writtenIn,
@@ -536,7 +537,7 @@ export interface Accepts {
   readonly only?: ReadonlySet<string>
 }
 
-interface ReadsChanged {
+export interface ReadsChanged {
   readonly seen: string
   readonly sources: ReadonlyArray<ReadSource>
   readonly repository: string | undefined
@@ -651,11 +652,6 @@ type Before =
       readonly record: BlockRecord
       readonly stays: boolean
     }
-
-const withoutPerson = (changed: ReadsChanged | undefined): ReadsChanged | undefined =>
-  changed?.by.has("person") === true
-    ? { ...changed, by: new Set([...changed.by].filter((by) => by !== "person")) }
-    : changed
 
 const keptForm = ({ now, start, submit }: BlockForm, fresh: Form): BlockForm => {
   if (samePrefills(start, fresh)) return { now, start: fresh, submit }
