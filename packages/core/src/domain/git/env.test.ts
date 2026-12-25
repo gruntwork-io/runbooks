@@ -954,6 +954,7 @@ describe("gitSpawnEnv's repository", () => {
     "GIT_SHALLOW_FILE",
     "GIT_NAMESPACE",
     "GIT_REFERENCE_BACKEND",
+    "GIT_QUARANTINE_PATH",
   ])("leaves %s out, so the folder git runs in is the repository it works in", (name) => {
     expect(
       Object.keys(gitSpawnEnv({ PATH: "/usr/bin", [name]: "/elsewhere" }, "linux")),

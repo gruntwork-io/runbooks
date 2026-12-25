@@ -25,6 +25,29 @@ describe("scriptEnvironment", () => {
       expect(copy).not.toBe(env)
     })
 
+  it("leaves out what names the repository of the hook that started Runbooks, and keeps the config a person hands git", () => {
+    const config = {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "http.proxy",
+      GIT_CONFIG_VALUE_0: "http://proxy.example.com",
+      GIT_CONFIG_PARAMETERS: "'http.sslverify'='true'",
+      GIT_CONFIG_GLOBAL: "/home/me/.gitconfig",
+      GIT_SSL_CAINFO: "/etc/corp.pem",
+    }
+    const env: NodeJS.ProcessEnv = {
+      PATH: "/bin",
+      GIT_DIR: "/theirs/.git",
+      GIT_INDEX_FILE: "/theirs/.git/index.lock",
+      GIT_WORK_TREE: ".",
+      GIT_PREFIX: "",
+      GIT_QUARANTINE_PATH: "/theirs/.git/objects/incoming",
+      ...config,
+    }
+    const given = { ...env }
+    expect(scriptEnvironment("linux", env)).toEqual({ PATH: "/bin", ...config })
+    expect(env).toEqual(given)
+  })
+
   it("copies a variable named `__proto__`", () => {
     const env: NodeJS.ProcessEnv = Object.fromEntries([["__proto__", "theirs"]])
     expect(Object.entries(scriptEnvironment("linux", env))).toEqual([["__proto__", "theirs"]])

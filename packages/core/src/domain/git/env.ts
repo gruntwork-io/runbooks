@@ -43,11 +43,10 @@ const withSshOptions = (command: string) => {
   }
 }
 
-/** `git rev-parse --local-env-vars`, less GIT_CONFIG_COUNT, whose entries the guards follow, and with GIT_NAMESPACE and GIT_REFERENCE_BACKEND. */
-const REPOSITORY_VARIABLES = [
+/** What names the repository git works on: `git rev-parse --local-env-vars`, less the config a person can hand on (GIT_CONFIG_COUNT and GIT_CONFIG_PARAMETERS), and with GIT_NAMESPACE, GIT_REFERENCE_BACKEND and a pre-receive hook's GIT_QUARANTINE_PATH. */
+export const REPOSITORY_VARIABLES: ReadonlySet<string> = new Set([
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_CONFIG",
-  "GIT_CONFIG_PARAMETERS",
   "GIT_OBJECT_DIRECTORY",
   "GIT_DIR",
   "GIT_WORK_TREE",
@@ -61,7 +60,8 @@ const REPOSITORY_VARIABLES = [
   "GIT_COMMON_DIR",
   "GIT_NAMESPACE",
   "GIT_REFERENCE_BACKEND",
-] as const
+  "GIT_QUARANTINE_PATH",
+])
 
 const withAbsolutePath = (env: Record<string, string | undefined>, platform: NodeJS.Platform) => {
   const names = Object.keys(env).filter((key) => isPathName(key, platform))
@@ -94,6 +94,8 @@ export const gitSpawnEnv = (
     GIT_PROXY_COMMAND: "",
   }
   for (const name of REPOSITORY_VARIABLES) delete env[name]
+  // Its config would come after the guards. GIT_CONFIG_COUNT's comes before them.
+  delete env.GIT_CONFIG_PARAMETERS
   // git runs its own programs from GIT_EXEC_PATH: a value the parent set may not match the git whose version was checked.
   delete env.GIT_EXEC_PATH
   withAbsolutePath(env, platform)

@@ -1,0 +1,20 @@
+# A repository named by GIT_DIR
+
+git gives a hook `GIT_DIR`, the repository it works on, and a git the hook starts works on that one, whatever folder it is in. `packages/cli/src/main.test.ts` starts `runbooks test` with one set: no script here gets it.
+
+<Command
+  id="started"
+  outputs={["git_dir"]}
+  command={`echo "git_dir=$(printenv GIT_DIR || echo none)" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+`names` names a repository to the blocks that take its variables, and `after` gets it.
+
+<Command id="names" command={`echo "GIT_DIR=/block/.git" >> "$RUNBOOK_ENV"`} />
+
+<Command
+  id="after"
+  envFrom={["names"]}
+  outputs={["git_dir"]}
+  command={`echo "git_dir=$(printenv GIT_DIR || echo none)" >> "$RUNBOOK_OUTPUT"`}
+/>

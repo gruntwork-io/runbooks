@@ -1,0 +1,13 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+tests:
+  - name: git-dir
+    steps:
+      - block: started
+        assertions:
+          - { type: output_equals, block: started, output: git_dir, value: none }
+      - block: names
+      - block: after
+        assertions:
+          - { type: output_equals, block: after, output: git_dir, value: /block/.git }

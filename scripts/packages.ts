@@ -131,6 +131,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "domain/boilerplate/dependencies",
         "domain/boilerplate/nameLookups",
         "domain/boilerplate/redactedUrl",
+        "domain/git/env",
         "domain/git/gitCliClient",
         "domain/git/github-host",
         "domain/git/github-name",
