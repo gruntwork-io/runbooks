@@ -1592,13 +1592,27 @@ tests:
   it("fails a credential step when no credential provider opens", async () => {
     runbook(
       '# Git\n\n<GitLogin id="git" />\n',
-      "version: 1\ntests:\n  - name: signs in\n  - name: fails\n    steps:\n      - block: git\n        expect: fail\n",
+      [
+        "version: 1",
+        "tests:",
+        "  - name: signs in",
+        "  - name: fails",
+        "    steps:",
+        "      - block: git",
+        "        expect: fail",
+        "  - name: skips",
+        "    steps:",
+        "      - block: git",
+        "        expect: skip",
+      ].join("\n"),
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"])
     expect(code).toBe(1)
-    const [signsIn, fails] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    const [signsIn, fails, skips] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
     expect(signsIn!.outcome).toBe("failed")
     expect(fails!.outcome).toBe("passed")
+    expect(skips!.outcome).toBe("failed")
+    expect(skips!.steps).toMatchObject([{ block: "git", actual: "fail", passed: false }])
   })
 
   it("signs a credential block in with the providers it is given: confirms a login it finds, and skips one with none", async () => {

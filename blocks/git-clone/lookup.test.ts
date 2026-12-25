@@ -203,10 +203,15 @@ describe("GitClone's lookup, for the GitHub browser", () => {
     )
   })
 
-  it("lists the organizations by name, and the repositories of one with the HTTPS URL to clone each from", async () => {
+  it("says the forge and host its credential is for, and lists the organizations by name, and the repositories of one with the HTTPS URL to clone each from", async () => {
     await withLookups({ github }, ({ ask, signIn }) =>
       Effect.gen(function* () {
         yield* signIn("ghe")
+        expect(yield* ask("clone-ghe", { _tag: "Source" })).toEqual({
+          _tag: "Forge",
+          forge: "github",
+          host: "git.acme.dev",
+        })
         expect(yield* ask("clone-ghe", { _tag: "Owners" })).toEqual({
           _tag: "Owners",
           owners: [
