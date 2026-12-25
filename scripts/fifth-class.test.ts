@@ -70,7 +70,7 @@ const CHOICES = [
   ["packages/core/src/engine/session.ts", "drawsOwnDescription"],
   ["packages/core/src/engine/sessionReads/forms.ts", "formReaderOf"],
   ["packages/core/src/engine/sessionReads/forms.ts", "submittedOrLive"],
-  ["packages/core/src/engine/session.ts", "heldByInputs"],
+  ["packages/core/src/engine/sessionReads/inputs.ts", "heldByInputs"],
   ["packages/core/src/engine/session.ts", "showingOf"],
   ["packages/core/src/engine/session.ts", "filledProps"],
   ["packages/core/src/engine/session.ts", "statusOf"],
