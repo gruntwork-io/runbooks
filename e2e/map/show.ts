@@ -2,16 +2,23 @@ import { type Entry, inWords, type Seen } from "./entry.ts"
 import { FEATURES } from "./features.ts"
 import { reload } from "./reload.entry.ts"
 import { reloadReading } from "./reload.reading.ts"
+import { trust } from "./trust.entry.ts"
+import { trustReading } from "./trust.reading.ts"
 import { paired, type Walk } from "./walk.ts"
 
 /** Every walk: what is played and printed. */
-export const WALKS: ReadonlyArray<Walk> = [paired(reload, reloadReading)]
+export const WALKS: ReadonlyArray<Walk> = [
+  paired(trust, trustReading),
+  paired(reload, reloadReading),
+]
 
 export const ENTRIES: ReadonlyArray<Entry<Seen>> = WALKS.map(({ entry }) => entry)
 
 const cell = (text: string) => text.replaceAll("|", "\\|")
+const short = (text: string) =>
+  text.length > 120 ? `${text.slice(0, 20)}…${text.slice(-20)}` : text
 const shown = (value: unknown) =>
-  Array.isArray(value) ? value.join(", ") || "none" : String(value)
+  Array.isArray(value) ? value.map(String).map(short).join(", ") || "none" : String(value)
 
 const told = (look: Partial<Seen>) =>
   Object.entries(look)
