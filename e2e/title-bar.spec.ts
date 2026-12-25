@@ -182,6 +182,7 @@ test.describe("the window's title bar", () => {
     const banner = page.getByRole("banner")
     await expect(menuOf(page)).toBeVisible()
     await expect(banner.getByTestId("runbook-name")).toBeVisible()
+    await expect(banner.getByText("Menu", { exact: true })).toBeVisible()
 
     await zoom(app, 1.6)
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThan(768)

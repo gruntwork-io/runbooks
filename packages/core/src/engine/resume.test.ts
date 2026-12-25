@@ -2616,7 +2616,7 @@ describe("the saved sessions", () => {
   })
 
   it("starts the open session's runbook over in a new session, in its place, keeping the old one saved", async () => {
-    const on = machine(FORM)
+    const on = machine(FORM.replace("  type: string", "  type: string\n  default: us-east-1"))
     const found = await start(
       on,
       Effect.gen(function* () {
@@ -2635,7 +2635,10 @@ describe("the saved sessions", () => {
     expect(found.fresh.name).not.toBe(found.old.name)
     expect(found.fresh.trust.trusted).toBe(false)
     expect(found.fresh.resumed).toBeUndefined()
-    expect(valuesOf(asForm(found.form).fields).region).toBeUndefined()
+    expect(valuesOf(asForm(found.form).fields).region).toEqual({
+      _tag: "Shown",
+      value: "us-east-1",
+    })
     expect(found.open.map(({ session }) => session)).toEqual([found.fresh.session])
     expect(
       on.database
