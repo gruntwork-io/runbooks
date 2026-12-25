@@ -38,7 +38,11 @@ import {
   type VariablesToken,
   variablesTokens,
 } from "@runbooks/core/domain/git/token-host"
-import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
+import {
+  addressWithoutCredentials,
+  gitCredentialUsername,
+  stripUrlCredentials,
+} from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import {
@@ -881,8 +885,13 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
         `${namedPath(source)} isn't a checkout of ${shown}: ${found}. Adopt a checkout of the repository Git URL names, or empty Adopt Checkout to clone from Git URL.`,
       )
     }
+    const kept = addressWithoutCredentials(named.url)
+    if (kept === undefined)
+      return yield* failed(
+        `Runbooks can't adopt ${namedPath(source)}: the address of ${quoted(named.name, undefined)} is a short ssh address with no user and has a # or ? in it, so Runbooks can't take out of it what may be a secret. Write that address with its user, such as git@host:org/repo, or empty Adopt Checkout to clone from Git URL.`,
+      )
     return {
-      origin: { name: named.name, url: stripUrlCredentials(named.url) },
+      origin: { name: named.name, url: kept },
       changes: yield* changedFiles(source, env),
     }
   })

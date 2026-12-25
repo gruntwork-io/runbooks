@@ -113,6 +113,7 @@ describe("stripUrlCredentials", () => {
     ["a password and another scheme's one slash", "ftp:/me:pw@github.com/o/r.git"],
     ["a fragment on a short address", "github.com:o/r.git#x"],
     ["a query on a short address", "github.com:o/r.git?x"],
+    ["a fragment that is a short address's whole path", "myalias:#x/o/r"],
   ])("shows nothing that reads as another host or path: %s", (_, url) => {
     expect(stripUrlCredentials(url)).toBe("[REDACTED]")
   })

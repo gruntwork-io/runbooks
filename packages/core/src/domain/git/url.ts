@@ -29,14 +29,15 @@ function withoutCredentials(url: string): string {
   return parsed.toString()
 }
 
-/** git reads what is taken out, so what is left is shown only when it reads as the same host and path. */
-export function stripUrlCredentials(url: string): string {
-  const shown = withoutCredentials(url)
-  const read = parseGitRemoteUrl(shown)
-  if (read === undefined) return shown
-  const written = parseGitRemoteUrl(url)
-  return written?.host === read.host && written.path === read.path ? shown : "[REDACTED]"
+/** git reads what is taken out, so what is left is kept only when it reads as the same host and path. */
+export function addressWithoutCredentials(url: string): string | undefined {
+  const left = withoutCredentials(url)
+  const [read, written] = [parseGitRemoteUrl(left), parseGitRemoteUrl(url)]
+  return read?.host === written?.host && read?.path === written?.path ? left : undefined
 }
+
+export const stripUrlCredentials = (url: string): string =>
+  addressWithoutCredentials(url) ?? "[REDACTED]"
 
 export function isHttpRemoteUrl(url: string): boolean {
   try {

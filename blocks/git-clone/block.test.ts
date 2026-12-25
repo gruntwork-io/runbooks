@@ -2013,7 +2013,9 @@ describe("a clone", () => {
         }),
       { ...REMOTE, unreadableConfig: true },
     )
-    expect(messageOf(ended)).toStartWith("Runbooks gave git no token: it can't read your git config")
+    expect(messageOf(ended)).toStartWith(
+      "Runbooks gave git no token: it can't read your git config",
+    )
     expect(kept).toBe("old")
   })
 
@@ -4151,6 +4153,19 @@ describe("adopting a checkout", () => {
       "git@github.com:acme/infra.git",
       "https://github.com/acme/infra",
     ])
+  })
+
+  it("refuses a checkout whose remote's address can't be kept as it reads, and points no clone's origin anywhere", async () => {
+    const url = "git@myalias:org/repo#1"
+    const [[end], spawns] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${url}" />`,
+      (s) => Effect.all([adopt(s), Effect.sync(() => s.spawns.map((g) => g.args))]),
+      adoptable({ remotes: { origin: "myalias:org/repo#1" } }),
+    )
+    expect(messageOf(end)).toBe(
+      `Runbooks can't adopt ${MINE}: the address of origin is a short ssh address with no user and has a # or ? in it, so Runbooks can't take out of it what may be a secret. Write that address with its user, such as git@host:org/repo, or empty Adopt Checkout to clone from Git URL.`,
+    )
+    expect(spawns.filter((args) => args.includes("set-url") || args[0] === "clone")).toEqual([])
   })
 
   it("refuses a checkout whose links it can't follow, naming the system's reason as a message names a path", async () => {
