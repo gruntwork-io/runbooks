@@ -2253,7 +2253,7 @@ describe(".oxlintrc.json", () => {
         ...refused,
         "packages/app-renderer/src/testDom.ts",
         "packages/app-renderer/src/x.test.tsx",
-        "packages/ui/src/test-utils/test-dom.test.ts",
+        "packages/ui/src/list-place.test.ts",
       ].map((file) => [file, code]),
     )
     expect(brief(reported("eslint(no-restricted-imports)", files))).toEqual(

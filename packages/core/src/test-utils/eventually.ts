@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 
 export const POLL_MILLIS = 1
-export const MOST_POLLS = 2_000
+const MOST_POLLS = 2_000
 
 export function eventually<A, B extends A, E, R>(
   get: Effect.Effect<A, E, R>,
