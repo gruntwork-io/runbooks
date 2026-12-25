@@ -10,7 +10,14 @@ export const Blocker = Schema.Union([
     block: BlockId,
     runsAlone: Schema.Literals(["running", "waiting"]),
   }),
-  Schema.TaggedStruct("TargetUnreachable", { block: BlockId, role: Schema.String }),
+  Schema.TaggedStruct("TargetUnreachable", {
+    block: BlockId,
+    role: Schema.String,
+    label: Schema.optionalKey(Schema.String),
+    noun: Schema.optionalKey(Schema.String),
+    why: Schema.optionalKey(Schema.String),
+    message: Schema.optionalKey(Schema.String),
+  }),
 ]).annotate({ identifier: "Blocker" })
 export type Blocker = typeof Blocker.Type
 

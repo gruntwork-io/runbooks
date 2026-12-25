@@ -112,6 +112,7 @@ export { emptyValueOf, PathKind } from "@runbooks/blocks-core/form"
 
 export {
   approvalOf,
+  canRunOf,
   credentialOf,
   drawsChildrenWithErrors,
   fieldsOf,

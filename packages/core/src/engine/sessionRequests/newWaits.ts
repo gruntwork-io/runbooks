@@ -19,7 +19,7 @@ interface NewWaitsHost
   extends
     Pick<RequestsHost, "lock" | "runbook" | "documentsTaken" | "records" | "rendersEnd">,
     Pick<RequestsHost, "readingAs" | "stillRendering" | "unsubmittedReadBy" | "notReady">,
-    Pick<RequestsHost, "blockersOf" | "formsReadThrough">,
+    Pick<RequestsHost, "blockersOf" | "formsReadThrough" | "asRefused">,
     Pick<Waits, "waitingRuns" | "isLive" | "isStopped" | "isSecondRun" | "lostRefusal">,
     Pick<Waits, "targetChecks" | "beginCheck" | "release">,
     Pick<Presses, "readsRendering" | "runPressOf" | "submitPressOf"> {}
@@ -37,7 +37,7 @@ export interface NewWaits {
 
 export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
   const { lock, runbook, documentsTaken, records, rendersEnd, readingAs, stillRendering } = host
-  const { unsubmittedReadBy, notReady, blockersOf, formsReadThrough } = host
+  const { unsubmittedReadBy, notReady, blockersOf, formsReadThrough, asRefused } = host
   const { waitingRuns, isLive, isStopped, isSecondRun, lostRefusal, targetChecks } = host
   const { beginCheck, release, readsRendering, runPressOf, submitPressOf } = host
 
@@ -156,7 +156,10 @@ export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
             renderRefusal:
               late === undefined
                 ? undefined
-                : (notReady(slot, origin === "agent" ? blockersOf(slot) : undefined) ?? late),
+                : asRefused(
+                    slot,
+                    notReady(slot, origin === "agent" ? blockersOf(slot) : undefined) ?? late,
+                  ),
           }
         }
         const wait: WaitingRun = {

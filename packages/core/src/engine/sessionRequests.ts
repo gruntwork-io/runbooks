@@ -51,6 +51,7 @@ export interface RequestsHost
       | "reviewFor"
       | "blockersOf"
       | "usersRunning"
+      | "asRefused"
       | "waitsOf"
       | "notReady"
       | "statusOf"

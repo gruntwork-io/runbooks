@@ -40,7 +40,7 @@ interface RefusalsHost
     Pick<RequestsHost, "documentsTaken" | "records" | "credentials" | "canRunAs">,
     Pick<RequestsHost, "readMissing" | "inOnePass" | "readingAs" | "formSourcesOf">,
     Pick<RequestsHost, "stillRendering" | "unsubmittedReadBy" | "unsubmittedFor" | "reviewFor">,
-    Pick<RequestsHost, "blockersOf" | "usersRunning" | "waitsOf">,
+    Pick<RequestsHost, "blockersOf" | "usersRunning" | "waitsOf" | "asRefused">,
     Pick<Presses, "submittedForms" | "readsKeyOf" | "usesKeyOf"> {}
 
 export interface Refusals {
@@ -70,7 +70,7 @@ export const makeRefusals = (host: RefusalsHost): Refusals => {
   const { documentsTaken, records, credentials, readMissing, canRunAs } = host
   const { inOnePass, readingAs, formSourcesOf, stillRendering } = host
   const { unsubmittedReadBy, unsubmittedFor, reviewFor, blockersOf, usersRunning } = host
-  const { waitsOf, submittedForms, readsKeyOf, usesKeyOf } = host
+  const { waitsOf, asRefused, submittedForms, readsKeyOf, usesKeyOf } = host
 
   const overwritesEdit = (kept: KeptRender): boolean => kept.read.edited.length > 0
 
@@ -89,7 +89,7 @@ export const makeRefusals = (host: RefusalsHost): Refusals => {
     if (wait?.second) return { _tag: "AlreadyRunning" }
     const by = origin === "agent" ? blockersOf(slot) : waitsOf(slot, pressed)
     return (
-      refusalOf(inOnePass(() => canRunAs(slot, { by }))) ??
+      asRefused(slot, refusalOf(inOnePass(() => canRunAs(slot, { by })))) ??
       stillRendering(slot) ??
       unsubmittedFor(slot, origin, pressed) ??
       reviewFor(slot, origin) ??

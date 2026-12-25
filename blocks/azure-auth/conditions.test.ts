@@ -204,7 +204,14 @@ describe("a task that needs a tenant role whose id reads an input, with the sign
     )
     expect(status).toEqual({
       _tag: "Blocked",
-      by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "billing" }],
+      by: [
+        {
+          _tag: "TargetUnreachable",
+          block: blockId("azure"),
+          role: "billing",
+          noun: "tenant",
+        },
+      ],
     })
   })
 })

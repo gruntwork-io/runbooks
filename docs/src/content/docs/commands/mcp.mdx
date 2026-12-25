@@ -168,6 +168,8 @@ A task in `get_session` and `get_block`, and a form that isn't written inside a 
 | `Hidden` | Is a task that a condition hides (`hiddenBy`). |
 | `Misconfigured` | Has a configuration error. |
 
+Where `Blocked` names a target that can't be reached (`TargetUnreachable`), it has the sign-in's `block` and the `role`, and, where there is something to say, its `label`, the `noun` the sign-in calls a target, and `why`. A `status` and `canRun` have these; a refusal also has the provider's `message`.
+
 A press is refused with the same reason, and `Running` and `Starting` with `AlreadyRunning`. While a value renders, a press waits for it. `canRun` leaves out [instruction mode](/intro/instruction-mode/), which refuses every run. An agent's `run_block` can be refused for more: `Blocked` by a form nobody has submitted, `NeedsReview` for values the agent hasn't confirmed, `OutputChanged` where it would write over a file that changed and the person isn't asked first, and `OpenedByAgent` in a session an agent opened, while the person is asked before an agent's run. Where a form has changes nobody submitted, the agent's reason can differ from `canRun`'s.
 
 A form or a task in `get_session` and `get_block` has `runNeedsInput: true` while its own fields, empty or invalid, are all that hold its run: its `actions` still lack `run`, and `run_block` is refused with `NeedsInput`, naming the fields. A display or sign-in block never has the key.

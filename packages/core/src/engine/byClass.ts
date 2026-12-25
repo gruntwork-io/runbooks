@@ -6,6 +6,7 @@ import type {
   Approval,
   BlockSummary,
   BlockView,
+  CanRun,
   DocumentBlock,
   FieldView,
   Instruction,
@@ -29,6 +30,22 @@ export function runNeedsInputOf(shown: Shown | undefined): boolean {
     default: {
       const unhandled: never = shown
       throw bugInRunbooksError(`no runNeedsInput of ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
+export function canRunOf(shown: Shown | undefined): CanRun | undefined {
+  if (shown === undefined) return undefined
+  switch (shown.class) {
+    case "form":
+    case "task":
+      return shown.canRun
+    case "display":
+    case "credential":
+      return undefined
+    default: {
+      const unhandled: never = shown
+      throw bugInRunbooksError(`no canRun of ${JSON.stringify(unhandled)}`)
     }
   }
 }

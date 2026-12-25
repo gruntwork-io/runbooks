@@ -25,6 +25,7 @@ const id = Schema.decodeSync(BlockId)
 const checks = new Map<string, Deferred.Deferred<void>>()
 const scripts = new Map<string, Deferred.Deferred<void>>()
 const unreachable = new Set<string>()
+const messages = new Map<string, string>()
 let database = memorySessionDatabase()
 let asks = false
 
@@ -49,6 +50,19 @@ const gated = (p: { readonly gate?: string }) => Stream.fromEffectDrain(held(scr
 const registry = {
   ...TOY_REGISTRY,
   ReachLogin: reachLoginBlock,
+  ReachNamed: {
+    ...(reachLoginBlock as object),
+    name: "ReachNamed",
+    props: Schema.Struct({
+      tenants: Schema.Array(
+        Schema.Struct({
+          role: Schema.String,
+          id: Schema.String,
+          label: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  } as never,
   ReachToo: { ...(reachLoginBlock as object), name: "ReachToo", provider: "cloudToo" } as never,
   Step: defineTask({
     ...base,
@@ -111,10 +125,14 @@ const provider = (): ScriptedProvider => ({
   reach: (_level, ids) =>
     Effect.gen(function* () {
       for (const tenant of ids) yield* held(checks, tenant)
-      return ids.map((tenant) => ({
-        id: tenant,
-        status: unreachable.has(tenant) ? ("noAccess" as const) : ("reachable" as const),
-      }))
+      return ids.map((tenant) => {
+        const message = messages.get(tenant)
+        return {
+          id: tenant,
+          status: unreachable.has(tenant) ? ("noAccess" as const) : ("reachable" as const),
+          ...(message === undefined ? {} : { message }),
+        }
+      })
     }),
 })
 
@@ -201,7 +219,7 @@ interface State {
 }
 
 const within = <A>(state: State, use: (rb: Rb) => Effect.Effect<A, unknown, Caller>) => {
-  for (const gates of [checks, scripts, unreachable]) gates.clear()
+  for (const gates of [checks, scripts, unreachable, messages]) gates.clear()
   database = memorySessionDatabase()
   asks = false
   return Effect.runPromise(
@@ -225,7 +243,12 @@ const within = <A>(state: State, use: (rb: Rb) => Effect.Effect<A, unknown, Call
       ),
       Effect.provide(testSessionStore({ database })),
       Effect.provide(makeTestGitClient()),
-      Effect.provide(makeTestBoilerplate({})),
+      Effect.provide(
+        makeTestBoilerplate({
+          renderPreview: (text) =>
+            Effect.as(held(scripts, "render"), { text, length: text.length }),
+        }),
+      ),
       Effect.provide(
         Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: state.page.join("\n\n") }, ["/rb"])),
       ),
@@ -416,7 +439,15 @@ describe("whether a block can run", () => {
       {
         _tag: "Starting",
         checking: [id("too")],
-        by: [{ _tag: "TargetUnreachable", block: id("cloud"), role: "billing" }],
+        by: [
+          {
+            _tag: "TargetUnreachable",
+            block: id("cloud"),
+            role: "billing",
+            noun: "tenant",
+            why: "which the sign-in has no access to",
+          },
+        ],
       },
     ],
     [
@@ -571,4 +602,104 @@ describe("whether a block can run", () => {
             }),
           ),
       ))
+})
+
+describe("a target a step can't reach", () => {
+  const SECRET = "acct-90210"
+  const unreached = (words: Record<string, string>) => ({
+    _tag: "TargetUnreachable",
+    block: id("cloud"),
+    role: "billing",
+    ...words,
+    noun: "tenant",
+    why: "which the sign-in has no access to",
+  })
+  const named = (label: string) =>
+    `<ReachNamed id="cloud" inputsId="f" tenants={[{ role: "billing", id: "t1"${label} }, { role: "audit", id: "{{ .inputs.hidden }}" }]} />`
+  const HIDDEN = `<Form id="f">\n\n\`\`\`yaml\n- name: hidden\n  type: string\n  sensitive: true\n  default: t2\n\`\`\`\n\n</Form>`
+
+  const failing = (label: string, message: string | undefined): State => ({
+    page: [HIDDEN, named(label), step(ENV)],
+    reach: (rb) =>
+      Effect.gen(function* () {
+        unreachable.add("t1")
+        if (message !== undefined) messages.set("t1", message)
+        yield* rb.signIn("cloud")
+      }),
+  })
+
+  const everywhere = (rb: Rb, words: Record<string, string>, message?: string) =>
+    Effect.gen(function* () {
+      const by = [unreached(words)]
+      const view = yield* rb.block("t")
+      if (view.class !== "task") throw new Error(view.class)
+      expect(view.status).toStrictEqual({ _tag: "Blocked", by } as never)
+      expect(view.canRun).toStrictEqual({ _tag: "Blocked", by } as never)
+      expect(yield* run(rb)).toStrictEqual({
+        _tag: "Refused",
+        reason: {
+          _tag: "Blocked",
+          by: [unreached({ ...words, ...(message === undefined ? {} : { message }) })],
+        },
+      } as never)
+    })
+
+  it("is named, with why, by its status and the answer, and with what the provider said by a refusal", () =>
+    within(failing(`, label: "Billing"`, "Ask its owner."), (rb) =>
+      everywhere(rb, { label: "Billing" }, "Ask its owner."),
+    ))
+
+  it("says what the provider said in the refusal of a press stopped while a value renders", () => {
+    const failed = failing(`, label: "Billing"`, "Ask its owner.")
+    const rendered = yaml([
+      ["name", "web"],
+      ["label", "{{ .name | upper }}"],
+    ])
+    const reads = `${ENV} env={{ LABEL: "{{ .outputs.g.label }}" }}`
+    const state: State = {
+      ...failed,
+      page: [
+        ...failed.page.slice(0, -1),
+        ['<Form id="g">', ...rendered, "</Form>"].join("\n"),
+        step(reads),
+      ],
+    }
+    return within(state, (rb) =>
+      Effect.gen(function* () {
+        yield* run(rb, "g")
+        yield* settle
+        yield* hold(scripts, "render")
+        yield* rb.set("g", "name", "api")
+        const press = yield* rb.press("t")
+        expect(yield* rb.engine.cancelBlock(rb.at("t"))).toBe("cancelled")
+        expect(yield* Fiber.join(press)).toStrictEqual({
+          _tag: "Refused",
+          reason: {
+            _tag: "Blocked",
+            by: [unreached({ label: "Billing", message: "Ask its owner." })],
+          },
+        } as never)
+      }),
+    )
+  })
+
+  it("leaves out a label and a message it has none of", () =>
+    within(failing("", undefined), (rb) => everywhere(rb, {})))
+
+  it("shows a sensitive value that its label or the provider's message quotes as redacted", () =>
+    within(failing(`, label: "The ${SECRET} books"`, `Ask who owns ${SECRET}.`), (rb) =>
+      Effect.gen(function* () {
+        const before = yield* rb.last
+        yield* rb.set("f", "hidden", SECRET)
+        yield* run(rb, "f")
+        yield* settle
+        const words = { label: "The <redacted> books" }
+        yield* everywhere(rb, words, "Ask who owns <redacted>.")
+        const told = (yield* rb.events(before)).flatMap(({ event }) =>
+          event._tag === "BlockStatusChanged" && event.block === id("t") ? [event.status] : [],
+        )
+        expect(told.at(-1)).toStrictEqual({ _tag: "Blocked", by: [unreached(words)] } as never)
+        expect(JSON.stringify([yield* rb.block("t"), told.at(-1)])).not.toContain(SECRET)
+      }),
+    ))
 })

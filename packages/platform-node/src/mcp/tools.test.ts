@@ -20,6 +20,7 @@ import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
+  type EngineEvent,
   FieldView,
   LIMITS,
   type SessionId,
@@ -142,6 +143,27 @@ const PLAN_FILES: Readonly<Record<string, ReadonlyArray<readonly [string, string
 
 const REGISTRY = {
   ...TOY_REGISTRY,
+  ReachNamed: {
+    ...(TOY_REGISTRY.CloudLogin as object),
+    name: "ReachNamed",
+    props: Schema.Struct({
+      tenants: Schema.Array(
+        Schema.Struct({
+          role: Schema.String,
+          label: Schema.optionalKey(Schema.String),
+          id: Schema.String,
+        }),
+      ),
+    }),
+    references: {},
+    reach: {
+      prop: "tenants",
+      level: "account",
+      noun: { one: "tenant", many: "tenants" },
+      env: "TENANT_",
+      roles: (p: { readonly tenants: ReadonlyArray<{ readonly role: string }> }) => p.tenants,
+    },
+  } as never,
   Run: defineTask({
     ...TOY_REGISTRY.Run,
     outputs: (p) =>
@@ -497,6 +519,44 @@ const changingProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
+const UNREACHED = "/rb/unreached.mdx"
+const SECRET_TENANT = "s3cr3t-tenant-id"
+const UNREACHED_TEXT = [
+  `<Form id="f">\n\n\`\`\`yaml\n- name: hidden\n  type: string\n  sensitive: true\n  default: plain\n\`\`\`\n\n</Form>`,
+  `<ReachNamed id="unreached" inputsId="f" tenants={[{ role: "billing", label: "The ${SECRET_TENANT} books", id: "t1" }, { role: "audit", id: "{{ .inputs.hidden }}" }]} />`,
+  `<Run id="deploy" command="greet" envFrom={[{ id: "unreached", tenants: ["billing"] }]} />`,
+].join("\n\n")
+
+const unreachedProvider = (): ScriptedProvider => ({
+  ...changingProvider(),
+  info: {
+    ...changingProvider().info,
+    levels: [{ name: "account", label: "Account", chosen: "afterSignIn", reach: true }],
+  },
+  detect: () =>
+    Effect.succeedSome({
+      identity: {
+        principal: "me",
+        kind: "user",
+        method: "sso",
+        targets: { account: { id: "own", name: "own" } },
+      },
+      source: "env",
+    }),
+  reach: (_level, ids) =>
+    Effect.succeed(
+      ids.map((id) =>
+        id === "t1"
+          ? {
+              id,
+              status: "noAccess" as const,
+              message: `Ask who owns ${SECRET_TENANT}.`,
+            }
+          : { id, status: "reachable" as const },
+      ),
+    ),
+})
+
 const OFFLINE = "/rb/offline.mdx"
 
 const offlineProvider = (): ScriptedProvider => ({
@@ -629,16 +689,18 @@ const served = (
             const block = blockOfStateDir(config.stateDir)
             return block === "swap"
               ? changingProvider()
-              : block === "offline"
-                ? offlineProvider()
-                : block === "hostile"
-                  ? hostileProvider(HOSTILE_IDENTITY)
-                  : block === "huge"
-                    ? hostileProvider({
-                        ...HOSTILE_IDENTITY,
-                        principal: "p".repeat(MCP_LIMITS.maxResultChars),
-                      })
-                    : refusingProvider()
+              : block === "unreached"
+                ? unreachedProvider()
+                : block === "offline"
+                  ? offlineProvider()
+                  : block === "hostile"
+                    ? hostileProvider(HOSTILE_IDENTITY)
+                    : block === "huge"
+                      ? hostileProvider({
+                          ...HOSTILE_IDENTITY,
+                          principal: "p".repeat(MCP_LIMITS.maxResultChars),
+                        })
+                      : refusingProvider()
           },
         },
         [],
@@ -675,6 +737,7 @@ const FILES = () =>
       [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
       [CHANGING]: '<CloudLogin id="swap" account="111" />',
       [RESTARTING]: RESTARTING_TEXT,
+      [UNREACHED]: UNREACHED_TEXT,
       [OFFLINE]: '<CloudLogin id="offline" account="111" />',
       [HOSTILE_RUNBOOK]: '<CloudLogin id="hostile" />\n\n<CloudLogin id="huge" />',
       [PLANNING]: [
@@ -2807,6 +2870,70 @@ const GIVING: ReadonlyArray<{
   { tool: "close_session", args: (session) => ({ session }), marks: [] },
   { tool: "get_settings", args: () => ({}), marks: [] },
 ]
+
+describe("the MCP tools, given a target a step can't reach", () => {
+  it("say which and why, with a sensitive value that its label or the provider's message quotes redacted", async () => {
+    await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
+      const session = await person((client) =>
+        Effect.gen(function* () {
+          const opened = yield* openTrusted(client, UNREACHED)
+          const until = (holds: (event: EngineEvent) => boolean) =>
+            client.Events({ session: opened }).pipe(
+              Stream.filter(({ event }) => holds(event)),
+              Stream.runHead,
+            )
+          yield* until((e) => e._tag === "CredentialChanged" && e.state._tag === "Found")
+          yield* client.ActOnCredential({
+            session: opened,
+            block: blockId("unreached"),
+            action: { _tag: "Confirm" },
+          })
+          yield* until(
+            (e) =>
+              e._tag === "BlockStatusChanged" &&
+              e.status._tag === "Blocked" &&
+              e.status.by.some((b) => b._tag === "TargetUnreachable"),
+          )
+          yield* client.SetValues({
+            session: opened,
+            block: blockId("f"),
+            values: { hidden: SECRET_TENANT },
+          })
+          yield* client.RunBlock({ session: opened, block: blockId("f") })
+          return opened
+        }),
+      )
+      const by = [
+        {
+          _tag: "TargetUnreachable",
+          block: "unreached",
+          role: "billing",
+          label: "The <redacted> books",
+          noun: "tenant",
+          why: "which the sign-in has no access to",
+        },
+      ]
+      const read = await call(mcp, "get_block", { session, block: "deploy" })
+      expect(read.structured?.result).toMatchObject({
+        status: { _tag: "Blocked", by },
+        canRun: { _tag: "Blocked", by },
+      })
+      const refused = await call(mcp, "run_block", { session, block: "deploy" })
+      expect(refused.structured?.result).toMatchObject({
+        _tag: "Refused",
+        reason: { _tag: "Blocked", by: [{ ...by[0], message: "Ask who owns <redacted>." }] },
+      })
+      const events = await call(mcp, "read_events", { session, timeoutMillis: 0 })
+      const told = (
+        (events.structured?.result.events ?? []) as ReadonlyArray<Record<string, any>>
+      ).flatMap(({ event }) =>
+        event._tag === "BlockStatusChanged" && event.block === "deploy" ? [event.status] : [],
+      )
+      expect(told.at(-1)).toEqual({ _tag: "Blocked", by })
+      expect(read.text + refused.text + JSON.stringify(told.at(-1))).not.toContain(SECRET_TENANT)
+    })
+  })
+})
 
 describe("the MCP tools, given a runbook that hides characters in its text", () => {
   it("covers every tool but the sign-in one, which the next test covers", () => {
