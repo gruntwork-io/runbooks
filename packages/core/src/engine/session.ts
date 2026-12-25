@@ -3084,6 +3084,7 @@ const openSession = Effect.fnUntraced(function* (
 
   let trust: Trust = { _tag: "Untrusted" }
   const trusted = () => trust._tag === "Trusted"
+  const trustedRunner = () => (trust._tag === "Trusted" ? trust.runner : undefined)
   let remembered = Option.getOrUndefined(options.remembered)
   const trustState = (): TrustState => {
     const hash = runbook().document.hash.combined
@@ -6218,9 +6219,9 @@ const openSession = Effect.fnUntraced(function* (
     wait?: WaitingRun,
   ) =>
     Effect.gen(function* () {
-      if (trust._tag === "Untrusted")
+      const runner = trustedRunner()
+      if (runner === undefined)
         return yield* bugInRunbooks("a block was ready in an untrusted session")
-      const { runner } = trust
       const previous = runAt(slot.index)
       const wrote = wroteAt(slot.index)
       const { at, reads, sensitive, roleIds } = read
