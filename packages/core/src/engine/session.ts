@@ -29,7 +29,6 @@ import type {
   BlockId,
   Choice,
   FormOutputDecls,
-  GitCredentialRef,
   LookupBadRequest,
   LookupInput,
   Notice,
@@ -43,7 +42,6 @@ import type {
   RunbookFolder,
   RunbookPath,
   RunbookTexts,
-  RenderedOutput,
   ResumedCheck,
   ResumedRun,
   TaskError,
@@ -272,8 +270,9 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeRunTask } from "./sessionRuns/task.ts"
 import { makeResumedRuns } from "./sessionRuns/resumed.ts"
-import { makeRunEnvs, type RunEnvBuilt, type RunReadsTaken } from "./sessionRuns/runEnv.ts"
+import { makeRunEnvs, type RunReadsTaken } from "./sessionRuns/runEnv.ts"
 import { keptFindings, makeRunEvents, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
 import { makeRunRecords, wroteOf } from "./sessionRuns/records.ts"
 import { makeReads } from "./sessionReads.ts"
@@ -284,11 +283,9 @@ import { makeSuggestions } from "./suggestions.ts"
 import {
   type BaseEnvironment,
   type EnvLayer,
-  type EnvSource,
   layerEnv,
   type PathNotRead,
   signInContribution,
-  withReserved,
 } from "./env.ts"
 import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
 import { readersOfOutsideState } from "./outsideState.ts"
@@ -315,7 +312,6 @@ import {
   cutIn,
   type Keeps,
   keepsIn,
-  keptAfter,
   keptBy,
   heldBy,
   heldLeft,
@@ -326,9 +322,7 @@ import {
   NOTHING_KEPT,
   NOTHING_OWNED,
   outputOf,
-  ownedAfter,
   ownedIn,
-  type Owning,
   placeIn,
   readsKey,
   renderFailure,
@@ -369,7 +363,6 @@ export interface TimedRender {
   readonly millis: number
   readonly tookTooLong: boolean
 }
-const LOG_FLUSH_INTERVAL: Duration.Input = "250 millis"
 
 const QUESTION_TIMEOUT: Duration.Input = "2 seconds"
 
@@ -781,40 +774,6 @@ export const runbookFolderOf = (
   path,
   files: read?._tag === "Read" ? Option.some(read.files) : Option.none(),
   placeOf: (file) => placeIn(path, nodePath.resolve(path, file)),
-})
-
-const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
-  Option.match(at.repository, { onNone: () => ({}), onSome: (ref) => ({ REPO_FILES: ref.path }) })
-
-interface Referenced {
-  readonly repository?: RepositoryRef
-  readonly gitCredential?: GitCredentialRef
-}
-
-const taskInput = (
-  at: RunRoots,
-  reads: TaskReads,
-  { env, envSources }: RunEnvBuilt,
-  paths: Readonly<Record<string, string>>,
-  gitCredential: Option.Option<GitCredentialRef>,
-  answer: string | undefined,
-  rendered: RenderedOutput | undefined,
-  earlierFindings: Schema.Json | undefined,
-): TaskInput<string, string, Referenced> => ({
-  ...reads,
-  env,
-  cwd: Option.match(at.repository, { onNone: () => at.roots.working, onSome: (ref) => ref.path }),
-  roots: at.roots,
-  paths,
-  ...Option.match(at.repository, { onNone: () => ({}), onSome: (repository) => ({ repository }) }),
-  ...Option.match(gitCredential, {
-    onNone: () => ({}),
-    onSome: (credential) => ({ gitCredential: credential }),
-  }),
-  envSources,
-  answer: Option.fromUndefinedOr(answer),
-  ...(rendered === undefined ? {} : { rendered }),
-  ...(earlierFindings === undefined ? {} : { findings: earlierFindings }),
 })
 
 type Notices = Arr.NonEmptyReadonlyArray<Notice>
@@ -1914,13 +1873,6 @@ const restoredEntered = (saved: SavedEntered): EnteredOutputs =>
   )
 
 export type FormValues = "afterSubmit" | "live"
-
-const planIsRead = (ran: Exit.Exit<unknown, TaskError>): boolean =>
-  Exit.isSuccess(ran) ||
-  Option.exists(
-    Cause.findErrorOption(ran.cause),
-    (error) => error._tag === "TaskFailed" || error._tag === "TaskTimedOut",
-  )
 
 function restoredFindings(slot: Slot, saved: Schema.Json | undefined): Schema.Json | undefined {
   if (saved === undefined || Option.isNone(slot.runnable)) return undefined
@@ -5088,6 +5040,19 @@ const openSession = Effect.fnUntraced(function* (
     postNotice,
     runBase,
   })
+  const { task } = makeRunTask({
+    rendersFolder,
+    updateRunning,
+    turnSeed,
+    flush,
+    record,
+    recordWrote,
+    recordCopied,
+    finish,
+    gitCredentialFor,
+    runEnv,
+    settleKeptElsewhere: (index, before, output) => settleKeptElsewhere(index, before, output),
+  })
   const suggestions = makeSuggestions(scope)
 
   const approvalWaits = (approval: ApprovalId): boolean =>
@@ -5470,167 +5435,6 @@ const openSession = Effect.fnUntraced(function* (
       : Effect.flatMap(options.instructionMode, (on) =>
           on ? Effect.fail(new InstructionModeOn({ command: request._tag })) : Effect.void,
         )
-
-  const task = (
-    run: Run,
-    runnable: Runnable,
-    runScope: Scope.Closeable,
-    at: RunRoots,
-    reads: TaskReads,
-    sensitive: ReadonlySet<string>,
-    sources: ReadonlyArray<EnvSource>,
-    runner: Runner,
-    answer: string | undefined,
-    fails: TaskFailed | undefined,
-    rendering: {
-      readonly written: Written | undefined
-      readonly accepts: Accepts | undefined
-    },
-    earlierFindings: Schema.Json | undefined,
-  ) => {
-    const flushEvery = Effect.forever(
-      Effect.andThen(
-        Effect.sleep(LOG_FLUSH_INTERVAL),
-        updateRunning((emit) => flush(run, emit)),
-      ),
-    )
-    const { block, props } = runnable.node
-    return Effect.scopedWith((held) =>
-      Effect.gen(function* () {
-        if (fails !== undefined) return yield* fails
-        yield* Effect.forkChild(flushEvery)
-        const built = yield* runEnv(run, runnable, sources, reads, sensitive)
-        const repositoryBlock = run.slot.waits.find(
-          ({ blocker }) => blocker.capability === "repository",
-        )?.blocker.block
-        if (repositoryBlock !== undefined && Option.isNone(at.repository))
-          return yield* new TaskFailed({
-            message: `The block ${repositoryBlock}, which this block names as its repository, made no repository, so nothing of this block's ran.`,
-          })
-        const gitCredential = yield* gitCredentialFor(run.slot)
-        const named = block.paths?.(props, reads.values) ?? {}
-        const repositoryPath = repositoryPathOf(block)
-        const paths = yield* runner.resolve(at, named, repositoryPath)
-        if (repositoryPath !== undefined && run.state._tag === "Running")
-          run.state.repository = Option.fromUndefinedOr(paths[repositoryPath])
-        const files = block.effects.includes("process")
-          ? yield* Scope.provide(runner.makeRunFiles, held)
-          : undefined
-        const writing =
-          block.renderOutput === undefined
-            ? undefined
-            : yield* renderedFor(block, props, reads, paths, rendering, held, runner, run)
-        const input = taskInput(
-          at,
-          reads,
-          files === undefined
-            ? built
-            : { ...built, env: withReserved(built.env, { ...files, ...repoFiles(at) }) },
-          paths,
-          gitCredential,
-          answer,
-          writing?.rendered,
-          earlierFindings,
-        )
-        const ran = yield* Effect.exit(
-          Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
-            record(run, runnable, batch),
-          ).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                if (writing === undefined) return
-                const before = run.written
-                run.written = writing.written
-                settleKeptElsewhere(run.slot.index, before, writing.written.output)
-              }),
-            ),
-          ),
-        )
-        if (files !== undefined && planIsRead(ran)) {
-          const plan = yield* runner.readPlan(files)
-          run.plan = Option.match(plan, {
-            onNone: () => undefined,
-            onSome: (summary) => ({ summary: fitPlan(summary, LIMITS.maxPlanChars) }),
-          })
-        }
-        yield* ran
-        if (files !== undefined) {
-          const wrote = yield* runner.readRunFiles(files)
-          const copied = yield* runner
-            .copyGenerated(files.GENERATED_FILES, at.roots.generated)
-            .pipe(
-              Effect.catchTag("CopyFailed", ({ failure, copied: some }) =>
-                Effect.andThen(recordCopied(run, some), Effect.fail(failure)),
-              ),
-            )
-          yield* recordWrote(run, runnable, wrote)
-          yield* recordCopied(run, copied)
-        }
-      }),
-    ).pipe(
-      Effect.onExit((exit) => Effect.andThen(finish(run, exit), Scope.close(runScope, Exit.void))),
-    )
-  }
-
-  const renderedFor = (
-    block: TaskOf<AnyBlock>,
-    props: unknown,
-    reads: TaskReads,
-    paths: Readonly<Record<string, string>>,
-    rendering: {
-      readonly written: Written | undefined
-      readonly accepts: Accepts | undefined
-    },
-    held: Scope.Scope,
-    runner: Runner,
-    run: Run,
-  ): Effect.Effect<{ readonly rendered: RenderedOutput; readonly written: Owning }, TaskError> =>
-    Effect.gen(function* () {
-      const { accepts } = rendering
-      if (accepts !== undefined) {
-        const { kept } = accepts
-        const { left } = accepts
-        const writes = (at: string) => !left.has(at)
-        return {
-          rendered: {
-            folder: kept.folder,
-            files: kept.read.writes.filter(writes),
-            removed: kept.read.removed.filter(writes),
-          },
-          written: {
-            output: kept.output,
-            files: ownedAfter(kept.owned, kept.read, left),
-            kept: keptAfter(accepts.keeps, left),
-            ...(left.size > 0 && kept.cut === true ? { cut: true as const } : {}),
-          },
-        }
-      }
-      const output = yield* outputOf(paths)
-      const owned = ownedIn(rendering.written, output)
-      const cut = cutIn(rendering.written, output)
-      turnSeed(run.slot.index, rendering.written, {
-        output,
-        files: owned,
-        kept: NOTHING_KEPT,
-        ...cut,
-      })
-      const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
-      yield* runner.renderOutput(block, props, reads, folder)
-      const read = yield* runner.readNextFiles(
-        folder,
-        output,
-        owned,
-        wasCut(rendering.written, output),
-      )
-      return {
-        rendered: {
-          folder,
-          files: [...new Set([...read.rendered.keys(), ...read.writes])],
-          removed: read.removed,
-        },
-        written: { output, files: ownedAfter(owned, read, new Set()), kept: NOTHING_KEPT },
-      }
-    })
 
   const notClosing = Effect.suspend(() =>
     closing() ? Effect.fail(new UnknownSession({ session: id })) : Effect.void,
