@@ -6,6 +6,13 @@ const AGREE = press("I trust this runbook")
 const RELOAD: Do = { do: "menu", menu: "View", item: "Reload" }
 const SMALL: Do = { do: "resize", width: 1024, height: 600 }
 const saved = (as: string, file = "runbook.mdx"): Do => ({ do: "save", file, as })
+const replaced = (as: string): Do => ({
+  do: "save",
+  file: "runbook.mdx",
+  as,
+  replacing: true,
+})
+
 const CHANGED = "Runbook changed: Reload, Dismiss"
 const OLD_SCRIPT = script("tag, as opened")
 const NEW_SCRIPT = script("tag, as edited")
@@ -14,10 +21,13 @@ const SCRIPT_CHANGE = [
   '+echo "tag, as edited" >> "$HOME/ran.txt"',
 ]
 
+const SHIP = "Chapter 3 of 5 · Ship"
 const OPERATE = "Chapter 4 of 5 · Operate"
 const RETIRE = "Chapter 5 of 5 · Retire"
 
 const BLOCKED = ["outline: Blocked", "tag: Blocked", "restore: Blocked", "verify: Blocked"]
+const IDLE = ["outline: Idle", "tag: Idle", "restore: Idle", "verify: Idle"]
+
 const FROM: ReloadLook = {
   drafts: ["first"],
   loads: "0",
@@ -249,4 +259,146 @@ const waits: Leg<ReloadLook> = {
   ],
 }
 
-export const LEGS: ReadonlyArray<Leg<ReloadLook>> = [waits]
+const UNKNOWN = Array.from({ length: 30 }, (_, at) => `<Unknown${at} />`)
+
+const refused: Leg<ReloadLook> = {
+  id: "reload-refused",
+  files: { "runbook.mdx": draft("first"), "tag.sh": OLD_SCRIPT },
+  texts: {
+    "a draft with 30 errors": draft("broken", { after: UNKNOWN }),
+    "the third draft": draft("third"),
+    "the fourth draft": draft("fourth"),
+    "a draft with one error": draft("broken", { after: ["<Nope />"] }),
+    "a draft with a mistake in a step": draft("fifth", {
+      under: ['<Command id="restore" title="The restore step" />'],
+    }),
+    "the new script": NEW_SCRIPT,
+  },
+  from: FROM,
+  steps: [
+    {
+      id: "saved-with-errors",
+      why: "a save under you is told, whatever is in it",
+      do: [SMALL, AGREE, ...TO_ROLLBACK_PLAN, saved("a draft with 30 errors")],
+      changes: {
+        asksForTrust: false,
+        steps: IDLE,
+        chapter: OPERATE,
+        place: "Rollback plan",
+        focus: OPERATE,
+        notices: [CHANGED],
+      },
+    },
+    {
+      id: "refused",
+      why: "a reload that finds errors keeps the text, your trust and your place, and lists them",
+      do: [{ do: "scroll", to: "Rollback plan" }, press("Reload")],
+      changes: {
+        loads: "1",
+        focus: "Rollback plan",
+        notices: ["This runbook changed on disk (30, the first in view): Reload, Dismiss"],
+      },
+      still: true,
+    },
+    {
+      id: "last-error",
+      why: "the keyboard reaches the last error, with the buttons still in view",
+      do: [
+        { do: "focus", on: { role: "button", name: "Show contents" } },
+        { do: "key", keys: "Tab" },
+        { do: "key", keys: "End" },
+      ],
+      changes: {
+        focus: "the notice's text",
+        notices: ["This runbook changed on disk (30, the last in view): Reload, Dismiss"],
+      },
+    },
+    {
+      id: "mended",
+      why: "a save that mends it is not taken by itself, and neither is a script's",
+      do: [saved("the third draft"), saved("the new script", "tag.sh")],
+      changes: { scriptChange: SCRIPT_CHANGE },
+    },
+    {
+      id: "reloaded",
+      why: "Reload takes both",
+      do: [press("Reload")],
+      changes: {
+        drafts: ["third"],
+        loads: "2",
+        notices: [],
+        scriptChange: [],
+        place: "the top",
+        focus: "nothing",
+        asksForTrust: true,
+        steps: BLOCKED,
+      },
+    },
+    {
+      id: "agreed-and-saved",
+      why: "trusting it brings you back to the heading, two reloads later",
+      do: [AGREE, saved("the fourth draft")],
+      changes: {
+        asksForTrust: false,
+        steps: IDLE,
+        place: "Rollback plan",
+        focus: "Rollback plan",
+        notices: [CHANGED],
+      },
+    },
+    {
+      id: "dismissed",
+      why: "the keyboard goes from the contents to the notice, and × takes it away",
+      do: [
+        { do: "focus", on: { role: "button", name: "Show contents" } },
+        { do: "key", keys: "Tab" },
+        { do: "key", keys: "Tab" },
+        { do: "key", keys: "Enter" },
+      ],
+      changes: { notices: [], focus: "Rollback plan" },
+    },
+    {
+      id: "saved-again",
+      why: "the next save is told again, by an editor that puts a new file in the old one's place",
+      do: [replaced("a draft with one error")],
+      changes: { notices: [CHANGED] },
+    },
+    {
+      id: "refused-again",
+      why: "one error is told with its line",
+      do: [{ do: "wheel", to: "Rollback plan" }, press("Reload")],
+      changes: {
+        loads: "3",
+        notices: ["This runbook changed on disk (Line 317): Reload, Dismiss"],
+      },
+    },
+    {
+      id: "undone",
+      why: "the edit undone takes the errors away",
+      do: [saved("the third draft")],
+      changes: { notices: [] },
+    },
+    {
+      id: "next-edit",
+      why: "and the edit after it is told",
+      do: [press("Previous chapter: Ship"), saved("a draft with a mistake in a step")],
+      changes: { chapter: SHIP, place: SHIP, focus: SHIP, notices: [CHANGED] },
+    },
+    {
+      id: "mistake-in-a-step",
+      why: "a mistake in one step holds nothing back",
+      do: [{ do: "menu", menu: "View", item: "Force Reload" }],
+      changes: {
+        drafts: ["fifth"],
+        loads: "4",
+        notices: [],
+        place: "the top",
+        focus: "nothing",
+        asksForTrust: true,
+        steps: ["outline: Blocked", "tag: Blocked", "restore: Misconfigured", "verify: Blocked"],
+      },
+    },
+  ],
+}
+
+export const LEGS: ReadonlyArray<Leg<ReloadLook>> = [waits, refused]
