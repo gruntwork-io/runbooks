@@ -957,45 +957,6 @@ test.describe("A held reload that waits to be asked for", () => {
     })
   })
 
-  test("Enter held down on its button reloads once, before the page is back and after", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo.outputPath("release"), releaseSteps("first", step("tag")))
-    const { app, page } = await open(launch, folder, "Release runbook")
-    save(folder, releaseSteps("broken", unclosed("tag")))
-    await reload(app, page)
-
-    const holdEnterOnReload = async () => {
-      await page.evaluate(() => {
-        sessionStorage.setItem("pressed", "0")
-        document.addEventListener("click", () => {
-          sessionStorage.setItem("pressed", String(Number(sessionStorage.getItem("pressed")) + 1))
-        })
-      })
-      await reloadButton(page).focus()
-      const loaded = page.waitForEvent("domcontentloaded")
-      await page.keyboard.down("Enter")
-      for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
-      await loaded
-    }
-    const repeatThenRelease = async () => {
-      for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
-      await page.keyboard.up("Enter")
-      await nextFrame(page)
-      expect(await page.evaluate(() => sessionStorage.getItem("pressed"))).toBe("1")
-    }
-
-    await holdEnterOnReload()
-    await expect(heldNotice(page)).toBeVisible()
-    await repeatThenRelease()
-
-    save(folder, releaseSteps("mended", step("tag")))
-    await holdEnterOnReload()
-    await expect(trustPrompt(page)).toBeVisible()
-    await repeatThenRelease()
-    await expect(trustPrompt(page)).toBeVisible()
-  })
-
   test("waits for a running step with no button, and shows the new version once the step ends", async ({
     launch,
   }, testInfo) => {

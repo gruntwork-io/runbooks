@@ -1686,6 +1686,8 @@ describe("reloading a session's runbook", () => {
           held: refused,
         })
         expect((yield* rb.document).hash).toBe(rb.view.trust.hash)
+        expect(yield* reread(rb.view.session)).toEqual(refused)
+        expect((yield* rb.session).reloadHeld).toEqual(refused)
         expect(yield* rb.save(BEFORE)).toEqual({ _tag: "Unchanged" })
         expect((yield* rb.session).reloadHeld).toBeUndefined()
       }),
