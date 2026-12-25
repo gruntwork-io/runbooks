@@ -73,6 +73,16 @@ describe("the MCP tools' contract", () => {
       })
   })
 
+  it("tells an agent that a task's run keeps set_inputs from its own form until it ends, and leaves confirm_inputs", () => {
+    for (const served of ["window", "headless"] as const) {
+      const tools = toolsFor(served)
+      expect(tools.SetValues.description).toMatch(
+        /While a task runs, or has its sign-ins checked[^]*`actions` lack `setValues`[^.]*`rejected`[^.]*\. Try again when the run ends/,
+      )
+      expect(tools.ConfirmValues.description).toContain("It works while the task runs too.")
+    }
+  })
+
   const WORDINGS = ["window", "headless"] as const
 
   it("keeps each description under where Claude Code cuts it: 4,096 characters, and 2,048 for get_session", () => {

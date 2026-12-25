@@ -43,7 +43,7 @@ import {
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
-import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { TOY_REGISTRY, toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
 import { runbookHash } from "@runbooks/core/document/parse"
 import { INVISIBLE_CHARACTER, MAX_MARKS, markedInvisible } from "@runbooks/core/document/invisible"
 import { HOSTILE_NAME, isGivenAsName } from "../test-utils/hostileName.ts"
@@ -149,6 +149,12 @@ const REGISTRY = {
     run: (p) => SCRIPTS[p.command ?? ""]?.() ?? Stream.empty,
   }),
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
+  Tune: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Tune",
+    fields: () => Effect.succeed(toyFormSpec([{ name: "region", type: "string", default: "eu" }])),
+    run: () => Stream.never,
+  }),
   Plan: defineTask({
     ...TOY_REGISTRY.Run,
     name: "Plan",
@@ -223,6 +229,8 @@ const AGAIN_TEXT = [
 ].join("\n\n")
 
 const NOTES = "/rb/notes.mdx"
+
+const TUNING = "/rb/tuning.mdx"
 
 const HELD = "/rb/held.mdx"
 const HELD_TEXT = [
@@ -631,6 +639,7 @@ const FILES = () =>
       [RUNBOOK]: RUNBOOK_TEXT,
       [PLAIN]: "# Todo",
       [HELD]: HELD_TEXT,
+      [TUNING]: '<Tune id="tune" />',
       [FINISHING]: '<Wrap id="done" />',
       [LEGIT]: LEGIT_TEXT,
       [GAUGES]: GAUGES_TEXT,
@@ -935,6 +944,35 @@ describe("the MCP tools", () => {
       const claimed = await call(mcp, "run_block", { session, block: "greet", origin: "person" })
       expect(claimed.isError).toBe(true)
       expect(claimed.text).toContain("origin")
+    })
+  })
+
+  it("refuses set_inputs on a step's own form while the step runs, with setValues out of its actions until the run ends", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, TUNING))
+      const tune = { session, block: "tune" }
+      const block = async () => (await call(mcp, "get_block", tune)).structured?.result
+      const enter = async (region: string) =>
+        (await call(mcp, "set_inputs", { ...tune, values: { region } })).structured?.result
+      await person((client) => client.RunBlock({ session, block: blockId("tune") }))
+
+      expect((await enter("us"))?.rejected).toEqual({
+        region: "Not entered, because tune is running. Try again when the run ends.",
+      })
+      const running = await block()
+      expect(running?.status._tag).toBe("Running")
+      expect(running?.actions).not.toContain("setValues")
+      expect(running?.fields).toMatchObject([
+        { name: "region", value: { _tag: "Shown", value: "eu" } },
+      ])
+
+      await person((client) => client.CancelBlock({ session, block: blockId("tune") }))
+      await call(mcp, "wait_for_block", tune)
+      expect((await block())?.actions).toContain("setValues")
+      expect((await enter("us"))?.rejected).toEqual({})
+      expect((await block())?.fields).toMatchObject([
+        { name: "region", value: { _tag: "Shown", value: "us" } },
+      ])
     })
   })
 

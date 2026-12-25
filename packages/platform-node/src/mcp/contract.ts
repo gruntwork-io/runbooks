@@ -220,7 +220,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "set_inputs",
       title: "Fill in a form",
       description:
-        "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A value or name holding a mark such as `[U+00AD]` is refused: send U+00AD itself, not the text. A field get_block shows with `setBy: \"person\"` is the person's to set: your value for it, or for one of its `parts`, is not entered, and `rejected` says so. A value with `{{ }}` in it renders as a template, as a linked default does: boilerplate's functions, `shell` off; get_block shows what it comes to (`resolvedValue`), and one that can't render stays as typed. A field holding a template, a linked default or one typed, shows it in `parts`: `parts` here enters a value in place of one of them, by field and the part's `key`, as text (each part with that key stands for it), and `null` puts the part back; a value for a field takes out its parts' values. Returns once the renders of the fields you entered, and of the fields that read them, end, or after " +
+        "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A value or name holding a mark such as `[U+00AD]` is refused: send U+00AD itself, not the text. A field get_block shows with `setBy: \"person\"` is the person's to set: your value for it, or for one of its `parts`, is not entered, and `rejected` says so. While a task runs, or has its sign-ins checked for a run that needs no further approval, its own form, or one written in it, takes no values: its `actions` lack `setValues`, and `rejected` says why. Try again when the run ends, or if it doesn't start. A run that starts by itself to write a change leaves the form open. A value with `{{ }}` in it renders as a template, as a linked default does: boilerplate's functions, `shell` off; get_block shows what it comes to (`resolvedValue`), and one that can't render stays as typed. A field holding a template, a linked default or one typed, shows it in `parts`: `parts` here enters a value in place of one of them, by field and the part's `key`, as text (each part with that key stands for it), and `null` puts the part back; a value for a field takes out its parts' values. Returns once the renders of the fields you entered, and of the fields that read them, end, or after " +
         LIMITS.maxRenderWaitMillis / 1000 +
         " seconds at most, with each field's error, the fields still rendering (`rendering`: get_block shows what they come to, and any error, once they end), the values not entered and why, and the fields you have still not reviewed. Runs nothing: a form's values reach the blocks that read it once you run_block it, as its Submit button does.",
       hints: ENTER,
@@ -229,7 +229,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "confirm_inputs",
       title: "Confirm a form",
       description:
-        "Accepts a form's values as shown, defaults included, as reviewed. Read each field's description first: a default can have consequences it explains. Runs nothing.",
+        "Accepts a form's values as shown, defaults included, as reviewed. Read each field's description first: a default can have consequences it explains. It works while the task runs too. Runs nothing.",
       hints: ENTER,
     },
     RunBlock: {
