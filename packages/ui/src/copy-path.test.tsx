@@ -273,7 +273,7 @@ describe("why a path isn't copied for a shell", () => {
   it.each([
     [undefined, "it can't. Right-click and choose Copy path."],
     ["Look elsewhere.", "it can't. Look elsewhere."],
-  ])("goes on with what to do: %s", (toDo, said) => {
+  ])("goes on with what to do: %p", (toDo, said) => {
     const why: string[] = []
     copyShellForm(
       { _tag: "Unsafe", reason: "it can't" },

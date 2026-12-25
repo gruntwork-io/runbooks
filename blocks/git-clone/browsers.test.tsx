@@ -966,7 +966,7 @@ describe("a browser's list, as it opens", () => {
   })
 
   it.each([/^Organization acme$/, /^Repository secrets$/, /^Ref Select ref/])(
-    "opens %s on ArrowDown, without scrolling the page",
+    "opens %p on ArrowDown, without scrolling the page",
     async (name) => {
       await on(SECRETS)
       const closed = await box(name)

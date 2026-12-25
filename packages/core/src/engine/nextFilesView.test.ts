@@ -6102,7 +6102,7 @@ describe("auto-accept", () => {
       ["of a newer version", "agentChange", { version: 3 }],
       ["of an older version", "agentChange", { version: 1 }],
       ["not there", undefined, undefined],
-    ] as const)("reads a row that is %s as waiting on %s", async (_, waits, change) => {
+    ] as const)("reads a row that is %s as waiting on %p", async (_, waits, change) => {
       const machine = machineOf(RUNBOOK_TEXT)
       await session(machine, generated)
       for (const row of machine.database.events()) {
