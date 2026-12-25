@@ -685,12 +685,12 @@ describe("an agent and a folder already there", () => {
           yield* fs.mkdir(`${rb.working}/repo`, { recursive: true }).pipe(Effect.orDie)
           yield* asAgent(rb.confirm("clone"))
           yield* looking.hold
-          const asking = yield* Effect.forkChild(Effect.exit(asAgent(rb.ask("clone", "use"))))
+          const asking = yield* Effect.forkChild(asAgent(rb.ask("clone", "use")))
           yield* looking.reached
           yield* rb.changeSettings({ agentAccess: false })
           yield* settle
           yield* looking.answer
-          yield* Fiber.join(asking)
+          expect((yield* Fiber.join(asking))._tag).toBe("AwaitingApproval")
           const { block } = yield* rb.wait("clone")
           expect(asTask(block).approval).toBeUndefined()
         }),

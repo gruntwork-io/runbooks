@@ -598,6 +598,32 @@ describe("an agent's run that would wait for approval", () => {
   }
 })
 
+describe("a person's run whose question is looked for while a sign-in renews", () => {
+  it("leaves no question open about the values it had when a sign-in renews with another while it is looked for", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        asks = { subject: "s", heading: "Sure?", message: "Sure?", choices: ["go"] }
+        const pressRun: Who = { ...PERSON_ALL, press: () => Effect.succeed(AGENT_RUN(rb)) }
+        yield* pressedThrough(
+          rb,
+          pressRun,
+          "question",
+          Effect.gen(function* () {
+            RENEWS.end()
+            yield* TestClock.adjust(BEFORE_IT)
+            yield* settle
+          }),
+        )
+        const view = asTask(yield* rb.engine.getBlock(rb.target("gen")))
+        expect(view.question).toBeUndefined()
+        expect(yield* rb.onDisk).toEqual(BEFORE)
+      }),
+      "Asking",
+    )
+  })
+})
+
 describe("an accept of next files that comes after the render was let go", () => {
   const after: ReadonlyArray<
     readonly [
