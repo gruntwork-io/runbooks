@@ -260,6 +260,21 @@ const waits: Leg<ReloadLook> = {
         steps: withWait("Blocked", "Done"),
       },
     },
+    {
+      id: "dismissed",
+      why: "× takes the notice away, gives the focus to the heading in view, and moves nothing",
+      do: [
+        { do: "focus", on: { role: "button", name: "Dismiss" } },
+        { do: "key", keys: "Enter" },
+      ],
+      changes: { notices: [] },
+    },
+    {
+      id: "tab-on",
+      why: "and Tab goes on from there",
+      do: [{ do: "key", keys: "Tab" }],
+      changes: { focus: "what to verify" },
+    },
   ],
 }
 
@@ -458,7 +473,7 @@ const moved: Leg<ReloadLook> = {
     {
       id: "undone",
       why: "the edit undone takes the notice away",
-      do: [{ do: "key", keys: "Escape" }, SMALL, saved("the first draft")],
+      do: [{ do: "key", keys: "Escape" }, SMALL, replaced("the first draft")],
       changes: { notices: [], focus: OPERATE },
     },
     {
