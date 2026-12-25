@@ -6,6 +6,7 @@ import type { SessionDatabaseError } from "../errors/index.ts"
 import type { CredentialStore } from "./credentialStore.ts"
 import { type Credentials, type PlacedSlot, savedLoginOf } from "./credentials.ts"
 import { type Form, savedValuesOf } from "./form.ts"
+import type { Written } from "./nextFiles.ts"
 import type {
   EngineEvent,
   Finished,
@@ -22,7 +23,6 @@ import type {
   Run,
   RunState,
   Slot,
-  Written,
   Wrote,
 } from "./session.ts"
 import {

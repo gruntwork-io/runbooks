@@ -317,13 +317,15 @@ import {
   versioned,
   type Versioned,
 } from "./nextRun.ts"
-import { type Held, hold, reveal, shownValue, visible } from "./held.ts"
+import { type Held, hold, outputsView, reveal, shownValue } from "./held.ts"
 import type { Linked, LinkLookup, ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
-import { NO_FILE_HASH, type NextFilesRead, type Owned } from "../domain/files/nextFiles.ts"
+import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
 import {
+  cutIn,
   type Keeps,
+  keepsIn,
   keptAfter,
   keptBy,
   heldBy,
@@ -333,12 +335,20 @@ import {
   leftExcept,
   newNextFilesVersion,
   NOTHING_KEPT,
+  NOTHING_OWNED,
+  outputOf,
   ownedAfter,
+  ownedIn,
+  type Owning,
+  placeIn,
   readsKey,
   renderFailure,
   renderKey,
   sameKeeps,
+  wasCut,
   writesBeyond,
+  type Written,
+  writtenIn,
 } from "./nextFiles.ts"
 import type { RunRoots } from "./roots.ts"
 import {
@@ -360,7 +370,7 @@ import {
   type SessionSaver,
 } from "./sessionStore.ts"
 import { countSteps, stepNameOf } from "../stepCount.ts"
-import { makeWindow, type Window, type WindowBounds } from "./window.ts"
+import { batches, makeWindow, type Window, type WindowBounds } from "./window.ts"
 
 const cutNote = (cut: number): string =>
   ` … [Runbooks cut the rest of this line: ${cut} characters]`
@@ -443,27 +453,6 @@ export interface Runner {
 type Trust =
   | { readonly _tag: "Untrusted" }
   | { readonly _tag: "Trusted"; readonly runner: Runner; readonly chosen: boolean }
-
-function batches<A>(
-  items: ReadonlyArray<A>,
-  size: (item: A) => number,
-  limit: number,
-): Array<readonly [number, ReadonlyArray<A>]> {
-  const runs: Array<readonly [number, Array<A>]> = []
-  let total = 0
-  items.forEach((item, at) => {
-    const itemSize = size(item)
-    const current = runs.at(-1)
-    if (current === undefined || total + itemSize > limit) {
-      runs.push([at, [item]])
-      total = itemSize
-    } else {
-      current[1].push(item)
-      total += itemSize
-    }
-  })
-  return runs
-}
 
 const lineChars = (line: LogLine) => JSON.stringify(line).length
 
@@ -586,52 +575,6 @@ const wroteOf = (run: Run): Wrote => ({
   filesTruncated: run.filesTruncated,
   written: run.written,
 })
-
-interface Owning {
-  readonly output: string
-  readonly files: Owned
-  readonly cut?: true
-  readonly kept: Keeps
-}
-
-export type Written = Owning | { readonly seeded: ReadonlyArray<string>; readonly cut?: true }
-
-const NOTHING_OWNED: Owned = new Map()
-
-const placeIn = (folder: string, file: string): string | undefined => {
-  const relative = nodePath.relative(folder, file)
-  return relative === "" ||
-    relative === ".." ||
-    relative.startsWith(`..${nodePath.sep}`) ||
-    nodePath.isAbsolute(relative)
-    ? undefined
-    : relative.split(nodePath.sep).join("/")
-}
-
-const ownedIn = (written: Written | undefined, output: string): Owned => {
-  if (written === undefined) return NOTHING_OWNED
-  if ("seeded" in written)
-    return new Map(
-      written.seeded.flatMap((file) => {
-        const at = placeIn(output, file)
-        return at === undefined ? [] : [[at, NO_FILE_HASH] as const]
-      }),
-    )
-  return written.output === output ? written.files : NOTHING_OWNED
-}
-
-const writtenIn = (written: Written | undefined, output: string) =>
-  written !== undefined && "output" in written && written.output === output ? written : undefined
-
-const keepsIn = (written: Written | undefined, output: string): Keeps =>
-  writtenIn(written, output)?.kept ?? NOTHING_KEPT
-
-const wasCut = (written: Written | undefined, output: string): boolean =>
-  (written !== undefined && "seeded" in written ? written : writtenIn(written, output))?.cut ===
-  true
-
-const cutIn = (written: Written | undefined, output: string): { readonly cut?: true } =>
-  wasCut(written, output) ? { cut: true } : {}
 
 interface KeptRender {
   readonly key: string
@@ -920,13 +863,6 @@ const taskInput = (
   ...(rendered === undefined ? {} : { rendered }),
   ...(earlierFindings === undefined ? {} : { findings: earlierFindings }),
 })
-
-const outputOf = (paths: Readonly<Record<string, string>>): Effect.Effect<string> => {
-  const output = paths["output"]
-  return output === undefined
-    ? bugInRunbooks("a task that renders its output names no `output` path")
-    : Effect.succeed(output)
-}
 
 type RunEnvBuilt = Pick<TaskInput, "env" | "envSources">
 
@@ -1963,9 +1899,6 @@ function runnableOf(written: BlockNode): Option.Option<Runnable> {
 
 const unlistedIf = (slot: Slot): { readonly unlisted?: true } =>
   Option.exists(slot.runnable, ({ listsRepository }) => !listsRepository) ? { unlisted: true } : {}
-
-const outputsView = (outputs: ReadonlyMap<string, Held<string>>): Record<string, OutputView> =>
-  Object.fromEntries(Array.from(outputs, ([key, output]) => [key, visible(output)]))
 
 const sameOutput = (a: Held<string> | undefined, b: Held<string> | undefined): boolean =>
   a === undefined || b === undefined
