@@ -164,7 +164,7 @@ Test as the nearest block of its class does, through its public interface:
 
 - `blocks/<name>/block.test.ts`: the block through the real parser and engine over in-memory services (`blocks/admonition/block.test.ts` for a display block, `blocks/check/block.test.ts` for a task).
 - `blocks/<name>/View.test.tsx`: what the view draws from its props (`renderToStaticMarkup`), and in a page from `@runbooks/ui/test-dom` what it does on a click (`blocks/admonition/View.test.tsx`).
-- `blocks/<name>/cli.test.ts`, for what only a `runbooks` process shows, such as a flood of output or the environment a script gets (`blocks/command/cli.test.ts`). `baseline/step3Fixtures.test.ts` already runs each fixture through `runbooks test` with a real shell.
+- `blocks/<name>/cli.test.ts`, for what only a `runbooks` process shows, such as the arguments a tool gets or the PATH it is found on (`blocks/prerequisites/cli.test.ts`). `baseline/step3Fixtures.test.ts` already runs each fixture through `runbooks test` with a real shell.
 
 No check requires these files. `bun test scripts/author-text/configErrors.test.ts` writes each prop of the block wrong, and expects a message for each. A case that gives none fails it by name: give the prop a check that reports it, or, where every value is right, list the case in `blocks/<name>/configErrors.dropped.txt`, one name a line, sorted, as the test prints it.
 
