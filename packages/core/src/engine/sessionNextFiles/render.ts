@@ -15,7 +15,7 @@ import { LIMITS } from "../protocol.ts"
 import type { RunRoots } from "../roots.ts"
 import type { KeptRender, NextFilesRequest } from "../session.ts"
 import type { NextFilesHost } from "../sessionNextFiles.ts"
-import type { Accepting } from "./accept.ts"
+import type { Accepting } from "./autoAccept.ts"
 import type { NextFilesFacts } from "./facts.ts"
 import type { KeptRenders } from "./kept.ts"
 

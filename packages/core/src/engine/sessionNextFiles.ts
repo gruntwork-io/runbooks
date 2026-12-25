@@ -10,7 +10,7 @@ import type {
   WrongClass,
 } from "./protocol.ts"
 import type { BlockRecord, HeldRunbook, Run, Runner, Slot } from "./session.ts"
-import { type Accepting, makeAccepting } from "./sessionNextFiles/accept.ts"
+import { type Accepting, makeAccepting } from "./sessionNextFiles/autoAccept.ts"
 import { makeNextFilesCommands, type NextFilesCommands } from "./sessionNextFiles/commands.ts"
 import { makeNextFilesFacts, type NextFilesFacts } from "./sessionNextFiles/facts.ts"
 import { type KeptRenders, makeKeptRenders } from "./sessionNextFiles/kept.ts"
