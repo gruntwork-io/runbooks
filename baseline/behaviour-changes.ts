@@ -339,7 +339,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       '"Trust this runbook until it changes", unchecked each time the prompt shows, trusts each session that opens on the path while the runbook and each file its blocks name hold what they held; any change asks again, and the prompt names what changed. Choices made in an earlier version aren\'t kept',
     unpinned:
-      "No baseline fixture or old e2e spec checks the banner's \"Don't show me this again\": each trusts its runbook in the session it opens. packages/core/src/engine/rememberedTrust.test.ts tests the new behaviour in the engine, packages/core/src/test-utils/sessionDatabaseContract.ts how the sessions database keeps it, packages/app-renderer/src/trustPrompt.test.tsx the prompt, and e2e/trust.spec.ts drives it.",
+      "No baseline fixture or old e2e spec checks the banner's \"Don't show me this again\": each trusts its runbook in the session it opens. packages/core/src/engine/rememberedTrust.test.ts tests the new behaviour in the engine, packages/core/src/test-utils/sessionDatabaseContract.ts how the sessions database keeps it, packages/app-renderer/src/trustPrompt.test.tsx the prompt, and e2e/map/walk.spec.ts drives it.",
   },
   templateTimeLimit: {
     before: "A Template's or TemplateInline's render runs as long as it takes",

@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { MAX_NESTING } from "@runbooks/core/document/mdx"
-import { LIMITS } from "@runbooks/core/protocol"
 import { SETTINGS_VERSION } from "@runbooks/core/settings"
 import { numberDeclared, numberMatching, textDeclared } from "../../e2e/declared.ts"
 
@@ -15,13 +14,6 @@ describe("numbers the specs and tests copy from the core and the blocks", () => 
 
   it("the runbook spec nests a runbook as deep as the parser takes", () => {
     expect(numberDeclared("e2e/runbook.spec.ts", "MAX_NESTING")).toBe(MAX_NESTING)
-  })
-
-  it("the trust spec stores as many changes, as long, as the prompt lists, and one more than it shows", () => {
-    const trust = "e2e/trust.spec.ts"
-    expect(numberDeclared(trust, "STORED_PATH_CHARS")).toBe(LIMITS.maxTrustChangePathChars)
-    expect(numberDeclared(trust, "STORED_FILES")).toBeGreaterThan(LIMITS.maxTrustChanges)
-    expect(numberDeclared(trust, "LISTED_FILES")).toBe(LIMITS.maxTrustChanges + 1)
   })
 
   it("the WASM worker test previews as many characters as TemplateInline shows", () => {

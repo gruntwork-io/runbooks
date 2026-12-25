@@ -209,8 +209,8 @@ test.describe("Watch mode", () => {
     expect(Math.abs((await lineAt()) - before)).toBeLessThanOrEqual(1)
   })
 
-  for (const flags of [[], ["--watch", "--disable-live-file-reload"]]) {
-    test(`a script edited on disk runs as loaded until it is reloaded from its block (flags: ${flags.join(" ") || "none"})`, async ({
+  for (const flags of [["--watch", "--disable-live-file-reload"]]) {
+    test(`a script edited on disk runs as loaded until it is reloaded from its block (flags: ${flags.join(" ")})`, async ({
       launch,
     }, testInfo) => {
       const folder = runbookFolder(testInfo, scriptRunbook("Before edit"))

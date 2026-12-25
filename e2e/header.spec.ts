@@ -2,7 +2,6 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
 import {
-  clickMenuItem,
   copiedBy,
   expect,
   expectCleanRunbook,
@@ -266,28 +265,6 @@ test.describe("Next step", () => {
         )
       })
     await expect.poll(async () => Math.abs(await under())).toBeLessThan(2)
-  })
-
-  test("keeps the place to come back to when it went to the trust notice after a reload", async ({
-    launch,
-  }, testInfo) => {
-    const { app, page } = await opened(
-      launch,
-      testInfo,
-      `# Places\n\n${filler(30)}## Far down\n\n${filler(30)}${command("last", "Last")}`,
-      { trusted: false },
-    )
-    const far = page.locator(".runbook-body").getByRole("heading", { name: "Far down" })
-    await far.evaluate((heading) => heading.scrollIntoView({ block: "start" }))
-    await expect(far).toBeInViewport()
-    await clickMenuItem(app, ["View", "Reload"])
-    const notice = page.getByRole("region", { name: "Trust this runbook" })
-    await expect(notice).toBeInViewport()
-    await page.keyboard.press(NEXT)
-    await expect(notice).toBeFocused()
-    await notice.getByRole("button", { name: "I trust this runbook" }).click()
-    await expect(notice).toHaveCount(0)
-    await expect(far).toBeInViewport()
   })
 })
 

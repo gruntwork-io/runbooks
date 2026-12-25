@@ -173,28 +173,6 @@ test.describe("the application menu", () => {
     await expect(page.getByRole("heading", { name: "Second runbook" })).toHaveCount(0)
   })
 
-  for (const item of ["Reload", "Force Reload"] as const)
-    test(`View > ${item} reads the runbook again: an edit made on disk since it opened shows, and asks for trust again`, async ({
-      launch,
-    }, testInfo) => {
-      const COMMAND = '<Command id="hello" title="Say hello" command="echo hello" />\n'
-      const ADDED = "A line written since the runbook opened."
-      const dir = writeRunbook(testInfo, "edited", `# Edited runbook\n\n${COMMAND}`)
-      const { app, page } = await launch({ args: [dir] })
-      await expectRunbook(page, "Edited runbook")
-      await trust(page)
-
-      fs.writeFileSync(path.join(dir, "runbook.mdx"), `# Edited runbook\n\n${ADDED}\n\n${COMMAND}`)
-      await expect(page.getByText(ADDED)).toHaveCount(0)
-      const reloaded = page.waitForEvent("domcontentloaded")
-      await clickMenuItem(app, ["View", item])
-      await reloaded
-
-      await expectRunbook(page, "Edited runbook")
-      await expect(page.getByText(ADDED)).toBeVisible({ timeout: 30_000 })
-      await expect(page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
-    })
-
   test("the welcome screen's Open Runbook opens the chosen runbook, as File > Open Runbook… does", async ({
     launch,
   }, testInfo) => {

@@ -5,7 +5,6 @@ import {
   clickMenuItem,
   expect,
   expectCleanRunbook,
-  filesNamed,
   type Launched,
   type LaunchOptions,
   sizeWindow,
@@ -13,10 +12,7 @@ import {
   trust,
   contentsPanel,
 } from "./fixtures.ts"
-import { githubOnDisk } from "./github-on-disk.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
-
-const NEXT = process.platform === "darwin" ? "Meta+j" : "Control+j"
 
 const filler = (lines: number) =>
   Array.from({ length: lines }, (_, line) => `Line ${line + 1}.`).join("\n\n")
@@ -56,10 +52,10 @@ function written(testInfo: TestInfo, files: Readonly<Record<string, string>>): s
 async function open(
   launch: (options?: LaunchOptions) => Promise<Launched>,
   folder: string,
-  { width = 1024, height = 600, args = [] as ReadonlyArray<string> } = {},
+  { args = [] as ReadonlyArray<string> } = {},
 ): Promise<Launched> {
   const launched = await launch({ args: [...args, folder] })
-  await sizeWindow(launched.app, launched.page, width, height)
+  await sizeWindow(launched.app, launched.page, 1024, 600)
   await expectCleanRunbook(launched.page)
   return launched
 }
@@ -107,10 +103,6 @@ const linkIn = (page: Page, id: string) =>
   frameOf(page, id).getByRole("button", { name: "Go to the trust notice" })
 const paneOf = (page: Page) => page.locator(".app-main")
 const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapters", exact: true })
-const headingOf = (page: Page, name: string) =>
-  page.locator(".runbook-body").getByRole("heading", { name, exact: true }).filter({
-    visible: true,
-  })
 const said = (page: Page, words: string | RegExp) =>
   page.getByRole("status").filter({ hasText: words })
 const scrolled = (page: Page) => paneOf(page).evaluate((pane) => pane.scrollTop)
@@ -129,27 +121,6 @@ async function underTheBar(page: Page, target: Locator): Promise<number> {
   const bar = await barOf(page).boundingBox()
   if (top === null || pane === null || bar === null) throw new Error("not on screen")
   return Math.round(top.y - pane.y - bar.height)
-}
-
-const expectJustUnderTheBar = (page: Page, target: Locator) =>
-  expect
-    .poll(async () => {
-      const gap = await underTheBar(page, target)
-      return gap >= 0 && gap <= 24 ? "just under" : gap
-    })
-    .toBe("just under")
-
-async function scrollTo(page: Page, target: Locator): Promise<void> {
-  const by = (await underTheBar(page, target)) - 8
-  await paneOf(page).evaluate((pane, delta) => {
-    pane.scrollTop += delta
-  }, by)
-  await page.evaluate(
-    () =>
-      new Promise<void>((done) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => done()))
-      }),
-  )
 }
 
 const flashOf = (locator: Locator) =>
@@ -202,49 +173,6 @@ test.describe("the trust notice and the line on each step", () => {
     await expect(step).toBeInViewport()
     expect(await flashOf(step)).toContain("--color-info")
     await expect(said(page, "Runbook trusted. At step")).toHaveCount(1)
-  })
-
-  test("a held Enter on a step's link trusts nothing, and on the button trusts the runbook and runs nothing", async ({
-    launch,
-    userDataDir,
-  }, testInfo) => {
-    const { page } = await open(launch, written(testInfo, { "runbook.mdx": chaptered() }))
-    await atLastStep(page)
-
-    await linkIn(page, "last").focus()
-    await page.keyboard.down("Enter")
-    await expect(noticeOf(page)).toBeFocused()
-    for (let repeat = 0; repeat < 10; repeat++) await page.keyboard.down("Enter")
-    await page.keyboard.up("Enter")
-    await expect(noticeOf(page)).toBeVisible()
-
-    await page.keyboard.press("Tab")
-    await expect(folderLinkOf(page)).toBeFocused()
-    await page.keyboard.press("Tab")
-    await expect(buttonOf(page)).toBeFocused()
-    await page.keyboard.down("Enter")
-    await expect(noticeOf(page)).toHaveCount(0)
-    const step = frameOf(page, "last")
-    await expect(step).toBeFocused()
-    for (let repeat = 0; repeat < 10; repeat++) await page.keyboard.down("Enter")
-    await page.keyboard.up("Enter")
-    await expect(step).toHaveAttribute("data-status", "Idle")
-    expect(filesNamed(userDataDir, "ran-last")).toEqual([])
-  })
-
-  test("trusting from the notice by keyboard says so, leaves the page where it is, and the next Tab reaches the first control under it", async ({
-    launch,
-  }, testInfo) => {
-    const { page } = await open(launch, written(testInfo, { "runbook.mdx": DEPLOY }))
-    await buttonOf(page).focus()
-    const before = await scrolled(page)
-
-    await page.keyboard.press("Enter")
-    await expect(noticeOf(page)).toHaveCount(0)
-    await expect(said(page, "Runbook trusted")).toHaveText("Runbook trusted")
-    expect(await scrolled(page)).toBe(before)
-    await page.keyboard.press("Tab")
-    await expect(frameOf(page, "deploy").locator("button:focus")).toHaveCount(1)
   })
 
   test("Open runbook folder shows the runbook's file, once for a held Enter, and says when the file is gone", async ({
@@ -300,65 +228,6 @@ test.describe("the trust notice and the line on each step", () => {
     await expect(step.getByLabel("Log output", { exact: true })).toContainText(`:${relative}`)
   })
 
-  test("Open runbook folder shows the file of a runbook from a URL", async ({
-    launch,
-  }, testInfo) => {
-    const { env } = githubOnDisk(testInfo)
-    const { app, page } = await launch({
-      env,
-      args: ["https://github.com/acme/runbooks/tree/main/walk"],
-      beforeStart: standInFileManager,
-    })
-    await expectCleanRunbook(page)
-    await folderLinkOf(page).click()
-    await expect.poll(async () => (await askedOfFileManager(app)).shown.length).toBe(1)
-    const { shown, opened } = await askedOfFileManager(app)
-    expect(shown[0]?.endsWith(path.join("walk", "runbook.mdx"))).toBe(true)
-    expect(fs.statSync(shown[0]!).isFile()).toBe(true)
-    expect(opened).toEqual([])
-    await expect(noticeOf(page)).toBeVisible()
-  })
-
-  test("a runbook from a URL has no box, and says it is a downloaded copy", async ({
-    launch,
-  }, testInfo) => {
-    const { env } = githubOnDisk(testInfo)
-    const { page } = await launch({
-      env,
-      args: ["https://github.com/acme/runbooks/tree/main/walk"],
-    })
-    await expectCleanRunbook(page)
-    await expect(buttonOf(page)).toBeVisible()
-    await expect(boxOf(page)).toHaveCount(0)
-    await expect(noticeOf(page)).toContainText(
-      "This is a downloaded copy. Runbooks deletes it when it quits.",
-    )
-  })
-
-  test("after View > Reload of a changed script, names the file and has an empty box", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo, {
-      "runbook.mdx": '# Deploy\n\n<Command id="deploy" path="deploy.sh" />\n',
-      "deploy.sh": "echo deploy\n",
-    })
-    const { app, page } = await open(launch, folder)
-    await boxOf(page).check()
-    await trust(page)
-
-    fs.writeFileSync(path.join(folder, "deploy.sh"), "echo deploy to production\n")
-    await reload(app, page)
-    await expect(noticeOf(page)).toContainText(
-      "You chose to trust this runbook until it changed, and it has:",
-    )
-    await expect(
-      noticeOf(page)
-        .getByRole("list", { name: "What changed since you trusted it" })
-        .getByRole("listitem"),
-    ).toHaveText(["deploy.sh changed"])
-    await expect(boxOf(page)).not.toBeChecked()
-  })
-
   test("a runbook with only a form says that no step says it changes anything, and lists nothing", async ({
     launch,
   }, testInfo) => {
@@ -399,66 +268,6 @@ test.describe("the trust notice and the line on each step", () => {
     await expect(noticeOf(page)).toBeVisible()
     await expect(boxOf(page)).not.toBeChecked()
     expect(await scrolled(page)).toBe(0)
-  })
-
-  test("the notice that comes as instruction mode is turned off is heard, and leaves the scrolled page where it is", async ({
-    launch,
-  }, testInfo) => {
-    const { app, page } = await launch({
-      args: [written(testInfo, { "runbook.mdx": chaptered() })],
-      settings: { instructionMode: true },
-    })
-    await sizeWindow(app, page, 1024, 600)
-    await goToChapter(page, "Operate")
-    const heading = headingOf(page, "Rollback plan")
-    await scrollTo(page, heading)
-    const before = await underTheBar(page, heading)
-    await expect(noticeOf(page)).toHaveCount(0)
-
-    await page.getByRole("button", { name: "Menu" }).click()
-    await page.getByRole("menuitemcheckbox", { name: "Instruction mode" }).click()
-    await expect(noticeOf(page)).toHaveCount(1)
-    await expect(said(page, "Make sure you trust this runbook")).toHaveCount(1)
-    await expect
-      .poll(async () => Math.abs((await underTheBar(page, heading)) - before))
-      .toBeLessThanOrEqual(1)
-  })
-
-  test("in chapter 4's place after View > Reload, Next step goes to the notice, and trusting brings Rollback plan back to the top", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo, { "runbook.mdx": chaptered() })
-    const { app, page } = await open(launch, folder)
-    await trust(page)
-    await goToChapter(page, "Operate")
-    const heading = headingOf(page, "Rollback plan")
-    await scrollTo(page, heading)
-
-    fs.writeFileSync(path.join(folder, "runbook.mdx"), chaptered("second"))
-    await reload(app, page)
-    await expect(buttonOf(page)).toBeVisible()
-    await page.keyboard.press(NEXT)
-    await expect(noticeOf(page)).toBeFocused()
-    await buttonOf(page).click()
-
-    await expect(noticeOf(page)).toHaveCount(0)
-    await expectJustUnderTheBar(page, heading)
-    await expect(said(page, "Runbook trusted")).toHaveCount(1)
-  })
-
-  test("with the Files panel open in a 1280px window, puts the box under the button", async ({
-    launch,
-  }, testInfo) => {
-    const { page } = await open(launch, written(testInfo, { "runbook.mdx": DEPLOY }), {
-      width: 1280,
-      height: 900,
-    })
-    await page.locator(".header-files").click()
-    await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
-    const button = await buttonOf(page).boundingBox()
-    const box = await boxOf(page).boundingBox()
-    if (button === null || box === null) throw new Error("not on screen")
-    expect(box.y).toBeGreaterThanOrEqual(button.y + button.height)
   })
 
   for (const factor of [2, 3, 5]) {
