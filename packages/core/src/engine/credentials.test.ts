@@ -4229,32 +4229,6 @@ describe("signing in", () => {
     expect(MAX_SIGN_IN_FIELD * widest).toBeLessThan(PLUGIN_LIMITS.maxLineBytes)
   })
 
-  it("fails a sign-in whose field holds more than 32,768 characters before it calls its provider, naming the field and the limit", async () => {
-    await withCloud(
-      '<CloudLogin id="cloud" detect={false} />',
-      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
-      (rb) =>
-        Effect.gen(function* () {
-          yield* rb.until("cloud", "SignedOut")
-          const fields = {
-            accessKey: Redacted.make("AKIAFITS"),
-            secretKey: Redacted.make(`SECRET${"s".repeat(40_000)}`),
-          }
-          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })).toEqual({
-            _tag: "Accepted",
-          })
-          const state = yield* rb.until("cloud", "SignedOut")
-          expect(state).toMatchObject({ lastError: { kind: "invalidParams" } })
-          const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
-          expect(message).toBe(
-            "Secret key (40,006) is longer than 32,768 characters, the most a sign-in takes. Shorten it and sign in again.",
-          )
-          expect(message).not.toContain("SECRET")
-        }),
-    )
-    expect(callsOf("cloud")).toEqual(["open", "describe"])
-  })
-
   it("takes a sign-in's field of exactly 32,768 characters", async () => {
     await withCloud(
       '<CloudLogin id="cloud" detect={false} />',

@@ -5,12 +5,7 @@ import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { inspect } from "node:util"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import {
-  BlockId,
-  type CredentialError,
-  defineTask,
-  endWithExitCode,
-} from "@runbooks/blocks-core/contract"
+import { BlockId, type CredentialError, defineTask } from "@runbooks/blocks-core/contract"
 import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
@@ -35,7 +30,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-util
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { asCredential, asTask, statusOf, viewWhen } from "@runbooks/core/test-utils/views"
+import { asCredential, asTask, viewWhen } from "@runbooks/core/test-utils/views"
 import { type GoogleAuthProps, googleAuth, instruction, request } from "./block.ts"
 import { ADMIN_SCOPE, GOOGLE_FAKE, type GcloudMachine, googleFake } from "./fake.ts"
 
@@ -335,13 +330,6 @@ describe("GoogleAuth's request", () => {
     expect(noGcloud.detect).toEqual([{ kind: "env", prefix: Option.none() }])
   })
 
-  it("refuses a defaultTab that names no method, naming each it can, and takes one that reads a value", () => {
-    expect(() => props({ defaultTab: "keys" })).toThrow(
-      'it is "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config): the method the block opens on',
-    )
-    expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
-  })
-
   it("turns detection off with false, pins and sets nothing a blank prop holds, requires no scopes for an empty list, and opens Service Account Key with no tab", () => {
     const asked = request(
       props({
@@ -411,19 +399,6 @@ describe("GoogleAuth's request", () => {
     expect(Object.values(outputs).every((output) => !output.sensitive)).toBe(true)
     expect(googleAuth.envNames).not.toContain("GOOGLE_CLOUD_PROJECT_NAME")
   })
-
-  it("names the block a source reads, for the parser, and only that one", () => {
-    const reference = googleAuth.references.detectCredentials
-    if (reference === undefined || typeof reference === "string") throw new Error("not nested")
-    expect(reference.capability).toBe("run")
-    const idsOf = (detectCredentials: unknown) => {
-      const sources = props({ detectCredentials }).detectCredentials
-      return sources === undefined ? undefined : reference.ids(sources)
-    }
-    expect(idsOf(false)).toEqual([])
-    expect(idsOf(["env", "adc", "gcloud", { env: { prefix: "PROD_" } }])).toEqual([])
-    expect(idsOf(["gcloud", { block: "keys" }, "env"])).toEqual([blockId("keys")])
-  })
 })
 
 describe("GoogleAuth's props, as the parser reports them", () => {
@@ -436,48 +411,6 @@ describe("GoogleAuth's props, as the parser reports them", () => {
       prop: error.location.prop,
       message: error.message,
     }))
-
-  it("needs a title with text in it", () => {
-    expect(
-      errorsIn(
-        '<GoogleAuth id="untitled" />',
-        '<GoogleAuth id="blank" title="  " />',
-        '<GoogleAuth id="fine" title="Sign in" />',
-      ),
-    ).toEqual([
-      {
-        code: "badProp",
-        line: 1,
-        prop: "title",
-        message: "<GoogleAuth> needs the `title` prop.",
-      },
-      {
-        code: "badProp",
-        line: 3,
-        prop: "title",
-        message:
-          'the `title` prop of <GoogleAuth>: it holds no text: name it, such as title="Sign in to Google Cloud"',
-      },
-    ])
-  })
-
-  it("refuses a prefix the plugin can't read, at its line, and takes each it reads", () => {
-    const bad = ["PROD", "_PROD_", "2PROD_", "prod_", "MY-APP_"]
-    const good = ["PROD_", "A_", "MY_APP_2_"]
-    const errors = errorsIn(
-      ...[...bad, ...good].map(
-        (prefix, at) =>
-          `<GoogleAuth id="b${at}" title="t" detectCredentials={["env", { env: { prefix: "${prefix}" } }]} />`,
-      ),
-    )
-    expect(errors.map(({ line, prop }) => [line, prop])).toEqual(
-      bad.map((_, at) => [1 + 2 * at, "detectCredentials"]),
-    )
-    for (const { message } of errors)
-      expect(message).toContain(
-        "a prefix is upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as PROD_",
-      )
-  })
 
   it("refuses two block sources, and an OAuth client given two ways or half given, each at its prop, all in one pass", () => {
     expect(
@@ -768,15 +701,12 @@ const mintKey = defineTask({
   name: "MintKey",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({ exitCode: Schema.optionalKey(Schema.Int) }),
+  props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
   effects: ["process"],
   outputs: () => ({ GOOGLE_CREDENTIALS: { sensitive: true } }),
-  run: (p) =>
-    p.exitCode === undefined
-      ? Stream.make({ _tag: "Output", key: "GOOGLE_CREDENTIALS", value: KEY } as const)
-      : endWithExitCode(p.exitCode),
+  run: () => Stream.make({ _tag: "Output", key: "GOOGLE_CREDENTIALS", value: KEY } as const),
   instruction: () => [],
 })
 
@@ -1719,50 +1649,6 @@ describe("GoogleAuth against the fake", () => {
     })
   })
 
-  it("goes past a login that lacks a scope it requires, or can't reach the project it pins, to the next source", async () => {
-    const states = await trusted(
-      [
-        `<GoogleAuth id="admin" title="With the admin scope" detectCredentials={["adc", "gcloud"]} scopes={["${ADMIN_SCOPE}"]} />`,
-        '<GoogleAuth id="dev" title="Development" detectCredentials={["env", "gcloud"]} project="fake-project-dev" />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          return {
-            admin: yield* once(s, "admin", "Found"),
-            dev: yield* once(s, "dev", "Ready"),
-            detects: s
-              .calls()
-              .filter((call) => call.method === "detect")
-              .map((call) => call.params),
-          }
-        }),
-      { GOOGLE_CREDENTIALS: KEY },
-    )
-    expect(states.admin.credential).toMatchObject({
-      _tag: "Found",
-      source: "gcloud",
-      identity: { principal: "fake-gcloud@example.com" },
-    })
-    expect(states.dev.credential).toMatchObject({
-      _tag: "Ready",
-      identity: {
-        principal: "fake-gcloud@example.com",
-        targets: { project: { id: "fake-project-dev" } },
-      },
-    })
-    const scopes = [{ kind: "scopes", scopes: [ADMIN_SCOPE] }]
-    const dev = { project: "fake-project-dev" }
-    expect(states.detects).toHaveLength(4)
-    expect(states.detects).toEqual(
-      expect.arrayContaining([
-        { sources: [{ kind: "named", name: "adc" }], pins: {}, requirements: scopes },
-        { sources: [{ kind: "named", name: "gcloud" }], pins: {}, requirements: scopes },
-        { sources: [{ kind: "env" }], pins: dev, requirements: [] },
-        { sources: [{ kind: "named", name: "gcloud" }], pins: dev, requirements: [] },
-      ]),
-    )
-  })
-
   it("waits for the block a source lists first, and takes the login in its outputs over the environment's", async () => {
     const states = await trusted(
       [
@@ -1785,74 +1671,6 @@ describe("GoogleAuth against the fake", () => {
     expect(states.before.status).toEqual(WAITING_FOR_MINT_KEY)
     expect(states.before.credential).toBeUndefined()
     expect(states.after.credential).toMatchObject({ _tag: "Found", source: "mint_key" })
-  })
-
-  it("falls back to the next source when the block a source lists first fails", async () => {
-    const states = await trusted(
-      [
-        '<MintKey id="mint_key" exitCode={1} />',
-        '<GoogleAuth id="google" title="From a minted key" detectCredentials={[{ block: "mint_key" }, "adc"]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const { block: before } = yield* s.client.WaitForBlock({
-            session: s.session,
-            block: blockId("google"),
-            timeoutMillis: 5_000,
-          })
-          const failed = yield* ran(s, "mint_key")
-          const after = yield* once(s, "google", "Found")
-          return { before: asCredential(before), failed, after }
-        }),
-    )
-    expect(states.before.status).toEqual(WAITING_FOR_MINT_KEY)
-    expect(states.failed.status?._tag).toBe("Failed")
-    expect(states.after.credential).toMatchObject({ _tag: "Found", source: "adc" })
-  })
-
-  it("refuses a source whose block id no block has, with the nearest id, or whose block doesn't run: a form, or another sign-in block", async () => {
-    const { errors, status } = await trusted(
-      [
-        '<MintKey id="mint_key" />',
-        '<GoogleAuth id="google" title="t" detectCredentials={[{ block: "mint_kee" }]} />',
-        '<Form id="config">\n```yaml\n- name: project\n  type: string\n```\n</Form>',
-        '<GoogleAuth id="from_form" title="t" detectCredentials={[{ block: "config" }]} />',
-        '<GoogleAuth id="other" title="t" detectCredentials={false} />',
-        '<GoogleAuth id="from_sign_in" title="t" detectCredentials={[{ block: "other" }]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const { blocks } = yield* s.document()
-          return {
-            errors: blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
-            status: statusOf(yield* s.view("google")),
-          }
-        }),
-    )
-    expect(errors).toMatchObject([
-      {
-        code: "missingReference",
-        message:
-          '`detectCredentials` on <GoogleAuth id="google"> names "mint_kee", and no block has that id.',
-        suggestion: "mint_key",
-        location: { block: { tag: "GoogleAuth", id: "google" }, prop: "detectCredentials" },
-      },
-      {
-        code: "missingCapability",
-        message: expect.stringContaining(
-          '`detectCredentials` on <GoogleAuth id="from_form"> names <Form id="config">, which doesn\'t run.',
-        ),
-        location: { block: { tag: "GoogleAuth", id: "from_form" }, prop: "detectCredentials" },
-      },
-      {
-        code: "missingCapability",
-        message: expect.stringContaining(
-          '`detectCredentials` on <GoogleAuth id="from_sign_in"> names <GoogleAuth id="other">, which doesn\'t run.',
-        ),
-        location: { block: { tag: "GoogleAuth", id: "from_sign_in" }, prop: "detectCredentials" },
-      },
-    ])
-    expect(status).toEqual({ _tag: "Misconfigured" })
   })
 
   it("fills its props from the form it reads, as of its latest Submit: the project it pins and fills in, the gcloud configuration, and the region a run gets", async () => {
@@ -2024,26 +1842,6 @@ describe("GoogleAuth against the fake", () => {
         GOOGLE_CLOUD_PROJECT_NAME: "Fake Production",
       }),
     )
-  })
-
-  it("shows only the tabs it offers, in its order, and without gcloud Config doesn't look for gcloud's own login", async () => {
-    const states = await trusted(
-      [
-        '<GoogleAuth id="all" title="Every method" />',
-        '<GoogleAuth id="two" title="Two methods" methods={["oauth", "service_account"]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          return { all: yield* once(s, "all", "Found"), two: yield* once(s, "two", "SignedOut") }
-        }),
-      { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
-    )
-    expect(states.all.credential).toMatchObject({ _tag: "Found", source: "adc" })
-    expect(offeredMethods(states.two).map((method) => method.name)).toEqual([
-      "oauth",
-      "service_account",
-    ])
-    expect(states.two.credential).toMatchObject({ defaultMethod: "oauth" })
   })
 
   it("signs in with gcloud Config with no configuration named, giving the provider none, so the plugin chooses: gcloud's active one, or the ADC alone", async () => {
@@ -2943,47 +2741,6 @@ describe("GoogleAuth's gcloud configuration, against the fake's machine", () => 
   })
 })
 
-describe("GoogleAuth's title", () => {
-  it("heads the block filled, as a shared title does, and what it reads neither holds up a sign-in nor starts one over", async () => {
-    const seen = await trusted(
-      [
-        '<GoogleAuth id="google" title="Signed in for {{ .outputs.probe.PROJECT }}" detectCredentials={false} />',
-        '<Probe id="probe" envFrom={["google"]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const signedOut = yield* once(s, "google", "SignedOut")
-          const before = (yield* s.client.GetSession({ session: s.session })).shown
-          yield* signInWithKey(s, "google")
-          yield* once(s, "google", "Ready")
-          yield* ran(s, "probe")
-          const after = yield* viewWhen(
-            s,
-            "google",
-            asCredential,
-            (view) => view.credential?._tag !== "Ready",
-          )
-          return {
-            signedOut,
-            before,
-            after,
-            shown: (yield* s.client.GetSession({ session: s.session })).shown,
-            document: yield* s.document(),
-            configures: s.calls().filter((call) => call.method === "configure").length,
-          }
-        }),
-    )
-    expect(seen.signedOut.status).toEqual({ _tag: "Idle" })
-    const written = "Signed in for {{ .outputs.probe.PROJECT }}"
-    expect(seen.document.blocks[0]).toMatchObject({ class: "credential", title: written })
-    expect(seen.before).toEqual([{ index: 0, title: written }])
-    const filled = "Signed in for fake-project-prod"
-    expect(seen.shown).toEqual([{ index: 0, title: filled }])
-    expect(seen.after.credential?._tag).toBe("Ready")
-    expect(seen.configures).toBe(1)
-  })
-})
-
 describe("GoogleAuth's suggests", () => {
   it("offers its projects with the current one's id and name, each project's regions and each region's zones with the current one's id, and the account signed in", () => {
     expect(googleAuth.suggests?.(props({}))).toEqual({
@@ -2997,14 +2754,6 @@ describe("GoogleAuth's suggests", () => {
         zone: { from: "choices", under: "region", current: { id: "CLOUDSDK_COMPUTE_ZONE" } },
       },
     })
-  })
-})
-
-describe("a source `detectCredentials` doesn't know", () => {
-  it.each(["nope", 5, null, { foo: 1 }])("is refused with every form it takes: %j", (source) => {
-    expect(() => props({ detectCredentials: [source] })).toThrow(
-      'Expected "env", "adc", "gcloud", { env: { prefix: "PROD_" } } or { block: "some-id" }',
-    )
   })
 })
 

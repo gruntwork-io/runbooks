@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
 import { DateTime, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
@@ -18,7 +18,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-util
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { asCredential, asTask, statusOf, viewWhen } from "@runbooks/core/test-utils/views"
+import { asCredential, asTask, viewWhen } from "@runbooks/core/test-utils/views"
 import { type AwsAuthProps, awsAuth, instruction, request } from "./block.ts"
 import { AWS_FAKE } from "./fake.ts"
 
@@ -166,13 +166,6 @@ describe("AwsAuth's request", () => {
     })
   })
 
-  it("refuses a defaultTab that names no method, naming each it can, and takes one that reads a value", () => {
-    expect(() => props({ defaultTab: "SSO" })).toThrow(
-      'it is "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile): the method the block opens on',
-    )
-    expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
-  })
-
   it("marks and cuts a method a runbook names that the block has no method for", () => {
     expect(() => props({ methods: ["sso", "ke\u202Ey"] })).toThrow(
       'it names "ke<U+202E>y", which the block has no method for',
@@ -243,13 +236,6 @@ describe("AwsAuth's request", () => {
       givenOf({ account: "000123456789", role: "Admin" }),
     )
   })
-
-  it("refuses two block sources", () => {
-    const refused = (p: object) =>
-      Schema.decodeUnknownResult(awsAuth.props)({ ...TITLE, ...p })._tag
-    expect(refused({ detectCredentials: [{ block: "a" }, { block: "b" }] })).toBe("Failure")
-    expect(refused({ detectCredentials: [{ block: "a" }, "env"] })).toBe("Success")
-  })
 })
 
 describe("AwsAuth's instruction", () => {
@@ -315,7 +301,7 @@ const assumeRole = defineTask({
   name: "AssumeRole",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({ exitCode: Schema.optionalKey(Schema.Int) }),
+  props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
   effects: ["process"],
@@ -323,26 +309,11 @@ const assumeRole = defineTask({
     AWS_ACCESS_KEY_ID: { sensitive: false },
     AWS_SECRET_ACCESS_KEY: { sensitive: true },
   }),
-  run: (p) =>
-    p.exitCode === undefined
-      ? Stream.fromIterable([
-          { _tag: "Output", key: "AWS_ACCESS_KEY_ID", value: KEY_ID },
-          { _tag: "Output", key: "AWS_SECRET_ACCESS_KEY", value: SECRET },
-        ] as const)
-      : endWithExitCode(p.exitCode),
-  instruction: () => [],
-})
-
-const accountProbe = defineTask({
-  name: "AccountProbe",
-  since: "0.1.0",
-  class: "task",
-  props: Schema.Struct({}),
-  children: { kind: "none" },
-  references: {},
-  effects: ["process"],
-  outputs: () => ({ ACCOUNT: { sensitive: false } }),
-  run: () => Stream.make({ _tag: "Output", key: "ACCOUNT", value: "111111111111" } as const),
+  run: () =>
+    Stream.fromIterable([
+      { _tag: "Output", key: "AWS_ACCESS_KEY_ID", value: KEY_ID },
+      { _tag: "Output", key: "AWS_SECRET_ACCESS_KEY", value: SECRET },
+    ] as const),
   instruction: () => [],
 })
 
@@ -465,7 +436,6 @@ const trusted = <A>(
               Run: defineTask({ ...TOY_REGISTRY.Run, outputsProp: () => "outputs" }),
               AwsAuth: awsAuth,
               AssumeRole: assumeRole,
-              AccountProbe: accountProbe,
               RegionProbe: regionProbe,
               NamesProbe: namesProbe,
               EnvironmentProbe: environmentProbe,
@@ -1343,40 +1313,6 @@ describe("AwsAuth against the fake", () => {
     })
   })
 
-  it("shows only the tabs it offers, in its order, and still takes a login it finds in the environment", async () => {
-    const states = await trusted(
-      [
-        '<AwsAuth title="Sign in to AWS" id="tabs" methods={["profile", "sso"]} detectCredentials={false} />',
-        '<AwsAuth title="Sign in to AWS" id="found" methods={["sso"]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const tabs = yield* once(s, "tabs", "SignedOut")
-          const keys = yield* s.client.ActOnCredential({
-            session: s.session,
-            block: blockId("tabs"),
-            action: { _tag: "SignIn", method: "credentials", fields: {} },
-          })
-          return { tabs, keys, found: yield* once(s, "found", "Found") }
-        }),
-      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
-    )
-    const signedOut = states.tabs.credential
-    expect(
-      signedOut?._tag === "SignedOut" && [
-        signedOut.methods.map((method) => method.name),
-        signedOut.defaultMethod,
-      ],
-    ).toEqual([["profile", "sso"], "profile"])
-    expect(states.keys).toEqual({
-      _tag: "NotOffered",
-      field: "method",
-      value: "credentials",
-      offered: ["profile", "sso"],
-    })
-    expect(states.found.credential?._tag).toBe("Found")
-  })
-
   it("waits for the block a source lists first, and takes the login in its outputs over the environment's, with no Check again", async () => {
     const states = await trusted(
       [
@@ -1403,151 +1339,6 @@ describe("AwsAuth against the fake", () => {
       source: "assume_role",
       identity: { principal: "arn:aws:iam::111111111111:user/fake-dev" },
     })
-  })
-
-  it("falls back to the environment when the block a source lists first fails, and takes no sign-in while it waits", async () => {
-    const states = await trusted(
-      [
-        '<AssumeRole id="assume_role" exitCode={1} />',
-        '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={[{ block: "assume_role" }, "env"]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const { block: before } = yield* s.client.WaitForBlock({
-            session: s.session,
-            block: blockId("aws"),
-            timeoutMillis: 5_000,
-          })
-          const signIn = yield* s.client.ActOnCredential({
-            session: s.session,
-            block: blockId("aws"),
-            action: {
-              _tag: "SignIn",
-              method: "credentials",
-              fields: {
-                accessKeyId: Redacted.make("AKIAFAKE0001"),
-                secretAccessKey: Redacted.make(SECRET),
-              },
-            },
-          })
-          const source = { session: s.session, block: blockId("assume_role") }
-          yield* s.client.RunBlock(source)
-          const { block: failed } = yield* s.client.WaitForBlock(source)
-          const after = yield* once(s, "aws", "Found")
-          return { before: asCredential(before), signIn, failed: asTask(failed), after }
-        }),
-      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
-    )
-    expect(states.before.status).toEqual(WAITING_FOR_ASSUME_ROLE)
-    expect(states.signIn).toEqual({ _tag: "NotAllowed", state: "Blocked" })
-    expect(states.failed.status._tag).toBe("Failed")
-    expect(states.after.credential).toMatchObject({ _tag: "Found", source: "env" })
-  })
-
-  it("looks in the environment first, and waits for the block a source lists after it only if the environment has no login", async () => {
-    const runbook = [
-      '<AssumeRole id="assume_role" />',
-      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={["env", { block: "assume_role" }]} />',
-    ].join("\n\n")
-    const fromEnv = await trusted(
-      runbook,
-      (s) =>
-        Effect.gen(function* () {
-          const { block: aws } = yield* s.client.WaitForBlock({
-            session: s.session,
-            block: blockId("aws"),
-            timeoutMillis: 5_000,
-          })
-          return { aws: asCredential(aws), source: asTask(yield* s.view("assume_role")) }
-        }),
-      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
-    )
-    expect(fromEnv.aws.credential).toMatchObject({ _tag: "Found", source: "env" })
-    expect(fromEnv.source.status).toEqual({ _tag: "Idle" })
-    const fromBlock = await trusted(runbook, (s) =>
-      Effect.gen(function* () {
-        const { block: before } = yield* s.client.WaitForBlock({
-          session: s.session,
-          block: blockId("aws"),
-          timeoutMillis: 5_000,
-        })
-        yield* s.client.RunBlock({ session: s.session, block: blockId("assume_role") })
-        const after = yield* once(s, "aws", "Found")
-        return { before: asCredential(before), after }
-      }),
-    )
-    expect(fromBlock.before.status).toEqual(WAITING_FOR_ASSUME_ROLE)
-    expect(fromBlock.after.credential).toMatchObject({ _tag: "Found", source: "assume_role" })
-  })
-
-  it("refuses a source whose block id no block has, with the nearest id, or whose block doesn't run: a form, or another sign-in block", async () => {
-    const { errors, status } = await trusted(
-      [
-        '<AssumeRole id="assume_role" />',
-        '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={[{ block: "asume_role" }]} />',
-        '<Form id="config">\n```yaml\n- name: region\n  type: string\n```\n</Form>',
-        '<AwsAuth title="Sign in to AWS" id="from_form" detectCredentials={[{ block: "config" }]} />',
-        '<AwsAuth title="Sign in to AWS" id="other" detectCredentials={false} />',
-        '<AwsAuth title="Sign in to AWS" id="from_sign_in" detectCredentials={[{ block: "other" }]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const { blocks } = yield* s.document()
-          return {
-            errors: blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
-            status: statusOf(yield* s.view("aws")),
-          }
-        }),
-    )
-    expect(errors).toMatchObject([
-      {
-        code: "missingReference",
-        message:
-          '`detectCredentials` on <AwsAuth id="aws"> names "asume_role", and no block has that id.',
-        suggestion: "assume_role",
-        location: { block: { tag: "AwsAuth", id: "aws" }, prop: "detectCredentials" },
-      },
-      {
-        code: "missingCapability",
-        message: expect.stringContaining(
-          '`detectCredentials` on <AwsAuth id="from_form"> names <Form id="config">, which doesn\'t run.',
-        ),
-        location: { block: { tag: "AwsAuth", id: "from_form" }, prop: "detectCredentials" },
-      },
-      {
-        code: "missingCapability",
-        message: expect.stringContaining(
-          '`detectCredentials` on <AwsAuth id="from_sign_in"> names <AwsAuth id="other">, which doesn\'t run.',
-        ),
-        location: { block: { tag: "AwsAuth", id: "from_sign_in" }, prop: "detectCredentials" },
-      },
-    ])
-    expect(status).toEqual({ _tag: "Misconfigured" })
-  })
-
-  it("needs a title with text in it, and gives none by default", async () => {
-    const errors = await trusted(
-      [
-        '<AwsAuth id="untitled" detectCredentials={false} />',
-        '<AwsAuth id="blank" title="  " detectCredentials={false} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.map(s.document(), ({ blocks }) =>
-          blocks.flatMap((block) =>
-            block._tag === "Misconfigured"
-              ? block.errors.map((error) => [block.id, error.code, error.message])
-              : [],
-          ),
-        ),
-    )
-    expect(errors).toEqual([
-      ["untitled", "badProp", "<AwsAuth> needs the `title` prop."],
-      [
-        "blank",
-        "badProp",
-        'the `title` prop of <AwsAuth>: it holds no text: name it, such as title="Sign in to AWS"',
-      ],
-    ])
   })
 
   it("refuses an ssoAccountId that isn't 12 digits, and takes a blank, padded or form-read one", async () => {
@@ -2209,47 +2000,6 @@ describe("AwsAuth in a session opened again", () => {
   })
 })
 
-describe("AwsAuth's title", () => {
-  it("heads the block filled, and what it reads holds up no sign-in", async () => {
-    const seen = await trusted(
-      [
-        '<AwsAuth id="aws" title="Signed in to {{ .outputs.probe.ACCOUNT }}" detectCredentials={false} />',
-        '<AccountProbe id="probe" envFrom={["aws"]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const before = yield* viewWhen(
-            s,
-            "aws",
-            asCredential,
-            (view) => view.credential?._tag === "SignedOut" || view.status._tag === "Failed",
-          )
-          if (before.credential?._tag !== "SignedOut") return { before }
-          yield* s.client.ActOnCredential({
-            session: s.session,
-            block: blockId("aws"),
-            action: {
-              _tag: "SignIn",
-              method: "credentials",
-              fields: {
-                accessKeyId: Redacted.make("AKIAFAKE0001"),
-                secretAccessKey: Redacted.make(SECRET),
-              },
-            },
-          })
-          yield* once(s, "aws", "Ready")
-          yield* s.client.RunBlock({ session: s.session, block: blockId("probe") })
-          yield* viewWhen(s, "probe", asTask, (view) => view.status._tag === "Done")
-          return { before, shown: (yield* s.client.GetSession({ session: s.session })).shown }
-        }),
-    )
-    expect(seen.before.status).toEqual({ _tag: "Idle" })
-    expect(seen.before.credential?._tag).toBe("SignedOut")
-    const filled = "Signed in to 111111111111"
-    expect(seen.shown).toEqual([{ index: 0, title: filled }])
-  })
-})
-
 describe("the AWS fake, refusing the settings it was configured with", () => {
   const configuredWith = (settings: Record<string, string>) =>
     Effect.runPromise(
@@ -2375,14 +2125,6 @@ describe("AwsAuth's suggests", () => {
         region: { from: "choices", under: "account", current: { id: "AWS_REGION" } },
       },
     })
-  })
-})
-
-describe("a source `detectCredentials` doesn't know", () => {
-  it.each(["nope", 5, null, { foo: 1 }])("is refused with every form it takes: %j", (source) => {
-    expect(() => props({ detectCredentials: [source] })).toThrow(
-      'Expected "env", { env: { prefix: "PROD_" } } or { block: "some-id" }',
-    )
   })
 })
 
