@@ -1,3 +1,10 @@
+import { it } from "bun:test"
+
+/** A test of a runbook in a shared command: `arrange` writes it before the command runs. */
+export const inTheRun = (title: string, arrange: () => () => void, { skip = false } = {}) => {
+  it.skipIf(skip)(title, skip ? () => {} : arrange())
+}
+
 /** What a `runbooks` command that checked several runbooks at once ended with. */
 export interface Finished {
   readonly status: number | null
