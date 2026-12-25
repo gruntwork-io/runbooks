@@ -3085,10 +3085,11 @@ const openSession = Effect.fnUntraced(function* (
   const keptAgain = (slot: Slot): Effect.Effect<KeptRender | undefined> =>
     Effect.gen(function* () {
       const kept = records.get(slot.index)?.nextFiles?.kept
-      if (kept === undefined || keptVersion(slot) === undefined || trust._tag === "Untrusted")
+      const runner = trustedRunner()
+      if (kept === undefined || keptVersion(slot) === undefined || runner === undefined)
         return undefined
       const again = yield* Effect.result(
-        trust.runner.readNextFiles(kept.folder, kept.output, kept.owned, kept.cut === true),
+        runner.readNextFiles(kept.folder, kept.output, kept.owned, kept.cut === true),
       )
       if (Result.isSuccess(again) && again.success.disk === kept.read.disk)
         return records.get(slot.index)?.nextFiles?.kept === kept ? kept : undefined
@@ -3583,8 +3584,7 @@ const openSession = Effect.fnUntraced(function* (
       ({ node: task }) => task.block.renderOutput !== undefined,
     )
 
-  const rendersOutput = (node: BlockNode): boolean =>
-    trust._tag === "Trusted" && declaresRender(node)
+  const rendersOutput = (node: BlockNode): boolean => trusted() && declaresRender(node)
 
   const nextFilesRequestOf = (node: BlockNode): NextFilesRequest | "rendering" | undefined => {
     const slot = runbook().slotAt.get(node.index)
@@ -3688,9 +3688,7 @@ const openSession = Effect.fnUntraced(function* (
             ...had.by,
             ...(signedIn ? (["agent"] as const) : []),
             // An untrusted session shows nobody what trusting it would write.
-            ...(credited && (by === "agent" || (by === "person" && trust._tag === "Trusted"))
-              ? [by]
-              : []),
+            ...(credited && (by === "agent" || (by === "person" && trusted())) ? [by] : []),
           ]),
         }
       }
@@ -3730,8 +3728,8 @@ const openSession = Effect.fnUntraced(function* (
   const renderNextFilesFor = (index: number): Effect.Effect<void> =>
     Effect.suspend(() => {
       const asked = records.get(index)?.nextFiles?.asked
-      if (asked === undefined || trust._tag === "Untrusted") return Effect.void
-      const { runner } = trust
+      const runner = trustedRunner()
+      if (asked === undefined || runner === undefined) return Effect.void
       return Effect.gen(function* () {
         const last = records.get(index)?.nextFilesStarted
         const wait =
@@ -3798,8 +3796,7 @@ const openSession = Effect.fnUntraced(function* (
       })
     })
 
-  const readyForPerson = (slot: Slot): boolean =>
-    trust._tag === "Trusted" && !keptDone(slot, statusOf(slot))
+  const readyForPerson = (slot: Slot): boolean => trusted() && !keptDone(slot, statusOf(slot))
 
   const autoAcceptable = (slot: Slot): boolean => {
     const since = records.get(slot.index)?.readsChanged
