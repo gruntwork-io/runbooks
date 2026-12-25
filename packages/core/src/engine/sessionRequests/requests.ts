@@ -29,8 +29,8 @@ export interface OpenRequests {
   readonly approvalOf: (block: BlockId) => Pending | undefined
   readonly askingOf: (block: BlockId) => Asking | undefined
   readonly settle: (held: Pending | Asking) => void
-  readonly unasked: (held: Asking) => EngineEvent
-  readonly dismissed: (held: Pending) => EngineEvent
+  readonly endAsking: (held: Asking) => EngineEvent
+  readonly endApproval: (held: Pending) => EngineEvent
 }
 
 export const makeOpenRequests = (host: Pick<RequestsHost, "runbook" | "records">): OpenRequests => {
@@ -71,12 +71,12 @@ export const makeOpenRequests = (host: Pick<RequestsHost, "runbook" | "records">
     if (blockRecord !== undefined) blockRecord.request = undefined
   }
 
-  const unasked = (held: Asking): EngineEvent => {
+  const endAsking = (held: Asking): EngineEvent => {
     settle(held)
     return { _tag: "QuestionChanged", block: held.slot.id }
   }
 
-  const dismissed = (held: Pending): EngineEvent => {
+  const endApproval = (held: Pending): EngineEvent => {
     settle(held)
     return { _tag: "ApprovalResolved", approval: held.approval.approval, approved: false }
   }
@@ -89,7 +89,7 @@ export const makeOpenRequests = (host: Pick<RequestsHost, "runbook" | "records">
     approvalOf,
     askingOf,
     settle,
-    unasked,
-    dismissed,
+    endAsking,
+    endApproval,
   }
 }

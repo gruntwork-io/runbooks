@@ -12,7 +12,7 @@ interface RequestChangesHost
     Pick<RequestsHost, "records" | "recordAt" | "runAt" | "credentials" | "update">,
     Pick<RequestsHost, "hiddenAt" | "usersRunning" | "keptVersion">,
     Pick<OpenRequests, "requestsAsked" | "approvalsAsked" | "askingsAsked" | "approvalOf">,
-    Pick<OpenRequests, "unasked" | "dismissed">,
+    Pick<OpenRequests, "endAsking" | "endApproval">,
     Pick<Waits, "isLive" | "isStopped">,
     Pick<Asked, "copyFor" | "stopAsked" | "holdsPersons" | "runHolds"> {
   readonly waitingRuns: ReadonlySet<WaitingRun>
@@ -21,7 +21,7 @@ interface RequestChangesHost
 export interface RequestChanges {
   readonly withdrawAtReload: () => void
   readonly askingChanges: () => ReadonlyArray<EngineEvent>
-  readonly withdrawn: (held: Pending) => ReadonlyArray<EngineEvent>
+  readonly withdrawApproval: (held: Pending) => ReadonlyArray<EngineEvent>
   readonly approvalChanges: () => ReadonlyArray<EngineEvent>
   readonly renewedApprovals: () => ReadonlyArray<EngineEvent>
   readonly withdraw: (slot: Slot, keepsQuestion: boolean) => Effect.Effect<boolean>
@@ -31,7 +31,7 @@ export interface RequestChanges {
 export const makeRequestChanges = (host: RequestChangesHost): RequestChanges => {
   const { records, recordAt, runAt, credentials, update, hiddenAt, usersRunning } = host
   const { keptVersion, requestsAsked, approvalsAsked, askingsAsked, approvalOf } = host
-  const { unasked, dismissed, waitingRuns, isLive, isStopped } = host
+  const { endAsking, endApproval, waitingRuns, isLive, isStopped } = host
   const { copyFor, stopAsked, holdsPersons, runHolds } = host
 
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
@@ -86,16 +86,16 @@ export const makeRequestChanges = (host: RequestChangesHost): RequestChanges => 
       }
     })
     return [
-      ...dropped.map(unasked),
+      ...dropped.map(endAsking),
       ...askingsAsked().flatMap((held) =>
-        runHolds(held.slot, held.asked, sameFormEntered) ? [] : [unasked(held)],
+        runHolds(held.slot, held.asked, sameFormEntered) ? [] : [endAsking(held)],
       ),
     ]
   }
 
   /** Ends a request that ran nothing: the question it stood in for is the person's to answer. */
-  const withdrawn = (held: Pending): ReadonlyArray<EngineEvent> => {
-    const resolved = dismissed(held)
+  const withdrawApproval = (held: Pending): ReadonlyArray<EngineEvent> => {
+    const resolved = endApproval(held)
     const { replaced } = held
     if (
       replaced === undefined ||
@@ -118,8 +118,8 @@ export const makeRequestChanges = (host: RequestChangesHost): RequestChanges => 
       }
     })
     return [
-      ...dropped.map(dismissed),
-      ...approvalsAsked().flatMap((held) => (holds(held) ? [] : withdrawn(held))),
+      ...dropped.map(endApproval),
+      ...approvalsAsked().flatMap((held) => (holds(held) ? [] : withdrawApproval(held))),
     ]
   }
 
@@ -132,20 +132,21 @@ export const makeRequestChanges = (host: RequestChangesHost): RequestChanges => 
         (held.approval.nextFilesVersion === undefined ||
           keptVersion(held.slot) === held.approval.nextFilesVersion))
         ? []
-        : withdrawn(held),
+        : withdrawApproval(held),
     )
 
   const withdraw = (slot: Slot, keepsQuestion: boolean): Effect.Effect<boolean> =>
     update((emit) => {
       const held = approvalOf(slot.id)
-      if (held !== undefined) (keepsQuestion ? withdrawn(held) : [dismissed(held)]).forEach(emit)
+      if (held !== undefined)
+        (keepsQuestion ? withdrawApproval(held) : [endApproval(held)]).forEach(emit)
       return held !== undefined
     })
 
   const denyAll = (emit: (event: EngineEvent) => void) => {
-    for (const held of approvalsAsked()) withdrawn(held).forEach(emit)
+    for (const held of approvalsAsked()) withdrawApproval(held).forEach(emit)
     for (const held of askingsAsked()) {
-      if (!held.metByPerson) emit(unasked(held))
+      if (!held.metByPerson) emit(endAsking(held))
       else if (held.question.origin === "agent") {
         const question: QuestionView = { ...held.question, origin: "person" }
         const blockRecord = recordAt(held.slot.index)
@@ -159,7 +160,7 @@ export const makeRequestChanges = (host: RequestChangesHost): RequestChanges => 
   return {
     withdrawAtReload,
     askingChanges,
-    withdrawn,
+    withdrawApproval,
     approvalChanges,
     renewedApprovals,
     withdraw,

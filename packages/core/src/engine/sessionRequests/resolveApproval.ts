@@ -24,7 +24,7 @@ interface ApprovalCommandsHost
     Pick<Asked, "copyFor">,
     Pick<Asks, "questionMet">,
     Pick<Refusals, "runRefusal" | "startRefusal">,
-    Pick<RequestChanges, "withdrawn" | "denyAll"> {}
+    Pick<RequestChanges, "withdrawApproval" | "denyAll"> {}
 
 export type ApprovalCommands = Pick<Session, "resolveApproval" | "denyApprovals">
 
@@ -33,7 +33,7 @@ export const makeApprovalCommands = (host: ApprovalCommandsHost): ApprovalComman
   const { credentials, trustedRunner, update, nextFilesFor, takeKept, acceptsOf } = host
   const { runReadsOf, start, stop, reset, approvalsAsked, approvalOf, settle } = host
   const { stoppedRun, lostRefusal, stopWaiting, release, waitingRun, beginWait } = host
-  const { copyFor, questionMet, runRefusal, startRefusal, withdrawn, denyAll } = host
+  const { copyFor, questionMet, runRefusal, startRefusal, withdrawApproval, denyAll } = host
 
   const resolveApproval: Session["resolveApproval"] = (approval, approve, follows) =>
     Effect.gen(function* () {
@@ -88,7 +88,7 @@ export const makeApprovalCommands = (host: ApprovalCommandsHost): ApprovalComman
               const approved = yield* update((emit) => {
                 if (approvalOf(slot.id) !== held) return undefined
                 if (!approve || (asked._tag === "run" && asked.copy !== copyFor(slot))) {
-                  withdrawn(held).forEach(emit)
+                  withdrawApproval(held).forEach(emit)
                   return undefined
                 }
                 if (asked._tag === "run") {
@@ -110,7 +110,7 @@ export const makeApprovalCommands = (host: ApprovalCommandsHost): ApprovalComman
                           ? { _tag: "NextFilesChanged" }
                           : undefined)
                   if (reason !== undefined) {
-                    withdrawn(held).forEach(emit)
+                    withdrawApproval(held).forEach(emit)
                     return { _tag: "Refused", reason } as const
                   }
                 }
