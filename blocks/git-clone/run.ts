@@ -686,7 +686,6 @@ const clone = (
         )
       const adopted = adopting === "" ? undefined : yield* adoptable(input, adopting, folder, url)
       const { auth, note } = adopted === undefined ? yield* tokenFor(url, input) : {}
-      if (there) yield* deleteCheckout(folder, input.roots.working)
       const steps = buildCloneSteps(adopted === undefined ? url : adopting, folder, {
         ...(ref ? { ref } : {}),
         ...(repoPath.success !== undefined ? { repoPath: repoPath.success } : {}),
@@ -710,6 +709,7 @@ const clone = (
             : {},
         )
         .pipe(Effect.mapError((error) => failed(unsecret(error.stderr))))
+      if (there) yield* deleteCheckout(folder, input.roots.working)
       const settled = yield* Ref.make(false)
       yield* madeAnew(folder, input.roots.working)
       yield* removeUnlessSettled(folder, input.roots.working, settled)
