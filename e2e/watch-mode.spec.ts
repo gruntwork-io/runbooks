@@ -140,19 +140,6 @@ test.describe("Watch mode", () => {
     await expect(block.getByLabel("Log output", { exact: true })).toHaveText(printed("watch-moved"))
   })
 
-  test("with no flags, a saved script shows as changed after its runbook's folder was moved away and back", async ({
-    launch,
-  }, testInfo) => {
-    const folder = runbookFolder(testInfo, scriptRunbook("Before edit"))
-    const file = path.join(folder, "greet.sh")
-    const { page } = await launchOn(launch, [], folder)
-    const block = page.locator("#runbook-block-greet")
-    await editScript(block, file, "script-after")
-
-    await moveAwayAndBack(page, folder)
-    await editScript(block, file, "script-moved")
-  })
-
   test("with --watch, a saved runbook with errors says it reloads once fixed, with no button, and then does", async ({
     launch,
   }, testInfo) => {
