@@ -326,6 +326,7 @@ import { type RoleRead, roleIdOf } from "./roleIds.ts"
 import { statusOf as credentialStatus } from "./credentialMachine.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makePass, NONE_SUPPOSED } from "./sessionReads/pass.ts"
 import { makeSuggestions } from "./suggestions.ts"
 import {
   type BaseEnvironment,
@@ -566,15 +567,6 @@ export interface Slot {
   readonly formOutputs: FormOutputDecls
 }
 
-const NONE_SUPPOSED: ReadonlyMap<number, BlockForm> = new Map()
-
-type World = "now" | "trusted" | Press
-
-interface ReadSoFar {
-  readonly values: Map<number, ReadonlyMap<string, Linked<Held<FieldValue>>> | undefined>
-  readonly outputs: Map<number, FormOutputs | undefined>
-}
-
 export type RunState =
   | {
       readonly _tag: "Running"
@@ -729,14 +721,6 @@ interface NextFilesHeld {
   readonly asked: NextFilesRequest | undefined
   shown: NextFilesState
   kept: KeptRender | undefined
-}
-
-interface Pass {
-  readonly statuses: Map<number, BlockStatus>
-  readonly holds: Map<number, ReadonlyArray<Hold>>
-  readonly outputs: Map<number, FormOutputs | undefined>
-  readonly published: Map<number, ReadonlyMap<string, Held<string>> | undefined>
-  running: ReadonlyArray<Run> | undefined
 }
 
 const inNameOrder = <K extends string, A>(named: Iterable<readonly [K, A]>): ReadonlyMap<K, A> =>
@@ -3336,9 +3320,6 @@ const openSession = Effect.fnUntraced(function* (
     const record = records.get(index)
     if (record?.wrote !== undefined) record.wrote = { ...record.wrote, written: turned }
   }
-  let supposed = NONE_SUPPOSED
-  const formHeld = (index: number): BlockForm | undefined =>
-    supposed.get(index) ?? records.get(index)?.form
   const formNowAt = (index: number): Form | undefined => formHeld(index)?.now
   let nextRequestOrder = 0
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
@@ -3506,69 +3487,6 @@ const openSession = Effect.fnUntraced(function* (
     return slot === undefined
       ? Effect.fail(new UnknownBlock({ session: id, block }))
       : Effect.succeed(slot)
-  }
-
-  const deciding = new Set<number>()
-  const reading = new Set<number>()
-  let readSoFar: ReadSoFar | undefined
-
-  let currentPass: Pass | undefined
-  let world: World = "now"
-
-  const worldRead = () => world
-  const readsAPress = () => typeof world !== "string"
-
-  const inOnePass = <A>(work: (pass: Pass) => A): A => {
-    if (currentPass !== undefined) return work(currentPass)
-    const pass: Pass = {
-      statuses: new Map(),
-      holds: new Map(),
-      outputs: new Map(),
-      published: new Map(),
-      running: undefined,
-    }
-    currentPass = pass
-    try {
-      return work(pass)
-    } finally {
-      currentPass = undefined
-    }
-  }
-
-  const readingAs = <A>(as: World, work: () => A, forms = NONE_SUPPOSED): A => {
-    const heldWorld = world
-    const heldSupposed = supposed
-    const held = currentPass
-    const heldRead = readSoFar
-    currentPass = undefined
-    readSoFar = undefined
-    world = as
-    supposed = forms
-    try {
-      return inOnePass(work)
-    } finally {
-      world = heldWorld
-      supposed = heldSupposed
-      currentPass = held
-      readSoFar = heldRead
-    }
-  }
-
-  const inOneRead = <A>(index: number, work: (soFar: ReadSoFar) => A): A => {
-    const outermost = readSoFar === undefined
-    const soFar: ReadSoFar = readSoFar ?? { values: new Map(), outputs: new Map() }
-    readSoFar = soFar
-    reading.add(index)
-    try {
-      return work(soFar)
-    } finally {
-      reading.delete(index)
-      if (outermost) readSoFar = undefined
-    }
-  }
-
-  const outputsMoved = () => {
-    currentPass?.outputs.clear()
   }
 
   const isDone = (index: number): boolean => {
@@ -6501,6 +6419,18 @@ const openSession = Effect.fnUntraced(function* (
       return credential === undefined ? [] : rolesOfCredential(credential)
     },
   })
+
+  const {
+    formHeld,
+    worldRead,
+    readsAPress,
+    deciding,
+    reading,
+    inOnePass,
+    readingAs,
+    inOneRead,
+    outputsMoved,
+  } = makePass({ records })
 
   const saving = yield* makeSaving({
     rows: ROWS,
