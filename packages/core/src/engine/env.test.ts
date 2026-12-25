@@ -1058,6 +1058,22 @@ describe("a run's generated files", () => {
     expect(seen).toEqual({ during: { _tag: "Running" }, ended: done })
   })
 
+  it("are not copied from a run whose $RUNBOOK_OUTPUT can't be read, and the block lists none", async () => {
+    const { result, files } = await withFiles(
+      '<Script id="s" label="s" writesOutput={["no line"]} writesGenerated={[["main.tf", "resource"]]} />',
+      (rb) =>
+        Effect.gen(function* () {
+          expect((yield* rb.run("s"))?._tag).toBe("Failed")
+          return {
+            generated: rb.inputOf("s")?.roots.generated ?? "",
+            view: yield* taskView(rb, "s"),
+          }
+        }),
+    )
+    expect(result.view.files).toBeUndefined()
+    expect(Object.keys(files).filter((file) => file.startsWith(result.generated))).toEqual([])
+  })
+
   it("are copied from a run that warned (exit 2), as its outputs are kept", async () => {
     const { result } = await withFiles(
       '<Script id="s" label="s" writesGenerated={[["main.tf", "resource"]]} ends={[2]} />',

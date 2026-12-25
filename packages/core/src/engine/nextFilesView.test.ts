@@ -207,6 +207,19 @@ const give = defineTask({
   run: () => Stream.suspend(() => Stream.make({ _tag: "Output", key: "v", value: given } as const)),
 })
 
+let giveFails = false
+
+const giveOrFail = defineTask({
+  ...give,
+  name: "GiveOrFail",
+  run: () =>
+    Stream.suspend(() =>
+      giveFails
+        ? Stream.fail(new TaskFailed({ message: "It gave none." }))
+        : Stream.make({ _tag: "Output", key: "v", value: given } as const),
+    ),
+})
+
 const cloner = defineTask({
   name: "Cloner",
   since: "0.1.0",
@@ -264,6 +277,7 @@ const REGISTRY = {
   Unplaced: unplaced,
   Emit: emit,
   Give: give,
+  GiveOrFail: giveOrFail,
   Cloner: cloner,
   RepoWriter: repoWriter,
 }
@@ -1874,6 +1888,40 @@ describe("auto-accept", () => {
         Effect.gen(function* () {
           const { rb } = yield* rerun("same")
           expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual(["zero\n", 2])
+        }),
+        AGENTS,
+      )
+    })
+
+    it("writes what the person's run gives after an agent's run of the same block that failed", async () => {
+      await withEngine(
+        through("{{ .dep }}", '<GiveOrFail id="up" />').replace(
+          "- name: flag",
+          '- name: dep\n  type: string\n  default: "{{ .outputs.up.v }}"\n- name: flag',
+        ),
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          given = "one"
+          yield* rb.run("up")
+          yield* rb.waitFor("up")
+          yield* rb.run("base")
+          yield* rb.start()
+          yield* rb.wait
+          yield* settled(rb)
+          const before = yield* rb.state
+          giveFails = true
+          yield* asAgent(rb.run("up"))
+          yield* rb.waitFor("up")
+          giveFails = false
+          given = "two"
+          yield* rb.run("up")
+          yield* rb.waitFor("up")
+          const next = yield* settled(rb, before)
+          expect([yield* rb.read("main.txt"), yield* rb.runs, next.waits]).toEqual([
+            "two\n",
+            2,
+            undefined,
+          ])
         }),
         AGENTS,
       )
