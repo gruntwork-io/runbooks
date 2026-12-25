@@ -135,13 +135,7 @@ import {
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
 import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
 import { enclosingConditions } from "../document/showCondition.ts"
-import {
-  configuredAs,
-  inputsReadBy,
-  keepKeyOf,
-  lookupOrder,
-  repositoryPathOf,
-} from "./nodeReads.ts"
+import { configuredAs, inputsReadBy, keepKeyOf, lookupOrder } from "./nodeReads.ts"
 import {
   type ActResult,
   type Approval,
@@ -255,6 +249,8 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeNextFilesCommands } from "./sessionNextFiles/commands.ts"
+import { makeNextRenders } from "./sessionNextFiles/render.ts"
 import { makeAccepting } from "./sessionNextFiles/accept.ts"
 import { makeChangedReads } from "./sessionNextFiles/readsChanged.ts"
 import { makeKeptRenders } from "./sessionNextFiles/kept.ts"
@@ -296,18 +292,10 @@ import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
 import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
 import {
-  cutIn,
   type Keeps,
-  heldBy,
-  newNextFilesVersion,
   NOTHING_KEPT,
   NOTHING_OWNED,
-  outputOf,
-  ownedIn,
   placeIn,
-  renderFailure,
-  renderKey,
-  wasCut,
   withoutPerson,
   type Written,
 } from "./nextFiles.ts"
@@ -532,7 +520,7 @@ export interface ReadsChanged {
   readonly ranSince?: true
 }
 
-interface NextFilesRequest {
+export interface NextFilesRequest {
   readonly key: string
   readonly block: TaskOf<AnyBlock>
   readonly props: unknown
@@ -3378,131 +3366,6 @@ const openSession = Effect.fnUntraced(function* (
       })
     })
 
-  const nextFilesRequestOf = (node: BlockNode): NextFilesRequest | "rendering" | undefined => {
-    const slot = runbook().slotAt.get(node.index)
-    if (slot === undefined || !rendersOutput(node)) return undefined
-    const task = Option.getOrUndefined(slot.runnable)?.node
-    const run = runAt(node.index)
-    const wrote = wroteAt(node.index)
-    if (task === undefined || wrote === undefined || run?.state._tag === "Running") return undefined
-    if (notReady(slot) !== undefined || hiddenAt(node.index)) return undefined
-    if (stillRendering(slot) !== undefined) return "rendering"
-    const reads = readsFor(slot)
-    const at: RunRoots = { roots, repository: repositoryFor(slot) }
-    const named = task.block.paths?.(task.props, reads.values) ?? {}
-    const key = renderKey({
-      block: `${node.tag}#${node.id ?? node.index}`,
-      props: task.props,
-      reads,
-      paths: named,
-      repository: Option.getOrUndefined(at.repository),
-      run: wrote.run,
-    })
-    return { key, block: task.block, props: task.props, reads, at, named, written: wrote.written }
-  }
-
-  const nextFilesToRender = (): ReadonlyArray<number> =>
-    inOnePass(() => {
-      const asking = runbook().document.blocks.flatMap((node) => {
-        const blockRecord = recordAt(node.index)
-        const now = nextFilesRequestOf(node)
-        if (now === undefined || now === "rendering") {
-          unkeep(node.index)
-          blockRecord.nextFiles =
-            now === undefined || instructionMode()
-              ? undefined
-              : { asked: undefined, shown: { _tag: "Rendering" }, kept: undefined }
-          return []
-        }
-        if (now.key === blockRecord.nextFiles?.asked?.key && !readsAny(node.index, movedPlaces))
-          return []
-        unkeep(node.index)
-        if (instructionMode()) {
-          blockRecord.nextFiles = undefined
-          return []
-        }
-        blockRecord.nextFiles = { asked: now, shown: { _tag: "Rendering" }, kept: undefined }
-        return [node.index]
-      })
-      const idle = closing()
-        ? []
-        : Array.from(nextRenders, ([index]) => index).filter(
-            (index) => records.get(index)?.nextFiles?.asked === undefined,
-          )
-      return [...asking, ...idle]
-    })
-
-  const renderNextFilesFor = (index: number): Effect.Effect<void> =>
-    Effect.suspend(() => {
-      const asked = records.get(index)?.nextFiles?.asked
-      const runner = trustedRunner()
-      if (asked === undefined || runner === undefined) return Effect.void
-      return Effect.gen(function* () {
-        const last = records.get(index)?.nextFilesStarted
-        const wait =
-          last === undefined
-            ? 0
-            : last + LIMITS.viewDataEveryMillis - (yield* Clock.currentTimeMillis)
-        if (wait > 0) yield* Effect.sleep(wait)
-        const starting = records.get(index)
-        if (starting !== undefined) starting.nextFilesStarted = yield* Clock.currentTimeMillis
-        const held = yield* Scope.fork(scope)
-        let taken = false
-        yield* Effect.gen(function* () {
-          const read = yield* Effect.result(
-            Effect.gen(function* () {
-              const slot = runbook().slotAt.get(index)
-              const refused =
-                slot === undefined
-                  ? undefined
-                  : sensitiveNameRefusal(slot, asked.block, asked.props, asked.reads)
-              if (refused !== undefined) return yield* refused
-              const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
-              const paths = yield* runner.resolve(
-                asked.at,
-                asked.named,
-                repositoryPathOf(asked.block),
-              )
-              const output = yield* outputOf(paths)
-              yield* runner.renderOutput(asked.block, asked.props, asked.reads, folder)
-              const owned = ownedIn(asked.written, output)
-              const files = yield* runner.readNextFiles(
-                folder,
-                output,
-                owned,
-                wasCut(asked.written, output),
-              )
-              return { folder, output, owned, ...cutIn(asked.written, output), read: files }
-            }),
-          )
-          yield* update(() => {
-            const now = records.get(index)?.nextFiles
-            if (now?.asked !== asked) return
-            if (Result.isFailure(read)) {
-              settleReadsChanged(index, undefined)
-              now.shown = { _tag: "Failed", message: renderFailure(read.failure) }
-              return
-            }
-            const version = newNextFilesVersion()
-            const render: KeptRender = { key: asked.key, version, scope: held, ...read.success }
-            turnSeed(index, asked.written, {
-              output: read.success.output,
-              files: read.success.owned,
-              kept: NOTHING_KEPT,
-              ...cutIn(asked.written, read.success.output),
-            })
-            settleRead(index, render)
-            now.kept = render
-            now.shown = { _tag: "Rendered", version }
-            taken = true
-          })
-        }).pipe(Effect.onExit(() => (taken ? Effect.void : Scope.close(held, Exit.void))))
-        const shown = records.get(index)?.nextFiles?.shown
-        if (taken && shown?._tag === "Rendered")
-          yield* Effect.forkIn(autoAccept(index, shown.version), scope)
-      })
-    })
-
   const loggedShown = (): ReadonlyArray<ShownView> =>
     Array.from(records.values())
       .flatMap(({ shownLogged }) => (shownLogged === undefined ? [] : [shownLogged]))
@@ -3711,7 +3574,7 @@ const openSession = Effect.fnUntraced(function* (
     sessionReads
   const { readsAsSubmitted, earlierRunOf, keptAt } = sessionReads
   const { mayHide, conditionMetAt, hiddenAt, hiddenByAt } = sessionReads
-  const { emptyInputsIn, stillRendering, unsubmittedReadBy } = sessionReads
+  const { emptyInputsIn, unsubmittedReadBy } = sessionReads
   const { unsubmittedHolding, blockersOf, usersRunning } = sessionReads
   const { notReady, statusOf, lifecycleStatusOf } = sessionReads
   const { repositoryRunOf, repositoryFor, readsFor } = sessionReads
@@ -4538,6 +4401,46 @@ const openSession = Effect.fnUntraced(function* (
     takeKept,
   })
 
+  const { nextFilesToRender, renderNextFilesFor } = makeNextRenders({
+    ...sessionReads,
+    options,
+    rendersFolder,
+    scope,
+    closing,
+    runbook,
+    records,
+    recordAt,
+    runAt,
+    trustedRunner,
+    instructionMode,
+    update,
+    readsAny,
+    movedPlaces,
+    nextRenders,
+    wroteAt,
+    turnSeed,
+    rendersOutput,
+    unkeep,
+    settleReadsChanged,
+    settleRead,
+    autoAccept,
+  })
+
+  const { getNextFiles, keepNextFiles } = makeNextFilesCommands({
+    options,
+    lock,
+    notClosing,
+    taskSlot,
+    runbook,
+    records,
+    runAt,
+    update,
+    autoAcceptable,
+    keepingOf,
+    keptAgain,
+    renewKept,
+  })
+
   const sessionRequests = makeRequests({
     ...sessionReads,
     runReadsOf,
@@ -4586,74 +4489,6 @@ const openSession = Effect.fnUntraced(function* (
     sessionRequests
   const { runBlock, acceptNextFiles, cancelBlock, resetBlock, actOnCredential } = sessionRequests
   const { resolveApproval, denyApprovals } = sessionRequests
-
-  const getNextFiles: Session["getNextFiles"] = (block) =>
-    Effect.gen(function* () {
-      const policy = yield* options.editedFiles
-      const autoAcceptOn = yield* options.autoAccept
-      const instruction = yield* options.instructionMode
-      const slot = runbook().slots.find((candidate) => candidate.id === block)
-      if (slot === undefined) return yield* new UnknownBlock({ session: id, block })
-      const blockRecord = records.get(slot.index)
-      const { kept, shown } = blockRecord?.nextFiles ?? {}
-      if (kept === undefined || shown?._tag !== "Rendered" || shown.version !== kept.version)
-        return yield* new NoNextFiles({ block })
-      const { edited, files, total } = kept.read
-      const keeping = keepingOf(slot.index, kept)
-      const holding = new Set(
-        policy === "ask" && blockRecord !== undefined
-          ? heldBy(kept.read, blockRecord.held, keeping).keys()
-          : [],
-      )
-      const since = blockRecord?.readsChanged
-      const waits = (() => {
-        if (total - keeping.size - holding.size === 0) return undefined
-        if (instruction) return "instructionMode" as const
-        if (since?.by.has("agent") === true) return "agentChange" as const
-        if (runAt(slot.index) === undefined) return "blockReset" as const
-        if (!autoAcceptOn) return "autoAcceptOff" as const
-        if (runAt(slot.index)?.state._tag === "Failed") return "lastRunFailed" as const
-        if (since?.by.has("person") !== true) return "noPersonChange" as const
-        return autoAcceptable(slot) ? undefined : ("autoAcceptOff" as const)
-      })()
-      return {
-        version: kept.version,
-        folder: kept.output,
-        files: files.map((file) =>
-          keeping.has(file.path)
-            ? { ...file, state: "kept" as const }
-            : holding.has(file.path)
-              ? { ...file, state: "held" as const }
-              : file,
-        ),
-        total,
-        ...(edited.length === 0 ? {} : { edited: edited.length }),
-        ...(holding.size === 0 ? {} : { held: holding.size }),
-        ...(keeping.size === 0 ? {} : { kept: keeping.size }),
-        ...(waits === undefined ? {} : { waits }),
-        ...(blockRecord?.wroteNothing === true ? { wroteNothing: true as const } : {}),
-      }
-    })
-
-  const keepNextFiles: Session["keepNextFiles"] = (block, nextFilesVersion, files) =>
-    lock.withPermit(
-      Effect.gen(function* () {
-        yield* notClosing
-        const slot = yield* taskSlot(block)
-        const kept = yield* keptAgain(slot)
-        if (kept === undefined || kept.version !== nextFilesVersion)
-          return { _tag: "Refused", reason: { _tag: "NextFilesChanged" } } as const
-        const { edited } = kept.read
-        if (files.some((at) => !edited.includes(at)))
-          return { _tag: "Refused", reason: { _tag: "NotOffered", offered: edited } } as const
-        return yield* update((): KeepResult => {
-          const held = records.get(slot.index)?.nextFiles
-          if (held?.kept !== kept) return { _tag: "Refused", reason: { _tag: "NextFilesChanged" } }
-          renewKept(slot.index, held, { ...kept, version: newNextFilesVersion() }, new Set(files))
-          return { _tag: "Kept" }
-        })
-      }),
-    )
 
   const session: Session = {
     id,
