@@ -234,7 +234,6 @@ import {
   keptValues,
   reloadedValues,
   sameEntered,
-  linkedFieldsOf,
   isReadOnly,
   isUntouched,
   fieldsReading,
@@ -259,6 +258,8 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeRequestChanges } from "./sessionRequests/changes.ts"
+import { makeRefusals } from "./sessionRequests/refusals.ts"
 import { makeAsks, OPENED_BY_AGENT } from "./sessionRequests/asks.ts"
 import {
   questionHolds,
@@ -267,11 +268,11 @@ import {
   personOnly,
   offeredBy,
 } from "./sessionRequests/question.ts"
-import { makeAsked, sameForm, sameFormEntered } from "./sessionRequests/asked.ts"
+import { makeAsked } from "./sessionRequests/asked.ts"
 import { makeNewWaits } from "./sessionRequests/newWaits.ts"
 import { makePresses } from "./sessionRequests/presses.ts"
 import { makeWaits } from "./sessionRequests/waits.ts"
-import { makeOpenRequests, approvalIn, askingIn } from "./sessionRequests/requests.ts"
+import { makeOpenRequests } from "./sessionRequests/requests.ts"
 import { makeRuns } from "./sessionRuns.ts"
 import { decodeRunId } from "./sessionRuns/start.ts"
 import { keptFindings, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
@@ -303,7 +304,7 @@ import {
   type Versioned,
 } from "./nextRun.ts"
 import { type Held, hold, outputsView, reveal, shownValue } from "./held.ts"
-import { comparableLinked, type LinkLookup, type ValueRender } from "./linked.ts"
+import { type LinkLookup, type ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
 import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
@@ -2137,13 +2138,6 @@ function approvedAction(
     : undefined
 }
 
-const movesReadyTarget = (action: CredentialAction, state: CredentialState | undefined): boolean =>
-  state?._tag === "Ready" &&
-  (action._tag === "ChangeTarget" ||
-    action._tag === "Switch" ||
-    action._tag === "ChooseTarget" ||
-    action._tag === "SignInTo")
-
 export interface Session {
   readonly id: SessionId
   readonly name: () => SessionName
@@ -2607,10 +2601,6 @@ const openSession = Effect.fnUntraced(function* (
     return record
   }
   const runAt = (index: number): Run | undefined => records.get(index)?.run
-  let withdrawnByReload: ReadonlyArray<PersonRequest> = []
-  const withdrawAtReload = () => {
-    withdrawnByReload = requestsAsked()
-  }
   const log = makeWindow(EVENT_LOG, options.firstSequence)
   const lastLogged = (): { readonly sequence?: number } =>
     log.end() === 0 ? {} : { sequence: log.end() - 1 }
@@ -3177,56 +3167,11 @@ const openSession = Effect.fnUntraced(function* (
       : undefined
   }
 
-  const overwritesEdit = (kept: KeptRender): boolean => kept.read.edited.length > 0
-
   const takeKept = (index: number, render: KeptRender): boolean => {
     const held = records.get(index)?.nextFiles
     if (held?.kept !== render) return false
     held.kept = undefined
     return true
-  }
-
-  const nextRunChanged = (slot: Slot, version: NextRunVersion | undefined): Refusal | undefined =>
-    version === undefined || records.get(slot.index)?.nextRun?.version === version
-      ? undefined
-      : { _tag: "NextRunChanged" }
-
-  const runRefusal = (
-    slot: Slot,
-    origin: Origin,
-    nextRunVersion: NextRunVersion | undefined,
-    wait: WaitingRun | undefined,
-  ): Refusal | undefined => {
-    const pressed = wait?.unsubmitted ?? unsubmittedReadBy(slot)
-    if (wait?.second || runAt(slot.index)?.state._tag === "Running")
-      return { _tag: "AlreadyRunning" }
-    if (inOnePass(() => hiddenAt(slot.index))) return { _tag: "Hidden" }
-    if (keptDone(slot, statusOf(slot))) return { _tag: "AlreadyDone" }
-    return (
-      notReady(slot, origin === "agent" ? blockersOf(slot) : waitsOf(slot, pressed)) ??
-      stillRendering(slot) ??
-      unsubmittedFor(slot, origin, pressed) ??
-      reviewFor(slot, origin) ??
-      nextRunChanged(slot, nextRunVersion)
-    )
-  }
-
-  const actRefusal = (
-    slot: Slot,
-    action: CredentialAction,
-    origin: Origin,
-  ): ActResult | undefined => {
-    const untaken = credentials.refusal(slot.index, action, origin)
-    if (untaken !== undefined) return untaken
-    if (movesReadyTarget(action, credentials.stateOf(slot.index))) {
-      const using = usersRunning(slot)
-      if (Arr.isReadonlyArrayNonEmpty(using)) return { _tag: "InUse", by: using }
-    }
-    const unsubmitted =
-      action._tag === "SignIn" || action._tag === "Confirm"
-        ? unsubmittedFor(slot, origin)
-        : undefined
-    return unsubmitted === undefined ? undefined : { _tag: "Refused", reason: unsubmitted }
   }
 
   const shownChanges = (): ReadonlyArray<EngineEvent> => {
@@ -3251,43 +3196,6 @@ const openSession = Effect.fnUntraced(function* (
     })
     movedPlaces.clear()
     return changes
-  }
-
-  // Judged in the step that takes the run's values: nothing may yield between the two.
-  const startRefusal = (
-    slot: Slot,
-    runnable: Runnable,
-    press: RunPress | undefined,
-    kept?: KeptRender,
-  ): Refusal | undefined => {
-    const late = stillRendering(slot)
-    if (late !== undefined) return late
-    if (kept !== undefined && records.get(slot.index)?.nextFiles?.kept !== kept)
-      return { _tag: "NextFilesChanged" }
-    const refused = { _tag: "ValueChanged" } as const
-    if (press === undefined || press.uses !== usesKeyOf(slot, runnable)) return refused
-    // A Reload can move the places that the press is kept by.
-    const then =
-      press.documents === documentsTaken() ? readingAs(press, () => readsKeyOf(slot)) : press.reads
-    return then === inOnePass(() => readsKeyOf(slot)) ? undefined : refused
-  }
-
-  const changedSincePress = (slot: Slot, press: SubmitPress): boolean => {
-    if (press.documents !== documentsTaken()) return true
-    if (press.rendering.length === 0) return false
-    const read = () =>
-      readMissing(slot.index, press.rendering, (missing) => {
-        const linked = linkedFieldsOf(press.entries, formSourcesOf(slot.index))
-        const fields = press.rendering.map((name) => linked.get(name))
-        return {
-          values: JSON.stringify(fields.map(comparableLinked)),
-          rendering: fields.some((field) => field?._tag === "Rendering"),
-          renders: JSON.stringify(Array.from(missing).sort()),
-        }
-      })
-    const then = readingAs(press, read)
-    const now = readingAs("now", read, submittedForms(slot.id, press))
-    return then.values !== now.values || (then.rendering && then.renders !== now.renders)
   }
 
   const derivedOutputChanges = (): ReadonlyArray<EngineEvent> => {
@@ -4227,7 +4135,7 @@ const openSession = Effect.fnUntraced(function* (
   const { mayHide, conditionMetAt, hiddenAt, hiddenByAt } = sessionReads
   const { emptyInputsIn, stillRendering, unsubmittedReadBy, unsubmittedFor } = sessionReads
   const { unsubmittedHolding, reviewFor, blockersOf, usersRunning } = sessionReads
-  const { waitsOf, notReady, statusOf, lifecycleStatusOf } = sessionReads
+  const { notReady, statusOf, lifecycleStatusOf } = sessionReads
   const { repositoryRunOf, repositoryFor, readsFor, walkReads, readsOf } = sessionReads
   const { sensitiveNameRefusal } = sessionReads
 
@@ -4273,123 +4181,6 @@ const openSession = Effect.fnUntraced(function* (
   const { wroteAt, setWritten, turnSeed, clearNotices, logRestored, checkResumed } = sessionRuns
   const { runReadsOf, gitCredentialFor, start, stop, dropRun } = sessionRuns
   const suggestions = makeSuggestions(scope)
-
-  const approvalWaits = (approval: ApprovalId): boolean =>
-    Array.from(waitingRuns).some(
-      (wait) => wait.approval === approval && !isStopped(wait) && !wait.second,
-    )
-
-  const holds = ({ approval, slot, asked }: Pending): boolean => {
-    switch (asked._tag) {
-      case "run":
-        return approvalWaits(approval.approval)
-          ? runAt(slot.index) === asked.run && copyFor(slot) === asked.copy
-          : runHolds(slot, asked, sameForm)
-      case "act":
-        return (
-          credentials.stateOf(slot.index) === asked.state &&
-          (!movesReadyTarget(asked.action, asked.state) || usersRunning(slot).length === 0)
-        )
-      case "stop": {
-        const { covers } = asked
-        if (
-          covers !== undefined &&
-          !(waitingRuns.has(covers) && isLive(covers)) &&
-          !(asked.action === "reset" && holdsPersons(slot))
-        )
-          return false
-        const now = stopAsked(slot, asked.action)
-        return (
-          !hiddenAt(slot.index) &&
-          now.run === asked.run &&
-          now.state === asked.state &&
-          now.submit === asked.submit &&
-          now.markedDone === asked.markedDone
-        )
-      }
-    }
-  }
-
-  const askingChanges = (): ReadonlyArray<EngineEvent> => {
-    const dropped = withdrawnByReload.flatMap(askingIn)
-    withdrawnByReload = withdrawnByReload.filter((request) => {
-      switch (request._tag) {
-        case "Approval":
-          return true
-        case "Asking":
-          return false
-      }
-    })
-    return [
-      ...dropped.map(unasked),
-      ...askingsAsked().flatMap((held) =>
-        runHolds(held.slot, held.asked, sameFormEntered) ? [] : [unasked(held)],
-      ),
-    ]
-  }
-
-  /** Ends a request that ran nothing: the question it stood in for is the person's to answer. */
-  const withdrawn = (held: Pending): ReadonlyArray<EngineEvent> => {
-    const resolved = dismissed(held)
-    const { replaced } = held
-    if (
-      replaced === undefined ||
-      !runHolds(replaced.asking.slot, replaced.asking.asked, sameFormEntered)
-    )
-      return [resolved]
-    const question: QuestionView = { ...replaced.asking.question, origin: "person" }
-    recordAt(held.slot.index).request = { ...replaced, asking: { ...replaced.asking, question } }
-    return [resolved, { _tag: "QuestionChanged", block: held.slot.id, question }]
-  }
-
-  const approvalChanges = (): ReadonlyArray<EngineEvent> => {
-    const dropped = withdrawnByReload.flatMap(approvalIn)
-    withdrawnByReload = withdrawnByReload.filter((request) => {
-      switch (request._tag) {
-        case "Approval":
-          return false
-        case "Asking":
-          return true
-      }
-    })
-    return [
-      ...dropped.map(dismissed),
-      ...approvalsAsked().flatMap((held) => (holds(held) ? [] : withdrawn(held))),
-    ]
-  }
-
-  const renewedApprovals = (): ReadonlyArray<EngineEvent> =>
-    approvalsAsked().flatMap((held) =>
-      held.approval.action !== "run" ||
-      approvalWaits(held.approval.approval) ||
-      ((held.approval.nextRunVersion === undefined ||
-        records.get(held.slot.index)?.nextRun?.version === held.approval.nextRunVersion) &&
-        (held.approval.nextFilesVersion === undefined ||
-          keptVersion(held.slot) === held.approval.nextFilesVersion))
-        ? []
-        : withdrawn(held),
-    )
-
-  const withdraw = (slot: Slot, keepsQuestion: boolean): Effect.Effect<boolean> =>
-    update((emit) => {
-      const held = approvalOf(slot.id)
-      if (held !== undefined) (keepsQuestion ? withdrawn(held) : [dismissed(held)]).forEach(emit)
-      return held !== undefined
-    })
-
-  const denyAll = (emit: (event: EngineEvent) => void) => {
-    for (const held of approvalsAsked()) withdrawn(held).forEach(emit)
-    for (const held of askingsAsked()) {
-      if (!held.metByPerson) emit(unasked(held))
-      else if (held.question.origin === "agent") {
-        const question: QuestionView = { ...held.question, origin: "person" }
-        const blockRecord = recordAt(held.slot.index)
-        if (blockRecord.request?._tag === "Asking")
-          blockRecord.request = { ...blockRecord.request, asking: { ...held, question } }
-        emit({ _tag: "QuestionChanged", block: held.slot.id, question })
-      }
-    }
-  }
 
   const takenNow = (request: InstructionModeRequest): Effect.Effect<void, InstructionModeOn> =>
     takenInInstructionMode(request)
@@ -5283,6 +5074,57 @@ const openSession = Effect.fnUntraced(function* (
     unasked,
     dismissed,
     stopAsked,
+  })
+
+  const {
+    overwritesEdit,
+    nextRunChanged,
+    runRefusal,
+    actRefusal,
+    startRefusal,
+    changedSincePress,
+  } = makeRefusals({
+    ...sessionReads,
+    documentsTaken,
+    records,
+    runAt,
+    credentials,
+    keptDone,
+    readMissing,
+    submittedForms,
+    readsKeyOf,
+    usesKeyOf,
+  })
+
+  const {
+    withdrawAtReload,
+    askingChanges,
+    withdrawn,
+    approvalChanges,
+    renewedApprovals,
+    withdraw,
+    denyAll,
+  } = makeRequestChanges({
+    ...sessionReads,
+    records,
+    recordAt,
+    runAt,
+    credentials,
+    update,
+    keptVersion,
+    requestsAsked,
+    approvalsAsked,
+    askingsAsked,
+    approvalOf,
+    unasked,
+    dismissed,
+    waitingRuns,
+    isLive,
+    isStopped,
+    copyFor,
+    stopAsked,
+    holdsPersons,
+    runHolds,
   })
 
   const runBlock: Session["runBlock"] = (
