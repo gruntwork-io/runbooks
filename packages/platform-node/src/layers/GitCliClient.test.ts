@@ -3179,6 +3179,11 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     ["its own query", "ssh://git@github.com/acme/infra.git?x@[evil.example]/y", "[REDACTED]"],
     ["a short address's query", "github.com:acme/infra.git?@[evil.example]:y", "[REDACTED]"],
     [
+      "a password the URL parser refuses",
+      `https://me:${TOKEN}/word@github.com/acme/infra.git`,
+      "https://[REDACTED]/@github.com/acme/infra.git",
+    ],
+    [
       "a second line, which stays one Runbooks refuses",
       "ssh://git@github.com/acme/infra.git\n@[evil.example]/y",
       "ssh://git@github.com/acme/infra.git\n@[evil.example]/y",

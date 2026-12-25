@@ -1420,17 +1420,16 @@ describe("a clone", () => {
     }
   })
 
-  it("never shows a password a URL holds", async () => {
+  it.each([
+    [`https://me:${TOKEN}@github.com`, '"https://github.com/"'],
+    [`https://me:${TOKEN}/@github.com/acme/infra.git`, '"https://[REDACTED]/@github.com/'],
+    [`me:${TOKEN}@github.com/acme/infra`, '"github.com/acme/infra"'],
+  ])("never shows the password that %s holds", async (gitUrl, named) => {
     const ended = await withSession('<GitClone id="c" title="Clone" />', (s) =>
-      Effect.andThen(
-        s.set("c", { gitUrl: `https://me:${TOKEN}@github.com`, localPath: "x" }),
-        s.run("c"),
-      ),
+      Effect.andThen(s.set("c", { gitUrl, localPath: "x" }), s.run("c")),
     )
     expect(JSON.stringify(ended)).not.toContain(TOKEN)
-    expect(ended).toMatchObject({
-      error: { message: expect.stringContaining("https://github.com") },
-    })
+    expect(ended).toMatchObject({ error: { message: expect.stringContaining(named) } })
   })
 
   it("never shows the token it sends where git's words echo it, in the log or the failure", async () => {

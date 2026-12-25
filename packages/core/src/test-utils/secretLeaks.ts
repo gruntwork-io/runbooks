@@ -286,6 +286,12 @@ const STRIPPED_URL_SHAPES: ReadonlyArray<Hidden> = [
     `https://user:${AT_TOKEN}@example.com/o/r.git`,
   ),
   asGiven(
+    "slashInPassword",
+    "a password that holds a /, in an http URL's userinfo",
+    PLAIN_TOKEN,
+    `https://user:${splitBy(PLAIN_TOKEN, "/")}@example.com/o/r.git`,
+  ),
+  asGiven(
     "query",
     "the value of a parameter in a URL's query",
     PLAIN_TOKEN,

@@ -6,12 +6,19 @@ const isHttpUrl = (parsed: URL): boolean =>
 export const gitCredentialUsername = (provider?: "github" | "gitlab"): string =>
   provider === "gitlab" ? "oauth2" : "x-access-token"
 
+/** What a URL parser refuses, such as an address whose password holds a `/`: all before the last `@` may be its user and password, and `[REDACTED]/@` in their place is refused too. */
+const UNREADABLE_ADDRESS = /^([a-z][a-z0-9+.-]*:[/\\]+)([^]*@)?([^?#]*)[^]*$/i
+
 function withoutCredentials(url: string): string {
   let parsed: URL
   try {
     parsed = new URL(url)
   } catch {
-    return url
+    return url.replace(
+      UNREADABLE_ADDRESS,
+      (_, scheme: string, user: string | undefined, rest: string) =>
+        `${scheme}${user === undefined ? "" : "[REDACTED]/@"}${rest}`,
+    )
   }
   const user = isHttpUrl(parsed) ? "" : parsed.username
   if (parsed.username === user && !parsed.password && !parsed.search && !parsed.hash) return url

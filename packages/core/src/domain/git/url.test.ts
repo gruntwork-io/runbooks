@@ -1,4 +1,6 @@
 import { describe, it, expect } from "bun:test"
+import { Effect } from "effect"
+import { parseRemoteSource } from "../../remote-source.ts"
 import { parseGitRemoteUrl } from "./remote-url.ts"
 import {
   gitCredentialUsername,
@@ -51,11 +53,35 @@ describe("stripUrlCredentials", () => {
     ],
     [`https://github.com/owner/repo.git#${TOKEN}`, "https://github.com/owner/repo.git"],
     [`ssh://git:${TOKEN}@example.com/x.git?token=${TOKEN}#${TOKEN}`, "ssh://git@example.com/x.git"],
+    [
+      `https://user:${TOKEN}/@github.com/owner/repo.git`,
+      "https://[REDACTED]/@github.com/owner/repo.git",
+    ],
+    [
+      `https://user:${TOKEN}?#@github.com/owner/repo.git`,
+      "https://[REDACTED]/@github.com/owner/repo.git",
+    ],
+    [
+      `https://oauth2:${TOKEN}@github.com:acme/repo.git`,
+      "https://[REDACTED]/@github.com:acme/repo.git",
+    ],
+    [`ssh://git:${TOKEN}/@example.com/x.git`, "ssh://[REDACTED]/@example.com/x.git"],
+    [`https://github.com:acme/repo.git?token=${TOKEN}`, "https://github.com:acme/repo.git"],
   ])("removes what may be a secret from %s", (input, expected) => {
     const result = stripUrlCredentials(input)
     expect(result).toBe(expected)
     expect(result).not.toContain(TOKEN)
   })
+
+  it.each(["https", "ssh", "git", "hg"])(
+    "keeps a %s address that the URL parser refuses one that every reader refuses",
+    (scheme) => {
+      const shown = stripUrlCredentials(`${scheme}://me:${TOKEN}/word@github.com/owner/repo.git`)
+      expect(URL.canParse(shown)).toBe(false)
+      expect(parseGitRemoteUrl(shown)).toBeUndefined()
+      expect(Effect.runSync(Effect.result(parseRemoteSource(shown)))._tag).toBe("Failure")
+    },
+  )
 
   it.each([
     "ssh://github.com/?@[evil.example]",
@@ -82,6 +108,8 @@ describe("stripUrlCredentials", () => {
     "git@github.com:owner/repo.git",
     "git://example.com/x.git",
     "/srv/git/repo.git",
+    "/srv/me@work/repo.git",
+    "https://github.com:acme/repo.git",
     "",
     "not a url",
   ])("leaves %p unchanged", (url) => {

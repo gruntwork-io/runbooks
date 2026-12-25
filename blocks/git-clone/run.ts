@@ -18,6 +18,7 @@ import {
 } from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { labelInside } from "@runbooks/core/relative-path"
+import { redactSourceCredentials } from "@runbooks/core/remote-source"
 import { GIT_VERSION_CHECK } from "@runbooks/core/domain/git/env"
 import { type AccessRefusal, accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
 import { ended, type GitFailure, gitFailureOf, lastLineOf } from "@runbooks/core/domain/git/failure"
@@ -636,7 +637,7 @@ const clone = (
       const shown = stripUrlCredentials(url)
       if (!isCloneUrl(url))
         return yield* failed(
-          `${shown ? `"${shown}"` : "The Git URL"} isn't a git URL Runbooks clones: use https://host/owner/repo or git@host:owner/repo.git.`,
+          `${shown ? `"${redactSourceCredentials(shown)}"` : "The Git URL"} isn't a git URL Runbooks clones: use https://host/owner/repo or git@host:owner/repo.git.`,
         )
       const ref = textOf(input.values, FIELD.ref)
       if (ref.startsWith("-"))

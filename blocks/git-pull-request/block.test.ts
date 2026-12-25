@@ -38,6 +38,7 @@ import type {
   PullRequestResult,
   PullRequestState,
 } from "@runbooks/core/services/ForgeClient"
+import { stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { propsOf } from "@runbooks/core/test-utils/blockNode"
 import { runWritingEnv } from "@runbooks/core/test-utils/envSessions"
@@ -1714,6 +1715,29 @@ describe("GitPullRequest's run", () => {
     const result = await run({}, { repo: { ...github(), remote: await originAsRead(origin) } })
     expect([...result.pushes, ...result.opened]).toEqual([])
     expect(result.failure).toContain("couldn't tell which host this repository's origin is on")
+  })
+
+  it.each([
+    "https://me:hunter2hunter2/word@github.com/acme/infra.git",
+    "ssh://[evil.example]/@github.com/acme/infra.git",
+  ])("pushes nothing to %s, an origin the URL parser refuses and git reads", async (origin) => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), remote: stripUrlCredentials(origin) },
+        push: () =>
+          Effect.fail(
+            new GitError({
+              command: "git push",
+              stderr: `fatal: unable to access '${origin}'`,
+              exitCode: 128,
+            }),
+          ),
+      },
+    )
+    expect(result.failure).toContain("couldn't tell which host this repository's origin is on")
+    expect([...result.pushes, ...result.opened]).toEqual([])
+    expect(JSON.stringify([result.events, result.failure])).not.toContain("hunter2")
   })
 
   it("sends the token only to the host it is for, and only when that is origin's host", async () => {

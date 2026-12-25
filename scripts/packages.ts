@@ -90,6 +90,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "plugin/memory",
         "protocol",
         "relative-path",
+        "remote-source",
         "services/BoilerplateRenderer",
         "services/FileSystem",
         "services/ForgeClient",
