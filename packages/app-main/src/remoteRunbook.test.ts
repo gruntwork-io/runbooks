@@ -711,7 +711,8 @@ describe("resolveRemoteRunbook (real git)", () => {
     spawns.some(
       (s) =>
         s.args[0] === subcommand &&
-        Object.values(s.env ?? {}).some((value) => value === AUTH_HEADER),
+        s.env?.RUNBOOKS_GIT_USERNAME === "x-access-token" &&
+        s.env.RUNBOOKS_GIT_TOKEN === TOKEN,
     )
   const tokenInAnyArg = () => spawns.some((s) => s.args.some((arg) => arg.includes(TOKEN)))
 

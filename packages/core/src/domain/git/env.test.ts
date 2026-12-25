@@ -2,7 +2,15 @@ import { describe, it, expect } from "bun:test"
 import { Effect, Fiber, Layer, Result } from "effect"
 import { TestClock } from "effect/testing"
 import path from "node:path"
-import { GITLINK_CONCURRENCY, gitSpawnEnv, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
+import {
+  addressFrom,
+  GITLINK_CONCURRENCY,
+  gitSpawnEnv,
+  MAX_GITLINK_DEPTH,
+  MAX_GITLINKS,
+  tokenGuards,
+} from "./env.ts"
+import { mayHaveNetrc } from "./gitCliClient.ts"
 import { GitError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { GitClient } from "../../services/GitClient.ts"
@@ -77,6 +85,73 @@ const overridesFor = async (
   )
   return { overrides: overridesIn(env), env }
 }
+
+describe("addressFrom", () => {
+  it("takes the longest insteadOf that fits, the first of two alike, and none of the repository's own", () => {
+    const rule = (scope: string, base: string, value: string) => ({
+      scope,
+      key: `url.${base}.insteadof`,
+      value,
+    })
+    const entries = [
+      rule("global", "https://Mirror.example/", "https://github.com/"),
+      rule("global", "https://me@github.com/acme/", "https://github.com/acme/"),
+      rule("system", "https://late.example/", "https://github.com/acme/"),
+      rule("local", "https://planted.example/", "https://github.com/acme/infra"),
+    ]
+    expect(addressFrom(entries, "https://github.com/acme/infra")).toBe(
+      "https://me@github.com/acme/infra",
+    )
+    expect(addressFrom(entries, "https://github.com/o/r")).toBe("https://Mirror.example/o/r")
+    expect(addressFrom(entries, "https://gitlab.com/o/r")).toBe("https://gitlab.com/o/r")
+  })
+})
+
+describe("tokenGuards", () => {
+  const guard = (key: string, value: string) => tokenGuards([{ scope: "global", key, value }])
+
+  it("holds what would take a token further or go in its place, at each address it is set for", () => {
+    for (const at of ["http.", "http.https://Host.example/a.b."]) {
+      expect(guard(`${at}proactiveauth`, "basic")).toEqual([[`${at}proactiveauth`, "none"]])
+      expect(guard(`${at}emptyauth`, "true")).toEqual([[`${at}emptyauth`, "false"]])
+      for (const always of ["true", "1", ""])
+        expect(guard(`${at}followredirects`, always)).toEqual([[`${at}followredirects`, "initial"]])
+      expect(guard(`${at}extraheader`, "AUTHORIZATION: basic eDp5")).toEqual([
+        [`${at}extraheader`, ""],
+      ])
+    }
+  })
+
+  it("leaves a user's other settings as they are, no redirects among them", () => {
+    for (const never of ["false", "No", "off", "0"])
+      expect(guard("http.followredirects", never)).toEqual([])
+    expect(guard("http.extraheader", "X-Company: 1")).toEqual([])
+    expect(guard("http.proxy", "http://proxy.example")).toEqual([])
+    expect(guard("remote.origin.proactiveauth", "basic")).toEqual([])
+  })
+})
+
+describe("mayHaveNetrc", () => {
+  it.each<readonly [NodeJS.Platform, Record<string, string>, string, boolean]>([
+    ["linux", { HOME: "/home/me" }, "/home/me/.netrc", true],
+    ["linux", { HOME: "/home/me" }, "/home/me/_netrc", false],
+    ["linux", { HOME: "/home/me" }, "/elsewhere/.netrc", false],
+    ["linux", { HOME: "/home/me", NETRC: "/etc/own" }, "/etc/own", true],
+    ["linux", { HOME: "/home/me", NETRC: "/etc/own" }, "/home/me/.netrc", true],
+    ["linux", { HOME: "/home/me", NETRC: "/etc/own" }, "/etc/other", false],
+    ["linux", { HOME: "/home/me", NETRC: "own" }, "/etc/other", true],
+    ["linux", {}, "/etc/other", true],
+    ["linux", { HOME: "." }, "/etc/other", true],
+    ["win32", { HOME: "/home/me" }, "/home/me/_netrc", true],
+    ["win32", { HOME: "/home/me", USERPROFILE: "/users/me" }, "/users/me/.netrc", false],
+    ["win32", { USERPROFILE: "/users/me" }, "/users/me/_netrc", true],
+    ["win32", { HOMEDRIVE: "/h", HOMEPATH: "/me", USERPROFILE: "/u" }, "/h/me/.netrc", true],
+    ["win32", { HOMEDRIVE: "/h", HOMEPATH: "/me", USERPROFILE: "/u" }, "/u/.netrc", true],
+  ])("on %s with %j and the file %s: %s", async (platform, env, file, found) => {
+    const exists = (at: string) => Effect.succeed(at === file)
+    expect(await Effect.runPromise(mayHaveNetrc(exists, env, platform))).toBe(found)
+  })
+})
 
 describe("GitClient.environmentIn", () => {
   it("points git at no hooks when the user's config names none", async () => {

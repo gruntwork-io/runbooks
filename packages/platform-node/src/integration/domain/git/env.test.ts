@@ -577,6 +577,14 @@ describe("GitClient.environment's ssh command from a folder (real git)", () => {
 })
 
 describe("GitClient.environment's ssh command timeout", () => {
+  /** Real time for a git to be started, as the test clock stands still. */
+  const aMoment = Effect.promise(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      }),
+  )
+
   it("treats a git config that never answers as unset, and kills it", async () => {
     const spawner = makeControlledSpawner({ answersGitVersion: true })
     const inherited = { PATH: TEST_GIT_PATH }
@@ -594,20 +602,49 @@ describe("GitClient.environment's ssh command timeout", () => {
             ),
           ),
         )
-        yield* Effect.promise(
-          () =>
-            new Promise((resolve) => {
-              setTimeout(resolve, 20)
-            }),
-        )
-        expect(spawner.processes).toHaveLength(1)
-        yield* TestClock.adjust("5 seconds")
+        for (const reads of [1, 2]) {
+          yield* aMoment
+          expect(spawner.processes).toHaveLength(reads)
+          yield* TestClock.adjust("5 seconds")
+        }
         return yield* Fiber.join(lookup)
       }).pipe(Effect.provide(TestClock.layer())),
     )
 
     expect(result.GIT_SSH_COMMAND).toBe(gitSpawnEnv(inherited, process.platform).GIT_SSH_COMMAND)
-    expect(spawner.processes[0]!.killed()).toBe(true)
+    expect(spawner.processes.map((process) => process.killed())).toEqual([true, true])
+  })
+
+  it("lists nothing with a token where the user's git config never answers", async () => {
+    const spawner = makeControlledSpawner({ answersGitVersion: true })
+
+    const failure = await Effect.runPromise(
+      Effect.gen(function* () {
+        const listing = yield* Effect.forkChild(
+          Effect.flip(
+            Effect.gen(function* () {
+              const git = yield* GitClient
+              return yield* git.listRemoteRefs("https://example.invalid/r.git", { token: "t" })
+            }),
+          ).pipe(
+            Effect.provide(
+              gitClientOver(spawner.layer, {
+                files: Layer.succeed(FileSystem, withTestGit(testFileSystem())),
+              }),
+            ),
+          ),
+        )
+        yield* aMoment
+        yield* TestClock.adjust("5 seconds")
+        return yield* Fiber.join(listing)
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+
+    expect(failure).toMatchObject({
+      stderr: expect.stringContaining("Runbooks gave git no token"),
+      stoppedByRunbooks: true,
+    })
+    expect(spawner.processes).toHaveLength(1)
   })
 })
 

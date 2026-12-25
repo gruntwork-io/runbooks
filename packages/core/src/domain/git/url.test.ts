@@ -17,8 +17,16 @@ import { gitSpawnEnv } from "./env.ts"
 
 const TOKEN = "ghp_TESTTOKEN1234567890"
 
-const decodeBasic = (header: string | undefined) =>
-  atob((header ?? "").replace(/^Authorization: Basic /, ""))
+type Env = Readonly<Record<string, string | undefined>>
+
+const configOf = (env: Env) =>
+  Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i): readonly [string, string] => [
+    env[`GIT_CONFIG_KEY_${i}`] ?? "",
+    env[`GIT_CONFIG_VALUE_${i}`] ?? "",
+  ])
+
+const helped = (config: ReturnType<typeof configOf>) =>
+  config.flatMap(([key]) => (/^credential\..+\.helper$/.test(key) ? [key] : []))
 
 describe("gitCredentialUsername", () => {
   it("uses `oauth2` for GitLab", () => {
@@ -142,34 +150,79 @@ describe("withGitHttpAuth", () => {
 
     expect(env).toEqual({
       ...base,
-      GIT_CONFIG_COUNT: "3",
+      RUNBOOKS_GIT_USERNAME: "oauth2",
+      RUNBOOKS_GIT_TOKEN: TOKEN,
+      RUNBOOKS_GIT_ORIGIN: "https://gitlab.example.com:8443",
+      GIT_CONFIG_COUNT: "7",
       GIT_CONFIG_KEY_0: "credential.helper",
       GIT_CONFIG_VALUE_0: "",
-      GIT_CONFIG_KEY_1: "http.https://gitlab.example.com:8443/.extraHeader",
-      GIT_CONFIG_VALUE_1: "",
+      GIT_CONFIG_KEY_1: "credential.https://gitlab.example.com:8443.helper",
+      GIT_CONFIG_VALUE_1: expect.stringContaining("$RUNBOOKS_GIT_TOKEN"),
       GIT_CONFIG_KEY_2: "http.https://gitlab.example.com:8443/.extraHeader",
-      GIT_CONFIG_VALUE_2: expect.stringMatching(/^Authorization: Basic /),
+      GIT_CONFIG_VALUE_2: "",
+      GIT_CONFIG_KEY_3: "http.https://gitlab.example.com:8443/.proactiveAuth",
+      GIT_CONFIG_VALUE_3: "none",
+      GIT_CONFIG_KEY_4: "http.https://gitlab.example.com:8443/group/proj.git.proactiveAuth",
+      GIT_CONFIG_VALUE_4: "none",
+      GIT_CONFIG_KEY_5: "url.https://gitlab.example.com:8443/group/proj.git.insteadOf",
+      GIT_CONFIG_VALUE_5: "https://gitlab.example.com:8443/group/proj.git",
+      GIT_CONFIG_KEY_6: "url.https://gitlab.example.com:8443/group/proj.git.pushInsteadOf",
+      GIT_CONFIG_VALUE_6: "https://gitlab.example.com:8443/group/proj.git",
     })
-    expect(decodeBasic(env.GIT_CONFIG_VALUE_2)).toBe(`oauth2:${TOKEN}`)
+  })
+
+  it("holds each setting it is given after its own, as one for a longer address wins over the origin's", () => {
+    const longer = ["http.https://github.com/owner.proactiveauth", "none"] as const
+    const url = "https://github.com/owner/repo.git"
+    const config = configOf(withGitHttpAuth(base, url, TOKEN, "me", [[url, url]], [longer]))
+    expect(config.slice(3, 5)).toEqual([["http.https://github.com/.proactiveAuth", "none"], longer])
+  })
+
+  it("compares the host itself where its name has an underscore, as no setting for it alone reaches git", () => {
+    const config = configOf(withGitHttpAuth(base, "https://My_Host/o/r", TOKEN))
+    expect(helped(config)).toEqual([])
+    expect(config.slice(0, 2)).toEqual([
+      ["credential.helper", ""],
+      ["credential.helper", expect.stringContaining(`= "$RUNBOOKS_GIT_ORIGIN" ]`)],
+    ])
+    expect(config.at(-1)).toEqual(["url.https://my_host/o/r.pushInsteadOf", "https://My_Host/o/r"])
   })
 
   it("defaults the username to `x-access-token`", () => {
     const env = withGitHttpAuth(base, "https://github.com/owner/repo.git", TOKEN)
-    expect(decodeBasic(env.GIT_CONFIG_VALUE_2)).toBe(`x-access-token:${TOKEN}`)
+    expect(env.RUNBOOKS_GIT_USERNAME).toBe("x-access-token")
   })
 
-  it("keeps the token out of every config key, and scopes the header to the origin alone", () => {
-    const env = withGitHttpAuth(base, `https://olduser:oldpass@github.com/owner/repo.git`, TOKEN)
+  it("keeps the token out of the config, and gives it to the origin alone, in place of the login the address holds", () => {
+    const address = "https://olduser:oldpass@github.com/owner/repo.git"
+    const config = configOf(withGitHttpAuth(base, address, TOKEN))
 
-    const keys = Object.keys(env)
-      .filter((k) => k.startsWith("GIT_CONFIG_KEY_"))
-      .map((k) => env[k])
-    expect(keys).toContain("http.https://github.com/.extraHeader")
-    for (const key of keys) {
-      expect(key).not.toContain(TOKEN)
-      expect(key).not.toContain("olduser")
-    }
-    expect(decodeBasic(env.GIT_CONFIG_VALUE_2)).toBe(`x-access-token:${TOKEN}`)
+    expect(JSON.stringify(config)).not.toContain(TOKEN)
+    expect(helped(config)).toEqual(["credential.https://github.com.helper"])
+    expect(config.slice(-2)).toEqual([
+      ["url.https://github.com/owner/repo.git.insteadOf", address],
+      ["url.https://github.com/owner/repo.git.pushInsteadOf", address],
+    ])
+  })
+
+  it("takes the login out of the address git makes of the one it is given, on that origin alone, and turns on an empty login where a .netrc may be", () => {
+    const given = "https://github.com/owner/repo.git"
+    const rewritten = (reached: string, netrc = false) =>
+      configOf(
+        withGitHttpAuth(base, given, TOKEN, undefined, [[given, reached]], [], netrc),
+      ).filter(([key]) => key.startsWith("url.") || key.endsWith(".emptyAuth"))
+    for (const reached of ["https://old:pass@github.com/m/r.git", "https://GitHub.com:443/m/r.git"])
+      for (const [netrc, emptyAuth] of [
+        [false, []],
+        [true, ["http.https://github.com/", "http.https://github.com/m/r.git"]],
+      ] as const)
+        expect(rewritten(reached, netrc)).toEqual([
+          ...emptyAuth.map((at) => [`${at}.emptyAuth`, "true"] as const),
+          ["url.https://github.com/m/r.git.insteadOf", given],
+          ["url.https://github.com/m/r.git.pushInsteadOf", given],
+        ])
+    expect(rewritten("https://old:pass@git.example.com/owner/repo.git")).toEqual([])
+    expect(rewritten("git@github.com:owner/repo.git")).toEqual([])
   })
 
   it("appends after config entries the environment already carries", () => {
@@ -184,7 +237,7 @@ describe("withGitHttpAuth", () => {
 
     const env = withGitHttpAuth(withExisting, "https://github.com/owner/repo.git", TOKEN)
 
-    expect(env.GIT_CONFIG_COUNT).toBe("5")
+    expect(env.GIT_CONFIG_COUNT).toBe("9")
     expect(env.GIT_CONFIG_KEY_0).toBe("core.autocrlf")
     expect(env.GIT_CONFIG_KEY_1).toBe("user.name")
     expect(env.GIT_CONFIG_KEY_2).toBe("credential.helper")
@@ -216,14 +269,14 @@ describe("isHttpRemoteUrl", () => {
     "HTTPS://GitHub.com/o/r",
   ])("is true for %s, which withGitHttpAuth attaches a token to", (url) => {
     expect(isHttpRemoteUrl(url)).toBe(true)
-    expect(withGitHttpAuth({}, url, "tok").GIT_CONFIG_COUNT).toBe("3")
+    expect(withGitHttpAuth({}, url, "tok").RUNBOOKS_GIT_TOKEN).toBe("tok")
   })
 
   it.each(["git@github.com:o/r.git", "ssh://git@github.com/o/r.git", "/srv/git/o/r.git", ""])(
     "is false for %j, which never gets a token",
     (url) => {
       expect(isHttpRemoteUrl(url)).toBe(false)
-      expect(withGitHttpAuth({}, url, "tok").GIT_CONFIG_COUNT).toBeUndefined()
+      expect(withGitHttpAuth({}, url, "tok")).toEqual({})
     },
   )
 })
@@ -238,7 +291,7 @@ describe("isPlainHttpRemoteUrl", () => {
   ])("is true for %j", (url) => {
     expect(isPlainHttpRemoteUrl(url)).toBe(true)
     const env = withGitHttpAuth({}, url, "tok")
-    expect(env.GIT_CONFIG_KEY_1).toBe("http.http://gitlab.corp/.extraHeader")
+    expect(env.GIT_CONFIG_KEY_1).toBe("credential.http://gitlab.corp.helper")
   })
 
   it.each([
@@ -368,8 +421,12 @@ describe("a GitEnvironment", () => {
     const guards = ["core.fsmonitor", "safe.bareRepository", "protocol.ext.allow"]
     const auth = [
       "credential.helper",
+      "credential.https://github.com.helper",
       "http.https://github.com/.extraHeader",
-      "http.https://github.com/.extraHeader",
+      "http.https://github.com/.proactiveAuth",
+      "http.https://github.com/acme/infra.proactiveAuth",
+      "url.https://github.com/acme/infra.insteadOf",
+      "url.https://github.com/acme/infra.pushInsteadOf",
     ]
     const url = "https://github.com/acme/infra"
     const included = withGitConfig(built, [["include.path", "/elsewhere"]])

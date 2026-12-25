@@ -107,7 +107,7 @@ export interface GitClientShape {
   readonly environment: (
     inherited: Readonly<Record<string, string | undefined>>,
     options?: GitEnvironmentOptions,
-  ) => Effect.Effect<GitEnvironment>
+  ) => Effect.Effect<GitEnvironment, GitError>
   readonly environmentIn: (
     checkout: string,
     inherited: Readonly<Record<string, string | undefined>>,

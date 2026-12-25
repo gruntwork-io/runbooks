@@ -614,6 +614,14 @@ const configOf = (env: GitSpawn["env"]): ReadonlyArray<readonly [string, string]
 const lastValue = (env: GitSpawn["env"], key: string) =>
   [...configOf(env)].reverse().find(([k]) => k === key)?.[1]
 
+const loginFor = (env: GitSpawn["env"], url: string) =>
+  lastValue(env, `credential.${new URL(url).origin}.helper`) === undefined
+    ? undefined
+    : `${env.RUNBOOKS_GIT_USERNAME}:${env.RUNBOOKS_GIT_TOKEN}`
+
+const loginsIn = (spawns: ReadonlyArray<GitSpawn>) =>
+  spawns.flatMap(({ env }) => Object.keys(env).filter((name) => name.startsWith("RUNBOOKS_GIT_")))
+
 const parse = (runbook: string) =>
   parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" })
 const errorsOf = (runbook: string) => configErrors(parse(runbook)).map((e) => e.message)
@@ -2371,14 +2379,7 @@ describe("a clone", () => {
       "main",
     ])
     expect(push?.args.join(" ")).not.toContain(TOKEN)
-    expect(
-      atob(
-        (lastValue(push?.env ?? {}, "http.https://github.com/.extraHeader") ?? "").replace(
-          /^Authorization: Basic /,
-          "",
-        ),
-      ),
-    ).toBe(`x-access-token:${TOKEN}`)
+    expect(loginFor(push?.env ?? {}, REPO_URL)).toBe(`x-access-token:${TOKEN}`)
     expect(spawns.filter((g) => g.args[0] === "clone")).toHaveLength(1)
     expect(log).toContain(
       `Created the default branch main of ${REPO_URL}: one empty commit, "Initial commit", pushed to origin with the token for github.com.`,
@@ -3958,11 +3959,7 @@ describe("adopting a checkout", () => {
       "Pointing the clone's origin at https://github.com/acme/infra, the checkout's remote origin.",
     )
     expect(log).toContain("Clone complete: 2 files.")
-    for (const { args, env } of spawns)
-      expect(
-        configOf(env).filter(([key]) => /extraheader/i.test(key)),
-        args.join(" "),
-      ).toEqual([])
+    expect(loginsIn(spawns)).toEqual([])
     expect(log.join("\n")).not.toContain("with the token")
   })
 
@@ -4623,17 +4620,11 @@ describe("the token a clone sends", () => {
     )
     const clone = git.spawns.find((g) => g.args[0] === "clone")
     expect(clone?.args.join(" ") ?? "").not.toContain(TOKEN)
-    const header =
-      clone === undefined
-        ? undefined
-        : lastValue(clone.env, `http.${new URL(url).origin}/.extraHeader`)
+    const login = clone === undefined ? undefined : loginFor(clone.env, url)
     const helper = clone === undefined ? undefined : lastValue(clone.env, "credential.helper")
     const events = Exit.isSuccess(exit) ? [...exit.value] : []
     return {
-      sent:
-        header === undefined
-          ? undefined
-          : { header: atob(header.replace(/^Authorization: Basic /, "")), helper },
+      sent: login === undefined ? undefined : { login, helper },
       logs: events.flatMap((e) => (e._tag === "Log" ? [e.line] : [])),
       failure: Exit.isFailure(exit)
         ? Option.getOrUndefined(Exit.findErrorOption(exit))?.message
@@ -4641,7 +4632,7 @@ describe("the token a clone sends", () => {
     }
   }
 
-  const headerFor = async (
+  const sentFor = async (
     url: string,
     env: Record<string, string>,
     credential?: { provider: string; host: string },
@@ -4652,100 +4643,94 @@ describe("the token a clone sends", () => {
   }
 
   it("sends a GITHUB_TOKEN its environment gives to github.com, or to GITHUB_HOST, as x-access-token", async () => {
-    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN })).toEqual({
-      header: `x-access-token:${TOKEN}`,
+    expect(await sentFor(REPO_URL, { GITHUB_TOKEN: TOKEN })).toEqual({
+      login: `x-access-token:${TOKEN}`,
       helper: "",
     })
     expect(
-      await headerFor("https://ghe.acme.dev/acme/infra", {
+      await sentFor("https://ghe.acme.dev/acme/infra", {
         GITHUB_TOKEN: TOKEN,
         GITHUB_HOST: "ghe.acme.dev",
       }),
-    ).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
+    ).toEqual({ login: `x-access-token:${TOKEN}`, helper: "" })
     expect(
-      await headerFor("https://ghe.acme.dev/acme/infra", { GITHUB_TOKEN: TOKEN }),
+      await sentFor("https://ghe.acme.dev/acme/infra", { GITHUB_TOKEN: TOKEN }),
     ).toBeUndefined()
   })
 
   it("sends GITHUB_TOKEN, or GH_TOKEN when GITHUB_TOKEN isn't set or is empty, as x-access-token", async () => {
     const GH = "fake-gh-token-for-tests-81f2"
-    expect(await headerFor(REPO_URL, { GH_TOKEN: TOKEN })).toEqual({
-      header: `x-access-token:${TOKEN}`,
+    expect(await sentFor(REPO_URL, { GH_TOKEN: TOKEN })).toEqual({
+      login: `x-access-token:${TOKEN}`,
       helper: "",
     })
-    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_TOKEN: GH })).toEqual({
-      header: `x-access-token:${TOKEN}`,
+    expect(await sentFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_TOKEN: GH })).toEqual({
+      login: `x-access-token:${TOKEN}`,
       helper: "",
     })
-    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: " ", GH_TOKEN: TOKEN })).toEqual({
-      header: `x-access-token:${TOKEN}`,
+    expect(await sentFor(REPO_URL, { GITHUB_TOKEN: " ", GH_TOKEN: TOKEN })).toEqual({
+      login: `x-access-token:${TOKEN}`,
       helper: "",
     })
     expect(
-      await headerFor("https://ghe.acme.dev/acme/infra", {
+      await sentFor("https://ghe.acme.dev/acme/infra", {
         GH_TOKEN: TOKEN,
         GITHUB_HOST: "ghe.acme.dev",
       }),
-    ).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
-    expect(await headerFor("https://ghe.acme.dev/acme/infra", { GH_TOKEN: TOKEN })).toBeUndefined()
+    ).toEqual({ login: `x-access-token:${TOKEN}`, helper: "" })
+    expect(await sentFor("https://ghe.acme.dev/acme/infra", { GH_TOKEN: TOKEN })).toBeUndefined()
   })
 
   it("sends GitHub's token to GITHUB_HOST, or else to GH_HOST when that is github.com or a GHE.com tenant, or else to github.com", async () => {
-    const sent = { header: `x-access-token:${TOKEN}`, helper: "" }
+    const sent = { login: `x-access-token:${TOKEN}`, helper: "" }
     const TENANT = "https://acme.ghe.com/acme/infra"
     const SERVER = "https://ghe.acme.dev/acme/infra"
-    expect(await headerFor(TENANT, { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" })).toEqual(sent)
+    expect(await sentFor(TENANT, { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" })).toEqual(sent)
     expect(
-      await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" }),
+      await sentFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" }),
     ).toBeUndefined()
     // A GitHub Enterprise Server's token is GH_ENTERPRISE_TOKEN, as in gh: GITHUB_TOKEN stays github.com's.
-    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "ghe.acme.dev" })).toEqual(
-      sent,
-    )
+    expect(await sentFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "ghe.acme.dev" })).toEqual(sent)
+    expect(await sentFor(SERVER, { GITHUB_TOKEN: TOKEN, GH_HOST: "ghe.acme.dev" })).toBeUndefined()
     expect(
-      await headerFor(SERVER, { GITHUB_TOKEN: TOKEN, GH_HOST: "ghe.acme.dev" }),
-    ).toBeUndefined()
-    expect(
-      await headerFor(SERVER, {
+      await sentFor(SERVER, {
         GITHUB_TOKEN: TOKEN,
         GITHUB_HOST: "ghe.acme.dev",
         GH_HOST: "acme.ghe.com",
       }),
     ).toEqual(sent)
-    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: " " })).toEqual(sent)
-    expect(
-      await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "not a host" }),
-    ).toBeUndefined()
+    expect(await sentFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: " " })).toEqual(sent)
+    expect(await sentFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "not a host" })).toBeUndefined()
   })
 
   it("sends GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, only to the GitHub Enterprise Server host GH_HOST names, when GITHUB_HOST isn't set", async () => {
     const SERVER = "https://ghe.acme.dev/acme/infra"
     const OTHER = "fake-other-token-for-tests-5c1d"
-    const sent = (token: string) => ({ header: `x-access-token:${token}`, helper: "" })
+    const sent = (token: string) => ({ login: `x-access-token:${token}`, helper: "" })
     const server = { GH_HOST: "ghe.acme.dev" }
-    expect(await headerFor(SERVER, { GH_ENTERPRISE_TOKEN: TOKEN, ...server })).toEqual(sent(TOKEN))
-    expect(await headerFor(SERVER, { GITHUB_ENTERPRISE_TOKEN: TOKEN, ...server })).toEqual(
+    expect(await sentFor(SERVER, { GH_ENTERPRISE_TOKEN: TOKEN, ...server })).toEqual(sent(TOKEN))
+    expect(await sentFor(SERVER, { GITHUB_ENTERPRISE_TOKEN: TOKEN, ...server })).toEqual(
       sent(TOKEN),
     )
     expect(
-      await headerFor(SERVER, {
+      await sentFor(SERVER, {
         GH_ENTERPRISE_TOKEN: TOKEN,
         GITHUB_ENTERPRISE_TOKEN: OTHER,
         ...server,
       }),
     ).toEqual(sent(TOKEN))
     const both = { GITHUB_TOKEN: OTHER, GH_ENTERPRISE_TOKEN: TOKEN, ...server }
-    expect(await headerFor(SERVER, both)).toEqual(sent(TOKEN))
-    expect(await headerFor(REPO_URL, both)).toEqual(sent(OTHER))
-    expect(await headerFor(SERVER, { GH_ENTERPRISE_TOKEN: TOKEN })).toBeUndefined()
+    expect(await sentFor(SERVER, both)).toEqual(sent(TOKEN))
+    expect(await sentFor(REPO_URL, both)).toEqual(sent(OTHER))
+    expect(await sentFor(SERVER, { GH_ENTERPRISE_TOKEN: TOKEN })).toBeUndefined()
     expect(
-      await headerFor("https://acme.ghe.com/acme/infra", {
+      await sentFor("https://acme.ghe.com/acme/infra", {
         GH_ENTERPRISE_TOKEN: TOKEN,
         GH_HOST: "acme.ghe.com",
       }),
     ).toBeUndefined()
     expect(
-      await headerFor(SERVER, {
+      await sentFor(SERVER, {
         GH_ENTERPRISE_TOKEN: TOKEN,
         ...server,
         GITHUB_HOST: "ghe.acme.dev",
@@ -4754,44 +4739,42 @@ describe("the token a clone sends", () => {
   })
 
   it("reads an empty GITHUB_HOST or GITLAB_HOST as unset, and one that names no host as no host", async () => {
-    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "" })).toEqual({
-      header: `x-access-token:${TOKEN}`,
+    expect(await sentFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "" })).toEqual({
+      login: `x-access-token:${TOKEN}`,
       helper: "",
     })
     expect(
-      await headerFor("https://gitlab.com/acme/infra", { GITLAB_TOKEN: TOKEN, GITLAB_HOST: " " }),
-    ).toEqual({ header: `oauth2:${TOKEN}`, helper: "" })
+      await sentFor("https://gitlab.com/acme/infra", { GITLAB_TOKEN: TOKEN, GITLAB_HOST: " " }),
+    ).toEqual({ login: `oauth2:${TOKEN}`, helper: "" })
     expect(
-      await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "not a host" }),
+      await sentFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "not a host" }),
     ).toBeUndefined()
   })
 
   it("sends a GITLAB_TOKEN to gitlab.com, or to GITLAB_HOST, as oauth2", async () => {
-    expect(await headerFor("https://gitlab.com/acme/infra", { GITLAB_TOKEN: TOKEN })).toEqual({
-      header: `oauth2:${TOKEN}`,
+    expect(await sentFor("https://gitlab.com/acme/infra", { GITLAB_TOKEN: TOKEN })).toEqual({
+      login: `oauth2:${TOKEN}`,
       helper: "",
     })
     expect(
-      await headerFor("https://git.acme.dev/acme/infra", {
+      await sentFor("https://git.acme.dev/acme/infra", {
         GITLAB_TOKEN: TOKEN,
         GITLAB_HOST: "git.acme.dev",
       }),
-    ).toEqual({ header: `oauth2:${TOKEN}`, helper: "" })
-    expect(
-      await headerFor("https://gitlab.com/acme/infra", { GITHUB_TOKEN: TOKEN }),
-    ).toBeUndefined()
+    ).toEqual({ login: `oauth2:${TOKEN}`, helper: "" })
+    expect(await sentFor("https://gitlab.com/acme/infra", { GITHUB_TOKEN: TOKEN })).toBeUndefined()
   })
 
   it("sends GITLAB_TOKEN to the host GITLAB_HOST, GITLAB_URI or GL_HOST names, in that order, and never for an instance over plain http", async () => {
-    const sent = { header: `oauth2:${TOKEN}`, helper: "" }
+    const sent = { login: `oauth2:${TOKEN}`, helper: "" }
     const CORP = "https://git.acme.dev/acme/infra"
     const DOTCOM = "https://gitlab.com/acme/infra"
     expect(
-      await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_URI: "https://git.acme.dev" }),
+      await sentFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_URI: "https://git.acme.dev" }),
     ).toEqual(sent)
-    expect(await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GL_HOST: "git.acme.dev" })).toEqual(sent)
+    expect(await sentFor(CORP, { GITLAB_TOKEN: TOKEN, GL_HOST: "git.acme.dev" })).toEqual(sent)
     expect(
-      await headerFor(CORP, {
+      await sentFor(CORP, {
         GITLAB_TOKEN: TOKEN,
         GITLAB_HOST: "git.acme.dev",
         GITLAB_URI: "other.acme.dev",
@@ -4799,16 +4782,14 @@ describe("the token a clone sends", () => {
       }),
     ).toEqual(sent)
     expect(
-      await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "", GITLAB_URI: "git.acme.dev" }),
+      await sentFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "", GITLAB_URI: "git.acme.dev" }),
     ).toEqual(sent)
+    expect(await sentFor(DOTCOM, { GITLAB_TOKEN: TOKEN, GL_HOST: "git.acme.dev" })).toBeUndefined()
     expect(
-      await headerFor(DOTCOM, { GITLAB_TOKEN: TOKEN, GL_HOST: "git.acme.dev" }),
+      await sentFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "http://git.acme.dev" }),
     ).toBeUndefined()
     expect(
-      await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "http://git.acme.dev" }),
-    ).toBeUndefined()
-    expect(
-      await headerFor(DOTCOM, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "http://git.acme.dev" }),
+      await sentFor(DOTCOM, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "http://git.acme.dev" }),
     ).toBeUndefined()
   })
 
@@ -4850,7 +4831,7 @@ describe("the token a clone sends", () => {
       { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" },
       { sources: { GITHUB_TOKEN: "github", GITHUB_HOST: "github" } },
     )
-    expect(one.sent).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
+    expect(one.sent).toEqual({ login: `x-access-token:${TOKEN}`, helper: "" })
   })
 
   it("says what to give the block when the person's own token goes to no host, leaving out the other provider's on its own host", async () => {
@@ -4916,21 +4897,21 @@ describe("the token a clone sends", () => {
 
   it("sends the git credential gitAuthId names only to its own host, by its provider, over https", async () => {
     expect(
-      await headerFor(
+      await sentFor(
         "https://git.acme.dev/acme/infra",
         {},
         { provider: "gitlab", host: "git.acme.dev" },
       ),
-    ).toEqual({ header: `oauth2:${TOKEN}`, helper: "" })
+    ).toEqual({ login: `oauth2:${TOKEN}`, helper: "" })
     expect(
-      await headerFor(
+      await sentFor(
         "https://git.acme.dev/acme/infra",
         {},
         { provider: "github", host: "git.acme.dev" },
       ),
-    ).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
+    ).toEqual({ login: `x-access-token:${TOKEN}`, helper: "" })
     expect(
-      await headerFor(
+      await sentFor(
         "https://other.acme.dev/acme/infra",
         {},
         { provider: "gitlab", host: "git.acme.dev" },
@@ -4959,16 +4940,16 @@ describe("the token a clone sends", () => {
 
   it("with a GitHub and a GitLab token, sends the one for the URL's host, and fails when both are", async () => {
     const OTHER = "fake-other-token-a41c"
-    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: OTHER })).toEqual({
-      header: `x-access-token:${TOKEN}`,
+    expect(await sentFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: OTHER })).toEqual({
+      login: `x-access-token:${TOKEN}`,
       helper: "",
     })
     expect(
-      await headerFor("https://gitlab.com/acme/infra", {
+      await sentFor("https://gitlab.com/acme/infra", {
         GITHUB_TOKEN: OTHER,
         GITLAB_TOKEN: TOKEN,
       }),
-    ).toEqual({ header: `oauth2:${TOKEN}`, helper: "" })
+    ).toEqual({ login: `oauth2:${TOKEN}`, helper: "" })
     const both = await cloneOf("https://git.acme.dev/acme/infra", {
       GITHUB_TOKEN: TOKEN,
       GITHUB_HOST: "git.acme.dev",
@@ -4982,30 +4963,30 @@ describe("the token a clone sends", () => {
   })
 
   it("sends no token over plain http, nor to another host, nor with an SSH URL", async () => {
-    expect(await headerFor("http://github.com/acme/infra", { GITHUB_TOKEN: TOKEN })).toBeUndefined()
+    expect(await sentFor("http://github.com/acme/infra", { GITHUB_TOKEN: TOKEN })).toBeUndefined()
     expect(
-      await headerFor("https://github.com.evil.dev/acme/infra", { GITHUB_TOKEN: TOKEN }),
+      await sentFor("https://github.com.evil.dev/acme/infra", { GITHUB_TOKEN: TOKEN }),
     ).toBeUndefined()
     expect(
-      await headerFor("https://github.com:8443/acme/infra", { GITHUB_TOKEN: TOKEN }),
+      await sentFor("https://github.com:8443/acme/infra", { GITHUB_TOKEN: TOKEN }),
     ).toBeUndefined()
   })
 
   it("sends a GITLAB_TOKEN to no host but gitlab.com, or GITLAB_HOST when it names one", async () => {
     expect(
-      await headerFor("https://git.acme.dev/acme/infra", { GITLAB_TOKEN: TOKEN }),
+      await sentFor("https://git.acme.dev/acme/infra", { GITLAB_TOKEN: TOKEN }),
     ).toBeUndefined()
     expect(
-      await headerFor("https://git.acme.dev/acme/infra", {
+      await sentFor("https://git.acme.dev/acme/infra", {
         GITLAB_TOKEN: TOKEN,
         GITLAB_HOST: "gitlab.acme.dev",
       }),
     ).toBeUndefined()
     expect(
-      await headerFor("https://gitlab.com.evil.dev/acme/infra", { GITLAB_TOKEN: TOKEN }),
+      await sentFor("https://gitlab.com.evil.dev/acme/infra", { GITLAB_TOKEN: TOKEN }),
     ).toBeUndefined()
     expect(
-      await headerFor("https://gitlab.com/acme/infra", {
+      await sentFor("https://gitlab.com/acme/infra", {
         GITLAB_TOKEN: TOKEN,
         GITLAB_HOST: "gitlab.acme.dev",
       }),
@@ -5384,6 +5365,42 @@ describe("an SSH URL on the host of the git credential the block names", () => {
     ] as const)
       expect(await failure(url, named, error)).not.toContain("sign-in")
   })
+
+  it("says to install Git where none starts, with a token to give it too", async () => {
+    const fs = testFileSystem({}, ["/work/s"])
+    const noGit = Layer.succeed(ProcessSpawner, {
+      spawn: (command: string) =>
+        Effect.fail(new SpawnError({ command, cause: new Error(`spawn ${command} ENOENT`) })),
+    })
+    const failed = await Effect.runPromise(
+      Effect.flip(
+        Stream.runCollect(
+          runGitClone({
+            env: { PATH: Redacted.make(TEST_GIT_PATH) },
+            cwd: "/work/s",
+            roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+            paths: { clone: "/work/s/infra" },
+            gitCredential: {
+              block: blockId("git"),
+              provider: "github",
+              host: "github.com",
+              token: Redacted.make(TOKEN),
+            },
+            values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
+            outputs: new Map(),
+            files: new Map(),
+            sensitive: { values: new Set(), outputs: new Map() },
+            fileBytes: new Map(),
+            envSources: new Map(),
+            answer: Option.none(),
+          }),
+        ),
+      ).pipe(Effect.scoped, Effect.provide(withGitClient(fs, noGit))),
+    )
+    expect(failed.message).toBe(
+      "Runbooks could not start git to read your git config. Install Git and try again.",
+    )
+  })
 })
 
 describe("a forge's token among the run's variables", () => {
@@ -5425,10 +5442,7 @@ describe("a forge's token among the run's variables", () => {
     expect(spawns.length).toBeGreaterThanOrEqual(6)
     for (const seen of tokensIn(spawns)) expect(seen).toEqual({ ...seen, tokens: [], kept: "kept" })
     const clone = spawns.find((g) => g.args[0] === "clone")
-    const header = clone && lastValue(clone.env, "http.https://github.com/.extraHeader")
-    expect(atob(header?.replace(/^Authorization: Basic /, "") ?? "")).toBe(
-      `x-access-token:${TOKEN}`,
-    )
+    expect(clone && loginFor(clone.env, REPO_URL)).toBe(`x-access-token:${TOKEN}`)
   })
 
   it("reaches no git a local checkout runs", async () => {
@@ -5455,17 +5469,11 @@ describe("a person's own forge token, with no sign-in block named", () => {
       { env },
     )
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
-    const headers = spawns.flatMap(({ env: given }) =>
-      configOf(given).flatMap(([key, value]) =>
-        key.endsWith(".extraHeader")
-          ? [{ key, sent: atob(value.replace(/^Authorization: Basic /, "")) }]
-          : [],
-      ),
+    const helped = spawns.flatMap(({ env: given }) =>
+      configOf(given).flatMap(([key]) => (/^credential\..+\.helper$/.test(key) ? [key] : [])),
     )
-    expect(headers.every(({ key }) => key === `http.${new URL(url).origin}/.extraHeader`)).toBe(
-      true,
-    )
-    return headers.at(-1)?.sent
+    expect(helped.filter((key) => key !== `credential.${new URL(url).origin}.helper`)).toEqual([])
+    return spawns.flatMap((git) => loginFor(git.env, url) ?? []).at(-1)
   }
   const GITHUB_SENT = `x-access-token:${TOKEN}`
   const GITLAB_SENT = `oauth2:${TOKEN}`
@@ -5533,12 +5541,7 @@ describe("a person's own forge token, with no sign-in block named", () => {
       )
       expect(status).toEqual({ _tag: "Done", outcome: "success" })
       expect(spawns.length).toBeGreaterThan(0)
-      expect(
-        spawns.flatMap(({ env }) =>
-          configOf(env).filter(([key, value]) => key.endsWith(".extraHeader") && value !== ""),
-        ),
-        url,
-      ).toEqual([])
+      expect(loginsIn(spawns), url).toEqual([])
       expect(JSON.stringify(spawns).includes(TOKEN), url).toBe(false)
     }
   })
@@ -5565,17 +5568,7 @@ describe("a person's own forge token, under a host the block's own env names", (
     )
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
     return {
-      headers: [
-        ...new Set(
-          spawns.flatMap(({ env }) =>
-            configOf(env).flatMap(([key, value]) =>
-              key.endsWith(".extraHeader") && value !== ""
-                ? [atob(value.replace(/^Authorization: Basic /, ""))]
-                : [],
-            ),
-          ),
-        ),
-      ],
+      logins: [...new Set(spawns.flatMap(({ env }) => loginFor(env, url) ?? []))],
       token: JSON.stringify(spawns).includes(TOKEN),
       personSent: JSON.stringify(spawns).includes(PERSON_TOKEN),
     }
@@ -5638,7 +5631,7 @@ describe("a person's own forge token, under a host the block's own env names", (
     for (const { url, person, own } of cases)
       seen.push({ url, person, own, ...(await sent(url, person, own)) })
     expect(seen).toEqual(
-      cases.map((each) => ({ ...each, headers: [], token: false, personSent: false })),
+      cases.map((each) => ({ ...each, logins: [], token: false, personSent: false })),
     )
   })
 
@@ -5648,57 +5641,52 @@ describe("a person's own forge token, under a host the block's own env names", (
         url: "https://ghe.acme.dev/acme/infra.git",
         person: {},
         own: { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" },
-        headers: [`x-access-token:${TOKEN}`],
+        logins: [`x-access-token:${TOKEN}`],
       },
       {
         url: "https://code.example.org/acme/infra.git",
         person: { GITHUB_TOKEN: "fake-person-token-0e41" },
         own: { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "code.example.org" },
-        headers: [`oauth2:${TOKEN}`],
+        logins: [`oauth2:${TOKEN}`],
       },
       {
         url: REPO_URL,
         person: { GITHUB_HOST: "ghe.acme.dev" },
         own: { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "" },
-        headers: [`x-access-token:${TOKEN}`],
+        logins: [`x-access-token:${TOKEN}`],
       },
       {
         url: "https://ghe.acme.dev/acme/infra.git",
         person: { GITHUB_HOST: "ghe.acme.dev" },
         own: { GITHUB_TOKEN: TOKEN },
-        headers: [],
+        logins: [],
       },
       {
         url: "https://code.example.org/acme/infra.git",
         person: { GITLAB_HOST: "code.example.org" },
         own: { GITLAB_TOKEN: TOKEN },
-        headers: [],
+        logins: [],
       },
     ]
     const seen = []
     for (const { url, person, own } of cases)
-      seen.push({ url, person, own, headers: (await sent(url, person, own)).headers })
+      seen.push({ url, person, own, logins: (await sent(url, person, own)).logins })
     expect(seen).toEqual(cases)
   })
 
   it("sends a token the runbook gives, in env or from a block envFrom names, whatever token or host of that provider is the person's own, and none when it gives a blank one", async () => {
     const seen = []
     for (const { provider, host, person, given, by } of [...GIVEN_TOKENS, ...BLANK_TOKENS]) {
-      const { headers, personSent } = await sent(
-        `https://${host}/acme/infra.git`,
-        person,
-        given,
-        by,
-      )
-      seen.push({ provider, host, person, given, by, headers, personSent })
+      const { logins, personSent } = await sent(`https://${host}/acme/infra.git`, person, given, by)
+      seen.push({ provider, host, person, given, by, logins, personSent })
     }
     expect(seen).toEqual([
       ...GIVEN_TOKENS.map((each) => ({
         ...each,
-        headers: [`${each.provider === "github" ? "x-access-token" : "oauth2"}:${GIVEN_TOKEN}`],
+        logins: [`${each.provider === "github" ? "x-access-token" : "oauth2"}:${GIVEN_TOKEN}`],
         personSent: false,
       })),
-      ...BLANK_TOKENS.map((each) => ({ ...each, headers: [], personSent: false })),
+      ...BLANK_TOKENS.map((each) => ({ ...each, logins: [], personSent: false })),
     ])
   })
 })

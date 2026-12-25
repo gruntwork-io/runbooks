@@ -696,18 +696,20 @@ const clone = (
 
       const inherited = gitVariables(input.env)
       const unsecret = (text: string) => redactSecrets(text, auth === undefined ? [] : [auth.token])
-      const env = yield* (yield* GitClient).environment(
-        inherited,
-        adopted === undefined
-          ? {
-              sshCommandFrom: input.roots.working,
-              auth: {
-                url,
-                ...(auth === undefined ? {} : { token: auth.token, username: auth.username }),
-              },
-            }
-          : {},
-      )
+      const env = yield* (yield* GitClient)
+        .environment(
+          inherited,
+          adopted === undefined
+            ? {
+                sshCommandFrom: input.roots.working,
+                auth: {
+                  url,
+                  ...(auth === undefined ? {} : { token: auth.token, username: auth.username }),
+                },
+              }
+            : {},
+        )
+        .pipe(Effect.mapError((error) => failed(unsecret(error.stderr))))
       const settled = yield* Ref.make(false)
       yield* madeAnew(folder, input.roots.working)
       yield* removeUnlessSettled(folder, input.roots.working, settled)

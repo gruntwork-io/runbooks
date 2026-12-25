@@ -151,6 +151,17 @@ export const userValue = (
 ): string | undefined =>
   entries.filter((entry) => entry.key === key && !REPO_SCOPES.has(entry.scope)).at(-1)?.value
 
+export const addressFrom = (entries: ReadonlyArray<ScopedConfigEntry>, url: string): string => {
+  let replaced = ""
+  let base = ""
+  for (const { key, scope, value } of entries) {
+    const by = /^url\.(.*)\.insteadof$/s.exec(key)?.[1]
+    if (by === undefined || REPO_SCOPES.has(scope)) continue
+    if (value.length > replaced.length && url.startsWith(value)) [replaced, base] = [value, by]
+  }
+  return `${base}${url.slice(replaced.length)}`
+}
+
 const NO_HOOKS = "/dev/null"
 
 /** Each new git config key whose value is a command Runbooks' gits would run must be added here. */
@@ -225,6 +236,30 @@ export const repoCommandOverrides = (
   }
   return overrides
 }
+
+const tokenGuard = (name: string, value: string): string | undefined => {
+  switch (name) {
+    case "proactiveauth":
+      return "none"
+    case "emptyauth":
+      return "false"
+    case "followredirects":
+      return /^(?:false|no|off|0)$/i.test(value) ? undefined : "initial"
+    case "extraheader":
+      return /^authorization:/i.test(value) ? "" : undefined
+    default:
+      return undefined
+  }
+}
+
+/** What would take a token further, or go in its place. A setting for a longer address wins over one for a shorter, so each is held at its own. */
+export const tokenGuards = (
+  entries: ReadonlyArray<ScopedConfigEntry>,
+): ReadonlyArray<readonly [key: string, value: string]> =>
+  entries.flatMap(({ key, value }) => {
+    const held = tokenGuard(/^http\.(?:.*\.)?([^.]+)$/s.exec(key)?.[1] ?? "", value)
+    return held === undefined ? [] : [[key, held] as const]
+  })
 
 const LAZY_FETCH = /^(?:extensions\.partialclone|remote\..*\.(?:promisor|partialclonefilter))$/s
 const UPLOAD_PACK = /^remote\..*\.uploadpack$/s
