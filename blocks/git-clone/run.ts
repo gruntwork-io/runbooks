@@ -318,7 +318,7 @@ const hasCommits = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<
   return Effect.gen(function* () {
     if ((yield* named("HEAD^{commit}")).exitCode === 0) return true
     if ((yield* named("HEAD")).exitCode !== 0) return false
-    yield* asked(["rev-list", "-n", "1", "HEAD"])
+    yield* asked(["cat-file", "commit", "HEAD"])
     return true
   }).pipe(
     Effect.mapError(unread(`Runbooks could not ask git about ${namedPath(folder)}.`, secrets)),

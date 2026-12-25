@@ -6377,12 +6377,12 @@ describe("a git that fails in a GitClone", () => {
       const { message } = await local({
         fails: {
           [HEAD]: { exit: 1, said: words },
-          "rev-list -n 1 HEAD": said(...words, "fatal: bad object HEAD"),
+          "cat-file commit HEAD": said(...words, "fatal: git cat-file HEAD: bad file"),
         },
       })
       expect(message).toStartWith("Runbooks could not ask git about /")
       expect(message).toEndWith(
-        `git rev-list -n 1 HEAD failed:\n${[...words, "fatal: bad object HEAD"].join("\n")}`,
+        `git cat-file commit HEAD failed:\n${[...words, "fatal: git cat-file HEAD: bad file"].join("\n")}`,
       )
     }
   })
