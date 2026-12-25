@@ -400,16 +400,21 @@ const wrongOf = (seed: number) => {
 }
 
 describe("runs and approvals in random orders, while the values they read move", () => {
-  it("start with the values they were asked with, or not at all, and always answer", async () => {
-    const found: Record<number, { wrong: ReadonlyArray<string>; trail: ReadonlyArray<string> }> = {}
-    for (let seed = 1; seed <= SEEDS; seed++) {
-      const { wrong, trail } = await wrongOf(seed)
-      if (wrong.length > 0) found[seed] = { wrong, trail }
-    }
-    const first = Object.entries(found)[0]
-    expect({ seeds: Object.keys(found), first }).toEqual({ seeds: [], first: undefined })
-    // So that the above can't pass with nothing run, or nothing ever changed under a run.
-    expect(tally.started).toBeGreaterThan(SEEDS)
-    expect(tally.changed).toBeGreaterThan(SEEDS / 10)
-  }, 60_000)
+  it(
+    "start with the values they were asked with, or not at all, and always answer",
+    async () => {
+      const found: Record<number, { wrong: ReadonlyArray<string>; trail: ReadonlyArray<string> }> =
+        {}
+      for (let seed = 1; seed <= SEEDS; seed++) {
+        const { wrong, trail } = await wrongOf(seed)
+        if (wrong.length > 0) found[seed] = { wrong, trail }
+      }
+      const first = Object.entries(found)[0]
+      expect({ seeds: Object.keys(found), first }).toEqual({ seeds: [], first: undefined })
+      // So that the above can't pass with nothing run, or nothing ever changed under a run.
+      expect(tally.started).toBeGreaterThan(SEEDS)
+      expect(tally.changed).toBeGreaterThan(SEEDS / 10)
+    },
+    SEEDS * 5_000,
+  )
 })

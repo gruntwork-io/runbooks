@@ -9,7 +9,7 @@ packages/app-main/src/byteRange.test.ts setTimeout 50
 packages/app-main/src/engine.test.ts Effect.sleep "20 millis"
 packages/app-main/src/ipcServer.test.ts Bun.sleep 50
 packages/app-main/src/system/appImageLauncher.test.ts Bun.sleep 200
-packages/app-main/src/system/appImageLauncher.test.ts Bun.sleep 8_000
+packages/app-main/src/system/appImageLauncher.test.ts Bun.sleep LONGEST
 packages/app-main/src/system/cliInstall.test.ts Bun.sleep 200
 packages/app-main/src/system/cliInstall.test.ts Bun.sleep 5_000
 packages/app-main/src/system/cliInstall.test.ts Bun.sleep 5_000

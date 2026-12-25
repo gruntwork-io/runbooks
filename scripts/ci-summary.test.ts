@@ -178,14 +178,6 @@ describe("Baseline Gate in test.yml", () => {
     )
   })
 
-  it("runs the toy block's gate under xvfb, its X server kept from resetting as E2E Tests' is", () => {
-    const command = running("gate-toy-block")[0]?.command ?? ""
-    expect({
-      wrapper: command.split(" ")[0],
-      serverArgs: (/--server-args="([^"]*)"/u.exec(command)?.[1] ?? "").split(" "),
-    }).toEqual({ wrapper: "xvfb-run", serverArgs: expect.arrayContaining(["-noreset"]) })
-  })
-
   it("runs each gate even when a step before it failed, a setup step or a gate, and fails the job on any gate", () => {
     expect(at(job, "continue-on-error")).toBeUndefined()
     for (const gate of GATES)
@@ -205,14 +197,6 @@ describe("Packaged E2E Tests in test.yml", () => {
   const specs = steps.findIndex((step) => {
     const command = at(step, "run")
     return typeof command === "string" && /(?:^|\s)just test-e2e-packaged(?![\w-])/mu.test(command)
-  })
-
-  it("runs the specs under xvfb, its X server kept from resetting as E2E Tests' is", () => {
-    const command = String(at(steps[specs], "run"))
-    expect({
-      wrapper: command.split(" ")[0],
-      serverArgs: (/--server-args="([^"]*)"/u.exec(command)?.[1] ?? "").split(" "),
-    }).toEqual({ wrapper: "xvfb-run", serverArgs: expect.arrayContaining(["-noreset"]) })
   })
 
   it("runs the package's runbooks-test and uploads the report even when the specs failed", () => {

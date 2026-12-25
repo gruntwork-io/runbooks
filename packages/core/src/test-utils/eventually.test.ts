@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Cause, Effect, Exit } from "effect"
 import { eventually, MOST_POLLS, POLL_MILLIS } from "./eventually.ts"
 
-const BUN_TEST_TIMEOUT_MS = 5_000
+const BUN_TEST_TIMEOUT_MS = 30_000
 
 describe("eventually", () => {
   it("gives what its read gives once the condition holds of it", async () => {

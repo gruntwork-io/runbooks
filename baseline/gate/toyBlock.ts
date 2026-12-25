@@ -25,7 +25,7 @@ const decodeBlockId = Schema.decodeUnknownOption(BlockId)
 
 export const TOYS_FOLDER = path.join(import.meta.dir, "toys")
 
-/** Every unit test that reads all blocks is listed here, so it runs with the toys in. */
+/** The unit tests that run with the toys in: each that a toy can change, and so all of scripts/ but what LEFT_OUT names. */
 export const UNIT_TESTS = [
   "blocks/index.test.ts",
   "blocks/views.test.ts",
@@ -38,13 +38,53 @@ export const UNIT_TESTS = [
   "blocks/heldRequests.test.ts",
   "blocks/oneUserMembers.test.ts",
   "blocks/returningSignIn.test.ts",
-  "blocks/submittedSignIn.test.ts",
-  "blocks/suggest.test.ts",
   "scripts",
   "baseline/baseline.test.ts",
 ] as const
 
-export const UNIT_TEST_ARGS: ReadonlyArray<string> = ["test", "--isolate", ...UNIT_TESTS]
+/** Tests that no toy can change, by why. */
+export const LEFT_OUT = {
+  readNoToy: [
+    "scripts/apt-tries.test.ts",
+    "scripts/bun-install.test.ts",
+    "scripts/oxlint-plugin.test.ts",
+    "scripts/plugins/lock.test.ts",
+    "scripts/release-skill/capture.test.ts",
+    "scripts/release.test.ts",
+    "scripts/source/cli-spawns-use-hygiene-env.test.ts",
+    "scripts/source/comment-budget.test.ts",
+    "scripts/source/git-in-tests.test.ts",
+  ],
+  loadTheRegistryForOtherBlocks: [
+    "blocks/submittedSignIn.test.ts",
+    "blocks/suggest.test.ts",
+    "scripts/author-text/celebration.test.ts",
+    "scripts/author-text/problemCounts.test.ts",
+    "scripts/author-text/runLine.test.ts",
+    "scripts/source/repo-within-limits.test.ts",
+  ],
+  runAProgramOnOtherBlocks: [
+    "scripts/cli/compile.test.ts",
+    "scripts/cli/templateChanges.test.ts",
+    "scripts/justfile.test.ts",
+  ],
+  askWhatAnotherStepAsks: [
+    "scripts/packages.test.ts",
+    "scripts/source/unsafe-casts.test.ts",
+    "scripts/worker-bundle.test.ts",
+  ],
+  askOnlyOfAChoiceByClass: ["scripts/fifth-class.test.ts"],
+} as const
+
+export const UNIT_TEST_ARGS: ReadonlyArray<string> = [
+  "test",
+  "--isolate",
+  "--parallel=4",
+  ...Object.values(LEFT_OUT)
+    .flat()
+    .map((file) => `--path-ignore-patterns=${file}`),
+  ...UNIT_TESTS,
+]
 
 export const REGISTRY_LINES = 2
 
@@ -373,8 +413,6 @@ async function throughMcp(
     [
       process.execPath,
       "test",
-      "--timeout",
-      "120000",
       "baseline/step3Fixtures.test.ts",
       "--test-name-pattern",
       folders.join("|"),

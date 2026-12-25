@@ -1,8 +1,12 @@
+import { setDefaultTimeout } from "bun:test"
 import { forgetGitVariables } from "./forget-git-variables.ts"
 
 interface Options {
   readonly env?: Readonly<Record<string, string | undefined>>
 }
+
+// A net for a hang: with four files at a time, sound tests take more than bun's 5 s.
+setDefaultTimeout(30_000)
 
 forgetGitVariables()
 

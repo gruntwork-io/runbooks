@@ -27,6 +27,7 @@ import {
   cliPassed,
   fixturesIn,
   folderOf,
+  LEFT_OUT,
   linesOutside,
   passedIn,
   putToyIn,
@@ -373,8 +374,11 @@ describe("a toy's patch, read", () => {
 })
 
 describe("the toy block gate", () => {
-  it("runs, with the toy in, the sixteen unit tests known to read every block, its docs page or the frozen tags, each of which exists, and not itself", () => {
+  const leftOut: ReadonlyArray<string> = Object.values(LEFT_OUT).flat()
+
+  it("runs, with the toy in, the fifteen unit tests known to read every block, its docs page or the frozen tags, each of which exists, and not itself", () => {
     const runs = (file: string) =>
+      !leftOut.includes(file) &&
       UNIT_TESTS.some((named) => file === named || file.startsWith(`${named}/`))
     expect(
       [
@@ -388,7 +392,6 @@ describe("the toy block gate", () => {
         "blocks/fakes.test.ts",
         "blocks/heldRequests.test.ts",
         "blocks/returningSignIn.test.ts",
-        "blocks/suggest.test.ts",
         "scripts/docs/coverage.test.ts",
         "scripts/docs/site-pages.test.ts",
         "scripts/import-graph.test.ts",
@@ -400,14 +403,16 @@ describe("the toy block gate", () => {
     expect(runs("baseline/gate/toyBlock.test.ts")).toBe(false)
   })
 
-  it("runs every unit test in blocks/ that imports the registry", () => {
+  it("runs every unit test in blocks/ that imports the registry, but those it leaves out", () => {
     const importing = readdirSync(path.join(ROOT, "blocks"))
       .filter((name) => name.endsWith(".test.ts"))
       .map((name) => `blocks/${name}`)
       .filter((file) => readFileSync(path.join(ROOT, file), "utf8").includes('from "./index.ts"'))
     expect(importing).toContain("blocks/index.test.ts")
     const listed: ReadonlyArray<string> = UNIT_TESTS
-    expect(importing.filter((file) => !listed.includes(file))).toEqual([])
+    expect(importing.filter((file) => !listed.includes(file) && !leftOut.includes(file))).toEqual(
+      [],
+    )
   })
 
   it("runs the unit tests each in a global of its own, as just test-unit does, since more than one installs a page", () => {

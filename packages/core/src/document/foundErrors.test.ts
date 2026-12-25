@@ -136,17 +136,21 @@ describe("FoundErrors", () => {
 
   it("takes a million errors, all but 100 of them past those it lists, in under half a second", () => {
     const pool = Array.from({ length: 1_000 }, (_, index) => found(1 + index))
-    const errors = new FoundErrors(RUNBOOK)
-    const start = performance.now()
-    for (let added = 0; added < 1_000_000; added++) {
-      const next = pool[added % pool.length]
-      if (next !== undefined) errors.add(next)
-    }
-    const took = performance.now() - start
-    expect(errors.list().more?.error.message).toBe(
-      `And ${1_000_000 - MAX_ERRORS} more errors from here on, not listed one by one.`,
-    )
-    expect(took).toBeLessThan(500)
+    const took = [1, 2, 3].map(() => {
+      const errors = new FoundErrors(RUNBOOK)
+      const start = performance.now()
+      for (let added = 0; added < 1_000_000; added++) {
+        const next = pool[added % pool.length]
+        if (next !== undefined) errors.add(next)
+      }
+      const round = performance.now() - start
+      expect(errors.list().more?.error.message).toBe(
+        `And ${1_000_000 - MAX_ERRORS} more errors from here on, not listed one by one.`,
+      )
+      return round
+    })
+    // Other work on the machine only adds to a round.
+    expect(Math.min(...took)).toBeLessThan(500)
   })
 
   it("gives an error no suggestion when its search finds none", () => {

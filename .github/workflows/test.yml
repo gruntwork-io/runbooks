@@ -158,12 +158,28 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Install the shells whose quoting the tests check
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y zsh ksh
+
       # Numbered from the matrix itself, so every shard runs however long its list is.
       - name: Run unit tests
         env:
           JOB_INDEX: ${{ strategy.job-index }}
           JOB_TOTAL: ${{ strategy.job-total }}
-        run: just test-unit --shard="$((JOB_INDEX + 1))/$JOB_TOTAL" --timings="$RUNNER_TEMP/unit-times.json" --update-timings
+        run: just test-unit --shard="$((JOB_INDEX + 1))/$JOB_TOTAL" --timings="$RUNNER_TEMP/unit-times.json" --update-timings --reporter=junit --reporter-outfile="$RUNNER_TEMP/unit-tests.xml"
+
+      - name: Check what the tests skipped
+        run: bun scripts/check-unit-skips.ts "$RUNNER_TEMP/unit-tests.xml"
+
+      - name: Upload the unit test report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: unit-tests-${{ matrix.shard }}
+          path: ${{ runner.temp }}/unit-tests.xml
+          retention-days: 30
+          if-no-files-found: ignore
 
       - name: Ten slowest test files
         if: ${{ !cancelled() }}
@@ -242,11 +258,15 @@ jobs:
           done
 
   test-e2e:
-    name: E2E Tests
+    name: E2E Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -286,18 +306,25 @@ jobs:
         if: steps.pw-cache.outputs.cache-hit != 'true'
         run: bunx playwright install chromium
 
-      - name: Install Xvfb
+      - name: Install Xvfb and a window manager
         timeout-minutes: 10
-        run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y --no-install-recommends xvfb openbox
 
+      - name: Build the app
+        run: just build
+
+      # Each worker starts an X server of its own.
       - name: Run the app's E2E tests
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just test-e2e
+        env:
+          JOB_INDEX: ${{ strategy.job-index }}
+          JOB_TOTAL: ${{ strategy.job-total }}
+        run: just test-e2e-run --shard="$((JOB_INDEX + 1))/$JOB_TOTAL"
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: playwright-results
+          name: playwright-results-${{ matrix.shard }}
           path: |
             e2e/test-results/
           retention-days: 30
@@ -337,7 +364,7 @@ jobs:
         run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb libfuse2t64 fuse3
 
       - name: Run the specs tagged @packaged against the package
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just test-e2e-packaged
+        run: just test-e2e-packaged
 
       - name: Run the package's runbooks-test on fixtures
         if: ${{ !cancelled() }}
@@ -598,7 +625,7 @@ jobs:
 
       - name: The toy blocks in the checks, runbooks test, runbooks mcp and the window
         if: ${{ !cancelled() }}
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just gate-toy-block
+        run: just gate-toy-block
 
       - name: Upload the toy blocks' window results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

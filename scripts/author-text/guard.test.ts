@@ -65,30 +65,12 @@ const { act, cleanup, fireEvent, render } = await import("@testing-library/react
 const { userEvent } = await import("@testing-library/user-event")
 const { createElement } = await import("react")
 
-const opened: string[] = []
-const ran: string[] = []
-const drewOutput: string[] = []
-const drewToolPath: string[] = []
-const drewRunWords = new Map<string, ReadonlyArray<string>>()
-
-const drewTabbed = new Map<string, ReadonlyArray<string>>()
-
 const TABBED = [
   "GitClone.prefilledUrl",
   "GitClone.prefilledRef",
   "GitClone.prefilledRepoPath",
   "GitClone.prefilledLocalPath",
 ]
-
-const RUN_WORDS = [
-  "Command.runningMessage",
-  "Check.runningMessage",
-  "Check.warnMessage",
-  "Finish.runningMessage",
-  "Finish.warnMessage",
-]
-
-const drewPlan: string[] = []
 
 const RUN_LABELS = ["run.stdout", "run.stderr"]
 const OUTPUT_LABEL = "run.output"
@@ -826,6 +808,29 @@ describe("the window's contents and command palette, over a runbook that hides c
   )
 })
 
+/** What the pages of these blocks have to show, or the guard looked at nothing: a script's log, output and plan, a tool's path, the fields behind a tab, and what a run says while it goes on or ends with a warning. */
+const HAS_TO_DRAW: Readonly<Record<string, ReadonlyArray<string>>> = {
+  Command: [...RUN_LABELS, OUTPUT_LABEL, ...PLAN_LABELS, "Command.runningMessage"],
+  Check: [...RUN_LABELS, OUTPUT_LABEL, ...PLAN_LABELS, "Check.runningMessage", "Check.warnMessage"],
+  Finish: ["Finish.runningMessage", "Finish.warnMessage"],
+  Prerequisites: [PATH_LABEL],
+  GitClone: TABBED,
+  GitPullRequest: TABBED,
+}
+
+const EACH_LOGIN_HAS_TO_DRAW = ["provider.principal", "provider.target", "provider.warning"]
+
+const LOGIN_HAS_TO_DRAW: Readonly<Record<string, ReadonlyArray<string>>> = {
+  AwsAuth: ["provider.choice"],
+  AzureAuth: ["provider.reach"],
+  GoogleAuth: ["provider.choice", "provider.detail", "provider.unavailable"],
+}
+
+const LIST_HAS_TO_DRAW: Array<(typeof PROVIDER_LABELS)[number]> = [
+  "provider.target",
+  "provider.listed",
+]
+
 describe("a runbook that hides characters in every text a block takes", () => {
   it("has a document to open for each block in the registry, each fixture of which parses", () => {
     expect(unusable).toEqual([])
@@ -839,25 +844,14 @@ describe("a runbook that hides characters in every text a block takes", () => {
         block: block.name,
         hostile: true,
       })
+    const named = [...Object.keys(HAS_TO_DRAW), ...Object.keys(LOGIN_HAS_TO_DRAW)]
+    expect(named.filter((name) => !documents.some(({ block }) => block.name === name))).toEqual([])
   })
 
   it.each(documents.map((document) => ({ ...document, name: document.block.name })))(
     "draws none of $name's texts with a character a reader doesn't see as it is",
     async (document) => {
-      opened.push(document.block.name)
       const { raw, shown } = await drawnInBothModes(document)
-      if (RUN_LABELS.every((label) => shown.includes(label))) ran.push(document.block.name)
-      if (shown.includes(OUTPUT_LABEL)) drewOutput.push(document.block.name)
-      if (shown.includes(PATH_LABEL)) drewToolPath.push(document.block.name)
-      drewTabbed.set(
-        document.block.name,
-        TABBED.filter((label) => shown.includes(label)),
-      )
-      drewRunWords.set(
-        document.block.name,
-        RUN_WORDS.filter((label) => shown.includes(label)),
-      )
-      if (PLAN_LABELS.every((label) => shown.includes(label))) drewPlan.push(document.block.name)
       expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
         block: document.block.name,
         fixture: document.fixture,
@@ -867,13 +861,12 @@ describe("a runbook that hides characters in every text a block takes", () => {
       expect({
         block: document.block.name,
         drawn: document.labels.filter((label) => shown.includes(label)).length > 0,
-      }).toEqual({ block: document.block.name, drawn: true })
+        missing: (HAS_TO_DRAW[document.block.name] ?? []).filter((label) => !shown.includes(label)),
+      }).toEqual({ block: document.block.name, drawn: true, missing: [] })
     },
     60_000,
   )
 })
-
-const drewProviderText = new Map<string, ReadonlyArray<string>>()
 
 const signIns = documents.filter(
   ({ block }) => block.class === "credential" && Object.hasOwn(fakeScripts, block.provider),
@@ -886,8 +879,6 @@ const suggesting = signIns.flatMap(({ block }) => {
       : undefined
   return suggests === undefined ? [] : [{ block, name: block.name, lists: suggests.lists }]
 })
-
-const drewListed = new Set<string>()
 
 describe("a form that suggests from a sign-in block whose provider's text hides characters", () => {
   it.each(suggesting)(
@@ -916,9 +907,7 @@ ${JSON.stringify({ variables })}
       expect({ name, raw }).toEqual({ name, raw: [] })
       const rows = suggested.flat()
       const drew = PROVIDER_LABELS.filter((label) => rows.some((row) => row.includes(label)))
-      // A field's list shows `provider.target` too, which the sign-in pages have to draw.
-      if (drew.includes("provider.listed")) drewListed.add("provider.listed")
-      expect({ name, drew }).toEqual({ name, drew: ["provider.target", "provider.listed"] })
+      expect({ name, drew }).toEqual({ name, drew: LIST_HAS_TO_DRAW })
       expect({ name, opened: suggested.length }).toEqual({ name, opened: variables.length })
     },
     120_000,
@@ -942,33 +931,24 @@ describe("a sign-in block whose provider's text hides characters", () => {
     "draws none of $name's provider's principal, targets, warnings, choices or rows with a character a reader doesn't see as it is",
     async (document) => {
       const { raw, shown } = await drawnInBothModes({ ...document, files: document.plain }, "words")
-      drewProviderText.set(
-        document.block.name,
-        PROVIDER_LABELS.filter((label) => shown.includes(label)),
-      )
       expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
         block: document.block.name,
         fixture: document.fixture,
         raw: [],
       })
+      const wanted = [...EACH_LOGIN_HAS_TO_DRAW, ...(LOGIN_HAS_TO_DRAW[document.block.name] ?? [])]
+      expect(wanted.filter((label) => !shown.includes(label))).toEqual([])
     },
     120_000,
   )
 
-  it("drew the principal, a target and a warning of each sign-in block's login, or looked at nothing", () => {
-    expect(Object.fromEntries(drewProviderText)).toEqual(
-      Object.fromEntries(
-        signIns.map(({ block }) => [
-          block.name,
-          expect.arrayContaining(["provider.principal", "provider.target", "provider.warning"]),
-        ]),
-      ),
-    )
-  })
-
-  it("drew each kind of the provider's text for one sign-in block or another, or looked at nothing", () => {
-    const kinds = new Set([...drewListed, ...[...drewProviderText.values()].flat()])
-    expect(PROVIDER_LABELS.filter((label) => !kinds.has(label))).toEqual([])
+  it("draws each kind of the provider's text for one sign-in block or another", () => {
+    const kinds = [
+      ...EACH_LOGIN_HAS_TO_DRAW,
+      ...Object.values(LOGIN_HAS_TO_DRAW).flat(),
+      ...LIST_HAS_TO_DRAW,
+    ]
+    expect(PROVIDER_LABELS.filter((label) => !kinds.includes(label))).toEqual([])
   })
 })
 
@@ -990,45 +970,4 @@ describe("a sign-in block whose provider needs a tool that hides characters", ()
     },
     120_000,
   )
-})
-
-describe("the guard", () => {
-  it("ran the scripts of the blocks that run one, and drew their logs", () => {
-    expect(ran).toEqual(expect.arrayContaining(["Command", "Check"]))
-  })
-
-  it("ran the scripts of the blocks that declare an output, and drew what they wrote to it", () => {
-    expect(drewOutput).toEqual(expect.arrayContaining(["Command", "Check"]))
-  })
-
-  it("ran the check of the blocks that look for tools, and drew the path it found each at", () => {
-    expect(drewToolPath).toEqual(expect.arrayContaining(["Prerequisites"]))
-  })
-
-  it("opened each tab of a block that has some, and drew the fields behind them", () => {
-    expect(drewTabbed.get("GitClone")).toEqual(TABBED)
-    expect(drewTabbed.get("GitPullRequest")).toEqual(TABBED)
-  })
-
-  it("held a run of the blocks that say something while one goes on or ends with a warning, and drew what they say", () => {
-    expect(drewRunWords.get("Command")).toEqual(expect.arrayContaining(["Command.runningMessage"]))
-    expect(drewRunWords.get("Check")).toEqual(
-      expect.arrayContaining(["Check.runningMessage", "Check.warnMessage"]),
-    )
-    expect(drewRunWords.get("Finish")).toEqual(
-      expect.arrayContaining(["Finish.runningMessage", "Finish.warnMessage"]),
-    )
-  })
-
-  it("ran the scripts of the blocks that run one, and drew the plan they left, to a resource's changes", () => {
-    expect(drewPlan).toEqual(expect.arrayContaining(["Command", "Check"]))
-  })
-
-  it("opened each block in the registry, by name, and only those", () => {
-    expect([...opened].sort()).toEqual(
-      blocksIn(registry)
-        .map(({ name }) => name)
-        .sort(),
-    )
-  })
 })

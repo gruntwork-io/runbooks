@@ -105,8 +105,10 @@ test("opens at 1280x900 first, then where it was left, at three starts in a row,
 
 test("opens maximized once it has drawn, without coming to the front, and goes back to its earlier size", async ({
   launch,
+  windowManager,
   userDataDir,
 }) => {
+  await windowManager.start()
   const first = await launch()
   test.skip(!(await managesWindows(first.app)), "this screen has no window manager")
   const earlier = await move(first.app, MOVED)
@@ -149,9 +151,11 @@ test("opens maximized once it has drawn, without coming to the front, and goes b
 
 test("opens in full screen again, and leaves it for the earlier size", async ({
   launch,
+  windowManager,
   userDataDir,
 }) => {
   test.skip(process.platform !== "linux", "full screen takes over the person's screen")
+  await windowManager.start()
   const first = await launch()
   test.skip(!(await managesWindows(first.app)), "this screen has no window manager")
   const earlier = await move(first.app, MOVED)
@@ -232,8 +236,10 @@ const stateOf = (main: unknown) => JSON.stringify({ windowStates: { main } })
 
 test("saves a later size after opening maximized with an earlier one that filled the screen", async ({
   launch,
+  windowManager,
   userDataDir,
 }) => {
+  await windowManager.start()
   const first = await launch()
   const managed = await managesWindows(first.app)
   test.skip(!managed, "this screen has no window manager")

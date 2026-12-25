@@ -5,6 +5,9 @@ import * as path from "node:path"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { renderAppImageLauncher } from "./cliInstall.ts"
 
+/** Past any wait on a busy machine; the stand-ins stay for longer, so one that is left is seen. */
+const LONGEST = 15_000
+
 const script = (...lines: string[]) => ["#!/bin/sh", ...lines, ""].join("\n")
 
 // Answers --appimage-mount as an AppImage's runtime does: prints the mount's folder and stays.
@@ -19,7 +22,7 @@ const IMAGE = script(
   '  slow) sleep 1; echo "$here/inside" ;;',
   '  *) echo "$here/inside" ;;',
   "esac",
-  "exec sleep 15",
+  "exec sleep 60",
 )
 
 const PROGRAM = script(
@@ -32,7 +35,7 @@ const PROGRAM = script(
   "  exit 0",
   "fi",
   'case "${2-}" in',
-  "  die) echo ready; exec sleep 10 ;;",
+  "  die) echo ready; exec sleep 60 ;;",
   "  cleanup)",
   `    trap 'sleep 0.5; ps -o stat= -p "$image" > "$HERE/during"; exit 9' TERM HUP`,
   "    ;;",
@@ -40,7 +43,7 @@ const PROGRAM = script(
   'if [ -n "${2-}" ]; then',
   "  echo ready",
   "  i=0",
-  '  while [ ! -e "$HERE/go" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done',
+  '  while [ ! -e "$HERE/go" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done',
   "  exit 0",
   "fi",
   "cat",
@@ -99,14 +102,14 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
   }
 
   async function within<T>(promise: Promise<T>, what: string): Promise<T> {
-    const limit = Bun.sleep(8_000).then(() => {
+    const limit = Bun.sleep(LONGEST).then(() => {
       throw new Error(`${what} did not happen.`)
     })
     return Promise.race([promise, limit])
   }
 
   async function until(done: () => boolean): Promise<boolean> {
-    const deadline = Date.now() + 3_000
+    const deadline = Date.now() + LONGEST
     while (!done() && Date.now() < deadline) await Bun.sleep(20)
     return done()
   }

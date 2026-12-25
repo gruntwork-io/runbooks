@@ -4669,7 +4669,7 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
   it("reads a script of many blank lines and spaces in a moment", () => {
     const text = `${"\n".repeat(200_000)}${" ".repeat(200_000)}cd "$REPO_FILES"`
     expect(unnamed(`${CLONE}\n\n<Script id="a" path="run.sh" />`, fileOf(text))).toHaveLength(1)
-  })
+  }, 5_000)
 })
 
 describe("a name that reads a sensitive value, in a block with an error", () => {

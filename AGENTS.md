@@ -30,7 +30,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 
 ## Key commands
 
-`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests, and hands its arguments to `bun test` (CI runs it in shards, `--shard=1/3`); `just build`, then `just test-e2e-run`, runs the Playwright specs; `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
+`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests, four files at a time, and hands its arguments to `bun test`; `just build`, then `just test-e2e-run`, runs the Playwright specs, and hands its arguments to `playwright test` (CI runs both in shards, `--shard=1/3`); `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
 
 ## Conventions
 
@@ -68,6 +68,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - A runbook's fixtures are LF in every checkout (`scripts/source/fixture-line-endings.test.ts`).
 - No file comes back to electron, src, cli, web or test at the repository's root (`scripts/source/old-tree-gone.test.ts`).
 - No test is left focused with `only` (`no-focused-tests`, Playwright's `forbidOnly`).
+- A test that CI skips fails its run, unless `scripts/ci-skips.ts` names it and says why (`e2e/skipsReporter.ts`, `scripts/check-unit-skips.ts`; neither sees the `bun test` steps of the Windows, Plugin Binaries and Baseline Gate jobs, nor Playwright on a Mac, as in the release's macOS job).
 - A unit test waits for a state, not for a set time on the real clock, but where `scripts/source/kept-waits.txt` lists the wait; a new line there is a reviewer's choice (`no-real-wait-in-unit-tests`, which also reports a listed wait that is gone from its file, but not a line whose file is gone). It doesn't see a wait behind a helper or another name, `setInterval`, a loop that ends by a count such as `i < files.length`, a timeout that has to run out, some real waits in a file that uses a quick clock or `quickTimers()`, or the product's own timer. The unit job prints its ten slowest files.
 - A test's git reads neither the person's git settings nor the machine's, and gets no repository that a hook or `git rebase -x` names: `.env.test` turns both settings off and holds nothing else, and `scripts/forget-git-variables.ts` drops each other `GIT_` variable for `bun test` from the repository's root (`bunfig.toml`), `e2e/playwright.config.ts` and the fixture gate (`scripts/source/git-settings-in-tests.test.ts`, which misses a test that sets such a variable itself, a git started in a `Worker`, what Playwright's config and the fixture gate drop, and the person's own ignore and attributes files, which git reads all the same).
 - A test step expects `skip` only of a credential block (`scripts/test-files/skips.test.ts`).
@@ -109,8 +110,8 @@ Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixt
 
 Maximize real code paths and mock only at true boundaries. Service fakes and contract suites are in `packages/core/src/test-utils/`.
 
-- Unit tests run under bun: `bun test --isolate` for more than one window test file; `just fetch-boilerplate` once before a boilerplate test. Run them from the repository's root, where `bun test` loads `.env.test` and `bunfig.toml`, which keep a test's git from your git settings and from the repository a hook runs in.
-- An e2e spec runs against the build, not the source: `just build`, then `bunx playwright test --config e2e/playwright.config.ts <spec>`.
+- Unit tests run under bun: `bun test --isolate` for more than one window test file; `just fetch-boilerplate` once before a boilerplate test. Run them from the repository's root, where `bun test` loads `.env.test` and `bunfig.toml`, which keep a test's git from your git settings and from the repository a hook runs in, and give a test 30 s (several files in one process need `--isolate` for that), which `--timeout` doesn't change.
+- An e2e spec runs against the build, not the source: `just build`, then `bunx playwright test --config e2e/playwright.config.ts <spec>`. On Linux with no display each worker starts an X server of its own (`e2e/screen.ts`), which needs Xvfb, and openbox for `e2e/window-state.spec.ts`.
 - A spec tagged `@packaged` also runs against the package (`just package-local`, `just test-e2e-packaged`), `@packaged-only` only there; `e2e/packagedSelection.test.ts` lists them, and a spec needing a fake provider stays untagged.
 - Credential blocks sign in against fakes (`RUNBOOKS_FAKE_CREDENTIALS=1`); never test with a real cloud or git login. `just test-runbooks` and `just gate-fixtures` sign in with the real logins, so outside CI they stop unless `RUNBOOKS_REAL_CREDENTIALS=1` is set, and `just test` skips them there; `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with the fakes.
 

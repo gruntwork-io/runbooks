@@ -2412,7 +2412,8 @@ describe("a card's syntax colours", () => {
 describe("colouring a card off the window's thread", () => {
   beforeEach(realTimers)
   const CARD_TIME = CARD_TIME_MS
-  const ANSWERS_IN = 100
+  /** Prism takes 7 s and more on SLOW, so half a second tells the two apart on a slow machine too. */
+  const ANSWERS_IN = 500
   const linesOf = (line: string, size: number) =>
     `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
   /** Texts within a card's limits that Prism takes seconds on: its time grows with about the cube of their length. */
@@ -2628,7 +2629,7 @@ describe("colouring a card off the window's thread", () => {
         await waitFor(() => expect(shownText(path).dataset.colour).toBe("plain"), {
           timeout: 2 * CARD_TIME,
         })
-        expect(performance.now() - shownAt).toBeGreaterThan(CARD_TIME - ANSWERS_IN)
+        expect(performance.now() - shownAt).toBeGreaterThan(0.9 * CARD_TIME)
         expect([tokenCount(path), shownText(path).textContent]).toEqual([0, body])
         await waitFor(() => expect(shownText("next.tf").dataset.colour).toBe("coloured"), {
           timeout: CARD_TIME,

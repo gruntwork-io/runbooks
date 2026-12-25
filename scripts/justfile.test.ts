@@ -173,6 +173,11 @@ const ranRecipe = (recipe: string, env: Readonly<Record<string, string>>) => {
   }
 }
 
+const BY_HAND: ReadonlyArray<[string, Readonly<Record<string, string>>]> = [
+  ["with no CI set", {}],
+  ["with a CI set by hand", { CI: "true" }],
+]
+
 describe("just test", () => {
   const ranTest = (env: Readonly<Record<string, string>>) => {
     const { exitCode, stdout, calls } = ranRecipe("test", env)
@@ -187,18 +192,20 @@ describe("just test", () => {
     expect(dependencies).not.toContain("test-runbooks")
   })
 
-  it("outside GitHub Actions, a CI set by hand too, says it skipped the baseline's fixtures and how to run them, and runs no test-runbooks", () => {
-    for (const ran of [{}, { CI: "true" }].map(ranTest)) {
+  it.each(BY_HAND)(
+    "outside GitHub Actions, %s, says it skipped the baseline's fixtures and how to run them, and runs no test-runbooks",
+    (_, env) => {
+      const ran = ranTest(env)
       expect({ exitCode: ran.exitCode, calls: ran.calls }).toEqual({ exitCode: 0, calls: "" })
       expect(ran.stdout).toContain("RUNBOOKS_REAL_CREDENTIALS=1 just test-runbooks")
-    }
-  })
+    },
+  )
 
-  it("runs test-runbooks on GitHub Actions, or with RUNBOOKS_REAL_CREDENTIALS=1, and says nothing was skipped", () => {
-    expect([{ GITHUB_ACTIONS: "true" }, { RUNBOOKS_REAL_CREDENTIALS: "1" }].map(ranTest)).toEqual([
-      { exitCode: 0, stdout: "", calls: "just test-runbooks\n" },
-      { exitCode: 0, stdout: "", calls: "just test-runbooks\n" },
-    ])
+  it.each<[string, Readonly<Record<string, string>>]>([
+    ["on GitHub Actions", { GITHUB_ACTIONS: "true" }],
+    ["with RUNBOOKS_REAL_CREDENTIALS=1", { RUNBOOKS_REAL_CREDENTIALS: "1" }],
+  ])("runs test-runbooks %s, and says nothing was skipped", (_, env) => {
+    expect(ranTest(env)).toEqual({ exitCode: 0, stdout: "", calls: "just test-runbooks\n" })
   })
 })
 
@@ -215,17 +222,19 @@ describe("just gate-fixtures", () => {
     expect(FETCHES.filter((fetch) => at(fetch) < at(REFUSE))).toEqual([])
   })
 
-  it("runs only the gate's --refuse-only, which stops with the gate's refusal outside GitHub Actions, a CI set by hand too", () => {
+  it("runs only the gate's --refuse-only", () => {
     expect(dump(ROOT).recipes[REFUSE]?.body).toEqual([
       ["mise x bun -- bun baseline/gate/fixtures.ts --refuse-only"],
     ])
-    for (const ran of [{}, { CI: "true" }].map((env) => ranRecipe(REFUSE, env))) {
-      expect({ exitCode: ran.exitCode, stdout: ran.stdout, calls: ran.calls }).toEqual({
-        exitCode: 1,
-        stdout: "",
-        calls: "",
-      })
-      expect(ran.stderr).toContain("RUNBOOKS_REAL_CREDENTIALS=1 just test-runbooks")
-    }
+  })
+
+  it.each(BY_HAND)("stops with the gate's refusal outside GitHub Actions, %s", (_, env) => {
+    const ran = ranRecipe(REFUSE, env)
+    expect({ exitCode: ran.exitCode, stdout: ran.stdout, calls: ran.calls }).toEqual({
+      exitCode: 1,
+      stdout: "",
+      calls: "",
+    })
+    expect(ran.stderr).toContain("RUNBOOKS_REAL_CREDENTIALS=1 just test-runbooks")
   })
 })

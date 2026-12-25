@@ -366,6 +366,8 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
         "user.email=test@example.com",
         "-c",
         "commit.gpgsign=false",
+        "-c",
+        "maintenance.auto=false",
         ...args,
       ],
       { cwd, stdio: "pipe" },
