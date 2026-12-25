@@ -97,7 +97,8 @@
     "runbooks/import-outside-package-reads": "error",
     "runbooks/object-guard-outside-predicate": "error",
     "runbooks/class-choice-names-every-class": "error",
-    "runbooks/no-real-wait-in-unit-tests": "error"
+    "runbooks/no-real-wait-in-unit-tests": "error",
+    "runbooks/no-class-selector-in-unit-tests": "error"
   },
   "overrides": [
     {

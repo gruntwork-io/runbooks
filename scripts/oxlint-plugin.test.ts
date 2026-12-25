@@ -45,6 +45,7 @@ const RULES = [
   "object-guard-outside-predicate",
   "class-choice-names-every-class",
   "no-real-wait-in-unit-tests",
+  "no-class-selector-in-unit-tests",
 ]
 
 interface Finding {
@@ -1676,6 +1677,19 @@ describe("no-real-wait-in-unit-tests", () => {
       (f) => f.rule === "no-real-wait-in-unit-tests",
     )
     expect(brief(found)).toEqual(["no-real-wait-in-unit-tests packages/cli/src/a.test.ts:1"])
+  })
+})
+
+describe("no-class-selector-in-unit-tests", () => {
+  it("reports a test that finds a part by a class of the style sheets, and not one by a class they lack", () => {
+    const code = ['box.querySelector(".card")', 'box.querySelector(".card-own")'].join("\n")
+    const found = lint({
+      "packages/app-renderer/src/plan.css": ".card { }\n",
+      "packages/app-renderer/src/a.test.ts": code,
+    }).filter((f) => f.rule === "no-class-selector-in-unit-tests")
+    expect(brief(found)).toEqual([
+      "no-class-selector-in-unit-tests packages/app-renderer/src/a.test.ts:1",
+    ])
   })
 })
 

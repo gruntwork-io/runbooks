@@ -1,0 +1,58 @@
+# Its HTML is the product: the tests compare the page a runbook's markdown gives, classes and all.
+packages/app-renderer/src/markdown.test.tsx *
+
+# The test builds the markup that the window's own code finds by these classes.
+packages/app-renderer/src/contents/here.test.tsx page-start
+packages/app-renderer/src/fileNotice.test.tsx app-main
+packages/app-renderer/src/fileNotice.test.tsx runbook-body
+packages/app-renderer/src/fileNotice.test.tsx runbook-column
+packages/app-renderer/src/files/filesPanel.test.tsx block-frame
+packages/app-renderer/src/files/filesPanel.test.tsx block-frame
+packages/app-renderer/src/files/filesPanel.test.tsx page-bar
+packages/app-renderer/src/files/filesPanel.test.tsx page-bar
+packages/app-renderer/src/find/closing.test.ts app-main
+packages/app-renderer/src/find/closing.test.ts page-start
+packages/app-renderer/src/find/closing.test.ts runbook-body
+packages/app-renderer/src/find/closing.test.ts runbook-body
+packages/app-renderer/src/find/closing.test.ts runbook-body
+packages/app-renderer/src/find/closing.test.ts runbook-column
+packages/app-renderer/src/find/runbookMatches.test.ts app-main
+packages/app-renderer/src/find/runbookMatches.test.ts app-main
+packages/app-renderer/src/find/runbookMatches.test.ts app-main
+packages/app-renderer/src/find/runbookMatches.test.ts files-panel
+packages/app-renderer/src/find/runbookMatches.test.ts files-panel
+packages/app-renderer/src/find/runbookMatches.test.ts runbook-body
+packages/app-renderer/src/find/runbookMatches.test.ts runbook-body
+packages/app-renderer/src/find/runbookMatches.test.ts runbook-column
+packages/app-renderer/src/returning.test.tsx runbook-column-notice
+packages/app-renderer/src/returning.test.tsx trust
+packages/app-renderer/src/sessions/notices.test.tsx app-main
+packages/app-renderer/src/sessions/notices.test.tsx runbook-body
+packages/app-renderer/src/sessions/notices.test.tsx runbook-column
+packages/app-renderer/src/step.test.ts page-start
+packages/app-renderer/src/step.test.ts runbook
+packages/app-renderer/src/step.test.ts runbook-body
+packages/app-renderer/src/step.test.ts runbook-body
+packages/app-renderer/src/step.test.ts trust
+
+# The look is what the test is about, and jsdom draws none, so the class is all that says it.
+packages/app-renderer/src/authView.test.tsx auth-holds
+packages/app-renderer/src/authView.test.tsx auth-over
+packages/app-renderer/src/earlierRunBadge.test.tsx earlier-run-badge
+packages/app-renderer/src/files/changedFiles.test.tsx files-card-cut
+packages/app-renderer/src/files/filesPanel.test.tsx files-card-cut
+packages/app-renderer/src/frame.test.tsx block-bare
+packages/app-renderer/src/frame.test.tsx block-frame
+packages/app-renderer/src/frame.test.tsx block-notice
+packages/app-renderer/src/logs/logView.test.tsx block-log-nowrap
+packages/app-renderer/src/logs/logView.test.tsx block-log-nowrap
+packages/app-renderer/src/system/colorScheme.test.ts dark
+packages/app-renderer/src/trustPrompt.test.tsx trust-failed
+
+# The class is what the test is about: which rule of the style sheet it takes, or that no other part takes it.
+blocks/git-clone/browsers.test.tsx block-frame
+packages/app-renderer/src/agentAccess/agentAccess.test.tsx block-frame
+packages/app-renderer/src/fieldSlots.test.tsx form-section-slot
+packages/app-renderer/src/fieldSlots.test.tsx form-section-slot
+packages/app-renderer/src/frame.test.tsx block-frame
+packages/app-renderer/src/frame.test.tsx block-frame

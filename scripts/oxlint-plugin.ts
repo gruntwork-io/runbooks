@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import path from "node:path"
 import { CHECKED_TEST_SUPPORT } from "./checked-test-support.ts"
@@ -1524,14 +1524,14 @@ const ON_REAL_TIMERS = /^(?:beforeAll|after(?:Each|All))$/
 const isUnitTestCode = (file: string): boolean =>
   (isTest(file) || isTestSupport(file) || MORE_TEST_SUPPORT.test(file)) && !file.startsWith("e2e/")
 
-const keptWaitsByRoot = new Map<string, ReadonlyArray<string>>()
+const keptByList = new Map<string, ReadonlyArray<string>>()
 
-function keptWaitsOf(root: string, file: string): string[] {
-  let lines = keptWaitsByRoot.get(root)
+function keptOf(root: string, list: string, file: string): string[] {
+  const from = path.join(root, list)
+  let lines = keptByList.get(from)
   if (lines === undefined) {
-    const list = path.join(root, KEPT_WAITS)
-    lines = existsSync(list) ? readFileSync(list, "utf8").split("\n") : []
-    keptWaitsByRoot.set(root, lines)
+    lines = existsSync(from) ? readFileSync(from, "utf8").split("\n") : []
+    keptByList.set(from, lines)
   }
   return lines.flatMap((line) => (line.startsWith(`${file} `) ? [line.slice(file.length + 1)] : []))
 }
@@ -1649,7 +1649,7 @@ const noRealWaitInUnitTests = {
       "Program:exit": (program: Node) => {
         const importsOneOf = (names: ReadonlyArray<string>) =>
           names.some((name) => imported.has(name))
-        const kept = keptWaitsOf(root, file)
+        const kept = keptOf(root, KEPT_WAITS, file)
         for (const { node, name, length } of waits) {
           if (name.startsWith("effect.") && importsOneOf(MOVES_EFFECTS_CLOCK)) continue
           const around = [undefined, ...parentsOf(node)]
@@ -1671,6 +1671,110 @@ const noRealWaitInUnitTests = {
         }
         for (const wait of kept)
           context.report({ node: program, messageId: "gone", data: { wait, list: KEPT_WAITS } })
+      },
+    }
+  },
+}
+
+const KEPT_CLASS_NAMES = "scripts/source/kept-class-names.txt"
+const STYLES = ["packages/app-renderer/src", "packages/ui/src"]
+const A_LIBRARYS_STYLES = /(?:github-markdown|syntax)\.css$/
+const NOT_ITS_OWN = /\/\*[^]*?\*\/|url\([^)]*\)|"[^"]*"|\.(?:ansi|language|lucide|token)[\w.-]*/g
+const CLASS_SELECTOR = /\.(-?[A-Za-z_][\w-]*)/g
+const CLASS_IN_MARKUP = /(?<![\w-])class="([^"]*)/g
+const TAKES_A_SELECTOR = /^(?:closest|matches|querySelector(?:All)?)$/
+const READS_CLASSES =
+  /\.(?:(?:classList|className|getElementsByClassName)\b|getAttribute\("class"\))/
+
+const appClassesByRoot = new Map<string, ReadonlySet<string>>()
+
+function appClassesOf(root: string): ReadonlySet<string> {
+  let classes = appClassesByRoot.get(root)
+  if (classes === undefined) {
+    classes = new Set(
+      STYLES.map((folder) => path.join(root, folder))
+        .filter((folder) => existsSync(folder))
+        .flatMap((folder) =>
+          readdirSync(folder, { encoding: "utf8", recursive: true })
+            .filter((file) => file.endsWith(".css") && !A_LIBRARYS_STYLES.test(file))
+            .map((file) => readFileSync(path.join(folder, file), "utf8").replace(NOT_ITS_OWN, "")),
+        )
+        .flatMap((css) => Array.from(css.matchAll(CLASS_SELECTOR), ([, name]) => name ?? "")),
+    )
+    appClassesByRoot.set(root, classes)
+  }
+  return classes
+}
+
+const noClassSelectorInUnitTests = {
+  meta: {
+    type: "problem",
+    docs: { description: "A test finds a part of the window as a person does, not by its class" },
+    messages: {
+      byClass:
+        "`{{name}}` is a class of the window's style sheets, so this breaks when only the look changes. Find the part by its role and name, by its text, or by a data-testid; packages/app-renderer/src/test-utils/parts.ts has partIn for a test id and unstyled for HTML. {{list}} holds the classes that stay, each group under its reason: a new line there is for a reviewer to accept.",
+      gone: "{{list}} lists `{{name}}` more often than this file has it. Take the line out.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { root, file } = fileOf(context)
+    if (!isUnitTestCode(file)) return {}
+    const classes = appClassesOf(root)
+    const kept = keptOf(root, KEPT_CLASS_NAMES, file)
+    const letsAllOff = kept.includes("*")
+    let found = 0
+    const readsClasses = (node: Node | undefined) =>
+      node !== undefined && READS_CLASSES.test(context.sourceCode.getText(node))
+    const wayOf = (text: Node): "selector" | "names" | undefined => {
+      for (const up of parentsOf(text)) {
+        if (isFunction(up)) return undefined
+        if (up.type === "JSXAttribute")
+          return context.sourceCode.getText(up).startsWith("className") ? "names" : undefined
+        if (up.type === "Property" && keyName(up.key, up.computed) === "selector") return "selector"
+        if (up.type === "BinaryExpression" && (readsClasses(up.left) || readsClasses(up.right)))
+          return "names"
+        if (up.type === "CallExpression") {
+          if (TAKES_A_SELECTOR.test(calleeName(up.callee) ?? "")) return "selector"
+          return readsClasses(up.callee) ? "names" : undefined
+        }
+      }
+      return undefined
+    }
+    const look = (node: Node, text: string) => {
+      const named = Array.from(text.matchAll(CLASS_IN_MARKUP), ([, names]) => names ?? "")
+      const way = wayOf(node)
+      if (way === "names") named.push(text)
+      const names = named.flatMap((each) => each.split(/\s+/))
+      if (way === "selector")
+        names.push(
+          ...Array.from(
+            text.replace(NOT_ITS_OWN, "").matchAll(CLASS_SELECTOR),
+            ([, name]) => name ?? "",
+          ),
+        )
+      for (const name of names) {
+        if (!classes.has(name)) continue
+        found += 1
+        const listed = kept.indexOf(name)
+        if (listed !== -1) kept.splice(listed, 1)
+        else if (!letsAllOff)
+          context.report({ node, messageId: "byClass", data: { name, list: KEPT_CLASS_NAMES } })
+      }
+    }
+    return {
+      Literal: (node: Node) => {
+        if (typeof node.value === "string") look(node, node.value)
+      },
+      TemplateElement: (node: Node) => look(node, quasiText(node) ?? ""),
+      "Program:exit": (program: Node) => {
+        for (const name of kept)
+          if (name !== "*" || found === 0)
+            context.report({
+              node: program,
+              messageId: "gone",
+              data: { name, list: KEPT_CLASS_NAMES },
+            })
       },
     }
   },
@@ -1707,5 +1811,6 @@ export default {
     "object-guard-outside-predicate": objectGuardOutsidePredicate,
     "class-choice-names-every-class": classChoiceNamesEveryClass,
     "no-real-wait-in-unit-tests": noRealWaitInUnitTests,
+    "no-class-selector-in-unit-tests": noClassSelectorInUnitTests,
   },
 }
