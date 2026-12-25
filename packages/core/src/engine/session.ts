@@ -249,12 +249,7 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
-import { makeNextFilesCommands } from "./sessionNextFiles/commands.ts"
-import { makeNextRenders } from "./sessionNextFiles/render.ts"
-import { makeAccepting } from "./sessionNextFiles/accept.ts"
-import { makeChangedReads } from "./sessionNextFiles/readsChanged.ts"
-import { makeKeptRenders } from "./sessionNextFiles/kept.ts"
-import { makeNextFilesFacts } from "./sessionNextFiles/facts.ts"
+import { makeNextFiles } from "./sessionNextFiles.ts"
 import { makeRequests } from "./sessionRequests.ts"
 import { makeRuns } from "./sessionRuns.ts"
 import { decodeRunId } from "./sessionRuns/start.ts"
@@ -4327,119 +4322,49 @@ const openSession = Effect.fnUntraced(function* (
       () => Effect.sync(() => (rereadsAsked -= 1)),
     )
 
-  const {
-    declaresRender,
-    rendersOutput,
-    updatesRender,
-    keptVersion,
-    failedCheck,
-    readyForPerson,
-    autoAcceptable,
-    autoAccepts,
-  } = makeNextFilesFacts({
-    runbook,
-    records,
-    runAt,
-    wroteAt,
-    trusted,
-    statusOf,
-    keptDone,
-  })
-
-  const {
-    unkeep,
-    takeUnkept,
-    keepingOf,
-    acceptsOf,
-    settleReadsChanged,
-    settleRead,
-    renewKept,
-    keptAgain,
-    nextFilesFor,
-    takeKept,
-    settleFilesAtStart,
-    settleKeptElsewhere,
-  } = makeKeptRenders({
-    runbook,
-    records,
-    recordAt,
-    trustedRunner,
-    update,
+  const sessionNextFiles = makeNextFiles({
+    ...sessionReads,
     wroteAt,
     setWritten,
-    editedPolicy,
-    autoAccepting,
-    keptVersion,
-    updatesRender,
-    autoAcceptable,
-  })
-
-  const { askedBy, noteReadsChanged } = makeChangedReads({
-    ...sessionReads,
-    runbook,
-    records,
-    credentials,
-    trusted,
-    declaresRender,
-  })
-
-  const { autoAccept, acceptingChanged } = makeAccepting({
-    options,
-    lock,
-    closing,
-    runbook,
-    records,
-    runAt,
-    update,
+    turnSeed,
     runReadsOf,
     start,
-    readyForPerson,
-    autoAccepts,
-    acceptsOf,
-    keptAgain,
-    renewKept,
-    takeKept,
-  })
-
-  const { nextFilesToRender, renderNextFilesFor } = makeNextRenders({
-    ...sessionReads,
     options,
     rendersFolder,
     scope,
+    lock,
     closing,
+    notClosing,
     runbook,
+    taskSlot,
     records,
     recordAt,
     runAt,
+    credentials,
+    trusted,
     trustedRunner,
     instructionMode,
+    editedPolicy,
+    autoAccepting,
     update,
+    keptDone,
     readsAny,
     movedPlaces,
     nextRenders,
-    wroteAt,
-    turnSeed,
+  })
+  const {
     rendersOutput,
+    keptVersion,
+    failedCheck,
     unkeep,
-    settleReadsChanged,
-    settleRead,
-    autoAccept,
-  })
-
-  const { getNextFiles, keepNextFiles } = makeNextFilesCommands({
-    options,
-    lock,
-    notClosing,
-    taskSlot,
-    runbook,
-    records,
-    runAt,
-    update,
-    autoAcceptable,
-    keepingOf,
-    keptAgain,
-    renewKept,
-  })
+    takeUnkept,
+    acceptsOf,
+    nextFilesFor,
+    takeKept,
+  } = sessionNextFiles
+  const { settleFilesAtStart, settleKeptElsewhere, askedBy, noteReadsChanged } = sessionNextFiles
+  const { acceptingChanged, nextFilesToRender, renderNextFilesFor, getNextFiles, keepNextFiles } =
+    sessionNextFiles
 
   const sessionRequests = makeRequests({
     ...sessionReads,

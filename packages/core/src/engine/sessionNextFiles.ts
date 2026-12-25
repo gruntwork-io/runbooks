@@ -10,6 +10,12 @@ import type {
   WrongClass,
 } from "./protocol.ts"
 import type { BlockRecord, HeldRunbook, Run, Runner, Slot } from "./session.ts"
+import { type Accepting, makeAccepting } from "./sessionNextFiles/accept.ts"
+import { makeNextFilesCommands, type NextFilesCommands } from "./sessionNextFiles/commands.ts"
+import { makeNextFilesFacts, type NextFilesFacts } from "./sessionNextFiles/facts.ts"
+import { type KeptRenders, makeKeptRenders } from "./sessionNextFiles/kept.ts"
+import { type ChangedReads, makeChangedReads } from "./sessionNextFiles/readsChanged.ts"
+import { makeNextRenders, type NextRenders } from "./sessionNextFiles/render.ts"
 import type { SessionReads } from "./sessionReads.ts"
 import type { SessionRuns } from "./sessionRuns.ts"
 
@@ -63,4 +69,24 @@ export interface NextFilesHost
   readonly readsAny: (index: number, places: ReadonlySet<number>) => boolean
   readonly movedPlaces: ReadonlySet<number>
   readonly nextRenders: Iterable<readonly [number, unknown]>
+}
+
+export interface SessionNextFiles
+  extends
+    Pick<NextFilesFacts, "rendersOutput" | "keptVersion" | "failedCheck">,
+    Pick<KeptRenders, "unkeep" | "takeUnkept" | "acceptsOf" | "nextFilesFor" | "takeKept">,
+    Pick<KeptRenders, "settleFilesAtStart" | "settleKeptElsewhere">,
+    ChangedReads,
+    Pick<Accepting, "acceptingChanged">,
+    NextRenders,
+    NextFilesCommands {}
+
+export const makeNextFiles = (host: NextFilesHost): SessionNextFiles => {
+  const facts = makeNextFilesFacts(host)
+  const kept = makeKeptRenders({ ...host, ...facts })
+  const changed = makeChangedReads({ ...host, ...facts })
+  const accepting = makeAccepting({ ...host, ...facts, ...kept })
+  const renders = makeNextRenders({ ...host, ...facts, ...kept, ...accepting })
+  const commands = makeNextFilesCommands({ ...host, ...facts, ...kept })
+  return { ...facts, ...kept, ...changed, ...accepting, ...renders, ...commands }
 }
