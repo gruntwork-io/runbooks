@@ -59,6 +59,11 @@ describe("FieldValue", () => {
     expect(message).toContain('at ["token"]')
   })
 
+  it("refuses a number JSON has no text for, alone or nested", () => {
+    for (const value of [Infinity, -Infinity, NaN, [1, Infinity], { a: { b: NaN } }])
+      expect(refusal(decode(value))).toContain("Expected a finite number")
+  })
+
   it("refuses null, and an array or object holding a value of no known kind, once its depth is in bounds", () => {
     for (const value of [null, [1, null], { a: undefined }])
       expect(refusal(decode(value))).toContain(

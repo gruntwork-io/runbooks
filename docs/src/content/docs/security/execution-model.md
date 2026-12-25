@@ -31,7 +31,7 @@ A `runbook.mdx` file is compiled and rendered inside the Runbooks app, so Runboo
 - `__proto__` as a prop name or object key
 - `javascript:` URLs in any prop, such as `<a href="javascript:...">`, and in markdown links and images, such as `[Next step](javascript:...)`
 
-You can still use `{...}` for literal values: strings, numbers (including a leading `-` or `+`), booleans, `null`, regex literals, template strings without `${...}` substitutions, and arrays or objects made only of those. For example, `detectCredentials={['env']}` and `detectCredentials={[{ env: { prefix: 'PROD_' } }, 'env']}` are allowed, and so are `{/* comments */}`.
+You can still use `{...}` for literal values: strings, numbers (including a leading `-` or `+`, but none too large to hold, such as `1e999`), booleans, `null`, regex literals, template strings without `${...}` substitutions, and arrays or objects made only of those. For example, `detectCredentials={['env']}` and `detectCredentials={[{ env: { prefix: 'PROD_' } }, 'env']}` are allowed, and so are `{/* comments */}`.
 
 So opening a runbook, from your machine or from a remote URL, runs no code of its own. Once you trust it, the scripts in `<Command>` and `<Check>` blocks run when you click Run or Check, and a `<Finish>` block's final check when you click Finish. A `<Prerequisites>` block runs when you click Check: it runs the tools it lists.
 

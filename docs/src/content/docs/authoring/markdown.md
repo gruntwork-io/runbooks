@@ -201,7 +201,7 @@ Use `{...}` to pass a prop value that isn't a plain string, such as a number, a 
 <AwsAuth id="prod-auth" title="Sign in to production" detectCredentials={[{ env: { prefix: 'PROD_' } }, 'env']} />
 ```
 
-Runbooks never runs JavaScript from your `runbook.mdx`. The value inside `{...}` must be a literal: a string, number, boolean or `null`, a template string without `${...}` substitutions, or an array or object made only of those. You can also write `{/* comments */}`. `import` and `export` statements, JavaScript expressions such as `{new Date().toLocaleDateString()}`, and spread props such as `{...props}` are rejected with an error when the runbook opens. See the [execution security model](/security/execution-model/) for why.
+Runbooks never runs JavaScript from your `runbook.mdx`. The value inside `{...}` must be a literal: a string, number (but none too large to hold, such as `1e999`), boolean or `null`, a template string without `${...}` substitutions, or an array or object made only of those. You can also write `{/* comments */}`. `import` and `export` statements, JavaScript expressions such as `{new Date().toLocaleDateString()}`, and spread props such as `{...props}` are rejected with an error when the runbook opens. See the [execution security model](/security/execution-model/) for why.
 
 ### HTML
 
