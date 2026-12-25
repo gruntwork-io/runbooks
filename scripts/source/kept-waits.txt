@@ -35,7 +35,6 @@ packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "30 millis"
 packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "30 millis"
 packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "30 millis"
 packages/app-renderer/src/files/colourerInvariants.test.ts setTimeout 50
-packages/app-renderer/src/files/filesPanel.test.tsx Effect.sleep "20 millis"
 packages/app-renderer/src/following.test.ts Effect.sleep "20 millis"
 packages/app-renderer/src/following.test.ts Effect.sleep "20 millis"
 packages/app-renderer/src/following.test.ts Effect.sleep "5 millis"

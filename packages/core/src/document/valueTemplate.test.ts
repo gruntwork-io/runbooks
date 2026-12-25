@@ -297,21 +297,21 @@ describe("an if on a value", () => {
       ".inputs.v": { value, sensitive },
     }).text
 
-  it.each<readonly [string, FieldValue, string]>([
-    ["false", false, "unset"],
-    ["0", 0, "unset"],
-    ["an empty text", "", "unset"],
-    ["an empty list", [], "unset"],
-    ["an empty map", {}, "unset"],
-    ["true", true, "set"],
-    ["1", 1, "set"],
-    ["-1", -1, "set"],
-    ['the text "false"', "false", "set"],
-    ['the text "0"', "0", "set"],
-    ["a space", " ", "set"],
-    ["a list of one", [""], "set"],
-    ["a map of one", { a: "" }, "set"],
-  ])("takes %s as %s's arm", (_, value, taken) => {
+  it.each<readonly [string, string, FieldValue]>([
+    ["false", "unset", false],
+    ["0", "unset", 0],
+    ["an empty text", "unset", ""],
+    ["an empty list", "unset", []],
+    ["an empty map", "unset", {}],
+    ["true", "set", true],
+    ["1", "set", 1],
+    ["-1", "set", -1],
+    ['the text "false"', "set", "false"],
+    ['the text "0"', "set", "0"],
+    ["a space", "set", " "],
+    ["a list of one", "set", [""]],
+    ["a map of one", "set", { a: "" }],
+  ])("takes %s as %s's arm", (_, taken, value) => {
     expect(branch(value)).toBe(taken)
     expect(branch(value, true)).toBe(taken)
   })

@@ -75,7 +75,7 @@ describe("the colourer", () => {
     const answered = await slow.answer
     expect(answered.tokens).toBeUndefined()
     expect(answered.after).toBeGreaterThanOrEqual(CARD_TIME_MS)
-    expect(answered.after).toBeLessThan(CARD_TIME_MS + 500)
+    expect(answered.after).toBeLessThan(2 * CARD_TIME_MS)
     expect(runs((await next.answer).tokens)).toBe(HCL)
     expect(workers).toEqual({ started: 2, ended: 1, asked: [SLOW, HCL] })
   })

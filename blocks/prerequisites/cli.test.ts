@@ -135,6 +135,7 @@ nodeFs.writeFileSync(
     "tests:",
     "  - name: stubbed",
     "    env:",
+    '      BASH_ENV: ""',
     "      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin",
     "    steps:",
     "      - block: tools",
@@ -142,13 +143,15 @@ nodeFs.writeFileSync(
     `          - { type: output_equals, block: tools, output: runbooks_stubbed_tool_path, value: ${JSON.stringify(tool)} }`,
     "          - { type: output_equals, block: tools, output: runbooks_stubbed_tool_version, value: 1.2.3 }",
     "  - name: not stubbed",
+    "    env:",
+    '      BASH_ENV: ""',
     "    steps:",
     "      - block: tools",
     "        expect: fail",
     "",
   ].join("\n"),
 )
-// The first runbook's PATH and BASH_ENV are the command's: the second's test case sets a PATH of its own.
+// The first runbook's PATH and BASH_ENV are the command's: the second's test cases set their own.
 let ran: ReturnType<typeof runbooksTest>
 let said: ReturnType<typeof testReport>
 beforeAll(() => {

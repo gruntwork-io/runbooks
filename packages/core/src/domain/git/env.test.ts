@@ -148,7 +148,7 @@ describe("mayHaveNetrc", () => {
     ["win32", { USERPROFILE: "/users/me" }, "/users/me/_netrc", true],
     ["win32", { HOMEDRIVE: "/h", HOMEPATH: "/me", USERPROFILE: "/u" }, "/h/me/.netrc", true],
     ["win32", { HOMEDRIVE: "/h", HOMEPATH: "/me", USERPROFILE: "/u" }, "/u/.netrc", true],
-  ])("on %s with %j and the file %s: %s", async (platform, env, file, found) => {
+  ])("on %s with %j and the file %s: %p", async (platform, env, file, found) => {
     const exists = (at: string) => Effect.succeed(at === file)
     expect(await Effect.runPromise(mayHaveNetrc(exists, env, platform))).toBe(found)
   })

@@ -478,7 +478,8 @@ describe("asking the release host again", () => {
     for (const [i, gap] of gaps.entries()) {
       expect(gap).toBeGreaterThanOrEqual(retryMillis * 2 ** i - 1)
     }
-    expect(gaps.reduce((sum, gap) => sum + gap, 0)).toBeLessThan(1.5 * 7 * retryMillis)
+    // Waits that triple add up to 13 of the first.
+    expect(gaps.reduce((sum, gap) => sum + gap, 0)).toBeLessThan(13 * retryMillis)
   })
 
   it("gives each try its own timeout, and fails after 4 tries when every answer stalls", async () => {

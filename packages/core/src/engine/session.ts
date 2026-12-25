@@ -312,6 +312,7 @@ import {
   unreviewedOf,
 } from "./form.ts"
 import {
+  AsCaller,
   makeCredentials,
   type OpenProvider,
   type PlacedSlot,
@@ -6432,6 +6433,8 @@ const openSession = Effect.fnUntraced(function* (
         Effect.forEach(dropped, (held) => Scope.close(held, Exit.void), { discard: true }),
       ),
       Effect.map(({ result, last }) => ({ result, ...last })),
+      // What follows from a change must not be lost with the request that made it.
+      Effect.uninterruptible,
     )
 
   const sourceRunOf = (block: BlockId): SourceRun => {
@@ -6450,7 +6453,7 @@ const openSession = Effect.fnUntraced(function* (
     unlocked: (work) =>
       Effect.acquireUseRelease(
         lock.release(1),
-        () => work,
+        () => Effect.flatMap(AsCaller, (restore) => restore(work)),
         () => lock.take(1),
       ),
     usersOf: (block) => {

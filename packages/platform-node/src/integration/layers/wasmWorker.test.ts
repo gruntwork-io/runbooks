@@ -365,7 +365,7 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(await shared.runPromise(renderWith("fresh"))).toBe("fresh")
     expect(workers.length).toBe(before + 1)
     expect(used?.terminated).toBe(true)
-  }, 20_000)
+  })
 
   it("leaves a worker loading when the render waiting on it is interrupted", async () => {
     const runtime = runtimeOver()

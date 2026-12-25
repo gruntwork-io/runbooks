@@ -588,6 +588,16 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             : Effect.succeed(found.review)
         }
 
+        // What an opening has read of a runbook's trust no longer holds once that trust is forgotten.
+        const openings = new Set<Set<string>>()
+        const forgottenMeanwhile = Effect.acquireRelease(
+          Effect.sync(() => {
+            const forgotten = new Set<string>()
+            openings.add(forgotten)
+            return forgotten
+          }),
+          (forgotten) => Effect.sync(() => openings.delete(forgotten)),
+        )
         const sharedOpens = yield* Semaphore.make(1)
         const claimed = new Set<string>()
         const naming = yield* Semaphore.make(1)
@@ -786,6 +796,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           watch: WatchMode,
           opener: Origin,
           launchedFrom: Option.Option<string>,
+          forgotten: ReadonlySet<string>,
         ) {
           const finishedAt = Option.flatMap(saved, (found) => found.finishedAt)
           const launched = Option.orElse(launchedFrom, () =>
@@ -887,7 +898,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           const trusted = Option.exists(remembered, (hashes) => hashes.combined === held)
             ? Option.some(held)
             : Option.flatMap(saved, (found) => found.trusted)
-          if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (Option.isSome(trusted) && !forgotten.has(file))
+                yield* session.trust(trusted.value, runner)
+              if (forgotten.has(file)) yield* session.forgetTrust
+            }),
+          )
           if (Option.isSome(recents))
             yield* opener === "person" && !remoteRunbooks.has(file)
               ? recents.value.opened(file)
@@ -902,6 +919,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           watch: WatchMode,
           opener: Origin,
           launchedFrom: Option.Option<string>,
+          forgotten: ReadonlySet<string>,
         ) {
           const id = yield* newSessionId
           // Claimed and taken in an acquire, so no interrupt comes between them and their release.
@@ -921,6 +939,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 watch,
                 opener,
                 launchedFrom,
+                forgotten,
               ),
             (name) =>
               Effect.andThen(
@@ -941,6 +960,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           const result = yield* load(file)
           if (result._tag === "Invalid")
             return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const
+          const forgotten = yield* forgottenMeanwhile
           const latest = yield* store.latest(file)
           const previousFinished =
             latest._tag === "Finished"
@@ -968,11 +988,20 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                     watch ?? "off",
                     origin,
                     launchedFrom,
+                    forgotten,
                   )
-                : openedNew(file, result, previousFinished, watch ?? "off", origin, launchedFrom),
+                : openedNew(
+                    file,
+                    result,
+                    previousFinished,
+                    watch ?? "off",
+                    origin,
+                    launchedFrom,
+                    forgotten,
+                  ),
             (saved) => (Option.isSome(saved) ? release(saved.value.id, "Opening") : Effect.void),
           )
-        })
+        }, Effect.scoped)
 
         const resumeSaved = Effect.fnUntraced(function* (
           session: SessionId,
@@ -989,6 +1018,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             }),
             () =>
               Effect.gen(function* () {
+                const forgotten = yield* forgottenMeanwhile
                 const saved = yield* store.saved(session).pipe(Effect.mapError(sessionsUnreadable))
                 if (Option.isNone(saved)) return yield* new UnknownSession({ session })
                 const { runbook: file, name } = saved.value
@@ -1009,8 +1039,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   watch,
                   "person",
                   launchedFrom,
+                  forgotten,
                 )
-              }),
+              }).pipe(Effect.scoped),
             () => release(session, "Opening"),
           )
         })
@@ -1143,26 +1174,37 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             if (remoteRunbooks.has(file)) return trusted
             const hashes = found.documentHash()
             if (hashes.combined !== hash) return trusted
-            if (yield* store.rememberTrust(file, hashes))
-              yield* Effect.forEach(
-                openEntries().filter((open) => open.session.summary().path === file),
-                (open) => open.session.rememberedTrust(Option.some(hashes)),
-                { discard: true },
-              )
+            yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                if (!(yield* store.rememberTrust(file, hashes))) return
+                yield* Effect.forEach(
+                  openEntries().filter((open) => open.session.summary().path === file),
+                  (open) => open.session.rememberedTrust(Option.some(hashes)),
+                  { discard: true },
+                )
+              }),
+            )
             return trusted
           }),
 
           forgetTrust: Effect.fn("Engine.forgetTrust")(function* ({ session }) {
             const file = (yield* lookup(session)).summary().path
-            yield* store
-              .forgetTrust(file)
-              .pipe(
-                Effect.mapError((error) => new TrustNotForgotten({ message: problemOf(error) })),
-              )
-            yield* Effect.forEach(
-              openEntries().filter((open) => open.session.summary().path === file),
-              (open) => open.session.forgetTrust,
-              { discard: true },
+            yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                yield* store
+                  .forgetTrust(file)
+                  .pipe(
+                    Effect.mapError(
+                      (error) => new TrustNotForgotten({ message: problemOf(error) }),
+                    ),
+                  )
+                for (const forgotten of openings) forgotten.add(file)
+                yield* Effect.forEach(
+                  openEntries().filter((open) => open.session.summary().path === file),
+                  (open) => open.session.forgetTrust,
+                  { discard: true },
+                )
+              }),
             )
           }),
 
@@ -1299,9 +1341,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   appWatch,
                   "person",
                   openOf(session)?.launchedFrom ?? Option.none(),
+                  yield* forgottenMeanwhile,
                 )
                 return yield* replace(started, { id: session, found })
-              }),
+              }, Effect.scoped),
             )
           }),
 

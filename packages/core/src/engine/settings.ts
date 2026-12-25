@@ -246,7 +246,7 @@ const make = <R>(
               Effect.gen(function* () {
                 if (Option.isSome(held.readOnly))
                   return { _tag: "ReadOnly", problem: held.readOnly.value } as const
-                yield* save(decoded)
+                yield* Effect.uninterruptible(save(decoded))
                 return { _tag: "Changed", settings: view() } as const
               }),
             )
@@ -271,7 +271,7 @@ const make = <R>(
                 if (next === now) return { _tag: "Changed", settings: view() } as const
                 while (next.length > 1 && !fits(textWith({ hiddenInRunbooks: next })))
                   next = next.slice(0, -1)
-                yield* save({ hiddenInRunbooks: next })
+                yield* Effect.uninterruptible(save({ hiddenInRunbooks: next }))
                 return { _tag: "Changed", settings: view() } as const
               }),
             )

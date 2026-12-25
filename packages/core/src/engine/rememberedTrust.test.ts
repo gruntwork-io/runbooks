@@ -1,36 +1,46 @@
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Logger, Schema } from "effect"
+import { Deferred, Effect, Fiber, Layer, Logger, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import type { DocumentHash } from "../document/document.ts"
-import { FileSystem } from "../services/FileSystem.ts"
-import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
+import {
+  type ProviderCall,
+  testCredentialProviders,
+} from "../test-utils/TestCredentialProviders.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import {
+  type Hold,
+  makeHold,
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asCredential } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
 import {
   Caller,
   LIMITS,
   type Origin,
   type SessionId,
+  SessionName,
   type TrustChange,
   type TrustChanges,
 } from "./protocol.ts"
 import { trustChangesOf } from "./rememberedTrust.ts"
+import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const sourceOf = (clone: string) => `https://git.example.com/acme${clone}`
 const blockId = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
 const contentHash = Schema.decodeSync(ContentHash)
+const sessionName = Schema.decodeSync(SessionName)
 const hashOf = (digit: string) => contentHash(`sha256:${digit.repeat(64)}`)
 const sha256Of = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`
 
@@ -46,14 +56,21 @@ const FILES = {
 interface Machine {
   readonly files: Record<string, string>
   readonly database: MemorySessionDatabase
+  readonly calls: ProviderCall[]
 }
 
-const machine = (): Machine => ({ files: { ...FILES }, database: memorySessionDatabase() })
+const machine = (): Machine => ({
+  files: { ...FILES },
+  database: memorySessionDatabase(),
+  calls: [],
+})
 
 const start = async <A, E>(
   on: Machine,
   program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>,
   origin: Origin = "person",
+  files: FileSystemShape = testFileSystem(on.files, ["/rb"]),
+  settings: Layer.Layer<SettingsStore> = testSettingsStore({ agentAccess: true }),
 ) => {
   const warnings: string[] = []
   const logger = Logger.make(({ logLevel, message }) => {
@@ -71,12 +88,12 @@ const start = async <A, E>(
           processEnvironment: {},
         }),
       ),
-      Effect.provide(testCredentialProviders({}, [])),
-      Effect.provide(testSettingsStore({ agentAccess: true })),
+      Effect.provide(testCredentialProviders({}, on.calls)),
+      Effect.provide(settings),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database: on.database })),
-      Effect.provide(Layer.succeed(FileSystem, testFileSystem(on.files, ["/rb"]))),
+      Effect.provide(Layer.succeed(FileSystem, files)),
       Effect.provideService(Caller, { origin }),
       Effect.provide(Logger.layer([logger])),
     ),
@@ -277,6 +294,212 @@ describe("trusting a runbook until it changes", () => {
     const again = await start(on, open)
     expect(again.result.trust).toEqual({ trusted: false, hash })
     expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
+  })
+
+  it("forgets the trust in the store and in each open session of the runbook, though the caller goes meanwhile", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        yield* trust(session, true)
+        const other = yield* open
+        const hold = makeHold()
+        on.database.holding.set("putSession", hold)
+        const now = { startImmediately: true }
+        const saving = yield* Effect.forkChild(
+          engine.renameSession({ session, name: sessionName("renamed") }),
+          now,
+        )
+        yield* Deferred.await(hold.reached)
+        const forgetting = yield* Effect.forkChild(engine.forgetTrust({ session }), now)
+        const gone = yield* Effect.forkChild(Fiber.interrupt(forgetting), now)
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(gone)
+        yield* Fiber.join(saving)
+        return { session: yield* trustOf(session), other: yield* trustOf(other.session) }
+      }),
+    )
+    const hash = result.session.hash
+    expect(result).toEqual({ session: { trusted: true, hash }, other: { trusted: true, hash } })
+    expect(on.database.rememberedTrust()).toEqual([])
+    expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
+  })
+
+  it("opens a session as one nobody trusted when the trust is forgotten while it opens, and the next as it is trusted", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        yield* trust(session, true)
+        const hold = makeHold()
+        on.database.holding.set("putSession", hold)
+        const opening = yield* Effect.forkChild(open, { startImmediately: true })
+        yield* Deferred.await(hold.reached)
+        on.database.holding.delete("putSession")
+        yield* engine.forgetTrust({ session })
+        yield* Deferred.succeed(hold.release, undefined)
+        const during = yield* Fiber.join(opening)
+        const asked = yield* trustOf(during.session)
+        const saved = on.database.sessions().map(({ trusted }) => trusted._tag)
+        yield* trust(during.session)
+        const trustedThen = yield* trustOf(during.session)
+        yield* trust(session, true)
+        return { asked, saved, trustedThen, next: (yield* open).trust }
+      }),
+    )
+    const hash = result.asked.hash
+    expect(result).toEqual({
+      asked: { trusted: false, hash },
+      saved: ["None", "None"],
+      trustedThen: { trusted: true, hash },
+      next: { trusted: true, hash, remembered: true },
+    })
+  })
+
+  it("resumes a saved session untrusted when the trust is forgotten while it opens", async () => {
+    const on = machine()
+    const held: { read?: Hold } = {}
+    const files = testFileSystem(on.files, ["/rb"])
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const first = yield* open
+        const second = yield* open
+        yield* trust(first.session, true)
+        yield* trust(second.session, true)
+        yield* engine.closeSession({ session: second.session })
+        const hold = makeHold()
+        held.read = hold
+        const opening = yield* Effect.forkChild(engine.resumeSession({ session: second.session }), {
+          startImmediately: true,
+        })
+        yield* Deferred.await(hold.reached)
+        delete held.read
+        yield* engine.forgetTrust({ session: first.session })
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(opening)
+        return yield* trustOf(second.session)
+      }),
+      "person",
+      {
+        ...files,
+        readFileUpTo: (...args) =>
+          Effect.suspend(() => {
+            const hold = held.read
+            if (hold === undefined) return files.readFileUpTo(...args)
+            return Deferred.succeed(hold.reached, undefined).pipe(
+              Effect.andThen(Deferred.await(hold.release)),
+              Effect.andThen(files.readFileUpTo(...args)),
+            )
+          }),
+      },
+    )
+    expect(result).toEqual({ trusted: false, hash: result.hash })
+    expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
+  })
+
+  it("asks again in every saved session once the trust is forgotten, though the caller of an opening goes meanwhile", async () => {
+    const on = machine()
+    // Holds the settings read that the opening session's trust starts with.
+    const gate: { hold?: Hold; opening?: Effect.Effect<boolean> } = {}
+    const settings = Layer.effect(
+      SettingsStore,
+      Effect.map(SettingsStore, (store) => ({
+        ...store,
+        get: Effect.gen(function* () {
+          const hold = gate.hold
+          if (hold !== undefined && (yield* gate.opening!)) {
+            delete gate.hold
+            yield* Deferred.succeed(hold.reached, undefined)
+            yield* Deferred.await(hold.release)
+          }
+          return yield* store.get
+        }),
+      })),
+    ).pipe(Layer.provide(testSettingsStore({ agentAccess: true })))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        yield* trust(session, true)
+        const hold = makeHold()
+        gate.opening = Effect.map(engine.listSessions, (sessions) => sessions.length === 2)
+        gate.hold = hold
+        const now = { startImmediately: true }
+        const opening = yield* Effect.forkChild(open, now)
+        yield* Deferred.await(hold.reached)
+        yield* engine.forgetTrust({ session })
+        const gone = yield* Effect.forkChild(Fiber.interrupt(opening), now)
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(gone)
+      }),
+      "person",
+      undefined,
+      settings,
+    )
+    expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
+  })
+
+  it("starts a sign-in's look for a trust whose caller goes while it is saved", async () => {
+    const on = machine()
+    on.files[RUNBOOK] = '<CloudLogin id="login" detect={false} />\n'
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        const hold = makeHold()
+        on.database.holding.set("putSession", hold)
+        const now = { startImmediately: true }
+        const trusting = yield* Effect.forkChild(trust(session), now)
+        yield* Deferred.await(hold.reached)
+        const gone = yield* Effect.forkChild(Fiber.interrupt(trusting), now)
+        on.database.holding.delete("putSession")
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(gone)
+        yield* settle
+        const view = yield* engine.getBlock({ session, block: blockId("login") })
+        return asCredential(view).credential?._tag
+      }),
+    )
+    expect(result).not.toBe("Detecting")
+    expect(on.calls.length).toBeGreaterThan(0)
+  })
+
+  it("says in every open session that a trust is remembered, though the caller goes meanwhile", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const sessions = [(yield* open).session, (yield* open).session, (yield* open).session]
+        const [first, second] = sessions
+        for (const session of sessions) yield* trust(session)
+        const hold = makeHold()
+        on.database.holding.set("putSession", hold)
+        const now = { startImmediately: true }
+        const saving = yield* Effect.forkChild(
+          engine.renameSession({ session: second!, name: sessionName("renamed") }),
+          now,
+        )
+        yield* Deferred.await(hold.reached)
+        on.database.holding.delete("putSession")
+        const remembering = yield* Effect.forkChild(trust(first!, true), now)
+        yield* settle
+        const gone = yield* Effect.forkChild(Fiber.interrupt(remembering), now)
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(gone)
+        yield* Fiber.join(saving)
+        return yield* Effect.forEach(sessions, trustOf)
+      }),
+    )
+    expect(result.map((shown) => shown.trusted && shown.remembered)).toEqual([true, true, true])
   })
 
   it("comes back trusted when the person trusted the session again after the runbook's trust was forgotten", async () => {
