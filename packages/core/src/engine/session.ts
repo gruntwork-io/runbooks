@@ -27,7 +27,6 @@ import {
 } from "effect"
 import type {
   BlockId,
-  BlockOutputs,
   Choice,
   FormOutputDecls,
   GitCredentialRef,
@@ -41,7 +40,6 @@ import type {
   RepositoryRef,
   RootedPath,
   Roots,
-  RunbookFiles,
   RunbookFolder,
   RunbookPath,
   RunbookTexts,
@@ -99,7 +97,6 @@ import {
   finishesSessionWith,
   type Outcome,
 } from "@runbooks/blocks-core/status"
-import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import { CredentialAction, targetText } from "../credential/lifecycle.ts"
 import { type HeldRequest, maskRequest, revealRequest } from "../credential/heldRequest.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
@@ -136,7 +133,6 @@ import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
-import { refusedName } from "../document/writtenNames.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
 import { tickedItemsIn, tickedTree } from "../document/ticks.ts"
 import { nearest } from "../document/nearest.ts"
@@ -257,7 +253,6 @@ import {
   hasPrefill,
   keptValues,
   reloadedValues,
-  readByForm,
   sameEntered,
   linkedFieldsOf,
   isReadOnly,
@@ -290,6 +285,7 @@ import { makeFormReads } from "./sessionReads/forms.ts"
 import { makeInputReads } from "./sessionReads/inputs.ts"
 import { makeOutputReads, outputsOfRun } from "./sessionReads/outputs.ts"
 import { makePass, NONE_SUPPOSED } from "./sessionReads/pass.ts"
+import { makeRunReads, NO_FILES } from "./sessionReads/runReads.ts"
 import { makeSignInReads } from "./sessionReads/signIns.ts"
 import { makeStatusReads } from "./sessionReads/status.ts"
 import { makeSuggestions } from "./suggestions.ts"
@@ -326,7 +322,7 @@ import {
   versioned,
   type Versioned,
 } from "./nextRun.ts"
-import { type Held, hold, redacted, reveal, shownValue, visible } from "./held.ts"
+import { type Held, hold, reveal, shownValue, visible } from "./held.ts"
 import type { Linked, LinkLookup, ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
@@ -878,9 +874,6 @@ const decodeRunId = Schema.decodeSync(RunId)
 
 const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
 const sameWarnings = Schema.toEquivalence(Schema.Array(ConfigWarning))
-
-const NO_FILES: RunbookTexts = new Map()
-const NO_FILE_BYTES: RunbookFiles = new Map()
 
 export const runbookFolderOf = (
   read: RunbookFolderRead | undefined,
@@ -2550,13 +2543,6 @@ const sameForm: SameForm = (now, then) => now === then
 const sameFormEntered: SameForm = (now, then) =>
   now === then || (now !== undefined && then !== undefined && sameEntered(now, then))
 
-interface WalkedReads {
-  readonly places: ReadonlySet<number>
-  readonly sources: ReadonlySet<number>
-  /** The output names read of each block, by this one and by the forms it reads through. */
-  readonly names: ReadonlyMap<number, ReadonlySet<string>>
-}
-
 export interface Upstream {
   readonly credential: CredentialState | undefined
   readonly roleIds: Readonly<Record<string, string>>
@@ -3462,34 +3448,6 @@ const openSession = Effect.fnUntraced(function* (
         : Effect.void
     })
 
-  const formsReadThrough = (slot: Slot): ReadonlySet<BlockId> => {
-    const conditions = [slot.index, ...(runbook().enclosing.get(slot.index) ?? [])].flatMap(
-      (index) => {
-        const node = runbook().document.blocks[index]
-        const named = node === undefined ? undefined : conditionOf(node)?.block
-        const at = named === undefined ? undefined : runbook().blockIndices.get(named)
-        return at === undefined ? [] : [at]
-      },
-    )
-    const reached = new Set([slot.index, ...conditions])
-    for (const index of reached) {
-      if (index !== slot.index && ifClass(runbook().document.blocks[index], "task") !== undefined)
-        continue
-      const from = runbook().slotAt.get(index)
-      if (from !== undefined) {
-        const { places, sources } = walkReads(from)
-        for (const read of [...places, ...sources]) reached.add(read)
-      }
-      for (const edge of runbook().document.edges) if (edge.from === index) reached.add(edge.to)
-    }
-    return new Set(
-      Array.from(reached).flatMap((index) => {
-        const block = runbook().document.blocks[index]?.id
-        return block === undefined ? [] : [block]
-      }),
-    )
-  }
-
   const supposedSubmitted = (submits: ReadonlyArray<WaitingRun>): ReadonlyMap<number, BlockForm> =>
     new Map(
       submits.flatMap(({ block, origin, values }) => {
@@ -3644,16 +3602,6 @@ const openSession = Effect.fnUntraced(function* (
           )
         : Effect.succeed(found.length > 0)
     })
-
-  const repositoryRunOf = (slot: Slot): Run | undefined => {
-    const wait = slot.waits.find(({ blocker }) => blocker.capability === "repository")
-    return wait === undefined ? undefined : runAt(wait.target)
-  }
-
-  const repositoryFor = (slot: Slot): Option.Option<RepositoryRef> => {
-    const state = repositoryRunOf(slot)?.state
-    return state?._tag === "Done" ? state.repository : Option.none()
-  }
 
   const showingOf = (
     node: BlockNode,
@@ -3913,42 +3861,6 @@ const openSession = Effect.fnUntraced(function* (
     return typeof read === "string" || trimLikeRust(text) === ""
       ? { waitsFor: namedAs(reference) }
       : hold(read.sensitive, text)
-  }
-
-  const anySensitive = (slot: Slot, read: ReturnType<typeof referenceReaderOf>): boolean =>
-    [...slot.reads, slot].some(({ index }) =>
-      (readFormAt(index) ?? []).some(
-        ({ field }) => read({ _tag: "Input", path: [field.name] }, false).sensitive,
-      ),
-    ) ||
-    runbook().slots.some((target) =>
-      [
-        ...Object.keys(declaredOutputsOf(target)),
-        ...Object.keys(target.formOutputs),
-        ...(outputsPublished(target)?.keys() ?? []),
-      ].some((key) => read({ _tag: "Output", block: target.id, key }, false).sensitive),
-    ) ||
-    [...slot.envOutputs].some(([block, keys]) =>
-      [...keys].some((key) => read({ _tag: "Output", block, key }, false).sensitive),
-    )
-
-  const sensitiveNameRefusal = (
-    slot: Slot,
-    block: TaskOf<AnyBlock>,
-    props: unknown,
-    reads: TaskReads,
-  ): TaskFailed | undefined => {
-    const read = referenceReaderOf(slot)
-    const refused = refusedName(
-      block.writtenNames?.(props, reads.files) ?? Result.succeed([]),
-      (named) =>
-        read(named._tag === "Input" ? { _tag: "Input", path: [named.name] } : named, false)
-          .sensitive,
-      () => anySensitive(slot, read),
-    )
-    return refused === undefined
-      ? undefined
-      : new TaskFailed({ message: withoutSensitiveValues(refused.message, reads) })
   }
 
   const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {
@@ -4215,53 +4127,6 @@ const openSession = Effect.fnUntraced(function* (
     })
     movedPlaces.clear()
     return changes
-  }
-
-  const readsFor = (slot: Slot): TaskReads => {
-    const reader = referenceReaderOf(slot)
-    const { values: held, pending } = formValuesOf(slot.node)
-    const values: TaskValues = new Map(
-      Array.from(held, ([name, value]) => [name, redacted(value)] as const),
-    )
-    const outputs: BlockOutputs = new Map(
-      slot.readsOutputs.flatMap((read) => {
-        const target = runbook().slotAt.get(read.index)
-        const given = target === undefined ? undefined : outputsPublished(target)
-        const named = new Map(
-          Array.from(given ?? [])
-            .filter(([key]) => read.keys.has(key))
-            .map(([key, value]) => [key, redacted(value)]),
-        )
-        for (const key of read.keys) {
-          const entered = enteredOf(slot, read.id, key)
-          if (entered !== undefined) named.set(key, redacted(entered))
-        }
-        return given === undefined && named.size === 0 ? [] : [[read.id, named] as const]
-      }),
-    )
-    return {
-      values,
-      notDone: pending,
-      outputs,
-      sensitive: {
-        values: new Set(
-          Array.from(held).flatMap(([name, value]) => (value.sensitive ? [name] : [])),
-        ),
-        outputs: new Map(
-          Array.from(outputs, ([block, keys]) => [
-            block,
-            new Set(
-              Array.from(keys.keys()).filter(
-                (key) => reader({ _tag: "Output", block, key }, false).sensitive,
-              ),
-            ),
-          ]),
-        ),
-      },
-      files: runbook().texts.get(slot.index) ?? NO_FILES,
-      fileBytes: runbook().fileBytes.get(slot.index) ?? NO_FILE_BYTES,
-      runbookFolder: runbook().copy.folder,
-    }
   }
 
   const readsKeyOf = (slot: Slot): string => {
@@ -5469,6 +5334,28 @@ const openSession = Effect.fnUntraced(function* (
     unsubmittedHolding,
     blockersOf,
   })
+  const {
+    repositoryRunOf,
+    repositoryFor,
+    readsFor,
+    walkReads,
+    readsOf,
+    upstreamOf,
+    formsReadThrough,
+    sensitiveNameRefusal,
+  } = makeRunReads({
+    runbook,
+    runAt,
+    credentials,
+    readFormAt,
+    valueSourcesOf,
+    formValuesOf,
+    outputsPublished,
+    enteredOf,
+    referenceReaderOf,
+    declaredOutputsOf,
+    conditionOf,
+  })
 
   const saving = yield* makeSaving({
     rows: ROWS,
@@ -5573,67 +5460,6 @@ const openSession = Effect.fnUntraced(function* (
         )
       })
     })
-
-  const walkReads = (slot: Slot): WalkedReads => {
-    const isForm = (index: number) =>
-      ifClass(runbook().document.blocks[index], "form") !== undefined
-    const places = new Set([
-      ...valueSourcesOf(slot.node),
-      ...slot.readsOutputs.map((from) => from.index).filter(isForm),
-    ])
-    const sources = new Set<number>()
-    const names = new Map<number, Set<string>>()
-    const named = (index: number, keys: ReadonlySet<string>) =>
-      names.set(index, new Set([...(names.get(index) ?? []), ...keys]))
-    for (const place of places) {
-      for (const { index, keys } of runbook().slotAt.get(place)?.readsOutputs ?? [])
-        named(index, keys)
-      const node = runbook().document.blocks[place]
-      if (node !== undefined)
-        for (const from of inputsReadBy(node, runbook().blockIndices)) places.add(from.index)
-      const form = readFormAt(place)
-      if (form === undefined) continue
-      for (const [block, keys] of readByForm(form)) {
-        const index = runbook().blockIndices.get(block)
-        if (index === undefined) continue
-        named(index, keys)
-        ;(isForm(index) ? places : sources).add(index)
-      }
-    }
-    return { places, sources, names }
-  }
-
-  const readsOf = (
-    slot: Slot,
-    { places, sources } = walkReads(slot),
-  ): ReadonlyArray<ReadSource> => {
-    return [
-      ...Array.from(places, (index) => readFormAt(index)),
-      ...Array.from(sources, (index) =>
-        runbook().credentialSlotAt.has(index)
-          ? credentials.stateOf(index)
-          : outputsOfRun(runAt(index)),
-      ),
-    ]
-  }
-
-  const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
-    const indices = new Set<number>()
-    for (const { id: block } of slot.node.shared.envFrom ?? []) {
-      const from = runbook().slots.find((candidate) => candidate.id === block)
-      if (from !== undefined) indices.add(from.index)
-    }
-    for (const { index } of slot.readsOutputs) indices.add(index)
-    for (const { target, blocker } of slot.waits)
-      if (blocker.capability === "git-credential") indices.add(target)
-    return Array.from(indices, (index) => ({
-      credential: runbook().credentialSlotAt.has(index) ? credentials.stateOf(index) : undefined,
-      roleIds: runbook().credentialSlotAt.has(index)
-        ? Object.fromEntries(credentials.roleEnv(index))
-        : {},
-      form: readFormAt(index),
-    }))
-  }
 
   const approvalWaits = (approval: ApprovalId): boolean =>
     Array.from(waitingRuns).some(
