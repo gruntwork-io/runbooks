@@ -29,11 +29,13 @@ function withoutCredentials(url: string): string {
   return parsed.toString()
 }
 
-/** git reads what is taken out, so an address refused with it stays refused without it. */
+/** git reads what is taken out, so what is left is shown only when it reads as the same host and path. */
 export function stripUrlCredentials(url: string): string {
   const shown = withoutCredentials(url)
-  const refused = parseGitRemoteUrl(url) === undefined && parseGitRemoteUrl(shown) !== undefined
-  return refused ? "[REDACTED]" : shown
+  const read = parseGitRemoteUrl(shown)
+  if (read === undefined) return shown
+  const written = parseGitRemoteUrl(url)
+  return written?.host === read.host && written.path === read.path ? shown : "[REDACTED]"
 }
 
 export function isHttpRemoteUrl(url: string): boolean {

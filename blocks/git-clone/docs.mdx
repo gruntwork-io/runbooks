@@ -249,7 +249,7 @@ The block always gives `clone_path`, `repo_owner` and `repo_name`, each empty wh
 | Output | Value |
 |--------|-------|
 | `clone_path` | The repository's folder, an absolute path. |
-| `repo_owner` | The owner, group or namespace in the URL, such as `acme` or `group/sub`. For a local checkout, from its `origin` remote, or its first remote when it has no `origin`. Empty when there is no remote, or the URL names no owner. |
+| `repo_owner` | The owner, group or namespace in the URL, such as `acme` or `group/sub`. For a local checkout, from its `origin` remote, or its first remote when it has no `origin`. Empty when there is no remote, when git hands its URL to a helper program, or when the URL names no owner. |
 | `repo_name` | The repository's name, such as `infra`, read the same way. |
 | `org_id` | GitHub's numeric ID of the repository's owner, an organization or a user, such as `12345678`. It doesn't change when the owner is renamed. Absent when the block couldn't ask GitHub. |
 | `repo_id` | GitHub's numeric ID of the repository, such as `87654321`. It doesn't change when the repository is renamed or transferred. Absent when `org_id` is. |

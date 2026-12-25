@@ -3198,11 +3198,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
       `ssh://git:${TOKEN}@github.com/acme/infra.git\n@[evil.example]/y`,
       "ssh://git@github.com/acme/infra.git@[evil.example]/y",
     ],
-    [
-      "nothing, beside a password and a query",
-      `https://x-access-token:${TOKEN}@github.com/acme/infra.git?x`,
-      "https://github.com/acme/infra.git",
-    ],
   ])(
     "gives no readable origin where git reads more than it shows: %s",
     async (_, origin, shown) => {
@@ -3220,6 +3215,29 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     },
     30_000,
   )
+
+  it("gives an origin with a password and a query without either", async () => {
+    const work = fs.mkdtempSync(path.join(root, "query-"))
+    git(root, "clone", path.join(root, "server", "repo.git"), work)
+    git(
+      work,
+      "remote",
+      "set-url",
+      "origin",
+      `https://x-access-token:${TOKEN}@github.com/acme/infra.git?x`,
+    )
+
+    const [info, remoteUrl] = await Effect.runPromise(
+      Effect.flatMap(GitClient, (g) => Effect.all([g.getInfo(work), g.getRemoteUrl(work)])).pipe(
+        Effect.provide(layer),
+      ),
+    )
+
+    expect([info.remoteUrl, remoteUrl]).toEqual([
+      "https://github.com/acme/infra.git",
+      "https://github.com/acme/infra.git",
+    ])
+  }, 30_000)
 
   it("strips a token embedded in the origin URL from getInfo and getRemoteUrl", async () => {
     const work = path.join(root, "polluted")

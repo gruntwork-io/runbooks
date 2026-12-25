@@ -591,10 +591,10 @@ function makeGitClient(deps: Deps): GitClientShape {
   return {
     cloneSimple: (url: string, dest: string, options?: CloneOptions) =>
       Effect.gen(function* () {
-        const sshEnv = yield* repoEnv(
-          deps,
-          path.dirname(path.resolve(options?.repoPath ?? "", dest)),
-        )
+        const into = path.resolve(options?.repoPath ?? "", dest)
+        // git clones a folder of the address's name before the address.
+        const from = path.dirname(into)
+        const sshEnv = yield* repoEnv(deps, from)
         const env = withGitHttpAuth(sshEnv, url, options?.token, options?.username)
         const ref = options?.ref
         // git clone --branch takes only a branch or tag name: a commit is checked out after.
@@ -603,8 +603,8 @@ function makeGitClient(deps: Deps): GitClientShape {
         const cloneArgs = ["clone", "--progress"]
         if (commit) cloneArgs.push("--no-checkout")
         if (ref && !commit) cloneArgs.push("--branch", ref)
-        cloneArgs.push("--", url, dest)
-        yield* runGit(deps, cloneArgs, options?.repoPath ?? ".", undefined, env, REMOTE)
+        cloneArgs.push("--", url, into)
+        yield* runGit(deps, cloneArgs, from, undefined, env, REMOTE)
 
         let rev = "HEAD"
         if (commit) {
@@ -660,7 +660,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         Effect.provideService(FileSystem, deps.files),
       ),
 
-    start: (args, env) => deps.git.spawn(args, { env }),
+    start: (args, env, cwd) => deps.git.spawn(args, { env, ...(cwd === undefined ? {} : { cwd }) }),
 
     listRemoteRefs: (url: string, auth?: RemoteAuth) =>
       Effect.gen(function* () {

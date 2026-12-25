@@ -115,6 +115,7 @@ export interface GitClientShape {
   readonly start: (
     args: ReadonlyArray<string>,
     env: GitEnvironment,
+    cwd?: string,
   ) => Effect.Effect<SpawnedProcess, GitError | SpawnError, Scope.Scope>
   readonly listRemoteRefs: (
     url: string,

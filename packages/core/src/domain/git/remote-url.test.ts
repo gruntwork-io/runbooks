@@ -100,6 +100,13 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
   ],
   ["[git@GitLab.Corp:2222]:platform/infra.git", { hostname: "gitlab.corp" }],
   ["[git@::1]:o/r.git", { user: "git", hostname: "[::1]", port: undefined, path: "o/r.git" }],
+  ["ssh://git@ssh.github.com:443/o/r.git", { host: "ssh.github.com:443" }],
+  ["ssh://git@host.example.com:/o/r.git", { port: undefined, host: "host.example.com" }],
+  ["https://git.example.com/gitlab/group/p.git", { path: "/gitlab/group/p.git" }],
+  ["https://bücher.example/o/r.git", { host: "xn--bcher-kva.example" }],
+  ["git@bücher.example:o/r.git", { host: "bücher.example" }],
+  ["https://me:p%40ss@github.com/o/r.git", { host: "github.com" }],
+  ["HTTPS://github.com/o/r.git", { scheme: "https", host: "github.com" }],
 ]
 
 const REJECTS: Array<[string, string]> = [
@@ -152,6 +159,26 @@ const REJECTS: Array<[string, string]> = [
   ["ssh://evil.example%2F@github.com/o/r.git", "a second host"],
   ["git+ssh://git:x%2f@github.com/o/r.git", "an escape in the user"],
   ["https://", "no host"],
+  ["https:/github.com/o/r.git", "one slash"],
+  ["https:github.com/o/r.git", "no slash"],
+  ["HTTP:/github.com/o/r.git", "one slash"],
+  ["ssh://git@evil.example%2f.github.com/o/r.git", "an escape in the host"],
+  ["ssh://git@github.com%40evil.example/o/r.git", "an escape in the host"],
+  ["https://git%68ub.com/o/r.git", "an escape in the host"],
+  ["git@ｇithub.com:o/r.git", "a full-width letter"],
+  ["ssh://git@ｇithub.com/o/r.git", "a full-width letter"],
+  ["https://ｇithub.com/o/r.git", "a full-width letter"],
+  ["https://git\u00adhub.com/o/r.git", "a soft hyphen"],
+  ["https://github。com/o/r.git", "an ideographic full stop"],
+  ["ssh://github.com#@evil.example/o/r.git", "a # before the path"],
+  ["ssh://github.com?@evil.example/o/r.git", "a ? before the path"],
+  ["git://github.com#/o/r.git", "a # before the path"],
+  ["s3://gitlab.com/acme/infra.git", "a scheme git hands to a program"],
+  ["9x://github.com/o/r", "a scheme git hands to a program"],
+  ["SSH://git@github.com/o/r.git", "a scheme git hands to a program"],
+  ["9x::github.com/o/r", "a remote helper"],
+  ["https://ü\u00adx.example/o/r.git", "a soft hyphen"],
+  ["https://üｇ.example/o/r.git", "a full-width letter"],
 ]
 
 describe("parseGitRemoteUrl", () => {
@@ -214,6 +241,11 @@ describe("gitRemoteWebHost", () => {
     "git@ho%st:g/p.git",
     "git@exa#mple.com:g/p.git",
     "git@a?b:g/p.git",
+    "https://github.com\\@evil.example/o/r.git",
+    "https://github.com\\x@evil.example/o/r.git",
+    "https:/github.com/o/r.git",
+    "git@git\u00adhub.com:o/r.git",
+    "git@github。com:o/r.git",
   ])("is undefined for %j", (raw) => {
     expect(gitRemoteWebHost(raw)).toBeUndefined()
   })

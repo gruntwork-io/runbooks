@@ -261,7 +261,9 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         return world.pushError === undefined ? answer([]) : answer([], 1, world.pushError)
       const origin = cwd === undefined ? undefined : clonedFrom.get(cwd)
       if (args[0] === "remote" && args[1] === "get-url" && origin !== undefined)
-        return answer(args.includes("--push") ? (world.reaches?.push ?? [origin]) : [origin])
+        return answer(
+          args.includes("--push") ? (world.reaches?.push ?? [origin]) : origin.split("\n"),
+        )
       if (args[0] === "ls-files" && world.checkouts?.[fromWorking(cwd ?? "")]?.index !== undefined)
         return answer([], 128, ["error: bad signature 0x00000000", "fatal: index file corrupt"])
       const gitlinks = world.checkouts?.[fromWorking(cwd ?? "")]?.gitlinks
@@ -359,15 +361,15 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         return answer(found, found.length === 0 ? 1 : 0)
       }
       if (rest === "remote") return answer(Object.keys(repo.remotes ?? {}))
-      if (rest === "config --local --get-regexp ^remote\\..*\\.url$") {
-        const stored = Object.entries(repo.remotes ?? {}).map(
-          ([name, url]) => `remote.${name}.url ${url}`,
-        )
-        return answer(stored, stored.length === 0 ? 1 : 0)
+      if (rest === "config --local -z --get-regexp ^remote\\..*\\.url$") {
+        const stored = Object.entries(repo.remotes ?? {})
+          .map(([name, url]) => `remote.${name}.url\n${url}\0`)
+          .join("")
+        return answer(stored.split("\n"), stored === "" ? 1 : 0)
       }
       if (
         repo.real !== undefined &&
-        (rest.startsWith("remote get-url ") || rest.startsWith("config --local --get-regexp "))
+        (rest.startsWith("remote get-url ") || /^config --local (-z )?--get-regexp /.test(rest))
       ) {
         const real = spawnSync(REAL_GIT, ["-C", repo.real, ...args.slice(2)], {
           encoding: "utf8",
@@ -387,7 +389,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         const reaches = clone === undefined ? checkout?.reaches : world.reaches
         if (url === undefined) return answer([], 2, [`error: No such remote '${named}'`])
         return named !== "origin" || reaches === undefined
-          ? answer([url])
+          ? answer(url.split("\n"))
           : answer(pushes === undefined ? [reaches.fetch ?? url] : (reaches.push ?? [url]))
       }
       return answer([], 0)
@@ -1263,6 +1265,19 @@ describe("a clone", () => {
     )
   })
 
+  it("starts git clone in the empty folder it clones into, not where a folder may have the address's name", async () => {
+    const [clone, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          return [s.spawns.find((g) => g.args[0] === "clone"), s.working] as const
+        }),
+      REMOTE,
+    )
+    expect(clone?.cwd).toBe(`${working}/infra`)
+  })
+
   it("finds, for its done view, how many files the clone checked out, and its folder, in the working folder too", async () => {
     const [found, working] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="repos/infra" />`,
@@ -1394,6 +1409,20 @@ describe("a clone", () => {
       [{ gitUrl: "h" }, "isn't a git URL Runbooks clones"],
       [{ gitUrl: "not a url" }, "isn't a git URL Runbooks clones"],
       [{ gitUrl: "git@github.com:acme" }, "isn't a git URL Runbooks clones"],
+      [{ gitUrl: "https:/github.com/acme/infra.git" }, "isn't a git URL Runbooks clones"],
+      [
+        { gitUrl: "https://github.com\\x@evil.example/acme/infra.git" },
+        "isn't a git URL Runbooks clones",
+      ],
+      [
+        { gitUrl: "ssh://git@github.com%40evil.example/acme/infra.git" },
+        "isn't a git URL Runbooks clones",
+      ],
+      [{ gitUrl: "git@ｇithub.com:acme/infra.git" }, "isn't a git URL Runbooks clones"],
+      [
+        { gitUrl: "ssh://github.com#@evil.example/acme/infra.git" },
+        "isn't a git URL Runbooks clones",
+      ],
       [
         { gitUrl: REPO_URL, ref: "--upload-pack=touch" },
         `The ref "--upload-pack=touch" can't start with "-"`,
@@ -2041,6 +2070,7 @@ describe("a clone", () => {
       `${working}/infra`,
       "config",
       "--local",
+      "-z",
       "--get-regexp",
       "^remote\\..*\\.url$",
     ])
@@ -2092,6 +2122,10 @@ describe("a clone", () => {
       [
         { remotes: { origin: "git@github.com:someone/infra.git" } },
         "isn't a checkout of https://github.com/acme/infra.git: its remote is git@github.com:someone/infra.git.",
+      ],
+      [
+        { remotes: { origin: "https://github.com/acme/infra.git\n@[evil.example]/y" } },
+        "isn't a checkout of https://github.com/acme/infra.git: its remote is",
       ],
       [
         { remotes: { origin: "https://gitlab.com/acme/infra.git", up: "../infra.git" } },
@@ -3481,6 +3515,29 @@ describe("a local checkout", () => {
     ])
     expect(JSON.stringify([ended, outputs, log])).not.toContain(TOKEN)
   })
+
+  it.each(["origin", "fork"])(
+    "reads no owner or name where the address of %s has two lines",
+    async (remote) => {
+      const outputs = await withSession(
+        LOCAL,
+        (s) =>
+          Effect.gen(function* () {
+            yield* made(s)
+            yield* s.run("c")
+            return yield* s.outputs("c")
+          }),
+        {
+          checkouts: {
+            "infra-live": {
+              remotes: { [remote]: "git@github.com:acme/live.git\n@[evil.example]:x" },
+            },
+          },
+        },
+      )
+      expect(outputs).toMatchObject({ repo_owner: { value: "" }, repo_name: { value: "" } })
+    },
+  )
 
   it("reads git's version past a flood of warnings on standard error", async () => {
     const ended = await withSession(

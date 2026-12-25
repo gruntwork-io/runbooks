@@ -1718,6 +1718,29 @@ describe("GitPullRequest's run", () => {
   })
 
   it.each([
+    ["a second line", "github", "ssh://git@github.com/acme/infra.git\n@[evil.example]/y"],
+    ["a line break", "github", "git@github.com:acme/infra.git\n@[evil.example]:x"],
+    ["a second host on a short address", "github", "github.com:acme/infra.git#@[evil.example]:x"],
+    ["an escape in the user", "github", "ssh://evil.example:%2f@github.com/acme/infra.git"],
+    ["a backslash", "github", "https://github.com\\x@evil.example/../acme/infra.git?a"],
+    ["a backslash", "gitlab", "https://gitlab.com\\x@evil.example/acme/infra.git"],
+    ["one slash", "github", "https:/github.com/acme/infra.git?a"],
+    ["one slash", "gitlab", "https:/gitlab.com/acme/infra.git"],
+    ["a full-width letter", "github", "git@ｇithub.com:acme/infra.git"],
+    ["an escape in the host", "github", "ssh://git@github.com%40evil.example/acme/infra.git"],
+    ["a scheme git hands to a program", "gitlab", "s3://gitlab.com/acme/infra.git"],
+  ])("pushes nothing to an origin with %s, for %s: %j", async (_, provider, origin) => {
+    const credential = { provider, host: `${provider}.com`, token: GITHUB }
+    const result = await run(
+      {},
+      { repo: { ...github(), remote: await originAsRead(origin) } },
+      { credential },
+    )
+    expect([...result.pushes, ...result.opened]).toEqual([])
+    expect(result.failure).toContain("couldn't tell which host this repository's origin is on")
+  })
+
+  it.each([
     "https://me:hunter2hunter2/word@github.com/acme/infra.git",
     "ssh://[evil.example]/@github.com/acme/infra.git",
   ])("pushes nothing to %s, an origin the URL parser refuses and git reads", async (origin) => {

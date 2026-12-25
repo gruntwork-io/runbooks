@@ -91,10 +91,22 @@ describe("stripUrlCredentials", () => {
     "ssh://git@github.com/o/r.git#x@[evil.example]/y",
     "github.com:o/r.git?@[evil.example]:y",
     "ssh://git@github.com/o/r.git?x\n@[evil.example]/y",
+    "ssh://evil.example:%2f@github.com/o/r.git",
   ])("gives nothing to read for %j, whose host is hidden in what it takes out", (url) => {
     expect(parseGitRemoteUrl(url)).toBeUndefined()
     expect(stripUrlCredentials(url)).toBe("[REDACTED]")
     expect(parseGitRemoteUrl("[REDACTED]")).toBeUndefined()
+  })
+
+  it.each([
+    ["one slash", "https:/me@github.com/o/r.git"],
+    ["no slash", "https:me@github.com/o/r.git"],
+    ["one slash and a query", "https:/github.com/o/r.git?a"],
+    ["a password and another scheme's one slash", "ftp:/me:pw@github.com/o/r.git"],
+    ["a fragment on a short address", "github.com:o/r.git#x"],
+    ["a query on a short address", "github.com:o/r.git?x"],
+  ])("shows nothing that reads as another host or path: %s", (_, url) => {
+    expect(stripUrlCredentials(url)).toBe("[REDACTED]")
   })
 
   it("returns a credential-free http(s) URL exactly as given", () => {

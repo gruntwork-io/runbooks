@@ -39,6 +39,18 @@ describe("a repository's name", () => {
     expect(repositoryName(FOLDER, remote)).toEqual({ label })
   })
 
+  it.each([
+    ["a port that is no number", "[git@github.com:x]:acme/infra.git"],
+    ["a backslash", "https://github.com\\x@evil.example/acme/infra.git"],
+    ["a second host in the path", "ssh://git@github.com/x@[evil.example]/../acme/infra.git"],
+    ["a full-width letter", "git@ｇithub.com:acme/infra.git"],
+    ["an escape in the host", "ssh://git@github.com%2f.example/acme/infra.git"],
+    ["one slash", "https:/github.com/acme/infra.git"],
+    ["a scheme git hands to a program", "s3://github.com/acme/infra.git"],
+  ])("has no link where git may not reach the host it reads: %s", (_, remote) => {
+    expect(repositoryName(FOLDER, remote)).not.toHaveProperty("href")
+  })
+
   it("is its folder's last part with no origin, or one that names no repository", () => {
     expect(repositoryName(FOLDER, undefined)).toEqual({ label: "infra" })
     expect(repositoryName(FOLDER, "https://github.com/")).toEqual({ label: "infra" })
