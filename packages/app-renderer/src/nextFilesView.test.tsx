@@ -16,15 +16,10 @@ import { makeEngineClient } from "./engine.ts"
 import { fails, fakeMain } from "./fakeMain.ts"
 import { FilesRevealContext, type Reveal, type RevealStore } from "./files/reveal.ts"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 import { makeLiveStore } from "./live.ts"
 import { NO_NEXT_FILES, type NextFilesShown, type NextFilesStore } from "./nextFiles.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
-import { makeTrustingStore } from "./trust.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 
@@ -128,38 +123,16 @@ const following = (
     blocks: new Map([[view.block, view]]),
     shown: new Map([[0, { index: 0, ...(nextFiles === undefined ? {} : { nextFiles }) }]]),
   })
-  return {
+  return fakeFollowing({
     live,
     settings: makeSettingsStore(settings),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
     nextFiles: store,
     act: (_block, request) =>
       Effect.sync(() => {
         asked.push(request)
         return undefined
       }),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  })
 }
 
 const revealsInto = (asked: Reveal[]): RevealStore => ({

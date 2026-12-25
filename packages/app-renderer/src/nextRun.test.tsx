@@ -12,17 +12,11 @@ import {
 } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NO_SCRIPT_FILES, type ScriptFilesShown, type ScriptFilesStore } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
-import { makeSettingsStore } from "./settings.ts"
+import type { ScriptFilesShown, ScriptFilesStore } from "./scriptFiles.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { copyFired } from "./test-utils/copy.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
-import { makeTrustingStore } from "./trust.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -106,35 +100,7 @@ const following = (
     blocks: new Map(views.map((one) => [one.block, one])),
     shown: new Map(shown.map((one) => [one.index, one])),
   })
-  return {
-    live,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-    ...rest,
-  }
+  return { ...fakeFollowing(rest), live }
 }
 
 const pageOf = (blocks: ReadonlyArray<DocumentBlock>) => (

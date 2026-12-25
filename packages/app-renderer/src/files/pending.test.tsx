@@ -9,18 +9,12 @@ import {
   Settings,
 } from "@runbooks/core/protocol"
 import { type Following, FollowingContext } from "../following.ts"
-import { makeNotKeptStore } from "../hidden.ts"
 import { makeLiveStore } from "../live.ts"
-import { NO_NEXT_FILES } from "../nextFiles.ts"
-import { makeReloadingStore } from "../reload.ts"
-import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
-import { NOTHING_PRESSED } from "../pressed.ts"
 import { makeSettingsStore } from "../settings.ts"
+import { fakeFollowing } from "../test-utils/fakeFollowing.ts"
 import { installDom } from "../testDom.ts"
 import { partIn, partsIn } from "../test-utils/parts.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
-import { makeTrustingStore } from "../trust.ts"
 import { PendingContext } from "./pendingStore.ts"
 import type { PendingGroup } from "./pendingText.ts"
 
@@ -102,38 +96,15 @@ const following = (
     shown: new Map(),
     ...(instructionMode === undefined ? {} : { instructionMode }),
   })
-  return {
+  return fakeFollowing({
     live,
     settings: makeSettingsStore({ ...SETTINGS, ...settings }),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    nextFiles: NO_NEXT_FILES,
     act: (_block, request) =>
       Effect.sync(() => {
         asked.push(request)
         return answer(request)
       }),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  })
 }
 
 const draw = (

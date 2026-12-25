@@ -10,17 +10,9 @@ import {
   type ShownView,
   TrustState,
 } from "@runbooks/core/protocol"
-import type { Following } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
-import { makeSettingsStore } from "./settings.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
-import { makeTrustingStore } from "./trust.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 
@@ -171,34 +163,7 @@ function page(
 ) {
   const live = makeLiveStore()
   live.set({ blocks, document, shown })
-  const following: Following = {
-    live,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  const following = fakeFollowing({ live })
   render(
     <WindowCommandsContext value={makeWindowCommands(ENGINE, [])}>
       <FollowingContext value={following}>

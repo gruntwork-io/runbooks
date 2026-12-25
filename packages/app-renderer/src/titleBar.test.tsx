@@ -11,18 +11,12 @@ import {
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { makeEngineClient } from "./engine.ts"
 import { fails, fakeMain, type FakeMain } from "./fakeMain.ts"
-import { type Following, FollowingContext } from "./following.ts"
+import { FollowingContext } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { makeSessionFolderStore } from "./sessionFolder.ts"
-import { makeSettingsStore } from "./settings.ts"
-import { makeTrustingStore } from "./trust.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { installClipboard, installDom } from "./testDom.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -98,34 +92,7 @@ const barOf = async (
   store.set({ blocks: new Map(), ...live })
   const sessionFolder = makeSessionFolderStore()
   if (folder !== null) sessionFolder.set(folder)
-  const following: Following = {
-    live: store,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  const following = fakeFollowing({ live: store, sessionFolder })
   const engine = await clientOf(main)
   const commands = makeWindowCommands(
     engine,

@@ -4,17 +4,9 @@ import type { View } from "@runbooks/blocks/viewMap"
 import { BlockView, DocumentView, SessionSummary, type ShownView } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
-import type { Following } from "./following.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 import { type Live, makeLiveStore } from "./live.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
-import { makeSettingsStore } from "./settings.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
-import { makeTrustingStore } from "./trust.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 
 // jsdom's platform is not macOS, so the shortcut is Ctrl+J.
@@ -108,33 +100,7 @@ async function page(live: Partial<Live> = READ, fresh = false) {
   const store = makeLiveStore()
   const opening = fresh ? makeOpening({ live: store, place: undefined }) : SETTLED
   store.set({ blocks: viewsOf(), document: DOCUMENT, ...live })
-  const following: Following = {
-    live: store,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    notKept: makeNotKeptStore(),
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    nextFiles: NO_NEXT_FILES,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  const following = fakeFollowing({ live: store })
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
   const engine = await Effect.runPromise(

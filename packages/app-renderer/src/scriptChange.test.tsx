@@ -13,15 +13,10 @@ import { cn } from "@runbooks/ui/cn"
 import { type Following, FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore, type Reloading } from "./reload.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
-import { makeTrustingStore } from "./trust.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 import { partIn, unstyled } from "./test-utils/parts.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 
@@ -116,36 +111,14 @@ const pageOf = (
       drawn: reloaded.before === true ? { ...drawn } : drawn,
       answer: reloaded.answer,
     })
-  const following: Following = {
+  const following = fakeFollowing({
     live,
     settings: makeSettingsStore(
       Schema.decodeUnknownSync(Settings)({ ...SETTINGS, instructionMode }),
     ),
-    trusting: makeTrustingStore(),
     reloading,
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
     reload: onReload,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  })
   return (
     <FollowingContext value={following}>
       <Markdown document={drawn} runbook={RUNBOOK} session={SESSION} />

@@ -2,18 +2,11 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { BlockView, DocumentBlock } from "@runbooks/core/protocol"
-import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
-import { makeTrustingStore } from "./trust.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -79,43 +72,22 @@ function page(view: BlockView, instructionMode = false, said?: string) {
   let logged = view.sequence ?? -1
   const live = makeLiveStore()
   live.set({ blocks: new Map([[view.block, view]]), instructionMode })
-  const following: Following = {
+  const following = fakeFollowing({
     live,
     settings: makeSettingsStore({ ...SETTINGS, instructionMode }),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
     act: (_, request) => Effect.sync(() => (asked.push(request), undefined)),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
     enter: (_, values) =>
       Effect.sync(() => {
         asked.push({ _tag: "SetValues", values })
         logged += 1
         return { said, sequence: logged }
       }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
     suggest: (block, ask) =>
       Effect.sync(() => {
         suggested.push([block, ask])
         return { _tag: "Waiting", on: ["zone"] }
       }),
-  }
+  })
   render(
     <FollowingContext value={following}>
       <Markdown
