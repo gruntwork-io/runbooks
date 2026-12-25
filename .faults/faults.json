@@ -1,0 +1,52 @@
+[
+  {
+    "number": 1,
+    "swaps": [
+      {
+        "file": "blocks/finish/View.tsx",
+        "text": "{children === undefined || children === null ? null : (",
+        "becomes": "{children === undefined || children === null || props.successMessage === undefined ? null : ("
+      }
+    ]
+  },
+  {
+    "number": 2,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/formView.tsx",
+        "text": "<label htmlFor={id} id={labelId} className=\"form-label\">",
+        "becomes": "<label id={labelId} className=\"form-label\">"
+      }
+    ]
+  },
+  {
+    "number": 3,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/sessions/notices.tsx",
+        "text": "    title: `New session ${name}`,\n",
+        "becomes": "    title: \"New session\",\n"
+      }
+    ]
+  },
+  {
+    "number": 4,
+    "swaps": [
+      {
+        "file": "blocks/command/block.ts",
+        "text": "labels: () => ({ run: \"Run\", running",
+        "becomes": "labels: () => ({ run: \"Run\", again: \"Run again\", running"
+      }
+    ]
+  },
+  {
+    "number": 5,
+    "swaps": [
+      {
+        "file": "packages/core/src/engine/session.ts",
+        "text": "owned: SavedOwned | undefined): Run | undefined {\n  if (Option.isNone(slot.runnable)) return undefined\n",
+        "becomes": "owned: SavedOwned | undefined): Run | undefined {\n  if (Option.isNone(slot.runnable) || slot.runnable.value.node.block.finishesSession === true)\n    return undefined\n"
+      }
+    ]
+  }
+]

@@ -1,0 +1,27 @@
+[
+  {
+    "number": 1,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "sessions-opens"
+  },
+  {
+    "number": 2,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "sessions-restart"
+  },
+  {
+    "number": 3,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "sessions-opens"
+  },
+  {
+    "number": 4,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "sessions-restart"
+  },
+  {
+    "number": 5,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "sessions-opens"
+  }
+]
