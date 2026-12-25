@@ -767,7 +767,9 @@ describe("the app's engine", () => {
     const working = path.join(userData(), "v1", "sessions", "dirs", before)
     const moved = path.join(working, "moved")
     renameSync(path.join(working, "gone"), path.join(folder, "moved aside"))
-    execFileSync("git", ["-C", moved, "checkout", "-q", "-b", "feature"])
+    execFileSync("git", ["-C", moved, "checkout", "-q", "-b", "feature"], {
+      env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...gitEnv },
+    })
 
     const resumed = await withClient(
       (client) =>
