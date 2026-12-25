@@ -2362,6 +2362,19 @@ describe("a session's watcher", () => {
       expect(result).toEqual(changedTo(EDITED))
     })
 
+    it("in `notice`, runs a block as the session holds it, though the file gives it another command by now", async () => {
+      const edited = RUNBOOK_TEXT.replace('command="deploy"', 'command="edited"')
+      const { said } = await told("notice", (rb) =>
+        Effect.gen(function* () {
+          yield* rb.trust
+          yield* rb.write(RUNBOOK, edited)
+          yield* tick(DEBOUNCE)
+          expect(ranWith(asTask((yield* rb.run("deploy")).block))).toEqual(AS_OPENED)
+        }),
+      )
+      expect(said).toEqual([changedTo(edited)])
+    })
+
     it.each(["runbook", "runbookAndFiles"] as const)(
       "says no save in `%s`, which reloads it, also after the file was gone",
       async (mode) => {
