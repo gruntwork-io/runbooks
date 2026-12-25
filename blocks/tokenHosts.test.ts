@@ -10,7 +10,7 @@ import { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { gitCredentialProvider } from "@runbooks/core/domain/gitAuth/live"
 import { oauthClientIdSetting } from "@runbooks/core/domain/gitAuth/request"
-import { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
+import { type GitHubApiError, type GitLabApiError, OpenRequestExists } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { ForgeClientShape } from "@runbooks/core/services/ForgeClient"
 import {
@@ -184,18 +184,18 @@ const noting = <Client extends object>(
     },
   })
 
-const forge = <E>(open: E): ForgeClientShape<E> => ({
+const forge = <E>(refusal: string): ForgeClientShape<E> => ({
   validateToken: () => Effect.succeed({ user: { login: "ada" } }),
   listLabels: () => Effect.succeed({ names: ["bug"], truncated: false }),
   listRefs: () => Effect.succeed([{ ref: "main", type: "branch" }]),
-  createPullRequest: () => Effect.fail(open),
+  createPullRequest: () => Effect.fail(new OpenRequestExists({ refusal })),
   findOpenPullRequest: (_token, { headBranch }) =>
     Effect.succeedSome({ url: "https://example.com/7", number: 7, branch: headBranch }),
   pullRequestState: () => Effect.succeed("open"),
 })
 
 const github: GitHubClientShape = {
-  ...forge(new GitHubApiError({ status: 422, message: "A pull request already exists" })),
+  ...forge<GitHubApiError>("A pull request already exists"),
   startOAuthDeviceFlow: () =>
     Effect.succeed({
       deviceCode: "fake-device-code",
@@ -219,7 +219,7 @@ const github: GitHubClientShape = {
 }
 
 const gitlab: GitLabClientShape = {
-  ...forge(new GitLabApiError({ status: 409, message: "A merge request already exists" })),
+  ...forge<GitLabApiError>("A merge request already exists"),
   listNamespaces: () => Effect.succeed([{ id: 1, kind: "group", fullPath: "acme" }]),
   listProjects: () => Effect.succeed({ projects: [], truncated: false }),
 }

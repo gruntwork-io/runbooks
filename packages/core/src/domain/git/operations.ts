@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect"
+import { Effect, Option, Result } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
 import type { GitClientShape, GitIdentity } from "../../services/GitClient.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
@@ -384,24 +384,23 @@ export const createPullRequest = (
     }
 
     const trust = yield* Effect.serviceOption(SystemTrust)
-    const created = ghClient.createPullRequest(token, prParams, params.host)
-    const pr = yield* withTrustReread(trust, created).pipe(
-      Effect.map((opened): OpenedPullRequest => ({ ...opened, alreadyOpen: false, changed })),
-      Effect.catchIf(
-        (e) => e.status === 422 && /pull request already exists/i.test(e.message),
-        (e) =>
-          adoptOpenRequest(
-            ghClient,
-            token,
-            prParams,
-            params.host,
-            e.message,
-            "github",
-            changed,
-            onProgress,
-          ),
-      ),
+    const created = ghClient.createPullRequest(token, prParams, params.host).pipe(
+      Effect.map(Result.succeed),
+      Effect.catchTag("OpenRequestExists", (exists) => Effect.succeed(Result.fail(exists))),
     )
+    const answer = yield* withTrustReread(trust, created)
+    const pr: OpenedPullRequest = Result.isSuccess(answer)
+      ? { ...answer.success, alreadyOpen: false, changed }
+      : yield* adoptOpenRequest(
+          ghClient,
+          token,
+          prParams,
+          params.host,
+          answer.failure.refusal,
+          "github",
+          changed,
+          onProgress,
+        )
 
     if (pr.labelsRefused !== undefined)
       yield* report(
@@ -437,22 +436,21 @@ export const createMergeRequest = (
     }
 
     const trust = yield* Effect.serviceOption(SystemTrust)
-    const created = glClient.createPullRequest(token, mrParams, baseUrl)
-    return yield* withTrustReread(trust, created).pipe(
-      Effect.map((opened): OpenedPullRequest => ({ ...opened, alreadyOpen: false, changed })),
-      Effect.catchIf(
-        (e) => e.status === 409,
-        (e) =>
-          adoptOpenRequest(
-            glClient,
-            token,
-            mrParams,
-            baseUrl,
-            e.message,
-            "gitlab",
-            changed,
-            onProgress,
-          ),
-      ),
+    const created = glClient.createPullRequest(token, mrParams, baseUrl).pipe(
+      Effect.map(Result.succeed),
+      Effect.catchTag("OpenRequestExists", (exists) => Effect.succeed(Result.fail(exists))),
     )
+    const answer = yield* withTrustReread(trust, created)
+    return Result.isSuccess(answer)
+      ? { ...answer.success, alreadyOpen: false, changed }
+      : yield* adoptOpenRequest(
+          glClient,
+          token,
+          mrParams,
+          baseUrl,
+          answer.failure.refusal,
+          "gitlab",
+          changed,
+          onProgress,
+        )
   })

@@ -16,6 +16,7 @@ import {
   GitError,
   GitHubApiError,
   GitLabApiError,
+  OpenRequestExists,
   PullRequestAlreadyOpen,
 } from "@runbooks/core/errors"
 import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
@@ -261,14 +262,12 @@ describe("head branch with an open PR/MR", () => {
     push: () => Effect.sync(() => void steps.push("push")),
   })
 
-  const prExists = new GitHubApiError({
-    status: 422,
-    message:
+  const prExists = new OpenRequestExists({
+    refusal:
       '{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for acme:runbook/123."}]}',
   })
-  const mrExists = new GitLabApiError({
-    status: 409,
-    message: '{"message":["Another open merge request already exists for this source branch: !7"]}',
+  const mrExists = new OpenRequestExists({
+    refusal: '{"message":["Another open merge request already exists for this source branch: !7"]}',
   })
   const lookedFor = {
     owner: "acme",
@@ -422,7 +421,7 @@ describe("head branch with an open PR/MR", () => {
 
     expect(steps).toEqual(["push"])
     expect(result).toEqual(
-      new PullRequestAlreadyOpen({ refusal: prExists.message, lookup: { _tag: "NotFound" } }),
+      new PullRequestAlreadyOpen({ refusal: prExists.refusal, lookup: { _tag: "NotFound" } }),
     )
   })
 
@@ -442,7 +441,7 @@ describe("head branch with an open PR/MR", () => {
 
     expect(result).toEqual(
       new PullRequestAlreadyOpen({
-        refusal: mrExists.message,
+        refusal: mrExists.refusal,
         lookup: { _tag: "Failed", error: refused },
       }),
     )

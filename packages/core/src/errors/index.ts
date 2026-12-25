@@ -85,6 +85,10 @@ export class GitLabApiError extends Data.TaggedError("GitLabApiError")<ForgeErro
   }
 }
 
+export class OpenRequestExists extends Data.TaggedError("OpenRequestExists")<{
+  readonly refusal: string
+}> {}
+
 export class PullRequestAlreadyOpen extends Data.TaggedError("PullRequestAlreadyOpen")<{
   readonly refusal: string
   readonly lookup:

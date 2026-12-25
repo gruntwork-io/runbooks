@@ -8,6 +8,7 @@ import {
   GitError,
   GitHubApiError,
   GitLabApiError,
+  OpenRequestExists,
   PullRequestAlreadyOpen,
 } from "../../errors/index.ts"
 import type { PushAuth, PushOptions } from "../../services/GitClient.ts"
@@ -250,9 +251,8 @@ describe("createMergeRequest", () => {
       gitlab: {
         createPullRequest: () =>
           Effect.fail(
-            new GitLabApiError({
-              status: 409,
-              message: "Cannot Create: This merge request already exists",
+            new OpenRequestExists({
+              refusal: "Cannot Create: This merge request already exists",
             }),
           ),
         findOpenPullRequest: () => Effect.fail(refused),

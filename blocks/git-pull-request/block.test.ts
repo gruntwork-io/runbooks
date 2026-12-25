@@ -24,6 +24,7 @@ import {
   type ForgeFailure,
   GitError,
   GitHubApiError,
+  OpenRequestExists,
   GitLabApiError,
   RetryAfterMillis,
 } from "@runbooks/core/errors"
@@ -550,8 +551,10 @@ interface World {
   readonly links?: Record<string, string>
   readonly github?: (
     p: PullRequestParams,
-  ) => Effect.Effect<PullRequestResult, GitHubApiError> | undefined
-  readonly gitlab?: (p: PullRequestParams) => Effect.Effect<never, GitLabApiError> | undefined
+  ) => Effect.Effect<PullRequestResult, GitHubApiError | OpenRequestExists> | undefined
+  readonly gitlab?: (
+    p: PullRequestParams,
+  ) => Effect.Effect<never, GitLabApiError | OpenRequestExists> | undefined
   readonly open?: (
     query: OpenPullRequestQuery,
   ) => Effect.Effect<Option.Option<PullRequestResult>, GitHubApiError | GitLabApiError>
@@ -2019,9 +2022,8 @@ describe("GitPullRequest's run", () => {
 
   const alreadyThere = () =>
     Effect.fail(
-      new GitHubApiError({
-        status: 422,
-        message: "Validation Failed: A pull request already exists for acme:add-vpc.",
+      new OpenRequestExists({
+        refusal: "Validation Failed: A pull request already exists for acme:add-vpc.",
       }),
     )
 
@@ -2130,9 +2132,8 @@ describe("GitPullRequest's run", () => {
         },
         gitlab: () =>
           Effect.fail(
-            new GitLabApiError({
-              status: 409,
-              message:
+            new OpenRequestExists({
+              refusal:
                 '{"message":["Another open merge request already exists for this source branch: !7"]}',
             }),
           ),
@@ -2287,9 +2288,8 @@ describe("GitPullRequest's run", () => {
     })
     const refusedAsOpen = () =>
       Effect.fail(
-        new GitHubApiError({
-          status: 422,
-          message: `Validation Failed: A pull request already exists for acme:add-vpc. ${echo}`,
+        new OpenRequestExists({
+          refusal: `Validation Failed: A pull request already exists for acme:add-vpc. ${echo}`,
         }),
       )
     const lookupFailing = (error: GitHubApiError) =>
