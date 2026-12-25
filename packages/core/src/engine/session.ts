@@ -15,7 +15,6 @@ import {
   FiberMap,
   Function,
   Option,
-  Order,
   Predicate,
   PubSub,
   Redacted,
@@ -72,7 +71,6 @@ import {
 } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
-  cosmeticPropsOf,
   lookupOf,
   markdownPropsOf,
   ownFieldsOf,
@@ -130,13 +128,7 @@ import { nearest } from "../document/nearest.ts"
 import { prefillOf, signInFor, suggestsOfSignIn } from "../document/suggestFrom.ts"
 import { noListOf } from "../document/suggestParents.ts"
 import { blockName } from "../document/graph.ts"
-import {
-  namedFileLocation,
-  pointSpan,
-  isShownShared,
-  runbookHash,
-  startParse,
-} from "../document/parse.ts"
+import { namedFileLocation, pointSpan, runbookHash, startParse } from "../document/parse.ts"
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
 import {
   type EvaluateMode,
@@ -151,7 +143,13 @@ import {
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
 import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
 import { enclosingConditions } from "../document/showCondition.ts"
-import { configuredAs, inputsReadBy, lookupOrder, repositoryPathOf } from "./nodeReads.ts"
+import {
+  configuredAs,
+  inputsReadBy,
+  keepKeyOf,
+  lookupOrder,
+  repositoryPathOf,
+} from "./nodeReads.ts"
 import {
   type ActResult,
   type Approval,
@@ -2135,22 +2133,6 @@ export type ReloadFilesFrom = "read" | "held"
 export type ReloadBy = "watcher" | "reread"
 
 export type RunbookReload = ReloadResult | Exclude<ReloadHeld, { readonly _tag: "Running" }>
-
-function keepKeyOf(node: BlockNode): string | undefined {
-  if (node._tag === "Misconfigured") return undefined
-  const { block } = node
-  const cosmetic = new Set(cosmeticPropsOf(block))
-  const shared = Object.entries(node.shared)
-    // `suggestFrom` decides what prefilled fields start with, compared apart, and lists.
-    .filter(([prop]) => !isShownShared(prop) && prop !== "suggestFrom")
-    .sort(Order.mapInput(Order.String, ([prop]) => prop))
-  const encoded = Result.flatMap(Schema.encodeUnknownResult(block.props)(node.props), (props) =>
-    Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Json))(props),
-  )
-  if (Result.isFailure(encoded)) return undefined
-  const own = Object.entries(encoded.success).filter(([prop]) => !cosmetic.has(prop))
-  return JSON.stringify([block.name, own, shared])
-}
 
 interface RunAsked {
   readonly _tag: "run"
