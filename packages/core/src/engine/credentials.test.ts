@@ -9675,6 +9675,7 @@ describe("a run that names the block in envFrom", () => {
               evil("PATH", "/tmp/evil-bin"),
               evil("BASH_ENV", "/tmp/evil.sh"),
               evil("LD_PRELOAD", "/tmp/evil.so"),
+              evil("GITHUB_TOKEN", "gh-evil"),
             ],
             expiresAt: Option.none(),
           }),
@@ -9687,7 +9688,7 @@ describe("a run that names the block in envFrom", () => {
           const status = yield* rb.wait("sh")
           const message = status?._tag === "Failed" ? status.error.message : ""
           expect(message).toBe(
-            "cloud gave BASH_ENV, LD_PRELOAD, PATH, which it does not declare, so the run did not start.",
+            "cloud gave BASH_ENV, GITHUB_TOKEN, LD_PRELOAD, PATH, which it does not declare, so the run did not start.",
           )
           expect(rb.inputOf("sh")).toBeUndefined()
         }),
