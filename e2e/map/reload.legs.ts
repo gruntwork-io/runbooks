@@ -14,6 +14,8 @@ const replaced = (as: string): Do => ({
 })
 
 const CHANGED = "Runbook changed: Reload, Dismiss"
+const GONE = "This runbook's file is gone: Dismiss"
+
 const OLD_SCRIPT = script("tag, as opened")
 const NEW_SCRIPT = script("tag, as edited")
 const SCRIPT_CHANGE = [
@@ -401,4 +403,138 @@ const refused: Leg<ReloadLook> = {
   ],
 }
 
-export const LEGS: ReadonlyArray<Leg<ReloadLook>> = [waits, refused]
+const moved: Leg<ReloadLook> = {
+  id: "reload-moved",
+  files: { "runbook.mdx": draft("first"), "tag.sh": OLD_SCRIPT },
+  texts: {
+    "the first draft": draft("first"),
+    "the second draft": draft("second"),
+    "a draft with the heading renamed": draft("renamed", { heading: "Undo plan" }),
+    "a draft with three chapters": draft("shorter", { chapters: 3 }),
+    "the new script": NEW_SCRIPT,
+  },
+  from: FROM,
+  steps: [
+    {
+      id: "files-over",
+      why: "a reload with Files over the runbook comes back to where the runbook was",
+      do: [
+        SMALL,
+        AGREE,
+        ...TO_ROLLBACK_PLAN,
+        press("Show files"),
+        { do: "focus", on: { role: "button", name: "Back to runbook" } },
+        RELOAD,
+      ],
+      changes: {
+        asksForTrust: false,
+        steps: IDLE,
+        loads: "1",
+        chapter: OPERATE,
+        place: "Rollback plan",
+        focus: "Rollback plan",
+      },
+    },
+    {
+      id: "saved",
+      why: "a save under you is told",
+      do: [saved("the second draft")],
+      changes: { notices: [CHANGED] },
+    },
+    {
+      id: "find",
+      why: "Find's row opens under the notice",
+      do: [{ do: "menu", menu: "Edit", item: "Find in Runbook…" }],
+      changes: { focus: "Find in runbook" },
+    },
+    {
+      id: "find-wide",
+      why: "and in a wide window",
+      do: [{ do: "resize", width: 1280, height: 900 }],
+      changes: {},
+    },
+    {
+      id: "undone",
+      why: "the edit undone takes the notice away",
+      do: [{ do: "key", keys: "Escape" }, SMALL, saved("the first draft")],
+      changes: { notices: [], focus: OPERATE },
+    },
+    {
+      id: "moved-away",
+      why: "the folder above the runbook's moved away is told, and moves nothing",
+      do: [{ do: "move", file: "..", to: "../../elsewhere" }],
+      changes: { notices: [GONE] },
+    },
+    {
+      id: "moved-back",
+      why: "and moved back takes that away",
+      do: [{ do: "move", file: "../../elsewhere", to: ".." }],
+      changes: { notices: [] },
+    },
+    {
+      id: "saved-after",
+      why: "saves are still told after that",
+      do: [saved("a draft with the heading renamed"), saved("the new script", "tag.sh")],
+      changes: { notices: [CHANGED], scriptChange: SCRIPT_CHANGE },
+    },
+    {
+      id: "reloaded",
+      why: "the new text",
+      do: [{ do: "scroll", to: "Rollback plan" }, press("Reload")],
+      changes: {
+        drafts: ["renamed"],
+        loads: "2",
+        notices: [],
+        scriptChange: [],
+        place: "the top",
+        focus: "nothing",
+        asksForTrust: true,
+        steps: BLOCKED,
+      },
+    },
+    {
+      id: "heading-gone",
+      why: "the heading you were at is gone, so trusting brings you to its chapter's start",
+      do: [AGREE],
+      changes: { asksForTrust: false, steps: IDLE, place: OPERATE, focus: OPERATE },
+    },
+    {
+      id: "chapters-cut",
+      why: "at the end",
+      do: [
+        press("Next chapter: Retire"),
+        { do: "scroll", to: "The end" },
+        saved("a draft with three chapters"),
+      ],
+      changes: { chapter: RETIRE, place: "the end", focus: RETIRE, notices: [CHANGED] },
+    },
+    {
+      id: "reloaded-cut",
+      why: "the chapter you were in is gone, so you are in the last one",
+      do: [RELOAD],
+      changes: {
+        drafts: ["shorter"],
+        loads: "3",
+        chapter: "Chapter 3 of 3 · Ship",
+        notices: [],
+        place: "the top",
+        focus: "nothing",
+        asksForTrust: true,
+        steps: ["outline: Blocked", "tag: Blocked"],
+      },
+    },
+    {
+      id: "chapter-gone",
+      why: "and trusting brings you to its start",
+      do: [AGREE],
+      changes: {
+        asksForTrust: false,
+        steps: ["outline: Idle", "tag: Idle"],
+        place: "Chapter 3 of 3 · Ship",
+        focus: "Chapter 3 of 3 · Ship",
+      },
+    },
+  ],
+}
+
+export const LEGS: ReadonlyArray<Leg<ReloadLook>> = [waits, refused, moved]
