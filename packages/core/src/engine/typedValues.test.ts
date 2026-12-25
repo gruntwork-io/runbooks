@@ -540,27 +540,36 @@ describe("a step that reads a form's output whose field waits", () => {
   const form = (id: string, ...fields: ReadonlyArray<object>) =>
     `<Form id="${id}">\n\n\`\`\`yaml\n${JSON.stringify(fields)}\n\`\`\`\n\n</Form>`
 
-  const RUNBOOK_TEXT = [
-    form("cfg", text("Account", { default: "one" })),
-    '<CloudLogin id="cloud" inputsId="cfg" account="{{ .inputs.Account }}" />',
-    '<Make id="make" />',
-    form("form", text("path"), text("name")),
-    '<Read id="read" env={{ A: "{{ .outputs.form.path }}" }} />',
-    '<Read id="other" env={{ A: "{{ .outputs.form.name }}" }} />',
-  ].join("\n\n")
+  const pageWith = (formAt: "below" | "above") => {
+    const typedInto = form("form", text("path"), text("name"))
+    const signIn = '<CloudLogin id="cloud" inputsId="cfg" account="{{ .inputs.Account }}" />'
+    return [
+      form("cfg", text("Account", { default: "one" })),
+      ...(formAt === "above" ? [typedInto, signIn] : [signIn]),
+      '<Make id="make" />',
+      ...(formAt === "below" ? [typedInto] : []),
+      '<Read id="read" env={{ A: "{{ .outputs.form.path }}" }} />',
+      '<Read id="other" env={{ A: "{{ .outputs.form.name }}" }} />',
+    ].join("\n\n")
+  }
 
   const onPage = <A, E>(
     use: (s: Effect.Success<typeof open>) => Effect.Effect<A, E>,
     {
       database = memorySessionDatabase(),
       held,
-    }: { database?: ReturnType<typeof memorySessionDatabase>; held?: Latch.Latch } = {},
+      formAt = "below",
+    }: {
+      database?: ReturnType<typeof memorySessionDatabase>
+      held?: Latch.Latch
+      formAt?: "below" | "above"
+    } = {},
   ) => {
     given.length = 0
     makes.runs = 0
     makes.secondHangs = false
     detecting = held
-    return withPage(RUNBOOK_TEXT, use, {
+    return withPage(pageWith(formAt), use, {
       database,
       registry: { ...registry, Make: giving, Read: read },
       providers: { cloud },
@@ -624,22 +633,28 @@ describe("a step that reads a form's output whose field waits", () => {
     },
   )
 
-  it("waits for a sign-in again while it starts over", async () => {
-    await onPage((s) =>
-      Effect.gen(function* () {
-        yield* signedIn(s)
-        yield* typed(s, "{{ .outputs.cloud.account }}")
-        expect(yield* statusAt(s)).toEqual(idle())
-        detecting = Latch.makeUnsafe()
-        yield* s.person.SetValues({ ...s.target("cfg"), values: { Account: "two" } })
-        yield* s.person.RunBlock(s.target("cfg"))
-        expect(yield* statusAt(s)).toEqual(waitingFor("cloud"))
-        yield* detecting.open
-        yield* signedIn(s)
-        expect(yield* ran(s)).toBe("two")
-      }),
-    )
-  })
+  it.each(["below", "above"] as const)(
+    "waits for a sign-in again while it starts over, with the form %s it",
+    async (formAt) => {
+      await onPage(
+        (s) =>
+          Effect.gen(function* () {
+            yield* signedIn(s)
+            yield* typed(s, "{{ .outputs.cloud.account }}")
+            expect(yield* statusAt(s)).toEqual(idle())
+            detecting = Latch.makeUnsafe()
+            yield* s.person.SetValues({ ...s.target("cfg"), values: { Account: "two" } })
+            yield* s.person.RunBlock(s.target("cfg"))
+            expect(yield* statusAt(s)).toEqual(waitingFor("cloud"))
+            expect(yield* s.person.RunBlock(s.target("read"))).toMatchObject(refusedFor("cloud"))
+            yield* detecting.open
+            yield* signedIn(s)
+            expect(yield* ran(s)).toBe("two")
+          }),
+        { formAt },
+      )
+    },
+  )
 
   it("runs when it reads only another output of the form", async () => {
     await onPage((s) =>

@@ -2722,7 +2722,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const movedPlaces = new Set<number>()
   const movePlace = (at: number) => {
-    outputsMoved()
+    outputsMoved(at)
     // While a Run that was let through waits, typing no step reads mustn't renew what it sends.
     const unread = !readsLive(at) && letThroughWaits()
     if (!unread) movedPlaces.add(at)
@@ -2879,6 +2879,19 @@ const openSession = Effect.fnUntraced(function* (
     })
   }
 
+  const settleOutputs = (): ReadonlyArray<ReadonlyArray<EngineEvent>> => {
+    const rounds: Array<ReadonlyArray<EngineEvent>> = []
+    const forms = runbook().slots.filter(({ node }) => ifClass(node, "form") !== undefined)
+    const givers = forms.length + runbook().credentialSlots.length
+    // An even number of rounds, so that a form that reads itself ends each step alike.
+    for (let left = givers + 2 - (givers % 2), again = true; again && left > 0; left--)
+      again = inOnePass((pass) => {
+        rounds.push(derivedOutputChanges())
+        return pass.readsMoved
+      })
+    return rounds
+  }
+
   const signingOut = (slot: Slot): boolean =>
     runbook().credentialSlotAt.has(slot.index) && credentials.signingOut(slot.index)
 
@@ -2900,6 +2913,11 @@ const openSession = Effect.fnUntraced(function* (
         ? []
         : [{ _tag: "BlockActionsChanged", block: slot.id, actions }]
     })
+
+  const statusesDecided = (): ReadonlyArray<EngineEvent> => {
+    for (const slot of runbook().slots) statusOf(slot)
+    return []
+  }
 
   const finishBy = (slot: Slot, at: DateTime.Utc) => {
     if (
@@ -3223,8 +3241,14 @@ const openSession = Effect.fnUntraced(function* (
         }
         const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
         const result = change(emit, at)
-        events.push(...inOnePass(() => derivedOutputChanges()))
-        const restarted = restarts(emit)
+        const [firstRound = [], ...laterRounds] = settleOutputs()
+        events.push(...firstRound)
+        const restarted: Array<ReturnType<typeof restarts>[number]> = []
+        // A sign-in that starts over takes its outputs back, and another may read a form that read them.
+        for (let more = restarts(emit); more.length > 0; more = restarts(emit)) {
+          restarted.push(...more)
+          laterRounds.push(...settleOutputs())
+        }
         const started = credentials.enter(startWith, emit)
         const asked = credentials.syncRows(emit, !instructionMode())
         const reread = viewDataToRead()
@@ -3234,7 +3258,9 @@ const openSession = Effect.fnUntraced(function* (
           ...inOnePass(() => [
             ...approvalChanges(),
             ...askingChanges(),
-            ...derivedOutputChanges(),
+            ...laterRounds.flat(),
+            // In a circle the status asked first decides the others, so they are asked in page order.
+            ...statusesDecided(),
             ...shownChanges(),
             ...renewedApprovals(),
             ...linkedFieldChanges(),

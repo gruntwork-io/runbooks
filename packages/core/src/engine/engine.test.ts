@@ -512,7 +512,7 @@ const openAndAsk = async (length: number, views = 0) => {
 type SessionCommands = Effect.Success<ReturnType<typeof commandsFor>>
 
 const tallied = async (
-  counted: "evaluated" | "derived" | "listed",
+  counted: "decided" | "evaluated" | "derived" | "listed",
   runbook: string,
   before: (rb: SessionCommands) => Effect.Effect<unknown, unknown, Caller>,
   steps: (rb: SessionCommands) => Effect.Effect<unknown, unknown, Caller>,
@@ -658,6 +658,28 @@ describe("Engine", () => {
     let four = 0
     for (let i = 0; i < 4; i++) four += await openAndAsk(5, 5)
     expect((await openAndAsk(20, 5)) / four).toBeLessThan(2)
+  })
+
+  it("decides a status no more than twice in a step on a page whose forms read upwards", async () => {
+    const forms = 8
+    const decided = await tallied(
+      "decided",
+      Array.from({ length: forms }, (_, k) =>
+        withFields(`<Form id="f${k}">`, [
+          "- name: region",
+          "  type: string",
+          `  default: ${k === 0 ? "us" : `"{{ .outputs.f${k - 1}.region }}"`}`,
+        ]),
+      ).join("\n\n"),
+      (rb) =>
+        Effect.forEach(
+          Array.from({ length: forms }, (_, k) => `f${k}`),
+          (id) => rb.run(id),
+        ),
+      (rb) => rb.set("f0", { region: "eu" }),
+    )
+    expect(decided).toBeGreaterThan(0)
+    expect(decided).toBeLessThanOrEqual(2 * forms)
   })
 
   it("works out what holds a block once for all the blocks it reads, not once for each", async () => {

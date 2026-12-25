@@ -177,7 +177,10 @@ export const makeOutputReads = (host: OutputReadsHost): OutputReads => {
     worldRead() === "now" ? outputsLogged(slot) : outputsInWorld(slot)
 
   const outputsLogged = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
-    outputsOfRun(runAt(slot.index)) ?? records.get(slot.index)?.published
+    inOnePass(({ askedOf }) => {
+      askedOf.add(slot.index)
+      return outputsOfRun(runAt(slot.index)) ?? records.get(slot.index)?.published
+    })
 
   const outputsInWorld = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
     inOnePass(({ published }) => {
