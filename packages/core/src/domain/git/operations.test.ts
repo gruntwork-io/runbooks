@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
-import { deleteBranch, createPullRequest, createMergeRequest } from "./operations.ts"
+import { deleteBranch, openRequest } from "./operations.ts"
 import { repositoryChangeSummary } from "../files/changes.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import {
@@ -74,7 +74,7 @@ describe("deleteBranch", () => {
   })
 })
 
-describe("createMergeRequest", () => {
+describe("openRequest on GitLab", () => {
   const params = {
     owner: "group/subgroup",
     repo: "project",
@@ -116,7 +116,7 @@ describe("createMergeRequest", () => {
     })
 
     const result = await Effect.runPromise(
-      createMergeRequest("tok", params).pipe(Effect.provide(layer)),
+      openRequest("gitlab", "tok", params).pipe(Effect.provide(layer)),
     )
 
     expect(steps).toEqual(["stageAll", "createBranch", "commit", "push"])
@@ -151,7 +151,7 @@ describe("createMergeRequest", () => {
       },
     })
 
-    await Effect.runPromise(createMergeRequest("tok", params).pipe(Effect.provide(layer)))
+    await Effect.runPromise(openRequest("gitlab", "tok", params).pipe(Effect.provide(layer)))
 
     expect(mrBaseUrl).toBe("https://gitlab.acme.com")
   })
@@ -182,7 +182,7 @@ describe("createMergeRequest", () => {
       },
     })
 
-    await Effect.runPromise(createMergeRequest("tok", params).pipe(Effect.provide(layer)))
+    await Effect.runPromise(openRequest("gitlab", "tok", params).pipe(Effect.provide(layer)))
 
     expect(mrBaseUrl).toBe(expected)
   })
@@ -225,7 +225,7 @@ describe("createMergeRequest", () => {
     })
 
     const result = await Effect.runPromise(
-      createMergeRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
+      openRequest("gitlab", "tok", params).pipe(Effect.result, Effect.provide(layer)),
     )
 
     expect(result._tag).toBe("Failure")
@@ -260,7 +260,7 @@ describe("createMergeRequest", () => {
     })
 
     const failure = await Effect.runPromise(
-      createMergeRequest("tok", params).pipe(Effect.flip, Effect.provide(layer)),
+      openRequest("gitlab", "tok", params).pipe(Effect.flip, Effect.provide(layer)),
     )
 
     expect(failure).toEqual(
@@ -304,7 +304,7 @@ describe("createMergeRequest", () => {
     })
 
     const result = await Effect.runPromise(
-      createMergeRequest("tok", params, (line) => logs.push(line)).pipe(Effect.provide(layer)),
+      openRequest("gitlab", "tok", params, (line) => logs.push(line)).pipe(Effect.provide(layer)),
     )
 
     expect(stagedExcludes).toEqual(["sub"])
@@ -347,7 +347,7 @@ describe("createMergeRequest", () => {
       },
     })
     const summary = await Effect.runPromise(
-      createMergeRequest("tok", params, () => {}).pipe(
+      openRequest("gitlab", "tok", params, () => {}).pipe(
         Effect.andThen(repositoryChangeSummary("/repo", undefined)),
         Effect.provide(layer),
       ),
@@ -385,7 +385,7 @@ describe("a new branch with nothing new", () => {
     }
 
     const result = await Effect.runPromise(
-      createPullRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
+      openRequest("github", "tok", params).pipe(Effect.result, Effect.provide(layer)),
     )
 
     expect(result._tag).toBe("Failure")
@@ -457,13 +457,13 @@ describe("the commit's fallback author", () => {
   const flows: ReadonlyArray<readonly [string, () => Promise<unknown>, string, string]> = [
     [
       "a pull request",
-      () => Effect.runPromise(createPullRequest("tok", request).pipe(Effect.provide(layer))),
+      () => Effect.runPromise(openRequest("github", "tok", request).pipe(Effect.provide(layer))),
       "github ghes.acme.com",
       "octocat",
     ],
     [
       "a merge request",
-      () => Effect.runPromise(createMergeRequest("tok", request).pipe(Effect.provide(layer))),
+      () => Effect.runPromise(openRequest("gitlab", "tok", request).pipe(Effect.provide(layer))),
       "gitlab https://gitlab.acme.com",
       "tanuki",
     ],
@@ -536,8 +536,8 @@ describe("the commit's fallback author, when the token's check fails", () => {
     }
     const effect: Effect.Effect<unknown, unknown, Layer.Success<typeof layer>> = flow ===
     "a pull request"
-      ? createPullRequest("tok", request)
-      : createMergeRequest("tok", request)
+      ? openRequest("github", "tok", request)
+      : openRequest("gitlab", "tok", request)
     const result = await Effect.runPromise(effect.pipe(Effect.result, Effect.provide(layer)))
     return { result, used }
   }
@@ -595,7 +595,7 @@ describe("push credential username, and the URL its token is for", () => {
       Effect.sync(() => onPush(options)),
   })
 
-  it("createPullRequest pushes as `x-access-token`, its token for origin's URL", async () => {
+  it("openRequest on GitHub pushes as `x-access-token`, its token for origin's URL", async () => {
     let auth: PushAuth | undefined
     const layer = makeTestLayer({
       git: recordPush((options) => (auth = options?.auth)),
@@ -609,7 +609,7 @@ describe("push credential username, and the URL its token is for", () => {
       },
     })
 
-    await Effect.runPromise(createPullRequest("tok", prParams).pipe(Effect.provide(layer)))
+    await Effect.runPromise(openRequest("github", "tok", prParams).pipe(Effect.provide(layer)))
 
     expect(auth).toEqual({
       token: "tok",
@@ -618,7 +618,7 @@ describe("push credential username, and the URL its token is for", () => {
     })
   })
 
-  it("createMergeRequest pushes as `oauth2`, its token for origin's URL", async () => {
+  it("openRequest on GitLab pushes as `oauth2`, its token for origin's URL", async () => {
     let auth: PushAuth | undefined
     const layer = makeTestLayer({
       git: recordPush((options) => (auth = options?.auth)),
@@ -633,7 +633,7 @@ describe("push credential username, and the URL its token is for", () => {
     })
 
     await Effect.runPromise(
-      createMergeRequest("tok", {
+      openRequest("gitlab", "tok", {
         ...prParams,
         remoteUrl: "https://gitlab.com/acme/infra.git",
       }).pipe(Effect.provide(layer)),
@@ -673,8 +673,8 @@ describe("a git command that fails", () => {
     const layer = makeTestLayer(layers)
     const failed =
       open === "pull"
-        ? createPullRequest("tok", params).pipe(Effect.flip, Effect.provide(layer))
-        : createMergeRequest("tok", params).pipe(Effect.flip, Effect.provide(layer))
+        ? openRequest("github", "tok", params).pipe(Effect.flip, Effect.provide(layer))
+        : openRequest("gitlab", "tok", params).pipe(Effect.flip, Effect.provide(layer))
     return (await Effect.runPromise(failed)) as GitError
   }
 

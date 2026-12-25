@@ -28,7 +28,7 @@ import {
 import type { OutputLine, SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
 import { isNoCheckout, isNoOrigin } from "@runbooks/core/domain/git/failure"
-import { createPullRequest, deleteBranch } from "@runbooks/core/domain/git/operations"
+import { deleteBranch, openRequest } from "@runbooks/core/domain/git/operations"
 import {
   CHECK_IGNORE_DEADLINE_MS,
   DIFF_PATHS_CHARS,
@@ -42,7 +42,11 @@ import { settle } from "@runbooks/core/test-utils/settle"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem, withTestGit } from "@runbooks/core/test-utils/TestFileSystem"
-import { gitClientOver, makeTestGitHubClient } from "@runbooks/core/test-utils/TestLayer"
+import {
+  gitClientOver,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
@@ -621,7 +625,7 @@ describe("a pull request from a repository with a commit git can't read", () => 
     })
 
     const failure = await Effect.runPromise(
-      createPullRequest("tok", {
+      openRequest("github", "tok", {
         owner: "acme",
         repo: "infra",
         title: "Change",
@@ -632,7 +636,9 @@ describe("a pull request from a repository with a commit git can't read", () => 
         remoteUrl: "https://github.com/acme/infra.git",
       }).pipe(
         Effect.flip,
-        Effect.provide(Layer.mergeAll(layer, makeTestGitHubClient(), NodeFileSystemLive)),
+        Effect.provide(
+          Layer.mergeAll(layer, makeTestGitHubClient(), makeTestGitLabClient(), NodeFileSystemLive),
+        ),
       ),
     )
 

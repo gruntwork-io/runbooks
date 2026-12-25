@@ -9,6 +9,7 @@ import { githubRepoProblem } from "./github-name.ts"
 import {
   DEFAULT_GITLAB_BASE_URL,
   DEFAULT_GITLAB_HOST,
+  gitlabBaseUrlFromRemoteUrl,
   tryNormalizeGitLabBaseUrl,
   tryNormalizeGitLabHost,
 } from "./gitlab-host.ts"
@@ -36,6 +37,7 @@ export interface GitProviderFacts {
   readonly hostVariable: string
   readonly credentialUsername: string
   readonly defaultHost: string
+  readonly instanceOfOrigin: ((remoteUrl: string) => string | undefined) | undefined
   readonly normalizeHost: (written: string) => string | undefined
   readonly bareHost: (written: string) => string | undefined
   readonly webBase: (host: string) => string
@@ -59,6 +61,7 @@ export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts
     hostVariable: "GITHUB_HOST",
     credentialUsername: "x-access-token",
     defaultHost: DEFAULT_GITHUB_HOST,
+    instanceOfOrigin: undefined,
     normalizeHost: tryNormalizeGitHubHost,
     bareHost: tryNormalizeGitHubHost,
     webBase: githubWebBase,
@@ -79,6 +82,7 @@ export const GIT_PROVIDER_FACTS: { readonly [P in GitProvider]: GitProviderFacts
     hostVariable: "GITLAB_HOST",
     credentialUsername: "oauth2",
     defaultHost: DEFAULT_GITLAB_BASE_URL,
+    instanceOfOrigin: gitlabBaseUrlFromRemoteUrl,
     normalizeHost: tryNormalizeGitLabBaseUrl,
     bareHost: tryNormalizeGitLabHost,
     webBase: (host) => host,

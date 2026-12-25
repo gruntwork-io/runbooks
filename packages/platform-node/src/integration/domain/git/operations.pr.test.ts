@@ -4,13 +4,13 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Effect, Layer, Option } from "effect"
-import {
-  commitsAheadOfBase,
-  createPullRequest,
-  createMergeRequest,
-} from "@runbooks/core/domain/git/operations"
+import { commitsAheadOfBase, openRequest } from "@runbooks/core/domain/git/operations"
 import type { CreatePullRequestParams } from "@runbooks/core/domain/git/operations"
-import { makeTestLayer, makeTestGitHubClient } from "@runbooks/core/test-utils/TestLayer"
+import {
+  makeTestLayer,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
 import type { PullRequestParams } from "@runbooks/core/services/ForgeClient"
 import {
   GitError,
@@ -59,7 +59,7 @@ describe("runGitSteps", () => {
     })
 
     const pr = await Effect.runPromise(
-      createPullRequest("tok", params, (l) => logs.push(l)).pipe(Effect.provide(layer)),
+      openRequest("github", "tok", params, (l) => logs.push(l)).pipe(Effect.provide(layer)),
     )
 
     expect(steps).toEqual(["stageAll", "commit", "push"])
@@ -83,7 +83,7 @@ describe("runGitSteps", () => {
       github: { createPullRequest: (_token, p) => openedPr(p) },
     })
 
-    await Effect.runPromise(createPullRequest("tok", params).pipe(Effect.provide(layer)))
+    await Effect.runPromise(openRequest("github", "tok", params).pipe(Effect.provide(layer)))
 
     expect(steps).toEqual(["stageAll", "push"])
   })
@@ -103,7 +103,7 @@ describe("runGitSteps", () => {
       github: { createPullRequest: (_token, p) => openedPr(p) },
     })
 
-    await Effect.runPromise(createPullRequest("tok", params).pipe(Effect.provide(layer)))
+    await Effect.runPromise(openRequest("github", "tok", params).pipe(Effect.provide(layer)))
 
     expect(steps).toEqual(["stageAll", "createBranch", "commit", "push"])
   })
@@ -134,7 +134,7 @@ describe("runGitSteps", () => {
       github: { createPullRequest: (_token, p) => openedPr(p) },
     })
 
-    await Effect.runPromise(createPullRequest("tok", params).pipe(Effect.provide(layer)))
+    await Effect.runPromise(openRequest("github", "tok", params).pipe(Effect.provide(layer)))
 
     expect(refs).toEqual(["refs/remotes/origin/main", "refs/heads/main"])
     expect(steps).toEqual(["stageAll", "createBranch", "push"])
@@ -170,7 +170,7 @@ describe("runGitSteps", () => {
     })
 
     const result = await Effect.runPromise(
-      createMergeRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
+      openRequest("gitlab", "tok", params).pipe(Effect.result, Effect.provide(layer)),
     )
 
     expect(result._tag).toBe("Failure")
@@ -207,7 +207,7 @@ describe("runGitSteps", () => {
     })
 
     const result = await Effect.runPromise(
-      createPullRequest("tok", { ...params, ...branches }).pipe(
+      openRequest("github", "tok", { ...params, ...branches }).pipe(
         Effect.result,
         Effect.provide(layer),
       ),
@@ -246,7 +246,7 @@ describe("runGitSteps", () => {
       },
     })
 
-    await Effect.runPromise(createMergeRequest("tok", params).pipe(Effect.provide(layer)))
+    await Effect.runPromise(openRequest("gitlab", "tok", params).pipe(Effect.provide(layer)))
 
     expect(steps).toEqual(["stageAll", "push"])
   })
@@ -297,7 +297,7 @@ describe("head branch with an open PR/MR", () => {
     })
 
     const pr = await Effect.runPromise(
-      createPullRequest("tok", { ...params, labels: ["upgrade"], host: "ghe.acme.com" }, (l) =>
+      openRequest("github", "tok", { ...params, labels: ["upgrade"], host: "ghe.acme.com" }, (l) =>
         logs.push(l),
       ).pipe(Effect.provide(layer)),
     )
@@ -337,7 +337,7 @@ describe("head branch with an open PR/MR", () => {
     })
 
     const mr = await Effect.runPromise(
-      createMergeRequest("tok", params, (l) => logs.push(l)).pipe(Effect.provide(layer)),
+      openRequest("gitlab", "tok", params, (l) => logs.push(l)).pipe(Effect.provide(layer)),
     )
 
     expect(mr).toEqual({
@@ -375,7 +375,7 @@ describe("head branch with an open PR/MR", () => {
         },
       })
     const unchanged = await Effect.runPromise(
-      createPullRequest("tok", params, (l) => logs.push(l)).pipe(Effect.provide(prs(false))),
+      openRequest("github", "tok", params, (l) => logs.push(l)).pipe(Effect.provide(prs(false))),
     )
     expect(unchanged).toEqual({
       url: "https://github.com/acme/infra/pull/20",
@@ -389,7 +389,7 @@ describe("head branch with an open PR/MR", () => {
       "A pull request from runbook/123 is already open (#20), and this run had no new changes to commit and no commits to push, so it is as it was.",
     )
     const pushed = await Effect.runPromise(
-      createPullRequest("tok", params).pipe(Effect.provide(prs(true))),
+      openRequest("github", "tok", params).pipe(Effect.provide(prs(true))),
     )
     expect(pushed.changed).toBe(true)
   })
@@ -400,7 +400,9 @@ describe("head branch with an open PR/MR", () => {
       github: { createPullRequest: (_token, p) => openedPr(p) },
     })
 
-    const pr = await Effect.runPromise(createPullRequest("tok", params).pipe(Effect.provide(layer)))
+    const pr = await Effect.runPromise(
+      openRequest("github", "tok", params).pipe(Effect.provide(layer)),
+    )
 
     expect(pr.alreadyOpen).toBe(false)
   })
@@ -416,7 +418,7 @@ describe("head branch with an open PR/MR", () => {
     })
 
     const result = await Effect.runPromise(
-      createPullRequest("tok", params).pipe(Effect.flip, Effect.provide(layer)),
+      openRequest("github", "tok", params).pipe(Effect.flip, Effect.provide(layer)),
     )
 
     expect(steps).toEqual(["push"])
@@ -436,7 +438,7 @@ describe("head branch with an open PR/MR", () => {
     })
 
     const result = await Effect.runPromise(
-      createMergeRequest("tok", params).pipe(Effect.flip, Effect.provide(layer)),
+      openRequest("gitlab", "tok", params).pipe(Effect.flip, Effect.provide(layer)),
     )
 
     expect(result).toEqual(
@@ -461,7 +463,7 @@ describe("head branch with an open PR/MR", () => {
     })
 
     await Effect.runPromise(
-      createPullRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
+      openRequest("github", "tok", params).pipe(Effect.result, Effect.provide(layer)),
     )
 
     expect(lookups).toEqual([])
@@ -479,7 +481,7 @@ describe("head branch with an open PR/MR", () => {
     })
 
     const result = await Effect.runPromise(
-      createPullRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
+      openRequest("github", "tok", params).pipe(Effect.result, Effect.provide(layer)),
     )
 
     expect(result).toMatchObject({
@@ -512,7 +514,7 @@ describe("createPullRequest labels", () => {
     })
 
     await Effect.runPromise(
-      createPullRequest("tok", {
+      openRequest("github", "tok", {
         ...params,
         labels: ["enhancement", "terraform"],
         host: "github.example.com",
@@ -534,10 +536,9 @@ describe("createPullRequest labels", () => {
     })
 
     const result = await Effect.runPromise(
-      createPullRequest("tok", { ...params, labels: ["enhancement"] }, (l) => logs.push(l)).pipe(
-        Effect.result,
-        Effect.provide(layer),
-      ),
+      openRequest("github", "tok", { ...params, labels: ["enhancement"] }, (l) =>
+        logs.push(l),
+      ).pipe(Effect.result, Effect.provide(layer)),
     )
 
     expect(result._tag).toBe("Success")
@@ -558,9 +559,9 @@ describe("createPullRequest labels", () => {
     })
 
     await Effect.runPromise(
-      createPullRequest("tok", { ...params, labels: ["enhancement"] }, (l) => logs.push(l)).pipe(
-        Effect.provide(layer),
-      ),
+      openRequest("github", "tok", { ...params, labels: ["enhancement"] }, (l) =>
+        logs.push(l),
+      ).pipe(Effect.provide(layer)),
     )
 
     expect(logs.filter((l) => l.startsWith("Warning:"))).toEqual([])
@@ -590,6 +591,7 @@ describe("createPullRequest retry (real git)", () => {
   const layer = Layer.mergeAll(
     GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
     NodeFileSystemLive,
+    makeTestGitLabClient(),
     makeTestGitHubClient({
       createPullRequest: (_token, p) =>
         Effect.suspend(() => {
@@ -648,7 +650,7 @@ describe("createPullRequest retry (real git)", () => {
 
     git(work, "remote", "add", "origin", `ssh://runbooks.test${path.join(tmp, "missing.git")}`)
     const first = await Effect.runPromise(
-      createPullRequest("tok", retryParams).pipe(Effect.result, Effect.provide(layer)),
+      openRequest("github", "tok", retryParams).pipe(Effect.result, Effect.provide(layer)),
     )
     expect(first._tag).toBe("Failure")
     expect(git(work, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("runbook/123")
@@ -656,7 +658,7 @@ describe("createPullRequest retry (real git)", () => {
     git(work, "remote", "set-url", "origin", hosted)
     const logs: string[] = []
     const second = await Effect.runPromise(
-      createPullRequest("tok", retryParams, (l) => logs.push(l)).pipe(
+      openRequest("github", "tok", retryParams, (l) => logs.push(l)).pipe(
         Effect.result,
         Effect.provide(layer),
       ),
@@ -680,7 +682,7 @@ describe("createPullRequest retry (real git)", () => {
     fs.writeFileSync(path.join(fresh, "generated.tf"), "resource {}\n")
 
     const outcome = await Effect.runPromise(
-      createPullRequest("tok", { ...params, repoPath: fresh }).pipe(
+      openRequest("github", "tok", { ...params, repoPath: fresh }).pipe(
         Effect.result,
         Effect.provide(layer),
       ),
@@ -699,7 +701,7 @@ describe("createPullRequest retry (real git)", () => {
 
     git(work, "remote", "add", "origin", `ssh://runbooks.test${path.join(tmp, "missing.git")}`)
     const first = await Effect.runPromise(
-      createPullRequest("tok", { ...params, repoPath: work }).pipe(
+      openRequest("github", "tok", { ...params, repoPath: work }).pipe(
         Effect.result,
         Effect.provide(layer),
       ),
@@ -709,7 +711,7 @@ describe("createPullRequest retry (real git)", () => {
     git(work, "remote", "set-url", "origin", hosted)
     const logs: string[] = []
     const second = await Effect.runPromise(
-      createPullRequest("tok", { ...params, headBranch: "runbook/124", repoPath: work }, (l) =>
+      openRequest("github", "tok", { ...params, headBranch: "runbook/124", repoPath: work }, (l) =>
         logs.push(l),
       ).pipe(Effect.result, Effect.provide(layer)),
     )
@@ -732,7 +734,7 @@ describe("createPullRequest retry (real git)", () => {
     fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")
 
     const first = await Effect.runPromise(
-      createPullRequest("tok", { ...params, repoPath: work }).pipe(
+      openRequest("github", "tok", { ...params, repoPath: work }).pipe(
         Effect.result,
         Effect.provide(layer),
       ),
@@ -740,7 +742,7 @@ describe("createPullRequest retry (real git)", () => {
     expect(first).toMatchObject({ _tag: "Success", success: { branch: "runbook/123" } })
 
     const second = await Effect.runPromise(
-      createPullRequest("tok", { ...params, headBranch: "runbook/124", repoPath: work }).pipe(
+      openRequest("github", "tok", { ...params, headBranch: "runbook/124", repoPath: work }).pipe(
         Effect.result,
         Effect.provide(layer),
       ),
@@ -768,7 +770,7 @@ describe("createPullRequest retry (real git)", () => {
 
     failNextPr = true
     const first = await Effect.runPromise(
-      createPullRequest("tok", { ...params, repoPath: work }).pipe(
+      openRequest("github", "tok", { ...params, repoPath: work }).pipe(
         Effect.result,
         Effect.provide(layer),
       ),
@@ -779,7 +781,7 @@ describe("createPullRequest retry (real git)", () => {
     )
 
     const second = await Effect.runPromise(
-      createPullRequest("tok", { ...params, repoPath: work }).pipe(
+      openRequest("github", "tok", { ...params, repoPath: work }).pipe(
         Effect.result,
         Effect.provide(layer),
       ),
@@ -807,7 +809,7 @@ describe("createPullRequest retry (real git)", () => {
 
     const logs: string[] = []
     const result = await Effect.runPromise(
-      createPullRequest("tok", { ...params, repoPath: work }, (l) => logs.push(l)).pipe(
+      openRequest("github", "tok", { ...params, repoPath: work }, (l) => logs.push(l)).pipe(
         Effect.result,
         Effect.provide(layer),
       ),
@@ -828,7 +830,7 @@ describe("createPullRequest retry (real git)", () => {
     const head = commitOnHeadBranch()
 
     const result = await Effect.runPromise(
-      createPullRequest("tok", { ...params, repoPath: work }).pipe(
+      openRequest("github", "tok", { ...params, repoPath: work }).pipe(
         Effect.result,
         Effect.provide(layer),
       ),
@@ -860,7 +862,7 @@ describe("createPullRequest retry (real git)", () => {
     git(work, "fetch", "origin")
 
     const result = await Effect.runPromise(
-      createPullRequest("tok", { ...params, repoPath: work }).pipe(
+      openRequest("github", "tok", { ...params, repoPath: work }).pipe(
         Effect.result,
         Effect.provide(layer),
       ),

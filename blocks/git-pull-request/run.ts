@@ -20,12 +20,10 @@ import {
 } from "@runbooks/core/domain/git/failure"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import {
-  createMergeRequest,
-  createPullRequest,
   deleteBranch,
   type CreatePullRequestParams,
-  type OpenedPullRequest,
   gitUnread,
+  openRequest,
 } from "@runbooks/core/domain/git/operations"
 import {
   heldTokens,
@@ -350,24 +348,6 @@ const notAdopted = (
       ? `Runbooks found no ${lower} open from ${branch} in ${repository} into ${base}, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name.`
       : `Runbooks could not look it up, so this block has no outputs: ${withFullStop(failure)} Run this block again with Branch Name ${branch} to look again.`
   return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${GIT_PROVIDER_FACTS[provider].name} said: ${reasonOf(error, secret)})`
-}
-
-const openRequest = (
-  provider: GitProvider,
-  token: string,
-  params: CreatePullRequestParams,
-  progress: (line: string) => void,
-): Effect.Effect<
-  OpenedPullRequest,
-  OpenError,
-  GitClient | GitHubClient | GitLabClient | FileSystem
-> => {
-  switch (provider) {
-    case "github":
-      return createPullRequest(token, params, progress)
-    case "gitlab":
-      return createMergeRequest(token, params, progress)
-  }
 }
 
 const pullRequest = (
