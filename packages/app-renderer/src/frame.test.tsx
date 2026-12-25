@@ -4914,11 +4914,12 @@ describe("the window asking the engine for a block", () => {
         unreviewed: [],
         sequence: 7,
       }),
-    ).toEqual({ said: "owner: It is read-only.", sequence: 7 })
+    ).toEqual({ said: undefined, refused: { owner: "owner: It is read-only." }, sequence: 7 })
     expect(
       await entering(fails({ _tag: "UnknownBlock", session: SESSION, block: "config" })),
     ).toEqual({
       said: "The engine has no block config in this runbook's session.",
+      refused: {},
       sequence: undefined,
     })
   })
@@ -5688,6 +5689,10 @@ describe("instruction mode", () => {
               asked.push(`${request._tag} ${block}`)
               return Effect.never
             },
+            enter: (block) => {
+              asked.push(`SetValues ${block}`)
+              return Effect.never
+            },
           }}
         >
           <Markdown
@@ -5709,6 +5714,7 @@ describe("instruction mode", () => {
     shown: Omit<ShownView, "index"> | undefined,
     act: Following["act"] = () => Effect.never,
     sessionFolder: Following["sessionFolder"] = NO_SESSION_FOLDER,
+    enter: Following["enter"] = () => Effect.never,
   ) => {
     const following = inInstructionMode(
       followingViews(
@@ -5729,7 +5735,7 @@ describe("instruction mode", () => {
     })
     return markupOf(
       <ViewsContext value={{ Run: Own }}>
-        <FollowingContext value={{ ...following, live, act, sessionFolder }}>
+        <FollowingContext value={{ ...following, live, act, enter, sessionFolder }}>
           <Markdown
             document={{
               tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
@@ -5775,10 +5781,19 @@ describe("instruction mode", () => {
       act({ _tag: "SetValues", values: { name: "edge" } })
       return <p>A view that asks.</p>
     }
-    const shown = instructedTask(Asks, { viewData: { _tag: "Reading" } }, (block, request) => {
-      asked.push(`${request._tag} ${block}`)
-      return Effect.never
-    })
+    const shown = instructedTask(
+      Asks,
+      { viewData: { _tag: "Reading" } },
+      (block, request) => {
+        asked.push(`${request._tag} ${block}`)
+        return Effect.never
+      },
+      undefined,
+      (block) => {
+        asked.push(`SetValues ${block}`)
+        return Effect.never
+      },
+    )
     expect(shown).toContain("A view that asks.")
     expect(asked).toEqual(["SetValues gen"])
   })

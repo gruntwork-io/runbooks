@@ -346,18 +346,23 @@ for (const kind of KINDS)
         }),
       ))
 
-    // Only a sign-in's check leaves a step's own form open to entries the run sees.
     if (step.typed)
-      it("is refused, in words, when its own form is typed into while its sign-in is checked", () =>
+      it("takes nothing typed into its own form while its sign-in is checked, and starts with what was there", () =>
         inWindow(kind, false, ({ window, generated }) =>
           Effect.gen(function* () {
             const { running, ended } = yield* pressedWhile(window, "check")
             const typing = yield* forked(
               window.enter(id("gen"), { [step.typed![0]]: step.typed![1] }),
             )
+            const reason =
+              "Not entered, because gen is about to run: its sign-ins are being checked. Try again when the run ends, or if it doesn't start."
+            expect(yield* Fiber.join(typing)).toMatchObject({
+              refused: { [step.typed![0]]: `${step.typed![0]}: ${reason}` },
+            })
             yield* ended
-            expect(yield* outcome(running, generated)).toEqual(REFUSED)
-            yield* Fiber.join(typing)
+            expect(yield* Fiber.join(running)).toBeUndefined()
+            yield* settle
+            expect((yield* ranWith(generated)).join("\n")).toContain(step.pressed)
           }),
         ))
 
