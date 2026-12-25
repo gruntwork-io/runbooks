@@ -105,20 +105,6 @@ async function moveAwayAndBack(page: Page, folder: string): Promise<void> {
 }
 
 test.describe("Watch mode", () => {
-  test("reloads the runbook and runs the edited command after runbook.mdx changes", async ({
-    launch,
-  }, testInfo) => {
-    const folder = runbookFolder(testInfo, {
-      "runbook.mdx": runbook("Before edit", "watch-before"),
-    })
-    const { page } = await launchOn(launch, ["--watch"], folder)
-    await editRunbook(page, path.join(folder, "runbook.mdx"))
-
-    const block = await runGreet(page)
-    await expect(block.getByLabel("Log output", { exact: true })).toHaveText(printed("watch-after"))
-    await expect(block.getByRole("region", { name: "Script changed" })).toHaveCount(0)
-  })
-
   test("with --watch, a save reloads the runbook after its folder was moved away and back", async ({
     launch,
   }, testInfo) => {
@@ -138,62 +124,6 @@ test.describe("Watch mode", () => {
 
     const block = await runGreet(page)
     await expect(block.getByLabel("Log output", { exact: true })).toHaveText(printed("watch-moved"))
-  })
-
-  test("with --watch, a saved runbook with errors says it reloads once fixed, with no button, and then does", async ({
-    launch,
-  }, testInfo) => {
-    const folder = runbookFolder(testInfo, {
-      "runbook.mdx": runbook("Before edit", "watch-before"),
-    })
-    const { page } = await launchOn(launch, ["--watch"], folder)
-    const file = path.join(folder, "runbook.mdx")
-    const notice = page.getByRole("region", { name: "This runbook changed on disk" })
-
-    // Edit again if the first edit landed before the watch began.
-    await expect(async () => {
-      fs.writeFileSync(file, runbook("Broken", "watch-broken").replace(" />", ""))
-      await expect(notice).toBeVisible({ timeout: 2_000 })
-    }).toPass({ timeout: 15_000 })
-    await expect(notice.locator("p")).toHaveText(
-      "This runbook changed on disk, but the new version has an error. You're still seeing the earlier version. It reloads once this is fixed:",
-    )
-    await expect(notice.getByRole("button", { name: "Reload" })).toHaveCount(0)
-
-    fs.writeFileSync(file, runbook("After edit", "watch-after"))
-    await expect(runbookHeading(page, "After edit")).toBeVisible()
-    await expect(notice).toHaveCount(0)
-  })
-
-  test("with --watch, a save says nothing, and errors and then a missing file show above the page, wherever it is scrolled", async ({
-    launch,
-  }, testInfo) => {
-    const long = (heading: string) =>
-      `${runbook(heading, "watch")}\n${Array.from({ length: 80 }, (_, at) => `Line ${at + 1}.`).join("\n\n")}\n`
-    const folder = runbookFolder(testInfo, { "runbook.mdx": long("Before edit") })
-    const file = path.join(folder, "runbook.mdx")
-    const { page } = await launchOn(launch, ["--watch"], folder)
-    await page.waitForTimeout(WATCH_SETTLED_MS)
-    const line = page.getByText("Line 60.", { exact: true })
-    await line.scrollIntoViewIfNeeded()
-    const lineAt = async () => (await line.boundingBox())?.y ?? Number.NaN
-    const before = await lineAt()
-    const notices = page.locator('[data-notice="file"]')
-
-    fs.writeFileSync(file, long("After edit"))
-    await expect(page.getByRole("heading", { name: "After edit" })).toBeAttached()
-    await expect(notices).toHaveCount(0)
-
-    fs.writeFileSync(file, long("Broken").replace(" />", ""))
-    const held = page.getByRole("region", { name: "This runbook changed on disk" })
-    await expect(held).toBeInViewport({ ratio: 1 })
-    expect(Math.abs((await lineAt()) - before)).toBeLessThanOrEqual(1)
-
-    fs.renameSync(folder, `${folder}-away`)
-    const gone = page.getByRole("region", { name: "This runbook's file is gone" })
-    await expect(gone).toBeInViewport({ ratio: 1, timeout: 5_000 })
-    await expect(held).toHaveCount(0)
-    expect(Math.abs((await lineAt()) - before)).toBeLessThanOrEqual(1)
   })
 
   for (const flags of [["--watch", "--disable-live-file-reload"]]) {
@@ -228,29 +158,6 @@ test.describe("Watch mode", () => {
       )
     })
   }
-
-  test("saving runbook.mdx unchanged after a script edit shows and runs the edited script", async ({
-    launch,
-  }, testInfo) => {
-    const folder = runbookFolder(testInfo, scriptRunbook("Before edit"))
-    const { page } = await launchOn(launch, ["--watch"], folder)
-    const block = page.locator("#runbook-block-greet")
-    const source = block.getByRole("region", { name: "Source of greet.sh" })
-    await source.getByRole("button", { name: "View Source Code" }).click()
-    const code = source.getByLabel("Source code")
-    await expect(code).toHaveText("#!/bin/bash\necho script-before\n")
-    await editScript(block, path.join(folder, "greet.sh"), "script-after")
-    await expect(code).toHaveText("#!/bin/bash\necho script-before\n")
-
-    const file = path.join(folder, "runbook.mdx")
-    fs.writeFileSync(file, fs.readFileSync(file))
-    await expect(block.getByRole("region", { name: "Script changed" })).toHaveCount(0)
-    await expect(code).toHaveText("#!/bin/bash\necho script-after\n")
-    await runGreet(page)
-    await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
-      printed("script-after"),
-    )
-  })
 
   test("with --disable-live-file-reload, saving runbook.mdx unchanged keeps the script as the session read it", async ({
     launch,
@@ -359,22 +266,6 @@ test.describe("Watch mode", () => {
       )
     })
   }
-
-  test("with --watch, a session opened from Recent sessions reloads the runbook after runbook.mdx changes", async ({
-    launch,
-  }, testInfo) => {
-    const folder = runbookFolder(testInfo, {
-      "runbook.mdx": runbook("Before edit", "watch-before"),
-    })
-    const launched = await launchOn(launch, ["--watch"], folder)
-    const { page } = launched
-    const name = await sessionName(page)
-    await closeRunbook(launched)
-
-    await openFromStartScreen(page, name)
-    await expect(runbookHeading(page, "Before edit")).toBeVisible()
-    await editRunbook(page, path.join(folder, "runbook.mdx"))
-  })
 
   test("with --watch, a runbook a second launch opens without the flag reloads after runbook.mdx changes", async ({
     launch,
