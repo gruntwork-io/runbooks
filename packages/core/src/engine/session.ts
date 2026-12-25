@@ -2307,6 +2307,13 @@ const openSession = Effect.fnUntraced(function* (
   const setRunbook = (next: HeldRunbook) => {
     runbookHeld = next
   }
+  const copyAfter = (read: RunbookFolderRead | undefined) =>
+    copyOf(read, roots.runbook, runbook().copy)
+  const readNext = (next: ParsedRunbook) =>
+    Effect.map(readBlocks(next.document, next.texts, next.patterns), (read) => ({
+      taken: holdRunbook(next, read, copyAfter(next.runbookFolder)),
+      forms: read.forms,
+    }))
   let lastRead: string | undefined = runbook().source
   let lastReloadFoundNone = false
   /** Undefined while nothing watches the runbook. */
@@ -4069,7 +4076,7 @@ const openSession = Effect.fnUntraced(function* (
           next.document.hash.combined === runbook().document.hash.combined &&
           sameFiles(next.files, runbook().files)
         ) {
-          const copy = copyOf(next.runbookFolder, roots.runbook, runbook().copy)
+          const copy = copyAfter(next.runbookFolder)
           const copyChanged = copy.version !== runbook().copy.version
           setRunbook({ ...runbook(), copy })
           const { warnings } = next.document
@@ -4091,12 +4098,7 @@ const openSession = Effect.fnUntraced(function* (
         const sizesBefore = storeSizes()
         const hashChanged = next.document.hash.combined !== runbook().document.hash.combined
 
-        const read = yield* readBlocks(next.document, next.texts, next.patterns)
-        const taken = holdRunbook(
-          next,
-          read,
-          copyOf(next.runbookFolder, roots.runbook, runbook().copy),
-        )
+        const { taken, forms } = yield* readNext(next)
         const before = new Map([...runbook().slots].reverse().map((slot) => [slot.id, slot]))
         const still = new Set(taken.slots.map((slot) => slot.id))
         const removed = runbook()
@@ -4110,7 +4112,7 @@ const openSession = Effect.fnUntraced(function* (
             return was !== undefined &&
               key !== undefined &&
               key === keepKeyOf(was.node) &&
-              sameUneditedPrefills(nowBefore ?? [], read.forms.get(slot.index) ?? []) &&
+              sameUneditedPrefills(nowBefore ?? [], forms.get(slot.index) ?? []) &&
               sameRecord(
                 runbook().fileHashes.get(slot.id) ?? {},
                 taken.fileHashes.get(slot.id) ?? {},
@@ -4154,12 +4156,12 @@ const openSession = Effect.fnUntraced(function* (
                 : []
             }),
           )
-          const nextRecords = read.document.blocks.map((node) => {
+          const nextRecords = taken.document.blocks.map((node) => {
             const slot = taken.slotAt.get(node.index)
             const was = beforeOf(slot)
             const made = reloadedRecord(
               was,
-              read.forms.get(node.index),
+              forms.get(node.index),
               ifClass(node, "form") !== undefined && node.nestedIn === undefined,
             )
             const held = was._tag === "New" ? undefined : was.record.form?.now
