@@ -9873,6 +9873,88 @@ describe("a run that names the block in envFrom", () => {
       expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready"])
     })
 
+    it.each([
+      ["ends when its provider is closed", undefined],
+      ["answers later, with the login", found(who("111"))],
+      ["answers later, refusing the login", Effect.succeed(Option.none())],
+    ])("goes on from Check again, though a look on the old provider %s", async (_, late) => {
+      const secondLooks = Deferred.makeUnsafe<void>()
+      const closed = Deferred.makeUnsafe<void>()
+      const answersLate = Deferred.makeUnsafe<void>()
+      let answeredLate = false
+      let envCalls = 0
+      let looks = 0
+      const scripted = testCredentialProviders(
+        {
+          cloud: cloud({
+            detect: (sources) => {
+              if (!ownLogin(sources)) return found(who("111"))
+              if (++looks === 1) return Effect.as(Deferred.await(secondLooks), Option.none())
+              const ends =
+                late === undefined
+                  ? Effect.andThen(
+                      Deferred.await(closed),
+                      Effect.fail(credentialError("providerFailed", "The plugin ended.")),
+                    )
+                  : Deferred.await(answersLate).pipe(
+                      Effect.andThen(late),
+                      Effect.tap((login) =>
+                        Effect.sync(() => (answeredLate = Option.isSome(login))),
+                      ),
+                    )
+              return Effect.andThen(Deferred.succeed(secondLooks, undefined), ends)
+            },
+            env: Effect.suspend(() => {
+              if (++envCalls === 2 || envCalls === 3)
+                return Effect.fail(credentialError("notSignedIn", "Sign in first."))
+              // What the old provider gives a late look that found the login.
+              const token = answeredLate ? "tok-LATE" : "tok-SECRET"
+              answeredLate = false
+              return Effect.succeed(cloudEnv(token, token === "tok-LATE" ? "999" : "111"))
+            }),
+          }),
+        },
+        [],
+      )
+      const providers = Layer.effect(
+        CredentialProviders,
+        Effect.map(CredentialProviders, (inner) => ({
+          open: (name: string, config: ProviderConfig) =>
+            Effect.tap(inner.open(name, config), () =>
+              Effect.addFinalizer(() => Deferred.succeed(closed, undefined)),
+            ),
+        })),
+      ).pipe(Layer.provide(scripted))
+      await withCloud(
+        runbookOf(pinned, DEPLOY, AFTER),
+        {},
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            yield* rb.start("deploy")
+            yield* rb.start("after")
+            yield* rb.until("cloud", "SignedOut")
+            yield* rb.act("cloud", { _tag: "CheckAgain" })
+            yield* settle
+            const shown = Effect.gen(function* () {
+              const { credential } = asCredential(yield* rb.view("cloud"))
+              return { credential, outputs: (yield* rb.outputs).cloud }
+            })
+            const goneOn = yield* shown
+            expect([goneOn.credential?._tag, Deferred.isDoneUnsafe(closed)]).toEqual([
+              "Ready",
+              true,
+            ])
+            yield* Deferred.succeed(answersLate, undefined)
+            yield* settle
+            expect(yield* shown).toEqual(goneOn)
+            expect(yield* rb.run("deploy")).toEqual(done)
+            expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-SECRET" })
+          }),
+        { providers },
+      )
+    })
+
     const namingTheKey = { ...who("111"), principal: "user:keys-SECRET" }
     const FROM_ENV_THEN_KEYS =
       '<CloudLogin id="cloud" account="111" role="Admin" sources={["env", { block: "keys" }]} />'
