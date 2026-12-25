@@ -244,7 +244,6 @@ describe("a preview whose worker fails", () => {
     }
   }
 
-  // Three unheard failures, at PREVIEW_START_MILLIS each, would end too close to the common limit to fail.
   it("fails the preview, with no defect, when the worker can't start, ends, says what it does not send, or sends too large a tree", async () => {
     const cases = {
       missing: path.join(folder, "missing.ts"),
@@ -264,11 +263,14 @@ describe("a preview whose worker fails", () => {
       ]),
     }
     for (const [name, worker] of Object.entries(cases)) {
-      const { exit, ended } = await failedWith(worker)
+      const { exit, ended } = await failedWith(
+        worker,
+        previewOf("# Summary").pipe(Effect.provide(TestClock.layer())),
+      )
       expect({ name, exit }).toEqual({ name, exit: Exit.succeed({ _tag: "Failed" }) })
       expect({ name, ended }).toEqual({ name, ended: true })
     }
-  }, 20_000)
+  })
 
   it("fails the preview and ends a worker that does not start in time", async () => {
     const silent = script("silent", ["setInterval(() => {}, 1_000)"])

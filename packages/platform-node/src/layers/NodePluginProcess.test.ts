@@ -675,17 +675,19 @@ describe("lines", () => {
 describe("an exit", () => {
   it("fails the open call, and every later one, with the code and standard error", async () => {
     const [opened, exited, closed, after] = await run(
-      Effect.gen(function* () {
-        const session = yield* open()
-        const isOpen = yield* session.isOpen
-        const first = yield* Effect.flip(session.call(exit, { code: 3, stderr: "dying\n" }))
-        return [
-          isOpen,
-          first,
-          yield* session.isOpen,
-          yield* Effect.flip(session.call(echo, { word: "after" })),
-        ] as const
-      }),
+      onNotingClock(() =>
+        Effect.gen(function* () {
+          const session = yield* open()
+          const isOpen = yield* session.isOpen
+          const first = yield* Effect.flip(session.call(exit, { code: 3, stderr: "dying\n" }))
+          return [
+            isOpen,
+            first,
+            yield* session.isOpen,
+            yield* Effect.flip(session.call(echo, { word: "after" })),
+          ] as const
+        }),
+      ),
     )
     expect([opened, closed]).toEqual([true, false])
     expect(exited).toEqual(
