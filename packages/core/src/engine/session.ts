@@ -193,7 +193,6 @@ import {
   type ResolveResult,
   type Follows,
   type SubmitName,
-  type RunbookOnDisk,
   type RunResult,
   type SessionId,
   type SessionName,
@@ -211,7 +210,6 @@ import {
   UnknownBlock,
   UnknownSequence,
   UnknownSession,
-  type Unwatched,
   WrongClass,
 } from "./protocol.ts"
 import {
@@ -246,6 +244,8 @@ import {
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
 import { makeNextFiles } from "./sessionNextFiles.ts"
+import { makeHeldReload } from "./sessionReload/held.ts"
+import { makeNamedFiles } from "./sessionReload/namedFiles.ts"
 import { type Before, giveTimeAgain, NEW, reloadedRecord } from "./sessionReload/records.ts"
 import { makeRequests } from "./sessionRequests.ts"
 import { makeRuns } from "./sessionRuns.ts"
@@ -262,7 +262,7 @@ import {
   type PathNotRead,
   signInContribution,
 } from "./env.ts"
-import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
+import { sameFiles } from "./filesOnDisk.ts"
 import { readersOfOutsideState } from "./outsideState.ts"
 import { trustChangesOf } from "./rememberedTrust.ts"
 import {
@@ -1834,21 +1834,6 @@ export interface RunbookRead {
   readonly missing?: true
 }
 
-type ReloadHold =
-  | {
-      readonly _tag: "Refused"
-      readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }>
-      readonly files: ReloadFilesFrom
-      readonly by: ReloadBy
-      readonly refusedHash: ContentHash | undefined
-    }
-  | {
-      readonly _tag: "Waiting"
-      readonly read: ParsedRunbook
-      readonly files: ReloadFilesFrom
-      readonly by: ReloadBy
-    }
-
 /** What a look found at the runbook's path. `There` has no text to compare. */
 export type RunbookSeen =
   | { readonly _tag: "Text"; readonly hash: ContentHash; readonly cut: boolean }
@@ -2232,18 +2217,9 @@ const openSession = Effect.fnUntraced(function* (
       taken: holdRunbook(next, read, copyAfter(next.runbookFolder)),
       forms: read.forms,
     }))
-  let lastRead: string | undefined = runbook().source
-  let lastReloadFoundNone = false
-  /** Undefined while nothing watches the runbook. */
-  let runbookSeen: RunbookSeen | undefined
-  let runbookOnDiskShown: RunbookOnDisk | undefined
-  const disk = new Map<RunbookPath, FileFact>()
-  let reloadHold: ReloadHold | undefined
   let rereadsAsked = 0
   let documentCount = 0
   const documentsTaken = () => documentCount
-  let heldShown: ReloadHeld | undefined
-  let unwatched: Unwatched | undefined
   let finishedBy: { readonly finished: Finished; logged: boolean } | undefined
   const viewReads = yield* Scope.provide(FiberMap.make<number>(), scope)
   const startViewRead = yield* FiberMap.runtime(viewReads)()
@@ -2927,23 +2903,6 @@ const openSession = Effect.fnUntraced(function* (
         : [{ _tag: "BlockActionsChanged", block: slot.id, actions }]
     })
 
-  const runningIds = (): ReadonlyArray<BlockId> =>
-    inOnePass(() =>
-      runbook()
-        .slots.filter((slot) => statusOf(slot)?._tag === "Running")
-        .map((slot) => slot.id),
-    )
-
-  const heldNow = (): ReloadHeld | undefined => {
-    if (reloadHold === undefined) return undefined
-    if (reloadHold._tag === "Refused") return reloadHold.why
-    const [first, ...rest] = runningIds()
-    return first === undefined ? heldShown : { _tag: "Running", blocks: [first, ...rest] }
-  }
-
-  const sameHeld = (a: ReloadHeld | undefined, b: ReloadHeld | undefined): boolean =>
-    a?._tag === "Running" && b?._tag === "Running" ? a.blocks.join() === b.blocks.join() : a === b
-
   const finishBy = (slot: Slot, at: DateTime.Utc) => {
     if (
       finishedBy === undefined &&
@@ -2962,103 +2921,6 @@ const openSession = Effect.fnUntraced(function* (
     finishedBy.logged = true
     return [{ _tag: "SessionFinished", block: finishedBy.finished.block }]
   }
-
-  const heldChanges = (): ReadonlyArray<EngineEvent> => {
-    const now = heldNow()
-    if (sameHeld(now, heldShown)) return []
-    heldShown = now
-    return [
-      now === undefined ? { _tag: "ReloadHeldChanged" } : { _tag: "ReloadHeldChanged", held: now },
-    ]
-  }
-
-  const reloadHoldNow = () => reloadHold
-
-  const setReloadHold = (next: ReloadHold | undefined) => {
-    reloadHold = next
-  }
-
-  const refusedAsMissing = () => lastReloadFoundNone && reloadHold?._tag === "Refused"
-
-  const refusedFiles = (): ReadonlyArray<string> =>
-    reloadHold?._tag === "Refused" && reloadHold.why._tag === "Invalid"
-      ? reloadHold.why.errors
-          .map(({ location }) => location.file)
-          .filter((file) => file !== runbook().document.file)
-      : []
-
-  const filesNamedBy = (slot: Slot): ReadonlySet<string> =>
-    new Set(
-      pathsOf(slot).flatMap((named) => {
-        const fact = disk.get(named)
-        return fact?._tag === "Found"
-          ? fact.texts.map(({ path }) => namedFileLocation(runbook().document.file, path))
-          : []
-      }),
-    )
-
-  const dropRefusalsIn = (files: ReadonlySet<string>) => {
-    if (reloadHold?._tag !== "Refused" || reloadHold.why._tag !== "Invalid") return
-    const { errors } = reloadHold.why
-    const [first, ...rest] = errors.filter((error) => !files.has(error.location.file))
-    reloadHold =
-      first === undefined
-        ? undefined
-        : { ...reloadHold, why: { ...reloadHold.why, errors: [first, ...rest] } }
-  }
-
-  const refusedUnread = () =>
-    reloadHold?._tag === "Refused" && reloadHold.why._tag === "Unreadable" && !lastReloadFoundNone
-
-  const isAsHeld = (seen: RunbookSeen) =>
-    seen._tag === "Text" && !seen.cut && seen.hash === runbook().document.hash.runbook
-
-  const see = (seen: RunbookSeen) => {
-    if (seen._tag !== "There" || runbookSeen?._tag !== "Text") runbookSeen = seen
-    if (options.reloadsOnSave || reloadHold?._tag !== "Refused") return
-    const putBack = isAsHeld(seen) && reloadHold.refusedHash !== runbook().document.hash.runbook
-    if (refusedAsMissing() ? seen._tag !== "Gone" : putBack) reloadHold = undefined
-  }
-
-  const isGone = () => runbookSeen?._tag === "Gone"
-
-  const lastReadNow = () => lastRead
-
-  const noteRead = ({ text, missing }: RunbookRead) => {
-    lastRead = text
-    lastReloadFoundNone = missing === true
-    if (runbookSeen !== undefined && missing !== true)
-      see(
-        text === undefined
-          ? { _tag: "There" }
-          : { _tag: "Text", hash: runbookHash(text), cut: false },
-      )
-  }
-
-  const noteUnwatched = (message: string, of: "runbook" | "rest") => {
-    if (of === "runbook") runbookSeen = undefined
-    unwatched = { message }
-  }
-
-  const runbookOnDiskNow = (): RunbookOnDisk | undefined => {
-    if (runbookSeen?._tag === "Gone") return { _tag: "Gone", path: runbook().document.file }
-    if (runbookSeen?._tag !== "Text" || options.reloadsOnSave) return undefined
-    return isAsHeld(runbookSeen) ? undefined : { _tag: "Changed", hash: runbookSeen.hash }
-  }
-
-  const runbookOnDiskChanges = (): ReadonlyArray<EngineEvent> => {
-    const now = runbookOnDiskNow()
-    if (JSON.stringify(now) === JSON.stringify(runbookOnDiskShown)) return []
-    runbookOnDiskShown = now
-    return [{ _tag: "RunbookOnDiskChanged", ...(now === undefined ? {} : { runbookOnDisk: now }) }]
-  }
-
-  const reloadView = () => ({
-    ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
-    ...(options.reloadsOnSave ? { reloadsOnSave: true as const } : {}),
-    ...(runbookOnDiskShown === undefined ? {} : { runbookOnDisk: runbookOnDiskShown }),
-    ...(unwatched === undefined ? {} : { unwatched }),
-  })
 
   let reloading = false
   const isReloading = () => reloading
@@ -3894,24 +3756,6 @@ const openSession = Effect.fnUntraced(function* (
     return block.labels?.(props, values)
   }
 
-  const pathsOf = (slot: Slot): ReadonlyArray<RunbookPath> => slot.node.files
-
-  const refreshOnDisk = (emit: (event: EngineEvent) => void, read?: ReadonlySet<RunbookPath>) => {
-    const seen = new Set<BlockId>()
-    for (const slot of runbook().slots) {
-      if (seen.has(slot.id)) continue
-      seen.add(slot.id)
-      const paths = pathsOf(slot)
-      if (read !== undefined && !paths.some((named) => read.has(named))) continue
-      const blockRecord = recordAt(slot.index)
-      const was = blockRecord.onDisk
-      const now = filesOnDiskOf(paths, runbook().files, disk)
-      blockRecord.onDisk = now
-      if (JSON.stringify(now) !== JSON.stringify(was))
-        emit({ _tag: "FilesOnDiskChanged", block: slot.id })
-    }
-  }
-
   const viewOf = (
     slot: Slot,
     logOffset = 0,
@@ -4368,6 +4212,26 @@ const openSession = Effect.fnUntraced(function* (
     sessionRequests
   const { runBlock, acceptNextFiles, cancelBlock, resetBlock, actOnCredential } = sessionRequests
   const { resolveApproval, denyApprovals } = sessionRequests
+
+  const { disk, pathsOf, filesNamedBy, refreshOnDisk } = makeNamedFiles({ runbook, recordAt })
+
+  const {
+    runningIds,
+    heldChanges,
+    reloadHoldNow,
+    setReloadHold,
+    refusedAsMissing,
+    refusedFiles,
+    dropRefusalsIn,
+    refusedUnread,
+    see,
+    isGone,
+    lastReadNow,
+    noteRead,
+    noteUnwatched,
+    runbookOnDiskChanges,
+    reloadView,
+  } = makeHeldReload({ options, runbook, inOnePass, statusOf })
 
   const fromDisk: Session["fromDisk"] = {
     lastRead: lastReadNow,
