@@ -427,6 +427,36 @@ describe("trusting a runbook until it changes", () => {
     expect(on.calls.length).toBeGreaterThan(0)
   })
 
+  it("says in every open session that a trust is remembered, though the caller goes meanwhile", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const sessions = [(yield* open).session, (yield* open).session, (yield* open).session]
+        const [first, second] = sessions
+        for (const session of sessions) yield* trust(session)
+        const hold = makeHold()
+        on.database.holding.set("putSession", hold)
+        const now = { startImmediately: true }
+        const saving = yield* Effect.forkChild(
+          engine.renameSession({ session: second!, name: sessionName("renamed") }),
+          now,
+        )
+        yield* Deferred.await(hold.reached)
+        on.database.holding.delete("putSession")
+        const remembering = yield* Effect.forkChild(trust(first!, true), now)
+        yield* settle
+        const gone = yield* Effect.forkChild(Fiber.interrupt(remembering), now)
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(gone)
+        yield* Fiber.join(saving)
+        return yield* Effect.forEach(sessions, trustOf)
+      }),
+    )
+    expect(result.map((shown) => shown.trusted && shown.remembered)).toEqual([true, true, true])
+  })
+
   it("comes back trusted when the person trusted the session again after the runbook's trust was forgotten", async () => {
     const on = machine()
     const saved = () => on.database.sessions().map(({ trusted }) => trusted._tag)

@@ -1170,12 +1170,16 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             if (remoteRunbooks.has(file)) return trusted
             const hashes = found.documentHash()
             if (hashes.combined !== hash) return trusted
-            if (yield* store.rememberTrust(file, hashes))
-              yield* Effect.forEach(
-                openEntries().filter((open) => open.session.summary().path === file),
-                (open) => open.session.rememberedTrust(Option.some(hashes)),
-                { discard: true },
-              )
+            yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                if (!(yield* store.rememberTrust(file, hashes))) return
+                yield* Effect.forEach(
+                  openEntries().filter((open) => open.session.summary().path === file),
+                  (open) => open.session.rememberedTrust(Option.some(hashes)),
+                  { discard: true },
+                )
+              }),
+            )
             return trusted
           }),
 
