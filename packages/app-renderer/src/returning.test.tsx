@@ -144,7 +144,9 @@ const moveTo = (top: number) => {
 }
 
 const offsetOf = (element: Element): number =>
-  element.hasAttribute("data-runbook-page") ? CHAPTER : (offsets.get(element.id) ?? 0)
+  element.hasAttribute("data-runbook-page")
+    ? (offsets.get("a chapter") ?? CHAPTER)
+    : (offsets.get(element.id) ?? 0)
 // In a low window, a held reload's notice is in the page and pushes what is under it down.
 const HELD_NOTICE = '[data-notice="file"]'
 const pushed = () => (pane.querySelector(HELD_NOTICE) === null ? 0 : 200)
@@ -372,6 +374,16 @@ describe("a page loaded again comes back to where it was", () => {
     scroll(350)
     expect(reload().place).toEqual(inChapter(AT_CHAPTER))
     expect([scrollTop, focused()]).toEqual([under(CHAPTER), "0"])
+  })
+
+  it("gives a later chapter's top under the bar too where little stands above it", async () => {
+    offsets.set("a chapter", 90)
+    offsets.set("runbook-block-third", 700)
+    open()
+    await goTo("Two")
+    scroll(150)
+    expect(reload().place).toEqual(inChapter(AT_CHAPTER, 1))
+    expect([scrollTop, focused()]).toEqual([under(90), "1"])
   })
 
   it("keeps a chapter's start under the bar as the place, though a heading starts the chapter", () => {
