@@ -294,7 +294,10 @@ export function RepositoryBrowser({
     if (defaultListed) takeDefault()
   }, [defaultListed, repository])
   const takeOwedDefault = useEffectEvent(() => {
-    if (owesDefault.current) takeDefault()
+    if (!owesDefault.current) return
+    // The pick may have been refused, leaving the URL of another repository.
+    if (repository.toLowerCase() === named?.toLowerCase()) takeDefault()
+    else owesDefault.current = false
   })
   useEffect(() => {
     if (!locked) takeOwedDefault()
