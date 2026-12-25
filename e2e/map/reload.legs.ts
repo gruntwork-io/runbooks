@@ -23,6 +23,7 @@ const SCRIPT_CHANGE = [
   '+echo "tag, as edited" >> "$HOME/ran.txt"',
 ]
 
+const TITLE = "Reloaded runbook"
 const SHIP = "Chapter 3 of 5 · Ship"
 const OPERATE = "Chapter 4 of 5 · Operate"
 const RETIRE = "Chapter 5 of 5 · Retire"
@@ -537,4 +538,144 @@ const moved: Leg<ReloadLook> = {
   ],
 }
 
-export const LEGS: ReadonlyArray<Leg<ReloadLook>> = [waits, refused, moved]
+const other: Leg<ReloadLook> = {
+  id: "reload-other",
+  files: {
+    "runbook.mdx": draft("first"),
+    "tag.sh": OLD_SCRIPT,
+    "other/runbook.mdx": draft("other", { under: [echoing("restore"), echoing("list")] }),
+    "other/tag.sh": OLD_SCRIPT,
+  },
+  texts: { "the second draft": draft("second"), "the new script": NEW_SCRIPT },
+  from: FROM,
+  steps: [
+    {
+      id: "came-back",
+      why: "a reload keeps your place",
+      do: [SMALL, AGREE, press("Run", "outline"), ...TO_ROLLBACK_PLAN, RELOAD],
+      changes: {
+        asksForTrust: false,
+        ran: ["outline"],
+        steps: ["outline: Done", "tag: Idle", "restore: Idle", "verify: Idle"],
+        loads: "1",
+        chapter: OPERATE,
+        place: "Rollback plan",
+        focus: "Rollback plan",
+      },
+    },
+    {
+      id: "other-opened",
+      why: "another runbook with the same headings opens at its start",
+      do: [{ do: "open", file: "other/runbook.mdx" }],
+      changes: {
+        drafts: ["other"],
+        loads: "2",
+        session: "2",
+        chapter: "Chapter 1 of 5 · Plan",
+        place: "the top",
+        focus: "nothing",
+        asksForTrust: true,
+        steps: [
+          "outline: Blocked",
+          "tag: Blocked",
+          "restore: Blocked",
+          "list: Blocked",
+          "verify: Blocked",
+        ],
+      },
+    },
+    {
+      id: "first-saved",
+      why: "a save of the first runbook says nothing over the other, once the app has seen it, though a save of the other's script does",
+      do: [
+        AGREE,
+        press("Run", "outline"),
+        { do: "wheel", to: TITLE },
+        saved("the second draft"),
+        saved("the new script", "other/tag.sh"),
+      ],
+      changes: {
+        elsewhere: ["Changed"],
+        asksForTrust: false,
+        steps: ["outline: Done", "tag: Idle", "restore: Idle", "list: Idle", "verify: Idle"],
+        ran: ["outline", "outline"],
+        place: "between",
+        scriptChange: SCRIPT_CHANGE,
+      },
+    },
+    {
+      id: "other-reloaded",
+      why: "View > Reload takes the script and shows the runbook that is open, with its step still done",
+      do: [RELOAD],
+      changes: {
+        loads: "3",
+        place: "the top",
+        scriptChange: [],
+        asksForTrust: true,
+        steps: [
+          "outline: Done",
+          "tag: Blocked",
+          "restore: Blocked",
+          "list: Blocked",
+          "verify: Blocked",
+        ],
+      },
+    },
+    {
+      id: "back",
+      why: "back in the first, the save is told, and you are at your next step",
+      do: [
+        { do: "menu", menu: "File", item: "Switch Session…" },
+        { do: "click", on: { role: "button", name: "1 of 5 steps done", more: true } },
+      ],
+      changes: {
+        drafts: ["first"],
+        session: "1",
+        chapter: "Chapter 1 of 5 · Plan",
+        place: "between",
+        focus: "step who",
+        notices: [CHANGED],
+        elsewhere: [],
+        asksForTrust: false,
+        steps: ["outline: Done", "tag: Idle", "restore: Idle", "verify: Idle"],
+      },
+    },
+    {
+      id: "closed",
+      why: "you go to the heading and close the runbook",
+      do: [...TO_ROLLBACK_PLAN, { do: "menu", menu: "File", item: "Close Runbook" }],
+      changes: {
+        drafts: [],
+        loads: "4",
+        session: "0",
+        chapter: "none",
+        place: "the top",
+        focus: "nothing",
+        notices: [],
+        steps: [],
+      },
+    },
+    {
+      id: "opened-again",
+      why: "opened again it starts at chapter 1",
+      do: [
+        { do: "pick", file: "runbook.mdx" },
+        { do: "menu", menu: "File", item: "Open Runbook…" },
+      ],
+      changes: {
+        drafts: ["second"],
+        loads: "5",
+        session: "1",
+        chapter: "Chapter 1 of 5 · Plan",
+        notices: [
+          "Resumed session … (The runbook changed, so this step starts over): Start new session, Dismiss",
+        ],
+        steps: BLOCKED,
+        asksForTrust: true,
+        dialogs: "1",
+      },
+    },
+  ],
+}
+
+export const LEGS: ReadonlyArray<Leg<ReloadLook>> = [waits, refused, moved, other]
