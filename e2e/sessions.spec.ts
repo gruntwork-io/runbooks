@@ -568,6 +568,7 @@ test.describe("Saved sessions", () => {
 
       await chooseFromMenu(page, "Switch Session…")
       await expect(filter).toBeFocused()
+      await expect(bin(second!)).toBeVisible()
       for (let i = 0; i < 4; i++) await page.keyboard.press("Tab")
       await expect(bin(second!)).toBeFocused()
       await page.keyboard.press("Enter")

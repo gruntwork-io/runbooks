@@ -478,6 +478,7 @@ test("a right-click, or Shift+F10, on a path's row of the session menu offers bo
   await page.keyboard.press("Enter")
   await item("Copy Session Folder Path").focus()
   await page.keyboard.press("Shift+F10")
+  await inPlaceUnder(session)
   await page.keyboard.press("Enter")
   await expect(said).toHaveText("Copied")
   await expect(session).toBeFocused()
