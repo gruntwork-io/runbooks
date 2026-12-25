@@ -155,7 +155,6 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
       expect(fs.existsSync(path.join(here, "app.log"))).toBe(false)
       await expectNothingLeft()
     },
-    20_000,
   )
 
   it("leaves the program the caller's own variables, whatever their names", async () => {
@@ -164,7 +163,7 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
     const result = await start(["test", "names"], callers).end()
     expect(result.out.split("\n").slice(3, -1)).toEqual(Object.values(callers))
     await expectNothingLeft()
-  }, 20_000)
+  })
 
   it("leaves nothing when it is ended while the image is still mounting", async () => {
     const run = start(["mcp"], { MODE: "slow" })
@@ -173,14 +172,14 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
     expect((await run.end()).signal).toBe("SIGTERM")
     await expectNothingLeft()
     expect(fs.existsSync(path.join(here, "ran"))).toBe(false)
-  }, 20_000)
+  })
 
   it("ends the mount after a program whose input was closed", async () => {
     const run = start(["mcp"])
     run.child.stdin.end()
     expect((await run.end()).code).toBe(7)
     await expectNothingLeft()
-  }, 20_000)
+  })
 
   it.each([[[]], [["./test"]], [["x", "mcp"]], [["MCP"]]])(
     "opens the image itself for %j",
@@ -190,7 +189,6 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
       expect(await until(() => fs.existsSync(log))).toBe(true)
       expect(imagePid()).toBeUndefined()
     },
-    20_000,
   )
 
   it.each(["SIGTERM", "SIGINT", "SIGHUP", "SIGKILL"] as const)(
@@ -204,7 +202,6 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
       expect((await run.end()).signal).toBe(signal)
       await expectNothingLeft()
     },
-    20_000,
   )
 
   it("leaves a second command its mount when the first one ends", async () => {
@@ -224,7 +221,7 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
     fs.writeFileSync(path.join(here, "go"), "")
     expect((await second.end()).code).toBe(0)
     await expectNothingLeft()
-  }, 20_000)
+  })
 
   it("runs the program even when APPIMAGE_EXTRACT_AND_RUN is set", async () => {
     const run = start(["validate"], { APPIMAGE_EXTRACT_AND_RUN: "1" })
@@ -234,25 +231,21 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
     expect(result.code).toBe(7)
     expect(fs.existsSync(path.join(here, "app.log"))).toBe(false)
     await expectNothingLeft()
-  }, 20_000)
+  })
 
   it.each([
     ["nofuse", "dlopen(): error loading libfuse.so.2"],
     ["broken", "Cannot mount AppImage, please check your FUSE setup."],
-  ])(
-    "says the image could not be mounted (%s)",
-    async (mode, reason) => {
-      const result = await start(["test", "x"], { MODE: mode }).end()
-      expect(result.out).toBe("")
-      expect(result.err).toContain(`${reason}\n`)
-      expect(result.err).toContain(
-        `runbooks: ${path.join(here, "Runbooks.AppImage")} could not be mounted, so 'runbooks test' can't run. Check that FUSE is installed.\n`,
-      )
-      expect(result.code).toBe(127)
-      await expectNothingLeft()
-    },
-    20_000,
-  )
+  ])("says the image could not be mounted (%s)", async (mode, reason) => {
+    const result = await start(["test", "x"], { MODE: mode }).end()
+    expect(result.out).toBe("")
+    expect(result.err).toContain(`${reason}\n`)
+    expect(result.err).toContain(
+      `runbooks: ${path.join(here, "Runbooks.AppImage")} could not be mounted, so 'runbooks test' can't run. Check that FUSE is installed.\n`,
+    )
+    expect(result.code).toBe(127)
+    await expectNothingLeft()
+  })
 
   it.each(["SIGTERM", "SIGHUP"] as const)(
     "keeps the mount while the program cleans up after %s to the whole process group",
@@ -265,7 +258,6 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
       expect(during).toMatch(/^[^Z]/)
       await expectNothingLeft()
     },
-    20_000,
   )
 
   it.each(["SIGTERM", "SIGHUP"] as const)(
@@ -283,6 +275,5 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
       expect((await run.end()).code).toBe(0)
       await expectNothingLeft()
     },
-    20_000,
   )
 })

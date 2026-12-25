@@ -502,61 +502,55 @@ describe("the binary that runs", () => {
     for (;;) for (const from of [PINNED, OTHER]) swap(from)
   `
   const OPENS = 20
-  /** On macOS an open takes about 100 ms, not 5: Gatekeeper checks each new program file before it first runs. */
-  const RACE_TIMEOUT = 15_000
 
-  it(
-    "is the one whose hash was checked, while another process swaps binDir's file",
-    async () => {
-      const script = (name: string, text: string) => {
-        const file = path.join(bin, name)
-        writeFileSync(file, text, { mode: 0o755 })
-        return file
+  it("is the one whose hash was checked, while another process swaps binDir's file", async () => {
+    const script = (name: string, text: string) => {
+      const file = path.join(bin, name)
+      writeFileSync(file, text, { mode: 0o755 })
+      return file
+    }
+    const target = path.join(bin, BINARY)
+    const pinnedScript = script("pinned.sh", PINNED_SCRIPT)
+    const otherScript = script("other.sh", OTHER_SCRIPT)
+    copyFileSync(pinnedScript, target)
+    const marker = path.join(bin, "ran-other")
+    const plugins = pinnedText(PINNED_SCRIPT)
+    const swapper = Bun.spawn([process.execPath, "--no-env-file", "-e", SWAPPER], {
+      cwd: bin,
+      env: {
+        HOME: bin,
+        PINNED: pinnedScript,
+        OTHER: otherScript,
+        SPARE: path.join(bin, "spare"),
+        TARGET: target,
+      },
+      stdio: ["ignore", "pipe", "inherit"],
+    })
+    const outcomes: Record<string, number> = {}
+    try {
+      // The opens start once the swaps have: on Linux 20 opens can take less time than Bun takes to start.
+      await swapper.stdout.getReader().read()
+      for (let i = 0; i < OPENS; i++) {
+        const outcome = await run(
+          Effect.match(open({ RACE_MARKER: marker }), {
+            onSuccess: () => "opened",
+            onFailure: (error) => error._tag,
+          }),
+          plugins,
+        )
+        outcomes[outcome] = (outcomes[outcome] ?? 0) + 1
       }
-      const target = path.join(bin, BINARY)
-      const pinnedScript = script("pinned.sh", PINNED_SCRIPT)
-      const otherScript = script("other.sh", OTHER_SCRIPT)
-      copyFileSync(pinnedScript, target)
-      const marker = path.join(bin, "ran-other")
-      const plugins = pinnedText(PINNED_SCRIPT)
-      const swapper = Bun.spawn([process.execPath, "--no-env-file", "-e", SWAPPER], {
-        cwd: bin,
-        env: {
-          HOME: bin,
-          PINNED: pinnedScript,
-          OTHER: otherScript,
-          SPARE: path.join(bin, "spare"),
-          TARGET: target,
-        },
-        stdio: ["ignore", "pipe", "inherit"],
-      })
-      const outcomes: Record<string, number> = {}
-      try {
-        // The opens start once the swaps have: on Linux 20 opens can take less time than Bun takes to start.
-        await swapper.stdout.getReader().read()
-        for (let i = 0; i < OPENS; i++) {
-          const outcome = await run(
-            Effect.match(open({ RACE_MARKER: marker }), {
-              onSuccess: () => "opened",
-              onFailure: (error) => error._tag,
-            }),
-            plugins,
-          )
-          outcomes[outcome] = (outcomes[outcome] ?? 0) + 1
-        }
-      } finally {
-        swapper.kill("SIGKILL")
-        await swapper.exited
-      }
-      const ranOther = existsSync(marker)
-        ? readFileSync(marker, "utf8").split("\n").filter(Boolean).length
-        : 0
-      expect({ ranOther, outcomes }).toEqual({ ranOther: 0, outcomes: expect.any(Object) })
-      expect(outcomes.opened ?? 0).toBeGreaterThan(0)
-      expect(outcomes.PluginHashMismatch ?? 0).toBeGreaterThan(0)
-    },
-    RACE_TIMEOUT,
-  )
+    } finally {
+      swapper.kill("SIGKILL")
+      await swapper.exited
+    }
+    const ranOther = existsSync(marker)
+      ? readFileSync(marker, "utf8").split("\n").filter(Boolean).length
+      : 0
+    expect({ ranOther, outcomes }).toEqual({ ranOther: 0, outcomes: expect.any(Object) })
+    expect(outcomes.opened ?? 0).toBeGreaterThan(0)
+    expect(outcomes.PluginHashMismatch ?? 0).toBeGreaterThan(0)
+  })
 })
 
 describe("the protocol version", () => {
@@ -706,7 +700,7 @@ describe("an exit", () => {
     'echo $$ > "$STUB_STARTED"',
     "read -r request",
     SHELL_CONFIGURED,
-    "sleep 30 &",
+    "sleep 90 &",
     'echo $! > "$STUB_STARTED.child"',
     "exit 0",
     "",
@@ -984,7 +978,7 @@ describe("a stream", () => {
       }),
     )
     expect(answered).toEqual(Option.some({ word: "meanwhile" }))
-  }, 20_000)
+  })
 
   type Tick = StreamItem<{ readonly i: number }, { readonly n: number }>
   const ticks = (n: number): Array<Tick> => [
@@ -1044,7 +1038,7 @@ describe("a stream", () => {
     expect(ended).toEqual(Option.none())
     expect(stillOpen).toBe(true)
     expect(items).toEqual(ticks(held.length + 1).slice(1))
-  }, 20_000)
+  })
 
   it("holding one byte past maxStreamBytes its reader has not taken ends the session with PluginTooLarge", async () => {
     const { ended, stillOpen } = await run(holding(linesOf(LIMITS.maxStreamBytes + 1)))
@@ -1058,7 +1052,7 @@ describe("a stream", () => {
       ),
     )
     expect(stillOpen).toBe(false)
-  }, 20_000)
+  })
 
   // A JavaScript string counts a three-byte character as one and a four-byte one as two.
   for (const [width, char] of [
@@ -1078,7 +1072,7 @@ describe("a stream", () => {
         Option.some(expect.objectContaining({ _tag: "PluginTooLarge", limit: "streamBytes" })),
       )
       expect(past.stillOpen).toBe(false)
-    }, 20_000)
+    })
 
   it("counts only what its reader has not taken: once it took all it held, it holds maxStreamBytes again", async () => {
     const held = linesOf(LIMITS.maxStreamBytes)
@@ -1097,7 +1091,7 @@ describe("a stream", () => {
     )
     expect(stillOpen).toBe(true)
     expect(items).toEqual(ticks(2 * held.length + 1))
-  }, 20_000)
+  })
 
   it("closed before its result cancels the call: standard input closes and the plugin exits", async () => {
     const [first, after] = await run(

@@ -23,13 +23,7 @@ const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs|jsx)$/u
 const APP_TEST = /^(?:packages|blocks|e2e)\//u
 const STARTING_FILES = 22
 
-const SCAN_MS_PER_FILE = 20
-const SCAN_FLOOR_MS = 10_000
 const isScanned = (file: string) => SOURCE_FILE.test(file) && TEST_FILE.test(file)
-const SCANNED_FILES = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: ROOT })
-  .stdout.toString()
-  .split("\0")
-  .filter(isScanned).length
 
 const CHILD_PROCESS = /^(?:node:)?child_process$/u
 const BUN_MODULE = /^bun$/u
@@ -1938,33 +1932,28 @@ describe("git a test starts", () => {
       expect(TEST_FILE.test(file), file).toBe(false)
   })
 
-  it(
-    "is held in every test file of the repo for each start a file writes itself or reaches through a helper it declares, though a start inside a helper imported from another file is not seen: the app's tests pass a sandboxed env, and none names --global or --system",
-    () => {
-      const scanned = trackedText(ROOT)
-        .filter(([file]) => isScanned(file))
-        .map(([file, source]) => {
-          const facts = factsOf(file, source)
-          return {
-            file,
-            found: gitFaultsIn(file, source, APP_TEST.test(file), facts),
-            starts: gitStartsIn(file, source, facts),
-          }
-        })
-      expect(scanned.length, "the files its time limit counts").toBeLessThanOrEqual(SCANNED_FILES)
-      expect(scanned.flatMap(({ found }) => found)).toEqual([])
-      const starting = scanned.filter(({ starts }) => starts > 0).map(({ file }) => file)
-      expect(starting.length).toBeGreaterThanOrEqual(STARTING_FILES)
-      for (const file of [
-        "blocks/git-clone/block.test.ts",
-        "packages/platform-node/src/integration/domain/tls/caBundle.test.ts",
-        "packages/platform-node/src/layers/GitCliClient.test.ts",
-        "e2e/git-clone.spec.ts",
-      ])
-        expect(starting).toContain(file)
-      for (const folder of ["packages/", "blocks/", "e2e/"])
-        expect(starting.some((file) => file.startsWith(folder))).toBe(true)
-    },
-    Math.max(SCAN_FLOOR_MS, SCANNED_FILES * SCAN_MS_PER_FILE),
-  )
+  it("is held in every test file of the repo for each start a file writes itself or reaches through a helper it declares, though a start inside a helper imported from another file is not seen: the app's tests pass a sandboxed env, and none names --global or --system", () => {
+    const scanned = trackedText(ROOT)
+      .filter(([file]) => isScanned(file))
+      .map(([file, source]) => {
+        const facts = factsOf(file, source)
+        return {
+          file,
+          found: gitFaultsIn(file, source, APP_TEST.test(file), facts),
+          starts: gitStartsIn(file, source, facts),
+        }
+      })
+    expect(scanned.flatMap(({ found }) => found)).toEqual([])
+    const starting = scanned.filter(({ starts }) => starts > 0).map(({ file }) => file)
+    expect(starting.length).toBeGreaterThanOrEqual(STARTING_FILES)
+    for (const file of [
+      "blocks/git-clone/block.test.ts",
+      "packages/platform-node/src/integration/domain/tls/caBundle.test.ts",
+      "packages/platform-node/src/layers/GitCliClient.test.ts",
+      "e2e/git-clone.spec.ts",
+    ])
+      expect(starting).toContain(file)
+    for (const folder of ["packages/", "blocks/", "e2e/"])
+      expect(starting.some((file) => file.startsWith(folder))).toBe(true)
+  })
 })

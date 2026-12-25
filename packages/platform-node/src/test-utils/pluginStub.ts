@@ -113,7 +113,7 @@ const methods: Record<string, (id: number, params: Params) => void> = {
   remoteError: (id, params) =>
     refuse(id, String(params.kind), "the stub refused", { detail: params.detail ?? null }),
   child: (id) => {
-    const child = spawn("sleep", ["30"], { stdio: "ignore" })
+    const child = spawn("sleep", ["90"], { stdio: "ignore" })
     answer(id, { pid: child.pid ?? 0 })
   },
 }

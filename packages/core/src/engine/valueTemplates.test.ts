@@ -393,7 +393,7 @@ describe("a form's renders", () => {
       { answer: timed(0), runbook },
     )
     expect(asked).toEqual({ first: 5 * LIMITS.maxValues, after: 5 * LIMITS.maxValues })
-  }, 20_000)
+  })
 
   it("put out the least recently read first: one read all along stays", async () => {
     const labels = await withRenderer(
@@ -419,7 +419,7 @@ describe("a form's renders", () => {
       { answer: timed(0) },
     )
     expect(labels).toBe(1)
-  }, 20_000)
+  })
 
   it("that wait for one another end before SetValues answers", async () => {
     const runbook = [

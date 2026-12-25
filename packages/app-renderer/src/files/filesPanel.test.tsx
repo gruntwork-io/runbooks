@@ -2610,7 +2610,7 @@ describe("colouring a card off the window's thread", () => {
       await waitFor(() => expect(shownText("next.tf").dataset.colour).toBe("coloured"), {
         timeout: CARD_TIME,
       })
-    }, 10_000)
+    })
 
   it("shows a file written again with its new text, plain, until its new colours come", async () => {
     const generated = { folder: FOLDER, files: [text("main.tf", MAIN_TF)] }

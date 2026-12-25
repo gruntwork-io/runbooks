@@ -1199,7 +1199,7 @@ describe("resolveRemoteRunbook (real git)", () => {
       expect(err.message).toBe(STALLED)
       expect(Date.now() - started).toBeLessThan(10_000)
       expect(spawns.some((s) => s.args[0] === "clone")).toBe(false)
-    }, 20_000)
+    })
 
     it("gives up on the clone, and leaves nothing in the clones folder", async () => {
       const folder = nodePath.join(root, "stalled clones")
@@ -1209,7 +1209,7 @@ describe("resolveRemoteRunbook (real git)", () => {
       expect(Date.now() - started).toBeLessThan(10_000)
       expect(spawns.some((s) => s.args[0] === "clone")).toBe(true)
       expect(nodeFs.readdirSync(folder)).toEqual([])
-    }, 20_000)
+    })
   })
 
   it("a path that isn't in the repo is reported as not found at its ref", async () => {

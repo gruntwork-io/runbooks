@@ -430,7 +430,7 @@ describe("a capture stopped by a signal", () => {
     expect(Date.now() - started).toBeLessThan(10_000)
     expect(seen).toMatchObject({ exit: 143, foldersLeft: 0, sentinelLeft: true })
     expect(seen.stderr).toContain("pkill didn't end the app's processes")
-  }, 20_000)
+  })
 
   it("refuses to end the processes of, or stop for, a folder it didn't make, before pkill runs: not /, nor the empty path, nor a folder of its own", () => {
     // A pkill that only notes it ran: were the refusal gone, no real process is ended.

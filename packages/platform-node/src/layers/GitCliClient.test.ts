@@ -2529,7 +2529,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
       "test",
     )
     expect(outcome).toEqual({ before: undefined, error: TOO_LARGE, killed: true, measures: 3 })
-  }, 20_000)
+  })
 
   it(`measures each ${CLONE_SIZE_POLL_MS} ms: one over the bound from the start stops at the first, and not before`, async () => {
     const outcome = await whileCloning(
@@ -2546,7 +2546,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
       "test",
     )
     expect(outcome).toEqual({ before: 0, error: TOO_LARGE, killed: true, measures: 1 })
-  }, 20_000)
+  })
 
   it(`stops a clone whose folder holds more than ${CLONE_MAX_FILES} entries, each of them empty`, async () => {
     const outcome = await whileCloning(
