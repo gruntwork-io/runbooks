@@ -818,7 +818,7 @@ describe("the app's engine", () => {
     expect(resumed.gone.actions).not.toContain("reset")
     expect(resumed.moved.actions).toContain("reset")
     expect(resumed.afterMoved).toContain(`repo=${moved}`)
-  }, 20_000)
+  })
 
   it("signs a block in again with its saved login once the engine starts again, and leaves it signed out after a sign-out", async () => {
     const principals = (action?: CredentialAction) =>

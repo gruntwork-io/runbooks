@@ -1477,6 +1477,12 @@ describe("a started runbook", () => {
     expect(flashes).toEqual(["runbook-block-second: 3px solid var(--color-info)"])
   })
 
+  it("goes there at once in instruction mode, which asks for no trust", async () => {
+    await opened({ trust: untrusted, blocks: BEFORE_TRUST, instructionMode: true })
+    expect(focused()).toBe("runbook-block-second")
+    expect(screen.queryByRole("region", { name: "Trust this runbook" })).toBeNull()
+  })
+
   it("goes there once the states that trust changes are in", async () => {
     const change = await opened({ trust: untrusted, blocks: BEFORE_TRUST })
     change({ trust: trusted })

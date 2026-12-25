@@ -1683,6 +1683,7 @@ test.describe("Saved sessions", () => {
       const changed = "The runbook changed, so this step starts over: Build the release."
       await expect(noticeOf(page).getByRole("listitem")).toHaveText([changed])
       expect(await scrolled(page)).toBe(0)
+      await expect(position(page)).toContainText("Chapter 1 of 3")
 
       await trust(page)
       await expect(position(page)).toContainText("Chapter 2 of 3")
