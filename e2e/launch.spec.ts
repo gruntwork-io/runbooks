@@ -137,22 +137,13 @@ test.describe("launching the app", () => {
     ])
   })
 
-  // Specs that read main's output run unpackaged only: a packaged launch has no start gate, so a no-secret assertion would pass on nothing; output() and mainOutput() throw instead.
+  // Specs that read main's output run unpackaged only: a packaged launch has no start gate, so a no-secret assertion would pass on nothing; output() throws instead.
   test(
     "hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
     { tag: "@packaged-only" },
     async ({ launch }) => {
       const { output } = await launch()
       expect(() => output()).toThrow("A packaged launch has no start gate")
-    },
-  )
-
-  test(
-    "hands a spec none of main's own writes once packaged, whose launch has no start gate to keep them: mainOutput() rejects",
-    { tag: "@packaged-only" },
-    async ({ launch }) => {
-      const { mainOutput } = await launch()
-      await expect(mainOutput()).rejects.toThrow("A packaged launch has no start gate")
     },
   )
 

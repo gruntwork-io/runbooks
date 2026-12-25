@@ -1,7 +1,6 @@
 /** Playwright lets app.whenReady() resolve before launch returns, so main's early output misses the fixture. */
 import fs from "node:fs"
 import { app, BrowserWindow } from "electron"
-import { keepWrites } from "./main-writes.mjs"
 
 // Electron leaves `-r <this file>` in main's argv, where the app would take it for the runbook to open.
 const [, flag, file] = process.argv
@@ -25,7 +24,6 @@ app.whenReady = () => {
   return started.then(ready)
 }
 globalThis.runbooksE2eStart = start
-globalThis.runbooksE2eWrites = keepWrites([process.stdout, process.stderr])
 
 // On macOS the window shows without activating the app, so a test run never takes the person's focus.
 if (process.platform === "darwin") {

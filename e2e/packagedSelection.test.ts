@@ -43,7 +43,6 @@ function listed(config: string): ReadonlyArray<Listed> {
 const PACKAGED_ONLY = [
   "saved-sessions.spec.ts: keeps the sessions 0.35 saved in v0 when it starts packaged, deletes their sign-ins, and says once where they are",
   "launch.spec.ts: hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
-  "launch.spec.ts: hands a spec none of main's own writes once packaged, whose launch has no start gate to keep them: mainOutput() rejects",
   "window.spec.ts: loads its own page, never the dev server ELECTRON_RENDERER_URL names, once packaged",
   "command.spec.ts: runs a script under the bash on PATH on Windows, not a bash.exe in the folder it runs in",
 ]

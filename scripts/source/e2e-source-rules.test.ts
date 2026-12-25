@@ -486,12 +486,13 @@ const listensBeyondLoopback = (file: string, source: string) =>
 const holdsLines = (texts: ReadonlyArray<string>) =>
   texts.some((text) => text.replace(/\n$/u, "").includes("\n"))
 
-/** output() has Chromium's own lines between main's, so a line break inside the text it must hold is for mainOutput() to read. */
+/** output() has Chromium's own lines between main's, so text with a line break inside it may not be there whole. */
 const expectsLinesTogetherFromOutput = (file: string, source: string) =>
   scan(file, source, (report, facts) => {
     const outputs = derivedNames(facts, ["output", ...takenOut(facts, "output")])
     const textsOf = textEvaluator(facts)
-    const message = "expects two lines of output() together: read mainOutput()"
+    const message =
+      "expects two lines of output() together, and Chromium may write one of its own between them: expect each alone, or both with a regular expression that lets others between"
     return {
       CallExpression(call) {
         const { callee } = call
@@ -778,7 +779,7 @@ describe("the e2e test servers", () => {
 })
 
 describe("a spec that reads main's output", () => {
-  it("is found where output() is made to hold two lines together, however it is asked and however the text is made, and not for one line, a count, a poll of mainOutput or a regular expression", () => {
+  it("is found where output() is made to hold two lines together, however it is asked and however the text is made, and not for one line, a count, a poll of another output or a regular expression", () => {
     for (const source of [
       "expect(output()).toContain(`first\\nsecond`)",
       'await expect.poll(output).toContain("first\\nsecond")',
@@ -806,9 +807,9 @@ describe("a spec that reads main's output", () => {
     for (const source of [
       'expect(output()).toContain("first\\n")',
       'expect(output()).toContain("first")',
-      'await expect.poll(mainOutput).toContain("first\\nsecond")',
-      'await expect.poll(() => mainOutput()).toContain("first\\nsecond")',
-      'const out = await mainOutput()\nexpect(out).toContain("first\\nsecond")',
+      'await expect.poll(serverOutput).toContain("first\\nsecond")',
+      'await expect.poll(() => serverOutput()).toContain("first\\nsecond")',
+      'const out = await serverOutput()\nexpect(out).toContain("first\\nsecond")',
       'expect.soft(files()).toContain("first\\nsecond")',
       'const text = "first\\nsecond"\nexpect(files()).toContain(text)',
       'expect(output()).toContain(["first", "second"].join(" "))',
@@ -818,12 +819,12 @@ describe("a spec that reads main's output", () => {
       'expect(output()).toMatch("first")',
       'expect(output()).toMatch("first\\n")',
       'expect(files()).toMatch("first\\nsecond")',
-      'await expect.poll(mainOutput).toMatch("first\\nsecond")',
+      'await expect.poll(serverOutput).toMatch("first\\nsecond")',
     ])
       expect(expectsLinesTogetherFromOutput("a.spec.ts", source), source).toEqual([])
   })
 
-  it("holds lines together through mainOutput(), which has main's alone", () => {
+  it("expects no two lines of output() together", () => {
     const specs = trackedText(ROOT).filter(
       ([file]) => file.startsWith("e2e/") && file.endsWith(".spec.ts"),
     )

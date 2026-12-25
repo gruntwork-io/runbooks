@@ -44,7 +44,6 @@ export interface Launched {
   readonly app: ElectronApplication
   readonly page: Page
   readonly output: () => string
-  readonly mainOutput: () => Promise<string>
   readonly errors: () => ReadonlyArray<LoggedError>
 }
 
@@ -230,23 +229,6 @@ export const test = base.extend<
               "A packaged launch has no start gate, so its output() may miss any of main's output: read it in a spec that isn't tagged @packaged.",
             )
           return output
-        },
-        mainOutput: async () => {
-          if (packagedApp !== undefined)
-            throw new Error(
-              "A packaged launch has no start gate, so it keeps nothing of what main writes: read it in a spec that isn't tagged @packaged.",
-            )
-          return readFromMain(
-            app,
-            () => {
-              const writes: unknown = Reflect.get(globalThis, "runbooksE2eWrites")
-              if (typeof writes !== "function") throw new Error("start-gate.mjs did not load")
-              const written: unknown = writes()
-              if (typeof written !== "string") throw new Error("start-gate.mjs kept no text")
-              return written
-            },
-            undefined,
-          )
         },
         errors: () => ofTheApp(heard),
       }
