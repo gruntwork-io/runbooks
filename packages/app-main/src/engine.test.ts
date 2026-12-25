@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
   cpSync,
@@ -7,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -27,6 +29,7 @@ import { type EngineClient, LIMITS, type SessionId, type WatchMode } from "@runb
 import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { Platform } from "@runbooks/core/plugin/transport"
+import { eventually } from "@runbooks/core/test-utils/eventually"
 import { onNotingClock } from "@runbooks/core/test-utils/notingClock"
 import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { asCredential, asForm, asTask, statusOf } from "@runbooks/core/test-utils/views"
@@ -213,6 +216,11 @@ const CONFIG = Schema.decodeSync(BlockId)("config")
 const TEMPLATE_FIXTURE = path.resolve(
   import.meta.dirname,
   "../../../blocks/template/testdata/generate",
+)
+
+const SELECTED_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/git-clone/testdata/selected",
 )
 
 const openTrusted = (client: EngineClient, fixture: string) =>
@@ -725,6 +733,91 @@ describe("the app's engine", () => {
       problems: [{ _tag: "Unreadable", blocks: [CONFIG, Schema.decodeSync(BlockId)("who")] }],
       name: undefined,
     })
+  })
+
+  it("checks the repositories GitClone used once the engine starts again: starts the block over, holding the step after it, when its folder is gone, and keeps it done, saying so, when it is on another branch", async () => {
+    const gitEnv = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }
+    const block = (id: string) => Schema.decodeSync(BlockId)(id)
+    const view = (client: EngineClient, session: SessionId, id: string) =>
+      Effect.map(client.GetBlock({ session, block: block(id) }), asTask)
+    const run = (client: EngineClient, session: SessionId, id: string) =>
+      Effect.gen(function* () {
+        yield* client.RunBlock({ session, block: block(id) })
+        const target = { session, block: block(id), timeoutMillis: 10_000 }
+        return asTask((yield* client.WaitForBlock(target)).block)
+      })
+
+    const before = await withClient(
+      (client) =>
+        Effect.gen(function* () {
+          const session = yield* openTrusted(client, SELECTED_FIXTURE)
+          for (const id of ["make", "gone", "moved"]) {
+            expect((yield* run(client, session, id)).status).toEqual({
+              _tag: "Done",
+              outcome: "success",
+            })
+          }
+          for (const id of ["after-gone", "after-moved"])
+            expect((yield* view(client, session, id)).status).toEqual({ _tag: "Idle" })
+          return session
+        }),
+      { env: gitEnv },
+    )
+
+    const working = path.join(userData(), "v1", "sessions", "dirs", before)
+    const moved = path.join(working, "moved")
+    renameSync(path.join(working, "gone"), path.join(folder, "moved aside"))
+    execFileSync("git", ["-C", moved, "checkout", "-q", "-b", "feature"], {
+      env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...gitEnv },
+    })
+
+    const resumed = await withClient(
+      (client) =>
+        Effect.gen(function* () {
+          const result = yield* client.OpenSession({
+            path: path.join(SELECTED_FIXTURE, "runbook.mdx"),
+          })
+          if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join())
+          const { session, trust } = result.session
+          const checked = (id: string) =>
+            eventually(view(client, session, id), ({ notices }) => notices !== undefined)
+          return {
+            session,
+            trusted: trust.trusted,
+            gone: yield* checked("gone"),
+            afterGone: (yield* view(client, session, "after-gone")).status,
+            moved: yield* checked("moved"),
+            afterMoved: (yield* run(client, session, "after-moved")).log?.lines.map(
+              (line) => line.text,
+            ),
+          }
+        }),
+      { env: gitEnv },
+    )
+    expect(resumed).toMatchObject({
+      session: before,
+      trusted: true,
+      gone: {
+        status: { _tag: "Idle" },
+        notices: [{ heading: "This block's repository is gone" }],
+      },
+      afterGone: { _tag: "Blocked" },
+      moved: {
+        status: { _tag: "Done", outcome: "success" },
+        notices: [
+          {
+            heading: "This repository is on feature, not main",
+            message:
+              "When last saved, this session had checked out main. Run git checkout main in the repository, or clone again.",
+          },
+        ],
+        labels: { reset: "Stop using this repo" },
+      },
+    })
+    expect(resumed.gone.outputs).toEqual({})
+    expect(resumed.gone.actions).not.toContain("reset")
+    expect(resumed.moved.actions).toContain("reset")
+    expect(resumed.afterMoved).toContain(`repo=${moved}`)
   })
 
   it("signs a block in again with its saved login once the engine starts again, and leaves it signed out after a sign-out", async () => {

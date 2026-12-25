@@ -576,50 +576,6 @@ describe("the fake credential plugin", () => {
     ])
   })
 
-  it("takes a setting its script lists, refuses a value it doesn't list without quoting it, and gives a run the value under the setting's name", async () => {
-    const script: FakeScript = { ...FAKE_SCRIPT, settings: { cloud: ["public", "sovereign"] } }
-    const configure = (settings: Record<string, string>) =>
-      Effect.gen(function* () {
-        const plugin = yield* fakeCredentialPlugin(() => script)({})
-        return yield* plugin.answer(
-          "configure",
-          {
-            protocolVersion: "1",
-            caller: "test",
-            callTimeoutsMillis: {},
-            stateDir: STATE,
-            settings,
-          },
-          () => Effect.void,
-        )
-      }).pipe(Effect.provide(makeTestFileSystem()))
-    const refused = await Effect.runPromise(Effect.flip(configure({ cloud: "moon-base-1" })))
-    expect(refused.kind).toBe("invalidParams")
-    expect(refused.message).toContain("settings.cloud")
-    expect(refused.message).not.toContain("moon-base-1")
-    await Effect.runPromise(configure({ region: "anything" }))
-    const run = (settings: Record<string, string>) =>
-      withFake(
-        (provider) =>
-          Effect.gen(function* () {
-            const names = (yield* provider.describe).names
-            yield* signIn(provider, "token", { token: TOKEN })
-            const values = yield* revealedEnv(provider)
-            return {
-              names,
-              values: values.map(({ name, value, sensitive }) => [name, value, sensitive]),
-            }
-          }),
-        { script, settings },
-      )
-    const set = await run({ cloud: "sovereign" })
-    expect(set.names).toContain("FAKE_CLOUD")
-    expect(set.values).toContainEqual(["FAKE_CLOUD", "sovereign", false])
-    const unset = await run({})
-    expect(unset.names).toContain("FAKE_CLOUD")
-    expect(unset.values.map(([name]) => name)).not.toContain("FAKE_CLOUD")
-  })
-
   it("gives a run what a sign-in field held, under the name fieldNames gives it, and nothing for one the sign-in left out", async () => {
     const script: FakeScript = {
       ...FAKE_SCRIPT,
@@ -691,7 +647,7 @@ describe("the fake credential plugin", () => {
     expect(kinds).toBe("invalidParams")
   })
 
-  it("lists a field's choices from what its machine holds, which its script reads from the plugin's environment, and answers the machine's refusal before the field's own checks", async () => {
+  it("lists a field's choices as its script configures them from the plugin's environment, and answers the script's refusal of its fields before their choices", async () => {
     const script: FakeScript = {
       ...FAKE_SCRIPT,
       methods: [
@@ -710,15 +666,27 @@ describe("the fake credential plugin", () => {
           signsInAs: TOKEN,
         },
       ],
-      machine: (environment) => ({
-        choices: {
-          gcloud: { configuration: [{ value: environment["HELD"] ?? "", label: "Held" }] },
-        },
-        refuses: (_method, fields) =>
-          fields["configuration"] === "missing"
-            ? { kind: "notSignedIn", message: "The machine has no such configuration." }
-            : undefined,
+      configure: (_settings, environment) => ({
+        environment,
+        methods: [
+          {
+            name: "gcloud",
+            label: "gcloud Config",
+            fields: [
+              {
+                name: "configuration",
+                label: "Configuration",
+                required: false,
+                secret: false,
+                choices: [{ value: environment["HELD"] ?? "", label: "Held" }],
+              },
+            ],
+            signsInAs: TOKEN,
+          },
+        ],
       }),
+      takesFields: ({ fields }) =>
+        fields["configuration"] === "missing" ? "The machine has no such configuration." : fields,
     }
     const run = (environment: Record<string, string>, configuration: string) =>
       withFake(
@@ -736,7 +704,7 @@ describe("the fake credential plugin", () => {
     expect((await run({}, "missing")).choices).toEqual([{ value: "", label: "Held" }])
     const refused = (await run({ HELD: "dev" }, "missing")).refused
     expect([refused.kind, refused.message]).toEqual([
-      "notSignedIn",
+      "invalidParams",
       "The machine has no such configuration.",
     ])
     expect((await run({ HELD: "dev" }, "own")).refused.kind).toBe("invalidParams")
@@ -1583,54 +1551,6 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       { script: TENANTS },
     )
     expect(result[0]?.status).toBe("reachable")
-  })
-
-  describe("with a sign-in field that names the tenant, as the plugin's Tenant ID does", () => {
-    const FIELDED: FakeScript = {
-      ...tenantsScript({ field: "tenantId" }),
-      methods: [
-        ...FAKE_SCRIPT.methods,
-        {
-          name: "named",
-          label: "Named",
-          fields: [{ name: "tenantId", label: "Tenant ID", required: false, secret: false }],
-          prompts: ["waiting"],
-          signsInAs: "fake-browser-token-0001",
-        },
-      ],
-    }
-    const answer = (pin: string, typed: string) =>
-      withFake(
-        (provider) =>
-          Effect.map(
-            Effect.result(
-              signIn(
-                provider,
-                "named",
-                { tenantId: typed },
-                { pins: { tenant: pin }, requirements: [] },
-              ),
-            ),
-            (result) => (Result.isFailure(result) ? result.failure : "signed in"),
-          ),
-        { script: FIELDED },
-      )
-
-    it("refuses a field that names another tenant than the pin, naming both, and a domain for the tenant the pin names by its id", async () => {
-      expect(await answer("billing.example", BILLING)).toMatchObject({
-        kind: "pinMismatch",
-        message: `The block pins tenant billing.example, but the Tenant ID field says ${BILLING}.`,
-      })
-      expect(await answer(BILLING, "billing.example")).toMatchObject({ kind: "pinMismatch" })
-      expect(await answer(BILLING, HOME)).toMatchObject({ kind: "pinMismatch" })
-    })
-
-    it("takes a field that names the tenant the pin does, in either case, and one left blank", async () => {
-      expect(await answer("billing.example", "Billing.Example")).toBe("signed in")
-      expect(await answer(BILLING, BILLING.toUpperCase())).toBe("signed in")
-      expect(await answer("billing.example", " ")).toBe("signed in")
-      expect(await answer("billing.example", "\u0085")).toBe("signed in")
-    })
   })
 
   it("loses its sign-in with a signInTo given up, as the plugin's process ends with it", async () => {

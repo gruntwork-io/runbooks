@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
@@ -105,20 +104,18 @@ test.describe("Saved sessions", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  function terminalDir(name: string): string {
-    const dir = path.join(tmpDir, name)
+  function terminalDir(): string {
+    const dir = path.join(tmpDir, "project")
     fs.mkdirSync(dir, { recursive: true })
     return dir
   }
 
   function launcher(launch: (options: LaunchOptions) => Promise<Launched>) {
-    return (cwd: string, args: string[] = [], env: Record<string, string> = {}) =>
+    return (args: string[] = []) =>
       launch({
-        defaultUserData: {
-          env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_SESSION_KEY, ...env },
-        },
+        defaultUserData: { env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_SESSION_KEY } },
         args: [`--user-data-dir=${userDataDir}`, ...args],
-        cwd,
+        cwd: terminalDir(),
       })
   }
 
@@ -188,7 +185,7 @@ test.describe("Saved sessions", () => {
     launch,
   }) => {
     const launchApp = launcher(launch)
-    const first = await launchApp(terminalDir("project"), [runbookDir])
+    const first = await launchApp([runbookDir])
     let sessionDir: string
     let name: string
     try {
@@ -212,7 +209,7 @@ test.describe("Saved sessions", () => {
       await first.app.close()
     }
 
-    const second = await launchApp(terminalDir("project"), [runbookDir])
+    const second = await launchApp([runbookDir])
     try {
       await expectRunbook(second.page)
       expect(await sessionName(second.page)).toBe(name)
@@ -231,51 +228,11 @@ test.describe("Saved sessions", () => {
     ])
   })
 
-  test("with no arguments, resumes the session last launched from that directory", async ({
-    launch,
-  }) => {
-    const launchApp = launcher(launch)
-    const project = terminalDir("project")
-    const first = await launchApp(project, [runbookDir])
-    try {
-      await expectRunbook(first.page)
-      await run(first.page, "save")
-    } finally {
-      await first.app.close()
-    }
-
-    const resumed = await launchApp(project)
-    try {
-      await expectRunbook(resumed.page)
-      await showSession(resumed.page, "from-first-run")
-    } finally {
-      await resumed.app.close()
-    }
-
-    const elsewhere = await launchApp(terminalDir("elsewhere"))
-    try {
-      await expect(elsewhere.page.getByRole("region", { name: "Recent sessions" })).toBeVisible({
-        timeout: 60_000,
-      })
-    } finally {
-      await elsewhere.app.close()
-    }
-
-    const home = terminalDir("home")
-    const fromDesktop = await launchApp(home, [], { HOME: home, USERPROFILE: home })
-    try {
-      await expectRunbook(fromDesktop.page)
-      await showSession(fromDesktop.page, "from-first-run")
-    } finally {
-      await fromDesktop.app.close()
-    }
-  })
-
   test("renames the session from the title bar, and keeps the name and the directory on the next launch", async ({
     launch,
   }) => {
     const launchApp = launcher(launch)
-    const first = await launchApp(terminalDir("project"), [runbookDir])
+    const first = await launchApp([runbookDir])
     let sessionDir: string
     try {
       await expectRunbook(first.page)
@@ -305,7 +262,7 @@ test.describe("Saved sessions", () => {
       await first.app.close()
     }
 
-    const second = await launchApp(terminalDir("project"), [runbookDir])
+    const second = await launchApp([runbookDir])
     try {
       await expectRunbook(second.page)
       await expect(second.page.getByTestId("session-name")).toHaveText("prod-deploy")
@@ -328,7 +285,7 @@ test.describe("Saved sessions", () => {
     const greetingField = (page: Page) =>
       blockOf(page, "config").getByRole("textbox", { name: "Greeting" })
 
-    const first = await launchApp(terminalDir("project"), [historyDir])
+    const first = await launchApp([historyDir])
     try {
       await expectRunbook(first.page, "History runbook")
       const reply = blockOf(first.page, "reply")
@@ -345,7 +302,7 @@ test.describe("Saved sessions", () => {
       await first.app.close()
     }
 
-    const second = await launchApp(terminalDir("project"), [historyDir])
+    const second = await launchApp([historyDir])
     try {
       await expectRunbook(second.page, "History runbook")
       await expect(greetingField(second.page)).toHaveValue("bonjour")
@@ -404,180 +361,11 @@ test.describe("Saved sessions", () => {
     }
   })
 
-  test("keeps a selected repository on the next launch, and starts the block over once it is gone", async ({
-    launch,
-  }) => {
-    const launchApp = launcher(launch)
-    const repo = path.join(tmpDir, "origin")
-    fs.mkdirSync(repo)
-    const git = (...args: string[]) =>
-      execFileSync("git", args, {
-        cwd: repo,
-        env: {
-          ...process.env,
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_AUTHOR_NAME: "t",
-          GIT_AUTHOR_EMAIL: "t@example.com",
-          GIT_COMMITTER_NAME: "t",
-          GIT_COMMITTER_EMAIL: "t@example.com",
-        },
-      })
-    git("init", "-q", "-b", "main")
-    fs.writeFileSync(path.join(repo, "README.md"), "hello\n")
-    git("add", "README.md")
-    git("commit", "-q", "-m", "first")
-
-    const cloneDir = path.join(tmpDir, "clone-runbook")
-    fs.mkdirSync(cloneDir)
-    fs.writeFileSync(
-      path.join(cloneDir, "runbook.mdx"),
-      `# Clone runbook
-
-<Command id="checkout" command='git clone -q "${repo}" checkout && echo "pwd=$PWD"' />
-
-<GitClone id="repo" title="Clone Repository" source="local" hideSourceSelect prefilledRepoDir="checkout" />
-
-<Command id="where" env={{ CLONE_PATH: "{{ .outputs.repo.clone_path }}" }} command='echo "repo=$CLONE_PATH"' />
-`,
-    )
-
-    let checkout = ""
-    const first = await launchApp(terminalDir("project"), [cloneDir])
-    try {
-      await expectRunbook(first.page, "Clone runbook")
-      const made = await run(first.page, "checkout")
-      checkout = path.join(await pwdIn(made.getByLabel("Log output", { exact: true })), "checkout")
-      const block = blockOf(first.page, "repo")
-      const use = block.getByRole("button", { name: "Use This Repo", exact: true })
-      await expect(use).toBeEnabled({ timeout: 30_000 })
-      await use.click()
-      await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
-      await expect(
-        block.getByRole("button", { name: "Stop using this repo", exact: true }),
-      ).toBeVisible()
-    } finally {
-      await first.app.close()
-    }
-
-    const second = await launchApp(terminalDir("project"), [cloneDir])
-    try {
-      await expectRunbook(second.page, "Clone runbook")
-      const block = blockOf(second.page, "repo")
-      await expect(block.locator(".block-status")).toHaveText("Done")
-      await expect(
-        block.getByRole("button", { name: "Stop using this repo", exact: true }),
-      ).toBeVisible()
-      const where = await run(second.page, "where")
-      await expect(where.getByLabel("Log output", { exact: true })).toContainText(
-        `repo=${checkout}`,
-      )
-    } finally {
-      await second.app.close()
-    }
-
-    fs.rmSync(checkout, { recursive: true, force: true })
-    const third = await launchApp(terminalDir("project"), [cloneDir])
-    try {
-      await expectRunbook(third.page, "Clone runbook")
-      const block = blockOf(third.page, "repo")
-      await expect(
-        block.getByRole("region", { name: "This block's repository is gone" }),
-      ).toBeVisible({
-        timeout: 30_000,
-      })
-      await expect(
-        block.getByRole("button", { name: "Stop using this repo", exact: true }),
-      ).toHaveCount(0)
-      await expect(
-        blockOf(third.page, "where").getByRole("button", { name: "Run", exact: true }),
-      ).toBeDisabled()
-    } finally {
-      await third.app.close()
-    }
-  })
-
-  test("keeps a selected repository done on the next launch when it is on another branch, and says so under the block", async ({
-    launch,
-  }) => {
-    const launchApp = launcher(launch)
-    const repo = path.join(tmpDir, "origin")
-    fs.mkdirSync(repo)
-    const git = (cwd: string, ...args: string[]) =>
-      execFileSync("git", args, {
-        cwd,
-        env: {
-          ...process.env,
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_AUTHOR_NAME: "t",
-          GIT_AUTHOR_EMAIL: "t@example.com",
-          GIT_COMMITTER_NAME: "t",
-          GIT_COMMITTER_EMAIL: "t@example.com",
-        },
-      })
-    git(repo, "init", "-q", "-b", "main")
-    fs.writeFileSync(path.join(repo, "README.md"), "hello\n")
-    git(repo, "add", "README.md")
-    git(repo, "commit", "-q", "-m", "first")
-
-    const cloneDir = path.join(tmpDir, "branch-runbook")
-    fs.mkdirSync(cloneDir)
-    fs.writeFileSync(
-      path.join(cloneDir, "runbook.mdx"),
-      `# Branch runbook
-
-<Command id="checkout" command='git clone -q "${repo}" checkout && echo "pwd=$PWD"' />
-
-<GitClone id="repo" title="Clone Repository" source="local" hideSourceSelect prefilledRepoDir="checkout" />
-
-<Command id="where" env={{ CLONE_PATH: "{{ .outputs.repo.clone_path }}" }} command='echo "repo=$CLONE_PATH"' />
-`,
-    )
-
-    let checkout = ""
-    const first = await launchApp(terminalDir("project"), [cloneDir])
-    try {
-      await expectRunbook(first.page, "Branch runbook")
-      const made = await run(first.page, "checkout")
-      checkout = path.join(await pwdIn(made.getByLabel("Log output", { exact: true })), "checkout")
-      const block = blockOf(first.page, "repo")
-      const use = block.getByRole("button", { name: "Use This Repo", exact: true })
-      await expect(use).toBeEnabled({ timeout: 30_000 })
-      await use.click()
-      await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
-    } finally {
-      await first.app.close()
-    }
-
-    git(checkout, "checkout", "-q", "-b", "feature")
-    const second = await launchApp(terminalDir("project"), [cloneDir])
-    try {
-      await expectRunbook(second.page, "Branch runbook")
-      const block = blockOf(second.page, "repo")
-      const notice = block.getByRole("region", { name: "This repository is on feature, not main" })
-      await expect(notice).toBeVisible({ timeout: 30_000 })
-      await expect(notice).toContainText(
-        "When last saved, this session had checked out main. Run git checkout main in the repository, or clone again.",
-      )
-      await expect(block.locator(".block-status")).toHaveText("Done")
-      await expect(
-        block.getByRole("button", { name: "Stop using this repo", exact: true }),
-      ).toBeVisible()
-      const where = await run(second.page, "where")
-      await expect(where.getByLabel("Log output", { exact: true })).toContainText(
-        `repo=${checkout}`,
-      )
-    } finally {
-      await second.app.close()
-    }
-  })
-
   test("File > Start New Session starts over in a new directory, and is what the next launch resumes", async ({
     launch,
   }) => {
     const launchApp = launcher(launch)
-    const first = await launchApp(terminalDir("project"), [runbookDir])
+    const first = await launchApp([runbookDir])
     let firstDir: string
     let secondDir: string
     let secondName: string
@@ -603,7 +391,7 @@ test.describe("Saved sessions", () => {
       await first.app.close()
     }
 
-    const second = await launchApp(terminalDir("project"), [runbookDir])
+    const second = await launchApp([runbookDir])
     try {
       await expectRunbook(second.page)
       expect(await sessionName(second.page)).toBe(secondName)
@@ -617,7 +405,7 @@ test.describe("Saved sessions", () => {
     launch,
   }) => {
     const launchApp = launcher(launch)
-    const launched = await launchApp(terminalDir("project"), [runbookDir])
+    const launched = await launchApp([runbookDir])
     const { page } = launched
     try {
       await expectRunbook(page)
@@ -666,7 +454,7 @@ test.describe("Saved sessions", () => {
     launch,
   }) => {
     const launchApp = launcher(launch)
-    const launched = await launchApp(terminalDir("project"), [runbookDir])
+    const launched = await launchApp([runbookDir])
     const { app, page } = launched
     const openRecent = () =>
       readFromMain(
@@ -769,7 +557,7 @@ test.describe("Saved sessions", () => {
   test("the keyboard keeps its place through the Sessions dialog's deletes, and goes back to the Menu button", async ({
     launch,
   }) => {
-    const launched = await launcher(launch)(terminalDir("project"), [runbookDir])
+    const launched = await launcher(launch)([runbookDir])
     const { page } = launched
     try {
       const [first, second, third, fourth] = await savedSessions(launched, 4)
@@ -815,7 +603,7 @@ test.describe("Saved sessions", () => {
   test("every dialog the Menu opens gives the focus back to the Menu button, and the key that chose it does nothing in it", async ({
     launch,
   }) => {
-    const launched = await launcher(launch)(terminalDir("project"), [runbookDir])
+    const launched = await launcher(launch)([runbookDir])
     const { page } = launched
     try {
       await expectRunbook(page)
@@ -853,7 +641,7 @@ test.describe("Saved sessions", () => {
   test("a recent session deleted from the dialog leaves the keyboard on the row that took its place, else on the start screen's first button", async ({
     launch,
   }) => {
-    const launched = await launcher(launch)(terminalDir("project"), [runbookDir])
+    const launched = await launcher(launch)([runbookDir])
     const { app, page } = launched
     try {
       const [first, second] = await savedSessions(launched, 2)
@@ -883,7 +671,7 @@ test.describe("Saved sessions", () => {
   }) => {
     const named = path.join(tmpDir, "deploy-the-payments-service-to-production")
     fs.cpSync(runbookDir, named, { recursive: true })
-    const launched = await launcher(launch)(terminalDir("project"), [named])
+    const launched = await launcher(launch)([named])
     const { app, page } = launched
     try {
       await expectRunbook(page)
@@ -928,7 +716,7 @@ test.describe("Saved sessions", () => {
     )
     const finishBlock = (page: Page) => blockOf(page, "finish")
 
-    const first = await launchApp(terminalDir("project"), [runbookDir])
+    const first = await launchApp([runbookDir])
     let finishedName: string
     let finishedDir: string
     try {
@@ -948,7 +736,7 @@ test.describe("Saved sessions", () => {
       await first.app.close()
     }
 
-    const second = await launchApp(terminalDir("project"), [runbookDir])
+    const second = await launchApp([runbookDir])
     let newName: string
     try {
       await expectRunbook(second.page)
@@ -982,7 +770,7 @@ test.describe("Saved sessions", () => {
       await second.app.close()
     }
 
-    const third = await launchApp(terminalDir("project"), [runbookDir])
+    const third = await launchApp([runbookDir])
     try {
       await expectRunbook(third.page)
       expect(await sessionName(third.page)).toBe(newName)
@@ -1020,7 +808,7 @@ test.describe("Saved sessions", () => {
   }) => {
     const launchApp = launcher(launch)
     const steps = stepsRunbook()
-    const first = await launchApp(terminalDir("project"), [steps])
+    const first = await launchApp([steps])
     try {
       await expectRunbook(first.page, "Steps runbook")
       await run(first.page, "build")
@@ -1028,7 +816,7 @@ test.describe("Saved sessions", () => {
       await first.app.close()
     }
 
-    const { app, page } = await launchApp(terminalDir("project"), [steps])
+    const { app, page } = await launchApp([steps])
     try {
       await expectRunbook(page, "Steps runbook")
       await expect(noticeOf(page)).toContainText(/Last used .+\. 1 of 3 steps done\./)
@@ -1059,7 +847,7 @@ test.describe("Saved sessions", () => {
   }) => {
     const launchApp = launcher(launch)
     const steps = stepsRunbook()
-    const first = await launchApp(terminalDir("project"), [steps])
+    const first = await launchApp([steps])
     try {
       await expectRunbook(first.page, "Steps runbook")
       await run(first.page, "build")
@@ -1069,7 +857,7 @@ test.describe("Saved sessions", () => {
     }
     fs.writeFileSync(path.join(steps, "build.sh"), "#!/bin/bash\necho rebuilt\n")
 
-    const second = await launchApp(terminalDir("project"), [steps])
+    const second = await launchApp([steps])
     try {
       const { page } = second
       await expect(page.getByRole("region", { name: "Trust this runbook" })).toBeVisible({
@@ -1089,14 +877,14 @@ test.describe("Saved sessions", () => {
   }) => {
     const launchApp = launcher(launch)
     const steps = stepsRunbook(`\n<Command id="broken" title="Never runs" />\n`)
-    const first = await launchApp(terminalDir("project"), [steps])
+    const first = await launchApp([steps])
     try {
       await expectRunbook(first.page, "Steps runbook")
     } finally {
       await first.app.close()
     }
 
-    const second = await launchApp(terminalDir("project"), [steps])
+    const second = await launchApp([steps])
     try {
       await expectRunbook(second.page, "Steps runbook")
       await expect(noticeOf(second.page)).toContainText("0 of 4 steps done.")
@@ -1108,7 +896,7 @@ test.describe("Saved sessions", () => {
       await second.app.close()
     }
 
-    const third = await launchApp(terminalDir("project"), [steps])
+    const third = await launchApp([steps])
     try {
       await expectRunbook(third.page, "Steps runbook")
       await expect(noticeOf(third.page)).toContainText("2 of 4 steps done.")
@@ -1122,7 +910,7 @@ test.describe("Saved sessions", () => {
       await third.app.close()
     }
 
-    const fourth = await launchApp(terminalDir("project"), [steps])
+    const fourth = await launchApp([steps])
     try {
       await expectRunbook(fourth.page, "Steps runbook")
       await expect(noticeOf(fourth.page)).toContainText("3 of 4 steps done.")
@@ -1192,7 +980,7 @@ test.describe("Saved sessions", () => {
   }) => {
     const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
     const launchApp = launcher(launch)
-    const first = await launchApp(terminalDir("project"), [service])
+    const first = await launchApp([service])
     try {
       await expectRunbook(first.page, "Steps")
       await clickMenuItem(first.app, ["File", "Close Runbook"])
@@ -1205,7 +993,7 @@ test.describe("Saved sessions", () => {
     const second = await launch({
       defaultUserData: { env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_SESSION_KEY } },
       args: [`--user-data-dir=${userDataDir}`],
-      cwd: terminalDir("project"),
+      cwd: terminalDir(),
       beforeStart: (app) =>
         runInMain(
           app,
@@ -1244,7 +1032,7 @@ test.describe("Saved sessions", () => {
     const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
     const local = folderOf("local-setup", LOCAL_RUNBOOK)
     const launchApp = launcher(launch)
-    const first = await launchApp(terminalDir("project"), [service])
+    const first = await launchApp([service])
     let serviceName: string
     let localName: string
     const lines = async (dialog: Locator) => {
@@ -1266,7 +1054,7 @@ test.describe("Saved sessions", () => {
       await first.app.close()
     }
 
-    const second = await launchApp(terminalDir("project"), [local])
+    const second = await launchApp([local])
     try {
       await expectRunbook(second.page, "Steps")
       const dialog = await openSessions(second.page)
@@ -1291,7 +1079,7 @@ test.describe("Saved sessions", () => {
     const deep = "a-folder-with-a-name-long-enough-to-be-cut-in-the-dialog".repeat(2)
     const one = folderOf(path.join(deep, "one"), LOCAL_RUNBOOK)
     const two = folderOf(path.join(deep, "two"), LOCAL_RUNBOOK)
-    const launched = await launcher(launch)(terminalDir("project"), [one])
+    const launched = await launcher(launch)([one])
     try {
       await expectRunbook(launched.page, "Steps")
       await openStepsRunbook(launched, two)
@@ -1312,31 +1100,13 @@ test.describe("Saved sessions", () => {
     }
   })
 
-  test("a runbook with steps that can't run says how many, and names no next one", async ({
-    launch,
-  }) => {
-    const broken = folderOf(
-      "webhook-key-rotation",
-      `---\ntitle: Rotate a webhook key\n---\n\n# Steps\n\n<Command id="create" command="true" />\n\n<Command id="publish" dependsOn="missing" command="true" />\n\n<Check id="deliver" path="missing.sh" />\n`,
-    )
-    const launched = await launcher(launch)(terminalDir("project"), [broken])
-    try {
-      await expectRunbook(launched.page, "Steps")
-      const name = await sessionName(launched.page)
-      const dialog = await openSessions(launched.page)
-      await expect(lineOf(dialog, name)).toHaveText("0 of 3 steps done · 2 can't run")
-    } finally {
-      await launched.app.close()
-    }
-  })
-
   test("at the smallest window, long titles and names are cut, the bin's question shows whole, and nothing scrolls sideways", async ({
     launch,
   }) => {
     const words = "w".repeat(300)
     const listedWords = `${"w".repeat(200)}…`
     const folder = folderOf("long", titledRunbook(words, [["create", words]]))
-    const launched = await launcher(launch)(terminalDir("project"), [folder])
+    const launched = await launcher(launch)([folder])
     const { app, page } = launched
     const long = "n".repeat(63)
     try {
@@ -1380,7 +1150,7 @@ test.describe("Saved sessions", () => {
   }) => {
     const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
     const local = folderOf("local-setup", LOCAL_RUNBOOK)
-    const launched = await launcher(launch)(terminalDir("project"), [local])
+    const launched = await launcher(launch)([local])
     const { app, page } = launched
     try {
       await expectRunbook(page, "Steps")
@@ -1436,7 +1206,7 @@ test.describe("Saved sessions", () => {
     const long = folderOf("long", titledRunbook(words, [["create", words]]))
     const local = folderOf("local-setup", LOCAL_RUNBOOK)
     const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
-    const launched = await launcher(launch)(terminalDir("project"), [long])
+    const launched = await launcher(launch)([long])
     const { app, page } = launched
     const longName = "n".repeat(63)
     const session = page.locator(".title-bar-session")
@@ -1566,7 +1336,7 @@ test.describe("Saved sessions", () => {
     before?: (launched: Launched) => Promise<void>,
   ): Promise<{ readonly folder: string; readonly name: string }> {
     const folder = releaseRunbook()
-    const first = await launcher(launch)(terminalDir("project"), [folder])
+    const first = await launcher(launch)([folder])
     try {
       const { page } = first
       await expectRunbook(page, RELEASE)
@@ -1612,7 +1382,7 @@ test.describe("Saved sessions", () => {
         env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_SESSION_KEY },
       },
       args: [`--user-data-dir=${userDataDir}`],
-      cwd: terminalDir("project"),
+      cwd: terminalDir(),
       atLaunch: async (app) => {
         await app.context().addInitScript(() => {
           const seen = new Set<string>()
@@ -1676,7 +1446,7 @@ test.describe("Saved sessions", () => {
     launch,
   }) => {
     const launchApp = launcher(launch)
-    const first = await launchApp(terminalDir("project"), [runbookDir])
+    const first = await launchApp([runbookDir])
     try {
       await expectRunbook(first.page)
       await run(first.page, "save")
@@ -1688,7 +1458,7 @@ test.describe("Saved sessions", () => {
       await first.app.close()
     }
 
-    const second = await launchApp(terminalDir("project"))
+    const second = await launchApp()
     try {
       const wait = blockOf(second.page, "wait")
       await expect(titleOf(second.page)).toHaveText("Resumed at your next step", {
@@ -1707,7 +1477,7 @@ test.describe("Saved sessions", () => {
     launch,
   }) => {
     await fourStepsDone(launch)
-    const { app, page } = await launcher(launch)(terminalDir("project"))
+    const { app, page } = await launcher(launch)()
     try {
       await atStaging(page)
       await expect(noticeOf(page)).toBeVisible()
@@ -1727,7 +1497,7 @@ test.describe("Saved sessions", () => {
     launch,
   }) => {
     await fourStepsDone(launch)
-    const { app, page } = await launcher(launch)(terminalDir("project"))
+    const { app, page } = await launcher(launch)()
     try {
       await atStaging(page)
       const { top } = await roomAround(page, "staging")
@@ -1751,7 +1521,7 @@ test.describe("Saved sessions", () => {
   }) => {
     const { name } = await fourStepsDone(launch)
     const other = folderOf("other", titledRunbook(LOCAL, [["clone", "Clone it"]]))
-    const { app, page } = await launcher(launch)(terminalDir("project"), [other])
+    const { app, page } = await launcher(launch)([other])
     try {
       await expectRunbook(page, "Steps")
       let dialog = await openSessions(page)
@@ -1828,7 +1598,7 @@ test.describe("Saved sessions", () => {
   }) => {
     const { name } = await fourStepsDone(launch)
     const other = folderOf("other", titledRunbook(LOCAL, [["clone", "Clone it"]]))
-    const { app, page } = await launcher(launch)(terminalDir("project"), [other])
+    const { app, page } = await launcher(launch)([other])
     const opening = async () => {
       await openFileEvent(app, path.join(other, "runbook.mdx"))
       await expectRunbook(page, "Steps")
@@ -1904,7 +1674,7 @@ test.describe("Saved sessions", () => {
   }) => {
     const { folder } = await fourStepsDone(launch)
     fs.writeFileSync(path.join(folder, "build.sh"), "#!/bin/bash\necho rebuilt\n")
-    const { app, page } = await launcher(launch)(terminalDir("project"))
+    const { app, page } = await launcher(launch)()
     try {
       await expect(trustPrompt(page)).toBeVisible({ timeout: 60_000 })
       await expect(titleOf(page)).toHaveText(/^Resumed session /)
@@ -1913,10 +1683,12 @@ test.describe("Saved sessions", () => {
       const changed = "The runbook changed, so this step starts over: Build the release."
       await expect(noticeOf(page).getByRole("listitem")).toHaveText([changed])
       expect(await scrolled(page)).toBe(0)
+      await expect(position(page)).toContainText("Chapter 1 of 3")
 
       await trust(page)
       await expect(position(page)).toContainText("Chapter 2 of 3")
       await expect(blockOf(page, "build")).toBeFocused()
+      expect(await offItsPlace(blockOf(page, "build"))).toBeLessThanOrEqual(2)
       await expect(above(page).locator(".session-notice-title")).toHaveText(
         "Resumed at your next step",
       )
@@ -1929,39 +1701,11 @@ test.describe("Saved sessions", () => {
     }
   })
 
-  for (const after of [200, 400])
-    test(`lands on the step in its usual place when the notice goes ${after} ms after trust`, async ({
-      launch,
-    }) => {
-      const { folder } = await fourStepsDone(launch)
-      fs.writeFileSync(path.join(folder, "build.sh"), "#!/bin/bash\necho rebuilt\n")
-      const { app, page } = await launcher(launch)(terminalDir("project"))
-      try {
-        await expect(trustPrompt(page)).toBeVisible({ timeout: 60_000 })
-        // A click made by the page is no press on the page, so the notice goes as after a run.
-        await page.evaluate((ms) => {
-          const column = document.querySelector(".runbook-column")!
-          const seen = new MutationObserver(() => {
-            const dismiss = column.querySelector<HTMLElement>(".session-notice-dismiss")
-            if (column.querySelector(".runbook > .trust") !== null || dismiss === null) return
-            seen.disconnect()
-            setTimeout(() => dismiss.click(), ms)
-          })
-          seen.observe(column, { childList: true, subtree: true })
-        }, after)
-        await trust(page)
-        await expect(noticeOf(page)).toHaveCount(0)
-        expect(await offItsPlace(blockOf(page, "build"))).toBeLessThanOrEqual(2)
-      } finally {
-        await app.close()
-      }
-    })
-
   test("lands on the step in its usual place when the notice grows during Next step", async ({
     launch,
   }) => {
     await fourStepsDone(launch)
-    const { app, page } = await launcher(launch)(terminalDir("project"))
+    const { app, page } = await launcher(launch)()
     try {
       await atStaging(page)
       await page.locator(".app-main").evaluate((pane) => (pane.scrollTop = 0))
@@ -1982,74 +1726,13 @@ test.describe("Saved sessions", () => {
     }
   })
 
-  test("lands on the step in its usual place when Files opens during Next step", async ({
-    launch,
-  }) => {
-    await fourStepsDone(launch)
-    const { app, page } = await launcher(launch)(terminalDir("project"))
-    try {
-      await atStaging(page)
-      await noticeOf(page).getByRole("button", { name: "Dismiss" }).click()
-      await expect(noticeOf(page)).toHaveCount(0)
-      await page.locator(".app-main").evaluate((pane) => (pane.scrollTop = 0))
-      const next = page.getByRole("banner").getByRole("button", { name: /next step/i })
-      await next.evaluate((button) => {
-        const open = () => document.querySelector<HTMLElement>(".header-files")!.click()
-        button.addEventListener("click", () => setTimeout(open, 150), { once: true })
-      })
-      await next.click()
-      await expect(page.locator(".header-files")).toHaveAttribute("data-shown", "")
-      expect(await offItsPlace(blockOf(page, "staging"))).toBeLessThanOrEqual(2)
-    } finally {
-      await app.close()
-    }
-  })
-
-  test("goes nowhere once trusted if another chapter was opened while it waited", async ({
-    launch,
-  }) => {
-    const { folder } = await fourStepsDone(launch)
-    fs.writeFileSync(path.join(folder, "build.sh"), "#!/bin/bash\necho rebuilt\n")
-    const { app, page } = await launcher(launch)(terminalDir("project"))
-    try {
-      await expect(trustPrompt(page)).toBeVisible({ timeout: 60_000 })
-      await nextChapter(page, "Build")
-      await page.locator(".app-main").evaluate((pane) => (pane.scrollTop = 0))
-      await trust(page)
-      await expect(countOf(page)).toHaveText("3 of 6 steps done")
-      await expect(position(page)).toContainText("Chapter 2 of 3")
-      await expect(titleOf(page)).toHaveText(/^Resumed session /)
-      await expect(blockOf(page, "build")).not.toBeFocused()
-      expect(await scrolled(page)).toBe(0)
-    } finally {
-      await app.close()
-    }
-  })
-
-  test("in instruction mode goes to the next step at once", async ({ launch }) => {
-    const { folder } = await fourStepsDone(launch, async ({ page }) => {
-      await page.getByRole("button", { name: "Menu" }).click()
-      await page.getByRole("menuitemcheckbox", { name: /Instruction mode/i }).click()
-      await expect(page.locator(".instruction-mode")).toBeVisible()
-    })
-    fs.writeFileSync(path.join(folder, "build.sh"), "#!/bin/bash\necho rebuilt\n")
-    const { app, page } = await launcher(launch)(terminalDir("project"))
-    try {
-      await expect(blockOf(page, "build")).toBeFocused({ timeout: 60_000 })
-      await expect(trustPrompt(page)).toHaveCount(0)
-      await expect(titleOf(page)).toHaveText("Resumed at your next step")
-    } finally {
-      await app.close()
-    }
-  })
-
   test("lands under the chapter bar in the smallest window, and with its notice in the page at 200%", async ({
     launch,
   }) => {
     const { name } = await fourStepsDone(launch, ({ app, page }) =>
       sizeForNextStart(app, page, userDataDir, 1024, 600),
     )
-    const first = await launcher(launch)(terminalDir("project"))
+    const first = await launcher(launch)()
     try {
       const { page } = first
       await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(600)
@@ -2066,7 +1749,7 @@ test.describe("Saved sessions", () => {
     }
 
     const other = folderOf("other", titledRunbook(LOCAL, [["clone", "Clone it"]]))
-    const { app, page } = await launcher(launch)(terminalDir("project"), [other])
+    const { app, page } = await launcher(launch)([other])
     try {
       await expectRunbook(page, "Steps")
       await zoomTo200(app, page)

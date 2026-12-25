@@ -44,7 +44,6 @@ import {
 import {
   DEFAULT_GITHUB_HOST,
   githubHostKind,
-  githubWebBase,
   isGitHubDotCom,
   tryNormalizeGitHubHost,
 } from "@runbooks/core/domain/git/github-host"
@@ -52,18 +51,19 @@ import {
   DEFAULT_GITLAB_BASE_URL,
   tryNormalizeGitLabHost,
 } from "@runbooks/core/domain/git/gitlab-host"
-import { TOKEN_NAMES } from "@runbooks/core/domain/git/token-host"
+import {
+  GIT_PROVIDER_FACTS,
+  GIT_PROVIDERS,
+  type GitProvider,
+  isGitProvider,
+} from "@runbooks/core/domain/git/providers"
 import {
   CLI_SOURCE,
-  DEFAULT_HOSTS,
   DEFAULT_OAUTH_SCOPES,
   GIT_PROVIDER_OUTPUT,
-  GIT_PROVIDERS,
   GITHUB_NAMES,
   GITLAB_NAMES,
-  type GitProvider,
   IDENTITY_OUTPUTS,
-  isGitProvider,
   LEVELS,
   METHODS,
   normalizeHost,
@@ -71,7 +71,6 @@ import {
   oauthClientIdFor,
   oauthClientIdSetting,
   installCliNote,
-  PROVIDER_LABELS,
   SETTINGS,
   TOKEN_FIELD,
 } from "@runbooks/core/domain/gitAuth/request"
@@ -80,7 +79,10 @@ const DEFAULT_SOURCES = ["env", CLI_SOURCE] as const
 
 const DEFAULT_PROVIDER: GitProvider = "github"
 
-const GITLAB_INSTRUCTION_SCOPES = ["read_repository", "write_repository"]
+const INSTRUCTION_SCOPES: Readonly<Record<GitProvider, ReadonlyArray<string>>> = {
+  github: DEFAULT_OAUTH_SCOPES,
+  gitlab: ["read_repository", "write_repository"],
+}
 
 const LABELS = {
   [METHODS.oauth]: "Sign in with GitHub",
@@ -93,12 +95,10 @@ const eitherOf = (items: ReadonlyArray<string>): string =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`
 
 const originOf = (provider: GitProvider, host: string | undefined): string =>
-  provider === "github"
-    ? githubWebBase(host ?? DEFAULT_GITHUB_HOST)
-    : (host ?? DEFAULT_GITLAB_BASE_URL)
+  GIT_PROVIDER_FACTS[provider].webBase(host ?? GIT_PROVIDER_FACTS[provider].defaultHost)
 
 const ownHost = (provider: GitProvider, host: string | undefined): string | undefined =>
-  host === undefined || host === DEFAULT_HOSTS[provider]
+  host === undefined || host === GIT_PROVIDER_FACTS[provider].defaultHost
     ? undefined
     : host.replace(/^https?:\/\//i, "")
 
@@ -106,47 +106,54 @@ const ownHost = (provider: GitProvider, host: string | undefined): string | unde
 const createSteps = (provider: GitProvider, host: string | undefined): string => {
   const origin = originOf(provider, host)
   const link = (url: string) => `[${url.replace(/^https?:\/\//, "")}](${url})`
-  if (provider === "gitlab")
-    return `1. Create a personal access token: ${link(`${origin}/-/user_settings/personal_access_tokens`)}
+  switch (provider) {
+    case "gitlab":
+      return `1. Create a personal access token: ${link(`${origin}/-/user_settings/personal_access_tokens`)}
 2. Select scopes: choose \`api\` for full access, or \`read_repository\` and \`write_repository\` for clone and push only.
 3. Create and copy the token, and paste it above. GitLab personal access tokens start with \`glpat-\`.`
-  if (host !== undefined && githubHostKind(host) === "ghes")
-    return `1. Create a personal access token: ${link(`${origin}/settings/tokens/new`)}
+    case "github":
+      if (host !== undefined && githubHostKind(host) === "ghes")
+        return `1. Create a personal access token: ${link(`${origin}/settings/tokens/new`)}
 2. Select scopes: choose \`repo\` (clone, push, and pull requests).
 3. Generate and copy the token, and paste it above. Classic tokens start with \`ghp_\`.`
-  return `1. Create a fine-grained token: ${link(`${origin}/settings/personal-access-tokens/new`)}
+      return `1. Create a fine-grained token: ${link(`${origin}/settings/personal-access-tokens/new`)}
 2. Set repository access: select "Only select repositories" and choose the repos you need, or "All repositories" for broader access.
 3. Grant these permissions:
    - **Contents**: Read and write (for clone/push)
    - **Pull requests**: Read and write (for creating PRs)
    - **Metadata**: Read-only (required, usually auto-selected)
 4. Generate and copy the token, and paste it above. Fine-grained tokens start with \`github_pat_\`.`
+  }
 }
 
 const tokenVariables = (provider: GitProvider, host: string | undefined): string => {
   const own = ownHost(provider, host)
-  if (provider === "gitlab")
-    return own === undefined
-      ? "Set `GITLAB_TOKEN` to your GitLab access token."
-      : `Set \`GITLAB_TOKEN\` to your access token there, and \`GITLAB_HOST\` to \`${own}\`.`
-  if (own === undefined) return "Set `GITHUB_TOKEN` to your GitHub access token."
-  const variable = githubHostKind(own) === "ghes" ? "GH_ENTERPRISE_TOKEN" : "GITHUB_TOKEN"
-  return `Set \`${variable}\` to your access token there, and \`GH_HOST\` to \`${own}\`.`
+  switch (provider) {
+    case "gitlab":
+      return own === undefined
+        ? "Set `GITLAB_TOKEN` to your GitLab access token."
+        : `Set \`GITLAB_TOKEN\` to your access token there, and \`GITLAB_HOST\` to \`${own}\`.`
+    case "github": {
+      if (own === undefined) return "Set `GITHUB_TOKEN` to your GitHub access token."
+      const variable = githubHostKind(own) === "ghes" ? "GH_ENTERPRISE_TOKEN" : "GITHUB_TOKEN"
+      return `Set \`${variable}\` to your access token there, and \`GH_HOST\` to \`${own}\`.`
+    }
+  }
 }
 
 const loginCommand = (provider: GitProvider, host: string | undefined): string => {
   const own = ownHost(provider, host)
   const at = own !== undefined && isSafeShellWord(own) ? ` --hostname ${shellWord(own)}` : ""
-  return `${provider === "github" ? "gh" : "glab"} auth login${at}`
+  return `${GIT_PROVIDER_FACTS[provider].cli} auth login${at}`
 }
 
 const autoQuestion = (provider: GitProvider, host: string | undefined, reload = false) => {
-  const label = PROVIDER_LABELS[provider]
+  const label = GIT_PROVIDER_FACTS[provider].name
   return {
     question: `How can I authenticate to ${label} automatically?`,
     answer: `Runbooks can detect your ${label} credentials so you don't have to sign in each time.
 
-**Option 1: ${provider === "github" ? "GitHub CLI" : "glab CLI"}.** Run \`${loginCommand(provider, host)}\` in your terminal.
+**Option 1: ${GIT_PROVIDER_FACTS[provider].cliName}.** Run \`${loginCommand(provider, host)}\` in your terminal.
 
 **Option 2: Environment variable.** ${tokenVariables(provider, host)}
 
@@ -154,22 +161,20 @@ Then click **${reload ? "Reload" : "Check again"}**, and Runbooks finds them: no
   }
 }
 
-const TOKEN_VARIABLES: Record<GitProvider, string> = {
-  github: "GITHUB_TOKEN",
-  gitlab: "GITLAB_TOKEN",
-}
-
 const nothingFoundHintOf = (p: GitAuthProps): string => {
   const offered = providersOf(p)
   const host = offered.length === 1 ? pinnedHost(p) : undefined
   const logins = offered.map((provider) => `'${loginCommand(provider, host)}'`)
-  return `Sign in below, set ${eitherOf(offered.map((provider) => TOKEN_VARIABLES[provider]))}, or run ${eitherOf(logins)} ${installCliNote(offered)}.`
+  return `Sign in below, set ${eitherOf(offered.map((provider) => GIT_PROVIDER_FACTS[provider].tokenVariables[0]))}, or run ${eitherOf(logins)} ${installCliNote(offered)}.`
 }
 
-const INSTANCE_URL_FIELD: NonNullable<LevelLook["typed"]> = {
-  label: "GitLab Instance URL",
-  placeholder: "https://gitlab.com",
-  help: "Leave blank for the GitLab host above. Set this to validate a token for a self-hosted instance (e.g. `https://gitlab.example.com`).",
+const INSTANCE_URL_FIELDS: Readonly<Record<GitProvider, LevelLook["typed"]>> = {
+  github: undefined,
+  gitlab: {
+    label: "GitLab Instance URL",
+    placeholder: "https://gitlab.com",
+    help: "Leave blank for the GitLab host above. Set this to validate a token for a self-hosted instance (e.g. `https://gitlab.example.com`).",
+  },
 }
 
 const asksHost = (p: Written): boolean =>
@@ -179,10 +184,21 @@ const hostLookOf = (p: GitAuthProps): LevelLook | undefined => {
   const provider = pinnedProvider(p)
   if (writtenHost(p) !== undefined) return undefined
   if (provider === undefined) return { label: "Host" }
+  const typed = INSTANCE_URL_FIELDS[provider]
   return {
-    label: `${PROVIDER_LABELS[provider]} host`,
-    ...(provider === "gitlab" ? { typed: INSTANCE_URL_FIELD } : {}),
+    label: `${GIT_PROVIDER_FACTS[provider].name} host`,
+    ...(typed === undefined ? {} : { typed }),
   }
+}
+
+const TOKEN_FIELD_LOOKS: Readonly<
+  Record<GitProvider, { readonly placeholder: string; readonly help?: string }>
+> = {
+  github: {
+    placeholder: eitherOf(TOKEN_PREFIXES.github),
+    help: "Fine-grained tokens start with `github_pat_`, classic tokens with `ghp_`",
+  },
+  gitlab: { placeholder: "Your GitLab access token (glpat-...)" },
 }
 
 const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => {
@@ -190,55 +206,42 @@ const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => 
   const host = pinnedHost(p)
   const pinned = offered.length === 1 ? offered[0] : undefined
   const detects = p.detectCredentials !== false
+  const automatically = (provider: GitProvider) =>
+    pinned === provider
+      ? autoQuestion(provider, host, asksHost(p))
+      : autoQuestion(provider, undefined)
   return {
     [METHODS.oauth]: {
       icon: "external-link",
       description:
         "Click the button below to sign in with GitHub. You'll be redirected to authorize this app.",
       submit: "Sign in with GitHub",
-      help: detects
-        ? [
-            autoQuestion(
-              "github",
-              pinned === "github" ? host : undefined,
-              pinned === "github" && asksHost(p),
-            ),
-          ]
-        : [],
+      help: detects ? [automatically("github")] : [],
     },
     [METHODS.pat]: {
       icon: "key-round",
-      description: `Enter a ${eitherOf(offered.map((provider) => PROVIDER_LABELS[provider]))} Personal Access Token.`,
+      description: `Enter a ${eitherOf(offered.map((provider) => GIT_PROVIDER_FACTS[provider].name))} Personal Access Token.`,
       help: [
         ...offered.map((provider) => ({
           question:
             pinned === undefined
-              ? `How do I create a ${PROVIDER_LABELS[provider]} token?`
+              ? `How do I create a ${GIT_PROVIDER_FACTS[provider].name} token?`
               : "How do I create a token?",
           answer: createSteps(provider, pinned === undefined ? undefined : host),
         })),
-        ...(detects && offered.includes("gitlab")
-          ? [
-              autoQuestion(
-                "gitlab",
-                pinned === "gitlab" ? host : undefined,
-                pinned === "gitlab" && asksHost(p),
-              ),
-            ]
+        ...(detects
+          ? offered
+              .filter((provider) => !GIT_PROVIDER_FACTS[provider].signsInByOAuth)
+              .map(automatically)
           : []),
       ],
       fields: {
         [TOKEN_FIELD]:
-          pinned === "gitlab"
-            ? { placeholder: "Your GitLab access token (glpat-...)" }
-            : pinned === "github"
-              ? {
-                  placeholder: eitherOf(TOKEN_PREFIXES.github),
-                  help: "Fine-grained tokens start with `github_pat_`, classic tokens with `ghp_`",
-                }
-              : {
-                  placeholder: `Your ${eitherOf(offered.map((provider) => PROVIDER_LABELS[provider]))} access token (${eitherOf(offered.flatMap((provider) => TOKEN_PREFIXES[provider]))})`,
-                },
+          pinned === undefined
+            ? {
+                placeholder: `Your ${eitherOf(offered.map((provider) => GIT_PROVIDER_FACTS[provider].name))} access token (${eitherOf(offered.flatMap((provider) => TOKEN_PREFIXES[provider]))})`,
+              }
+            : TOKEN_FIELD_LOOKS[pinned],
       },
     },
   }
@@ -293,21 +296,23 @@ const namedInstance = (instance: string | undefined): string | undefined =>
 const plainHttpIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
-  if (startOf(p) === undefined) return []
+  const start = startOf(p)
+  if (start === undefined) return []
   const written = writtenHost(p)
-  const pinsGitLab = written !== undefined && startOf(p) === "gitlab"
-  if (p.allowPlainHttp === true && !pinsGitLab)
+  const pinsPlainHttp = written !== undefined && GIT_PROVIDER_FACTS[start].allowsPlainHttp
+  const pinned = pinnedProvider(p)
+  if (p.allowPlainHttp === true && !pinsPlainHttp)
     return [
       {
         path: ["allowPlainHttp"],
         issue:
-          pinnedProvider(p) === "github"
-            ? "it does nothing on GitHub, which is reached over https:// whatever the host says: remove it"
+          pinned !== undefined && !GIT_PROVIDER_FACTS[pinned].allowsPlainHttp
+            ? `it does nothing on ${GIT_PROVIDER_FACTS[pinned].name}, which is reached over https:// whatever the host says: remove it`
             : "it allows a GitLab instance the block pins over http:// in instanceUrl or host, and the block pins none: pin one, or remove it",
       },
     ]
-  if (p.allowPlainHttp === true || !pinsGitLab) return []
-  const normalized = normalizeHost("gitlab", written)
+  if (p.allowPlainHttp === true || !pinsPlainHttp) return []
+  const normalized = normalizeHost(start, written)
   const plain =
     normalized === undefined
       ? isTemplateString(written) && PLAIN_HTTP.test(written)
@@ -317,7 +322,7 @@ const plainHttpIssues = (
   return [
     {
       path: [given(p.instanceUrl) === undefined ? "host" : "instanceUrl"],
-      issue: `it names ${named === undefined ? "" : `${named}, `}a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true} to send it over http:// anyway`,
+      issue: `it names ${named === undefined ? "" : `${named}, `}a ${GIT_PROVIDER_FACTS[start].name} instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true} to send it over http:// anyway`,
     },
   ]
 }
@@ -333,10 +338,11 @@ const httpsPinIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
   const written = writtenHost(p)
+  const start = startOf(p)
   if (
     p.allowPlainHttp !== true ||
     written === undefined ||
-    startOf(p) === "github" ||
+    (start !== undefined && !GIT_PROVIDER_FACTS[start].allowsPlainHttp) ||
     !httpsWhateverFills(written)
   )
     return []
@@ -474,7 +480,10 @@ const GitAuthProps = Schema.Struct({
     const clientHosts = Predicate.isObject(p.oauthClientId) ? Object.keys(p.oauthClientId) : []
     return [
       ...sourceIssues(p),
-      ...(instanceUrl !== undefined && p.provider === "github"
+      ...(instanceUrl !== undefined &&
+      p.provider !== undefined &&
+      isGitProvider(p.provider) &&
+      INSTANCE_URL_FIELDS[p.provider] === undefined
         ? [
             {
               path: ["instanceUrl"],
@@ -526,17 +535,19 @@ const gitLabIssues = (
   p: Written & { readonly methods?: ReadonlyArray<string> },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
   const listed = p.methods
-  if (listed === undefined || listed.length === 0 || !providersOf(p).includes("gitlab")) return []
+  const tokenOnly = providersOf(p).find((provider) => !GIT_PROVIDER_FACTS[provider].signsInByOAuth)
+  if (listed === undefined || listed.length === 0 || tokenOnly === undefined) return []
+  const { name } = GIT_PROVIDER_FACTS[tokenOnly]
   const locked = p.hideProviderSelect === true || writtenHost(p) !== undefined
   if (locked && startOf(p) === undefined) return []
   const PAT = `"${METHODS.pat}" (${LABELS[METHODS.pat]})`
-  if (pinnedProvider(p) === "gitlab")
+  if (pinnedProvider(p) === tokenOnly)
     return listed.every((method) => method === METHODS.pat)
       ? []
       : [
           {
             path: ["methods"],
-            issue: `it names "${METHODS.oauth}", and the block signs in to GitLab, which has no method but ${PAT}: list "${METHODS.pat}" alone`,
+            issue: `it names "${METHODS.oauth}", and the block signs in to ${name}, which has no method but ${PAT}: list "${METHODS.pat}" alone`,
           },
         ]
   return listed.includes(METHODS.pat)
@@ -544,22 +555,27 @@ const gitLabIssues = (
     : [
         {
           path: ["methods"],
-          issue: `it leaves out "${METHODS.pat}", and the person may choose GitLab, which has no method but ${PAT}: add "${METHODS.pat}" to methods, or lock the block to GitHub with hideProviderSelect`,
+          issue: `it leaves out "${METHODS.pat}", and the person may choose ${name}, which has no method but ${PAT}: add "${METHODS.pat}" to methods, or lock the block to GitHub with hideProviderSelect`,
         },
       ]
+}
+
+const startsByOAuth = (p: Written): boolean => {
+  const start = startOf(p)
+  return start !== undefined && GIT_PROVIDER_FACTS[start].signsInByOAuth
 }
 
 const startingMethod = (p: GitAuthProps): string => {
   const offered = p.methods ?? [METHODS.oauth, METHODS.pat]
   const starts = (method: string) =>
-    method !== METHODS.oauth || (offersOAuth(p) && startOf(p) === "github")
+    method !== METHODS.oauth || (offersOAuth(p) && startsByOAuth(p))
   const tab = p.defaultTab !== undefined && offered.includes(p.defaultTab) ? [p.defaultTab] : []
   return [...tab, ...offered].find(starts) ?? offered[0] ?? METHODS.pat
 }
 
 const stringAppHost = (p: GitAuthProps): string => {
   const host = pinnedHost(p)
-  return host !== undefined && startOf(p) === "github" ? host : DEFAULT_GITHUB_HOST
+  return host !== undefined && startsByOAuth(p) ? host : DEFAULT_GITHUB_HOST
 }
 
 const clientIdSettings = (p: GitAuthProps): Readonly<Record<string, string>> => {
@@ -581,11 +597,11 @@ const clientIdSettings = (p: GitAuthProps): Readonly<Record<string, string>> => 
 }
 
 const offersOAuth = (p: GitAuthProps): boolean => {
-  if (!providersOf(p).includes("github")) return false
+  if (!providersOf(p).some((provider) => GIT_PROVIDER_FACTS[provider].signsInByOAuth)) return false
   const host = pinnedHost(p)
   return (
     host === undefined ||
-    startOf(p) !== "github" ||
+    !startsByOAuth(p) ||
     isGitHubDotCom(host) ||
     oauthClientIdFor(clientIdSettings(p), host) !== undefined
   )
@@ -633,20 +649,39 @@ const outputs = (p: GitAuthProps): OutputDecls<string> => {
 export const gitCredential = (
   values: ReadonlyMap<string, Redacted.Redacted<string>>,
 ): Option.Option<Omit<GitCredentialRef, "block">> => {
-  const hostOf = (provider: GitProvider, name: string) => {
-    const host = values.get(name)
-    return (
-      (host === undefined ? undefined : normalizeHost(provider, Redacted.value(host))) ??
-      DEFAULT_HOSTS[provider]
-    )
+  for (const provider of GIT_PROVIDERS) {
+    const { tokenVariables: names, hostVariable } = GIT_PROVIDER_FACTS[provider]
+    const token = values.get(names[0])
+    if (token === undefined) continue
+    const host = values.get(hostVariable)
+    const named = host === undefined ? undefined : normalizeHost(provider, Redacted.value(host))
+    return Option.some({ provider, host: named ?? GIT_PROVIDER_FACTS[provider].defaultHost, token })
   }
-  const github = values.get("GITHUB_TOKEN")
-  if (github !== undefined)
-    return Option.some({ provider: "github", host: hostOf("github", "GITHUB_HOST"), token: github })
-  const gitlab = values.get("GITLAB_TOKEN")
-  return gitlab === undefined
-    ? Option.none()
-    : Option.some({ provider: "gitlab", host: hostOf("gitlab", "GITLAB_HOST"), token: gitlab })
+  return Option.none()
+}
+
+const loginSteps = (
+  provider: GitProvider,
+  host: string | undefined,
+  at: string,
+): ReadonlyArray<InstructionStep> => {
+  switch (provider) {
+    case "github":
+      return []
+    case "gitlab": {
+      const glabHost = host === undefined ? undefined : tryNormalizeGitLabHost(host)
+      return [
+        {
+          kind: "code",
+          language: "bash",
+          code:
+            glabHost === undefined || at === "" || !isSafeShellWord(glabHost)
+              ? "glab auth login"
+              : `glab auth login --hostname ${shellWord(glabHost)}`,
+        },
+      ]
+    }
+  }
 }
 
 export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => {
@@ -655,25 +690,22 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
     return [
       {
         kind: "text",
-        markdown: `Log into ${GIT_PROVIDERS.map((each) => PROVIDER_LABELS[each]).join(" or ")}.`,
+        markdown: `Log into ${GIT_PROVIDERS.map((each) => GIT_PROVIDER_FACTS[each].name).join(" or ")}.`,
       },
     ]
   const host = pinnedHost(p)
   const scopes =
     p.oauthScopes === undefined
-      ? provider === "github"
-        ? DEFAULT_OAUTH_SCOPES
-        : GITLAB_INSTRUCTION_SCOPES
+      ? INSTRUCTION_SCOPES[provider]
       : p.oauthScopes.flatMap((scope) => given(scope) ?? [])
   const at =
     host === undefined || host === DEFAULT_GITHUB_HOST || host === DEFAULT_GITLAB_BASE_URL
       ? ""
       : ` at ${inlineCode(host)}`
-  const glabHost = host === undefined ? undefined : tryNormalizeGitLabHost(host)
   const shownScopes = scopes.flatMap((scope) => pastedCode(scope) ?? [])
   const scopeWhy = scopes.flatMap((scope) => unsafeShellWord(scope) ?? [])[0]
   return [
-    { kind: "text", markdown: `Log into ${PROVIDER_LABELS[provider]}${at}.` },
+    { kind: "text", markdown: `Log into ${GIT_PROVIDER_FACTS[provider].name}${at}.` },
     ...(scopes.length === 0
       ? []
       : [
@@ -689,18 +721,7 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
             ].join(" "),
           },
         ]),
-    ...(provider === "gitlab"
-      ? [
-          {
-            kind: "code" as const,
-            language: "bash",
-            code:
-              glabHost === undefined || at === "" || !isSafeShellWord(glabHost)
-                ? "glab auth login"
-                : `glab auth login --hostname ${shellWord(glabHost)}`,
-          },
-        ]
-      : []),
+    ...loginSteps(provider, host, at),
   ]
 }
 
@@ -715,7 +736,9 @@ export const gitAuth = defineCredential({
   children: { kind: "none" },
   references: {
     detectCredentials: sourceBlocks((p: GitAuthProps) =>
-      providersOf(p).flatMap((provider) => TOKEN_NAMES[provider].map((name) => [name] as const)),
+      providersOf(p).flatMap((provider) =>
+        GIT_PROVIDER_FACTS[provider].tokenVariables.map((name) => [name] as const),
+      ),
     ),
   },
   effects: ["network", "browser"],

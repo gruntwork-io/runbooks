@@ -1,10 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { installDom } from "./testDom.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { RunbookColumn } = await import("./runbookColumn.tsx")
 const { keepHeight } = await import("./keptHeight.ts")
+const { bringIntoView, dropLanding } = await import("./scrolling.ts")
 const { makeStore } = await import("./store.ts")
 const { OpeningContext } = await import("./following.ts")
 const { makeOpening, SETTLED } = await import("./opening.ts")
@@ -320,6 +322,42 @@ describe("the page's scroll as what stands above it gets taller or lower", () =>
     column.resized()
     kept.stop()
     expect(column.scrolled()).toBe(300 + ROW)
+  })
+})
+
+describe("a landing under way as what stands above the page changes", () => {
+  afterEach(dropLanding)
+  quickTimers()
+
+  const changes: ReadonlyArray<readonly [string, (column: ReturnType<typeof setUp>) => void]> = [
+    ["the notice goes", (column) => column.show(undefined)],
+    [
+      "the notice grows by itself",
+      (column) => {
+        screen.getByTestId("notice").dataset.tall = "100"
+        column.resized()
+      },
+    ],
+  ]
+
+  it.each(changes)("is asked for again, to the same step, once %s", async (_, change) => {
+    const column = setUp(40)
+    column.resized()
+    column.scrollTo(300)
+    column.page().style.overflowY = "auto"
+    const step = column.page().querySelector("p")!
+    const asked: unknown[] = []
+    step.scrollIntoView = (options) => void asked.push(options)
+    bringIntoView(step, "start")
+
+    change(column)
+    for (let at = 0; at < 3; at++)
+      await new Promise((resolve) => {
+        requestAnimationFrame(resolve)
+      })
+
+    const smooth = { behavior: "smooth", block: "start" }
+    expect(asked).toEqual([smooth, smooth])
   })
 })
 

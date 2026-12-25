@@ -1982,6 +1982,9 @@ describe("a block's frame, as the engine has the block", () => {
     expect(said.indexOf(notices[0].message)).toBeLessThan(said.indexOf(notices[1].heading))
     expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Cancelled"))
     expect(await announced()).toEqual(notices.map(({ heading, message }) => [heading, message]))
+    const startedOver = followingViews(view("repo", { _tag: "Idle" }, { notices }))
+    const shown = page(startedOver, placed({ id: "repo" }))
+    expect(shown.match(/<section /g)).toHaveLength(1 + notices.length)
   })
 
   it("says nothing under a block whose view has no notices", () => {

@@ -1,3 +1,4 @@
+import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/providers"
 import { parseGitRemoteUrl } from "@runbooks/core/domain/git/remote-url"
 
 const SSH_SCHEMES = new Set(["ssh", "git+ssh", "ssh+git"])
@@ -26,7 +27,5 @@ export function sshRemoteForSignIn(
   return { httpsUrl: mapsToHttps ? `https://${signInHost}/${segments.join("/")}` : undefined }
 }
 
-const NAMES = { github: "GitHub", gitlab: "GitLab" } as const
-
-export const sshSignInNote = (provider: keyof typeof NAMES): string =>
-  `This URL uses your SSH keys, not your ${NAMES[provider]} sign-in. Use the HTTPS URL to clone with the sign-in.`
+export const sshSignInNote = (provider: GitProvider): string =>
+  `This URL uses your SSH keys, not your ${GIT_PROVIDER_FACTS[provider].name} sign-in. Use the HTTPS URL to clone with the sign-in.`

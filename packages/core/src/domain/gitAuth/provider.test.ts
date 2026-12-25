@@ -36,7 +36,8 @@ import {
   MAX_HOSTS_PER_SOURCE,
   type TokenCheck,
 } from "./provider.ts"
-import { type GitProvider, normalizeHost } from "./request.ts"
+import type { GitProvider } from "../git/providers.ts"
+import { normalizeHost } from "./request.ts"
 
 const TOKENS: Readonly<Record<string, string>> = {
   "fake-github-token-0001": "octocat",

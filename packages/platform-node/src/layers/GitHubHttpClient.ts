@@ -2,7 +2,7 @@ import { Effect, Layer, Option, Predicate, Redacted, Result, Schema, SchemaIssue
 import { DEVICE_CODE_SECONDS, GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitHubClientShape, GitHubRepo } from "@runbooks/core/services/GitHubClient"
 import type { ForgeRef, TokenValidation } from "@runbooks/core/services/ForgeClient"
-import { GitHubApiError } from "@runbooks/core/errors"
+import { GitHubApiError, OpenRequestExists } from "@runbooks/core/errors"
 import {
   DEFAULT_GITHUB_HOST,
   githubEndpoints,
@@ -441,7 +441,12 @@ export const makeGitHubHttpClient = (
             base: params.baseBranch,
             head: params.headBranch,
           }),
-        })
+        }).pipe(
+          Effect.catchIf(
+            (error) => error.status === 422 && /pull request already exists/i.test(error.message),
+            (error) => Effect.fail(new OpenRequestExists({ refusal: error.message })),
+          ),
+        )
         const opened = { url: data.html_url, number: data.number, branch: data.head.ref }
         const labels = params.labels ?? []
         if (labels.length === 0) return opened
