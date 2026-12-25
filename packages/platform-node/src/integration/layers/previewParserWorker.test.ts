@@ -145,13 +145,13 @@ describe("a preview's markdown, read in a worker thread of its own", () => {
       ">a\n\n".repeat(LIMITS.maxPreviewMarkdownChars / 4),
     ]
     const before = workers.length
-    for (const text of texts) {
-      const expected = inProcess(text)
+    const parsed = texts.map((text) => ({ text, expected: inProcess(text) }))
+    for (const { text, expected } of parsed) {
       // The clock stands still: how long a text takes is not what this compares.
       const read = previewOf(text).pipe(Effect.provide(TestClock.layer()))
       expect(await shared.runPromise(read)).toEqual(expected)
     }
-    expect(texts.map((text) => inProcess(text)._tag)).toEqual([
+    expect(parsed.map(({ expected }) => expected._tag)).toEqual([
       "Tree",
       "Tree",
       "Tree",
@@ -160,7 +160,7 @@ describe("a preview's markdown, read in a worker thread of its own", () => {
       "Refused",
     ])
     expect(workers.slice(before)).toEqual(texts.map(() => ({ terminated: true })))
-  }, 20_000)
+  })
 
   it("reads one text at a time: the next waits for it, and past the most that wait, one fails at once", async () => {
     const [slow, waited, past] = await shared.runPromise(
