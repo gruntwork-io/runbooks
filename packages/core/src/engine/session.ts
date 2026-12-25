@@ -129,7 +129,7 @@ import {
   type FilledMarkdown,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
-import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
+import { type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
@@ -279,6 +279,7 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeRunRecords, wroteOf } from "./sessionRuns/records.ts"
 import { makeReads } from "./sessionReads.ts"
 import { outputsOfRun } from "./sessionReads/outputs.ts"
 import { NONE_SUPPOSED } from "./sessionReads/pass.ts"
@@ -568,13 +569,6 @@ export interface Wrote {
   readonly filesTruncated: boolean
   readonly written: Written | undefined
 }
-
-const wroteOf = (run: Run): Wrote => ({
-  run: run.id,
-  files: run.files,
-  filesTruncated: run.filesTruncated,
-  written: run.written,
-})
 
 interface KeptRender {
   readonly key: string
@@ -3062,23 +3056,6 @@ const openSession = Effect.fnUntraced(function* (
     return record
   }
   const runAt = (index: number): Run | undefined => records.get(index)?.run
-  const wroteAt = (index: number): Wrote | undefined => {
-    const run = runAt(index)
-    return run === undefined ? records.get(index)?.wrote : wroteOf(run)
-  }
-  const setWritten = (index: number, written: Written) => {
-    const run = runAt(index)
-    if (run !== undefined) {
-      run.written = written
-      return
-    }
-    const record = records.get(index)
-    if (record?.wrote !== undefined) record.wrote = { ...record.wrote, written }
-  }
-  const turnSeed = (index: number, seed: Written | undefined, turned: Owning) => {
-    if (seed === undefined || !("seeded" in seed)) return
-    setWritten(index, turned)
-  }
   let nextRequestOrder = 0
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
   const requestsAsked = (): ReadonlyArray<PersonRequest> =>
@@ -5167,27 +5144,9 @@ const openSession = Effect.fnUntraced(function* (
     updateRunning,
   })
 
+  const { wroteAt, setWritten, turnSeed, isCurrent, holderOf, postNotice, clearNotices } =
+    makeRunRecords({ runbook, records, recordAt, runAt })
   const suggestions = makeSuggestions(scope)
-
-  const isCurrent = (run: Run) => runAt(run.slot.index) === run
-
-  const holderOf = (run: Run): Slot | undefined => {
-    for (const [index, held] of records) if (held.run === run) return runbook().slotAt.get(index)
-    return undefined
-  }
-
-  const postNotice = (slot: Slot, notice: Notice, emit: (event: EngineEvent) => void) => {
-    const blockRecord = recordAt(slot.index)
-    blockRecord.notices = noticesWith(blockRecord.notices ?? [], notice)
-    emit({ _tag: "NoticesChanged", block: slot.id })
-  }
-
-  const clearNotices = (slot: Slot, emit: (event: EngineEvent) => void) => {
-    const blockRecord = recordAt(slot.index)
-    if (blockRecord.notices === undefined) return
-    blockRecord.notices = undefined
-    emit({ _tag: "NoticesChanged", block: slot.id })
-  }
 
   const sayPathNotRead = (run: Run, why: PathNotRead) =>
     update((emit, at) => {
