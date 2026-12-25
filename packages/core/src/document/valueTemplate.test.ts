@@ -85,6 +85,10 @@ describe("a value template", () => {
     ).toBe("--format {{.Names}} {{ }}\naxb")
   })
 
+  it("drops each \\r of a raw constant, as Go does", () => {
+    expect(rendered("x{{ `a\r\nb\r` }}y")).toBe("xa\nby")
+  })
+
   it("reads a comment, a string constant and a trim as a fill does", () => {
     const from = sources({ v: "x" }, outputs({ build: { path: "/out" } }))
     const filling = {
