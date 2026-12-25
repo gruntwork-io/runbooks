@@ -8,6 +8,7 @@ import {
   type LaunchOptions,
   type Launched,
   offItsPlace,
+  savedSetting,
   sizeWindow,
   test,
   trust,
@@ -452,6 +453,7 @@ test("a session opened again with files shows the panel, and Files never opens b
 
 test("the choice is kept for each kind of runbook, and there is no panel on the start screen", async ({
   launch,
+  userDataDir,
 }, testInfo) => {
   const short = written(testInfo, "short", SHORT)
   const long = written(testInfo, "long", LAUNCHING)
@@ -462,6 +464,7 @@ test("the choice is kept for each kind of runbook, and there is no panel on the 
   await showIcon(first.page).click()
   await expect(panel(first.page)).toBeVisible()
   await expect(over(first.page)).toHaveCount(0)
+  await expect.poll(() => savedSetting(userDataDir, "contentsWithoutChapters")).toBe(true)
   await first.app.close()
 
   const second = await opened(launch, short)
@@ -471,6 +474,7 @@ test("the choice is kept for each kind of runbook, and there is no panel on the 
   const third = await opened(launch, long)
   await hideIcon(third.page).click()
   await expect(panel(third.page)).toHaveCount(0)
+  await expect.poll(() => savedSetting(userDataDir, "contentsWithChapters")).toBe(false)
   await third.app.close()
 
   const again = await opened(launch, short)

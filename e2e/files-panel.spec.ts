@@ -11,6 +11,7 @@ import {
   type Launched,
   type LaunchOptions,
   runbookHeading,
+  savedSetting,
   test,
   trust,
   WIDE_WINDOW,
@@ -617,6 +618,7 @@ async function showFiles(page: Page): Promise<void> {
 
 test("the divider between the runbook and the panel drags, keeps its place across a relaunch, and resets on double-click", async ({
   launch,
+  userDataDir,
 }) => {
   let { app, page } = await open(launch)
   await showFiles(page)
@@ -625,6 +627,7 @@ test("the divider between the runbook and the panel drags, keeps its place acros
 
   await dragBy(page, divider(page), 120)
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
+  await expect.poll(() => savedSetting(userDataDir, "runbookWidth")).toBe(await dividerX(page))
 
   await app.close()
   ;({ app, page } = await open(launch, { resumed: true }))
@@ -638,6 +641,7 @@ test("the divider between the runbook and the panel drags, keeps its place acros
 
   await divider(page).dblclick()
   await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
+  await expect.poll(() => savedSetting(userDataDir, "runbookWidth")).toBeNull()
 
   await app.close()
   ;({ app, page } = await open(launch, { resumed: true }))
