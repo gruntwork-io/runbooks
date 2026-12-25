@@ -1,8 +1,8 @@
-import { Array as Arr } from "effect"
+import { Array as Arr, Function } from "effect"
 import { CredentialAction, type CredentialState } from "../../credential/lifecycle.ts"
 import { linkedFieldsOf } from "../form.ts"
 import { comparableLinked } from "../linked.ts"
-import type { ActResult, NextRunVersion, Origin, Refusal } from "../protocol.ts"
+import type { ActResult, CanRun, NextRunVersion, Origin, Refusal } from "../protocol.ts"
 import type { KeptRender, Runnable, RunPress, Slot, SubmitPress, WaitingRun } from "../session.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
 import type { Presses } from "./presses.ts"
@@ -17,12 +17,30 @@ export const movesReadyTarget = (
     action._tag === "ChooseTarget" ||
     action._tag === "SignInTo")
 
+export const refusalOf = (canRun: CanRun): Refusal | undefined => {
+  switch (canRun._tag) {
+    case "Ready":
+      return undefined
+    case "Running":
+    case "Starting":
+      return { _tag: "AlreadyRunning" }
+    case "Blocked":
+    case "NeedsInput":
+    case "AlreadyDone":
+    case "Hidden":
+    case "Misconfigured":
+      return canRun
+    default:
+      return Function.absurd(canRun)
+  }
+}
+
 interface RefusalsHost
   extends
-    Pick<RequestsHost, "documentsTaken" | "records" | "runAt" | "credentials" | "keptDone">,
-    Pick<RequestsHost, "readMissing" | "inOnePass" | "readingAs" | "formSourcesOf" | "hiddenAt">,
+    Pick<RequestsHost, "documentsTaken" | "records" | "credentials" | "canRunAs">,
+    Pick<RequestsHost, "readMissing" | "inOnePass" | "readingAs" | "formSourcesOf">,
     Pick<RequestsHost, "stillRendering" | "unsubmittedReadBy" | "unsubmittedFor" | "reviewFor">,
-    Pick<RequestsHost, "blockersOf" | "usersRunning" | "waitsOf" | "notReady" | "statusOf">,
+    Pick<RequestsHost, "blockersOf" | "usersRunning" | "waitsOf">,
     Pick<Presses, "submittedForms" | "readsKeyOf" | "usesKeyOf"> {}
 
 export interface Refusals {
@@ -49,10 +67,10 @@ export interface Refusals {
 }
 
 export const makeRefusals = (host: RefusalsHost): Refusals => {
-  const { documentsTaken, records, runAt, credentials, keptDone, readMissing } = host
-  const { inOnePass, readingAs, formSourcesOf, hiddenAt, stillRendering } = host
+  const { documentsTaken, records, credentials, readMissing, canRunAs } = host
+  const { inOnePass, readingAs, formSourcesOf, stillRendering } = host
   const { unsubmittedReadBy, unsubmittedFor, reviewFor, blockersOf, usersRunning } = host
-  const { waitsOf, notReady, statusOf, submittedForms, readsKeyOf, usesKeyOf } = host
+  const { waitsOf, submittedForms, readsKeyOf, usesKeyOf } = host
 
   const overwritesEdit = (kept: KeptRender): boolean => kept.read.edited.length > 0
 
@@ -68,12 +86,10 @@ export const makeRefusals = (host: RefusalsHost): Refusals => {
     wait: WaitingRun | undefined,
   ): Refusal | undefined => {
     const pressed = wait?.unsubmitted ?? unsubmittedReadBy(slot)
-    if (wait?.second || runAt(slot.index)?.state._tag === "Running")
-      return { _tag: "AlreadyRunning" }
-    if (inOnePass(() => hiddenAt(slot.index))) return { _tag: "Hidden" }
-    if (keptDone(slot, statusOf(slot))) return { _tag: "AlreadyDone" }
+    if (wait?.second) return { _tag: "AlreadyRunning" }
+    const by = origin === "agent" ? blockersOf(slot) : waitsOf(slot, pressed)
     return (
-      notReady(slot, origin === "agent" ? blockersOf(slot) : waitsOf(slot, pressed)) ??
+      refusalOf(inOnePass(() => canRunAs(slot, { by }))) ??
       stillRendering(slot) ??
       unsubmittedFor(slot, origin, pressed) ??
       reviewFor(slot, origin) ??

@@ -174,6 +174,7 @@ export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
           startsItself,
           approval,
           approved: false,
+          started: false,
           stopped: Deferred.makeUnsafe<StopAsked["action"]>(),
           checking: undefined,
           second: false,

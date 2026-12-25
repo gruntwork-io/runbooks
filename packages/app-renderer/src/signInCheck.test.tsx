@@ -6,6 +6,7 @@ import { fails, fakeMain } from "./fakeMain.ts"
 import { makeLiveStore } from "./live.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -54,15 +55,17 @@ const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
 })
 
 const task = (fields: Record<string, unknown> = {}) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block: "deploy",
-    tag: "Example",
-    class: "task",
-    status: { _tag: "Idle" },
-    actions: ["run"],
-    outputs: {},
-    ...fields,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block: "deploy",
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: ["run"],
+      outputs: {},
+      ...fields,
+    }),
+  )
 
 const CHECKING = { actions: ["cancel"], checkingSignIns: ["azure"] }
 const RUNNING = { status: { _tag: "Running" }, actions: ["cancel"] }
@@ -539,28 +542,30 @@ const WITH_FORM = (before: boolean) =>
     warnings: [],
   })
 
-const FORM = Schema.decodeUnknownSync(BlockView)({
-  block: "config",
-  tag: "Example",
-  class: "form",
-  status: { _tag: "Idle" },
-  actions: ["run", "setValues"],
-  outputs: {},
-  fields: [
-    {
-      name: "region",
-      type: "string",
-      description: { type: "root", children: [] },
-      required: false,
-      sensitive: false,
-      validations: [],
-      reviewed: false,
-      linkedDefault: false,
-      unresolved: [],
-      value: { _tag: "Shown", value: "eu" },
-    },
-  ],
-})
+const FORM = Schema.decodeUnknownSync(BlockView)(
+  withCanRun({
+    block: "config",
+    tag: "Example",
+    class: "form",
+    status: { _tag: "Idle" },
+    actions: ["run", "setValues"],
+    outputs: {},
+    fields: [
+      {
+        name: "region",
+        type: "string",
+        description: { type: "root", children: [] },
+        required: false,
+        sensitive: false,
+        validations: [],
+        reviewed: false,
+        linkedDefault: false,
+        unresolved: [],
+        value: { _tag: "Shown", value: "eu" },
+      },
+    ],
+  }),
+)
 
 describe("what is typed while a sign-in's action is held", () => {
   const typing = async () => {

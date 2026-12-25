@@ -35,6 +35,7 @@ import { marksIn, partIn, saysItIsCut, unstyled } from "./test-utils/parts.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -726,15 +727,17 @@ const view = (
   status: Record<string, unknown>,
   fields: Record<string, unknown> = {},
 ) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block,
-    tag: "Example",
-    class: "task",
-    status,
-    actions: [],
-    outputs: {},
-    ...fields,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block,
+      tag: "Example",
+      class: "task",
+      status,
+      actions: [],
+      outputs: {},
+      ...fields,
+    }),
+  )
 
 const FOLDER_QUESTION = {
   heading: "Local path already exists",
@@ -5066,12 +5069,12 @@ describe("a block's frame, following the engine", () => {
             path: RUNBOOK,
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [config],
+            blocks: [withCanRun(config)],
             shown: [],
             warnings: [],
           }
         case "GetBlock":
-          return config
+          return withCanRun(config)
         case "GetDocument":
           return OPENED_JSON
         case "SetValues":
@@ -5206,12 +5209,12 @@ describe("a block's frame, following the engine", () => {
             path: RUNBOOK,
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [config],
+            blocks: [withCanRun(config)],
             shown: [],
             warnings: [],
           }
         case "GetBlock":
-          return config
+          return withCanRun(config)
         case "GetDocument":
           return OPENED_JSON
         case "SetValues": {
@@ -5329,12 +5332,12 @@ describe("a block's frame, following the engine", () => {
             path: RUNBOOK,
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [greet],
+            blocks: [withCanRun(greet)],
             shown: [],
             warnings: [],
           }
         : tag === "GetBlock"
-          ? greet
+          ? withCanRun(greet)
           : tag === "GetDocument"
             ? OPENED_JSON
             : undefined,
@@ -5418,12 +5421,12 @@ describe("a block's frame, following the engine", () => {
             path: RUNBOOK,
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [ship],
+            blocks: [withCanRun(ship)],
             shown: [],
             warnings: [],
           }
         : tag === "GetBlock"
-          ? ship
+          ? withCanRun(ship)
           : tag === "GetDocument"
             ? OPENED_JSON
             : undefined,
@@ -6041,12 +6044,12 @@ describe("instruction mode", () => {
             path: RUNBOOK,
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [deploy],
+            blocks: [withCanRun(deploy)],
             shown: [],
             warnings: [],
           }
         : tag === "GetBlock"
-          ? deploy
+          ? withCanRun(deploy)
           : tag === "GetDocument"
             ? OPENED_JSON
             : undefined,
@@ -6107,12 +6110,12 @@ describe("instruction mode", () => {
             name: "deploy",
             path: RUNBOOK,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [deploy],
+            blocks: [withCanRun(deploy)],
             shown: [],
             warnings: [],
           }
         : tag === "GetBlock"
-          ? deploy
+          ? withCanRun(deploy)
           : tag === "GetDocument"
             ? OPENED_JSON
             : undefined,

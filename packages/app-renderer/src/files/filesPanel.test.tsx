@@ -32,6 +32,7 @@ import { marksIn, partIn, saysItIsCut } from "../test-utils/parts.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { secondClickArrives } from "../test-utils/secondClick.ts"
 import { quickTimers, realTimers } from "../test-utils/quickTimers.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -529,15 +530,17 @@ describe("the Files panel", () => {
         blocks: new Map([
           [
             "app",
-            Schema.decodeUnknownSync(BlockView)({
-              block: "app",
-              tag: "Example",
-              class: "task",
-              status: { _tag: "Running" },
-              actions: ["run"],
-              outputs: {},
-              files: [{ path: `${FOLDER}/README.md`, change: "created" }],
-            }),
+            Schema.decodeUnknownSync(BlockView)(
+              withCanRun({
+                block: "app",
+                tag: "Example",
+                class: "task",
+                status: { _tag: "Running" },
+                actions: ["run"],
+                outputs: {},
+                files: [{ path: `${FOLDER}/README.md`, change: "created" }],
+              }),
+            ),
           ],
         ]),
       }),
@@ -672,14 +675,16 @@ describe("the Files panel's repository", () => {
         blocks: new Map([
           [
             "repo",
-            Schema.decodeUnknownSync(BlockView)({
-              block: "repo",
-              tag: "Example",
-              class: "task",
-              status,
-              actions: ["run"],
-              outputs: {},
-            }),
+            Schema.decodeUnknownSync(BlockView)(
+              withCanRun({
+                block: "repo",
+                tag: "Example",
+                class: "task",
+                status,
+                actions: ["run"],
+                outputs: {},
+              }),
+            ),
           ],
         ]),
       }),
@@ -1105,14 +1110,16 @@ describe("the Files panel as the generated folder is read again", () => {
             ? [
                 [
                   "app",
-                  Schema.decodeUnknownSync(BlockView)({
-                    block: "app",
-                    tag: "Example",
-                    class: "task",
-                    status: { _tag: "Running" },
-                    actions: ["run"],
-                    outputs: {},
-                  }),
+                  Schema.decodeUnknownSync(BlockView)(
+                    withCanRun({
+                      block: "app",
+                      tag: "Example",
+                      class: "task",
+                      status: { _tag: "Running" },
+                      actions: ["run"],
+                      outputs: {},
+                    }),
+                  ),
                 ],
               ]
             : [],
@@ -1504,15 +1511,17 @@ describe("the generated files' review marks", () => {
         blocks: new Map([
           [
             "app",
-            Schema.decodeUnknownSync(BlockView)({
-              block: "app",
-              tag: "Example",
-              class: "task",
-              status: { _tag: "Running" },
-              actions: ["run"],
-              outputs: {},
-              files: [{ path: `${FOLDER}/README.md`, change: "modified" }],
-            }),
+            Schema.decodeUnknownSync(BlockView)(
+              withCanRun({
+                block: "app",
+                tag: "Example",
+                class: "task",
+                status: { _tag: "Running" },
+                actions: ["run"],
+                outputs: {},
+                files: [{ path: `${FOLDER}/README.md`, change: "modified" }],
+              }),
+            ),
           ],
         ]),
       }),
@@ -2719,15 +2728,17 @@ describe("colouring a card off the window's thread", () => {
         blocks: new Map([
           [
             "app",
-            Schema.decodeUnknownSync(BlockView)({
-              block: "app",
-              tag: "Example",
-              class: "task",
-              status: { _tag: "Running" },
-              actions: ["run"],
-              outputs: {},
-              files: paths.map((path) => ({ path: `${FOLDER}/${path}`, change: "created" })),
-            }),
+            Schema.decodeUnknownSync(BlockView)(
+              withCanRun({
+                block: "app",
+                tag: "Example",
+                class: "task",
+                status: { _tag: "Running" },
+                actions: ["run"],
+                outputs: {},
+                files: paths.map((path) => ({ path: `${FOLDER}/${path}`, change: "created" })),
+              }),
+            ),
           ],
         ]),
       }),
@@ -3378,14 +3389,16 @@ describe("where a step's Changed files link opens", () => {
         blocks: new Map([
           [
             "infra",
-            Schema.decodeUnknownSync(BlockView)({
-              block: "infra",
-              tag: "Example",
-              class: "task",
-              status: { _tag: "Running" },
-              actions: ["run"],
-              outputs: {},
-            }),
+            Schema.decodeUnknownSync(BlockView)(
+              withCanRun({
+                block: "infra",
+                tag: "Example",
+                class: "task",
+                status: { _tag: "Running" },
+                actions: ["run"],
+                outputs: {},
+              }),
+            ),
           ],
         ]),
       }),
@@ -3401,14 +3414,16 @@ describe("where a step's Changed files link opens", () => {
         blocks: new Map([
           [
             "infra",
-            Schema.decodeUnknownSync(BlockView)({
-              block: "infra",
-              tag: "Example",
-              class: "task",
-              status: { _tag: "Running" },
-              actions: ["run"],
-              outputs: {},
-            }),
+            Schema.decodeUnknownSync(BlockView)(
+              withCanRun({
+                block: "infra",
+                tag: "Example",
+                class: "task",
+                status: { _tag: "Running" },
+                actions: ["run"],
+                outputs: {},
+              }),
+            ),
           ],
         ]),
       }),
@@ -3607,14 +3622,16 @@ const ranApp = (live: ReturnType<typeof makeLiveStore>) =>
       blocks: new Map([
         [
           `ran-${++ranTimes}`,
-          Schema.decodeUnknownSync(BlockView)({
-            block: `ran_${ranTimes}`,
-            tag: "Example",
-            class: "task",
-            status: { _tag: "Running" },
-            actions: ["run"],
-            outputs: {},
-          }),
+          Schema.decodeUnknownSync(BlockView)(
+            withCanRun({
+              block: `ran_${ranTimes}`,
+              tag: "Example",
+              class: "task",
+              status: { _tag: "Running" },
+              actions: ["run"],
+              outputs: {},
+            }),
+          ),
         ],
       ]),
     }),
@@ -4473,14 +4490,16 @@ describe("the Files button's badge, and where it opens Files", () => {
         : [
             [
               "app",
-              Schema.decodeUnknownSync(BlockView)({
-                block: "app",
-                tag: "Example",
-                class: "task",
-                status: { _tag: "Running" },
-                actions: ["run"],
-                outputs: {},
-              }),
+              Schema.decodeUnknownSync(BlockView)(
+                withCanRun({
+                  block: "app",
+                  tag: "Example",
+                  class: "task",
+                  status: { _tag: "Running" },
+                  actions: ["run"],
+                  outputs: {},
+                }),
+              ),
             ],
           ],
     ),

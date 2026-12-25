@@ -11,6 +11,7 @@ import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -102,17 +103,19 @@ const VIEWS = [
 const viewsAt = (running: boolean, nested: boolean, page: boolean) =>
   new Map(
     VIEWS.map((view) =>
-      Schema.decodeUnknownSync(BlockView)({
-        tag: "Example",
-        status: { _tag: running && view.block === "deploy" ? "Running" : "Idle" },
-        outputs: {},
-        sequence: running ? 2 : 1,
-        ...view,
-        // As the engine has it: a form written in a running step takes no values, a page's aside.
-        ...(running && nested && !page && view.block === "config"
-          ? { actions: ["confirmValues"] }
-          : {}),
-      }),
+      Schema.decodeUnknownSync(BlockView)(
+        withCanRun({
+          tag: "Example",
+          status: { _tag: running && view.block === "deploy" ? "Running" : "Idle" },
+          outputs: {},
+          sequence: running ? 2 : 1,
+          ...view,
+          // As the engine has it: a form written in a running step takes no values, a page's aside.
+          ...(running && nested && !page && view.block === "config"
+            ? { actions: ["confirmValues"] }
+            : {}),
+        }),
+      ),
     ).map((view) => [view.block, view]),
   )
 

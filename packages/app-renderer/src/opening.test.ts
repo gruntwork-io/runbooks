@@ -11,6 +11,7 @@ import { type Live, makeLiveStore, type Opened } from "./live.ts"
 import type { Place } from "./place.ts"
 import { installDom } from "./testDom.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -71,15 +72,17 @@ const viewsOf = (statuses: Record<string, unknown>, more: Record<string, unknown
   new Map(
     Object.entries(statuses).map(([block, status]) => [
       block,
-      Schema.decodeUnknownSync(BlockView)({
-        block,
-        tag: "Example",
-        class: "task",
-        status,
-        actions: [],
-        outputs: {},
-        ...more,
-      }),
+      Schema.decodeUnknownSync(BlockView)(
+        withCanRun({
+          block,
+          tag: "Example",
+          class: "task",
+          status,
+          actions: [],
+          outputs: {},
+          ...more,
+        }),
+      ),
     ]),
   )
 

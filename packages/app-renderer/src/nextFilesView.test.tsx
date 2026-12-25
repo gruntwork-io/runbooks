@@ -23,6 +23,7 @@ import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { partIn, partsIn } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -80,15 +81,17 @@ const storeShowing = (
   },
 })
 
-const VIEW = Schema.decodeUnknownSync(BlockView)({
-  block: "vpc",
-  tag: "Example",
-  class: "task",
-  status: { _tag: "Done", outcome: "success" },
-  actions: ["run", "reset"],
-  outputs: {},
-  labels: { run: "Generate", running: "Generating", again: "Update" },
-})
+const VIEW = Schema.decodeUnknownSync(BlockView)(
+  withCanRun({
+    block: "vpc",
+    tag: "Example",
+    class: "task",
+    status: { _tag: "Done", outcome: "success" },
+    actions: ["run", "reset"],
+    outputs: {},
+    labels: { run: "Generate", running: "Generating", again: "Update" },
+  }),
+)
 
 const BLOCK = Schema.decodeUnknownSync(DocumentBlock)({
   _tag: "Configured",
@@ -102,15 +105,17 @@ const BLOCK = Schema.decodeUnknownSync(DocumentBlock)({
   effects: ["files"],
 })
 
-const RESET_VIEW = Schema.decodeUnknownSync(BlockView)({
-  block: "vpc",
-  tag: "Example",
-  class: "task",
-  status: { _tag: "Idle" },
-  actions: ["run"],
-  outputs: {},
-  labels: { run: "Generate", running: "Generating", again: "Update" },
-})
+const RESET_VIEW = Schema.decodeUnknownSync(BlockView)(
+  withCanRun({
+    block: "vpc",
+    tag: "Example",
+    class: "task",
+    status: { _tag: "Idle" },
+    actions: ["run"],
+    outputs: {},
+    labels: { run: "Generate", running: "Generating", again: "Update" },
+  }),
+)
 
 const following = (
   nextFiles: ShownView["nextFiles"],
@@ -179,14 +184,16 @@ const buttonNames = () =>
     .map((button) => [button.textContent, button.disabled])
 
 describe("what a task's block says of its files, above its buttons", () => {
-  const WROTE = Schema.decodeUnknownSync(BlockView)({
-    ...Schema.encodeSync(BlockView)(VIEW),
-    files: [
-      { path: `${FOLDER}/main.tf`, change: "modified" },
-      { path: `${FOLDER}/prod.tfvars`, change: "created" },
-      { path: `${FOLDER}/dev.tfvars`, change: "deleted" },
-    ],
-  })
+  const WROTE = Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      ...Schema.encodeSync(BlockView)(VIEW),
+      files: [
+        { path: `${FOLDER}/main.tf`, change: "modified" },
+        { path: `${FOLDER}/prod.tfvars`, change: "created" },
+        { path: `${FOLDER}/dev.tfvars`, change: "deleted" },
+      ],
+    }),
+  )
   const withSettings = (changes: Partial<Settings>) => ({ ...SETTINGS, ...changes })
   const waiting = (waits: string, files: ReadonlyArray<unknown> = [MAIN_TF, PROD]) =>
     Schema.decodeUnknownSync(NextFiles)({
@@ -234,11 +241,13 @@ describe("what a task's block says of its files, above its buttons", () => {
     ],
   ])("sends the first file listed with Changed files when the run %s", async (_, files, more) => {
     const reveals: Reveal[] = []
-    const ran = Schema.decodeUnknownSync(BlockView)({
-      ...Schema.encodeSync(BlockView)(VIEW),
-      files,
-      ...more,
-    })
+    const ran = Schema.decodeUnknownSync(BlockView)(
+      withCanRun({
+        ...Schema.encodeSync(BlockView)(VIEW),
+        files,
+        ...more,
+      }),
+    )
     draw(
       following(
         { _tag: "Rendered", version: V1 },
@@ -375,10 +384,12 @@ describe("what a task's block says of its files, above its buttons", () => {
         edited: "changed",
         state,
       }))
-      const ranEmpty = Schema.decodeUnknownSync(BlockView)({
-        ...Schema.encodeSync(BlockView)(VIEW),
-        files: [],
-      })
+      const ranEmpty = Schema.decodeUnknownSync(BlockView)(
+        withCanRun({
+          ...Schema.encodeSync(BlockView)(VIEW),
+          files: [],
+        }),
+      )
       draw(
         following(
           { _tag: "Rendered", version: V1 },
@@ -404,10 +415,12 @@ describe("what a task's block says of its files, above its buttons", () => {
   )
 
   it("says what a run that only removed files did", () => {
-    const removed = Schema.decodeUnknownSync(BlockView)({
-      ...Schema.encodeSync(BlockView)(VIEW),
-      files: [{ path: `${FOLDER}/dev.tfvars`, change: "deleted" }],
-    })
+    const removed = Schema.decodeUnknownSync(BlockView)(
+      withCanRun({
+        ...Schema.encodeSync(BlockView)(VIEW),
+        files: [{ path: `${FOLDER}/dev.tfvars`, change: "deleted" }],
+      }),
+    )
     draw(
       following(
         { _tag: "Rendered", version: V1 },
@@ -420,10 +433,12 @@ describe("what a task's block says of its files, above its buttons", () => {
   })
 
   it("says at least how many files it wrote when the engine cut their list", () => {
-    const cut = Schema.decodeUnknownSync(BlockView)({
-      ...Schema.encodeSync(BlockView)(WROTE),
-      filesTruncated: true,
-    })
+    const cut = Schema.decodeUnknownSync(BlockView)(
+      withCanRun({
+        ...Schema.encodeSync(BlockView)(WROTE),
+        filesTruncated: true,
+      }),
+    )
     draw(
       following(
         { _tag: "Rendered", version: V1 },

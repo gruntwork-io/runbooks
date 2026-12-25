@@ -18,6 +18,10 @@ interface ReadSoFar {
 
 interface Pass {
   readonly statuses: Map<number, BlockStatus>
+  readonly unmet: Map<
+    number,
+    Extract<BlockStatus, { readonly _tag: "Blocked" | "NeedsInput" }> | undefined
+  >
   readonly holds: Map<number, ReadonlyArray<Hold>>
   readonly outputs: Map<number, FormOutputs | undefined>
   readonly published: Map<number, ReadonlyMap<string, Held<string>> | undefined>
@@ -57,6 +61,7 @@ export const makePass = ({ records }: Pick<ReadsHost, "records">): ReadPass => {
     if (currentPass !== undefined) return work(currentPass)
     const pass: Pass = {
       statuses: new Map(),
+      unmet: new Map(),
       holds: new Map(),
       outputs: new Map(),
       published: new Map(),

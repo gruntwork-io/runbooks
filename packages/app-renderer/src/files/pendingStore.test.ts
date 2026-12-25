@@ -10,6 +10,7 @@ import {
 import { makeLiveStore } from "../live.ts"
 import type { NextFilesShown, NextFilesStore } from "../nextFiles.ts"
 import { makePendingStore } from "./pendingStore.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const V1 = Schema.decodeSync(NextFilesVersion)("1".repeat(32))
 const V2 = Schema.decodeSync(NextFilesVersion)("2".repeat(32))
@@ -37,15 +38,17 @@ const documentOf = (blocks: ReadonlyArray<unknown>) =>
   })
 
 const viewOf = (status: unknown, actions: ReadonlyArray<string>) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block: "vpc",
-    tag: "Example",
-    class: "task",
-    status,
-    actions,
-    outputs: {},
-    labels: { run: "Generate", running: "Generating", again: "Update" },
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block: "vpc",
+      tag: "Example",
+      class: "task",
+      status,
+      actions,
+      outputs: {},
+      labels: { run: "Generate", running: "Generating", again: "Update" },
+    }),
+  )
 
 const fileOf = (path: string, kept: boolean) => ({
   path,

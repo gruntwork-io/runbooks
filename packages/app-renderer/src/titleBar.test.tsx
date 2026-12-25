@@ -18,6 +18,7 @@ import { makeSessionFolderStore } from "./sessionFolder.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { installClipboard, installDom } from "./testDom.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -1166,14 +1167,16 @@ describe("the step count and the progress bar", () => {
     new Map(
       ["check", "finish", "inputs", "deploy", "opts", "login", "later"].map((block) => [
         block,
-        Schema.decodeUnknownSync(BlockView)({
-          block,
-          tag: "Example",
-          class: block === "login" ? "credential" : "task",
-          status: statuses[block] ?? { _tag: "Idle" },
-          actions: [],
-          outputs: {},
-        }),
+        Schema.decodeUnknownSync(BlockView)(
+          withCanRun({
+            block,
+            tag: "Example",
+            class: block === "login" ? "credential" : "task",
+            status: statuses[block] ?? { _tag: "Idle" },
+            actions: [],
+            outputs: {},
+          }),
+        ),
       ]),
     )
 

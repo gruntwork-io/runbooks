@@ -161,6 +161,7 @@ import {
   FieldView,
   type FilesOnDisk,
   Forbidden,
+  type CanRun,
   type Instruction,
   InstructionModeOn,
   isTaskApproval,
@@ -1919,6 +1920,7 @@ export interface WaitingRun {
   readonly startsItself: boolean
   readonly approval: ApprovalId | undefined
   approved: boolean
+  started: boolean
   readonly renderRefusal: Refusal | undefined
   readonly unsubmitted: ReadonlyArray<Blocker>
   readonly stopped: Deferred.Deferred<StopAsked["action"]>
@@ -2901,8 +2903,9 @@ const openSession = Effect.fnUntraced(function* (
       if (status === undefined) return []
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.statusLogged
-      const actions = actionsOf(slot, status)
-      const offered = `${actions.join()} ${runNeedsInput(slot, status)} ${checkingSignIns(slot.id)?.join() ?? ""} ${signingOut(slot)} ${JSON.stringify(waitsForSubmit(slot, status))}`
+      const canRun = canRunOf(slot)
+      const actions = actionsOf(slot, status, canRun)
+      const offered = `${JSON.stringify(canRun)} ${actions.join()} ${runNeedsInput(slot, status)} ${checkingSignIns(slot.id)?.join() ?? ""} ${signingOut(slot)} ${JSON.stringify(waitsForSubmit(slot, status))}`
       const offeredBefore = blockRecord.actionsLogged
       blockRecord.actionsLogged = offered
       if (before === undefined || !sameStatus(before, status)) {
@@ -3419,7 +3422,7 @@ const openSession = Effect.fnUntraced(function* (
   const { mayHide, conditionMetAt, hiddenAt, hiddenByAt } = sessionReads
   const { emptyInputsIn, unsubmittedReadBy } = sessionReads
   const { unsubmittedHolding, blockersOf, usersRunning } = sessionReads
-  const { notReady, statusOf, lifecycleStatusOf } = sessionReads
+  const { notReady, statusOf, lifecycleStatusOf, canRunAs, keptDone } = sessionReads
   const { repositoryRunOf, repositoryFor, readsFor } = sessionReads
   const { sensitiveNameRefusal } = sessionReads
 
@@ -3583,7 +3586,25 @@ const openSession = Effect.fnUntraced(function* (
       }),
     )
 
-  const actionsOf = (slot: Slot, status: BlockStatus | undefined): ReadonlyArray<BlockAction> => {
+  const taskCanRun = (slot: Slot): CanRun => canRunAs(slot, pendingRunOf(slot.id))
+
+  const canRunOf = (slot: Slot): CanRun | undefined => {
+    switch (slot.node.class) {
+      case "display":
+      case "credential":
+        return undefined
+      case "form":
+        return slot.node.nestedIn === undefined ? canRunAs(slot, {}) : undefined
+      case "task":
+        return taskCanRun(slot)
+    }
+  }
+
+  const actionsOf = (
+    slot: Slot,
+    status: BlockStatus | undefined,
+    canRun: CanRun | undefined,
+  ): ReadonlyArray<BlockAction> => {
     const values: ReadonlyArray<BlockAction> =
       formNowAt(slot.index) === undefined
         ? []
@@ -3600,15 +3621,13 @@ const openSession = Effect.fnUntraced(function* (
           : []
       case "form":
         return slot.node.nestedIn === undefined
-          ? [...runActionsOf(slot, status), ...values]
+          ? [...runActionsOf(status, canRun), ...values]
           : values
       case "task": {
         const running = status?._tag === "Running"
         const checking = !running && checkingSignIns(slot.id) !== undefined
         return [
-          ...runActionsOf(slot, status).filter(
-            (action) => action !== "run" || (!checking && !hiddenAt(slot.index)),
-          ),
+          ...runActionsOf(status, canRun),
           ...(running || (!checking && requestOf(slot.id) === undefined)
             ? []
             : (["cancel"] as const)),
@@ -3634,11 +3653,6 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const keptDone = (slot: Slot, status: BlockStatus | undefined): boolean =>
-    status?._tag === "Done" &&
-    status.outcome === "success" &&
-    Option.exists(slot.runnable, ({ staysDone }) => staysDone)
-
   const waitsForSubmit = (slot: Slot, status: BlockStatus) => {
     if (
       ifClass(slot.node, "task") === undefined ||
@@ -3651,19 +3665,18 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const runActionsOf = (
-    slot: Slot,
     status: BlockStatus | undefined,
+    canRun: CanRun | undefined,
   ): ReadonlyArray<BlockAction> => {
+    const run: ReadonlyArray<BlockAction> = canRun?._tag === "Ready" ? ["run"] : []
     switch (status?._tag) {
       case "Idle":
-        return ["run"]
+        return run
       case "Running":
         return ["cancel", "reset"]
       case "Done":
       case "Failed":
-        return notReady(slot) === undefined && !keptDone(slot, status)
-          ? ["run", "reset"]
-          : ["reset"]
+        return [...run, "reset"]
       case "Blocked":
       case "NeedsInput":
       case "Misconfigured":
@@ -3677,8 +3690,8 @@ const openSession = Effect.fnUntraced(function* (
     const head = { block: slot.id, tag: slot.node.tag, ...(title === undefined ? {} : { title }) }
     const heldByFields = (status: BlockStatus) =>
       runNeedsInput(slot, status) ? { runNeedsInput: true as const } : {}
-    const tail = (status: BlockStatus | undefined) => ({
-      actions: actionsOf(slot, status),
+    const tail = (status: BlockStatus | undefined, canRun?: CanRun) => ({
+      actions: actionsOf(slot, status, canRun),
       ...(mayHide(slot.node) && hiddenAt(slot.index) ? { hidden: true as const } : {}),
       ...(records.get(slot.index)?.markedDone === true ? { markedDone: true as const } : {}),
     })
@@ -3688,26 +3701,30 @@ const openSession = Effect.fnUntraced(function* (
         return { ...head, class: "display", ...tail(undefined) }
       case "form": {
         const status = lifecycleStatusOf(slot)
+        const canRun = canRunOf(slot)
         return {
           ...head,
           class: "form",
           status,
           ...(approval?.action === "reset" ? { approval } : {}),
+          ...(canRun === undefined ? {} : { canRun }),
           ...heldByFields(status),
-          ...tail(status),
+          ...tail(status, canRun),
         }
       }
       case "task": {
         const status = lifecycleStatusOf(slot)
         const asking = askingOf(slot.id)
+        const canRun = taskCanRun(slot)
         return {
           ...head,
           class: "task",
           status,
           ...(approval !== undefined && isTaskApproval(approval) ? { approval } : {}),
           ...(asking === undefined ? {} : { question: asking.question }),
+          canRun,
           ...heldByFields(status),
-          ...tail(status),
+          ...tail(status, canRun),
         }
       }
       case "credential": {
@@ -3975,7 +3992,6 @@ const openSession = Effect.fnUntraced(function* (
     rendersEnd,
     readMissing,
     propsKeyOf,
-    keptDone,
     submitForm,
     reset,
     keptVersion,
@@ -3991,6 +4007,7 @@ const openSession = Effect.fnUntraced(function* (
     liveWaits,
     letThroughWaits,
     checkingSignIns,
+    pendingRunOf,
     overtakeWaits,
   } = sessionRequests
   const { withdrawAtReload, approvalChanges, askingChanges, renewedApprovals, denyAll } =
@@ -4162,7 +4179,7 @@ const openSession = Effect.fnUntraced(function* (
       ),
 
     getBlock: (block, logOffset, logLimit) =>
-      Effect.map(byId(block), (slot) => viewOf(slot, logOffset, logLimit)),
+      Effect.map(byId(block), (slot) => inOnePass(() => viewOf(slot, logOffset, logLimit))),
 
     // No lock: it reads slot, `texts` and `documentView` in one sync step, as a reload sets them.
     getScriptFiles: (block) =>
@@ -4521,8 +4538,9 @@ const openSession = Effect.fnUntraced(function* (
           }),
         )
         const outcome = yield* Effect.timeoutOption(settled, timeoutMillis)
+        const found = yield* byId(block)
         return {
-          block: viewOf(yield* byId(block), logOffset, logLimit),
+          block: inOnePass(() => viewOf(found, logOffset, logLimit)),
           timedOut: Option.isNone(outcome),
         }
       }),

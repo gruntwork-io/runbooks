@@ -102,6 +102,7 @@ export interface SessionReads
     >,
     BlockerReads,
     Pick<StatusReads, "waitsOf" | "notReady" | "statusOf" | "lifecycleStatusOf">,
+    Pick<StatusReads, "canRunAs" | "keptDone">,
     RunReads {}
 
 export const makeReads = (host: ReadsHost): SessionReads => {

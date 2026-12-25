@@ -13,6 +13,7 @@ import {
   SETTLE,
 } from "./test-utils/heldMain.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 quickTimers()
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -69,15 +70,17 @@ const heldSignIns = (following: Following) => Array.from(following.pressed.held.
 /** Puts an agent's request into the window's view of a block. */
 const asks = (following: Following, block: string, action: string) => {
   const credential = action !== "run" && action !== "cancel" && action !== "reset"
-  const view = Schema.decodeUnknownSync(BlockView)({
-    block,
-    tag: "Example",
-    class: credential ? "credential" : "task",
-    status: { _tag: "Idle" },
-    actions: [],
-    outputs: {},
-    approval: { approval: APPROVAL, block, action },
-  })
+  const view = Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block,
+      tag: "Example",
+      class: credential ? "credential" : "task",
+      status: { _tag: "Idle" },
+      actions: [],
+      outputs: {},
+      approval: { approval: APPROVAL, block, action },
+    }),
+  )
   const live = following.live as ReturnType<typeof makeLiveStore>
   live.set({ blocks: new Map([[view.block, view]]) })
 }

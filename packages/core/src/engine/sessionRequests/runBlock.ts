@@ -8,7 +8,7 @@ import { type Asks, OPENED_BY_AGENT } from "./asks.ts"
 import type { NewWaits } from "./newWaits.ts"
 import type { Presses } from "./presses.ts"
 import { offeredBy, personOnly, questionVerdict, repliesOnly } from "./question.ts"
-import type { Refusals } from "./refusals.ts"
+import { refusalOf, type Refusals } from "./refusals.ts"
 import type { OpenRequests } from "./requests.ts"
 import type { Waits } from "./waits.ts"
 
@@ -17,7 +17,7 @@ interface RunCommandsHost
     Pick<RequestsHost, "options" | "lock" | "notClosing" | "takenNow" | "byId" | "formOrTaskSlot">,
     Pick<RequestsHost, "recordAt" | "trustedRunner" | "update" | "submitForm">,
     Pick<RequestsHost, "nextFilesFor" | "takeKept" | "acceptsOf" | "failedCheck">,
-    Pick<RequestsHost, "notReady" | "unsubmittedFor" | "reviewFor" | "runReadsOf" | "start">,
+    Pick<RequestsHost, "canRunAs" | "unsubmittedFor" | "reviewFor" | "runReadsOf" | "start">,
     Pick<OpenRequests, "askingOf">,
     Pick<Waits, "isLive" | "stoppedRun" | "lostRefusal" | "release">,
     Pick<Presses, "asPressed">,
@@ -35,7 +35,7 @@ export const makeRunCommands = (host: RunCommandsHost): RunCommands => {
   const { options, lock, notClosing, takenNow, byId, formOrTaskSlot } = host
   const { recordAt, trustedRunner, update, submitForm } = host
   const { nextFilesFor, takeKept, acceptsOf, failedCheck } = host
-  const { notReady, unsubmittedFor, reviewFor, runReadsOf, start } = host
+  const { canRunAs, unsubmittedFor, reviewFor, runReadsOf, start } = host
   const { askingOf, takenBy, waitingRuns, isLive, stoppedRun, lostRefusal, release } = host
   const { asPressed, waitingRun, beginWait, runAsked, moveStop } = host
   const { asksApproval, questionMet, ask, askQuestion, personAsked, withdrawAsking } = host
@@ -56,18 +56,20 @@ export const makeRunCommands = (host: RunCommandsHost): RunCommands => {
   ) =>
     Effect.gen(function* () {
       if (wait.second) return { _tag: "Submitted" } as const
-      if (slot.node._tag === "Misconfigured")
-        return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
-      if (wait.values !== undefined && changedSincePress(slot, wait.values))
-        return { _tag: "Refused", reason: { _tag: "ValueChanged" } } as const
-      const reason = asPressed(
+      const unmet = asPressed(
         wait,
         () =>
-          notReady(slot) ??
+          refusalOf(canRunAs(slot, {})) ??
           unsubmittedFor(slot, origin) ??
           reviewFor(slot, origin) ??
           nextRunChanged(slot, nextRunVersion),
       )
+      const reason =
+        unmet?._tag !== "Misconfigured" &&
+        wait.values !== undefined &&
+        changedSincePress(slot, wait.values)
+          ? ({ _tag: "ValueChanged" } as const)
+          : unmet
       if (reason !== undefined) return { _tag: "Refused", reason } as const
       yield* update(() => {
         const { form } = recordAt(slot.index)

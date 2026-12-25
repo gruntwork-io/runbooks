@@ -155,6 +155,21 @@ A block's `viewData` is one of:
 
 `Unencodable` and `ReadFailed` are a fault in the block. Its data is what the block gave, with nothing redacted: blocks are built into Runbooks, and what they give is trusted, so a block never gives a secret. What a read gets shows each sensitive value as `<redacted>`.
 
+A task in `get_session` and `get_block`, and a form that isn't written inside a step, has `canRun`: what the person's press of its button would get now, so `actions` has `run` only while it is `Ready`. A display or sign-in block never has the key. It is one of these, the first that holds, from `Misconfigured`, `Running`, `Starting`, `Hidden`, `AlreadyDone`, `Blocked`, `NeedsInput` and `Ready`:
+
+| `canRun` | The block |
+| --- | --- |
+| `Ready` | Runs, or is submitted. `checking` names the sign-ins being checked for an agent's run that then only asks for approval. |
+| `NeedsInput` | Waits only for its own `fields`, empty or invalid. |
+| `Blocked` | Waits for something else first: `by`, as a `Blocked` status lists it. |
+| `Starting` | Has a run that was let through, or approved, and has not started. `checking` names the sign-ins checked for it, where there are any, and `by` what is unmet so far, where anything is. |
+| `Running` | Has a run under way. |
+| `AlreadyDone` | Is a task that succeeded and doesn't run again. |
+| `Hidden` | Is a task that a condition hides (`hiddenBy`). |
+| `Misconfigured` | Has a configuration error. |
+
+A press is refused with the same reason, and `Running` and `Starting` with `AlreadyRunning`. While a value renders, a press waits for it. `canRun` leaves out [instruction mode](/intro/instruction-mode/), which refuses every run. An agent's `run_block` can be refused for more: `Blocked` by a form nobody has submitted, `NeedsReview` for values the agent hasn't confirmed, `OutputChanged` where it would write over a file that changed and the person isn't asked first, and `OpenedByAgent` in a session an agent opened, while the person is asked before an agent's run. Where a form has changes nobody submitted, the agent's reason can differ from `canRun`'s.
+
 A form or a task in `get_session` and `get_block` has `runNeedsInput: true` while its own fields, empty or invalid, are all that hold its run: its `actions` still lack `run`, and `run_block` is refused with `NeedsInput`, naming the fields. A display or sign-in block never has the key.
 
 A block you marked done in [instruction mode](/intro/instruction-mode/#tracking-your-progress) has `markedDone: true` in `get_session` and `get_block`: you did its step by hand, outside Runbooks, so its `status` and `outputs` are as they were. An agent has no tool to set or clear `markedDone`, and a reset of the block clears it. Marking a [\<Finish\>](/authoring/blocks/finish/) block done finishes the session, as its run does, and `get_session`'s `finished` names it.

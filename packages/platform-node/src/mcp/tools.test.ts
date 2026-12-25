@@ -992,6 +992,27 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("says in `canRun`, in get_session and get_block, whether a block can run", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, TUNING))
+      const tune = { session, block: "tune" }
+      const read = async () => {
+        const view = await call(mcp, "get_session", { session })
+        const summary = view.structured?.result.blocks.find(
+          (b: { block: string }) => b.block === "tune",
+        )
+        const block = (await call(mcp, "get_block", tune)).structured?.result
+        return [summary?.canRun, block?.canRun]
+      }
+      const ready = { _tag: "Ready" }
+      expect(await read()).toEqual([ready, ready])
+
+      await person((client) => client.RunBlock({ session, block: blockId("tune") }))
+      const running = { _tag: "Running" }
+      expect(await read()).toEqual([running, running])
+    })
+  })
+
   it("offers no `submit` or `follows` in run_block, and refuses either as any key it doesn't name", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person(openTrusted)

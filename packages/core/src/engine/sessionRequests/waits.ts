@@ -4,6 +4,7 @@ import { Array as Arr, Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import type { Origin, Refusal } from "../protocol.ts"
 import type { Followed, Slot, StopAsked, WaitingRun } from "../session.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
+import type { PendingRun } from "../sessionReads/status.ts"
 import type { OpenRequests } from "./requests.ts"
 
 interface WaitsHost
@@ -24,6 +25,7 @@ export interface Waits {
   readonly letThroughWaits: () => boolean
   readonly personsWait: (block: BlockId) => WaitingRun | undefined
   readonly checkingSignIns: (block: BlockId) => Arr.NonEmptyReadonlyArray<BlockId> | undefined
+  readonly pendingRunOf: (block: BlockId) => PendingRun
   readonly isSecondRun: (wait: WaitingRun) => boolean
   readonly beginCheck: (wait: WaitingRun) => Effect.Effect<Effect.Effect<void> | undefined>
   readonly lostRefusal: (wait: WaitingRun) => Refusal | undefined
@@ -83,9 +85,24 @@ export const makeWaits = (host: WaitsHost): Waits => {
   const checkingWaits = (block: BlockId): ReadonlyArray<WaitingRun> =>
     liveWaits(block).filter(({ checking }) => checking !== undefined)
 
-  const checkingSignIns = (block: BlockId): Arr.NonEmptyReadonlyArray<BlockId> | undefined => {
-    const [first, ...rest] = new Set(checkingWaits(block).flatMap(({ checking }) => checking ?? []))
-    return first === undefined ? undefined : [first, ...rest]
+  const signInsOf = (waits: ReadonlyArray<WaitingRun>) => {
+    const [first, ...rest] = new Set(waits.flatMap(({ checking }) => checking ?? []))
+    return first === undefined ? {} : { checking: [first, ...rest] as const }
+  }
+
+  const checkingSignIns = (block: BlockId): Arr.NonEmptyReadonlyArray<BlockId> | undefined =>
+    signInsOf(checkingWaits(block)).checking
+
+  const pendingRunOf = (block: BlockId): PendingRun => {
+    const waits = liveWaits(block)
+    const starting = waits.filter(
+      ({ started, approved, startsItself, checking }) =>
+        !started && (approved || (startsItself && checking !== undefined)),
+    )
+    return {
+      ...(starting.length === 0 ? {} : { starting: signInsOf(starting) }),
+      ...signInsOf(waits.filter(({ startsItself }) => !startsItself)),
+    }
   }
 
   const isSecondRun = (wait: WaitingRun): boolean => {
@@ -201,6 +218,7 @@ export const makeWaits = (host: WaitsHost): Waits => {
     letThroughWaits,
     personsWait,
     checkingSignIns,
+    pendingRunOf,
     isSecondRun,
     beginCheck,
     lostRefusal,

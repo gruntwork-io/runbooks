@@ -15,6 +15,7 @@ import {
   scriptRunning,
   sessionMenuRecent,
 } from "./savedSessions.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const sessionName = Schema.decodeSync(SessionName)
 
@@ -221,14 +222,16 @@ describe("scriptRunning", () => {
     name: "brave-badger",
     path: "/work/deploy/runbook.mdx",
     trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-    blocks: statuses.map((status, n) => ({
-      block: `b${n}`,
-      tag: "Example",
-      class: "task",
-      status,
-      actions: [],
-      outputs: {},
-    })),
+    blocks: statuses.map((status, n) =>
+      withCanRun({
+        block: `b${n}`,
+        tag: "Example",
+        class: "task",
+        status,
+        actions: [],
+        outputs: {},
+      }),
+    ),
     shown: [],
     warnings: [],
   })

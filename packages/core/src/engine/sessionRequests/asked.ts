@@ -129,6 +129,7 @@ export const makeAsked = (host: AskedHost): Asked => {
   }
 
   const overtakeWaits = (slot: Slot, wait: WaitingRun | undefined): void => {
+    if (wait !== undefined) wait.started = true
     for (const other of waitingRuns)
       if (other !== wait && other.block === slot.id && other.startsItself) other.second = true
     moveStop(slot, wait)

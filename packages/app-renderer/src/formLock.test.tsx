@@ -15,6 +15,7 @@ import { dies, fails, fakeMain } from "./fakeMain.ts"
 import type { makeLiveStore } from "./live.ts"
 import { installClipboard, installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -185,7 +186,7 @@ const page = async ({ views = [task()], settings = {}, blocks, inside, values }:
   const set = (next: ReadonlyArray<Raw>, more: { ended?: string } = {}) =>
     act(async () => {
       current = next
-      const decoded = next.map((view) => Schema.decodeUnknownSync(BlockView)(view))
+      const decoded = next.map((view) => Schema.decodeUnknownSync(BlockView)(withCanRun(view)))
       live.set({
         document,
         blocks: new Map(decoded.map((view) => [view.block, view])),
@@ -204,7 +205,7 @@ const page = async ({ views = [task()], settings = {}, blocks, inside, values }:
     const request = held[found]
     if (request === undefined) throw new Error(`nothing asked ${tag}`)
     held.splice(found, 1)
-    request.done(value)
+    request.done(tag === "GetBlock" ? withCanRun(value as Raw) : value)
     await turns()
   }
   await set(views)

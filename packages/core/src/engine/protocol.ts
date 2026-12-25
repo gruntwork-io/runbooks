@@ -575,6 +575,21 @@ const lifecycle = { status: BlockStatus }
 
 const DisplaySummary = Schema.Struct({ ...summaryHead("display"), ...summaryTail })
 
+export const CanRun = Schema.Union([
+  Schema.TaggedStruct("Ready", { checking: Schema.optionalKey(Schema.NonEmptyArray(BlockId)) }),
+  Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
+  Schema.TaggedStruct("Blocked", { by: Schema.NonEmptyArray(Blocker) }),
+  Schema.TaggedStruct("Starting", {
+    checking: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
+    by: Schema.optionalKey(Schema.NonEmptyArray(Blocker)),
+  }),
+  Schema.TaggedStruct("Running", {}),
+  Schema.TaggedStruct("AlreadyDone", {}),
+  Schema.TaggedStruct("Hidden", {}),
+  Schema.TaggedStruct("Misconfigured", {}),
+]).annotate({ identifier: "CanRun" })
+export type CanRun = typeof CanRun.Type
+
 const needsInput = {
   runNeedsInput: Schema.optionalKey(
     Schema.Literal(true).annotate({
@@ -589,6 +604,7 @@ const FormSummary = Schema.Struct({
   ...summaryHead("form"),
   ...lifecycle,
   approval: Schema.optionalKey(ResetApproval),
+  canRun: Schema.optionalKey(CanRun),
   ...needsInput,
   ...summaryTail,
 })
@@ -598,6 +614,7 @@ const TaskSummary = Schema.Struct({
   ...lifecycle,
   approval: Schema.optionalKey(TaskApproval),
   question: Schema.optionalKey(QuestionView),
+  canRun: CanRun,
   ...needsInput,
   ...summaryTail,
 })
