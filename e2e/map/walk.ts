@@ -1,0 +1,142 @@
+import fs from "node:fs"
+import { isDeepStrictEqual } from "node:util"
+import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
+import { expect, test } from "../fixtures.ts"
+import { inWords, type Entry, type Leg, type Seen } from "./entry.ts"
+import { act } from "./act.ts"
+import { type Line, variesIn } from "./record.ts"
+
+/** Where the walk is. `launch` and `quit` change it. */
+export interface World {
+  app: ElectronApplication
+  page: Page
+  readonly folder: string
+  /** The app's own, empty at the start: a script can leave there what it did. */
+  readonly home: string
+  readonly launch: (
+    flags: ReadonlyArray<string>,
+  ) => Promise<{ app: ElectronApplication; page: Page }>
+  /** How often the page loaded anew since the app opened: a step that changes nothing else can wait for it. */
+  readonly loads: () => number
+  /** What the app asked of the file manager and the browser since it opened, which a stand-in took. */
+  readonly asked: () => Promise<ReadonlyArray<string>>
+  /** The notices drawn since it was last asked, also one that went again at once. */
+  readonly drawn: () => Promise<ReadonlyArray<string>>
+}
+
+export interface Reading<Look extends Seen> {
+  readonly look: (world: World) => Promise<Look>
+  /** One for each name in the entry's `holds`: what is wrong, or nothing. */
+  readonly rules: Readonly<
+    Record<string, (world: World, seen: Look) => Promise<string | undefined>>
+  >
+}
+
+/** The most a step waits for what it changes: on a slow runner a file event comes late. */
+const WITHIN = 15_000
+
+const failureOf = (does: Promise<unknown>): Promise<string | undefined> =>
+  does.then(
+    () => undefined,
+    (error: unknown) => String(error),
+  )
+
+async function still({ page }: World, id: string, testInfo: TestInfo): Promise<void> {
+  await page.screenshot({ path: testInfo.outputPath(`${id}.png`) })
+}
+
+/**
+ * Looks until it sees `expected`. A look that a page load cuts off is taken again, where
+ * `expect.poll` alone would stop at it.
+ */
+async function lookedFor<Look extends Seen>(
+  expected: Look,
+  reading: Reading<Look>,
+  world: World,
+): Promise<{ readonly seen: Look | undefined; readonly unread: string | undefined }> {
+  let last: { seen?: Look; unread?: string } = {}
+  await failureOf(
+    expect
+      .poll(
+        async () => {
+          last = await reading.look(world).then(
+            (seen) => ({ seen }),
+            (error: unknown) => ({ unread: String(error) }),
+          )
+          return isDeepStrictEqual(last.seen, expected) || world.page.isClosed()
+        },
+        { timeout: WITHIN },
+      )
+      .toBe(true),
+  )
+  const { seen, unread = `It took more than ${WITHIN} ms.` } = last
+  return { seen, unread: seen === undefined ? unread : undefined }
+}
+
+async function walk<Look extends Seen>(
+  entry: Entry<Look>,
+  leg: Leg<Look>,
+  reading: Reading<Look>,
+  world: World,
+  testInfo: TestInfo,
+): Promise<void> {
+  const record = testInfo.outputPath("record.jsonl")
+  fs.writeFileSync(record, `${JSON.stringify({ feature: entry.feature, leg: leg.id })}\n`)
+  // A step that fails waits its limits out, and those after it still run.
+  testInfo.setTimeout(testInfo.timeout + 2 * WITHIN * leg.steps.length)
+  let was = leg.from
+  let pictured = false
+  for (const step of leg.steps)
+    await test.step(`${step.id}: ${step.why}`, async () => {
+      const wrong: string[] = []
+      const softly = (name: string, failure: string | undefined, rule: string) => {
+        if (failure !== undefined) wrong.push(name)
+        expect.soft(failure, `${step.id}: ${name}: ${rule}`).toBeUndefined()
+      }
+      const did = inWords(step)
+      softly("do", await failureOf(act(world, leg, step.do)), did)
+
+      const expected: Look = { ...was, ...step.changes }
+      const { seen, unread } = await lookedFor(expected, reading, world)
+      softly("look", unread, "the look can be read")
+      const looked = seen ?? expected
+      wrong.push(
+        ...Object.keys({ ...expected, ...looked }).filter(
+          (part) => !isDeepStrictEqual(looked[part], expected[part]),
+        ),
+      )
+      expect.soft(looked, `${step.id}: what is seen`).toEqual(expected)
+
+      for (const [name, rule] of Object.entries(reading.rules)) {
+        let why: string | undefined
+        const failed = await failureOf(rule(world, looked).then((said) => (why = said)))
+        softly(name, failed ?? why, entry.holds[name] ?? "")
+      }
+      if (step.still === true || (wrong.length > 0 && !pictured)) {
+        pictured ||= wrong.length > 0
+        const failure = await failureOf(still(world, step.id, testInfo))
+        if (step.still === true) softly("still", failure, "a still is taken")
+      }
+      const line: Line = { step: step.id, did, seen: seen ?? {}, wrong }
+      expect.soft(variesIn(line), `${step.id}: what would differ by run`).toEqual([])
+      fs.appendFileSync(record, `${JSON.stringify(line)}\n`)
+      was = looked
+    })
+}
+
+/** An entry with its reading. The two look at the same parts, which `paired` checks and a list of them needn't know. */
+export interface Walk {
+  readonly entry: Entry<Seen>
+  readonly legs: ReadonlyArray<{
+    readonly leg: Leg<Seen>
+    readonly play: (world: World, testInfo: TestInfo) => Promise<void>
+  }>
+}
+
+export const paired = <Look extends Seen>(entry: Entry<Look>, reading: Reading<Look>): Walk => ({
+  entry,
+  legs: entry.legs.map((leg) => ({
+    leg,
+    play: (world, testInfo) => walk(entry, leg, reading, world, testInfo),
+  })),
+})

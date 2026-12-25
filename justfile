@@ -193,6 +193,10 @@ test-e2e: build test-e2e-run
 test-e2e-run *args: _bun-install fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts "$@"
 
+[doc("Print the walks (e2e/map/) as tables")]
+walks: _bun-install
+    mise x bun -- bun e2e/map/show.ts
+
 [doc("Package the app for this host into out/ as a folder, on macOS signed ad hoc and with a dmg")]
 package-local: _bun-install build fetch-boilerplate fetch-plugins compile-test-cli
     #!/usr/bin/env bash

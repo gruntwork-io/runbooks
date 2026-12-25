@@ -117,6 +117,7 @@ Maximize real code paths and mock only at true boundaries. Service fakes and con
 - An e2e spec runs against the build, not the source: `just build`, then `bunx playwright test --config e2e/playwright.config.ts <spec>`. On Linux with no display each worker starts an X server of its own (`e2e/screen.ts`), which needs Xvfb, and openbox for `e2e/window-state.spec.ts`.
 - A spec tagged `@packaged` also runs against the package (`just package-local`, `just test-e2e-packaged`), `@packaged-only` only there; `e2e/packagedSelection.test.ts` lists them, and a spec needing a fake provider stays untagged.
 - Credential blocks sign in against fakes (`RUNBOOKS_FAKE_CREDENTIALS=1`); never test with a real cloud or git login. `just test-runbooks` and `just gate-fixtures` sign in with the real logins, so outside CI they stop unless `RUNBOOKS_REAL_CREDENTIALS=1` is set, and `just test` skips them there; `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with the fakes.
+- A walk (`e2e/map/`) is data that one runner plays: `just walks` prints them.
 
 ## The baseline
 
