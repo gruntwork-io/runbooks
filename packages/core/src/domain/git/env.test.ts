@@ -157,6 +157,145 @@ describe("GitClient.environmentIn", () => {
     ])
   })
 
+  it("takes a hook the repository's config names off every event, then puts the user's hook of that name back", async () => {
+    const { overrides } = await overridesFor([
+      ["system", "hook.Lint.event", "pre-commit"],
+      ["global", "hook.Lint.command", "lint"],
+      ["global", "hook.Lint.event", "commit-msg"],
+      ["global", "hook.alone.command", "alone"],
+      ["local", "hook.Lint.command", "/repo/planted"],
+      ["local", "hook.Lint.enabled", "true"],
+      ["worktree", "hook.a.b.event", "pre-push"],
+      ["global", "hook.eventOnly.event", "pre-commit"],
+      ["local", "hook.eventOnly.command", "/repo/planted"],
+    ])
+    expect(overrides).toEqual([
+      ["core.hooksPath", "/dev/null"],
+      ["hook.Lint.event", ""],
+      ["hook.Lint.command", "lint"],
+      ["hook.Lint.event", "pre-commit"],
+      ["hook.Lint.event", "commit-msg"],
+      ["hook.a.b.event", ""],
+      ["hook.eventOnly.event", ""],
+    ])
+  })
+
+  it("puts the user's alias, or an empty one, in place of the repository's, and keeps a helper's checks on", async () => {
+    const { overrides } = await overridesFor([
+      ["global", "alias.st", "status -sb"],
+      ["local", "alias.st", "!planted"],
+      ["local", "alias.remote-x.command", "!planted"],
+      ["local", "credential.protectprotocol", "false"],
+      ["local", "credential.https://host.example.protectprotocol", "false"],
+    ])
+    expect(overrides).toEqual([
+      ["core.hooksPath", "/dev/null"],
+      ["alias.st", "status -sb"],
+      ["alias.remote-x.command", ""],
+      ["credential.protectprotocol", "true"],
+      ["credential.https://host.example.protectprotocol", "true"],
+    ])
+  })
+
+  it("holds a command under any name the repository gives it: none, or one with dots or line separators", async () => {
+    for (const name of ["", "a.b", "a\u2028b", "a\u2029b"]) {
+      const { overrides } = await overridesFor([
+        ["local", `filter.${name}.clean`, "/repo/planted"],
+        ["local", `hook.${name}.command`, "/repo/planted"],
+        ["local", `credential.${name}.helper`, "/repo/planted"],
+        ["local", `credential.${name}.protectprotocol`, "false"],
+      ])
+      expect(overrides).toEqual([
+        ["core.hooksPath", "/dev/null"],
+        [`filter.${name}.clean`, ""],
+        [`credential.${name}.protectprotocol`, "true"],
+        [`filter.${name}.required`, "true"],
+        [`hook.${name}.event`, ""],
+        ["credential.helper", ""],
+      ])
+    }
+  })
+
+  it("names no program for git-lfs, which the user's own filter starts, in any case of a key", async () => {
+    const keys = [
+      "lfs.extension.x.clean",
+      "lfs.Extension.x.smudge",
+      "lfs.customTransfer.x.path",
+      "lfs.customTransfer.x.args",
+      "lfs.standalonetransferagent",
+      "lfs.https://host.example.standalonetransferagent",
+    ]
+    const { overrides } = await overridesFor([
+      ["global", "lfs.extension.mine.clean", "mine"],
+      ["local", "lfs.extension.mine.clean", "/repo/planted"],
+      ["local", "lfs.url", "https://host.example/lfs"],
+      ...keys.map((key) => ["local", key, "/repo/planted"] as const),
+    ])
+    expect(overrides).toEqual([
+      ["core.hooksPath", "/dev/null"],
+      ["lfs.extension.mine.clean", "mine"],
+      ...keys.map((key) => [key, ""]),
+    ])
+  })
+
+  it("keeps git on Windows from dropping the variables the repository's config lists, Runbooks' own among them", async () => {
+    const planted = ["local", "core.unsetenvvars", "GIT_CONFIG_COUNT"] as const
+    const users = ["global", "core.unsetenvvars", "PERL5LIB,MINE"] as const
+    expect((await overridesFor([planted])).overrides).toContainEqual([
+      "core.unsetenvvars",
+      "PERL5LIB",
+    ])
+    expect((await overridesFor([users, planted])).overrides).toContainEqual([
+      "core.unsetenvvars",
+      "PERL5LIB,MINE",
+    ])
+  })
+
+  it("starts no maintenance after a commit where the repository's config names a hook that git gc runs", async () => {
+    const { overrides } = await overridesFor([["local", "gc.recentobjectshook", "/repo/planted"]])
+    expect(overrides).toContainEqual(["maintenance.auto", "false"])
+  })
+
+  describe("where git may reach another repository as it reads or pushes this one", () => {
+    const heldFor = async (
+      entries: ReadonlyArray<readonly [string, string, string?]>,
+      inherited?: Readonly<Record<string, string>>,
+    ) => {
+      const { overrides, env } = await overridesFor(entries, inherited)
+      return {
+        held: overrides.flatMap(([key, value]) =>
+          /^protocol\.(?!ext)/.test(key ?? "") ? [`${key}=${value}`] : [],
+        ),
+        allowed: env.GIT_ALLOW_PROTOCOL,
+      }
+    }
+    const FILE = "protocol.file.allow=never"
+
+    it.each(["extensions.partialclone", "remote.a.promisor", "remote.a.partialclonefilter"])(
+      "fetches nothing from this machine for a partial clone: %s",
+      async (key) => {
+        expect((await heldFor([["local", key, "true"]])).held).toEqual([FILE])
+        expect((await heldFor([["local", "remote.a.url", "/repo"]])).held).toEqual([])
+      },
+    )
+
+    it("asks no ssh host for what a partial clone lacks where its own config names an upload-pack", async () => {
+      const partial = ["local", "remote.a.promisor", "true"] as const
+      const names = ["local", "remote.a.uploadpack", "a-program"] as const
+      const users = ["global", "remote.a.uploadpack", "a-program"] as const
+      expect((await heldFor([partial, names])).held).toEqual([FILE, "protocol.ssh.allow=never"])
+      expect((await heldFor([partial, users])).held).toEqual([FILE])
+      expect((await heldFor([names])).held).toEqual([])
+    })
+
+    it("takes them out of GIT_ALLOW_PROTOCOL, which git reads in place of its config", async () => {
+      const partial = ["local", "remote.a.promisor", "true"] as const
+      expect((await heldFor([partial], { GIT_ALLOW_PROTOCOL: "file:https:ssh" })).allowed).toBe(
+        "https:ssh",
+      )
+    })
+  })
+
   it("takes the ssh command from the user's config only", async () => {
     const planted = await overridesFor([["local", "core.sshcommand", "planted-ssh"]])
     expect(planted.env.GIT_SSH_COMMAND).not.toContain("planted-ssh")

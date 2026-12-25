@@ -26,6 +26,13 @@ export const lastLineOf = ({ stderr }: Pick<GitSaid, "stderr">): string =>
 /** What git said, already quoted, as the end of a sentence. */
 export const ended = (said: string): string => (said === "" ? "." : `: ${withFullStop(said)}`)
 
+export const withFetchHint = (stderr: string): string => {
+  const held = /^fatal: transport '([a-z]+)' not allowed$/im.exec(stderr)?.[1]
+  return held === undefined
+    ? stderr
+    : `${stderr}\nRunbooks lets git fetch nothing over ${held} here: this is a partial clone, and its own git config could choose the server or a program for that. If you trust this checkout, run "git fetch --refetch --no-filter" in it, then try again.`
+}
+
 const curlReason = (line: string): string | undefined => {
   if (line.startsWith("fatal: unable to access '")) {
     const at = line.lastIndexOf("': ")

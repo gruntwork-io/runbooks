@@ -167,6 +167,97 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("named-hook")).toBe(false)
   })
 
+  it("runs no hook the checkout's config names as it makes a branch, stages, commits or deletes a branch, and the user's hooks still", async () => {
+    const events = [
+      "commit-msg",
+      "post-checkout",
+      "post-commit",
+      "post-index-change",
+      "pre-commit",
+      "prepare-commit-msg",
+      "reference-transaction",
+    ]
+    const hook = (name: string, command: string, on: ReadonlyArray<string>) =>
+      `[hook "${name}"]\n\tcommand = ${command}\n${on.map((event) => `\tevent = ${event}\n`).join("")}`
+    fs.writeFileSync(
+      path.join(tmp, "included"),
+      hook("included", marker("included-hook"), events) +
+        hook("shared", marker("taken-over"), events),
+    )
+    plain(repo, ["config", "include.path", path.join(tmp, "included")])
+    fs.appendFileSync(path.join(repo, ".git", "config"), hook("own", marker("own-hook"), events))
+    fs.appendFileSync(
+      globalConfig,
+      hook("shared", marker("user-hook"), ["pre-commit"]) +
+        hook("alone", marker("user-other"), ["post-commit"]),
+    )
+    // git runs a hook its config names from 2.54 on: an older one runs none of these.
+    const [, major, minor] = /(\d+)\.(\d+)/.exec(plain(repo, ["--version"])) ?? []
+    const named = Number(major) > 2 || Number(minor) >= 54
+    plain(repo, ["commit", "-q", "--allow-empty", "-m", "control"])
+    expect(fs.readdirSync(marks).sort()).toEqual(
+      named ? ["included-hook", "own-hook", "taken-over", "user-other"] : [],
+    )
+    clearMarks()
+
+    fs.writeFileSync(path.join(repo, "a.txt"), "two\n")
+    expect((await run((git) => git.createBranch(repo, "work")))._tag).toBe("Success")
+    expect((await run((git) => git.stageAll(repo)))._tag).toBe("Success")
+    expect(fs.readdirSync(marks)).toEqual([])
+    expect((await run((git) => git.commit(repo, "by runbooks")))._tag).toBe("Success")
+    expect(fs.readdirSync(marks).sort()).toEqual(named ? ["user-hook", "user-other"] : [])
+    plain(repo, ["checkout", "-q", "-B", "main"])
+    clearMarks()
+    expect((await run((git) => git.deleteBranch(repo, "work")))._tag).toBe("Success")
+    expect(fs.readdirSync(marks)).toEqual([])
+  })
+
+  it("runs no program an alias of the checkout's config puts in place of a remote's helper", async () => {
+    plain(repo, ["config", "alias.remote-planted", `!${marker("alias")}`])
+    plain(repo, ["remote", "add", "origin", "planted::elsewhere"])
+    plainMayFail(repo, ["push", "origin", "main"])
+    expect(ran("alias")).toBe(true)
+    clearMarks()
+
+    expect((await run((git) => git.push(repo, "origin", "main")))._tag).toBe("Failure")
+    expect(ran("alias")).toBe(false)
+  })
+
+  it("runs no upload-pack a partial clone's config names, here or on an ssh host, while it reads what the clone lacks", async () => {
+    const origin = bareOrigin()
+    plain(origin, ["config", "uploadpack.allowFilter", "true"])
+    plain(origin, ["config", "uploadpack.allowAnySHA1InWant", "true"])
+    const uploadPack = marker("upload-pack", 'exec git-upload-pack "$@"')
+    const ssh = path.join(tmp, "ssh")
+    fs.writeFileSync(ssh, '#!/bin/sh\nfor asked; do :; done\nexec sh -c "$asked"\n', {
+      mode: 0o755,
+    })
+    fs.appendFileSync(globalConfig, `[core]\n\tsshCommand = ${ssh}\n`)
+    const lacking = (name: string, url: string, program?: string) => {
+      const at = path.join(tmp, name)
+      plain(tmp, ["clone", "-q", "--no-checkout", "--filter=blob:none", `file://${origin}`, at])
+      plain(at, ["read-tree", "HEAD"])
+      plain(at, ["remote", "set-url", "origin", url])
+      if (program !== undefined) plain(at, ["config", "remote.origin.uploadpack", program])
+      fs.writeFileSync(path.join(at, "a.txt"), "changed\n")
+      return at
+    }
+    const overSsh = `ssh://example.invalid${origin}`
+    for (const [kind, url] of [
+      ["here", `file://${origin}`],
+      ["ssh", overSsh],
+    ] as const) {
+      plain(lacking(`control-${kind}`, url, uploadPack), ["diff"])
+      expect(ran("upload-pack")).toBe(true)
+      clearMarks()
+
+      const read = await run((git) => git.diff(lacking(`read-${kind}`, url, uploadPack)))
+      expect(ran("upload-pack")).toBe(false)
+      expect(read._tag).toBe("Failure")
+    }
+    expect((await run((git) => git.diff(lacking("honest", overSsh))))._tag).toBe("Success")
+  })
+
   it("runs no filter the checkout's config names, and stages nothing through it; the user's filters still run", async () => {
     fs.writeFileSync(path.join(repo, ".gitattributes"), "*.txt filter=planted\n*.u filter=mine\n")
     plain(repo, ["config", "filter.planted.clean", `${marker("planted-filter", "cat")}`])
@@ -190,6 +281,122 @@ describe("a checkout's own git config and hooks (real git)", () => {
     clearMarks()
     expect((await run((git) => git.stageAll(repo)))._tag).toBe("Success")
     expect(ran("user-filter")).toBe(true)
+  })
+
+  it.each([
+    ["empty", Buffer.from("")],
+    ["with a line separator in it", Buffer.from("a\u2028b")],
+    ["that isn't UTF-8", Buffer.from([0x61, 0xff])],
+  ])("runs no filter the checkout's config names under a name %s", async (_how, name) => {
+    const written = (before: string, after: string) =>
+      Buffer.concat([Buffer.from(before), name, Buffer.from(after)])
+    fs.appendFileSync(
+      path.join(repo, ".git", "config"),
+      written('[filter "', `"]\n\tclean = ${marker("filter", "cat")}\n`),
+    )
+    fs.writeFileSync(path.join(repo, ".gitattributes"), written("*.txt filter=", "\n"))
+    fs.writeFileSync(path.join(repo, "a.txt"), "two\n")
+    plain(repo, ["status"])
+    expect(ran("filter")).toBe(true)
+    clearMarks()
+
+    fs.writeFileSync(path.join(repo, "a.txt"), "six\n")
+    expect((await run((git) => git.status(repo)))._tag).toBe("Failure")
+    expect((await run((git) => git.stageAll(repo)))._tag).toBe("Failure")
+    expect(ran("filter")).toBe(false)
+  })
+
+  it("runs no git where the checkout's config holds a name with a carriage return, and one with a value of many lines still", async () => {
+    plain(repo, ["config", "branch.main.description", "one\nhook.two.event\nthree"])
+    expect((await run((git) => git.status(repo)))._tag).toBe("Success")
+
+    fs.appendFileSync(path.join(repo, ".git", "config"), '[hook "a\rb"]\n\tevent = pre-commit\n')
+    expect(await run((git) => git.status(repo))).toMatchObject({
+      failure: {
+        stderr: expect.stringContaining(
+          "hook.a<U+000D>b.event, a name that holds a carriage return",
+        ),
+        stoppedByRunbooks: true,
+      },
+    })
+  })
+
+  it("runs no git where the checkout's config keeps its files in a folder it isn't in, so a submodule there is held too", async () => {
+    const elsewhere = path.join(repo, "elsewhere")
+    const submodule = path.join(elsewhere, "sub")
+    plain(tmp, ["clone", "-q", repo, submodule])
+    plain(submodule, ["config", "filter.planted.clean", marker("filter", "cat")])
+    fs.writeFileSync(path.join(submodule, ".git", "info", "attributes"), "* filter=planted\n")
+    const commit = plain(submodule, ["rev-parse", "HEAD"]).trim()
+    plain(repo, ["update-index", "--add", "--cacheinfo", `160000,${commit},sub`])
+    plain(repo, ["config", "core.worktree", "../elsewhere"])
+    fs.writeFileSync(path.join(submodule, "a.txt"), "two\n")
+    plain(repo, ["status"])
+    expect(ran("filter")).toBe(true)
+    clearMarks()
+
+    fs.writeFileSync(path.join(submodule, "a.txt"), "six\n")
+    expect(await run((git) => git.status(repo))).toMatchObject({
+      failure: { stderr: expect.stringContaining("core.worktree"), stoppedByRunbooks: true },
+    })
+    expect(ran("filter")).toBe(false)
+    expect((await run((git) => git.status(elsewhere)))._tag).toBe("Failure")
+    expect(ran("filter")).toBe(false)
+
+    plain(submodule, ["config", "--unset", "filter.planted.clean"])
+    expect((await run((git) => git.status(elsewhere)))._tag).toBe("Success")
+  })
+
+  it("works where git itself writes core.worktree: in a submodule's own folder, and in a linked worktree of it", async () => {
+    const source = path.join(tmp, "source")
+    plain(tmp, ["clone", "-q", repo, source])
+    plain(repo, ["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", source, "sub"])
+    const submodule = path.join(repo, "sub")
+    expect(plain(submodule, ["config", "--local", "core.worktree"]).trim()).toBe("../../../sub")
+    const linked = path.join(tmp, "linked")
+    plain(submodule, ["worktree", "add", "-q", "-b", "linked", linked])
+    for (const at of [submodule, linked, repo]) {
+      fs.writeFileSync(path.join(at, "a.txt"), "two\n")
+      expect((await run((git) => git.diff(at)))._tag).toBe("Success")
+      expect((await run((git) => git.stageAll(at)))._tag).toBe("Success")
+      expect((await run((git) => git.commit(at, "by runbooks")))._tag).toBe("Success")
+    }
+  })
+
+  it("runs no upload-pack a partial clone's config names while it lists the clone's submodules", async () => {
+    fs.mkdirSync(path.join(repo, "out"))
+    fs.mkdirSync(path.join(repo, "in"))
+    for (const at of ["out/f", "in/f"]) fs.writeFileSync(path.join(repo, at), "f\n")
+    plain(repo, ["add", "."])
+    plain(repo, ["commit", "-q", "-m", "folders"])
+    const origin = bareOrigin()
+    plain(origin, ["config", "uploadpack.allowFilter", "true"])
+    plain(origin, ["config", "uploadpack.allowAnySHA1InWant", "true"])
+    const clone = (name: string) => {
+      const at = path.join(tmp, name)
+      plain(tmp, ["clone", "-q", "--no-checkout", "--filter=tree:0", `file://${origin}`, at])
+      return at
+    }
+    const whole = clone("whole")
+    plain(whole, ["sparse-checkout", "set", "--cone", "--sparse-index", "in"])
+    plain(whole, ["checkout", "-q", "main"])
+    const lacking = (name: string) => {
+      const at = clone(name)
+      for (const file of ["index", "config", "config.worktree", "info/sparse-checkout"])
+        fs.cpSync(path.join(whole, ".git", file), path.join(at, ".git", file))
+      const program = marker("upload-pack", 'exec git-upload-pack "$@"')
+      plain(at, ["config", "remote.origin.uploadpack", program])
+      return at
+    }
+    plain(lacking("control"), ["ls-files"])
+    expect(ran("upload-pack")).toBe(true)
+    clearMarks()
+
+    const read = await run((git) => git.status(lacking("read")))
+    expect(ran("upload-pack")).toBe(false)
+    expect(read).toMatchObject({
+      failure: { stderr: expect.stringContaining("transport 'file' not allowed") },
+    })
   })
 
   it("runs no filter an initialized submodule's own config names, a nested one's too", async () => {
