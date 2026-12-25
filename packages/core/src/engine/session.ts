@@ -3616,6 +3616,12 @@ const openSession = Effect.fnUntraced(function* (
     held.kept = undefined
   }
 
+  const takeUnkept = (): ReadonlyArray<Scope.Closeable> => {
+    const taken = unkept
+    unkept = []
+    return taken
+  }
+
   const noteReadsChanged = (by: Origin | undefined) =>
     inOnePass(() => {
       for (const node of runbook().document.blocks) {
@@ -3950,8 +3956,7 @@ const openSession = Effect.fnUntraced(function* (
             ...runbookOnDiskChanges(),
           ]),
         )
-        const dropped = unkept
-        unkept = []
+        const dropped = takeUnkept()
         if (closeState === "closed")
           return {
             result,
