@@ -24,6 +24,19 @@ const TRY = "Chapter 2 of 2 · Try it"
 const NEXT = "Last used some time ago. 3 of 6 steps done. Next: Wait for the update."
 const PACK = "Last used some time ago. 1 of 2 steps done. Next: Pack the parts."
 
+const FILES = [
+  "other/",
+  "other/runbook.mdx",
+  "runbook/",
+  "runbook/greet.sh",
+  "runbook/reply.sh",
+  "runbook/runbook.mdx",
+  "runbook/save.sh",
+  "runbook/show.sh",
+  "runbook/wait.sh",
+]
+const SAVED = ["session 1/", "session 1/work/", "session 1/work/notes.txt"]
+
 const PARTS_STEPS = ["order Done, Run on", "pack Idle, Run on"]
 const ABOVE = (text: string) => ["above the page", "Resumed at your next step", text, BUTTONS]
 const resumed = (text: string) => [`Resumed at your next step. ${text}`]
@@ -39,6 +52,7 @@ export const restart: Leg<SessionsLook> = {
     count: "0 of 6 steps done",
     trust: "asked",
     notice: [],
+    alerts: [],
     chapter: READY,
     place: "the top",
     focus: "nothing",
@@ -49,15 +63,7 @@ export const restart: Leg<SessionsLook> = {
       ...asking(["show"]),
     ],
     logs: [],
-    files: [
-      "other/runbook.mdx",
-      "runbook/greet.sh",
-      "runbook/reply.sh",
-      "runbook/runbook.mdx",
-      "runbook/save.sh",
-      "runbook/show.sh",
-      "runbook/wait.sh",
-    ],
+    files: FILES,
     heard: [],
     open: [],
     dialog: [],
@@ -119,16 +125,7 @@ export const restart: Leg<SessionsLook> = {
         steps: steps(SENT, DONE, DONE, ON, ON, ON),
         waits: [],
         logs: ["greet: bonjour from greet"],
-        files: [
-          "other/runbook.mdx",
-          "runbook/greet.sh",
-          "runbook/reply.sh",
-          "runbook/runbook.mdx",
-          "runbook/save.sh",
-          "runbook/show.sh",
-          "runbook/wait.sh",
-          "session 1/work/notes.txt",
-        ],
+        files: [...FILES, ...SAVED],
         heard: ["Before step 2 of 6"],
       },
     },
@@ -161,6 +158,7 @@ export const restart: Leg<SessionsLook> = {
         place: "the top",
         steps: PARTS_STEPS,
         logs: [],
+        files: [...FILES, ...SAVED, "session 2/"],
         heard: ["Runbook trusted"],
         openRecent: ["2", "1"],
         ran: ["order"],

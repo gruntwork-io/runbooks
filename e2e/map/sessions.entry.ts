@@ -13,6 +13,8 @@ export interface SessionsLook {
   readonly count: string
   readonly trust: string
   readonly notice: ReadonlyArray<string>
+  /** What the page shows as an error. */
+  readonly alerts: ReadonlyArray<string>
   readonly chapter: string
   /** The step or heading that the person was brought to, or which end of the page is in view. */
   readonly place: string
@@ -22,7 +24,7 @@ export interface SessionsLook {
   readonly waits: ReadonlyArray<string>
   /** The lines of the open logs. */
   readonly logs: ReadonlyArray<string>
-  /** Every file under the folder above the runbook's, and in the sessions' folders. */
+  /** Every file and folder, a folder with "/" at its end, under the folder above the runbook's and in the sessions' folders. */
   readonly files: ReadonlyArray<string>
   /** What a screen reader was given since the step began. */
   readonly heard: ReadonlyArray<string>
@@ -44,6 +46,8 @@ const STOOD = "step staging, where it stood"
 const START_LINE = "4 of 6 steps done · name 1"
 const FIRST_LISTED = `session 1: Release it; ${START_LINE}; some time ago`
 const SECOND_LISTED = "session 2: Order the parts; 0 of 1 step done · name 2; some time ago"
+
+const FILES = ["other/", "other/runbook.mdx", "runbook/", "runbook/build.sh", "runbook/runbook.mdx"]
 
 const STEPS = ["create", "build", "tag", "announce", "staging", "tell"]
 
@@ -110,13 +114,14 @@ export const sessions: Entry<SessionsLook> = {
         count: "0 of 6 steps done",
         trust: "asked",
         notice: [],
+        alerts: [],
         chapter: "Chapter 1 of 3 · Prepare",
         place: "the top",
         focus: "nothing",
         steps: released("off", "Blocked", "Blocked", "Blocked", "Blocked", "Blocked", "Blocked"),
         waits: asking(STEPS),
         logs: [],
-        files: ["other/runbook.mdx", "runbook/build.sh", "runbook/runbook.mdx"],
+        files: FILES,
         heard: [],
         open: [],
         dialog: [],
@@ -138,6 +143,7 @@ export const sessions: Entry<SessionsLook> = {
             count: "1 of 6 steps done",
             steps: released("on", "Done", "Idle", "Idle", "Idle", "Idle", "Idle"),
             waits: [],
+            files: [...FILES, "session 1/"],
             heard: ["Runbook trusted"],
             ran: ["create"],
           },

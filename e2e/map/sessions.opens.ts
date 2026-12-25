@@ -37,6 +37,8 @@ const NEW =
   "You finished this runbook in session name 1 (some time ago), so it opened in a new one. The finished session is still saved."
 const BUILD = "step build, whole, in the middle"
 
+const FILES = ["runbook/", "runbook/build.sh", "runbook/runbook.mdx"]
+
 /** Its row on the start screen. */
 const ROW: On = { role: "button", name: "Release the tools", more: true, session: "1" }
 
@@ -56,13 +58,14 @@ export const opens: Leg<SessionsLook> = {
     count: "0 of 5 steps done",
     trust: "asked",
     notice: [],
+    alerts: [],
     chapter: "Chapter 1 of 3 · Prepare",
     place: "the top",
     focus: "nothing",
     steps: ASKED,
     waits: asking([...IDS, "finish"]),
     logs: [],
-    files: ["runbook/build.sh", "runbook/runbook.mdx"],
+    files: FILES,
     heard: [],
     open: [],
     dialog: [],
@@ -104,6 +107,7 @@ export const opens: Leg<SessionsLook> = {
         chapter: "Chapter 2 of 3 · Build",
         place: "between",
         steps: THREE,
+        files: [...FILES, "session 1/"],
         heard: ["Before step 2 of 5"],
         ran: ["build", "create", "tag"],
       },
@@ -204,6 +208,7 @@ export const opens: Leg<SessionsLook> = {
         count: "1 of 5 steps done",
         steps: ONE,
         waits: [],
+        files: [...FILES, "session 1/", "session 2/"],
         heard: ["Runbook trusted"],
         ran: ["build", "build, as changed", "create", "create", "tag"],
       },

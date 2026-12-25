@@ -23,6 +23,7 @@ async function seenOnPage(rest: typeof REST) {
   const text = (element: Element | null | undefined) =>
     (element?.textContent ?? "").replace(/\s+/gu, " ").trim()
   const RUN = /^(Run( again)?|Finish)$/u
+  const hiddenIn = (step: Element, part: Element | null) => isSeen(step) && !isSeen(part)
   const idOf = (step: Element) => step.id.replace("runbook-block-", "")
   const barBottom = (pane: Element) =>
     one(".page-bar")?.getBoundingClientRect().bottom ?? pane.getBoundingClientRect().top
@@ -148,7 +149,7 @@ async function seenOnPage(rest: typeof REST) {
   const buttonsOf = (step: Element) =>
     [...step.querySelectorAll("button")].flatMap((each) => {
       const does = /^(Run|Finish|Submit|Undo Submit)( again)?$/u.exec(text(each))?.[1]
-      if (does === undefined || (isSeen(step) && !isSeen(each))) return []
+      if (does === undefined || hiddenIn(step, each)) return []
       const barred = each.closest(':disabled, [aria-disabled="true"], [inert]') !== null
       return [`${does} ${barred ? "off" : "on"}`]
     })
@@ -156,9 +157,11 @@ async function seenOnPage(rest: typeof REST) {
   const stepLine = (step: HTMLElement) => {
     const { status } = step.dataset
     const ended = status === "Done" || status === "Failed"
+    const said = step.querySelector(".block-status")
+    const word = hiddenIn(step, said) ? "" : text(said)
     const fields = step.querySelectorAll<HTMLInputElement>('[data-testid^="field-"] input')
     return [
-      `${idOf(step)} ${ended ? text(step.querySelector(".block-status")) : status}`,
+      [idOf(step), ended ? word : status].filter(Boolean).join(" "),
       ...[...fields].map((field) => `${text(field.labels?.[0])} ${field.value}`),
       ...buttonsOf(step),
     ].join(", ")
@@ -201,14 +204,18 @@ async function seenOnPage(rest: typeof REST) {
               ? "not asked"
               : "asked",
         notice: all("[data-notice]").flatMap(noticeOf),
+        alerts: all("[role=alert]").map(text),
         chapter: text(one(".page-position")) || "none",
         place: words,
         focus: focusOf(),
         steps: steps.map(stepLine),
         waits: steps.flatMap((step) =>
-          [...step.querySelectorAll(".block-blockers")].map(
-            (strip) => `${idOf(step)}: ${[...strip.querySelectorAll("p, li")].map(text).join(" ")}`,
-          ),
+          [...step.querySelectorAll(".block-blockers")]
+            .filter((strip) => !hiddenIn(step, strip))
+            .map(
+              (strip) =>
+                `${idOf(step)}: ${[...strip.querySelectorAll("p, li")].map(text).join(" ")}`,
+            ),
         ),
         logs: steps.flatMap((step) =>
           all("[data-log-line]", step).map((line) => `${idOf(step)}: ${text(line)}`),
@@ -264,8 +271,7 @@ const filesUnder = (folder: string) =>
   fs.existsSync(folder)
     ? fs
         .readdirSync(folder, { recursive: true, withFileTypes: true })
-        .filter((each) => !each.isDirectory())
-        .map((each) => path.join(each.parentPath, each.name))
+        .map((each) => path.join(each.parentPath, each.name) + (each.isDirectory() ? path.sep : ""))
     : []
 
 /** What the engine holds, but for when each session was last used. */
@@ -359,6 +365,7 @@ export const sessionsReading: Reading<SessionsLook> = {
       count: seen.count,
       trust: seen.trust,
       notice: seen.notice.map(anew),
+      alerts: seen.alerts.map(anew),
       chapter: seen.chapter,
       place: seen.place,
       focus: seen.focus,
