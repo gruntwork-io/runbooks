@@ -1,0 +1,92 @@
+name: Numbered faults
+
+on:
+  push:
+    branches: ["test/faults-**"]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # scripts/apt-tries.test.ts lets only the jobs it names install through apt.
+  test-e2e:
+    name: Part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Part n of N takes each Nth fault of .faults/queue.json. N is how many parts stand here.
+        part: [1, 2, 3, 4, 5, 6]
+    env:
+      PART: ${{ matrix.part }}
+      PARTS: ${{ strategy.job-total }}
+      RESULTS: e2e/test-results
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Ensure Electron binary is installed
+        timeout-minutes: 10
+        run: just _electron-binary
+
+      - name: Fix Electron chrome-sandbox permissions
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+
+      - name: Install Playwright system deps
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh bunx playwright install-deps chromium
+
+      - name: Install Xvfb and a window manager
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y --no-install-recommends xvfb openbox
+
+      - name: Fetch boilerplate, as just test-e2e-run does
+        run: just fetch-boilerplate
+
+      # The tool gives each fault 2 minutes, so 3 faults and their tests with no fault fit.
+      - name: Play each fault
+        id: play
+        timeout-minutes: 20
+        run: mise x node -- node .faults/faults.ts play
+
+      - name: Tell which faults have a result
+        if: ${{ !cancelled() && steps.play.outcome != 'skipped' }}
+        run: mise x node -- node .faults/faults.ts tell | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Opened by whoever holds the key of .faults/to.pem.
+      - name: Seal what each play left
+        if: ${{ !cancelled() && steps.play.outcome != 'skipped' }}
+        run: |
+          trap 'echo "::error::This failed: $BASH_COMMAND"' ERR
+          exec 2>/dev/null
+          find "$RESULTS" -type f \( -path "$RESULTS/lines.jsonl" -o -name '*.log' -o -name '*.png' \
+            -o -name record.jsonl -o -name trace.zip -o -name error-context.md \) -print0 > left.list
+          test -s left.list
+          tar --null -T left.list -cf left.tar
+          truncate -s %16M left.tar
+          openssl cms -encrypt -binary -aes256 -outform DER -in left.tar -out left.cms .faults/to.pem
+
+      - name: Upload what each play left
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.play.outcome != 'skipped' }}
+        with:
+          name: part-${{ matrix.part }}
+          path: left.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

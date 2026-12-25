@@ -1,0 +1,182 @@
+[
+  {
+    "number": 1,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/following.ts",
+        "text": "return (view.status._tag === \"Running\" || agentStarting) && !runsByItself",
+        "becomes": "return (view.status._tag === \"Running\" || view.status._tag === \"Blocked\" || agentStarting) && !runsByItself"
+      }
+    ]
+  },
+  {
+    "number": 2,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/system/applicationMenu.ts",
+        "text": "closeRunbook(client, { reload, log })",
+        "becomes": "closeRunbook(client, { reload: () => {}, log })"
+      }
+    ]
+  },
+  {
+    "number": 3,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/progress.tsx",
+        "text": "first={failed.index}",
+        "becomes": "first={progress.steps.indexOf(failed)}"
+      }
+    ]
+  },
+  {
+    "number": 4,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "              clones,\n              log: (line) => console.error(line),\n              show: () => {",
+        "becomes": "              clones,\n              log: () => {},\n              show: () => {"
+      }
+    ]
+  },
+  {
+    "number": 5,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/step.ts",
+        "text": "flushSync(() => navigation?.showHidden(target, position, false))",
+        "becomes": "navigation?.showHidden(target, position, false)"
+      }
+    ]
+  },
+  {
+    "number": 6,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "                  watch,\n                  liveEnvironment: {",
+        "becomes": "                  watch: watch === \"notice\" ? \"off\" : watch,\n                  liveEnvironment: {"
+      }
+    ]
+  },
+  {
+    "number": 7,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "                  openInBrowser,\n                  log: (line) => console.error(line),\n                  cli: cli.actions,\n",
+        "becomes": "                  openInBrowser: () => undefined,\n                  log: (line) => console.error(line),\n                  cli: cli.actions,\n"
+      }
+    ]
+  },
+  {
+    "number": 8,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/launch.ts",
+        "text": "      if (!path.isAbsolute(file)) return\n",
+        "becomes": "      if (!path.isAbsolute(file) || !isRunbookFile(file)) return\n"
+      }
+    ]
+  },
+  {
+    "number": 9,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/files/filesPanel.tsx",
+        "text": "        opening.ask()\n        setNarrow(\"runbook\")\n",
+        "becomes": "        opening.ask()\n"
+      }
+    ]
+  },
+  {
+    "number": 10,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "if (!app.commandLine.hasSwitch(\"user-data-dir\")) {",
+        "becomes": "if (!process.argv.includes(\"--user-data-dir\")) {"
+      }
+    ]
+  },
+  {
+    "number": 11,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/system/applicationMenu.ts",
+        "text": "closeRunbook(client, { reload, log })",
+        "becomes": "closeRunbook(client, { reload: () => {}, log })"
+      }
+    ]
+  },
+  {
+    "number": 12,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/sessions/savedSessions.ts",
+        "text": "(scriptRunningIn(blocks) ? \"running\" : \"none\")",
+        "becomes": "(scriptRunningIn(blocks) ? \"running\" : \"unknown\")"
+      }
+    ]
+  },
+  {
+    "number": 13,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/system/applicationMenu.ts",
+        "text": "        recent = recentSessionsOf(sessions)\n        build()\n",
+        "becomes": "        build()\n        recent = recentSessionsOf(sessions)\n"
+      }
+    ]
+  },
+  {
+    "number": 14,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/titleBar.tsx",
+        "text": "className=\"title-bar-runbook-name\"",
+        "becomes": "className=\"title-bar-runbook-name w-max flex-none\""
+      }
+    ]
+  },
+  {
+    "number": 15,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/runbook.tsx",
+        "text": "allRowsOf(rowsSource)",
+        "becomes": "allRowsOf({ ...rowsSource, steps: [] })"
+      }
+    ]
+  },
+  {
+    "number": 16,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "windowStatePersistence: true,",
+        "becomes": "windowStatePersistence: { bounds: false },"
+      }
+    ]
+  },
+  {
+    "number": 17,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/launch.ts",
+        "text": "return failed(failure.path, NOT_A_RUNBOOK, { _tag: \"NotARunbook\" }, failure.path)",
+        "becomes": "return failed(failure.path, NOT_A_RUNBOOK, { _tag: \"NotARunbook\" }, path.dirname(failure.path))"
+      }
+    ]
+  },
+  {
+    "number": 18,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "                  watch,\n                  liveEnvironment: {",
+        "becomes": "                  watch: \"off\",\n                  liveEnvironment: {"
+      }
+    ]
+  }
+]

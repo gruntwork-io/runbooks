@@ -1,0 +1,92 @@
+[
+  {
+    "number": 1,
+    "spec": "e2e/step-3-fixtures.spec.ts",
+    "title": "blocks/inputs/testdata/embedded embedded"
+  },
+  {
+    "number": 2,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "resume-session: sessions-ways-back"
+  },
+  {
+    "number": 3,
+    "spec": "e2e/header.spec.ts",
+    "title": "Next step, the failed count, Contents and a link put a step in one place, and bring it back from under the files"
+  },
+  {
+    "number": 4,
+    "spec": "e2e/launch.spec.ts",
+    "title": "with a path to nothing, says so in a dialog over the welcome screen, and on its standard error"
+  },
+  {
+    "number": 5,
+    "spec": "e2e/header.spec.ts",
+    "title": "goes to the trust notice and trusts nothing, then to the middle of the next step, the same one again"
+  },
+  {
+    "number": 6,
+    "spec": "e2e/watch-mode.spec.ts",
+    "title": "a script edited after its session is opened from Recent sessions shows as changed, and so does one in a session switched to from it"
+  },
+  {
+    "number": 7,
+    "spec": "e2e/system.spec.ts",
+    "title": "Help > Report an Issue opens the issue tracker in the browser"
+  },
+  {
+    "number": 8,
+    "spec": "e2e/other-files.spec.ts",
+    "title": "that the app is started with are refused over the start screen"
+  },
+  {
+    "number": 9,
+    "spec": "e2e/header.spec.ts",
+    "title": "Next step, the failed count, Contents and a link put a step in one place, and bring it back from under the files"
+  },
+  {
+    "number": 10,
+    "spec": "e2e/window-state.spec.ts",
+    "title": "opens at 1280x900 first, then where it was left, at three starts in a row, whatever the zoom"
+  },
+  {
+    "number": 11,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "reload: reload-other"
+  },
+  {
+    "number": 12,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "trust-runbook: trust-agrees"
+  },
+  {
+    "number": 13,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "resume-session: sessions-ways-back"
+  },
+  {
+    "number": 14,
+    "spec": "e2e/header.spec.ts",
+    "title": "fits at every width and zoom, clear of the window's buttons, with Menu always there"
+  },
+  {
+    "number": 15,
+    "spec": "e2e/command-palette.spec.ts",
+    "title": "goes to a step in another chapter, which keeps the focus"
+  },
+  {
+    "number": 16,
+    "spec": "e2e/window-state.spec.ts",
+    "title": "opens at 1280x900 first, then where it was left, at three starts in a row, whatever the zoom"
+  },
+  {
+    "number": 17,
+    "spec": "e2e/system.spec.ts",
+    "title": "a drop that isn't a runbook, or doesn't open, keeps the one shown and says why in a dialog; of several files the first opens, and a dialog says so"
+  },
+  {
+    "number": 18,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "reload: reload-watch"
+  }
+]
