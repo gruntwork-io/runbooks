@@ -2,10 +2,11 @@ import type { Roots } from "@runbooks/blocks-core/contract"
 import type { DateTime, Effect, Option, Scope } from "effect"
 import type { Credentials } from "./credentials.ts"
 import type { BaseEnvironment, PathNotRead } from "./env.ts"
-import type { Written } from "./nextFiles.ts"
 import type { EngineEvent, Origin } from "./protocol.ts"
-import type { Accepts, BlockRecord, HeldRunbook, Run, Runner, Slot, WaitingRun } from "./session.ts"
+import type { BlockRecord, HeldRunbook, Run, Runner, Slot } from "./session.ts"
+import type { SessionNextFiles } from "./sessionNextFiles.ts"
 import type { SessionReads } from "./sessionReads.ts"
+import type { SessionRequests } from "./sessionRequests.ts"
 import { makeRunEvents, type RunEvents } from "./sessionRuns/events.ts"
 import { makeRunRecords, type RunRecords } from "./sessionRuns/records.ts"
 import { makeResumedRuns, type ResumedRuns } from "./sessionRuns/resumed.ts"
@@ -13,10 +14,18 @@ import { makeRunEnvs, type RunEnvs } from "./sessionRuns/runEnv.ts"
 import { makeRunStarts, type RunStarts } from "./sessionRuns/start.ts"
 import { makeRunTask } from "./sessionRuns/task.ts"
 
-export interface RunsHost extends Pick<
-  SessionReads,
-  "readsFor" | "repositoryFor" | "repositoryRunOf" | "referenceReaderOf" | "sensitiveNameRefusal"
-> {
+export interface RunsHost
+  extends
+    Pick<
+      SessionReads,
+      | "readsFor"
+      | "repositoryFor"
+      | "repositoryRunOf"
+      | "referenceReaderOf"
+      | "sensitiveNameRefusal"
+    >,
+    Pick<SessionNextFiles, "settleFilesAtStart" | "settleKeptElsewhere">,
+    Pick<SessionRequests, "overtakeWaits"> {
   readonly options: {
     readonly roots: Roots
     readonly baseEnvironment: Effect.Effect<BaseEnvironment>
@@ -41,9 +50,6 @@ export interface RunsHost extends Pick<
     change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => void,
   ) => Effect.Effect<void>
   readonly finishBy: (slot: Slot, at: DateTime.Utc) => void
-  readonly settleFilesAtStart: (index: number, accepts: Accepts | undefined) => void
-  readonly settleKeptElsewhere: (index: number, before: Written | undefined, output: string) => void
-  readonly overtakeWaits: (slot: Slot, wait: WaitingRun | undefined) => void
 }
 
 export interface SessionRuns

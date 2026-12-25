@@ -1,4 +1,4 @@
-import type { BlockId, Roots, TaskFailed } from "@runbooks/blocks-core/contract"
+import type { BlockId, Roots } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { DateTime, Effect, Scope, Semaphore } from "effect"
 import type { ConfiguredNode } from "../document/document.ts"
@@ -9,13 +9,13 @@ import type {
   EngineEvent,
   InstructionModeOn,
   InstructionModeRequest,
-  NextFilesVersion,
   Origin,
   UnknownBlock,
   UnknownSession,
   WrongClass,
 } from "./protocol.ts"
-import type { Accepts, BlockRecord, HeldRunbook, KeptRender, Run, Runner, Slot } from "./session.ts"
+import type { BlockRecord, HeldRunbook, Run, Runner, Slot } from "./session.ts"
+import type { SessionNextFiles } from "./sessionNextFiles.ts"
 import type { SessionReads } from "./sessionReads.ts"
 import { type Asked, makeAsked } from "./sessionRequests/asked.ts"
 import { makeAsks } from "./sessionRequests/asks.ts"
@@ -61,7 +61,11 @@ export interface RequestsHost
       | "upstreamOf"
       | "formsReadThrough"
     >,
-    Pick<SessionRuns, "runReadsOf" | "start" | "stop"> {
+    Pick<SessionRuns, "runReadsOf" | "start" | "stop">,
+    Pick<
+      SessionNextFiles,
+      "keptVersion" | "nextFilesFor" | "takeKept" | "acceptsOf" | "failedCheck"
+    > {
   readonly options: {
     readonly opener: Origin
     readonly roots: Roots
@@ -107,22 +111,6 @@ export interface RequestsHost
   readonly keptDone: (slot: Slot, status: BlockStatus | undefined) => boolean
   readonly submitForm: (index: number, last: Form, by: Origin | undefined) => void
   readonly reset: (slot: Slot) => Effect.Effect<void>
-  readonly keptVersion: (slot: Slot) => NextFilesVersion | undefined
-  readonly nextFilesFor: (
-    slot: Slot,
-    origin: Origin,
-    version: NextFilesVersion | undefined,
-  ) => Effect.Effect<
-    { readonly _tag: "Changed" } | { readonly _tag: "Same"; readonly kept: KeptRender } | undefined
-  >
-  readonly takeKept: (index: number, render: KeptRender) => boolean
-  readonly acceptsOf: (
-    index: number,
-    render: KeptRender,
-    policy: EditedFiles,
-    only?: ReadonlySet<string>,
-  ) => Accepts
-  readonly failedCheck: (slot: Slot) => TaskFailed | undefined
 }
 
 export interface SessionRequests
