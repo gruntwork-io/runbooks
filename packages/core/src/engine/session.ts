@@ -2304,6 +2304,9 @@ const openSession = Effect.fnUntraced(function* (
     copyOf(options.runbook.runbookFolder, roots.runbook),
   )
   const runbook = () => runbookHeld
+  const setRunbook = (next: HeldRunbook) => {
+    runbookHeld = next
+  }
   let lastRead: string | undefined = runbook().source
   let lastReloadFoundNone = false
   /** Undefined while nothing watches the runbook. */
@@ -4068,17 +4071,17 @@ const openSession = Effect.fnUntraced(function* (
         ) {
           const copy = copyOf(next.runbookFolder, roots.runbook, runbook().copy)
           const copyChanged = copy.version !== runbook().copy.version
-          runbookHeld = { ...runbook(), copy }
+          setRunbook({ ...runbook(), copy })
           const { warnings } = next.document
           const warned = !sameWarnings(warnings, runbook().document.warnings)
           if (copyChanged || warned)
             yield* update((emit) => {
               if (!warned) return
-              runbookHeld = {
+              setRunbook({
                 ...runbook(),
                 document: { ...runbook().document, warnings },
                 documentView: { ...runbook().documentView, warnings },
-              }
+              })
               emit({ _tag: "DocumentChanged", hash: runbook().document.hash.combined })
             })
           return { _tag: "Unchanged" } as const
@@ -4181,7 +4184,7 @@ const openSession = Effect.fnUntraced(function* (
                 : { ...trust, chosen: trust.chosen && takenFor !== "watcher" }
           const stopped = credentials.reload(taken.credentialSlots, kept)
           store.useBlocks(taken.credentialSlots.map((slot) => slot.id))
-          runbookHeld = taken
+          setRunbook(taken)
           for (const named of disk.keys()) if (!runbook().files.has(named)) disk.delete(named)
           const hash = runbook().document.hash.combined
           emit({ _tag: "DocumentChanged", hash })
