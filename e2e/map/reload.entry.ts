@@ -1,102 +1,43 @@
-import type { Do, Entry } from "./entry.ts"
+import type { Entry } from "./entry.ts"
+import { draft, press, script, TO_PLAN, TO_ROLLBACK_PLAN, typed } from "./reload.runbook.ts"
 
 export interface ReloadLook {
   readonly [part: string]: string | boolean | ReadonlyArray<string>
   /** Each draft the page holds, by its name. */
   readonly drafts: ReadonlyArray<string>
   readonly loads: string
+  /** Whose name the header shows, by the order the leg's sessions opened. It is 0 where none is open. */
+  readonly session: string
   readonly chapter: string
   /** The heading or step just under the chapter bar, or which end of the page is in view. */
   readonly place: string
   readonly focus: string
   readonly notices: ReadonlyArray<string>
+  /** What the engine says of the other open runbooks' own files, not their scripts, where one isn't as read. */
+  readonly elsewhere: ReadonlyArray<string>
   readonly asksForTrust: boolean
   readonly steps: ReadonlyArray<string>
   /** The lines a script's change takes away and adds, as its step shows them. */
   readonly scriptChange: ReadonlyArray<string>
+  /** What its open "View Source Code" holds, whole. */
+  readonly source: string
   readonly ran: ReadonlyArray<string>
   readonly field: string
   readonly dialogs: string
 }
-
-const filler = (about: string, lines: number) =>
-  Array.from({ length: lines }, (_, at) => `Line ${at + 1} about ${about}.`)
-
-const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
-  [`<Chapter title="${title}">`, ...parts, "</Chapter>"].join("\n\n")
-
-const echoing = (id: string, props = "") =>
-  `<Command id="${id}" title="The ${id} step"${props} command='echo ${id} >> "$HOME/ran.txt"' />`
-
-const FIELD = [
-  '<Inputs id="who">',
-  "```yaml\nvariables:\n  - name: owner\n    type: string\n```",
-  "</Inputs>",
-].join("\n")
-
-const draft = (name: string) =>
-  [
-    "# Reloaded runbook",
-    `The ${name} draft.`,
-    FIELD,
-    chapter(
-      "Plan",
-      echoing("outline"),
-      '<Command id="tag" title="The tag step" path="tag.sh" />',
-      ...filler("the plan", 20),
-    ),
-    chapter("Build", ...filler("building", 20)),
-    chapter("Ship", ...filler("shipping", 20)),
-    chapter(
-      "Operate",
-      ...filler("operating", 12),
-      "## Rollback plan",
-      "Read [what to verify](#runbook-block-verify) first.",
-      echoing("restore"),
-      ...filler("watching", 8),
-      // Taller than the window, so that going to it brings its top under the bar.
-      echoing("verify", ` description="${filler("what to verify", 100).join(" ")}"`),
-      ...filler("after the rollback", 30),
-    ),
-    chapter("Retire", ...filler("retiring", 24), "## The end", "Nothing is left."),
-  ].join("\n\n")
-
-const script = (line: string) => `#!/bin/bash\necho "${line}" >> "$HOME/ran.txt"\n`
-
-const press = (name: string, step?: string): Do => ({
-  do: "click",
-  on: { role: "button", name, ...(step === undefined ? {} : { step }) },
-})
-
-const TO_ROLLBACK_PLAN: ReadonlyArray<Do> = [
-  press("Next chapter: Build"),
-  press("Next chapter: Ship"),
-  press("Next chapter: Operate"),
-  { do: "scroll", to: "Rollback plan" },
-]
-
-const TO_PLAN: ReadonlyArray<Do> = [
-  press("Previous chapter: Operate"),
-  press("Previous chapter: Ship"),
-  press("Previous chapter: Build"),
-  press("Previous chapter: Plan"),
-]
-
-/** By the keyboard alone, so the letters go to whatever has the focus. */
-const typed = (letters: string): ReadonlyArray<Do> =>
-  letters.split("").map((keys) => ({ do: "key", keys }))
 
 export const reload: Entry<ReloadLook> = {
   feature: "reload",
   holds: {
     text: "The page shows the text the engine holds, and no other.",
     notice:
-      "The notice about the file is there while the file on disk isn't the text shown, and at no other time.",
+      "The one notice about the file says what it is beside the text shown: gone, held back, or changed. There is none while it is as shown, nor for a save that --watch takes.",
     drawn: "No notice was drawn that went again.",
     trust: "The page asks for trust when the text it shows isn't trusted, and at no other time.",
     runs: "Each step shows the status the engine gives it.",
-    still: "What is on screen stays where it is unless the person or a page load moves it.",
-    box: "The notice is above the page, whole in the window, and a third of its height at most.",
+    still:
+      "What is on screen stays where it is unless the person, a step's own lines or a page load moves it.",
+    box: "The notice is under the app's header and above Find's row and the page, whole in the window with its buttons, and a third of its height at most.",
   },
   legs: [
     {
@@ -110,13 +51,16 @@ export const reload: Entry<ReloadLook> = {
       from: {
         drafts: ["first"],
         loads: "0",
+        session: "1",
         chapter: "Chapter 1 of 5 · Plan",
         place: "the top",
         focus: "nothing",
         notices: [],
+        elsewhere: [],
         asksForTrust: true,
         steps: ["outline: Blocked", "tag: Blocked", "restore: Blocked", "verify: Blocked"],
         scriptChange: [],
+        source: "",
         ran: [],
         field: "",
         dialogs: "0",
