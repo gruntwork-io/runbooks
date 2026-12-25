@@ -1287,6 +1287,29 @@ describe("Engine", () => {
     )
   })
 
+  it("never stops a run asked for after a cancel, though both wait for the session's lock", async () => {
+    const stopping = makeHold()
+    await withEngine(
+      '<Run id="a" command="slow" />\n\n<Run id="b" command="hang" />',
+      { slow: slowToStop(stopping), hang: hanging().script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* Effect.forkChild(rb.cancel("a"))
+        yield* Deferred.await(stopping.reached)
+        const cancelling = yield* Effect.forkChild(rb.cancel("b"))
+        yield* settle
+        const running = yield* Effect.forkChild(rb.run("b"))
+        yield* settle
+        yield* Deferred.succeed(stopping.release, undefined)
+        expect(yield* Fiber.join(cancelling)).toBe("notRunning")
+        expect((yield* Fiber.join(running))._tag).toBe("Started")
+        expect((yield* rb.status("b"))?._tag).toBe("Running")
+      }).pipe(Effect.ensuring(Deferred.succeed(stopping.release, undefined))),
+    )
+  })
+
   it("ends an event stream asked for after SessionClosed, and a page after it does not wait", async () => {
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -5658,6 +5681,114 @@ describe("an agent's run awaiting approval", () => {
     expect(seen.map((values) => values["region"])).toEqual(["-prod"])
   })
 
+  it("starts an agent's approved run with the value asked for, though a task gives another while the approval waits for a save", async () => {
+    const { script, seen } = recorder()
+    const database = memorySessionDatabase()
+    const [building, saved] = [makeGate(), makeGate()]
+    const saving = makeHold()
+    await withEngine(
+      [
+        '<Quiet id="build" command="build" outputs={["tag"]} />',
+        reading('<Form id="config">', "{{ .outputs.build.tag }}"),
+        reading('<Ask id="deploy" command="record">', "{{ .outputs.config.region }}", "</Ask>"),
+        '<Run id="other" command="other" />',
+      ].join("\n\n"),
+      {
+        record: script,
+        build: gated(building, [{ _tag: "Output", key: "tag", value: "one" }]),
+        other: gated(saved),
+      },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        for (const block of ["build", "other"]) yield* rb.run(block)
+        yield* Deferred.await(building.taken)
+        yield* Deferred.await(saved.taken)
+        for (const form of ["config", "deploy"]) yield* asAgent(rb.confirm(form))
+        yield* asAgent(rb.run("config"))
+        const approval = awaiting(yield* asAgent(rb.run("deploy")))
+        database.holding.set("putEvent", saving)
+        yield* Deferred.succeed(saved.open, undefined)
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putEvent")
+        const approving = yield* Effect.forkChild(resolve(approval, true))
+        yield* settle
+        yield* Deferred.succeed(building.open, undefined)
+        yield* rb.wait("build")
+        yield* Deferred.succeed(saving.release, undefined)
+        yield* Fiber.join(approving)
+        yield* rb.wait("deploy")
+      }).pipe(Effect.ensuring(Deferred.succeed(saving.release, undefined))),
+      "person",
+      database,
+      AGENTS,
+    )
+    expect(seen.map((values) => values["region"])).toEqual(["-prod"])
+  })
+
+  const approvingWhileSaving = <A>(
+    during: (
+      rb: Effect.Success<ReturnType<typeof commandsFor>>,
+      approving: Fiber.Fiber<unknown, unknown>,
+      save: Effect.Effect<unknown>,
+    ) => Effect.Effect<A, unknown, Engine | Caller>,
+  ) => {
+    const database = memorySessionDatabase()
+    const saved = makeGate()
+    const saving = makeHold()
+    return withEngine(
+      '<Run id="deploy" command="ok" />\n\n<Run id="other" command="other" />',
+      { ok, other: gated(saved) },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        yield* rb.run("other")
+        yield* Deferred.await(saved.taken)
+        const approval = awaiting(yield* asAgent(rb.run("deploy")))
+        database.holding.set("putEvent", saving)
+        yield* Deferred.succeed(saved.open, undefined)
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putEvent")
+        const approving = yield* Effect.forkChild(resolve(approval, true))
+        yield* eventually(
+          Effect.map(rb.task("deploy"), (task) => task.approval),
+          (now) => now === undefined,
+        )
+        return yield* during(rb, approving, Deferred.succeed(saving.release, undefined))
+      }).pipe(Effect.ensuring(Deferred.succeed(saving.release, undefined))),
+      "person",
+      database,
+      AGENTS,
+    )
+  }
+
+  it("is no longer awaiting it once approved, though the answer is still being saved", async () => {
+    await approvingWhileSaving((rb, approving) =>
+      Effect.gen(function* () {
+        expect(approving.pollUnsafe()).toBeUndefined()
+        expect((yield* rb.task("deploy")).approval).toBeUndefined()
+      }),
+    )
+  })
+
+  it("starts once approved, though the approval's request is given up while the answer is being saved", async () => {
+    await approvingWhileSaving((rb, approving, save) =>
+      Effect.gen(function* () {
+        const givingUp = yield* Effect.forkChild(Fiber.interrupt(approving), {
+          startImmediately: true,
+        })
+        yield* save
+        yield* Fiber.join(givingUp)
+        const ended = yield* rb.wait("deploy")
+        expect(statusOf(ended.block)).toEqual({ _tag: "Done", outcome: "success" })
+      }),
+    )
+  })
+
   it("withdraws an agent's approval, asked while a task a form it reads from reads was running, once the task gives its output, starting nothing", async () => {
     const seen = await askedWhileATaskRuns(({ rb, resolve, approval, finish }) =>
       Effect.gen(function* () {
@@ -6325,6 +6456,52 @@ describe("the step count, from what the engine sends", () => {
 })
 
 describe("a run's resources", () => {
+  it("are released before the run's end is told: the block is Running until they are", async () => {
+    const releasing = makeHold()
+    const hold = defineTask({
+      ...TOY_REGISTRY.Run,
+      run: () =>
+        Stream.fromEffectDrain(
+          Effect.acquireRelease(Effect.void, () =>
+            Effect.andThen(
+              Deferred.succeed(releasing.reached, undefined),
+              Deferred.await(releasing.release),
+            ),
+          ),
+        ),
+    })
+    await runOnQuickClock(
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* Deferred.await(releasing.reached)
+        yield* settle
+        expect(yield* rb.status("a")).toEqual({ _tag: "Running" })
+        yield* Deferred.succeed(releasing.release, undefined)
+        expect(statusOf((yield* rb.wait("a")).block)).toEqual({ _tag: "Done", outcome: "success" })
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(releasing.release, undefined)),
+        Effect.provide(
+          Engine.layer({
+            registry: { ...TOY_REGISTRY, Run: hold },
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: {},
+          }),
+        ),
+        Effect.provide(testCredentialProviders({}, [])),
+        Effect.provide(testSettingsStore()),
+        Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
+        Effect.provide(testSessionStore()),
+        Effect.provide(makeTestFileSystem({ [RUNBOOK]: '<Run id="a" command="hold" />' })),
+        Effect.provideService(Caller, { origin: "person" }),
+      ),
+    )
+  })
+
   it("are released when the run ends, not when the engine does", async () => {
     const released: string[] = []
     const hold = defineTask({

@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto"
-import { Redacted, Schema } from "effect"
+import nodePath from "node:path"
+import { Effect, Redacted, Schema } from "effect"
 import type { TaskError, TaskReads } from "@runbooks/blocks-core/contract"
-import type { NextFilesRead, Owned, Sides } from "../domain/files/nextFiles.ts"
+import {
+  NO_FILE_HASH,
+  type NextFilesRead,
+  type Owned,
+  type Sides,
+} from "../domain/files/nextFiles.ts"
+import { bugInRunbooks } from "../errors/bug.ts"
 import { type EditedFiles, LIMITS, NextFilesVersion } from "./protocol.ts"
 
 const toVersion = Schema.decodeSync(NextFilesVersion)
@@ -147,4 +154,57 @@ export const renderFailure = (error: TaskError): string => {
     case "TaskBlocked":
       return `It waits for ${error.by.join(", ")}.`
   }
+}
+
+export interface Owning {
+  readonly output: string
+  readonly files: Owned
+  readonly cut?: true
+  readonly kept: Keeps
+}
+
+export type Written = Owning | { readonly seeded: ReadonlyArray<string>; readonly cut?: true }
+
+export const NOTHING_OWNED: Owned = new Map()
+
+export const placeIn = (folder: string, file: string): string | undefined => {
+  const relative = nodePath.relative(folder, file)
+  return relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${nodePath.sep}`) ||
+    nodePath.isAbsolute(relative)
+    ? undefined
+    : relative.split(nodePath.sep).join("/")
+}
+
+export const ownedIn = (written: Written | undefined, output: string): Owned => {
+  if (written === undefined) return NOTHING_OWNED
+  if ("seeded" in written)
+    return new Map(
+      written.seeded.flatMap((file) => {
+        const at = placeIn(output, file)
+        return at === undefined ? [] : [[at, NO_FILE_HASH] as const]
+      }),
+    )
+  return written.output === output ? written.files : NOTHING_OWNED
+}
+
+export const writtenIn = (written: Written | undefined, output: string) =>
+  written !== undefined && "output" in written && written.output === output ? written : undefined
+
+export const keepsIn = (written: Written | undefined, output: string): Keeps =>
+  writtenIn(written, output)?.kept ?? NOTHING_KEPT
+
+export const wasCut = (written: Written | undefined, output: string): boolean =>
+  (written !== undefined && "seeded" in written ? written : writtenIn(written, output))?.cut ===
+  true
+
+export const cutIn = (written: Written | undefined, output: string): { readonly cut?: true } =>
+  wasCut(written, output) ? { cut: true } : {}
+
+export const outputOf = (paths: Readonly<Record<string, string>>): Effect.Effect<string> => {
+  const output = paths["output"]
+  return output === undefined
+    ? bugInRunbooks("a task that renders its output names no `output` path")
+    : Effect.succeed(output)
 }

@@ -5,6 +5,7 @@ import { BlockId, defineTask, PathOutsideRoot, TaskFailed } from "@runbooks/bloc
 import type { Registry } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   CLONE_QUESTION,
@@ -71,6 +72,29 @@ const marked = (fs: FileSystemShape, folder: string) =>
     return `${folder}/marker.txt`
   }).pipe(Effect.orDie)
 
+const heldLook = () => {
+  const reached = Deferred.makeUnsafe<void>()
+  let gate: Deferred.Deferred<void> | undefined
+  return {
+    hold: Effect.sync(() => void (gate = Deferred.makeUnsafe())),
+    reached: Deferred.await(reached),
+    answer: Effect.suspend(() =>
+      gate === undefined ? Effect.void : Deferred.succeed(gate, undefined),
+    ),
+    reach: (fs: FileSystemShape): FileSystemShape => ({
+      ...fs,
+      exists: (at) =>
+        Effect.suspend(() => {
+          if (gate === undefined || !at.endsWith("/repo")) return fs.exists(at)
+          return Effect.andThen(
+            Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(gate)),
+            fs.exists(at),
+          )
+        }),
+    }),
+  }
+}
+
 const questionsOf = (rb: RootsSession, block = "clone") =>
   Effect.map(rb.events, (events) =>
     events.flatMap(({ event }) =>
@@ -125,6 +149,45 @@ describe("a run whose folder is already there", () => {
           expect(yield* questionsOf(rb)).toEqual([{ subject: folder, origin: "person" }, undefined])
         }),
       )
+  })
+
+  it("leaves nothing to cancel once it is refused, for a cancel sent while it still looks for the folder", async () => {
+    const looking = heldLook()
+    await withSession(
+      FRESH,
+      (rb) =>
+        Effect.gen(function* () {
+          yield* looking.hold
+          const running = yield* Effect.forkChild(rb.ask("clone", "use", `${rb.working}/repo`))
+          yield* looking.reached
+          const cancelling = yield* Effect.forkChild(rb.cancel("clone"))
+          yield* settle
+          yield* looking.answer
+          expect(yield* Fiber.join(running)).toEqual(gone)
+          expect(yield* Fiber.join(cancelling)).toBe("notRunning")
+        }),
+      { reach: looking.reach },
+    )
+  })
+
+  it("is reset by a reset sent while it still looks for the folder: nothing of it runs on", async () => {
+    const looking = heldLook()
+    await withSession(
+      FRESH,
+      (rb) =>
+        Effect.gen(function* () {
+          yield* looking.hold
+          const running = yield* Effect.forkChild(rb.ask("clone"))
+          yield* looking.reached
+          const resetting = yield* Effect.forkChild(rb.reset("clone"))
+          yield* settle
+          yield* looking.answer
+          expect((yield* Fiber.join(running))._tag).toBe("Started")
+          expect(yield* Fiber.join(resetting)).toBe("reset")
+          expect(statusOf(yield* rb.view("clone"))).toEqual({ _tag: "Idle" })
+        }),
+      { reach: looking.reach, cloning: Effect.never },
+    )
   })
 
   it("is left as it was when the person cancels: nothing runs, and a done block keeps its outputs", async () => {
@@ -613,6 +676,28 @@ describe("an agent and a folder already there", () => {
     )
   })
 
+  it("leaves no approval open when agent access is turned off while its run looks for the folder", async () => {
+    const looking = heldLook()
+    await withSession(
+      FRESH,
+      (rb, fs) =>
+        Effect.gen(function* () {
+          yield* fs.mkdir(`${rb.working}/repo`, { recursive: true }).pipe(Effect.orDie)
+          yield* asAgent(rb.confirm("clone"))
+          yield* looking.hold
+          const asking = yield* Effect.forkChild(Effect.exit(asAgent(rb.ask("clone", "use"))))
+          yield* looking.reached
+          yield* rb.changeSettings({ agentAccess: false })
+          yield* settle
+          yield* looking.answer
+          yield* Fiber.join(asking)
+          const { block } = yield* rb.wait("clone")
+          expect(asTask(block).approval).toBeUndefined()
+        }),
+      { confirmAgentRuns: true, reach: looking.reach },
+    )
+  })
+
   it("asks the person to approve its use in place of the question, saying so; approved, the run uses the folder", async () => {
     await withSession(
       FRESH,
@@ -647,6 +732,30 @@ describe("an agent and a folder already there", () => {
           expect(rb.seen.get("clone")?.answer).toEqual(Option.some("use"))
         }),
       { confirmAgentRuns: true },
+    )
+  })
+
+  it("leaves nothing to cancel once its approved run has ended, for a cancel sent as it was approved", async () => {
+    const looking = heldLook()
+    await withSession(
+      FRESH,
+      (rb) =>
+        Effect.gen(function* () {
+          yield* asAgent(rb.confirm("clone"))
+          const awaiting = yield* asAgent(rb.ask("clone"))
+          if (awaiting._tag !== "AwaitingApproval")
+            throw new Error(`Expected an approval: ${awaiting._tag}`)
+          yield* looking.hold
+          const approving = yield* Effect.forkChild(rb.resolve(awaiting.approval, true))
+          yield* looking.reached
+          const cancelling = yield* Effect.forkChild(rb.cancel("clone"))
+          yield* settle
+          yield* looking.answer
+          yield* Fiber.join(approving)
+          expect(yield* Fiber.join(cancelling)).toBe("notRunning")
+          expect(statusOf(yield* rb.view("clone"))).toEqual(done)
+        }),
+      { confirmAgentRuns: true, reach: looking.reach },
     )
   })
 

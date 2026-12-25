@@ -10277,6 +10277,19 @@ describe("a task that names the block for its git credential", () => {
     expect(callsOf("git").filter((method) => method === "env")).toHaveLength(2)
   })
 
+  it("gives the run the credential of a sign-in that a reload has moved", async () => {
+    await withCloud(RUNBOOK_TEXT, { git: git(Effect.succeed(gitEnv("ghp-SECRET"))) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("git", "SignedOut")
+        yield* rb.act("git", SSO)
+        yield* rb.until("git", "Ready")
+        yield* rb.reload(`<Run id="first" command="first" />\n\n${RUNBOOK_TEXT}`)
+        expect(yield* rb.run("clone")).toEqual(done)
+        expect(revealedCredential(URL, rb)?.token).toBe("ghp-SECRET")
+      }),
+    )
+  })
+
   it("gives none when the block's values for a run hold no git credential, or the task names no block", async () => {
     const outputsOnly: CredentialEnv = {
       ...gitEnv("ghp-SECRET"),

@@ -307,6 +307,18 @@ describe("a stop while a run's sign-in is checked", () => {
       }),
     ))
 
+  it("tells an agent that its run was stopped, though agent access went off before the stop", () =>
+    run(
+      ONE,
+      Effect.gen(function* () {
+        const { rb, running } = yield* checking("agent")
+        yield* Effect.flatMap(SettingsStore, (settings) => settings.change({ agentAccess: false }))
+        yield* settle
+        expect(yield* rb.cancel).toBe("cancelled")
+        expect(yield* Fiber.join(running)).toEqual(stopped("cancel"))
+      }),
+    ))
+
   it("never stops a run sent after a reset", () =>
     run(
       ONE,
@@ -539,6 +551,19 @@ describe("an agent's stop of a person's run whose sign-in is checked", () => {
           yield* rb.approve(approval)
           yield* settle
           expect([scriptStopped, (yield* rb.view).status._tag === "Running"]).toEqual([1, false])
+        }),
+        CONFIRMS,
+      ))
+
+    it(`withdraws its ${action} once the check refuses the run`, () =>
+      run(
+        ONE,
+        Effect.gen(function* () {
+          const { rb, running } = yield* asked(action)
+          statuses.set("t1", "needsSignIn")
+          yield* answer("t1")
+          expect((yield* Fiber.join(running))._tag).toBe("Refused")
+          expect((yield* rb.view).approval).toBeUndefined()
         }),
         CONFIRMS,
       ))

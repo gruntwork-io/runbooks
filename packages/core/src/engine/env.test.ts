@@ -18,6 +18,7 @@ import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { anyOf, holds, oneOf } from "../test-utils/holds.ts"
+import { settle } from "../test-utils/settle.ts"
 import { asTask } from "../test-utils/views.ts"
 import {
   baseEnvironment,
@@ -315,6 +316,33 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
     )
     expect(seen.stopped).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
     expect(seen.started).toBe(false)
+  })
+
+  it("runs with what its envFrom source had given as it started, though the source is reset while it waits for the read", async () => {
+    const live = entryPoint(Option.none())
+    const seen = await withEnvSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        processEnvironment: ENVIRONMENT,
+        liveEnvironment: live.liveEnvironment,
+        fileSystem: makeTestFileSystem({
+          [RUNBOOK]:
+            '<Run id="src" command="src" args={["ZONE=a"]} />\n\n<Fresh id="f" command="f" envFrom="src" />',
+        }),
+        spawner: makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("src")).toEqual(done)
+          yield* rb.start("f")
+          yield* Deferred.await(live.asked)
+          yield* rb.reset("src")
+          yield* Deferred.succeed(live.released, undefined)
+          return { ended: yield* rb.wait("f"), zone: rb.envOf("f")["ZONE"] }
+        }),
+    )
+    expect(seen).toEqual({ ended: done, zone: "a" })
   })
 
   it("runs at once with the PATH it has where the entry point reads none, as the CLI's", async () => {
@@ -982,6 +1010,57 @@ describe("a run's generated files", () => {
   it("are not copied from a run that failed, and the block lists none", async () => {
     const { result, files } = await withFiles(
       '<Script id="s" label="s" writesGenerated={[["main.tf", "resource"]]} ends={[1]} />',
+      (rb) =>
+        Effect.gen(function* () {
+          expect((yield* rb.run("s"))?._tag).toBe("Failed")
+          return {
+            generated: rb.inputOf("s")?.roots.generated ?? "",
+            view: yield* taskView(rb, "s"),
+          }
+        }),
+    )
+    expect(result.view.files).toBeUndefined()
+    expect(Object.keys(files).filter((file) => file.startsWith(result.generated))).toEqual([])
+  })
+
+  it("are gone from the run's own folder before its end is told: the block is Running until they are", async () => {
+    const files: Record<string, string> = {
+      [RUNBOOK]: '<Script id="s" label="s" writesGenerated={[["main.tf", "resource"]]} />',
+    }
+    const base = testFileSystem(files)
+    const removing = Deferred.makeUnsafe<void>()
+    const removed = Deferred.makeUnsafe<void>()
+    const seen = await withEnvSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        processEnvironment: {},
+        fileSystem: Layer.succeed(FileSystem, {
+          ...base,
+          rm: (path, options) =>
+            Effect.andThen(
+              Effect.andThen(Deferred.succeed(removing, undefined), Deferred.await(removed)),
+              base.rm(path, options),
+            ),
+        }),
+        spawner: makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.start("s")
+          yield* Deferred.await(removing)
+          yield* settle
+          const during = yield* rb.status("s")
+          yield* Deferred.succeed(removed, undefined)
+          return { during, ended: yield* rb.wait("s") }
+        }).pipe(Effect.ensuring(Deferred.succeed(removed, undefined))),
+    )
+    expect(seen).toEqual({ during: { _tag: "Running" }, ended: done })
+  })
+
+  it("are not copied from a run whose $RUNBOOK_OUTPUT can't be read, and the block lists none", async () => {
+    const { result, files } = await withFiles(
+      '<Script id="s" label="s" writesOutput={["no line"]} writesGenerated={[["main.tf", "resource"]]} />',
       (rb) =>
         Effect.gen(function* () {
           expect((yield* rb.run("s"))?._tag).toBe("Failed")
