@@ -84,6 +84,9 @@ const isolated = (home: string) => ({
   GIT_CONFIG_NOSYSTEM: "1",
   BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   RUNBOOKS_FAKE_CREDENTIALS: "1",
+  // The scripts of command/close and command/trap run this long, for tests that stop them: none here does.
+  CLOSE_RUNS_FOR: "0",
+  CLEANUP_RUNS_FOR: "0",
 })
 
 describe("step 3's fixtures", () => {
