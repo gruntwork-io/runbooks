@@ -178,7 +178,7 @@ describe("a dialog opened from the Header menu", () => {
     },
   )
 
-  // Open from URL's field prevents every Enter itself, so its row could not fail.
+  // Open from URL's empty field cancels Enter and opens nothing, so its row could not fail.
   it.each(DIALOGS.filter(([, dialog]) => dialog !== "Open from URL"))(
     "from %s, is not acted in by the key that chose it, held down",
     async (item, dialog) => {
