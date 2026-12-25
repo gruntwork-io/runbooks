@@ -18,6 +18,9 @@ export const RUN_LENGTH = 8
 const PLAIN_TOKEN = "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ"
 const SYMBOL_TOKEN = "Kx7/q+Zp=W9mR3tY2vLb8NcD4hQ"
 
+/** Twelve characters that repeat after three, so two occurrences can share nine. */
+const REPEATING_TOKEN = "Kx7".repeat(4)
+
 const SPLIT_AFTER = 13
 
 const splitBy = (token: string, separator: string): string =>
@@ -61,6 +64,12 @@ const base64 = btoa(SYMBOL_TOKEN)
 
 const HIDDEN: ReadonlyArray<Hidden> = [
   inSentence("whole", "written whole", PLAIN_TOKEN, PLAIN_TOKEN),
+  inSentence(
+    "overlapping",
+    "written again from inside itself",
+    REPEATING_TOKEN,
+    `${REPEATING_TOKEN}${REPEATING_TOKEN.slice(0, 9)}`,
+  ),
   inSentence(
     "crlf",
     "split by a carriage return and a line feed",

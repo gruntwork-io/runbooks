@@ -62,7 +62,7 @@ export const SPLITTING_RUN = new RegExp(
 type Span = readonly [start: number, end: number]
 
 const literal = (secret: string): RegExp =>
-  new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu")
+  new RegExp(`(?=(${secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}))`, "giu")
 
 function secretSpans(text: string, parts: ReadonlyArray<Patterns>, valuesOnly: boolean): Span[] {
   const spans: Span[] = []
@@ -71,8 +71,8 @@ function secretSpans(text: string, parts: ReadonlyArray<Patterns>, valuesOnly: b
   for (const { secrets, whole } of parts) {
     for (const { text: secret, pattern } of secrets) {
       for (const found of text.matchAll(pattern))
-        spans.push([found.index, found.index + found[0].length])
-      for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length))
+        spans.push([found.index, found.index + (found[1] ?? "").length])
+      for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + 1))
         spans.push([at, at + secret.length])
     }
     if (start < end && whole.has(text.slice(start, end).toLowerCase())) spans.push([start, end])

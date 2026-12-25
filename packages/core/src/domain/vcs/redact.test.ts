@@ -393,6 +393,11 @@ describe("redactSecrets: a value that is not found as it is written", () => {
     expect(redactSecrets("x  abcdefgh  y", [padded])).toBe("x[REDACTED]y")
   })
 
+  it("masks each copy of a value that starts and ends in half of a surrogate pair, where the copies overlap", () => {
+    const value = "\ude00\ud83d".repeat(6)
+    expect(redactSecrets("\u{1F600}".repeat(8), [value])).toBe("\ud83d[REDACTED]\ude00")
+  })
+
   it("masks a value of astral characters whatever its case", () => {
     const value = "\u{10400}\u{10401}\u{10402}\u{10403}\u{10404}"
     const lower = "\u{10428}\u{10429}\u{1042A}\u{1042B}\u{1042C}"
