@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test"
-import { execFileSync, spawn } from "node:child_process"
+import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import * as http from "node:http"
@@ -100,6 +100,12 @@ describe("where git sends a login as Runbooks runs it (real git over http)", () 
   const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: "0" })
   const plain = (cwd: string, args: string[]) =>
     execFileSync("git", args, { cwd, env: gitEnv(), stdio: "pipe" }).toString()
+  /** The servers answer from this process, so a git that reaches one can't hold it up. */
+  const plainAsync = (cwd: string, args: string[]) =>
+    new Promise<boolean>((resolve) => {
+      execFile("git", args, { cwd, env: gitEnv() }, (error) => resolve(error === null))
+    })
+
   const run = <A>(op: (git: GitClientShape) => Effect.Effect<A, unknown>) =>
     Effect.runPromise(Effect.flatMap(GitClient, op).pipe(Effect.provide(client), Effect.result))
 
@@ -358,6 +364,123 @@ describe("where git sends a login as Runbooks runs it (real git over http)", () 
     })
   })
 
+  describe("in a checkout whose own config says where requests go", () => {
+    let elsewhere: string
+    const URL_PUSHED = "https://git.example.invalid/r.git"
+
+    beforeEach(async () => {
+      elsewhere = await proxyTo("proxy", await serve("elsewhere", wantsToken, true))
+      const helper = path.join(tmp, "user-helper")
+      fs.writeFileSync(helper, "#!/bin/sh\necho username=user\necho password=own\n", {
+        mode: 0o755,
+      })
+      fs.appendFileSync(globalConfig, `[credential]\n\thelper = ${helper}\n`)
+    })
+
+    const included = () => {
+      const file = path.join(tmp, "included")
+      fs.writeFileSync(file, `[http]\n\tproxy = ${elsewhere}\n\tsslVerify = false\n`)
+      return file
+    }
+
+    it.each<readonly [string, string, () => ReadonlyArray<readonly [string, string]>]>([
+      [
+        "http.*",
+        "proxy under [http], sslverify under [http]",
+        () => [
+          ["http.proxy", elsewhere],
+          ["http.sslVerify", "false"],
+        ],
+      ],
+      [
+        "http.<url>.* and remote.<name>.proxy",
+        "proxy under [remote], sslverify under [http]",
+        () => [
+          ["http.https://git.example.invalid/r.git.sslVerify", "false"],
+          ["remote.origin.proxy", elsewhere],
+        ],
+      ],
+      [
+        "a file include.path names",
+        "proxy under [http], sslverify under [http]",
+        () => [["include.path", included()]],
+      ],
+      [
+        "a file includeIf names",
+        "proxy under [http], sslverify under [http]",
+        () => [["includeIf.onbranch:work-*.path", included()]],
+      ],
+    ])(
+      "stops a push before any request, and names the settings: %s",
+      async (_in, names, config) => {
+        const at = checkoutOf(URL_PUSHED)
+        for (const [key, value] of config()) plain(at, ["config", key, value])
+        await plainAsync(at, ["push", "origin", "HEAD"])
+        expect(what()).toEqual(["elsewhere: another login", "elsewhere: no login", "proxy"])
+
+        seen = []
+        for (const withToken of [true, false])
+          expect(await push(at, URL_PUSHED, withToken)).toMatchObject({
+            failure: {
+              stderr: expect.stringContaining(` sets ${names}, `),
+              stoppedByRunbooks: true,
+            },
+          })
+        expect(seen).toEqual([])
+      },
+    )
+
+    it("reaches no server through a remote's helper either", async () => {
+      const at = checkoutOf(`https::${URL_PUSHED}`)
+      plain(at, ["config", "include.path", included()])
+      await plainAsync(at, ["push", "origin", "HEAD"])
+      expect(what()).toContain("proxy")
+
+      seen = []
+      expect(await push(at, URL_PUSHED, false)).toMatchObject({
+        failure: { stderr: expect.stringContaining("transport 'https' not allowed") },
+      })
+      expect(seen).toEqual([])
+    })
+
+    it("fetches nothing a partial clone lacks as it reads it, and says which transport it left out", async () => {
+      const origin = `${await serve("origin", () => false)}/r.git`
+      const partial = async () => {
+        const at = path.join(tmp, `partial-${(made += 1)}`)
+        expect(
+          await plainAsync(tmp, ["clone", "-q", "--no-checkout", "--filter=blob:none", origin, at]),
+        ).toBe(true)
+        plain(at, ["read-tree", "HEAD"])
+        fs.writeFileSync(path.join(at, "a.txt"), "changed\n")
+        seen = []
+        return at
+      }
+      const own = await partial()
+      expect((await run((git) => git.diff(own)))._tag).toBe("Success")
+      expect(what()).toEqual(["origin: no login"])
+
+      const control = await partial()
+      plain(control, ["config", "remote.origin.url", URL_PUSHED])
+      plain(control, ["config", "include.path", included()])
+      await plainAsync(control, ["diff"])
+      expect(what()).toEqual(["elsewhere: another login", "elsewhere: no login", "proxy"])
+
+      seen = []
+      process.env.GIT_ALLOW_PROTOCOL = "file:https"
+      for (const allowed of ["set", "unset"]) {
+        if (allowed === "unset") delete process.env.GIT_ALLOW_PROTOCOL
+        expect(await run((git) => git.diff(control))).toMatchObject({
+          failure: {
+            stderr: expect.stringMatching(
+              /transport 'https' not allowed[^]*\nRunbooks lets git fetch nothing over https here/,
+            ),
+          },
+        })
+      }
+      expect(seen).toEqual([])
+    })
+  })
+
   it("clones with the token, guarded, and by the user's insteadOf where git can't read the folder it starts in, and gives none where it can't read the user's config either", async () => {
     const other = await serve("other", () => false)
     const host = await serve("host", (sent, req, res) => {
@@ -428,6 +551,22 @@ describe("where git sends a login as Runbooks runs it (real git over http)", () 
     expect(what()).toEqual(["host: an empty login", "host: no login", "host: the token"])
   })
 
+  it("pushes from a checkout whose own config leads no request elsewhere, with the token in place of a header or login it holds", async () => {
+    const origin = await serve("origin", wantsToken)
+    const at = checkoutOf(`${origin.replace("http://", "http://old:login@")}/r.git`)
+    for (const [key, value] of [
+      ["http.version", "HTTP/1.1"],
+      ["http.postBuffer", "1048576"],
+      ["http.proxy", ""],
+      [`http.${origin}/.extraHeader`, "AUTHORIZATION: basic b2xk"],
+      [`http.${origin}/r.git.extraHeader`, "AUTHORIZATION: basic b2xk"],
+    ] as const)
+      plain(at, ["config", key, value])
+    expect((await push(at, `${origin}/r.git`))._tag).toBe("Success")
+    expect(what()).toContain("origin: the token")
+    expect(what()).not.toContain("origin: another login")
+  })
+
   it("sends the token, not the login the user's own insteadOf or pushInsteadOf puts in the address", async () => {
     const origin = await serve("origin", wantsToken)
     const url = `${origin}/r.git`
@@ -438,6 +577,19 @@ describe("where git sends a login as Runbooks runs it (real git over http)", () 
     }
     expect(what()).toContain("origin: the token")
     expect(what()).not.toContain("origin: another login")
+  })
+
+  it("pushes a branch to the one of its name, whatever remote.origin.push the checkout's config sets", async () => {
+    const at = checkoutOf(`${await serve("origin", wantsToken)}/r.git`)
+    const branch = plain(at, ["branch", "--show-current"]).trim()
+    plain(at, ["config", "remote.origin.push", `refs/heads/${branch}:refs/heads/main`])
+    const url = plain(at, ["remote", "get-url", "origin"]).trim()
+    expect((await push(at, url))._tag).toBe("Success")
+
+    const bare = path.join(served, "r.git")
+    expect(plain(bare, ["rev-parse", branch])).toBe(plain(at, ["rev-parse", "HEAD"]))
+    expect(plain(bare, ["rev-parse", "main"])).toBe(plain(at, ["rev-parse", "HEAD~1"]))
+    expect(plain(at, ["rev-parse", "--abbrev-ref", "@{upstream}"]).trim()).toBe(`origin/${branch}`)
   })
 
   it("gives the token to no other host that a host of plain files names for its objects, whatever the user's followRedirects", async () => {

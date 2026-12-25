@@ -8,6 +8,7 @@ import {
   gitSpawnEnv,
   MAX_GITLINK_DEPTH,
   MAX_GITLINKS,
+  requestSettings,
   tokenGuards,
 } from "./env.ts"
 import { mayHaveNetrc } from "./gitCliClient.ts"
@@ -153,6 +154,76 @@ describe("mayHaveNetrc", () => {
   })
 })
 
+describe("requestSettings", () => {
+  const steering = (key: string, value = "x", scope = "local") =>
+    requestSettings([{ scope, key, value }])
+
+  it.each([
+    "http.cookiefile",
+    "http.curloptresolve",
+    "http.followredirects",
+    "http.proactiveauth",
+    "http.proxy",
+    "http.proxysslcainfo",
+    "http.savecookies",
+    "http.sslbackend",
+    "http.sslcainfo",
+    "http.sslcapath",
+    "http.sslcert",
+    "http.sslverify",
+    "http.some-name-a-later-git-adds",
+  ])(
+    "names %s of the repository's own config, for one address too, and never the user's",
+    (key) => {
+      expect(steering(key)).toEqual([key])
+      expect(steering(key, "x", "worktree")).toEqual([key])
+      expect(steering(key.replace("http.", "http.https://Host.example/a.b."))).toEqual([
+        key.replace("http.", "http.<url>."),
+      ])
+      for (const scope of ["system", "global", "command"])
+        expect(steering(key, "x", scope)).toEqual([])
+    },
+  )
+
+  it("names a remote's proxy, and each setting once, as it is and not where it leads", () => {
+    const set = (key: string, value: string) => ({ scope: "local", key, value })
+    expect(
+      requestSettings([
+        set("remote.origin.proxy", "http://me:secret@proxy.example"),
+        set("remote.a.b.proxyauthmethod", "basic"),
+        set("http.https://a.example.sslverify", "false"),
+        set("http.https://b.example.sslverify", "0"),
+      ]),
+    ).toEqual(["remote.<name>.proxy", "remote.<name>.proxyauthmethod", "http.<url>.sslverify"])
+  })
+
+  it.each([
+    ["http.version", "HTTP/1.1"],
+    ["http.postbuffer", "524288000"],
+    ["http.lowspeedtime", "60"],
+    ["http.https://github.com/.extraheader", "AUTHORIZATION: basic eDp5"],
+    ["http.extraheader", ""],
+    ["http.proxy", ""],
+    ["remote.origin.proxy", ""],
+    ["remote.origin.url", "https://github.com/acme/infra"],
+  ])("leaves out %s=%s, which leads no request elsewhere", (key, value) => {
+    expect(steering(key, value)).toEqual([])
+  })
+
+  it("names a setting whose value holds a line break, as a header could follow it", () => {
+    for (const lineBreak of ["\r\n", "\n", "\r"])
+      expect(steering("http.useragent", `git/2${lineBreak}Host: other.example`)).toEqual([
+        "http.useragent",
+      ])
+    expect(steering("http.useragent", "git/2")).toEqual([])
+  })
+
+  it("names an extraHeader that is more than one Authorization header", () => {
+    for (const value of ["Host: other.example", "Authorization: basic eDp5\r\nHost: other.example"])
+      expect(steering("http.extraheader", value)).toEqual(["http.extraheader"])
+  })
+})
+
 describe("GitClient.environmentIn", () => {
   it("points git at no hooks when the user's config names none", async () => {
     expect((await overridesFor([])).overrides).toEqual([["core.hooksPath", "/dev/null"]])
@@ -288,6 +359,9 @@ describe("GitClient.environmentIn", () => {
         [`hook.${name}.event`, ""],
         ["credential.helper", ""],
       ])
+      expect(
+        requestSettings([{ scope: "local", key: `http.${name}.proxy`, value: "http://a.example" }]),
+      ).toEqual(["http.<url>.proxy"])
     }
   })
 
@@ -345,11 +419,16 @@ describe("GitClient.environmentIn", () => {
       }
     }
     const FILE = "protocol.file.allow=never"
+    const HTTP = ["http", "https", "ftp", "ftps"].map((name) => `protocol.${name}.allow=never`)
 
     it.each(["extensions.partialclone", "remote.a.promisor", "remote.a.partialclonefilter"])(
-      "fetches nothing from this machine for a partial clone: %s",
+      "fetches nothing from this machine for a partial clone, nor over http where its config steers: %s",
       async (key) => {
-        expect((await heldFor([["local", key, "true"]])).held).toEqual([FILE])
+        const partial = ["local", key, "true"] as const
+        const steers = ["worktree", "http.proxy", "http://127.0.0.1:1"] as const
+        expect((await heldFor([partial])).held).toEqual([FILE])
+        expect((await heldFor([partial, steers])).held).toEqual([FILE, ...HTTP])
+        expect((await heldFor([steers])).held).toEqual(HTTP)
         expect((await heldFor([["local", "remote.a.url", "/repo"]])).held).toEqual([])
       },
     )

@@ -2376,7 +2376,7 @@ describe("a clone", () => {
       "-u",
       "--",
       "origin",
-      "main",
+      "refs/heads/main:refs/heads/main",
     ])
     expect(push?.args.join(" ")).not.toContain(TOKEN)
     expect(loginFor(push?.env ?? {}, REPO_URL)).toBe(`x-access-token:${TOKEN}`)

@@ -52,6 +52,7 @@ import { Environment, type EnvironmentShape } from "../../services/Environment.t
 import { FileSystem, type FileSystemShape, temporaryFolder } from "../../services/FileSystem.ts"
 import { GitError, type OutputTooLarge, SpawnError } from "../../errors/index.ts"
 import {
+  isHttpRemoteUrl,
   sameHttpOrigin,
   stripUrlCredentials,
   withGitConfig,
@@ -79,6 +80,7 @@ import {
   parseConfigList,
   pastMaxGitlinks,
   repoCommandOverrides,
+  requestSettings,
   stopped,
   stoppedReading,
   tokenGuards,
@@ -720,6 +722,16 @@ const watchSize = (deps: Deps, dest: string): Effect.Effect<never, GitError> =>
 const stoppedListing = (why: string) =>
   new GitError({ command: "git ls-remote", stderr: why, exitCode: 1, stoppedByRunbooks: true })
 
+const steeredText = (settings: ReadonlyArray<string>) => {
+  const written = new Set(
+    settings.map((key) => {
+      const section = key.slice(0, key.indexOf("."))
+      return `${key.slice(key.lastIndexOf(".") + 1)} under [${section}]`
+    }),
+  )
+  return `Runbooks stopped the push: the checkout's own git config sets ${[...written].join(", ")}, which can lead your login to another server. Look in the checkout's .git/config and in each file it includes. If you set it, move it to your own git config (git config --global), then try again. If you didn't, delete it there.`
+}
+
 const withToken = (
   deps: Deps,
   env: GitEnvironment,
@@ -893,18 +905,26 @@ function makeGitClient(deps: Deps): GitClientShape {
         if (options?.setUpstream) {
           args.push("-u")
         }
-        args.push("--", remote, branch)
+        args.push("--", remote, `refs/heads/${branch}:refs/heads/${branch}`)
         const { env: held, entries } = yield* inRepo(deps, repoPath, heldConfigIn)
+        const steering = requestSettings(entries)
         const env = withTransportsHeld(held, entries)
 
         const auth = options?.auth
-        if (auth !== undefined && auth.token !== "") {
+        if (steering.length > 0 || (auth !== undefined && auth.token !== "")) {
           const pushUrls = (yield* runGit(
             deps,
             ["remote", "get-url", "--push", "--all", remote],
             repoPath,
           )).filter((url) => url !== "")
-          if (pushUrls.length > 0 && pushUrls.every((url) => sameHttpOrigin(url, auth.url))) {
+          if (steering.length > 0 && pushUrls.some(isHttpRemoteUrl))
+            return yield* stopped("git push", steeredText(steering))
+          if (
+            auth !== undefined &&
+            auth.token !== "" &&
+            pushUrls.length > 0 &&
+            pushUrls.every((url) => sameHttpOrigin(url, auth.url))
+          ) {
             const authEnv = yield* withToken(
               deps,
               env,

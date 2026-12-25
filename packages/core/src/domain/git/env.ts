@@ -237,6 +237,46 @@ export const repoCommandOverrides = (
   return overrides
 }
 
+/** The http.* names that lead no request elsewhere and add nothing to what git trusts, whatever their value. A name a later git adds steers until it is listed. */
+const HARMLESS_HTTP: ReadonlySet<string> = new Set([
+  "keepalivecount",
+  "keepaliveidle",
+  "keepaliveinterval",
+  "lowspeedlimit",
+  "lowspeedtime",
+  "maxrequests",
+  "maxretries",
+  "maxretrytime",
+  "minsessions",
+  "noepsv",
+  "postbuffer",
+  "retryafter",
+  "retrystatuscodes",
+  "useragent",
+  "version",
+])
+
+const steersHttp = (name: string, value: string): boolean => {
+  if (/[\r\n]/.test(value)) return true
+  if (name === "extraheader") return !/^(?:authorization:.*)?$/i.test(value)
+  return name === "proxy" ? value !== "" : !HARMLESS_HTTP.has(name)
+}
+
+const requestSetting = ({ key, value }: ScopedConfigEntry): ReadonlyArray<string> => {
+  const [, section, within, name = ""] = /^(http|remote)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? []
+  if (section === "http" && steersHttp(name, value))
+    return [within === undefined ? key : `http.<url>.${name}`]
+  if (section === "remote" && name.startsWith("proxy") && value !== "")
+    return [`remote.<name>.${name}`]
+  return []
+}
+
+export const requestSettings = (
+  entries: ReadonlyArray<ScopedConfigEntry>,
+): ReadonlyArray<string> => [
+  ...new Set(entries.filter(({ scope }) => REPO_SCOPES.has(scope)).flatMap(requestSetting)),
+]
+
 const tokenGuard = (name: string, value: string): string | undefined => {
   switch (name) {
     case "proactiveauth":
@@ -272,7 +312,11 @@ export const withTransportsHeld = (
   const names = (pattern: RegExp) =>
     entries.some(({ key, scope }) => REPO_SCOPES.has(scope) && pattern.test(key))
   const partial = names(LAZY_FETCH)
-  const held = [...(partial ? ["file"] : []), ...(partial && names(UPLOAD_PACK) ? ["ssh"] : [])]
+  const held = [
+    ...(partial ? ["file"] : []),
+    ...(partial && names(UPLOAD_PACK) ? ["ssh"] : []),
+    ...(requestSettings(entries).length > 0 ? ["http", "https", "ftp", "ftps"] : []),
+  ]
   if (held.length === 0) return env
   const { GIT_ALLOW_PROTOCOL: allowed } = env
   return withGitConfig(
