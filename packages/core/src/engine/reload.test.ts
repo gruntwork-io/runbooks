@@ -1686,6 +1686,12 @@ describe("reloading a session's runbook", () => {
           held: refused,
         })
         expect((yield* rb.document).hash).toBe(rb.view.trust.hash)
+        expect(yield* reread(rb.view.session)).toEqual(refused)
+        expect((yield* rb.session).reloadHeld).toEqual(refused)
+        yield* rb.write(RUNBOOK, `${BEFORE}\n\n<Nope />`)
+        const other = { _tag: "Invalid", errors: [{ code: "unknownBlock" }] }
+        expect(yield* reread(rb.view.session)).toMatchObject(other)
+        expect((yield* rb.session).reloadHeld).toMatchObject(other)
         expect(yield* rb.save(BEFORE)).toEqual({ _tag: "Unchanged" })
         expect((yield* rb.session).reloadHeld).toBeUndefined()
       }),

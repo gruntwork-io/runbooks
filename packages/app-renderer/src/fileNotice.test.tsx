@@ -339,6 +339,7 @@ describe("the × of the notice", () => {
   it("hides a reload that waits for a step until the step ends, through each save, and then says what is true", () => {
     const { becomes } = show({ runbookOnDisk: changed(1), reloadHeld: running("deploy", "other") })
     dismiss()
+    expect(region()).toBeNull()
     becomes({ runbookOnDisk: changed(2), reloadHeld: running("deploy") })
     expect(region()).toBeNull()
     becomes({ runbookOnDisk: changed(2) })

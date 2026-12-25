@@ -32,6 +32,7 @@ import { stringsIn } from "../credential/plugin.ts"
 import { isOwnerOnly, OWNER_ONLY_FILE_MODE, prepareStateDir } from "../credential/stateDir.ts"
 import { MIN_SECRET_LENGTH } from "../domain/vcs/redact.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
+import { endingShortWaitsOnly } from "./shortWaitsClock.ts"
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -963,8 +964,10 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
       const result = await withProvider("offline", (provider) =>
         Effect.gen(function* () {
           yield* provider.describe
+          const clock = yield* Clock.clockWith(Effect.succeed)
           const ended = yield* Stream.runDrain(signInWith(provider, scenarios.waitingSignIn)).pipe(
             Effect.result,
+            Effect.provideService(Clock.Clock, endingShortWaitsOnly(clock)),
             Effect.timeoutOption(giveUpAfter),
           )
           return {

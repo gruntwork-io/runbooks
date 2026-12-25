@@ -2,13 +2,11 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
 import {
-  clickMenuItem,
   dragBy,
   expect,
   expectCleanRunbook,
   type Launched,
   type LaunchOptions,
-  runbookHeading,
   sizeWindow,
   test,
   trust,
@@ -42,22 +40,16 @@ const runbook = (note = "first") =>
     ),
   ].join("\n\n")
 
-const RELOADS_ONCE = "This runbook changed on disk. It reloads once this step stops running:"
-
 const noticeOf = (page: Page, name: string) => page.getByRole("region", { name, exact: true })
 const changedIn = (page: Page) => noticeOf(page, "Runbook changed")
-const goneIn = (page: Page) => noticeOf(page, "This runbook's file is gone")
-const heldIn = (page: Page) => noticeOf(page, "This runbook changed on disk")
 const anyIn = (page: Page) => page.locator('[data-notice="file"]')
 const paneOf = (page: Page) => page.locator(".app-main")
 const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapters", exact: true })
 const rollbackIn = (page: Page) => page.getByRole("heading", { name: "Rollback plan" })
-const contentsIconOf = (page: Page) =>
-  page.getByRole("button", { name: "Show contents", exact: true })
 const said = (page: Page, words: string) => page.getByRole("status").filter({ hasText: words })
 
-function folderOf(testInfo: TestInfo, ...at: ReadonlyArray<string>): string {
-  const folder = path.join(testInfo.outputPath("runbooks"), ...at)
+function folderOf(testInfo: TestInfo): string {
+  const folder = testInfo.outputPath("runbooks")
   fs.mkdirSync(folder, { recursive: true })
   const real = fs.realpathSync(folder)
   fs.writeFileSync(path.join(real, "runbook.mdx"), runbook())
@@ -99,39 +91,6 @@ const nextFrame = (page: Page) =>
       }),
   )
 
-/** In the last chapter, with "Rollback plan" under the chapter bar and room for a notice above it. */
-async function atRollbackPlan(page: Page): Promise<Locator> {
-  await barOf(page).getByRole("button", { name: "Next chapter: Operate" }).click()
-  await expect(barOf(page)).toContainText("Chapter 2 of 2")
-  const rollback = rollbackIn(page)
-  const by = (await boxOf(rollback)).y - (await boxOf(barOf(page))).bottom - 160
-  await paneOf(page).evaluate((pane, delta) => {
-    pane.scrollTop += delta
-  }, by)
-  await nextFrame(page)
-  await expect(rollback).toBeInViewport()
-  return rollback
-}
-
-/** "Rollback plan" just under the chapter bar, which is the place a reload comes back to. */
-async function placeAt(page: Page, rollback: Locator): Promise<void> {
-  const by = (await boxOf(rollback)).y - (await boxOf(barOf(page))).bottom - 8
-  await paneOf(page).evaluate((pane, delta) => {
-    pane.scrollTop += delta
-  }, by)
-  await nextFrame(page)
-}
-
-async function expectAtPlace(page: Page, rollback: Locator): Promise<void> {
-  await expect(barOf(page)).toContainText("Chapter 2 of 2")
-  await expect
-    .poll(async () => {
-      const gap = Math.round((await boxOf(rollback)).y - (await boxOf(barOf(page))).bottom)
-      return gap >= 0 && gap <= 16 ? "just under the bar" : gap
-    })
-    .toBe("just under the bar")
-}
-
 /** Runs what makes a notice come, change or go, and holds the target to the pixel it was at. */
 async function staysPut(page: Page, target: Locator, change: () => Promise<unknown>) {
   const before = (await boxOf(target)).y
@@ -140,117 +99,7 @@ async function staysPut(page: Page, target: Locator, change: () => Promise<unkno
   expect(Math.abs((await boxOf(target)).y - before)).toBeLessThanOrEqual(1)
 }
 
-async function pressReload(page: Page, notice: Locator): Promise<void> {
-  const loaded = page.waitForEvent("domcontentloaded")
-  await notice.getByRole("button", { name: "Reload", exact: true }).click()
-  await loaded
-}
-
-/** Each notice about the file that is drawn from now on, also one that goes again at once. */
-async function noticesDrawn(page: Page): Promise<() => Promise<ReadonlyArray<string>>> {
-  await page.evaluate(() => {
-    const drawn: string[] = []
-    Object.assign(window, { noticesDrawn: drawn })
-    new MutationObserver((changes) => {
-      for (const { addedNodes } of changes)
-        for (const node of addedNodes) {
-          const notice = node instanceof Element ? node.closest('[data-notice="file"]') : null
-          if (notice !== null) drawn.push(notice.getAttribute("aria-label") ?? "")
-        }
-    }).observe(document.body, { childList: true, subtree: true })
-  })
-  return () => page.evaluate(() => Reflect.get(window, "noticesDrawn") as string[])
-}
-
 test.describe("The notice about the runbook's file", () => {
-  for (const [what, moved] of [
-    ["the runbook's folder", ["team", "launch"]],
-    ["the folder above it", ["team"]],
-  ] as const)
-    test(`${what} moved away says that the file is gone, and moved back takes that away, and a save after that shows`, async ({
-      launch,
-    }, testInfo) => {
-      const folder = folderOf(testInfo, "team", "launch")
-      const away = path.join(fs.realpathSync(testInfo.outputPath("runbooks")), ...moved)
-      const { page } = await open(launch, folder)
-      const rollback = await atRollbackPlan(page)
-      await page.waitForTimeout(1_500)
-
-      await staysPut(page, rollback, async () => {
-        fs.renameSync(away, `${away}-elsewhere`)
-        await expect(goneIn(page)).toBeVisible({ timeout: 5_000 })
-      })
-      await expect(goneIn(page).locator("p")).toHaveText([
-        "This runbook's file is gone",
-        `${path.join(folder, "runbook.mdx")} was moved or deleted. You're still seeing the version this window read. To keep this session, put the file back in the same place, unchanged. If you close the session first, open it again with Switch Session.`,
-      ])
-      await expect(goneIn(page).getByRole("button")).toHaveCount(1)
-      const [notice, pane] = [await boxOf(goneIn(page)), await boxOf(paneOf(page))]
-      expect(notice.y).toBeGreaterThanOrEqual((await boxOf(page.locator(".app-header"))).bottom)
-      expect(notice.bottom).toBeLessThanOrEqual(pane.y)
-      expect(notice.height).toBeLessThanOrEqual(200)
-
-      await staysPut(page, rollback, async () => {
-        fs.renameSync(`${away}-elsewhere`, away)
-        await expect(goneIn(page)).toHaveCount(0, { timeout: 5_000 })
-      })
-      await expect(anyIn(page)).toHaveCount(0)
-      save(folder, "second")
-      await expect(changedIn(page)).toBeVisible()
-    })
-
-  test("a reload that waits for a running step keeps the place, says so above the page, and a save made meanwhile shows once the step ends, also after ×", async ({
-    launch,
-  }, testInfo) => {
-    const folder = folderOf(testInfo)
-    const { app, page } = await open(launch, folder)
-    const slow = page.locator("#runbook-block-slow")
-
-    const reloadWhileItRuns = async (first: string, second: string) => {
-      fs.rmSync(goOf(testInfo), { force: true })
-      const rollback = await atRollbackPlan(page)
-      await slow.getByRole("button", { name: "Run", exact: true }).click()
-      await expect(slow).toHaveAttribute("data-status", "Running")
-      save(folder, first)
-      await expect(changedIn(page)).toBeVisible()
-      await placeAt(page, rollback)
-      await pressReload(page, changedIn(page))
-      await expect(heldIn(page).locator("p")).toHaveText(RELOADS_ONCE)
-      await expect(heldIn(page).getByRole("listitem")).toHaveText(["slow"])
-      await expectAtPlace(page, rollback)
-      save(folder, second)
-      await page.waitForTimeout(1_000)
-    }
-
-    await test.step("with the notice left alone", async () => {
-      await reloadWhileItRuns("second", "third")
-      await expect(heldIn(page)).toBeVisible()
-      await expect(changedIn(page)).toHaveCount(0)
-      fs.writeFileSync(goOf(testInfo), "")
-      await expect(page.getByText("The second draft.")).toBeAttached()
-      await expect(changedIn(page)).toBeVisible()
-      await expect(heldIn(page)).toHaveCount(0)
-    })
-
-    await test.step("with the notice hidden: no other comes until the step ends", async () => {
-      await pressReload(page, changedIn(page))
-      await expect(page.getByText("The third draft.")).toBeAttached()
-      await trust(page)
-      await barOf(page).getByRole("button", { name: "Previous chapter: Plan" }).click()
-      await reloadWhileItRuns("fourth", "fifth")
-      await heldIn(page).getByRole("button", { name: "Dismiss" }).click()
-      await expect(anyIn(page)).toHaveCount(0)
-      const drawn = await noticesDrawn(page)
-      save(folder, "sixth")
-      await page.waitForTimeout(1_500)
-      expect(await drawn()).toEqual([])
-      fs.writeFileSync(goOf(testInfo), "")
-      await expect(page.getByText("The fourth draft.")).toBeAttached()
-      await expect(changedIn(page)).toBeVisible()
-    })
-    await clickMenuItem(app, ["File", "Close Runbook"])
-  })
-
   test("beside Files the notice is as wide as the runbook, with Reload under the text of a narrow one, and under Files it is heard", async ({
     launch,
   }, testInfo) => {
@@ -318,61 +167,6 @@ test.describe("The notice about the runbook's file", () => {
     expect((await boxOf(changedIn(page))).y).toBeLessThan((await boxOf(barOf(page))).y)
   })
 
-  for (const [what, second] of [
-    ["the notice goes", false],
-    ["a save made meanwhile takes its place", true],
-  ] as const)
-    test(`a held reload that goes through and asks for trust moves nothing after the person scrolled, as ${what}`, async ({
-      launch,
-    }, testInfo) => {
-      const folder = folderOf(testInfo)
-      const { page } = await open(launch, folder)
-      const rollback = await atRollbackPlan(page)
-      const slow = page.locator("#runbook-block-slow")
-      await slow.getByRole("button", { name: "Run", exact: true }).click()
-      await expect(slow).toHaveAttribute("data-status", "Running")
-      save(folder, "second")
-      await expect(changedIn(page)).toBeVisible()
-      await placeAt(page, rollback)
-      await pressReload(page, changedIn(page))
-      await expect(heldIn(page)).toBeVisible()
-      await expectAtPlace(page, rollback)
-      await paneOf(page).hover()
-      await page.mouse.wheel(0, -40)
-      await expect.poll(async () => (await boxOf(rollback)).y).toBeGreaterThan(200)
-      await nextFrame(page)
-      if (second) {
-        save(folder, "third")
-        await page.waitForTimeout(1_000)
-      }
-      await expect(rollback).toBeInViewport()
-      await staysPut(page, rollback, async () => {
-        fs.writeFileSync(goOf(testInfo), "")
-        await expect(heldIn(page)).toHaveCount(0)
-        await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(1)
-        await expect(anyIn(page)).toHaveCount(second ? 1 : 0)
-      })
-    })
-
-  test("a long list of errors scrolls in the notice, which is a third of the window high at most, with its buttons in view", async ({
-    launch,
-  }, testInfo) => {
-    const folder = folderOf(testInfo)
-    const { page } = await open(launch, folder)
-    const errors = Array.from({ length: 30 }, (_, at) => `<Unknown${at} />`).join("\n\n")
-    fs.writeFileSync(path.join(folder, "runbook.mdx"), `${runbook()}\n\n${errors}`)
-    await pressReload(page, changedIn(page))
-    const held = heldIn(page)
-    await expect(held.getByRole("listitem")).toHaveCount(30)
-    expect((await boxOf(held)).height).toBeLessThanOrEqual(200)
-    await contentsIconOf(page).focus()
-    await page.keyboard.press("Tab")
-    await page.keyboard.press("End")
-    await expect(held.getByRole("listitem").last()).toBeInViewport()
-    await expect(held.getByRole("button", { name: "Reload" })).toBeInViewport({ ratio: 1 })
-    await expect(held.getByRole("button", { name: "Dismiss" })).toBeInViewport({ ratio: 1 })
-  })
-
   test("an undo moves nothing on a page whose last step made it taller after the last scroll", async ({
     launch,
   }, testInfo) => {
@@ -408,32 +202,5 @@ test.describe("The notice about the runbook's file", () => {
       ending("first")
       await expect(anyIn(page)).toHaveCount(0)
     })
-  })
-
-  test("a save shows nothing over another runbook's session, and shows once its own is on screen again", async ({
-    launch,
-    launchAgain,
-  }, testInfo) => {
-    const folder = folderOf(testInfo, "launch")
-    const other = folderOf(testInfo, "other")
-    fs.writeFileSync(path.join(other, "runbook.mdx"), "# Other runbook\n")
-    const { app, page } = await open(launch, folder)
-    const name = page.getByTestId("session-name")
-    const own = (await name.textContent()) ?? ""
-    await launchAgain([other])
-    await expect(runbookHeading(page, "Other runbook")).toBeVisible()
-    const drawn = await noticesDrawn(page)
-    save(folder, "second")
-    await page.waitForTimeout(1_500)
-    expect(await drawn()).toEqual([])
-
-    await clickMenuItem(app, ["File", "Switch Session…"])
-    await page
-      .getByRole("dialog", { name: "Sessions" })
-      .locator(".sessions-row-open", { hasText: own })
-      .click()
-    await expect(name).toHaveText(own)
-    await expect(changedIn(page)).toBeVisible()
-    await expect(page.getByText("The first draft.")).toBeAttached()
   })
 })

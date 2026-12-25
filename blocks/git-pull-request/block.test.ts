@@ -2748,7 +2748,6 @@ describe("GitPullRequest's run", () => {
   })
 
   const SWITCH_BRANCHES = ["a;b", "a|b", "a&b", "a$(b)", "a`b`", "a'b;b", "#b"]
-  const SWITCH_MS_PER_BRANCH = 2_000
 
   for (const shell of PASTE_SHELLS)
     it.skipIf(spawnSync("sh", ["-c", `command -v ${shell}`]).status !== 0)(
@@ -2783,7 +2782,6 @@ describe("GitPullRequest's run", () => {
           }
         }
       },
-      SWITCH_BRANCHES.length * SWITCH_MS_PER_BRANCH,
     )
 
   it("gives no command for a branch that holds a character nobody sees, and shows each by its code point", async () => {

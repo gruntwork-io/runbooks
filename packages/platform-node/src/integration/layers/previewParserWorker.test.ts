@@ -128,7 +128,7 @@ describe("a preview's markdown, read in a worker thread of its own", () => {
       expect(outcome).toEqual({ _tag: "Refused", reason: "tooSlow" })
       expect(ticks).toBeGreaterThan(WATCHED_MILLIS[shape] / TICK_MILLIS / 4)
       expect(workers.slice(before)).toEqual([{ terminated: true }])
-    }, 20_000)
+    })
 
   it("gives a text the tree, or the refusal, the parser in process gives, and ends each worker once it answers", async () => {
     const readme = fs.readFileSync(path.join(REPOSITORY, "README.md"), "utf8")
@@ -185,7 +185,7 @@ describe("a preview's markdown, read in a worker thread of its own", () => {
       Array.from({ length: MOST_WAITING_PREVIEWS }, (_, at) => inProcess(`# ${at}`)),
     )
     expect(past).toEqual({ _tag: "Failed" })
-  }, 20_000)
+  })
 
   it("ends the worker of a preview the caller stops, and reads the next in a fresh one", async () => {
     const before = workers.length
@@ -202,7 +202,7 @@ describe("a preview's markdown, read in a worker thread of its own", () => {
     expect(workers.slice(before)).toEqual([{ terminated: true }])
     expect(stoppedAfter).toBeLessThan(PREVIEW_DEADLINE_MILLIS / 4)
     expect(await shared.runPromise(previewOf("# next"))).toEqual(inProcess("# next"))
-  }, 20_000)
+  })
 
   it("counts a text's time from when its worker has it, not while the worker starts", async () => {
     const may = path.join(folder, "may-start")
@@ -229,7 +229,7 @@ describe("a preview's markdown, read in a worker thread of its own", () => {
     } finally {
       await runtime.dispose()
     }
-  }, 20_000)
+  })
 })
 
 describe("a preview whose worker fails", () => {
@@ -263,11 +263,14 @@ describe("a preview whose worker fails", () => {
       ]),
     }
     for (const [name, worker] of Object.entries(cases)) {
-      const { exit, ended } = await failedWith(worker)
+      const { exit, ended } = await failedWith(
+        worker,
+        previewOf("# Summary").pipe(Effect.provide(TestClock.layer())),
+      )
       expect({ name, exit }).toEqual({ name, exit: Exit.succeed({ _tag: "Failed" }) })
       expect({ name, ended }).toEqual({ name, ended: true })
     }
-  }, 20_000)
+  })
 
   it("fails the preview and ends a worker that does not start in time", async () => {
     const silent = script("silent", ["setInterval(() => {}, 1_000)"])
@@ -284,5 +287,5 @@ describe("a preview whose worker fails", () => {
     expect(exit).toEqual(Exit.succeed({ _tag: "Failed" }))
     expect(ended).toBe(true)
     expect(PREVIEW_START_MILLIS).toBe(10_000)
-  }, 20_000)
+  })
 })

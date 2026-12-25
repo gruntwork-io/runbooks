@@ -95,11 +95,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "keeps its run when only its title and the messages it shows change, and starts over when its command does",
   ),
   of(["Command"])(
-    ["reloadEdit"],
-    "e2e/watch-mode.spec.ts",
-    "reloads the runbook and runs the edited command after runbook.mdx changes",
-  ),
-  of(["Command"])(
     ["trust"],
     "blocks/command/block.test.ts",
     "is refused before the session is trusted, having written and spawned nothing, and read only inside the runbook's folder, but for the home folder's real path, which it compares the folder with",

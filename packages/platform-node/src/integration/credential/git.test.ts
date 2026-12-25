@@ -19,6 +19,7 @@ import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { makeGitHubHttpClient } from "../../layers/GitHubHttpClient.ts"
 import { makeGitLabHttpClient } from "../../layers/GitLabHttpClient.ts"
+import { blackhole } from "./offline.ts"
 
 const USERS: Readonly<Record<string, string>> = {
   "fake-github-token-0001": "octocat",
@@ -78,15 +79,11 @@ const standIn = Bun.serve({
   },
 })
 
-const silent = Bun.serve({
-  hostname: "127.0.0.1",
-  port: 0,
-  fetch: () => new Promise<Response>(() => {}),
-})
+const silent = await blackhole()
 
 afterAll(() => {
   void standIn.stop(true)
-  void silent.stop(true)
+  return silent.close()
 })
 
 const served = (origin: string) =>
@@ -137,7 +134,7 @@ const NAMED_HOSTS = [
 
 const open = async (reach: Reach) => {
   const files = testFileSystem({}, ["/home/contract"])
-  const origin = (reach === "offline" ? silent : standIn).url.origin
+  const origin = reach === "offline" ? silent.url : standIn.url.origin
   const config: ProviderConfig = {
     stateDir: "/state/s1/git",
     environment: new Map(reach === "offline" ? NAMED_HOSTS : []),

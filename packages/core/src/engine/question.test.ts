@@ -281,7 +281,7 @@ describe("a run whose folder is already there", () => {
         }),
       },
     )
-  }, 10_000)
+  })
 
   it("takes a check of the folder that dies as one that doesn't say in time: a reply is refused, keeping the question, and a run with no answer starts and looks again", async () => {
     let dies = false
@@ -335,7 +335,7 @@ describe("a run whose folder is already there", () => {
         }),
       },
     )
-  }, 10_000)
+  })
 })
 
 describe("a block's question check that throws as it is asked, before it makes an effect", () => {

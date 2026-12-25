@@ -26,6 +26,7 @@ import {
   fakeCredentialProviders,
 } from "@runbooks/core/credential/fake"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
+import { endingShortWaitsOnly } from "@runbooks/core/test-utils/shortWaitsClock"
 import { TOY_REGISTRY, toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
 import * as blocks from "@runbooks/blocks"
 import { EXIT, TestReport } from "./contract.ts"
@@ -859,7 +860,12 @@ tests:
 
   it("streams every log line to stderr with --verbose", async () => {
     runbook(DEPLOY, DEPLOY_TEST)
-    const { code, stderr, stdout } = await runTest(["rb", "--verbose"])
+    const clock = endingShortWaitsOnly(Effect.runSync(Clock.clockWith(Effect.succeed)))
+    const { code, stderr, stdout } = await runCliForTest(["test", "rb", "--verbose"], {
+      registry: REGISTRY,
+      cwd: folder.path,
+      clock,
+    })
     expect(code).toBe(1)
     expect(stderr.split("\n")).toEqual([
       "rb/runbook.mdx setup | setting up",

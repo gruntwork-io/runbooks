@@ -171,7 +171,7 @@ describe("the app's agent access", () => {
         await mcp.close()
       }
     })
-  }, 20_000)
+  })
 
   it("keeps a run the person started going whichever agent asks to stop it, also one that connects again, until they approve", async () => {
     await withApp(async (person) => {
@@ -211,7 +211,7 @@ describe("the app's agent access", () => {
         await second.close()
       }
     })
-  }, 20_000)
+  })
 
   it("listens only while access is on, removing the files an earlier run left before it starts", async () => {
     writeFileSync(endpointFile(), '{"url":"http://127.0.0.1:1/mcp","headers":{}}\n')
@@ -305,7 +305,7 @@ describe("the app's agent access", () => {
       },
       { views },
     )
-  }, 20_000)
+  })
 
   it("goes on without listening, saying why, when another server holds its port", async () => {
     const holder = net.createServer()

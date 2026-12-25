@@ -303,7 +303,7 @@ describe("the app's engine", () => {
       { watch: "notice" },
     )
     expect(shown?.files).toMatchObject([{ path: "scripts/consume.sh", change: "modified" }])
-  }, 20_000)
+  })
 
   it("renders a value typed with `{{ }}`, and a default's function, with boilerplate's functions and `shell` off, and keeps a typed one that can't render as typed", async () => {
     const typed = [

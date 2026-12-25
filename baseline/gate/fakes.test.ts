@@ -526,13 +526,13 @@ describe("the fakes gate's scanner", () => {
       stops("the source, at line 2 (offset 23)", "#1;"),
       stops("welcomeWays.tsx, at line 1 (offset 6)", "#8984;O</kbd"),
     ])
-  }, 15_000)
+  })
 
   it("reads a template's text after a substitution as text, its stack telling the template's } from a block's, so a # there throws nothing", async () => {
     const source = "const mdx = `${title}\n# Heading\n`\nconst next = 1"
     expect(await scanned([{ source }])).toEqual(["read"])
     expect(codeOf(source).code).toBe("const mdx = `${title}\n         \n`\nconst next = 1")
-  }, 15_000)
+  })
 
   const pattern = (literal: string) =>
     `${literal.slice(0, 1)}${" ".repeat(literal.lastIndexOf("/") - 1)}${literal.slice(literal.lastIndexOf("/"))}`

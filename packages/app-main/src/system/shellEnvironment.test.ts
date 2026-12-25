@@ -105,7 +105,7 @@ afterEach(() => {
 })
 
 // Longer than any test, so a read that waited for the stuck shell fails.
-const HANG_S = 30
+const HANG_S = 90
 const hangsOpen = (): string[] => [
   `echo "$$" > '${startedFile}'`,
   "trap '' TERM",
@@ -302,7 +302,7 @@ describe.skipIf(process.platform === "win32")("populateShellEnv", () => {
     ])
     expect(env).toEqual({ PATH: "/usr/bin:/bin", SHELL: shell })
     await until(stuckGroupGone)
-  }, 20_000)
+  })
 
   it("starts the login shell in the home folder, and keeps the PWD the app was given", () => {
     const { shell, startedIn } = shellThatSaysWhere()
@@ -365,7 +365,7 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
       rejection(readLoginShellPath({ platform: "linux", env: { SHELL: shell } })),
     )
     expect(error.message).toBe(`${shell} didn't finish within 10 seconds.`)
-  }, 20_000)
+  })
 
   it("rejects once the shell prints more than its cap, saying what the cap is, and kills it", async () => {
     const shell = fakeShell(loudThenWaits())
@@ -382,7 +382,7 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
       `${shell} printed more than 1000 bytes, the most a read of PATH takes.`,
     )
     await until(stuckGroupGone)
-  }, 20_000)
+  })
 
   it("leaves nothing of the shell's group once it stops a read, though the shell forks as the kill comes", async () => {
     const shell = fakeShell(forksAsKilled())
@@ -690,6 +690,6 @@ describe.skipIf(process.platform === "win32")(
         ),
       )
       expect(env.PATH).toBe("/usr/bin:/bin")
-    }, 20_000)
+    })
   },
 )

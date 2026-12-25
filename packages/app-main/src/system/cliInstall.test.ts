@@ -291,7 +291,6 @@ describe("renderUnixLauncher", () => {
         fs.rmSync(hold, { force: true })
       }
     },
-    15_000,
   )
 
   // script(1) runs the command as a new terminal's session leader; its exit sends SIGHUP to the foreground group.
@@ -342,7 +341,6 @@ describe("renderUnixLauncher", () => {
       const [pid, pgid] = fs.readFileSync(info, "utf8").trim().split(/\s+/)
       expect(pgid).toBe(pid)
     },
-    20_000,
   )
 
   it.skipIf(isWindows)(
@@ -528,7 +526,7 @@ describe("renderUnixLauncher", () => {
       } finally {
         child.kill("SIGKILL")
       }
-    }, 15_000)
+    })
 
     it("says the program is missing, and never opens the app in its place", async () => {
       const { launcher, programFile, appLog, env } = install(layout, { program: false })
