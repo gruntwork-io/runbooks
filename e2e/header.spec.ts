@@ -431,6 +431,8 @@ test("the session menu works by keyboard, its commands as the palette's, and its
   await press(menu)
   await press(item("Rename Session"))
   await expect(field).toBeFocused()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(field).toBeFocused()
   await under(menu)
   await page.keyboard.type("from-the-menu")
   await page.keyboard.press("Enter")

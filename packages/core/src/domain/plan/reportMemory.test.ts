@@ -72,8 +72,8 @@ const readReports = (files: number) => {
 describe("readPlanDir's memory for a run report", () => {
   it("holds under 700 MiB at its peak for a report of 1.8 million units, each counted", () => {
     const read = readReports(1)
-    // The text alone is 63 MB, so a peak under it was not read in MiB.
-    expect(read.madeMiB).toBeGreaterThan(60)
+    // The text is held twice, 63 MB each, while it is made, so a lower peak was read short.
+    expect(read.madeMiB).toBeGreaterThan(120)
     expect(read.peakMiB).toBeGreaterThanOrEqual(read.madeMiB)
     expect(read.peakMiB).toBeLessThan(700)
     expect(read.units).toBeLessThan(30_000)
@@ -84,7 +84,7 @@ describe("readPlanDir's memory for a run report", () => {
 
   it("holds under 700 MiB at its peak for four such reports, 253 MB in all, each name read in each", () => {
     const read = readReports(4)
-    expect(read.madeMiB).toBeGreaterThan(60)
+    expect(read.madeMiB).toBeGreaterThan(120)
     expect(read.peakMiB).toBeGreaterThanOrEqual(read.madeMiB)
     expect(read.peakMiB).toBeLessThan(700)
     expect(read.units).toBeLessThan(30_000)
