@@ -652,6 +652,40 @@ describe("a task's next files", () => {
     )
   })
 
+  it("are said to render as soon as a value they read changes", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ main: "two" })
+        expect(yield* rb.state).toEqual({ _tag: "Rendering" })
+      }),
+    )
+  })
+
+  it("are rendered again after a reload that puts a block before theirs", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.reload(
+          `${form('<Form id="first">', ["- name: a", "  type: string"])}\n\n${RUNBOOK_TEXT}`,
+        )
+        yield* rb.set({ main: "two" })
+        const next = yield* eventually(Effect.option(rb.getNextFiles), Option.isSome)
+        expect(rb.listed(next.value)).toEqual([
+          ["main.txt", "modified", ["deletion one", "addition two"]],
+        ])
+      }),
+    )
+  })
+
   it("list a file the run before wrote that the render no longer gives as removed, and Update removes it", async () => {
     await withEngine(
       RUNBOOK_TEXT,
