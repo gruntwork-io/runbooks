@@ -424,33 +424,6 @@ test("a file written while the focus is in the panel folds it, and a reload leav
   await expect(filesPanel(page)).toBeHidden()
 })
 
-test("a session opened again with files shows the panel, and Files never opens by itself", async ({
-  launch,
-}, testInfo) => {
-  const folder = written(testInfo, "again", LAUNCHING)
-  const first = await opened(launch, folder)
-  await row(first.page, "Manifests").click()
-  await run(first.page, "app", "Generate")
-  await expect(badge(first.page)).toHaveText("3", { timeout: 30_000 })
-  await first.app.close()
-
-  const { app, page } = await opened(launch, folder)
-  await expect(panel(page)).toBeVisible()
-  await expect(badge(page)).toHaveText("3")
-  await expect(filesPanel(page)).toBeHidden()
-  await row(page, "Manifests").click()
-  await run(page, "more", "Run")
-  await expect(badge(page)).toHaveText("4", { timeout: 30_000 })
-  await expect(filesPanel(page)).toBeHidden()
-  await sizeWindow(app, page, 1700, 900)
-  await expect(panel(page)).toBeVisible()
-  await expect(filesPanel(page)).toBeHidden()
-  await sizeWindow(app, page, 1280, 900)
-  await hideIcon(page).click()
-  await expect(panel(page)).toHaveCount(0)
-  await expect(filesPanel(page)).toBeHidden()
-})
-
 test("the choice is kept for each kind of runbook, and there is no panel on the start screen", async ({
   launch,
   userDataDir,

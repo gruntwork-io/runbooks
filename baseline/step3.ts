@@ -67,12 +67,16 @@ const ERRORS = heldBy(
 const RUNS = heldBy(
   "packages/app-renderer/src/frame.test.tsx holds how the window shows a run, how it ended and its outputs",
 )
+const SIGN_INS = heldBy(
+  "packages/app-renderer/src/authView.test.tsx holds how the window draws a sign-in",
+)
 
 export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   chapter: {
     spec: "chapter.spec.ts",
-    opens: ["chapters", "misconfigured", "sign-in"],
+    opens: ["chapters", "misconfigured"],
     how: "chapter by chapter",
+    unopened: { "sign-in": SIGN_INS },
   },
   check: {
     spec: "check.spec.ts",

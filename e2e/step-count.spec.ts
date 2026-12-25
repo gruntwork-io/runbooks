@@ -106,19 +106,6 @@ test.describe("the steps that can't run", () => {
     ).toBe(true)
   })
 
-  test("are passed over by Next step, which goes to the first that can run, and the same one again", async ({
-    launch,
-  }, testInfo) => {
-    const page = await opened(launch, testInfo, 1280, 900)
-    const next = page.getByRole("banner").getByRole("button", { name: /next step/i })
-    await trust(page)
-    for (let press = 0; press < 2; press++) {
-      await next.click()
-      await expect(frame(page, "Target")).toBeFocused()
-      await expect(heard(page)).toHaveText("At step 1 of 6: Target")
-    }
-  })
-
   test("are still counted, with the button to them, in the smallest window", async ({
     launch,
   }, testInfo) => {

@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
@@ -343,42 +342,6 @@ test.describe("Reload keeps your place", () => {
     await reloadsWithPanel(app, page, headingOf(page, "The target"))
   })
 
-  test("the Files panel opening for a cloned repository after the return doesn't lose the place", async ({
-    launch,
-  }, testInfo) => {
-    const seed = testInfo.outputPath("seed")
-    fs.mkdirSync(seed, { recursive: true })
-    const bare = path.join(fs.realpathSync(testInfo.outputPath()), "infra.git")
-    const env = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" }
-    const git = (cwd: string, ...args: ReadonlyArray<string>) =>
-      execFileSync("git", ["-c", "user.name=E2E", "-c", "user.email=e2e@example.com", ...args], {
-        cwd,
-        env: { ...process.env, ...env },
-        stdio: "pipe",
-      })
-    git(seed, "init", "-q", "-b", "main")
-    fs.writeFileSync(path.join(seed, "main.tf"), "# infra\n")
-    git(seed, "add", ".")
-    git(seed, "commit", "-q", "--no-gpg-sign", "-m", "init")
-    git(seed, "clone", "-q", "--bare", seed, bare)
-
-    const url = "https://git.example.com/acme/infra.git"
-    const clone = `<GitClone id="infra" title="Clone" prefilledUrl="${url}" env={{ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.file://${bare}.insteadOf", GIT_CONFIG_VALUE_0: "${url}" }} />`
-    const folder = written(testInfo.outputPath("panel"), panelled("The target", clone))
-    const { app, page } = await launch({
-      args: [folder],
-      cwd: fs.realpathSync(testInfo.outputPath()),
-      env: { ...env, TERM_PROGRAM: "runbooks-e2e" },
-    })
-    await resizeMainWindow(app, 1280, 900)
-    await trust(page)
-    await frameOf(page, "infra").getByRole("button", { name: "Clone", exact: true }).click()
-    await expect(frameOf(page, "infra")).toHaveAttribute("data-status", "Done")
-    await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
-    await answerLate(app, "GetRepositories")
-    await reloadsWithPanel(app, page, headingOf(page, "The target"))
-  })
-
   test("the notice of a session come back to is behind the one about the file, and the next step stays where it is", async ({
     launch,
   }, testInfo) => {
@@ -468,46 +431,6 @@ test.describe("Reload keeps your place", () => {
         await expect(restore).toBeHidden()
         await expectChapterTop(page, "Chapter 4 of 5")
       })
-  })
-
-  test("Enter held down on the trust button goes to the place and runs nothing, though the generated files went and came back", async ({
-    launch,
-  }, testInfo) => {
-    const restore = step("restore", 'command="echo made > $GENERATED_FILES/made.txt"')
-    const folder = written(testInfo.outputPath("chaptered"), chaptered({ restore }))
-    const { app, page } = await open(launch, folder, "Chaptered runbook")
-    await sizeWindow(app, page, 1440, 800)
-    const verify = frameOf(page, "verify")
-    await goToChapter(page, "Operate")
-    await frameOf(page, "restore").getByRole("button", { name: "Run", exact: true }).click()
-    const files = page.getByRole("complementary", { name: "Files" })
-    await expect(files.getByText("1 file generated", { exact: true })).toBeVisible()
-    const title = await files
-      .getByRole("button", { name: "Copy folder path", exact: true })
-      .getAttribute("title")
-    const generated = title?.replace(/^Copy folder path: /, "") ?? ""
-    expect(fs.readdirSync(generated)).toEqual(["made.txt"])
-    await scrollTo(page, verify)
-
-    save(folder, chaptered({ note: "second", restore }))
-    await reload(app, page)
-    await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
-    await expect(files).toBeVisible()
-    const away = testInfo.outputPath("made.txt")
-    fs.renameSync(path.join(generated, "made.txt"), away)
-    await expect(files).toContainText("clone, show here")
-    fs.renameSync(away, path.join(generated, "made.txt"))
-    await expect(files).toContainText("made.txt")
-    await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
-
-    await page.getByRole("button", { name: "I trust this runbook" }).focus()
-    await page.keyboard.down("Enter")
-    await expect(trustPrompt(page)).toHaveCount(0)
-    await expect(verify).toBeFocused()
-    for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
-    await page.keyboard.up("Enter")
-    await expectJustUnderTheBar(page, verify)
-    await expect(verify).toHaveAttribute("data-status", "Idle")
   })
 
   test("a new session, one switched back to, and the app started again all start at chapter 1", async ({

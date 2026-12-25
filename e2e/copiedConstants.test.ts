@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test"
 import fs from "node:fs"
 import path from "node:path"
 import { type Argument, type CallExpression, type Expression, parseSync, Visitor } from "oxc-parser"
-import YAML from "yaml"
 import { numberDeclared, numberMatching, sourceOf, textDeclared } from "./declared.ts"
 import config from "./playwright.config.ts"
 
@@ -189,24 +188,10 @@ describe("the logins and fixtures the specs copy", () => {
     )
   })
 
-  it("the Azure secret is the one the earlier-run and chapter specs give the environment", () => {
-    const secret = textDeclared(AZURE, "SECRET")
-    for (const file of ["earlier-run", "chapter"])
-      expect({ file, secret: textDeclared(spec(file), "CI_ARM_CLIENT_SECRET") }).toEqual({
-        file,
-        secret,
-      })
-  })
-
-  it("the chapter spec's environment is the variables of the sign-in fixture's signed in case", () => {
-    const { tests } = YAML.parse(sourceOf("blocks/chapter/testdata/sign-in/runbook_test.yml")) as {
-      tests: ReadonlyArray<{ name: string; env: Record<string, string> }>
-    }
-    const env = tests.find((each) => each.name === "signed in")?.env ?? {}
-    expect(Object.keys(env).length).toBeGreaterThan(0)
-    const chapter = sourceOf(spec("chapter"))
-    for (const [key, value] of Object.entries(env))
-      holds(chapter, `${key}: ${JSON.stringify(value)}`)
+  it("the Azure secret is the one the earlier-run spec gives the environment", () => {
+    expect(textDeclared(spec("earlier-run"), "CI_ARM_CLIENT_SECRET")).toBe(
+      textDeclared(AZURE, "SECRET"),
+    )
   })
 
   it("the git-auth spec's tokens are the ones the detect runbook spells in two pieces, and none is whole in it", () => {
