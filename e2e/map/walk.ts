@@ -13,6 +13,8 @@ export interface World {
   readonly folder: string
   /** The app's own, empty at the start: a script can leave there what it did. */
   readonly home: string
+  /** The app's user data folder, the same one at each launch. */
+  readonly userData: string
   readonly launch: (
     args: ReadonlyArray<string>,
   ) => Promise<{ app: ElectronApplication; page: Page }>
@@ -27,6 +29,8 @@ export interface World {
 }
 
 export interface Reading<Look extends Seen> {
+  /** Before the window opens, at each launch: for a recorder or a stand-in of the look's own. */
+  readonly starting?: (app: ElectronApplication) => Promise<void>
   /** Before a step does anything: marks what the look counts from there. */
   readonly begins?: (world: World) => Promise<void>
   readonly look: (world: World) => Promise<Look>
@@ -151,6 +155,7 @@ async function walk<Look extends Seen>(
 /** An entry with its reading. The two look at the same parts, which `paired` checks and a list of them needn't know. */
 export interface Walk {
   readonly entry: Entry<Seen>
+  readonly starting: Reading<Seen>["starting"]
   readonly legs: ReadonlyArray<{
     readonly leg: Leg<Seen>
     readonly play: (world: World, testInfo: TestInfo) => Promise<void>
@@ -159,6 +164,7 @@ export interface Walk {
 
 export const paired = <Look extends Seen>(entry: Entry<Look>, reading: Reading<Look>): Walk => ({
   entry,
+  starting: reading.starting,
   legs: entry.legs.map((leg) => ({
     leg,
     play: (world, testInfo) => walk(entry, leg, reading, world, testInfo),

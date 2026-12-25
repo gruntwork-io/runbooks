@@ -13,11 +13,16 @@ export interface On {
   readonly role:
     | "button"
     | "checkbox"
+    | "combobox"
     | "link"
     | "menuitem"
     | "menuitemcheckbox"
+    | "menuitemradio"
+    | "option"
+    | "separator"
     | "tab"
     | "textbox"
+    | "treeitem"
   readonly name: string
   /** Its name goes on, with what differs by run or by system. */
   readonly more?: true
@@ -47,7 +52,8 @@ export type Do =
   | { readonly do: "focus"; readonly on: On }
   /** Into what has the focus, if not said. */
   | { readonly do: "type"; readonly into?: On; readonly text: string }
-  | { readonly do: "scroll"; readonly to: string }
+  /** To a heading, or with `line` to a text that is none. */
+  | { readonly do: "scroll"; readonly to: string; readonly line?: true }
   /** As a hand does, which ends the app's hold on the place a reload came back to. */
   | { readonly do: "wheel"; readonly to: string }
   | { readonly do: "wheel"; readonly by: number }
@@ -83,6 +89,8 @@ export interface Leg<Look extends Seen> {
   readonly flags?: ReadonlyArray<"--watch">
   /** Whether a fake GitHub serves acme/runbooks, with a runbook in its walk/. */
   readonly github?: true
+  /** Variables the app gets beside those of every walk, and in place of one of the same name. */
+  readonly environment?: Readonly<Record<string, string>>
   /** The other texts a step saves, by the name `as` gives. */
   readonly texts: Readonly<Record<string, string>>
   readonly from: Look
@@ -126,7 +134,7 @@ function words(each: Do): string {
     case "type":
       return `type "${each.text}"${each.into === undefined ? "" : ` into ${named(each.into)}`}`
     case "scroll":
-      return `scroll to ${each.to}`
+      return `scroll to ${each.line === undefined ? "" : "the line "}${each.to}`
     case "wheel":
       return "to" in each ? `turn the wheel to ${each.to}` : `turn the wheel by ${each.by}`
     case "resize":

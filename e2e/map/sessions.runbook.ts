@@ -1,10 +1,10 @@
 import type { Do } from "./entry.ts"
 import { chapter, filler, script } from "./reload.runbook.ts"
 
-const adding = (id: string, title: string) =>
+export const adding = (id: string, title: string) =>
   `<Command id="${id}" title="${title}" command='echo ${id} >> "$HOME/ran.txt"' />`
 
-const titled = (title: string, ...parts: ReadonlyArray<string>) =>
+export const titled = (title: string, ...parts: ReadonlyArray<string>) =>
   [`---\ntitle: ${title}\n---`, `# ${title}`, ...parts].join("\n\n")
 
 export const RELEASE = titled(
