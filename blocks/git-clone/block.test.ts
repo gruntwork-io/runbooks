@@ -319,6 +319,8 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         ])
       if (rest === "rev-parse --verify --quiet HEAD^{commit}")
         return answer([], repo.commits === false ? 1 : 0)
+      if (rest === "rev-parse --verify --quiet HEAD")
+        return answer([], repo.commits === false ? 1 : 0)
       // git prints nothing on a detached HEAD.
       if (rest === "branch --show-current") {
         const branch =
@@ -6367,6 +6369,22 @@ describe("a git that fails in a GitClone", () => {
     )
     expect(broken.message).toStartWith(lead)
     expect((await local({ fails: { [HEAD]: "cannotStart" } })).message).toMatch(NO_START)
+  })
+
+  it("says what git said where HEAD names a commit git can't read, not that there is none", async () => {
+    const empty = "error: object file .git/objects/aa/a is empty"
+    for (const words of [[], [empty]]) {
+      const { message } = await local({
+        fails: {
+          [HEAD]: { exit: 1, said: words },
+          "rev-list -n 1 HEAD": said(...words, "fatal: bad object HEAD"),
+        },
+      })
+      expect(message).toStartWith("Runbooks could not ask git about /")
+      expect(message).toEndWith(
+        `git rev-list -n 1 HEAD failed:\n${[...words, "fatal: bad object HEAD"].join("\n")}`,
+      )
+    }
   })
 
   it("uses a checkout whose remote it can't read, and says in the log that the ids aren't given", async () => {

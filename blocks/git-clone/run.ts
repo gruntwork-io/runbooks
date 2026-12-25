@@ -311,16 +311,19 @@ const trackedFiles = (folder: string, env: GitEnvironment) =>
 const counted = (files: number | undefined): string =>
   files === undefined ? "" : `: ${files} ${files === 1 ? "file" : "files"}`
 
-const hasCommits = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) =>
-  gitAsked(
-    ["-C", folder, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-    env,
-    secrets,
-    [0, 1],
-  ).pipe(
-    Effect.map(({ exitCode }) => exitCode === 0),
+const hasCommits = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) => {
+  const asked = (args: ReadonlyArray<string>, answers?: ReadonlyArray<number>) =>
+    gitAsked(["-C", folder, ...args], env, secrets, answers)
+  const named = (ref: string) => asked(["rev-parse", "--verify", "--quiet", ref], [0, 1])
+  return Effect.gen(function* () {
+    if ((yield* named("HEAD^{commit}")).exitCode === 0) return true
+    if ((yield* named("HEAD")).exitCode !== 0) return false
+    yield* asked(["rev-list", "-n", "1", "HEAD"])
+    return true
+  }).pipe(
     Effect.mapError(unread(`Runbooks could not ask git about ${namedPath(folder)}.`, secrets)),
   )
+}
 
 const currentBranch = (folder: string, env: GitEnvironment, secrets: ReadonlyArray<string>) =>
   gitAsked(["-C", folder, "branch", "--show-current"], env, secrets).pipe(
