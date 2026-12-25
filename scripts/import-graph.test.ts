@@ -341,11 +341,11 @@ const reachesTheEngine = ({ files }: ImportGraph) =>
 
 describe("each file under the engine", () => {
   const files = [
-    ...new Bun.Glob("packages/core/src/{domain,services,credential,errors}/**/*.{ts,tsx}").scanSync(
-      {
-        cwd: REPO,
-      },
-    ),
+    ...new Bun.Glob(
+      "packages/core/src/{domain,services,credential,errors,document,plugin}/**/*.{ts,tsx}",
+    ).scanSync({
+      cwd: REPO,
+    }),
   ]
     .filter((file) => !/\.test\.tsx?$/.test(file))
     .sort()
@@ -355,6 +355,8 @@ describe("each file under the engine", () => {
     expect(files).toContain("packages/core/src/services/GitClient.ts")
     expect(files).toContain("packages/core/src/credential/plugin.ts")
     expect(files).toContain("packages/core/src/errors/bug.ts")
+    expect(files).toContain("packages/core/src/document/document.ts")
+    expect(files).toContain("packages/core/src/plugin/transport.ts")
   })
 
   it.each(files)("%s reaches no file of the engine, types included", (file) => {
