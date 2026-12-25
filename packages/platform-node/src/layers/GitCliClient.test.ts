@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "bun:test"
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -27,7 +27,8 @@ import {
 } from "@runbooks/core/services/ProcessSpawner"
 import type { OutputLine, SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
-import { deleteBranch } from "@runbooks/core/domain/git/operations"
+import { isNoCheckout, isNoOrigin } from "@runbooks/core/domain/git/failure"
+import { deleteBranch, openRequest } from "@runbooks/core/domain/git/operations"
 import {
   CHECK_IGNORE_DEADLINE_MS,
   DIFF_PATHS_CHARS,
@@ -41,11 +42,15 @@ import { settle } from "@runbooks/core/test-utils/settle"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem, withTestGit } from "@runbooks/core/test-utils/TestFileSystem"
-import { gitClientOver } from "@runbooks/core/test-utils/TestLayer"
+import {
+  gitClientOver,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
-import { CONFIG_READ_TIMEOUT_MS } from "@runbooks/core/domain/git/env"
+import { CONFIG_READ_TIMEOUT_MS, gitSpawnEnv } from "@runbooks/core/domain/git/env"
 import {
   STOP_WAIT_MS,
   stopsWithin,
@@ -592,6 +597,125 @@ describe("GitCliClientLive.getInfo on a repository with no commit yet", () => {
       restoreEnv("GIT_CEILING_DIRECTORIES", saved)
       fs.rmSync(elsewhere, { recursive: true, force: true })
     }
+  })
+})
+
+describe("a pull request from a repository with a commit git can't read", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitbroken-"))
+    git(repoPath, "init")
+    git(repoPath, "commit", "--allow-empty", "-m", "base")
+    git(repoPath, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repoPath, "checkout", "-q", "-b", "topic")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("fails with git's words, not with nothing to commit", async () => {
+    git(repoPath, "commit", "--allow-empty", "-m", "lost")
+    const lost = gitOut(repoPath, "rev-parse", "HEAD").trim()
+    git(repoPath, "commit", "--allow-empty", "-m", "tip")
+    fs.rmSync(path.join(repoPath, ".git", "objects", lost.slice(0, 2), lost.slice(2)), {
+      force: true,
+    })
+
+    const failure = await Effect.runPromise(
+      openRequest("github", "tok", {
+        owner: "acme",
+        repo: "infra",
+        title: "Change",
+        baseBranch: "main",
+        headBranch: "runbook/2",
+        commitMessage: "Change",
+        repoPath,
+        remoteUrl: "https://github.com/acme/infra.git",
+      }).pipe(
+        Effect.flip,
+        Effect.provide(
+          Layer.mergeAll(layer, makeTestGitHubClient(), makeTestGitLabClient(), NodeFileSystemLive),
+        ),
+      ),
+    )
+
+    expect(failure).toBeInstanceOf(GitError)
+    expect((failure as GitError).stderr).toContain(
+      "git rev-list --count refs/remotes/origin/main..HEAD -- failed:",
+    )
+    expect((failure as GitError).stderr).toContain(`Could not read ${lost}`)
+  })
+})
+
+describe("GitCliClientLive.getRemoteUrl (real repo)", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  const noOrigin = () =>
+    Effect.runPromise(
+      Effect.flatMap(GitClient, (client) => client.getRemoteUrl(repoPath)).pipe(
+        Effect.flip,
+        Effect.map(isNoOrigin),
+        Effect.provide(layer),
+      ),
+    )
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitorigin-"))
+    git(repoPath, "init")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("fails as no origin where there is none, and as something else where git can't read", async () => {
+    expect(await noOrigin()).toBe(true)
+
+    fs.writeFileSync(path.join(repoPath, ".git", "config"), "[broken\n")
+
+    expect(await noOrigin()).toBe(false)
+  })
+})
+
+describe("GitCliClientLive.hasRef (real repo)", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  const has = (folder: string, ref: string) =>
+    Effect.runPromise(
+      Effect.flatMap(GitClient, (client) => client.hasRef(folder, ref)).pipe(
+        Effect.result,
+        Effect.provide(layer),
+      ),
+    )
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitref-"))
+    git(repoPath, "init")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("says whether the repository has a ref, HEAD included", async () => {
+    expect(await has(repoPath, "HEAD")).toEqual(Result.succeed(false))
+
+    git(repoPath, "commit", "--allow-empty", "-m", "first")
+
+    expect(await has(repoPath, "HEAD")).toEqual(Result.succeed(true))
+    expect(await has(repoPath, "refs/heads/main")).toEqual(Result.succeed(true))
+    expect(await has(repoPath, "refs/remotes/origin/main")).toEqual(Result.succeed(false))
+  })
+
+  it("fails, not says no, when git can't answer", async () => {
+    fs.writeFileSync(path.join(repoPath, ".git", "config"), "[broken\n")
+
+    expect(Result.isFailure(await has(repoPath, "HEAD"))).toBe(true)
   })
 })
 
@@ -3257,4 +3381,37 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
       expect(remoteUrl).toBe("https://github.com/acme/infra.git")
     }
   }, 30_000)
+})
+
+describe("what git says where it finds no checkout (real git)", () => {
+  let root: string
+  sandboxGitConfig()
+
+  const french = { LANG: "fr_FR.UTF-8", LC_ALL: "fr_FR.UTF-8", LANGUAGE: "fr" }
+
+  const askedTop = (folder: string) =>
+    spawnSync("git", ["-C", folder, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      env: gitSpawnEnv({ ...process.env, ...french }, process.platform),
+    })
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitnotop-"))
+    git(root, "init", "repo")
+    git(root, "init", "--bare", "bare")
+    fs.mkdirSync(path.join(root, "plain"))
+  })
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it("is no checkout for a plain folder, a .git folder and a bare repository, whatever the person's language, and not for a config git can't read", () => {
+    const at = (folder: string) => isNoCheckout(askedTop(path.join(root, folder)))
+    expect([at("plain"), at("repo/.git"), at("bare/refs")]).toEqual([true, true, true])
+
+    git(path.join(root, "repo"), "config", "core.ignorecase", "maybe")
+
+    expect(at("repo")).toBe(false)
+  })
 })

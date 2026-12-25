@@ -1,32 +1,21 @@
+import {
+  GIT_PROVIDER_FACTS,
+  type GitProvider,
+  isGitProvider,
+  providerNamedBy,
+} from "@runbooks/core/domain/git/providers"
 import { Effect, Redacted, Schema } from "effect"
 import {
   type BlockId,
   CredentialFailure,
   type GitCredentialRef,
 } from "@runbooks/blocks-core/contract"
-import { isGitHubHost, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
-import { githubRepoProblem } from "@runbooks/core/domain/git/github-name"
-import {
-  DEFAULT_GITLAB_HOST,
-  gitHostFromRemoteUrl,
-  tryNormalizeGitLabHost,
-} from "@runbooks/core/domain/git/gitlab-host"
+import { gitHostFromRemoteUrl } from "@runbooks/core/domain/git/gitlab-host"
 import { type GitRemoteOwnerRepo, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
-import {
-  HOST_VARIABLE,
-  TOKEN_NAMES,
-  tokensFor,
-  type VariablesToken,
-} from "@runbooks/core/domain/git/token-host"
+import { tokensFor, type VariablesToken } from "@runbooks/core/domain/git/token-host"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { GitPullRequestProps } from "./block.ts"
-import { NOUN, type Provider } from "./fields.ts"
-
-export const TOKEN_VARIABLES = {
-  github: { host: HOST_VARIABLE.github, name: "GitHub" },
-  gitlab: { host: HOST_VARIABLE.gitlab, name: "GitLab" },
-} as const
 
 export class OriginRefused extends Schema.TaggedError<OriginRefused>()("OriginRefused", {
   why: Schema.Literals(["otherProvider", "otherHost", "noOwnerRepository"]),
@@ -55,38 +44,35 @@ export interface Credential {
   readonly own?: boolean
 }
 
-const hostFor = (provider: Provider, written: string): string | undefined =>
-  provider === "github" ? tryNormalizeGitHubHost(written) : tryNormalizeGitLabHost(written)
-
 const providerName = (provider: string): string =>
-  provider === "github" || provider === "gitlab" ? TOKEN_VARIABLES[provider].name : provider
+  isGitProvider(provider) ? GIT_PROVIDER_FACTS[provider].name : provider
 
 export const providerOf = (
   p: GitPullRequestProps,
   named: GitCredentialRef | undefined,
-): Provider | undefined => {
+): GitProvider | undefined => {
   if (p.provider !== undefined) return p.provider
   const provider = named?.provider
-  return provider === "github" || provider === "gitlab" ? provider : undefined
+  return provider !== undefined && isGitProvider(provider) ? provider : undefined
 }
 
 export const gitCredentialOf = (
-  provider: Provider,
+  provider: GitProvider,
   named: GitCredentialRef,
 ): Effect.Effect<Credential, OriginRefused> => {
   if (named.provider !== provider) {
-    const { name } = TOKEN_VARIABLES[provider]
+    const { name } = GIT_PROVIDER_FACTS[provider]
     return Effect.fail(
       refusedFor(
         "otherProvider",
-        `\`gitAuthId\` names ${named.block}, which signs in to ${providerName(named.provider)}, but this block opens a ${NOUN[provider].lower} on ${name}. Name a block that signs in to ${name} in \`gitAuthId\`.`,
+        `\`gitAuthId\` names ${named.block}, which signs in to ${providerName(named.provider)}, but this block opens a ${GIT_PROVIDER_FACTS[provider].request.lower} on ${name}. Name a block that signs in to ${name} in \`gitAuthId\`.`,
         named.block,
       ),
     )
   }
   return Effect.succeed({
     token: Redacted.value(named.token),
-    host: hostFor(provider, named.host),
+    host: GIT_PROVIDER_FACTS[provider].bareHost(named.host),
     from: `the credential of ${named.block}`,
     block: named.block,
     source: named.block,
@@ -94,21 +80,17 @@ export const gitCredentialOf = (
 }
 
 const tokenFix = (origin: string): string => {
-  const known = isGitHubHost(origin)
-    ? "github"
-    : origin === DEFAULT_GITLAB_HOST
-      ? "gitlab"
-      : undefined
-  const { github, gitlab } = TOKEN_VARIABLES
+  const known = providerNamedBy(origin)
+  const { github, gitlab } = GIT_PROVIDER_FACTS
   return known === undefined
-    ? `If ${origin} is a GitHub Enterprise server, give this block a token for it, with ${github.host}=${origin}, or if it is a self-managed GitLab, with ${gitlab.host}=${origin}, then run it again.`
-    : `Give this block a token for ${origin}, with ${TOKEN_VARIABLES[known].host}=${origin}, then run it again.`
+    ? `If ${origin} is a GitHub Enterprise server, give this block a token for it, with ${github.hostVariable}=${origin}, or if it is a self-managed GitLab, with ${gitlab.hostVariable}=${origin}, then run it again.`
+    : `Give this block a token for ${origin}, with ${GIT_PROVIDER_FACTS[known].hostVariable}=${origin}, then run it again.`
 }
 
 export const providerByOrigin = (
   tokens: ReadonlyArray<VariablesToken>,
   remoteUrl: string,
-): Effect.Effect<Provider, OriginRefused> => {
+): Effect.Effect<GitProvider, OriginRefused> => {
   const remoteHost = gitHostFromRemoteUrl(remoteUrl)
   if (remoteHost === undefined)
     return Effect.fail(
@@ -118,7 +100,9 @@ export const providerByOrigin = (
         undefined,
       ),
     )
-  const [one, two] = tokensFor(tokens, (provider) => hostFor(provider, remoteHost))
+  const [one, two] = tokensFor(tokens, (provider) =>
+    GIT_PROVIDER_FACTS[provider].bareHost(remoteHost),
+  )
   const origin = quoted(remoteHost, undefined)
   if (one !== undefined && two === undefined) return Effect.succeed(one.provider)
   return Effect.fail(
@@ -133,18 +117,19 @@ export const providerByOrigin = (
 }
 
 export const variableTokenFor = (
-  provider: Provider,
+  provider: GitProvider,
   tokens: ReadonlyArray<VariablesToken>,
   remoteUrl: string,
 ): VariablesToken | undefined => {
   const own = tokens.filter((token) => token.provider === provider)
   const remoteHost = gitHostFromRemoteUrl(remoteUrl)
-  const host = remoteHost === undefined ? undefined : hostFor(provider, remoteHost)
+  const host =
+    remoteHost === undefined ? undefined : GIT_PROVIDER_FACTS[provider].bareHost(remoteHost)
   return tokensFor(own, () => host)[0] ?? own[0]
 }
 
-export const tokenNames = (...providers: ReadonlyArray<Provider>): string => {
-  const names = providers.flatMap((provider) => TOKEN_NAMES[provider])
+export const tokenNames = (...providers: ReadonlyArray<GitProvider>): string => {
+  const names = providers.flatMap((provider) => GIT_PROVIDER_FACTS[provider].tokenVariables)
   const last = names.at(-1) ?? ""
   return names.length < 2 ? last : `${names.slice(0, -1).join(", ")} or ${last}`
 }
@@ -158,11 +143,11 @@ export interface Bound {
 }
 
 export const boundCredential = (
-  provider: Provider,
+  provider: GitProvider,
   credential: Credential,
   remoteUrl: string,
 ): Effect.Effect<Bound, OriginRefused> => {
-  const { name, host } = TOKEN_VARIABLES[provider]
+  const { name, hostVariable: host } = GIT_PROVIDER_FACTS[provider]
   const remoteHost = gitHostFromRemoteUrl(remoteUrl)
   if (isPlainHttpRemoteUrl(remoteUrl))
     return Effect.fail(
@@ -172,7 +157,8 @@ export const boundCredential = (
         undefined,
       ),
     )
-  const origin = remoteHost === undefined ? undefined : hostFor(provider, remoteHost)
+  const origin =
+    remoteHost === undefined ? undefined : GIT_PROVIDER_FACTS[provider].bareHost(remoteHost)
   if (origin === undefined)
     return Effect.fail(
       refusedFor(
@@ -204,7 +190,7 @@ export const boundCredential = (
 }
 
 export const ownerRepoOf = (
-  provider: Provider,
+  provider: GitProvider,
   remoteUrl: string,
   host: string,
 ): Effect.Effect<GitRemoteOwnerRepo, OriginRefused> => {
@@ -216,14 +202,14 @@ export const ownerRepoOf = (
         message: `Runbooks couldn't read an owner and a repository from this repository's origin, ${quoted(remoteUrl, undefined)}.`,
       }),
     )
-  const notOnGitHub =
-    provider === "github" ? githubRepoProblem(ownerRepo.owner, ownerRepo.repo) : undefined
-  return notOnGitHub === undefined
+  const { name, repositoryProblem } = GIT_PROVIDER_FACTS[provider]
+  const problem = repositoryProblem(ownerRepo.owner, ownerRepo.repo)
+  return problem === undefined
     ? Effect.succeed(ownerRepo)
     : Effect.fail(
         new OriginRefused({
           why: "noOwnerRepository",
-          message: `This repository's origin, ${quoted(remoteUrl, undefined)}, names no repository on GitHub. ${notOnGitHub} Point origin at the repository on ${host}, then run this block again.`,
+          message: `This repository's origin, ${quoted(remoteUrl, undefined)}, names no repository on ${name}. ${problem} Point origin at the repository on ${host}, then run this block again.`,
         }),
       )
 }

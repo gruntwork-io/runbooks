@@ -129,10 +129,6 @@ export class Findings {
     return this.errors.find(code) !== undefined
   }
 
-  hasErrorIn(index: number): boolean {
-    return this.errors.hasErrorIn(index)
-  }
-
   erroredSoFar(): ReadonlySet<number> {
     return this.errors.erroredSoFar()
   }

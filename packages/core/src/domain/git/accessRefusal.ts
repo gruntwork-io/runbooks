@@ -1,11 +1,9 @@
 import type { BlockId, CredentialFailure } from "@runbooks/blocks-core/contract"
 import type { GitFailure } from "./failure.ts"
-import { TOKEN_NAMES, type TokenProvider } from "./token-host.ts"
-
-const PROVIDER_NAMES = { github: "GitHub", gitlab: "GitLab" } as const
+import { GIT_PROVIDER_FACTS, type GitProvider } from "./providers.ts"
 
 export interface GitAccess {
-  readonly provider: TokenProvider
+  readonly provider: GitProvider
   readonly host: string
   readonly source: BlockId | undefined
   readonly variable: string | undefined
@@ -23,9 +21,9 @@ export const accessRefusal = (
   again: string,
   operation: "clone" | "push",
 ): AccessRefusal | undefined => {
-  const name = PROVIDER_NAMES[provider]
+  const name = GIT_PROVIDER_FACTS[provider].name
   const at = `${name} at ${host}`
-  const token = variable ?? TOKEN_NAMES[provider][0]
+  const token = variable ?? GIT_PROVIDER_FACTS[provider].tokenVariables[0]
   const credential: Pick<AccessRefusal, "credential"> =
     source === undefined ? {} : { credential: { block: source, kind: "accessDenied" } }
   const check = `Check that the token's account has access to the repository, and that the token has the permission or scope it needs${operation === "push" ? ", such as write access for a push" : ""}.`

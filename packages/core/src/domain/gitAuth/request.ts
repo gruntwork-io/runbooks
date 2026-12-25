@@ -1,20 +1,8 @@
+import { GIT_PROVIDER_FACTS, type GitProvider } from "../git/providers.ts"
 import { MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
-import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "../git/github-host.ts"
-import { DEFAULT_GITLAB_BASE_URL, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
-
-export const GIT_PROVIDERS = ["github", "gitlab"] as const
-export type GitProvider = (typeof GIT_PROVIDERS)[number]
-
-export const isGitProvider = (name: string): name is GitProvider =>
-  (GIT_PROVIDERS as ReadonlyArray<string>).includes(name)
-
-export const PROVIDER_LABELS: { readonly [P in GitProvider]: string } = {
-  github: "GitHub",
-  gitlab: "GitLab",
-}
 
 export const installCliNote = (providers: ReadonlyArray<GitProvider>): string =>
-  `(install ${providers.map((provider) => `the ${PROVIDER_LABELS[provider]} CLI`).join(" or ")} first if you don't have it)`
+  `(install ${providers.map((provider) => `the ${GIT_PROVIDER_FACTS[provider].name} CLI`).join(" or ")} first if you don't have it)`
 
 export const LEVELS = { provider: "provider", host: "host" } as const
 
@@ -67,21 +55,24 @@ export const IDENTITY_OUTPUTS: { readonly [P in GitProvider]: ReadonlyArray<stri
 }
 
 export const normalizeHost = (provider: GitProvider, host: string): string | undefined =>
-  provider === "github" ? tryNormalizeGitHubHost(host) : tryNormalizeGitLabBaseUrl(host)
+  GIT_PROVIDER_FACTS[provider].normalizeHost(host)
 
 export const NOT_A_HOST: { readonly [P in GitProvider]: string } = {
   github: "not a GitHub host, such as github.com, acme.ghe.com or github.example.com",
   gitlab: "not a GitLab host or instance URL, such as gitlab.example.com",
 }
 
+const EXAMPLE_HOSTS: { readonly [P in GitProvider]: string } = {
+  github: "github.example.com",
+  gitlab: "gitlab.example.com",
+}
+
+const exampleHost = ([only, another]: ReadonlyArray<GitProvider>): string =>
+  only !== undefined && another === undefined ? EXAMPLE_HOSTS[only] : "git.example.com"
+
 export const typedHost = (providers: ReadonlyArray<GitProvider>) => ({
   label: "Other instance…",
-  placeholder:
-    providers.length === 1 && providers[0] === "github"
-      ? "github.example.com"
-      : providers.length === 1
-        ? "gitlab.example.com"
-        : "git.example.com",
+  placeholder: exampleHost(providers),
 })
 
 export const cutHost = (host: string): string => {
@@ -92,9 +83,4 @@ export const cutHost = (host: string): string => {
     kept += character
   }
   return `${kept}…`
-}
-
-export const DEFAULT_HOSTS: { readonly [P in GitProvider]: string } = {
-  github: DEFAULT_GITHUB_HOST,
-  gitlab: DEFAULT_GITLAB_BASE_URL,
 }

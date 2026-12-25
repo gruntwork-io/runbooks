@@ -585,6 +585,12 @@ function resolveHead(deps: Deps, repoPath: string) {
   )
 }
 
+const hasRef = (deps: Deps, repoPath: string, ref: string) =>
+  runGit(deps, ["rev-parse", "--verify", "--quiet", ref], repoPath).pipe(
+    Effect.as(true),
+    Effect.catchTag("GitError", (e) => (saidNo(e) ? Effect.succeed(false) : Effect.fail(e))),
+  )
+
 /** git can't abbreviate an unborn HEAD, so every read of the branch goes through here. */
 function readHead(deps: Deps, repoPath: string) {
   return Effect.gen(function* () {
@@ -961,10 +967,9 @@ function makeGitClient(deps: Deps): GitClientShape {
       Effect.map(readHead(deps, repoPath), ({ branch }) => branch),
 
     hasLocalBranch: (repoPath: string, branch: string) =>
-      runGit(deps, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repoPath).pipe(
-        Effect.as(true),
-        Effect.catchTag("GitError", (e) => (saidNo(e) ? Effect.succeed(false) : Effect.fail(e))),
-      ),
+      hasRef(deps, repoPath, `refs/heads/${branch}`),
+
+    hasRef: (repoPath: string, ref: string) => hasRef(deps, repoPath, ref),
 
     getRemoteUrl: (repoPath: string) =>
       Effect.gen(function* () {

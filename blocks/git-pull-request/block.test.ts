@@ -24,11 +24,13 @@ import {
   type ForgeFailure,
   GitError,
   GitHubApiError,
+  OpenRequestExists,
   GitLabApiError,
   RetryAfterMillis,
+  SpawnError,
 } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
+import { GitClient, type GitClientShape, type StatusEntry } from "@runbooks/core/services/GitClient"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type {
@@ -550,8 +552,10 @@ interface World {
   readonly links?: Record<string, string>
   readonly github?: (
     p: PullRequestParams,
-  ) => Effect.Effect<PullRequestResult, GitHubApiError> | undefined
-  readonly gitlab?: (p: PullRequestParams) => Effect.Effect<never, GitLabApiError> | undefined
+  ) => Effect.Effect<PullRequestResult, GitHubApiError | OpenRequestExists> | undefined
+  readonly gitlab?: (
+    p: PullRequestParams,
+  ) => Effect.Effect<never, GitLabApiError | OpenRequestExists> | undefined
   readonly open?: (
     query: OpenPullRequestQuery,
   ) => Effect.Effect<Option.Option<PullRequestResult>, GitHubApiError | GitLabApiError>
@@ -564,7 +568,13 @@ interface World {
     GitLabApiError
   >
   readonly push?: () => Effect.Effect<void, GitError>
+  readonly commit?: () => Effect.Effect<void, GitError>
   readonly aheadOfOrigin?: boolean
+  readonly uncounted?: GitError
+  readonly originUnread?: GitError | SpawnError
+  readonly folderGone?: boolean
+  readonly currentUnread?: (read: number) => boolean
+  readonly git?: Partial<GitClientShape>
   readonly state?: (
     request: PullRequestRef,
   ) => Effect.Effect<PullRequestState, GitHubApiError | GitLabApiError>
@@ -701,19 +711,27 @@ const run = async (
   const opened: Array<{ token: string; params: PullRequestParams; host?: string }> = []
   const lookups: Array<{ token: string; query: OpenPullRequestQuery; host?: string }> = []
   const authors: Array<string | undefined> = []
+  let reads = 0
   const git = makeTestGitClient({
     getRemoteUrl: () =>
-      repo.remote === undefined
-        ? Effect.fail(
-            new GitError({
-              command: "git remote get-url origin",
-              stderr: "error: No such remote 'origin'",
-              exitCode: 2,
-            }),
-          )
-        : Effect.succeed(repo.remote),
+      world.originUnread !== undefined
+        ? Effect.fail(world.originUnread)
+        : repo.remote === undefined
+          ? Effect.fail(
+              new GitError({
+                command: "git remote get-url origin",
+                stderr: "error: No such remote 'origin'",
+                exitCode: 2,
+              }),
+            )
+          : Effect.succeed(repo.remote),
     status: () => Effect.succeed([...repo.changes]),
-    getCurrentBranch: () => Effect.succeed(repo.current),
+    getCurrentBranch: () =>
+      Effect.suspend(() =>
+        world.currentUnread?.(++reads) === true
+          ? Effect.fail(unreadable("git rev-parse --abbrev-ref HEAD"))
+          : Effect.succeed(repo.current),
+      ),
     hasLocalBranch: (_path, branch) =>
       repo.unreadable === true
         ? Effect.fail(unreadable(`git rev-parse --verify --quiet refs/heads/${branch}`))
@@ -746,10 +764,13 @@ const run = async (
               exitCode: 128,
             }),
           )
-        : Effect.sync(() => {
-            steps.push(`commit ${message}`)
-            authors.push(commit?.author?.name)
-          }),
+        : Effect.andThen(
+            world.commit?.() ?? Effect.void,
+            Effect.sync(() => {
+              steps.push(`commit ${message}`)
+              authors.push(commit?.author?.name)
+            }),
+          ),
     push: (_path, _remote, branch, push) =>
       Effect.andThen(
         Effect.sync(
@@ -766,8 +787,13 @@ const run = async (
         steps.push(`delete ${branch}`)
         repo.branches.delete(branch)
       }),
-    hasCommitsNotIn: () => Effect.succeed(world.aheadOfOrigin !== undefined),
+    hasRef: () => Effect.succeed(true),
+    hasCommitsNotIn: () =>
+      world.uncounted === undefined
+        ? Effect.succeed(world.aheadOfOrigin !== undefined)
+        : Effect.fail(world.uncounted),
     hasCommitsNotOnRemote: () => Effect.succeed(world.aheadOfOrigin === true),
+    ...world.git,
   })
   const stateOf =
     <E>(error: (cause: GitHubApiError | GitLabApiError) => E) =>
@@ -838,7 +864,8 @@ const run = async (
       }),
   })
   const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
-  const fs = testFileSystem(world.files ?? {}, [REPO, `${REPO}/.git`], world.links ?? {})
+  const folders = world.folderGone === true ? [] : [REPO, `${REPO}/.git`]
+  const fs = testFileSystem(world.files ?? {}, folders, world.links ?? {})
   const env = { GITHUB_TOKEN: GITHUB, ...options.env }
   const input: Parameters<typeof runPullRequest>[1] = {
     env: Object.fromEntries(
@@ -1703,6 +1730,21 @@ describe("GitPullRequest's run", () => {
     )
     const none = await run({}, { repo: github() }, { env: { GITHUB_TOKEN: "" } })
     expect(none.failure).toContain("This block has no GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN")
+    for (const [host, ending] of [
+      [
+        "acme.ghe.com",
+        "Give this block a token for acme.ghe.com, with GITHUB_HOST=acme.ghe.com, then run it again.",
+      ],
+      [
+        "gitlab.acme.dev",
+        "If gitlab.acme.dev is a GitHub Enterprise server, give this block a token for it, with GITHUB_HOST=gitlab.acme.dev, or if it is a self-managed GitLab, with GITLAB_HOST=gitlab.acme.dev, then run it again.",
+      ],
+    ] as const) {
+      const repo: Repo = { ...github(), remote: `https://${host}/acme/infra.git` }
+      const refused = await run({}, { repo }, { env: { GITLAB_TOKEN: GITLAB } })
+      expect(refused.failure).toEndWith(ending)
+      expect([...refused.steps, ...refused.pushes, ...refused.opened]).toEqual([])
+    }
     const all = [both, neither, nowhere, none]
     expect(all.flatMap((r) => [...r.pushes, ...r.opened])).toEqual([])
   })
@@ -1859,6 +1901,28 @@ describe("GitPullRequest's run", () => {
     ])
   })
 
+  it("says what git said where it can't count the commits not on the base, with no token and no password", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), changes: [] },
+        uncounted: new GitError({
+          command: "git rev-list --count refs/remotes/origin/main..HEAD --",
+          stderr: `fatal: unable to read https://bot:hunter2pw@github.com/acme/infra with ${GITHUB}`,
+          exitCode: 128,
+        }),
+      },
+      { values: { branchName: "b" } },
+    )
+    expect(result.failure).toContain(
+      "git rev-list --count refs/remotes/origin/main..HEAD -- failed:",
+    )
+    expect(result.failure).toContain("fatal: unable to read https://")
+    expect(result.failure).not.toContain("hunter2pw")
+    expect(result.failure).not.toContain(GITHUB)
+    expect(result.pushes).toEqual([])
+  })
+
   it("names a new branch runbook/<the time, in seconds> when the form leaves it empty", async () => {
     const result = await run({}, { repo: github() })
     expect(result.failure).toBeUndefined()
@@ -1978,9 +2042,8 @@ describe("GitPullRequest's run", () => {
 
   const alreadyThere = () =>
     Effect.fail(
-      new GitHubApiError({
-        status: 422,
-        message: "Validation Failed: A pull request already exists for acme:add-vpc.",
+      new OpenRequestExists({
+        refusal: "Validation Failed: A pull request already exists for acme:add-vpc.",
       }),
     )
 
@@ -2089,9 +2152,8 @@ describe("GitPullRequest's run", () => {
         },
         gitlab: () =>
           Effect.fail(
-            new GitLabApiError({
-              status: 409,
-              message:
+            new OpenRequestExists({
+              refusal:
                 '{"message":["Another open merge request already exists for this source branch: !7"]}',
             }),
           ),
@@ -2246,9 +2308,8 @@ describe("GitPullRequest's run", () => {
     })
     const refusedAsOpen = () =>
       Effect.fail(
-        new GitHubApiError({
-          status: 422,
-          message: `Validation Failed: A pull request already exists for acme:add-vpc. ${echo}`,
+        new OpenRequestExists({
+          refusal: `Validation Failed: A pull request already exists for acme:add-vpc. ${echo}`,
         }),
       )
     const lookupFailing = (error: GitHubApiError) =>
@@ -2383,6 +2444,98 @@ describe("GitPullRequest's run", () => {
         expect(shown(result)).not.toContain(SECRET)
         expect(result.failedFor).toEqual({ block: blockId("signin"), kind: "accessDenied" })
       }
+    })
+
+    it("shows no token it holds and didn't send in the words of a refused push or commit", async () => {
+      const held = "SECONDFAKESECRET99"
+      const refused = (command: string) => () =>
+        Effect.fail(new GitError({ command, stderr: `remote: refused ${held}`, exitCode: 128 }))
+      const withHeld = { ...options, env: { GITLAB_TOKEN: held } }
+      const push = await run({}, { repo: github(), push: refused("git push") }, withHeld)
+      const commit = await run({}, { repo: github(), commit: refused("git commit") }, withHeld)
+      for (const result of [push, commit]) {
+        expect(result.failure).toContain("remote: refused [REDACTED]")
+        expect(shown(result)).not.toContain(held)
+      }
+    })
+
+    it("shows no token the run's variables hold, the person's own set aside too, in the words of a refused push or commit", async () => {
+      const env = {
+        GITHUB_TOKEN: "FAKEVALUE-own-08",
+        GH_TOKEN: "FAKEVALUE-sent-01",
+        GH_ENTERPRISE_TOKEN: "FAKEVALUE-ghes-02",
+        GITHUB_ENTERPRISE_TOKEN: "FAKEVALUE-ghes-03",
+        GITLAB_TOKEN: "FAKEVALUE-lab-04",
+        GITLAB_ACCESS_TOKEN: "FAKEVALUE-lab-05",
+        OAUTH_TOKEN: "FAKEVALUE-oauth-06",
+        CI_JOB_TOKEN: "  FAKEVALUE-job-07  ",
+        Gitlab_Access_Token: "FAKEVALUE-case-09",
+      }
+      const held = [...Object.values(env), "FAKEVALUE-job-07"]
+      const said = `remote: refused ${held.map((value) => `[${value}]`).join(" ")}`
+      const redacted = `remote: refused ${held.map(() => "[[REDACTED]]").join(" ")}`
+      const refused = (command: string) => () =>
+        Effect.fail(new GitError({ command, stderr: said, exitCode: 128 }))
+      const set = { ...options, env, envSources: { GH_TOKEN: "github" } }
+      const props = { provider: "github" } as const
+      const push = await run(props, { repo: github(), push: refused("git push") }, set)
+      const commit = await run(props, { repo: github(), commit: refused("git commit") }, set)
+      for (const result of [push, commit]) {
+        expect(result.failure).toContain(redacted)
+        for (const value of held) expect(shown(result)).not.toContain(value.trim())
+      }
+    })
+
+    it("shows no token it holds, sent or not, in git's words about the repository, a branch it replaces, a push the host refuses, or in the request's URL", async () => {
+      const held = "fake-gitlab-token-held-91d4"
+      const env = { GITLAB_TOKEN: held }
+      const replacing = {
+        ...options,
+        env,
+        values: { ...options.values, replaceExistingBranch: true },
+      }
+      const failing = (command: string, stderr = `fatal: read ${SECRET} ${held}`) => {
+        const error = new GitError({ command, stderr, exitCode: 128 })
+        return () => Effect.fail(error)
+      }
+      const taken = (): Repo => ({ ...github(), branches: new Set(["main", "add-vpc"]) })
+      const broken = (git: Partial<GitClientShape>) => run({}, { repo: taken(), git }, replacing)
+      const results = {
+        status: await broken({ status: failing("git status") }),
+        branch: await broken({ hasLocalBranch: failing("git rev-parse") }),
+        current: await broken({ getCurrentBranch: failing("git rev-parse") }),
+        deletion: await broken({ deleteBranch: failing("git branch -D") }),
+        refused: await run(
+          {},
+          {
+            repo: github(),
+            push: failing(
+              "git push",
+              `fatal: Authentication failed for 'https://github.com/acme/${held}/'`,
+            ),
+          },
+          replacing,
+        ),
+      }
+      for (const [read, result] of Object.entries(results)) {
+        expect(result.failure, read).toContain("[REDACTED]")
+        for (const token of [SECRET, held]) expect(shown(result), read).not.toContain(token)
+      }
+      const opened = await run(
+        {},
+        {
+          repo: github(),
+          github: (p) =>
+            Effect.succeed({
+              url: `https://github.com/acme/infra/pull/7?at=${held}`,
+              number: 7,
+              branch: p.headBranch,
+            }),
+        },
+        replacing,
+      )
+      expect(opened.outputs.PR_URL).toBe("https://github.com/acme/infra/pull/7?at=[REDACTED]")
+      expect(shown(opened)).not.toContain(held)
     })
 
     it("gives the card, the log and the outputs the request's URL without a credential the provider wrote in it", async () => {
@@ -2816,8 +2969,85 @@ describe("GitPullRequest's run", () => {
       { repo: { ...github(), branches: new Set(["main", "add-vpc"]), unreadable: true } },
       { values: { branchName: "add-vpc", baseBranch: "main", replaceExistingBranch: true } },
     )
-    expect(result.failure).toBe(`Runbooks could not ask git about the repository at ${REPO}.`)
+    expect(result.failure).toBe(
+      `Runbooks could not ask git about the repository at ${REPO}. git rev-parse --verify --quiet refs/heads/add-vpc failed:\nfatal: not a git repository (or any of the parent directories): .git`,
+    )
     expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+  })
+
+  it("deletes nothing and commits nothing where git can't say whether the branch to replace is checked out", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        currentUnread: (read) => read === 1,
+      },
+      { values: { branchName: "add-vpc", replaceExistingBranch: true } },
+    )
+    expect(result.failure).toBe(
+      "Runbooks could not read which branch is checked out, so it deleted nothing and committed nothing. git rev-parse --abbrev-ref HEAD failed:\nfatal: not a git repository (or any of the parent directories): .git",
+    )
+    expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+  })
+
+  it("does not say which branch the repository is on where git can't say, when the branch is there", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), branches: new Set(["main", "add-vpc"]) },
+        currentUnread: (read) => read === 2,
+      },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toStartWith(
+      "add-vpc is already a branch in the repository. To add changes to the pull request open from add-vpc",
+    )
+  })
+
+  it("says what git said where it can't read the origin, and not that there is none, with no token and no password", async () => {
+    const result = await run(
+      {},
+      {
+        repo: github(),
+        originUnread: new GitError({
+          command: "git remote get-url origin",
+          stderr: `fatal: bad config, https://bot:hunter2pw@github.com/acme/infra ${GITHUB}`,
+          exitCode: 128,
+        }),
+      },
+    )
+    expect(result.failure).toContain(
+      "so nothing was committed. git remote get-url origin failed:\nfatal: bad config, https://",
+    )
+    expect(result.failure).not.toContain("no origin remote")
+    expect(result.failure).not.toContain("hunter2pw")
+    expect(result.failure).not.toContain(GITHUB)
+    expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+  })
+
+  it("says the repository's folder is gone where git can't start in it, and to install Git only where it is there", async () => {
+    const cannotStart = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
+    const gone = `The repository's folder is gone. Clone the repository again, then try again. The folder was ${REPO}.`
+    const install = "Runbooks could not start git. Install Git and try again."
+    const lead = `Runbooks could not read the origin of the repository at ${REPO}, so nothing was committed.`
+    const values = { values: { branchName: "add-vpc" } }
+    for (const [folderGone, said] of [
+      [true, gone],
+      [false, install],
+    ] as const) {
+      const origin = await run(
+        {},
+        { repo: github(), originUnread: cannotStart, folderGone },
+        values,
+      )
+      expect(origin.failure).toBe(`${lead} ${said}`)
+      const status = await run(
+        {},
+        { repo: github(), git: { status: () => Effect.fail(cannotStart) }, folderGone },
+        values,
+      )
+      expect(status.failure).toBe(said)
+    }
   })
 
   it("leaves the branch it is on alone when asked to replace it: the run resumes on it", async () => {
