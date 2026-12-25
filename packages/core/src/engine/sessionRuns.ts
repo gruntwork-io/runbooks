@@ -6,6 +6,12 @@ import type { Written } from "./nextFiles.ts"
 import type { EngineEvent, Origin } from "./protocol.ts"
 import type { Accepts, BlockRecord, HeldRunbook, Run, Runner, Slot, WaitingRun } from "./session.ts"
 import type { SessionReads } from "./sessionReads.ts"
+import { makeRunEvents, type RunEvents } from "./sessionRuns/events.ts"
+import { makeRunRecords, type RunRecords } from "./sessionRuns/records.ts"
+import { makeResumedRuns, type ResumedRuns } from "./sessionRuns/resumed.ts"
+import { makeRunEnvs, type RunEnvs } from "./sessionRuns/runEnv.ts"
+import { makeRunStarts, type RunStarts } from "./sessionRuns/start.ts"
+import { makeRunTask } from "./sessionRuns/task.ts"
 
 export interface RunsHost extends Pick<
   SessionReads,
@@ -38,4 +44,22 @@ export interface RunsHost extends Pick<
   readonly settleFilesAtStart: (index: number, accepts: Accepts | undefined) => void
   readonly settleKeptElsewhere: (index: number, before: Written | undefined, output: string) => void
   readonly overtakeWaits: (slot: Slot, wait: WaitingRun | undefined) => void
+}
+
+export interface SessionRuns
+  extends
+    Pick<RunRecords, "wroteAt" | "setWritten" | "turnSeed" | "clearNotices">,
+    Pick<RunEvents, "logRestored">,
+    Pick<RunEnvs, "runReadsOf" | "gitCredentialFor">,
+    ResumedRuns,
+    RunStarts {}
+
+export const makeRuns = (host: RunsHost): SessionRuns => {
+  const runRecords = makeRunRecords(host)
+  const events = makeRunEvents({ ...host, ...runRecords })
+  const envs = makeRunEnvs({ ...host, ...events })
+  const resumed = makeResumedRuns({ ...host, ...runRecords, ...envs })
+  const task = makeRunTask({ ...host, ...runRecords, ...events, ...envs })
+  const starts = makeRunStarts({ ...host, ...runRecords, ...envs, ...task })
+  return { ...runRecords, ...events, ...envs, ...resumed, ...starts }
 }

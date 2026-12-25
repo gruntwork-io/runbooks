@@ -270,12 +270,9 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
-import { decodeRunId, makeRunStarts } from "./sessionRuns/start.ts"
-import { makeRunTask } from "./sessionRuns/task.ts"
-import { makeResumedRuns } from "./sessionRuns/resumed.ts"
-import { makeRunEnvs } from "./sessionRuns/runEnv.ts"
-import { keptFindings, makeRunEvents, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
-import { makeRunRecords } from "./sessionRuns/records.ts"
+import { makeRuns } from "./sessionRuns.ts"
+import { decodeRunId } from "./sessionRuns/start.ts"
+import { keptFindings, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
 import { makeReads } from "./sessionReads.ts"
 import { outputsOfRun } from "./sessionReads/outputs.ts"
 import { NONE_SUPPOSED } from "./sessionReads/pass.ts"
@@ -4993,67 +4990,30 @@ const openSession = Effect.fnUntraced(function* (
     updateRunning,
   })
 
-  const { wroteAt, setWritten, turnSeed, isCurrent, holderOf, postNotice, clearNotices } =
-    makeRunRecords({ runbook, records, recordAt, runAt })
-  const { flush, logRestored, sayPathNotRead, record, recordWrote, recordCopied, finish } =
-    makeRunEvents({
-      runAt,
-      update,
-      updateRunning,
-      finishBy,
-      repositoryRunOf,
-      isCurrent,
-      holderOf,
-      postNotice,
-    })
-  const { runBase, runReadsOf, envSourcesFor, gitCredentialFor, runEnv } = makeRunEnvs({
+  const sessionRuns = makeRuns({
     options,
-    runbook,
-    runAt,
-    credentials,
-    update,
-    readsFor,
-    repositoryFor,
-    referenceReaderOf,
-    sensitiveNameRefusal,
-    sayPathNotRead,
-  })
-  const { checkResumed } = makeResumedRuns({
+    rendersFolder,
     scope,
+    runbook,
     records,
     recordAt,
-    update,
-    repositoryFor,
-    holderOf,
-    postNotice,
-    runBase,
-  })
-  const { task } = makeRunTask({
-    rendersFolder,
-    updateRunning,
-    turnSeed,
-    flush,
-    record,
-    recordWrote,
-    recordCopied,
-    finish,
-    gitCredentialFor,
-    runEnv,
-    settleKeptElsewhere: (index, before, output) => settleKeptElsewhere(index, before, output),
-  })
-  const { start, stop, dropRun } = makeRunStarts({
-    scope,
-    recordAt,
     runAt,
+    credentials,
     trustedRunner,
     update,
-    wroteAt,
-    clearNotices,
-    envSourcesFor,
-    task,
+    updateRunning,
+    finishBy,
+    repositoryRunOf,
+    repositoryFor,
+    readsFor,
+    referenceReaderOf,
+    sensitiveNameRefusal,
     settleFilesAtStart: (index, accepts) => settleFilesAtStart(index, accepts),
+    settleKeptElsewhere: (index, before, output) => settleKeptElsewhere(index, before, output),
     overtakeWaits: (slot, wait) => overtakeWaits(slot, wait),
   })
+  const { wroteAt, setWritten, turnSeed, clearNotices, logRestored, checkResumed } = sessionRuns
+  const { runReadsOf, gitCredentialFor, start, stop, dropRun } = sessionRuns
   const suggestions = makeSuggestions(scope)
 
   const approvalWaits = (approval: ApprovalId): boolean =>
