@@ -2700,7 +2700,8 @@ const openSession = Effect.fnUntraced(function* (
       }
     | undefined
   let rereadsAsked = 0
-  let documentsTaken = 0
+  let documentCount = 0
+  const documentsTaken = () => documentCount
   let heldShown: ReloadHeld | undefined
   let unwatched: Unwatched | undefined
   let finishedBy: { readonly finished: Finished; logged: boolean } | undefined
@@ -2858,7 +2859,7 @@ const openSession = Effect.fnUntraced(function* (
     block: BlockId,
     press: SubmitPress | undefined,
   ): ReadonlyMap<number, BlockForm> => {
-    if (press === undefined || press.documents !== documentsTaken) return NONE_SUPPOSED
+    if (press === undefined || press.documents !== documentsTaken()) return NONE_SUPPOSED
     const index = runbook().blockIndices.get(block) ?? -1
     const held = records.get(index)?.form
     return held === undefined ? NONE_SUPPOSED : new Map([[index, { ...held, now: press.entries }]])
@@ -3237,7 +3238,7 @@ const openSession = Effect.fnUntraced(function* (
       submits.flatMap(({ block, origin, values }) => {
         const index = runbook().blockIndices.get(block) ?? -1
         const held = records.get(index)?.form
-        return held === undefined || values === undefined || values.documents !== documentsTaken
+        return held === undefined || values === undefined || values.documents !== documentsTaken()
           ? []
           : [
               [
@@ -3979,7 +3980,7 @@ const openSession = Effect.fnUntraced(function* (
   })
 
   const pressOf = (slot: Slot): Press => ({
-    documents: documentsTaken,
+    documents: documentsTaken(),
     forms: new Map(
       Array.from(records.keys()).flatMap((index) => {
         const now = formNowAt(index)
@@ -4019,12 +4020,12 @@ const openSession = Effect.fnUntraced(function* (
     if (press === undefined || press.uses !== usesKeyOf(slot, runnable)) return refused
     // A Reload can move the places that the press is kept by.
     const then =
-      press.documents === documentsTaken ? readingAs(press, () => readsKeyOf(slot)) : press.reads
+      press.documents === documentsTaken() ? readingAs(press, () => readsKeyOf(slot)) : press.reads
     return then === inOnePass(() => readsKeyOf(slot)) ? undefined : refused
   }
 
   const changedSincePress = (slot: Slot, press: SubmitPress): boolean => {
-    if (press.documents !== documentsTaken) return true
+    if (press.documents !== documentsTaken()) return true
     if (press.rendering.length === 0) return false
     const read = () =>
       readMissing(slot.index, press.rendering, (missing) => {
@@ -6048,7 +6049,7 @@ const openSession = Effect.fnUntraced(function* (
             return [node.index, made] as const
           })
           withdrawAtReload()
-          documentsTaken += 1
+          documentCount += 1
           // While a person's Reload waits, the watcher's read can hold the save it was asked for.
           const takenFor = by === "watcher" && rereadsAsked > 0 ? "reread" : by
           for (const index of records.keys()) unkeep(index)
@@ -6194,11 +6195,11 @@ const openSession = Effect.fnUntraced(function* (
     Effect.acquireUseRelease(
       Effect.sync(() => {
         rereadsAsked += 1
-        return documentsTaken
+        return documentsTaken()
       }),
       (takenWhenAsked) =>
         Effect.map(reread, (answer) =>
-          answer._tag === "Unchanged" && documentsTaken > takenWhenAsked
+          answer._tag === "Unchanged" && documentsTaken() > takenWhenAsked
             ? ({ _tag: "Reloaded" } as const)
             : answer,
         ),
