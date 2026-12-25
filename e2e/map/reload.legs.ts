@@ -286,7 +286,11 @@ const refused: Leg<ReloadLook> = {
   texts: {
     "a draft with 30 errors": draft("broken", { after: UNKNOWN }),
     "the third draft": draft("third"),
-    "the fourth draft": draft("fourth"),
+    "the fourth draft": draft("fourth", {
+      under: [
+        `<Command id="restore" title="The restore step" command='echo "restore, as edited" >> "$HOME/ran.txt"' />`,
+      ],
+    }),
     "a draft with one error": draft("broken", { after: ["<Nope />"] }),
     "a draft with a mistake in a step": draft("fifth", {
       under: ['<Command id="restore" title="The restore step" />'],
@@ -366,8 +370,19 @@ const refused: Leg<ReloadLook> = {
       },
     },
     {
+      id: "run-as-read",
+      why: "a step runs the command you read, though the file has another by now",
+      do: [{ do: "wheel", by: -40 }, press("Run", "restore")],
+      changes: {
+        steps: ["outline: Idle", "tag: Idle", "restore: Done", "verify: Idle"],
+        ran: ["restore"],
+        place: "between",
+        focus: "nothing",
+      },
+    },
+    {
       id: "dismissed",
-      why: "the keyboard goes from the contents to the notice, and × takes it away",
+      why: "the keyboard goes from the contents to the notice, and × takes it away with nothing moved",
       do: [
         { do: "focus", on: { role: "button", name: "Show contents" } },
         { do: "key", keys: "Tab" },
@@ -388,6 +403,7 @@ const refused: Leg<ReloadLook> = {
       do: [{ do: "wheel", to: "Rollback plan" }, press("Reload")],
       changes: {
         loads: "3",
+        place: "Rollback plan",
         notices: ["This runbook changed on disk (Line 317): Reload, Dismiss"],
       },
     },
