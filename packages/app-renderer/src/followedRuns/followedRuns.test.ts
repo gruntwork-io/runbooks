@@ -602,11 +602,12 @@ const drawnStep = (window: Window["window"]) =>
       Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false })
       const step = () => container.querySelector('[data-class="task"]')
       const read = () => ({
-        waits: Array.from(step()?.querySelectorAll(".block-blockers li") ?? [], (li) =>
-          String(li.textContent),
+        waits: Array.from(
+          step()?.querySelectorAll('[data-testid="block-blockers"] li') ?? [],
+          (li) => String(li.textContent),
         ),
         offered: Array.from(
-          step()?.querySelectorAll<HTMLButtonElement>(".block-actions button") ?? [],
+          step()?.querySelectorAll<HTMLButtonElement>('[data-testid="block-actions"] button') ?? [],
           (button) => (button.disabled ? "" : String(button.textContent)),
         ).filter(Boolean),
       })

@@ -417,7 +417,7 @@ export function FormView({
     showsError(shownErrors, field.name) ? field : withoutError(field),
   )
   return (
-    <div className="form" data-gray={locked && slow ? true : undefined}>
+    <div className="form" data-testid="form" data-gray={locked && slow ? true : undefined}>
       {runsOf(shown).map(({ section, fields: inRun }, index) =>
         section === undefined ? (
           inRun.map(drawn)
@@ -452,7 +452,7 @@ function FormSection({
   const folds = shape?.collapsed === true || shape?.foldable === true
   const [open, setOpen] = useState(shape?.collapsed !== true)
   return (
-    <div className="form-section">
+    <div className="form-section" data-testid="form-section">
       <h3 className={folds ? "form-section-name form-section-folds" : "form-section-name"}>
         {folds ? (
           <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -696,7 +696,11 @@ function FormField({
           />
         )}
         <ValueNote value={value} />
-        {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
+        {field.error === undefined ? null : (
+          <p className="form-error" data-testid="form-error">
+            {field.error}
+          </p>
+        )}
       </div>
     )
   const checkBox = field.type === "bool" && !field.sensitive
@@ -724,14 +728,20 @@ function FormField({
         <EarlierRunHint blocks={field.fromEarlierRun} onPage={onPage} />
       )}
       {description === null || tip !== null ? null : (
-        <div className="form-description">{description}</div>
+        <div className="form-description" data-testid="form-description">
+          {description}
+        </div>
       )}
       {notPicked === undefined ? null : (
-        <p role="alert" className="form-error">
+        <p role="alert" className="form-error" data-testid="form-error">
           {notPicked}
         </p>
       )}
-      {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
+      {field.error === undefined ? null : (
+        <p className="form-error" data-testid="form-error">
+          {field.error}
+        </p>
+      )}
       <SlotMount field={field.name} />
     </div>
   )

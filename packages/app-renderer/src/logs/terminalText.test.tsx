@@ -66,7 +66,7 @@ describe("a line of output", () => {
           <TerminalText text={`\x1b[31mOpen ${text} now\x1b[0m`} />
         </>,
       )
-      expect(container.querySelectorAll(".terminal-text")).toHaveLength(2)
+      expect(container.children).toHaveLength(2)
       expect(container.querySelector("a")).toBeNull()
     })
   }

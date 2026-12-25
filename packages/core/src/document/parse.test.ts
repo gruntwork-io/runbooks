@@ -1125,16 +1125,16 @@ describe("parseRunbook", () => {
       })
 
       it("keeps the nearest known name for an unknown prop whose block gives no repository, or whose prop is written already", () => {
-        const notRepository = checked(
-          '<Run id="r" command="ls" />\n\n<Optional id="o" repositor="r" />',
-        ).warnings
-        expect(notRepository[0]?.suggestion).toBe("repository")
-        const named = checked(
-          `${CLONE}\n\n<Optional id="o" repository="infra" gitCloneId="infra" />`,
-        ).warnings
-        expect(named[0]?.suggestion).not.toBe('repository="infra"')
-        const unknownBlock = checked('<Optional id="o" gitCloneId="nobody" />').warnings
-        expect(unknownBlock[0]?.suggestion).toBeUndefined()
+        const warned = (source: string) =>
+          checked(source).warnings.map(({ message, suggestion }) => [message, suggestion])
+        expect(warned('<Run id="r" command="ls" />\n\n<Optional id="o" repositor="r" />')).toEqual([
+          ["<Optional> has no `repositor` prop, so it is ignored.", "repository"],
+        ])
+        const ignored = [["<Optional> has no `gitCloneId` prop, so it is ignored.", undefined]]
+        expect(
+          warned(`${CLONE}\n\n<Optional id="o" repository="infra" gitCloneId="infra" />`),
+        ).toEqual(ignored)
+        expect(warned('<Optional id="o" gitCloneId="nobody" />')).toEqual(ignored)
       })
     })
 

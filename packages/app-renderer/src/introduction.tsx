@@ -44,6 +44,7 @@ export function arrangeIntroduction(
       <div
         key={`introduction:${start}`}
         className="runbook-intro"
+        data-testid="runbook-intro"
         data-find-opens={titleOnly ? undefined : ""}
         hidden={later && (titleOnly || !open)}
       >
@@ -51,7 +52,13 @@ export function arrangeIntroduction(
       </div>,
     )
     if (run === runs.length - 1 && later && open && !titleOnly)
-      arranged.push(<div key="introduction-end" className="runbook-intro-end" />)
+      arranged.push(
+        <div
+          key="introduction-end"
+          className="runbook-intro-end"
+          data-testid="runbook-intro-end"
+        />,
+      )
     from = end
   }
   arranged.push(...parts.slice(from))
@@ -75,10 +82,15 @@ function IntroductionLine({
   const Title = open && headed && !titleOnly ? "span" : "h1"
   const Chevron = open ? ChevronDown : ChevronRight
   return (
-    <div className="runbook-intro-line" {...(titleOnly ? {} : FIND_IGNORE)}>
+    <div
+      className="runbook-intro-line"
+      data-testid="runbook-intro-line"
+      {...(titleOnly ? {} : FIND_IGNORE)}
+    >
       {name === undefined ? null : (
         <Title
           className="runbook-intro-title"
+          data-testid="runbook-intro-title"
           onPointerEnter={({ currentTarget }) => {
             const cut = currentTarget.scrollWidth > currentTarget.clientWidth
             currentTarget.title = cut ? markedOneLine(name) : ""

@@ -49,7 +49,7 @@ function labelOf(row: ContentsRow): string {
 }
 
 const Title = ({ text }: { readonly text: string }) => (
-  <span className="contents-title">
+  <span className="contents-title" data-testid="contents-title">
     <ScriptText text={text} oneLine />
   </span>
 )

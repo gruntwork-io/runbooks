@@ -113,7 +113,7 @@ describe("a sign-in block that signs out", () => {
         </FollowingContext>,
       )
       const signOut = screen.getByRole("button", { name: "Sign out" })
-      const line = () => globalThis.document.querySelector(".auth-leaving")
+      const line = () => screen.queryByTestId("auth-leaving")
       await act(async () => set(true))
       await rest()
       expect(line()?.textContent).toBe("Signing out…")
@@ -128,9 +128,7 @@ describe("a sign-in block that signs out", () => {
       expect(asked).toEqual([{ _tag: "ActOnCredential", action: { _tag: "SignOut" } }])
       expect(globalThis.document.activeElement).toBe(line())
       await act(async () => answers[0]!("It didn't do that."))
-      expect(globalThis.document.querySelector(".block-said")?.textContent).toBe(
-        "It didn't do that.",
-      )
+      expect(screen.getByTestId("block-said").textContent).toBe("It didn't do that.")
       expect(globalThis.document.activeElement).toBe(signOut)
     })
 })

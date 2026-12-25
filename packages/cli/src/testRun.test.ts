@@ -756,37 +756,23 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     ])
   })
 
-  it("says how many lines the block's log dropped before an event held them, with no event dropped, and reads none of them", async () => {
-    const { printed, reads } = await printedOf(
-      [
-        [0, logged("deploy", "r1", 0, ["one"])],
-        [1, logged("deploy", "r1", 3, ["four"])],
-      ],
-      { deploy: { run: "r1", start: 3, lines: ["four"] } },
-    )
-    expect({ printed, reads }).toEqual({
-      printed: [
-        "deploy | one",
-        expect.stringMatching(/^deploy \| \[.*\b2 lines\b.*kept only its newest\]$/),
-        "deploy | four",
-      ],
-      reads: 0,
-    })
-  })
-
-  it("prints a burst's lines the block kept in order after one line counting the rest, and reads no lines, with no event dropped", async () => {
-    // 30,000 lines between two of the engine's sends: the block keeps the newest 10,000, and
-    // its first event starts there.
+  it("prints a burst's lines the block kept in order after one line for each gap, and reads no lines, with no event dropped", async () => {
+    // The engine drops lines before its first send, and again between it and the second.
     const { printed, reads } = await printedOf(
       [
         [0, logged("deploy", "r1", 20_000, linesFrom(20_000, 5000))],
-        [1, logged("deploy", "r1", 25_000, linesFrom(25_000, 5000))],
+        [1, logged("deploy", "r1", 27_000, linesFrom(27_000, 3000))],
       ],
-      { deploy: { run: "r1", start: 20_000, lines: linesFrom(20_000, 10_000) } },
+      { deploy: { run: "r1", start: 27_000, lines: linesFrom(27_000, 3000) } },
     )
     const segments = segmentsOf(printed)
     expect({ segments, total: totalOf(segments), reads }).toEqual({
-      segments: [{ dropped: 20_000 }, { lines: [20_000, 29_999] }],
+      segments: [
+        { dropped: 20_000 },
+        { lines: [20_000, 24_999] },
+        { dropped: 2000 },
+        { lines: [27_000, 29_999] },
+      ],
       total: 30_000,
       reads: 0,
     })

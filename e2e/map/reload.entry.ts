@@ -133,12 +133,17 @@ export const reload: Entry<ReloadLook> = {
         },
         {
           id: "A2-let-go",
-          why: "Enter still down after the reload runs nothing on the step that has the focus",
+          why: "Enter still down after the reload runs nothing on the step that has the focus, and leaves it there",
           do: [
             { do: "hold", keys: "Enter", repeats: 5 },
             { do: "release", keys: "Enter" },
-            { do: "key", keys: "Tab" },
           ],
+          changes: {},
+        },
+        {
+          id: "A2-tab",
+          why: "and Tab goes on from it",
+          do: [{ do: "key", keys: "Tab" }],
           changes: { focus: "Copy block ID in step verify" },
         },
         {
@@ -175,8 +180,11 @@ export const reload: Entry<ReloadLook> = {
         },
         {
           id: "A4-script-saved",
-          why: "a script saved under you shows in its step, and isn't taken",
-          do: [{ do: "save", file: "tag.sh", as: "the new script" }],
+          why: "a script saved under you shows in its step, and isn't taken; a new file with the runbook's own text says nothing",
+          do: [
+            { do: "save", file: "runbook.mdx", as: "the first draft", replacing: true },
+            { do: "save", file: "tag.sh", as: "the new script" },
+          ],
           changes: {
             scriptChange: [
               '-echo "tag, as opened" >> "$HOME/ran.txt"',

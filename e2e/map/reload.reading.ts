@@ -4,12 +4,12 @@ import { isDeepStrictEqual } from "node:util"
 import type { ElectronApplication, Page } from "@playwright/test"
 import { call } from "../bridge.ts"
 import { dialogShown } from "../fixtures.ts"
+import { REST } from "./drawn.ts"
 import type { ReloadLook } from "./reload.entry.ts"
 import type { Reading, World } from "./walk.ts"
 
 /** Runs in the page, so it names nothing outside itself. It looks once the page is at rest. */
-async function seenOnPage() {
-  const pane = document.querySelector(".app-main")
+async function seenOnPage(rest: typeof REST) {
   const steps = () => [...document.querySelectorAll<HTMLElement>("section[data-class=task]")]
   const FRAME = "section.block-frame"
   const idOf = (step: Element) => step.id.replace("runbook-block-", "")
@@ -37,7 +37,9 @@ async function seenOnPage() {
     return stays ? at : undefined
   }
   const place = () => {
-    if (pane === null || pane.scrollTop === 0) return "the top"
+    const pane = document.querySelector(".app-main")
+    if (pane === null) return "no runbook"
+    if (pane.scrollTop === 0) return "the top"
     const bar = document.querySelector(".page-bar")?.getBoundingClientRect().bottom ?? 0
     const under = (line: number) =>
       [...pane.querySelectorAll(`.runbook-page, h2, ${FRAME}`)].findLast((each) => {
@@ -71,7 +73,9 @@ async function seenOnPage() {
     return ` (${items.length}, ${end} in view)`
   }
   const read = () => ({
-    at: pane?.scrollTop,
+    at: [...document.querySelectorAll(".app-main, [data-notice] > div")].map(
+      (each) => each.scrollTop,
+    ),
     seen: {
       drafts: [...document.querySelectorAll(".runbook-body p")].flatMap(
         (each) => /^The (\w+) draft\.$/u.exec(each.textContent)?.[1] ?? [],
@@ -97,12 +101,14 @@ async function seenOnPage() {
     },
   })
   let last = read()
-  for (;;) {
+  for (let frames = 0, still = 0; frames < rest.within; frames++) {
     await new Promise(requestAnimationFrame)
     const now = read()
-    if (JSON.stringify(now) === JSON.stringify(last)) return now.seen
+    still = JSON.stringify(now) === JSON.stringify(last) ? still + 1 : 0
+    if (still === rest.still) return now.seen
     last = now
   }
+  throw new Error("The page still moves.")
 }
 
 const linesOf = (file: string) =>
@@ -247,15 +253,21 @@ function movedOnPage(place: string) {
 }
 
 export const reloadReading: Reading<ReloadLook> = {
-  look: async ({ app, page, home, loads }) => ({
+  look: async ({ app, page, home, loads }) => {
     // Asked first, so the page is read after the app has seen a save.
-    elsewhere: await changedElsewhere(page),
-    ...(await page.evaluate(seenOnPage)),
-    session: await sessionShown(page),
-    loads: String(loads()),
-    ran: linesOf(path.join(home, "ran.txt")),
-    dialogs: String(await dialogsOf(app)),
-  }),
+    const elsewhere = await changedElsewhere(page)
+    const look = {
+      elsewhere,
+      ...(await page.evaluate(seenOnPage, REST)),
+      session: await sessionShown(page),
+      loads: String(loads()),
+      ran: linesOf(path.join(home, "ran.txt")),
+      dialogs: String(await dialogsOf(app)),
+    }
+    if (!isDeepStrictEqual(await changedElsewhere(page), elsewhere))
+      throw new Error("Another session changed meanwhile.")
+    return look
+  },
   rules: {
     text: async ({ page }, { drafts }) => {
       const held = draftsIn(JSON.stringify((await heldIn(page))?.document.tree ?? ""))

@@ -959,6 +959,35 @@ describe("a tenant role whose id reads a sensitive input (AzureAuth's tenants)",
     noHeldValueIn(eventsText(), [second])
   })
 
+  it("keeps a role id set once it was signed in masked, though another follows before the answer", async () => {
+    const [second, third] = ["acct-SECOND-0123456789", "acct-THIRD-0123456789"]
+    await withCloud(
+      runbook,
+      {
+        cloud: (config) => ({
+          ...provider(config),
+          signOut: Effect.fail(credentialError("providerFailed", `Could not forget ${second}.`)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("tenants", "Found")
+          yield* rb.act("tenants", { _tag: "Confirm" })
+          yield* rb.until("tenants", "Ready")
+          yield* rb.set("config", { acct: second })
+          yield* rb.set("config", { acct: third })
+          yield* rb.act("tenants", { _tag: "SignOut" })
+          yield* rb.until("tenants", "SignedOut")
+          for (const view of [yield* rb.view("tenants"), yield* asAgent(rb.view("tenants"))]) {
+            const read = JSON.stringify(encodeView(view))
+            noHeldValueIn(read, [second])
+            expect(read).toContain(`Could not forget ${MASK}.`)
+          }
+        }),
+      { extra: { reach: () => Effect.never }, formValues: "live", agents: true },
+    )
+  })
+
   it("keeps the name the provider gave a tenant free of the real id", async () => {
     let rows: unknown
     await withCloud(

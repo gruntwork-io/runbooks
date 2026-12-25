@@ -58,7 +58,7 @@ Each file a block may have, and the block that shows it best:
 | `fake.ts` | A plugin-served credential block's fake provider (step 8) | `blocks/aws-auth/fake.ts` |
 | `inProcess.ts` | An in-process credential provider (step 8) | `blocks/git-auth/inProcess.ts` |
 | `docs.mdx` | The docs page, with the props table (step 5) | `blocks/admonition/docs.mdx` |
-| `block.test.ts`, `View.test.tsx`, `cli.test.ts` | Its tests (step 7) | `blocks/admonition/`, `blocks/check/` |
+| `block.test.ts`, `View.test.tsx`, `cli.test.ts` | Its tests (step 7) | `blocks/admonition/`, `blocks/check/`, `blocks/command/` |
 | `testdata/<case>/` | Its fixtures, each a `runbook.mdx` and `runbook_test.yml` (step 6) | `blocks/admonition/testdata/` |
 
 A prop typed `RunbookPath`, or a list of them, needs `runbookFiles`, or a task's `scripts`: the typecheck fails a definition with neither.
@@ -104,6 +104,7 @@ Outside code, a block also changes:
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `messages`, or `cosmetic` props. Its own `title` and `description` need no line in `cosmetic`, and neither does a prop its `messages` names.
 - `docs/cspell.json`: new words its docs page uses.
 - `blocks/oneUserMembers.test.ts`, which lists the members of the contract one block alone sets: a line for a member the block is the first to set, with the next block to use it or why there is none, and no line any more for one it is the second to set.
+- `blocks/tokenHosts.test.ts`, for a block that makes a call with a git login's token: a way in `WAYS` that makes the call.
 - `scripts/packages.ts`: under `blocks`, each export of another package that no block's own code imported before. The lint rule `import-outside-package-reads` names the line to add.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
 
@@ -163,7 +164,7 @@ Test as the nearest block of its class does, through its public interface:
 
 - `blocks/<name>/block.test.ts`: the block through the real parser and engine over in-memory services (`blocks/admonition/block.test.ts` for a display block, `blocks/check/block.test.ts` for a task).
 - `blocks/<name>/View.test.tsx`: what the view draws from its props (`renderToStaticMarkup`), and in a page from `@runbooks/ui/test-dom` what it does on a click (`blocks/admonition/View.test.tsx`).
-- `blocks/<name>/cli.test.ts`, for a task that runs a process: `runbooks test` on its fixtures with a real shell (`blocks/check/cli.test.ts`).
+- `blocks/<name>/cli.test.ts`, for what only a `runbooks` process shows, such as the arguments a tool gets or the PATH it is found on (`blocks/prerequisites/cli.test.ts`). `baseline/step3Fixtures.test.ts` already runs each fixture through `runbooks test` with a real shell.
 
 No check requires these files. `bun test scripts/author-text/configErrors.test.ts` writes each prop of the block wrong, and expects a message for each. A case that gives none fails it by name: give the prop a check that reports it, or, where every value is right, list the case in `blocks/<name>/configErrors.dropped.txt`, one name a line, sorted, as the test prints it.
 
@@ -240,7 +241,7 @@ just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|e2e/map/features\.ts$|blocks/(index|views|inProcess|fakes|oneUserMembers\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|scripts/packages\.ts$|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|e2e/map/features\.ts$|blocks/(index|views|inProcess|fakes|(oneUserMembers|tokenHosts)\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|scripts/packages\.ts$|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 

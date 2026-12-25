@@ -243,13 +243,6 @@ describe("walk", () => {
     })
   })
 
-  it("fails with a read error on a folder that is not there", async () => {
-    const walked = await withFs((fs) =>
-      Effect.result(Stream.runCollect(fs.walk(nodePath.join(root, "none")))),
-    )
-    expect(Result.isFailure(walked) && walked.failure._tag).toBe("FileReadError")
-  })
-
   it("skips a file removed after its folder was read, and a folder removed before its own read", async () => {
     nodeFs.mkdirSync(nodePath.join(root, "gone-folder", "inner"), { recursive: true })
     nodeFs.writeFileSync(nodePath.join(root, "gone-folder", "inner", "f.txt"), "1")

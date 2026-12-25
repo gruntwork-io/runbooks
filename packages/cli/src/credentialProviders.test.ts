@@ -2,14 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Effect, Layer, Option, Schema } from "effect"
+import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import type { CredentialError } from "@runbooks/blocks-core/contract"
 import * as fakeScripts from "@runbooks/blocks/fakes"
-import { CredentialProviders } from "@runbooks/core/credential/provider"
+import { type CredentialProvider, CredentialProviders } from "@runbooks/core/credential/provider"
 import { prepareStateDir } from "@runbooks/core/credential/stateDir"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import { Platform } from "@runbooks/core/plugin/transport"
+import { makeTestGitHubClient } from "@runbooks/core/test-utils/TestLayer"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
-import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
 import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
@@ -45,7 +46,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-const providersOf = (runbooks: Runbooks) => {
+const providersOf = (runbooks: Runbooks, asked: Array<string> = []) => {
   const { test, mcp } = cliCredentialProviders({
     runbooks,
     environment: ON,
@@ -60,7 +61,13 @@ const providersOf = (runbooks: Runbooks) => {
     mcp: mcp.pipe(
       Layer.provide(
         Layer.mergeAll(
-          GitHubHttpClientLive,
+          makeTestGitHubClient({
+            validateToken: (token) =>
+              Effect.sync(() => {
+                asked.push(token)
+                return { user: { login: "octocat" } }
+              }),
+          }),
           GitLabHttpClientLive,
           ChildProcessSpawnerLive,
           ProcessEnvironmentLive,
@@ -70,22 +77,41 @@ const providersOf = (runbooks: Runbooks) => {
   }
 }
 
-const describeAws = (providers: Layer.Layer<CredentialProviders, never, FileSystem>) =>
+const withProvider = <A>(
+  providers: Layer.Layer<CredentialProviders, never, FileSystem>,
+  name: string,
+  use: (provider: CredentialProvider) => Effect.Effect<A, CredentialError>,
+) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const state = path.join(root, "state")
         yield* prepareStateDir(state)
-        const opened = yield* (yield* CredentialProviders).open("aws", {
+        const opened = yield* (yield* CredentialProviders).open(name, {
           stateDir: state,
           environment: new Map(),
           caBundleFile: Option.none(),
           proxy: Option.none(),
           settings: {},
         })
-        return yield* opened.describe
+        return yield* use(opened)
       }),
     ).pipe(Effect.result, Effect.provide(providers.pipe(Layer.provideMerge(NodeFileSystemLive)))),
+  )
+
+const describeAws = (providers: Layer.Layer<CredentialProviders, never, FileSystem>) =>
+  withProvider(providers, "aws", ({ describe: described }) => described)
+
+const TOKEN = "fake-github-token-0001"
+const signInToGitHub = (providers: Layer.Layer<CredentialProviders, never, FileSystem>) =>
+  withProvider(providers, "git", (provider) =>
+    Stream.runDrain(
+      provider.signIn(
+        "pat",
+        { token: Redacted.make(TOKEN) },
+        { pins: { provider: "github" }, requirements: [] },
+      ),
+    ),
   )
 
 describe("the credential providers runbooks signs in with", () => {
@@ -128,6 +154,21 @@ describe("the credential providers runbooks signs in with", () => {
         described._tag === "Success" ? described.success.methods.map(({ name }) => name) : [],
       ).toEqual(fakeScripts["aws"]?.methods.map(({ name }) => name) ?? ["the aws fake"])
     })
+
+  it.each([
+    ["test", "from source with the fakes", FROM_SOURCE, []],
+    ["mcp", "from source with the fakes", FROM_SOURCE, []],
+    ["test", "compiled", COMPILED, []],
+    ["mcp", "compiled", COMPILED, [TOKEN]],
+  ] as const)(
+    "ask GitHub about a token for runbooks %s, %s, only as the app would",
+    async (command, _how, runbooks, asks) => {
+      const asked: string[] = []
+      const signedIn = await signInToGitHub(providersOf(runbooks, asked)[command])
+      expect(signedIn._tag).toBe("Success")
+      expect(asked).toEqual([...asks])
+    },
+  )
 })
 
 describe("the credential plugins runbooks runs", () => {

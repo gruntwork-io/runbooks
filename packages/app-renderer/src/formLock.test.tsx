@@ -234,7 +234,7 @@ const locked = (name = "Region") => {
   expect(each.disabled).toBe(false)
   return each.readOnly
 }
-const gray = () => document.querySelector(".form[data-gray]") !== null
+const gray = () => document.querySelector("[data-gray]") !== null
 
 const startRunning = async (engine: Page) => {
   await press("Run")
@@ -707,7 +707,7 @@ describe("a form block that a running step reads", () => {
     await wait(300)
     expect(locked()).toBe(true)
     expect(locked("Zone")).toBe(false)
-    expect(box("Zone").closest(".form[data-gray]")).toBeNull()
+    expect(box("Zone").closest("[data-gray]")).toBeNull()
     await type(box("Zone"), "b")
     expect(engine.entered()).toEqual([{ zone: "ab" }])
   })
@@ -751,7 +751,7 @@ const embeddedIn = (options: Options = {}, more: Raw = {}) =>
     ...options,
   })
 
-const zoneGray = () => box("Zone").closest(".form[data-gray]") !== null
+const zoneGray = () => box("Zone").closest("[data-gray]") !== null
 
 const expectZoneOpen = async (engine: Page) => {
   expect(locked("Zone")).toBe(false)

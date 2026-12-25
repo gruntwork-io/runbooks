@@ -4,15 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { DocumentView, SessionSummary, SessionView } from "@runbooks/core/protocol"
 import { FollowingContext } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
-import { makeSettingsStore } from "./settings.ts"
-import { makeTrustingStore } from "./trust.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
+import { unstyled } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -56,6 +50,8 @@ const decodeNotSaved = Schema.decodeUnknownSync(SessionView.fields.notSaved)
 const UNWATCHED =
   "Runbooks could not watch /work/demo/runbook.mdx, or the files it names, for changes (ENOSPC: System limit for number of file watchers reached), so saving them shows nothing here. Linux's limit on file watches was reached: raise fs.inotify.max_user_watches, then open the runbook again."
 
+const UNWATCHED_MARKUP = UNWATCHED.replaceAll("'", "&#x27;")
+
 const NOT_SAVED =
   "This session is not being saved. The session store could not save a session event: database is locked."
 
@@ -65,7 +61,7 @@ const page = (
     readonly notSaved?: unknown
     readonly ended?: string
   } = {},
-) => renderToStaticMarkup(following(storeOf(liveOf(shown))))
+) => unstyled(renderToStaticMarkup(following(storeOf(liveOf(shown)))))
 
 const storeOf = (live: Live) => {
   const store = makeLiveStore()
@@ -85,36 +81,7 @@ const liveOf = (shown: NonNullable<Parameters<typeof page>[0]>) => {
 
 const following = (store: ReturnType<typeof makeLiveStore>) => {
   return (
-    <FollowingContext
-      value={{
-        live: store,
-        settings: makeSettingsStore(undefined),
-        trusting: makeTrustingStore(),
-        reloading: makeReloadingStore(),
-        scriptFiles: NO_SCRIPT_FILES,
-        nextFiles: NO_NEXT_FILES,
-        sessionFolder: NO_SESSION_FOLDER,
-        pressed: NOTHING_PRESSED,
-        act: () => Effect.succeed(undefined),
-        enterOutput: () => Effect.succeed(undefined),
-        markDone: () => Effect.succeed(undefined),
-        tick: () => Effect.void,
-        enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-        resolve: () => Effect.succeed(undefined),
-        trust: () => Effect.void,
-        forgetTrust: () => Effect.void,
-        reload: () => Effect.void,
-        reloadRunbook: () => {},
-        hide: () => Effect.void,
-        notKept: makeNotKeptStore(),
-        keepWidth: () => Effect.void,
-        pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-        previewMarkdown: () =>
-          Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-        lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-        suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-      }}
-    >
+    <FollowingContext value={fakeFollowing({ live: store })}>
       <Runbook session={session} document={document} />
     </FollowingContext>
   )
@@ -122,33 +89,34 @@ const following = (store: ReturnType<typeof makeLiveStore>) => {
 
 describe("what the page says of saving and watching", () => {
   it("says the session stopped watching, and what to do", () => {
-    expect(page({ unwatched: { message: UNWATCHED } })).toContain(
-      `<p class="unwatched">${UNWATCHED.replaceAll("'", "&#x27;")}</p>`,
-    )
-    expect(page()).not.toContain("unwatched")
+    const said = `<p>${UNWATCHED_MARKUP}</p>`
+    const shown = page({ unwatched: { message: UNWATCHED } })
+    expect(shown).toContain(said)
+    expect(page()).toBe(shown.replace(said, ""))
   })
 
   it("says the session is not saved, and why, as a status a screen reader announces, until a save succeeds", () => {
-    expect(page({ notSaved: { message: NOT_SAVED } })).toContain(
-      `<p role="status" class="not-saved">${NOT_SAVED}</p>`,
-    )
-    expect(page()).not.toContain("not-saved")
+    const said = `<p role="status">${NOT_SAVED}</p>`
+    const shown = page({ notSaved: { message: NOT_SAVED } })
+    expect(shown).toContain(said)
+    expect(page()).toBe(shown.replace(said, ""))
   })
 
   const unencrypted = { message: "for agents", unencrypted: true }
 
   it("says in place of any other note about saving that progress isn't being saved, in a region with a heading, above the trust notice", () => {
     const shown = page({ notSaved: unencrypted, unwatched: { message: UNWATCHED } })
-    expect(shown).not.toContain("not-saved")
+    expect(shown).not.toContain('<p role="status">')
     expect(shown).not.toContain("for agents")
-    const labelled = /<section class="unsaved" aria-labelledby="([^"]+)">/.exec(shown)?.[1]
+    const labelled = /<section aria-labelledby="([^"]+)">/.exec(shown)?.[1]
     expect(shown).toContain(`<h2 id="${labelled}">Your progress isn&#x27;t being saved</h2>`)
     expect(shown).toContain(
       "<p>Runbooks will forget what you do here when you close this runbook, switch sessions or quit. The session&#x27;s files are kept.</p>",
     )
-    expect(shown.indexOf('class="unsaved"')).toBeLessThan(shown.indexOf('class="unwatched"'))
-    expect(shown.indexOf('class="unsaved"')).toBeLessThan(shown.indexOf('class="runbook-body"'))
-    const note = shown.slice(shown.indexOf('class="unsaved"'), shown.indexOf("</section>"))
+    const from = shown.indexOf("<section aria-labelledby=")
+    expect(from).toBeLessThan(shown.indexOf("Runbooks could not watch "))
+    expect(from).toBeLessThan(shown.indexOf('data-testid="runbook-body"'))
+    const note = shown.slice(from, shown.indexOf("</section>"))
     expect(note.match(/<(a|button|input)\b|tabindex/g)).toEqual(["<a"])
     expect(note).toContain(
       '<a href="https://runbooks.gruntwork.io/commands/sessions/#when-progress-isnt-saved">Why progress isn&#x27;t saved</a>',
@@ -169,7 +137,7 @@ describe("what the page says of saving and watching", () => {
   })
 
   it("says nothing of it once the window stopped following the session", () => {
-    expect(page({ notSaved: unencrypted, ended: "Closed." })).not.toContain("unsaved")
+    expect(page({ notSaved: unencrypted, ended: "Closed." })).toBe(page({ ended: "Closed." }))
   })
 
   it("tells a screen reader its title and what is lost, once", async () => {
@@ -187,21 +155,17 @@ describe("what the page says of saving and watching", () => {
       unwatched: { message: UNWATCHED },
       notSaved: { message: NOT_SAVED },
     })
-    const box = shown.indexOf('class="runbook-body"')
-    for (const note of ['class="unwatched"', 'class="not-saved"']) {
+    const box = shown.indexOf('data-testid="runbook-body"')
+    for (const note of [UNWATCHED_MARKUP, NOT_SAVED]) {
       expect(shown.indexOf(note)).toBeGreaterThan(-1)
       expect(shown.indexOf(note)).toBeLessThan(box)
     }
   })
 
   it("says none once the window stopped following the session, when nothing is watched or saved", () => {
-    const shown = page({
-      unwatched: { message: UNWATCHED },
-      notSaved: { message: NOT_SAVED },
-      ended:
-        "This session is closed, so the window shows it as it was left. Open it again with Switch Session.",
-    })
-    expect(shown).not.toContain("unwatched")
-    expect(shown).not.toContain("not-saved")
+    const ended =
+      "This session is closed, so the window shows it as it was left. Open it again with Switch Session."
+    const notes = { unwatched: { message: UNWATCHED }, notSaved: { message: NOT_SAVED } }
+    expect(page({ ...notes, ended })).toBe(page({ ended }))
   })
 })

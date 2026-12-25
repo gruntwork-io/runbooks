@@ -28,6 +28,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const ownViews = await import("./views.ts")
 const { variantViewKey, views, viewsFromJson } = await import("./viewMap.ts")
+const classless = (markup: string) => markup.replace(/ class="[^"]*"/, "")
 
 const NoteProps = Schema.Struct({ title: Schema.String })
 const ShellProps = Schema.Struct({ shell: Schema.String })
@@ -184,8 +185,8 @@ describe("a view map drawing from the props the engine sends", () => {
   })
 
   it("draws a line that says so for props its shape's schema does not decode", () => {
-    expect(drawn({ count: 7 })).toBe(
-      '<p class="block-no-view">The window can&#x27;t read the props of &lt;Count&gt;.</p>',
+    expect(classless(drawn({ count: 7 }))).toBe(
+      "<p>The window can&#x27;t read the props of &lt;Count&gt;.</p>",
     )
   })
 
@@ -230,8 +231,8 @@ describe("a view map drawing from the props the engine sends", () => {
       )
     expect(drawnWith({ count: "2" })).toBe("<p>3 found</p>")
     expect(drawnWith()).toBe("<p>none yet</p>")
-    expect(drawnWith({ count: 2 })).toBe(
-      '<p class="block-no-view">The window can&#x27;t read what &lt;Checks&gt;&#x27;s latest run found.</p>',
+    expect(classless(drawnWith({ count: 2 }))).toBe(
+      "<p>The window can&#x27;t read what &lt;Checks&gt;&#x27;s latest run found.</p>",
     )
     const CountFound: View<typeof CountProps.Type> = ({ findings }) =>
       createElement("p", null, String(findings))
@@ -296,8 +297,8 @@ describe("a view map drawing from the props the engine sends", () => {
     expect(drawnWith({ _tag: "Reading" })).toBe("<p>Reading</p>")
     expect(drawnWith({ _tag: "TooLarge" })).toBe("<p>TooLarge</p>")
     expect(drawnWith()).toBe("<p>nothing read</p>")
-    expect(drawnWith({ _tag: "Read", data: { count: 2 } })).toBe(
-      '<p class="block-no-view">The window can&#x27;t read what &lt;Gauge&gt; read for its view.</p>',
+    expect(classless(drawnWith({ _tag: "Read", data: { count: 2 } }))).toBe(
+      "<p>The window can&#x27;t read what &lt;Gauge&gt; read for its view.</p>",
     )
   })
 

@@ -2,17 +2,10 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { History } from "lucide-react"
 import { DocumentView, SessionSummary, SessionView } from "@runbooks/core/protocol"
-import { type Following, FollowingContext } from "./following.ts"
-import { makeNotKeptStore } from "./hidden.ts"
+import { FollowingContext } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { makeSettingsStore } from "./settings.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
-import { makeTrustingStore } from "./trust.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
@@ -115,33 +108,7 @@ function show(
   const jumps: unknown[] = []
   /** What was pressed on the notice behind the one about the file. */
   const behind: Array<"started" | "dismissed"> = []
-  const following: Following = {
-    live: store,
-    pressed: NOTHING_PRESSED,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => void reloads.push("reload"),
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
-  }
+  const following = fakeFollowing({ live: store, reloadRunbook: () => void reloads.push("reload") })
   const commands = makeWindowCommands({} as never)
   commands.publish("navigation", {
     pages: undefined,

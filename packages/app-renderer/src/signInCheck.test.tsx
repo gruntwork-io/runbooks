@@ -163,10 +163,10 @@ const press = async (name: string) => {
   fireEvent.click(button(name))
   await turns()
 }
-const strips = () => Array.from(document.querySelectorAll(".block-blockers"))
+const strips = () => screen.queryAllByTestId("block-blockers")
 const lines = () =>
-  Array.from(document.querySelectorAll(".block-blockers li"), (li) => li.textContent)
-const said = () => Array.from(document.querySelectorAll(".block-said"), (p) => p.textContent)
+  strips().flatMap((strip) => Array.from(strip.querySelectorAll("li"), (li) => li.textContent))
+const said = () => screen.queryAllByTestId("block-said").map((p) => p.textContent)
 const heard = (words: string) =>
   screen.queryAllByRole("status").filter((region) => region.textContent?.includes(words))
 
@@ -196,8 +196,8 @@ describe("a step whose sign-in is being checked", () => {
     expect(strips()).toHaveLength(1)
     expect(strips()[0]?.textContent).toStartWith("Waiting for:")
     expect(lines()).toEqual(["azure, which is being checked", "other, which is being checked"])
-    expect(document.querySelector(".block-blockers li a")?.textContent).toBe("azure")
-    expect(document.querySelector(".block-blockers button")).toBeNull()
+    expect(strips()[0]?.querySelector("li a")?.textContent).toBe("azure")
+    expect(strips()[0]?.querySelector("button") ?? null).toBeNull()
     await wait(100)
     const whole =
       "Waiting for azure, which is being checked.Waiting for other, which is being checked."
@@ -292,7 +292,7 @@ describe("a step stopped while its sign-in was checked", () => {
   it("has the line heard once, from a region drawn before its words", async () => {
     const { answer } = await stopping()
     await answer("RunBlock", stoppedBy("cancel"))
-    expect(document.querySelector(".block-said")?.getAttribute("role")).toBeNull()
+    expect(screen.getByTestId("block-said").getAttribute("role")).toBeNull()
     expect(heard(STOPPED)).toEqual([])
     await wait(100)
     expect(heard(STOPPED)).toHaveLength(1)
@@ -360,7 +360,7 @@ describe("a step stopped while its sign-in was checked", () => {
     await answer("ResolveApproval", stoppedBy(action))
     await show(task())
     expect(said()).toEqual([...line])
-    expect(document.querySelector(".block-approval")).toBeNull()
+    expect(screen.queryByRole("region", { name: "An agent's request" })).toBeNull()
   })
 })
 

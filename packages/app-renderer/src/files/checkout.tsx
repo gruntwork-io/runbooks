@@ -100,7 +100,7 @@ export function CheckoutLine({
   const { label, href } = repositoryName(folder, info.info.remoteUrl)
   const { commit, refType } = info.info
   return (
-    <p className="files-checkout">
+    <p className="files-checkout" data-testid="files-checkout">
       <FolderGit2 aria-hidden />
       {href === undefined ? (
         <span className="files-checkout-name">

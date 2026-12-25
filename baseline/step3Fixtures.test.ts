@@ -1,17 +1,36 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import path from "node:path"
+import { PassThrough } from "node:stream"
 import { Client } from "@modelcontextprotocol/client"
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
-import { Data, Deferred, Effect, Predicate, Result, Schedule, Schema, type Scope } from "effect"
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio"
+import {
+  Console,
+  Data,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  ManagedRuntime,
+  Option,
+  Predicate,
+  Result,
+  Schema,
+  type Scope,
+} from "effect"
 import * as registry from "@runbooks/blocks"
 import { folderOf, isAlias } from "@runbooks/blocks-core/registry"
 import { TestReport } from "@runbooks/cli/contract"
+import { cliCredentialProviders, vendoredPlugins } from "@runbooks/cli/credentialProviders"
+import { mcp as runbooksMcp } from "@runbooks/cli/mcp"
 import { boundTestFile, parseTestFile, readTestFile, targetsOf } from "@runbooks/cli/testFile"
 import { type CaseClient, type CaseSession, type Loaded, runCase } from "@runbooks/cli/testRun"
+import { vendoredBoilerplate, vendoredWasm } from "@runbooks/cli/vendoredBoilerplate"
 import { loadRunbook } from "@runbooks/core/document/load"
+import { gitCliClient } from "@runbooks/core/domain/git/gitCliClient"
+import { eventually } from "@runbooks/core/test-utils/eventually"
 import {
   ActOnCredential,
   CancelBlock,
@@ -25,8 +44,19 @@ import {
   SetValues,
   WaitForBlock,
 } from "@runbooks/core/protocol"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
+import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
+import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { TOOLS } from "@runbooks/platform-node/mcp/contract"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
+import { nodeWasmRuntime } from "@runbooks/platform-node/layers/NodeWasmRuntime"
+import {
+  handChildren,
+  ProcessEnvironmentLive,
+  scriptEnvironment,
+} from "@runbooks/platform-node/layers/ProcessEnvironment"
+import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { unwrittenSkipMessage, unwrittenSkips } from "../scripts/test-files/skips.ts"
 import { appVersion } from "@runbooks/cli/appVersion"
 import { notDrivenOpenProblems, repoTestFiles, type TestFiles } from "./gate/coverage.ts"
@@ -54,6 +84,9 @@ const isolated = (home: string) => ({
   GIT_CONFIG_NOSYSTEM: "1",
   BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   RUNBOOKS_FAKE_CREDENTIALS: "1",
+  // The scripts of command/close and command/trap run this long, for tests that stop them: none here does.
+  CLOSE_RUNS_FOR: "0",
+  CLEANUP_RUNS_FOR: "0",
 })
 
 describe("step 3's fixtures", () => {
@@ -330,10 +363,11 @@ describe("the specs NOT_DRIVEN says open each fixture, read as the ledger reads 
 describe("step 3's fixtures, through runbooks test", () => {
   it("passes every test case of each", () => {
     const home = freshFolder()
+    const tmp = freshFolder()
     try {
       const ran = spawnSync(process.execPath, [MAIN, "test", "--output", "json", ...RUNBOOKS], {
         cwd: ROOT,
-        env: isolated(home),
+        env: { ...isolated(home), TMPDIR: tmp },
         encoding: "utf8",
         timeout: 120_000,
       })
@@ -358,17 +392,31 @@ describe("step 3's fixtures, through runbooks test", () => {
         })
       }
       expect(ran.status).toBe(0)
+      expect(nodeFs.readdirSync(home)).toEqual([])
+      expect(ran.stdout + ran.stderr).not.toContain("fake-gitlab-token-0001")
     } finally {
       nodeFs.rmSync(home, { recursive: true, force: true })
+      nodeFs.rmSync(tmp, { recursive: true, force: true })
     }
   }, 120_000)
 })
 
 describe("step 3's fixtures, driven through runbooks mcp by an agent", () => {
+  afterAll(async () => {
+    await services.dispose()
+    handChildren(undefined)
+  })
+
   for (const runbook of RUNBOOKS)
     it(`passes every test case of ${runbook}, but one an agent is refused, which fails as refused`, async () => {
       const { loaded, reports } = await Effect.runPromise(
-        runOverMcp(path.join(ROOT, runbook)).pipe(Effect.provide(NodeFileSystemLive)),
+        runOverMcp(path.join(ROOT, runbook)).pipe(
+          Effect.timeoutOrElse({
+            duration: FIXTURE_LIMIT,
+            orElse: () => Effect.die(new Error(`${runbook} did not end in ${FIXTURE_LIMIT}`)),
+          }),
+          Effect.provide(NodeFileSystemLive),
+        ),
       )
       const refused = AGENT_REFUSED[runbook] ?? {}
       expect(reports.map(outcomeOf)).toEqual(
@@ -381,6 +429,9 @@ describe("step 3's fixtures, driven through runbooks mcp by an agent", () => {
       )
     }, 120_000)
 })
+
+// With the 30 seconds a release may take, under bun's 120: a fixture past its limit still releases what it holds.
+const FIXTURE_LIMIT = "80 seconds"
 
 const outcomeOf = (report: {
   readonly name: string
@@ -416,7 +467,7 @@ class ToolCallFailed extends Data.TaggedError("ToolCallFailed")<{
   readonly message: string
 }> {}
 
-const CALL_TIMEOUT_MILLIS = LIMITS.maxWaitMillis + 30_000
+const CALL_TIMEOUT_MILLIS = LIMITS.maxWaitMillis + 10_000
 
 interface CommandSchemas<P extends Schema.Top, S extends Schema.Top, E extends Schema.Top> {
   readonly _tag: keyof typeof TOOLS
@@ -459,9 +510,22 @@ const toolOf =
       return yield* new ToolCallFailed({ tool, message: JSON.stringify(answer.content) })
     })
 
+const WORKING_FOLDERS = /^Working folders: (.+)$/mu
+
+// At least 10 seconds: each ask is at least a millisecond after the one before it.
+const MOST_ASKS_WHILE_READING = 10_000
+
+const isReading = (block: (typeof GetBlock.successSchema)["Type"]) =>
+  "viewData" in block && block.viewData?._tag === "Reading"
+
 const mcpClientOf = (mcp: Client): CaseClient => {
   const run = toolOf(mcp, RunBlock)
   const confirm = toolOf(mcp, ConfirmValues)
+  const get = toolOf(mcp, GetBlock)
+  const wait = toolOf(mcp, WaitForBlock)
+  // An agent in this process can ask before a view's data is read, and would see nothing of it.
+  const getBlock: CaseClient["GetBlock"] = (payload) =>
+    eventually(get(payload), (block) => !isReading(block), MOST_ASKS_WHILE_READING)
   return {
     GetDocument: toolOf(mcp, GetDocument),
     SetValues: toolOf(mcp, SetValues),
@@ -476,17 +540,48 @@ const mcpClientOf = (mcp: Client): CaseClient => {
           yield* confirm({ session: payload.session, block: result.reason.form })
         }
       }),
-    WaitForBlock: toolOf(mcp, WaitForBlock),
+    WaitForBlock: (payload) =>
+      Effect.gen(function* () {
+        const waited = yield* wait(payload)
+        if (!isReading(waited.block)) return waited
+        const { session, block } = payload
+        return { ...waited, block: yield* getBlock({ session, block }) }
+      }),
     CancelBlock: toolOf(mcp, CancelBlock),
-    GetBlock: toolOf(mcp, GetBlock),
+    GetBlock: getBlock,
     GetOutputs: toolOf(mcp, GetOutputs),
     ActOnCredential: toolOf(mcp, ActOnCredential),
   }
 }
 
-const WORKING_FOLDERS = /^Working folders: (.+)$/mu
+const RUNBOOKS_BINARY = { execPath: process.execPath, main: MAIN }
 
-const STARTED_WITHIN_MILLIS = 10_000
+const HOST_CLIENTS = Layer.mergeAll(GitHubHttpClientLive, GitLabHttpClientLive)
+
+const services = ManagedRuntime.make(
+  Layer.mergeAll(
+    NodeFileSystemLive,
+    ChildProcessSpawnerLive,
+    HOST_CLIENTS,
+    gitCliClient.pipe(
+      Layer.provide(
+        Layer.mergeAll(NodeFileSystemLive, ProcessEnvironmentLive, ChildProcessSpawnerLive),
+      ),
+    ),
+    wasmBoilerplate(vendoredBoilerplate(RUNBOOKS_BINARY, process.platform, ROOT)).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          NodeFileSystemLive,
+          ChildProcessSpawnerLive,
+          nodeWasmRuntime(vendoredWasm(RUNBOOKS_BINARY, ROOT)),
+        ),
+      ),
+    ),
+  ),
+)
+
+// What Runbooks would start between two cases must not get the variables of whoever runs the tests.
+const BETWEEN_CASES = isolated(path.join(os.tmpdir(), "step-3-no-home"))
 
 const openOverMcp =
   (folder: string) =>
@@ -497,37 +592,104 @@ const openOverMcp =
       const home = yield* Effect.acquireRelease(Effect.sync(freshFolder), (made) =>
         Effect.sync(() => nodeFs.rmSync(made, { recursive: true, force: true })),
       )
-      const environment = { ...isolated(home), ...env }
-      const transport = new StdioClientTransport({
-        command: process.execPath,
-        args: [MAIN, "mcp", folder],
-        env: environment,
-        cwd: home,
-        stderr: "pipe",
-      })
-      let stderr = ""
-      transport.stderr?.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
-      const mcp = new Client({ name: "step-3-fixtures", version: "0.0.0" })
+      // A child started with no cwd of its own must not run in this repository, whose git settings it would read.
       yield* Effect.acquireRelease(
-        Effect.promise(() => mcp.connect(transport)),
-        () => Effect.promise(() => mcp.close()),
-      )
-      const working = yield* Effect.sync(() => WORKING_FOLDERS.exec(stderr)?.[1]).pipe(
-        Effect.repeat({
-          until: (found) => found !== undefined,
-          schedule: Schedule.spaced("50 millis"),
+        Effect.sync(() => {
+          const before = process.cwd()
+          process.chdir(home)
+          return before
         }),
-        Effect.timeoutOption(STARTED_WITHIN_MILLIS),
+        (before) => Effect.sync(() => process.chdir(before)),
       )
-      if (working._tag === "None" || working.value === undefined)
-        return Result.fail(`runbooks mcp named no working folder:\n${stderr}`)
-      const sessions = yield* toolOf(mcp, ListSessions)(undefined).pipe(Effect.orDie)
+      const environment = { ...isolated(home), ...env }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => handChildren(environment)),
+        () => Effect.sync(() => handChildren(BETWEEN_CASES)),
+      )
+      const input = new PassThrough()
+      const output = new PassThrough()
+      const printed: Array<string> = []
+      const print = (...values: ReadonlyArray<unknown>) => {
+        printed.push(values.map(String).join(" "))
+      }
+      const atOnce = { command: undefined, folders: new Set<string>(), mcpFolder: undefined }
+      const files = yield* Effect.map(FileSystem, (real) =>
+        FileSystem.of({
+          ...real,
+          mkdtemp: (prefix) => Effect.sync(() => nodeFs.mkdtempSync(path.join(home, prefix))),
+        }),
+      ).pipe(Effect.provide(NodeFileSystemLive))
+      const served = yield* runbooksMcp(
+        { runbooks: [folder], app: false, userDataDir: Option.none() },
+        {
+          registry,
+          appVersion: appVersion(),
+          cwd: home,
+          env: scriptEnvironment(process.platform, environment),
+          interrupted: Effect.never,
+          atOnce,
+          credentialProviders: cliCredentialProviders({
+            runbooks: RUNBOOKS_BINARY,
+            environment,
+            plugins: vendoredPlugins(RUNBOOKS_BINARY, ROOT),
+            runDir: home,
+            runFolders: atOnce.folders,
+            caller: `runbooks/${appVersion()}`,
+            host: { platform: process.platform, arch: process.arch },
+          }).mcp.pipe(
+            Layer.provide(
+              Layer.mergeAll(HOST_CLIENTS, ChildProcessSpawnerLive, ProcessEnvironmentLive),
+            ),
+          ),
+          stdio: { input, output },
+        },
+      ).pipe(
+        Effect.provideService(FileSystem, files),
+        Effect.provideService(Console.Console, {
+          ...globalThis.console,
+          log: print,
+          info: print,
+          warn: print,
+          error: print,
+          debug: print,
+        }),
+        Effect.provide(yield* services.contextEffect),
+        Effect.forkScoped,
+      )
+      const client = new Client({ name: "step-3-fixtures", version: "0.0.0" })
+      const started = yield* Effect.acquireRelease(
+        Effect.raceFirst(
+          Effect.as(
+            Effect.promise(() => client.connect(new StdioServerTransport(output, input))),
+            true,
+          ),
+          Effect.as(Fiber.join(served), false),
+        ),
+        () =>
+          Effect.gen(function* () {
+            yield* Effect.promise(() => client.close())
+            // Closing the client leaves the stream open, and only its end stops runbooks mcp.
+            input.end()
+            yield* Effect.interruptible(Fiber.join(served)).pipe(
+              Effect.timeoutOrElse({
+                duration: "30 seconds",
+                orElse: () =>
+                  Effect.die(new Error(`runbooks mcp did not end:\n${printed.join("\n")}`)),
+              }),
+            )
+          }),
+        { interruptible: true },
+      )
+      const working = WORKING_FOLDERS.exec(printed.join("\n"))?.[1]
+      if (!started || working === undefined)
+        return Result.fail(`runbooks mcp did not serve:\n${printed.join("\n")}`)
+      const sessions = yield* toolOf(client, ListSessions)(undefined).pipe(Effect.orDie)
       const opened = sessions.find((summary) => summary.path === path.join(folder, "runbook.mdx"))
       if (opened === undefined)
-        return Result.fail(`runbooks mcp lists no session of the runbook:\n${stderr}`)
+        return Result.fail(`runbooks mcp lists no session of the runbook:\n${printed.join("\n")}`)
       return Result.succeed({
-        client: mcpClientOf(mcp),
+        client: mcpClientOf(client),
         session: opened.session,
-        generated: path.join(working.value, opened.session, "generated"),
+        generated: path.join(working, opened.session, "generated"),
       })
     })

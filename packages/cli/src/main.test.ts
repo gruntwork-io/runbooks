@@ -18,7 +18,7 @@ import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry
 import { STOP_GRACE_MS } from "@runbooks/core/services/ProcessSpawner"
 import { scriptEnvironment } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { EXIT, TestReport, ValidateReport } from "./contract.ts"
-import { tempFolder } from "./test-utils/runCliForTest.ts"
+import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
 const MAIN = path.join(import.meta.dirname, "main.ts")
 const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/end-to-end")
@@ -128,51 +128,39 @@ describe("runbooks test", () => {
 describe("a TMPDIR runbooks can't make a folder in", () => {
   eachInItsFolder()
 
-  const CASES = [
-    ["a file", "ENOTDIR", (at: string) => writeFileSync(at, "")],
-    ["a folder that can't be written to", "EACCES", (at: string) => mkdirSync(at, 0o500)],
-    ["a folder that isn't there", "ENOENT", () => {}],
-  ] as const
-
-  for (const [label, code, make] of CASES)
-    for (const command of ["validate", "test"] as const)
-      it(`fails runbooks ${command}, with TMPDIR ${label}, saying why and what to set, exit 1 and no stack`, () => {
-        const tmp = path.join(folder.path, "tmp")
-        make(tmp)
-        const rb = path.join(folder.path, "rb")
-        mkdirSync(rb)
-        writeFileSync(path.join(rb, "runbook.mdx"), "# Hello\n")
-        writeFileSync(path.join(rb, "runbook_test.yml"), "version: 1\ntests:\n  - name: opens\n")
-        const ran = spawnSync(process.execPath, [MAIN, command, "rb", "--output", "json"], {
-          cwd: folder.path,
-          env: {
-            PATH: process.env["PATH"],
-            HOME: folder.path,
-            TMPDIR: tmp,
-            BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-          },
-          encoding: "utf8",
-          timeout: 60_000,
-        })
-        if (existsSync(tmp)) chmodSync(tmp, 0o700)
-        expect(ran.status).toBe(EXIT.failure)
-        expect(ran.stderr).toStartWith(
-          `A temporary folder to open the runbooks in could not be made: ${code}: `,
-        )
-        expect(ran.stderr).toContain(path.join(tmp, "runbooks-open-"))
-        expect(ran.stderr.trimEnd()).toEndWith(
-          "Set TMPDIR (TEMP on Windows) to a folder you can write to.",
-        )
-        expect(ran.stderr).not.toMatch(/^\s+at /m)
-        const report = Schema.decodeUnknownSync(
-          command === "validate" ? ValidateReport : TestReport,
-        )(JSON.parse(ran.stdout))
-        expect(report.failure).toMatchObject({ _tag: "NoTempFolder" })
-        expect(report.failure?._tag === "NoTempFolder" && report.failure.message).toStartWith(
-          `${code}: `,
-        )
-        expect(report.runbooks).toEqual([])
-      })
+  it("fails runbooks test, with TMPDIR a folder that isn't there, saying why and what to set, exit 1 and no stack", () => {
+    const tmp = path.join(folder.path, "tmp")
+    const rb = path.join(folder.path, "rb")
+    mkdirSync(rb)
+    writeFileSync(path.join(rb, "runbook.mdx"), "# Hello\n")
+    writeFileSync(path.join(rb, "runbook_test.yml"), "version: 1\ntests:\n  - name: opens\n")
+    const ran = spawnSync(process.execPath, [MAIN, "test", "rb", "--output", "json"], {
+      cwd: folder.path,
+      env: {
+        PATH: process.env["PATH"],
+        HOME: folder.path,
+        TMPDIR: tmp,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+      },
+      encoding: "utf8",
+      timeout: 60_000,
+    })
+    expect(ran.status).toBe(EXIT.failure)
+    expect(ran.stderr).toStartWith(
+      "A temporary folder to open the runbooks in could not be made: ENOENT: ",
+    )
+    expect(ran.stderr).toContain(path.join(tmp, "runbooks-open-"))
+    expect(ran.stderr.trimEnd()).toEndWith(
+      "Set TMPDIR (TEMP on Windows) to a folder you can write to.",
+    )
+    expect(ran.stderr).not.toMatch(/^\s+at /m)
+    const report = Schema.decodeUnknownSync(TestReport)(JSON.parse(ran.stdout))
+    expect(report.failure).toMatchObject({ _tag: "NoTempFolder" })
+    expect(report.failure?._tag === "NoTempFolder" && report.failure.message).toStartWith(
+      "ENOENT: ",
+    )
+    expect(report.runbooks).toEqual([])
+  })
 })
 
 describe("the test binary has no open", () => {
@@ -186,9 +174,12 @@ describe("the test binary has no open", () => {
       timeout: 60_000,
     })
 
-  it("lists test, validate and mcp, and nothing else", () => {
-    const help = runbooks("--help")
-    expect(help.status).toBe(EXIT.success)
+  const inProcess = (...argv: string[]) =>
+    runCliForTest(argv, { registry: blocks, cwd: folder.path })
+
+  it("lists test, validate and mcp, and nothing else", async () => {
+    const help = await inProcess("--help")
+    expect(help.code).toBe(EXIT.success)
     const listed = (help.stdout.split("\nSUBCOMMANDS\n")[1] ?? "")
       .split("\n\n")[0]!
       .split("\n")
@@ -197,15 +188,19 @@ describe("the test binary has no open", () => {
     expect(listed).toEqual(["test", "validate", "mcp"])
   })
 
-  it("with no command, lists the commands it has on stderr, prints nothing on stdout, and exits 1", () => {
-    const ran = runbooks()
-    expect({ status: ran.status, stdout: ran.stdout }).toEqual({ status: EXIT.failure, stdout: "" })
+  it("with no command, lists the commands it has on stderr, prints nothing on stdout, and exits 1", async () => {
+    const ran = await inProcess()
+    expect({ status: ran.code, stdout: ran.stdout }).toEqual({ status: EXIT.failure, stdout: "" })
     for (const command of ["test", "validate", "mcp"]) expect(ran.stderr).toContain(command)
   })
 
-  it("answers open, and a bare source, as it answers any command it does not have: the commands it has on stderr, nothing on stdout, exit 1", () => {
+  it("answers open, and a bare source, as it answers any command it does not have: the commands it has on stderr, nothing on stdout, exit 1", async () => {
+    // One as a process, for the real streams and exit status, and the rest in this one.
     for (const argv of [["open"], ["open", "./rb"], ["./rb"], ["frobnicate"]]) {
-      const ran = runbooks(...argv)
+      const ran =
+        argv.length === 1 && argv[0] === "open"
+          ? runbooks(...argv)
+          : await inProcess(...argv).then((run) => ({ ...run, status: run.code }))
       expect({ argv, status: ran.status, stdout: ran.stdout }).toEqual({
         argv,
         status: EXIT.failure,

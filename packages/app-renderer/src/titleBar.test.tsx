@@ -11,18 +11,12 @@ import {
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { makeEngineClient } from "./engine.ts"
 import { fails, fakeMain, type FakeMain } from "./fakeMain.ts"
-import { type Following, FollowingContext } from "./following.ts"
+import { FollowingContext } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { makeSessionFolderStore } from "./sessionFolder.ts"
-import { makeSettingsStore } from "./settings.ts"
-import { makeTrustingStore } from "./trust.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { installClipboard, installDom } from "./testDom.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -98,34 +92,7 @@ const barOf = async (
   store.set({ blocks: new Map(), ...live })
   const sessionFolder = makeSessionFolderStore()
   if (folder !== null) sessionFolder.set(folder)
-  const following: Following = {
-    live: store,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  const following = fakeFollowing({ live: store, sessionFolder })
   const engine = await clientOf(main)
   const commands = makeWindowCommands(
     engine,
@@ -572,9 +539,8 @@ describe("the session menu", () => {
     const user = userEvent.setup()
     await barOf(renaming(), { name: "brave-badger" }, { folder: null })
     await openMenu(user)
-    expect(items().filter((each) => each.getAttribute("aria-disabled") === "true")).toEqual([
-      item("Copy Session Folder Path"),
-    ])
+    const greyed = items().filter((each) => each.getAttribute("aria-disabled") === "true")
+    expect(greyed.map((each) => each.textContent)).toEqual(["Copy Session Folder Path"])
   })
 
   it.each([
@@ -759,7 +725,7 @@ describe("both forms of a path, from the session menu", () => {
     await openMenu(user)
     await WAYS[way](user, name)
     const menu = await offered()
-    expect(screen.getAllByRole("menu")).toEqual([menu])
+    expect(screen.getByRole("menu")).toBe(menu)
     expect(screen.getAllByRole("menuitem").map((each) => each.textContent)).toEqual([
       "Copy path",
       "Copy path quoted for a shell",
@@ -889,7 +855,7 @@ describe("both forms of a path, from the session menu", () => {
     fireEvent.contextMenu(row("Copy Session Folder Path"))
     fireEvent.keyDown(row("Copy Session Folder Path"), { key: "ContextMenu" })
     await act(() => Effect.runPromise(Effect.sleep(20)))
-    expect(screen.getAllByRole("menu")).toEqual([menu])
+    expect(screen.getByRole("menu")).toBe(menu)
     expect(screen.queryByRole("menuitem", { name: "Copy path" })).toBeNull()
   })
 })
@@ -1309,7 +1275,7 @@ describe("the step count and the progress bar", () => {
     const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: one })
     expect(count()).toBe("0 of 1 step done")
     const counted = screen.getByTestId("runbook-progress-count")
-    const mark = "svg:not(.progress-count-panel)"
+    const mark = "svg:not(.lucide-panel-left)"
     expect([counted.hasAttribute("data-finished"), counted.querySelectorAll(mark).length]).toEqual([
       false,
       0,
@@ -1359,7 +1325,7 @@ describe("the step count and the progress bar", () => {
   it("shows a spinner and says how many steps run, in any chapter", async () => {
     const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
     const spinner = () =>
-      screen.getByTestId("runbook-progress-count").querySelector(".progress-spinner")
+      screen.getByTestId("runbook-progress-count").querySelector(".lucide-loader-circle")
     expect(spinner()).toBeNull()
     act(() => store.set({ ...store.get(), blocks: viewsOf({ check: { _tag: "Running" } }) }))
     expect(spinner()?.getAttribute("aria-hidden")).toBe("true")

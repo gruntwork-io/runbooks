@@ -85,6 +85,9 @@ test.describe("Inputs in the window", () => {
     await expect(greet.getByRole("button", { name: "Submit" })).toHaveCount(0)
     await run(greet)
     await expectOutputs(greet, { said: "hello world" })
+
+    await config.getByRole("button", { name: "Undo Submit" }).click()
+    await expect(config).toHaveAttribute("data-status", "Idle")
   })
 
   test("rules: a Submit pressed straight from a field that turns invalid takes the press, and its error is not what moves the button out from under it", async ({

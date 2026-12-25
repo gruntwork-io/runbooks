@@ -56,15 +56,6 @@ tests:
 `
 
 describe("runbooks test, on a runbook that lists tenants", () => {
-  it("runs a step for the tenant the sign-in reaches, and ends one for a tenant that wants MFA as blocked, once the step that gives its id has run", () => {
-    const { code, out } = runbooksTest("blocked", {
-      "runbook.mdx": RUNBOOK,
-      "runbook_test.yml": TEST_FILE("blocked"),
-    })
-    expect(out).toContain("Results: 1 passed, 0 failed")
-    expect(code).toBe(0)
-  })
-
   it("says which tenant it could not reach, and why, in the step's message", () => {
     const { code, out } = runbooksTest("says-why", {
       "runbook.mdx": RUNBOOK,

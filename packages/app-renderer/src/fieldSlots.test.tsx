@@ -230,7 +230,7 @@ const COMMIT_FIELDS = [
 const toggle = () => screen.getByRole("button", { name: "Commit" })
 
 describe("a view's slot after a section of its block's form", () => {
-  const sectionBlock = () => document.querySelector(".form-section")
+  const sectionBlock = () => screen.getByTestId("form-section")
 
   it("draws what the view gives after the section, outside its fold, while the section is folded and while it is open", () => {
     render(
@@ -241,7 +241,7 @@ describe("a view's slot after a section of its block's form", () => {
     )
     const node = () => screen.getByText("files to commit")
     const placedAfterSection = () => {
-      expect(node().closest(".form-section")).toBeNull()
+      expect(node().closest('[data-testid="form-section"]')).toBeNull()
       expect(node().closest("[data-section-slot]")?.previousElementSibling).toBe(sectionBlock())
     }
     expect(screen.queryByRole("textbox", { name: /Branch/ })).toBeNull()

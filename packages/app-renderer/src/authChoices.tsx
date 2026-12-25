@@ -128,7 +128,7 @@ export function ChoiceRows({
     }
     const badges = typing ? undefined : target?.foundIn
     return (
-      <div key={level.name} className="auth-choice">
+      <div key={level.name} className="auth-choice" data-testid="auth-choice">
         <label htmlFor={selectId}>{`${look.label}:`}</label>
         <select
           id={selectId}
@@ -154,7 +154,9 @@ export function ChoiceRows({
           {level.typed === undefined ? null : <option value={OTHER}>{level.typed.label}</option>}
         </select>
         {choice.optionsMore === undefined ? null : (
-          <span className="auth-more">{moreWords(choice)}</span>
+          <span className="auth-more" data-testid="auth-more">
+            {moreWords(choice)}
+          </span>
         )}
         {badges === undefined || badges.length === 0 ? null : (
           <ul className="auth-badges" aria-label="Found in">

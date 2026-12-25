@@ -4,17 +4,9 @@ import type { View } from "@runbooks/blocks/viewMap"
 import { BlockView, DocumentView, SessionSummary, type ShownView } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
-import type { Following } from "./following.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 import { type Live, makeLiveStore } from "./live.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
-import { makeSettingsStore } from "./settings.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
-import { makeTrustingStore } from "./trust.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 
 // jsdom's platform is not macOS, so the shortcut is Ctrl+J.
@@ -108,33 +100,7 @@ async function page(live: Partial<Live> = READ, fresh = false) {
   const store = makeLiveStore()
   const opening = fresh ? makeOpening({ live: store, place: undefined }) : SETTLED
   store.set({ blocks: viewsOf(), document: DOCUMENT, ...live })
-  const following: Following = {
-    live: store,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    notKept: makeNotKeptStore(),
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    nextFiles: NO_NEXT_FILES,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  const following = fakeFollowing({ live: store })
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
   const engine = await Effect.runPromise(
@@ -174,7 +140,7 @@ async function page(live: Partial<Live> = READ, fresh = false) {
 const next = () => screen.queryByRole("button", { name: /next step/i })
 const menu = () => screen.getByRole("button", { name: "Menu" })
 const frame = (id: string) => document.getElementById(`runbook-block-${id}`)!
-const notice = () => document.querySelector<HTMLElement>(".runbook > .trust")!
+const notice = () => screen.getByRole("region", { name: "Trust this runbook" })
 const focused = () => document.activeElement
 const press = (init: KeyboardEventInit = {}) => {
   let taken = false
@@ -200,9 +166,23 @@ describe("Next step", () => {
     await waitFor(() => expect(said()).toEqual(["At step 2 of 3: Second[U+200B]"]))
   })
 
+  it("leaves a stop of Tab for each button of the header", async () => {
+    await page({ ...READ, blocks: viewsOf({ one: FAILED }) })
+    const user = userEvent.setup()
+    const nameOf = (at: Element | null) => at?.getAttribute("aria-label") ?? at?.textContent
+    const buttons = [...document.querySelectorAll("header button")].map(nameOf)
+    const stops: typeof buttons = []
+    for (const _ of buttons) {
+      await user.tab()
+      stops.push(nameOf(focused()))
+    }
+    expect(stops).toEqual(buttons)
+    expect(stops).toContain("Go to next step: First")
+  })
+
   it("stands before Menu, after the runbook's name, the count, what failed and the session", async () => {
     await page({ ...READ, blocks: viewsOf({ one: FAILED }) })
-    const header = document.querySelector("header.app-header")!
+    const header = document.querySelector("header")!
     const names = [...header.querySelectorAll("button")].map(
       (button) => button.getAttribute("aria-label") ?? button.textContent,
     )
@@ -353,7 +333,8 @@ describe("Ctrl+J", () => {
     const field = document.body.appendChild(document.createElement("input"))
     await userEvent.setup().type(field, "typed")
     expect(press()).toBe(true)
-    expect([focused(), field.value]).toEqual([frame("one"), "typed"])
+    expect(focused()).toBe(frame("one"))
+    expect(field.value).toBe("typed")
   })
 
   it("asks for the focus ring, which a click does not", async () => {

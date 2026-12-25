@@ -1290,6 +1290,21 @@ describe("a task's own field that a form its block reads has", () => {
     expect(isReadable(form(), sources)).toBe(true)
   })
 
+  it("is that form's value though whether it shows rests on a field a sign-in is to fill", () => {
+    const hidden = formOf(
+      toyFormSpec([
+        field("Mode", { default: "old" }),
+        field("Region", {
+          default: "{{ .outputs.login.region }}",
+          suggest: { provider: "cloud", list: "region", value: "id", prefill: "current" },
+          showWhen: { Mode: ["new"] },
+        }),
+        field("Note", { showWhen: { Region: ["a"] } }),
+      ]),
+    )
+    expect(given(hidden, reading({ Note: "prod" }))).toMatchObject({ Note: "prod" })
+  })
+
   it("is that form's value where its own default uses other values, which it neither follows nor resolves", () => {
     const linked = formOf(toyFormSpec([field("note"), field("zone", { default: "{{ .note }}-a" })]))
     const sources = reading({ zone: "eu-1" })

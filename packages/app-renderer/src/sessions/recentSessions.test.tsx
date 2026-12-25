@@ -4,6 +4,7 @@ import { StrictMode } from "react"
 import { type EngineClient, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
+import { partIn } from "../test-utils/parts.ts"
 import { installDom } from "../testDom.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
 
@@ -359,7 +360,7 @@ const several = (from: number, to: number) =>
 const named = (...numbers: number[]) => numbers.map((n) => `session-${n}`)
 
 const recentNames = () =>
-  sessionRows().map((button) => button.querySelector(".welcome-recent-session")?.textContent)
+  sessionRows().map((button) => partIn(button, "welcome-recent-session")?.textContent)
 
 const asksDetails = (payload: unknown) => (payload as { details?: boolean }).details === true
 
@@ -547,7 +548,8 @@ describe("the focus and what is said, around a deleted recent session", () => {
     return { user, requests, deleteFrom, close, deleted }
   }
 
-  const firstWay = () => document.querySelector(".welcome button")
+  const firstWay = () =>
+    screen.getByRole("region", { name: "Open a runbook to get started." }).querySelector("button")
 
   it.each([
     ["the row that took its place", 3, 2, () => rowNamed(3)],

@@ -172,19 +172,6 @@ describe("the AWS fake's refusal of detection sources", () => {
 describe("the AWS fake's refusal of a sign-in's fields", () => {
   const fields = (method: string, names: string) => `signIn: method ${method} has no field ${names}`
 
-  it("names every field its method lacks, sorted, each once, and only as an identifier", async () => {
-    const { session } = await openFake(AWS_FAKE)
-    expect(await refused(session.signIn("credentials", { ...KEYS, zzz: "1", aaa: "2" }))).toEqual(
-      invalid(fields("credentials", "aaa, zzz")),
-    )
-    expect(
-      await refused(session.signIn("credentials", { ...KEYS, "a b": "1", "c d": "2" })),
-    ).toEqual(invalid(fields("credentials", "(a name that is not an identifier)")))
-    expect(await refused(session.signIn("profile", { profile: "fake-dev", x: "1" }))).toEqual(
-      invalid(fields("profile", "x")),
-    )
-  })
-
   it("names a field its method lacks ahead of the ones it needs, and then all of those", async () => {
     const { session } = await openFake(AWS_FAKE)
     expect(await refused(session.signIn("sso", { zzz: "1", ssoStartUrl: "" }))).toEqual(

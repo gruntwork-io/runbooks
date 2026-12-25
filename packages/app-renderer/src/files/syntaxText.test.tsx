@@ -3,6 +3,7 @@ import { StrictMode } from "react"
 import type { SyntaxWorker } from "./colourer.ts"
 import { makeColourer } from "./colourer.ts"
 import type { ColourRequest } from "./syntaxMessages.ts"
+import { partIn, partsIn } from "../test-utils/parts.ts"
 import { installDom } from "../testDom.ts"
 
 const uninstall = installDom()
@@ -72,8 +73,8 @@ afterEach(async () => {
 
 const page = {}
 const colourOf = (container: HTMLElement) =>
-  container.querySelector(".files-text")?.getAttribute("data-colour")
-const textOf = (container: HTMLElement) => container.querySelector(".files-text")?.textContent
+  partIn(container, "files-text")?.getAttribute("data-colour")
+const textOf = (container: HTMLElement) => partIn(container, "files-text")?.textContent
 const tokensIn = (container: HTMLElement) => container.querySelectorAll(".token")
 
 describe("a card's text over a colourer with fake workers", () => {
@@ -195,9 +196,7 @@ describe("a card's text over a colourer with fake workers", () => {
     act(() => worker.answer(1))
     await tick()
     expect(
-      Array.from(both.container.querySelectorAll(".files-text"), (text) =>
-        text.getAttribute("data-colour"),
-      ),
+      partsIn(both.container, "files-text").map((text) => text.getAttribute("data-colour")),
     ).toEqual(["coloured", "coloured"])
     expect(workers).toHaveLength(1)
   })

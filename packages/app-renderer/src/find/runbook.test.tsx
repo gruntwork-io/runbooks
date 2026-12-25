@@ -4,17 +4,9 @@ import type { View } from "@runbooks/blocks/viewMap"
 import { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fakeMain } from "../fakeMain.ts"
-import type { Following } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
-import { makeReloadingStore } from "../reload.ts"
-import { NO_NEXT_FILES } from "../nextFiles.ts"
-import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
-import { NOTHING_PRESSED } from "../pressed.ts"
-import { makeSettingsStore } from "../settings.ts"
+import { fakeFollowing } from "../test-utils/fakeFollowing.ts"
 import { installDom } from "../testDom.ts"
-import { makeTrustingStore } from "../trust.ts"
-import { makeNotKeptStore } from "../hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -29,8 +21,9 @@ const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { pageSources } = await import("../pageSources.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { makeDialogOpener } = await import("../system/customCaDialog.tsx")
-const { FindBar } = await import("./findBar.tsx")
+const { FIND_BAR_WAITS, FindBar } = await import("./findBar.tsx")
 const { find } = await import("./commands.ts")
+const { CommandPalette } = await import("../palette/palette.tsx")
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -133,34 +126,7 @@ const HintView: View<Schema.Json, Schema.Json, Schema.Json> = () => (
 async function page(shown: DocumentView = DOCUMENT) {
   const live = makeLiveStore()
   live.set({ blocks: new Map(), document: shown, shown: new Map() })
-  const following: Following = {
-    live,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  const following = fakeFollowing({ live })
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
   const engine = await Effect.runPromise(
@@ -187,11 +153,13 @@ async function page(shown: DocumentView = DOCUMENT) {
         <Runbook session={session} document={shown} />
       </ViewsContext>
       <FindBar />
+      <CommandPalette commands={commands} />
     </FollowingContext>,
   )
+  return commands
 }
 
-const status = () => screen.getByRole("search").querySelector(".find-status")!.textContent
+const status = () => screen.getByTestId("find-status").textContent
 
 describe("find in page over a runbook", () => {
   it("searches every part, its title and what is outside them, and leaves out the title bar, the part bar and the links", async () => {
@@ -221,6 +189,24 @@ describe("find in page over a runbook", () => {
     type("first part")
     expect(status()).toBe("1 of 1 · Needle one")
     await screen.findByText("Part 1 of 2")
+  })
+
+  it("waits behind the command palette, and has the focus again at the same match", async () => {
+    const commands = await page()
+    await act(async () => {
+      find("open")
+    })
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
+    fireEvent.change(field, { target: { value: "needle" } })
+    fireEvent.keyDown(field, { key: "Enter" })
+    expect(status()).toBe("2 of 6 · Needle one")
+    act(() => commands.setPalette(true))
+    const palette = await screen.findByRole("dialog", { name: "Command Palette" })
+    for (const mark of Object.keys(FIND_BAR_WAITS)) expect(palette.hasAttribute(mark)).toBe(true)
+    await waitFor(() => expect(palette.contains(document.activeElement)).toBe(true))
+    act(() => commands.setPalette(false))
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    expect(status()).toBe("2 of 6 · Needle one")
   })
 
   it("finds a chapter's title by the words on screen, marks and all, and paints it in the bar", async () => {

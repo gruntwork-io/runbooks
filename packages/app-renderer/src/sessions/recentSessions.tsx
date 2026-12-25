@@ -217,7 +217,9 @@ export function RecentSessions({
                     {progress === undefined ? null : (
                       <span className="welcome-recent-progress">{`${savedProgressText(progress)} · `}</span>
                     )}
-                    <span className="welcome-recent-session">{name}</span>
+                    <span className="welcome-recent-session" data-testid="welcome-recent-session">
+                      {name}
+                    </span>
                   </span>
                 </button>
               </li>

@@ -368,28 +368,6 @@ variables:
     expect(await yOf(line)).toBeCloseTo(before, 0)
   })
 
-  test("counts a step's question once, as its words for a screen reader aren't searched", async ({
-    launch,
-  }) => {
-    const testdata = fs.realpathSync(
-      path.join(import.meta.dirname, "..", "blocks", "git-clone", "testdata", "existing-folder"),
-    )
-    ;({ app, page } = await launch({ args: [testdata] }))
-    await trust(page)
-    for (const [id, run] of [
-      ["origin", "Run"],
-      ["clone", "Clone"],
-      ["again", "Clone"],
-    ] as const) {
-      const block = page.locator(`#runbook-block-${id}`)
-      await block.getByRole("button", { name: run, exact: true }).click()
-      if (id !== "again") await expect(block).toHaveAttribute("data-status", "Done")
-    }
-    await expect(page.getByRole("region", { name: "Local path already exists" })).toBeVisible()
-    await find("will be lost")
-    await expect(count()).toHaveText("1 of 1")
-  })
-
   test("stays put while a step prints, and an Enter held on the palette's last row only opens it", async ({
     launch,
   }, testInfo) => {

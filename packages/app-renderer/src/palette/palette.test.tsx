@@ -14,16 +14,9 @@ import { makeEngineClient } from "../engine.ts"
 import { dies, fakeMain, type FakeMain } from "../fakeMain.ts"
 import type { GeneratedFilesShown } from "../files/commands.ts"
 import type { ContentsRow, Sign } from "../contents/rows.ts"
-import type { Following } from "../following.ts"
 import { type Live, makeLiveStore } from "../live.ts"
-import { makeReloadingStore } from "../reload.ts"
-import { NO_NEXT_FILES } from "../nextFiles.ts"
-import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
-import { NOTHING_PRESSED } from "../pressed.ts"
-import { makeSettingsStore } from "../settings.ts"
+import { fakeFollowing } from "../test-utils/fakeFollowing.ts"
 import { installDom } from "../testDom.ts"
-import { makeTrustingStore } from "../trust.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import type {
   CommandGroup,
@@ -33,7 +26,6 @@ import type {
   Navigation,
 } from "./commands.ts"
 import type { WindowCommands } from "./windowCommands.ts"
-import { makeNotKeptStore } from "../hidden.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
 
 // jsdom's platform is not macOS, so the shortcut is Ctrl+K.
@@ -112,7 +104,7 @@ async function streamSettings(main: FakeMain, settings: Partial<typeof SETTINGS>
 }
 
 const palette = () => screen.queryByRole("dialog", { name: "Command Palette" })
-const keys = () => globalThis.document.querySelector(".palette-keys")?.textContent
+const keys = () => screen.queryByTestId("palette-keys")?.textContent
 
 const focused = () =>
   waitFor(() => expect(globalThis.document.activeElement).toBe(screen.getByRole("combobox")))
@@ -860,34 +852,7 @@ const PartView: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children
 function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) {
   const live = makeLiveStore()
   live.set({ blocks: new Map(), document })
-  const following: Following = {
-    live,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  const following = fakeFollowing({ live })
   const session = Schema.decodeUnknownSync(SessionSummary)({
     session: "00000000-0000-7000-8000-000000000001",
     name: "demo",
@@ -1082,7 +1047,7 @@ async function chaptersCommanded(title = "Chapters") {
 }
 
 const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
-const findStatus = () => screen.getByRole("search").querySelector(".find-status")!.textContent
+const findStatus = () => screen.getByTestId("find-status").textContent
 
 describe("the palette in the window, over a runbook in chapters", () => {
   it("starts afresh when opened again while it is closing, Go to Chapter… among its commands", async () => {
@@ -1627,7 +1592,9 @@ describe("the runbook's rows for what is typed", () => {
     const row = optionNamed("Run it, not done, Set up")
     fireEvent.pointerEnter(row)
     expect(row.title).toBe("")
-    Object.defineProperty(row.querySelector(".palette-place-where"), "scrollWidth", { value: 90 })
+    Object.defineProperty(within(row).getByTestId("palette-place-where"), "scrollWidth", {
+      value: 90,
+    })
     fireEvent.pointerEnter(row)
     expect(row.title).toBe("Run it\nSet up")
   })
@@ -1945,7 +1912,7 @@ describe("the field of the palette", () => {
     }
     expect(prevented(screen.getAllByRole("option")[0])).toBe(true)
     expect(prevented(globalThis.document.querySelector("[cmdk-group-heading]"))).toBe(true)
-    expect(prevented(globalThis.document.querySelector(".palette-keys kbd"))).toBe(true)
+    expect(prevented(screen.getByTestId("palette-keys").querySelector("kbd"))).toBe(true)
     expect(prevented(screen.getByRole("combobox"))).toBe(false)
   })
 })

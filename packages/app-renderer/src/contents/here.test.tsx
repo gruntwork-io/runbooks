@@ -99,7 +99,7 @@ function Page({ rows }: { readonly rows: ReadonlyArray<ContentsRow> }) {
   return (
     <div style={{ overflowY: "auto" }} data-testid="pane">
       <article ref={article}>
-        <div className="page-start" />
+        <div className="page-start" data-testid="page-start" />
         <h2 id="intro" data-top="0">
           Intro
         </h2>
@@ -249,7 +249,7 @@ describe("the row the reader is at", () => {
       [el("deep"), "first"],
       [screen.getByTestId("after"), "step-2"],
       [document.querySelector('[data-runbook-page="0"]')!, "chapter-0"],
-      [document.querySelector(".page-start")!, "chapter-0"],
+      [screen.getByTestId("page-start"), "chapter-0"],
     ] as const) {
       act(() => tellJumped(place))
       expect(read()).toBe(row)

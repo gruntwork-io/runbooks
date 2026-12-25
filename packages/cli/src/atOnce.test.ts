@@ -16,6 +16,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { recordingFolders, removeAtOnce, removeIfUnused } from "./atOnce.ts"
 
@@ -188,6 +189,33 @@ describe("recordingFolders", () => {
       expect([...folders]).toEqual([folder])
     } finally {
       rmdirSync(folder)
+    }
+  })
+
+  it.each([
+    ["a file", "ENOTDIR", (at: string) => writeFileSync(at, "")],
+    ["a folder that can't be written to", "EACCES", (at: string) => mkdirSync(at, 0o500)],
+    ["a folder that isn't there", "ENOENT", () => {}],
+  ] as const)("says why it can't make one with TMPDIR %s", async (_what, code, make) => {
+    const env = savedEnv(process.env)
+    const parent = filled(0)
+    const at = path.join(parent, "tmp")
+    make(at)
+    env.set("TMPDIR", at)
+    try {
+      const folders = new Set<string>()
+      const failed = await Effect.gen(function* () {
+        return yield* Effect.flip((yield* FileSystem).mkdtemp("runbooks-at-once-"))
+      }).pipe(
+        Effect.provide(recordingFolders(folders).pipe(Layer.provide(NodeFileSystemLive))),
+        Effect.runPromise,
+      )
+      expect(failed.cause).toMatchObject({ code })
+      expect(String(failed.cause)).toContain(path.join(at, "runbooks-at-once-"))
+      expect([...folders]).toEqual([])
+    } finally {
+      env.restore()
+      removeAtOnce([parent], 1_000)
     }
   })
 

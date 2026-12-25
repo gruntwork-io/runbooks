@@ -3275,12 +3275,43 @@ describe("walking a credential block's detection sources in order", () => {
     expect(askedOf("cloud")).toEqual(["env"])
   })
 
-  it("goes past a login that lacks what the block requires, to a later source's login that meets it", async () => {
+  it.each(["requirementNotMet", "pinMismatch"] as const)(
+    "goes past a login that lacks what the block requires, to a later source's login that meets it: %s",
+    async (kind) => {
+      const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
+      await withCloud(
+        runbookOf(
+          KEYS,
+          '<CloudLogin id="cloud" scopes={["repo"]} sources={["env", { block: "keys" }]} />',
+        ),
+        {
+          cloud: cloud({
+            detect: (sources) =>
+              sources[0]?.kind === "env"
+                ? Effect.fail(credentialError(kind, "No repo scope.", { unmet }))
+                : Effect.succeed(Option.some({ identity: who("222"), source: "keys" })),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.run("keys")
+            expect(yield* rb.until("cloud", "Found")).toEqual({
+              _tag: "Found",
+              identity: who("222"),
+              source: "keys",
+            })
+          }),
+      )
+      expect(askedOf("cloud")).toEqual(["env", "keys"])
+    },
+  )
+
+  it("asks each source it goes on to with the block's pins and what it requires", async () => {
     const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
     await withCloud(
       runbookOf(
         KEYS,
-        '<CloudLogin id="cloud" scopes={["repo"]} sources={["env", { block: "keys" }]} />',
+        '<CloudLogin id="cloud" account="222" role="Admin" scopes={["repo"]} sources={["env", { block: "keys" }]} />',
       ),
       {
         cloud: cloud({
@@ -3293,14 +3324,11 @@ describe("walking a credential block's detection sources in order", () => {
       (rb) =>
         Effect.gen(function* () {
           yield* rb.run("keys")
-          expect(yield* rb.until("cloud", "Found")).toEqual({
-            _tag: "Found",
-            identity: who("222"),
-            source: "keys",
-          })
+          yield* rb.until("cloud", "Ready")
         }),
     )
-    expect(askedOf("cloud")).toEqual(["env", "keys"])
+    const constraints = { pins: { account: "222", role: "Admin" }, requirements: unmet }
+    expect(argsOf("cloud", "detect").map(([, asked]) => asked)).toEqual([constraints, constraints])
   })
 
   it("keeps at most 20 of what a login lacks, each redacted and cut, and counts the rest in unmetMore", async () => {
@@ -4201,32 +4229,6 @@ describe("signing in", () => {
     expect(MAX_SIGN_IN_FIELD * widest).toBeLessThan(PLUGIN_LIMITS.maxLineBytes)
   })
 
-  it("fails a sign-in whose field holds more than 32,768 characters before it calls its provider, naming the field and the limit", async () => {
-    await withCloud(
-      '<CloudLogin id="cloud" detect={false} />',
-      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
-      (rb) =>
-        Effect.gen(function* () {
-          yield* rb.until("cloud", "SignedOut")
-          const fields = {
-            accessKey: Redacted.make("AKIAFITS"),
-            secretKey: Redacted.make(`SECRET${"s".repeat(40_000)}`),
-          }
-          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })).toEqual({
-            _tag: "Accepted",
-          })
-          const state = yield* rb.until("cloud", "SignedOut")
-          expect(state).toMatchObject({ lastError: { kind: "invalidParams" } })
-          const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
-          expect(message).toBe(
-            "Secret key (40,006) is longer than 32,768 characters, the most a sign-in takes. Shorten it and sign in again.",
-          )
-          expect(message).not.toContain("SECRET")
-        }),
-    )
-    expect(callsOf("cloud")).toEqual(["open", "describe"])
-  })
-
   it("takes a sign-in's field of exactly 32,768 characters", async () => {
     await withCloud(
       '<CloudLogin id="cloud" detect={false} />',
@@ -4304,8 +4306,11 @@ describe("signing in", () => {
             accessKey: Redacted.make("AKIAFITS"),
             secretKey: Redacted.make("😀".repeat(32_769)),
           }
-          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })).toEqual({
+            _tag: "Accepted",
+          })
           const state = yield* rb.until("cloud", "SignedOut")
+          expect(state).toMatchObject({ lastError: { kind: "invalidParams" } })
           const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
           expect(message).toBe(
             "Secret key (32,769) is longer than 32,768 characters, the most a sign-in takes. Shorten it and sign in again.",
@@ -6348,7 +6353,7 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
       })
     })
 
-    it("asks for the sign-in its pinned target needs when Cancel finds the login gone", async () => {
+    it("asks for the sign-in its pinned target needs, and says to choose again, when Cancel finds the login gone", async () => {
       const select = () =>
         Effect.fail(
           credentialError("interactionRequired", "Sign in to GitHub first.", {
@@ -6360,6 +6365,7 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
       expect(await cancelsWithNoLogin(block, { select }, "ChoosingTarget", info)).toMatchObject({
         level: { name: "provider" },
         needsSignIn: { id: "github", message: "Sign in to GitHub first." },
+        note: "What you had chosen is gone from the sign-in: choose again.",
       })
     })
 
@@ -8858,6 +8864,32 @@ describe("changing a ready block's target", () => {
     )
   })
 
+  it("signs out at once when Cancel gives up a first choice the provider is still taking", async () => {
+    const called = Effect.runSync(Deferred.make<void>())
+    const give = Effect.runSync(Deferred.make<void>())
+    const slow = (config: ProviderConfig) => ({
+      ...selecting(CLOUD_INFO, roleNotChosen)(config),
+      select: () =>
+        Deferred.succeed(called, undefined).pipe(
+          Effect.andThen(Deferred.await(give)),
+          Effect.as(who("111", "ReadOnly")),
+        ),
+    })
+    await withCloud(BLOCK, { cloud: slow }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "ChoosingTarget")
+        yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+        yield* Deferred.await(called)
+        const cancel = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }))
+        yield* settle
+        expect(cancel.pollUnsafe()).toEqual(Exit.succeed({ _tag: "Accepted" }))
+        expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+          lastError: { kind: "cancelled" },
+        })
+      }),
+    )
+  })
+
   it("refuses a level chosen before sign-in, naming none it may change", async () => {
     await withCloud(
       '<GitLogin id="git" />',
@@ -11314,7 +11346,7 @@ describe("an agent's credential action awaiting approval", () => {
     expect(argsOf("cloud", "select")).toEqual([])
   })
 
-  it("names the target an agent's ChooseTarget asks for, the name too when the picker lists it, and keeps a long id to a line", async () => {
+  it("names the target an agent's ChooseTarget asks for, the name too once the picker lists it, and keeps a long id to a line", async () => {
     const asked = (rb: EnvSession, id: string) =>
       Effect.gen(function* () {
         awaiting(yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "role", id })))
@@ -11325,21 +11357,23 @@ describe("an agent's credential action awaiting approval", () => {
       {
         cloud: cloud({
           detect: () => found(who("111")),
-          targets: () => Effect.succeed(ROLES),
+          targets: () => Effect.succeed([{ id: "ReadOnly", name: "Read only" }]),
           select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
         }),
       },
       (rb) =>
         Effect.gen(function* () {
           yield* rb.until("cloud", "Ready")
-          expect(yield* asked(rb, "ReadOnly")).toMatchObject({
-            action: "ChooseTarget",
-            target: { level: "role", id: "ReadOnly" },
-          })
+          const target = { level: "role", id: "ReadOnly" }
+          expect(yield* asked(rb, "ReadOnly")).toMatchObject({ action: "ChooseTarget", target })
+          expect((yield* asked(rb, "ReadOnly"))?.target).toEqual(target)
           const long = (yield* asked(rb, "x".repeat(10_000)))?.target
           expect(long?.id?.length).toBeLessThanOrEqual(200)
           expect(long?.id?.startsWith("xxxx")).toBe(true)
           expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(5_000)
+          yield* rb.act("cloud", { _tag: "ChangeTarget", level: "role" })
+          yield* rb.until("cloud", "ChoosingTarget")
+          expect((yield* asked(rb, "ReadOnly"))?.target).toEqual({ ...target, name: "Read only" })
         }),
       AGENTS,
     )

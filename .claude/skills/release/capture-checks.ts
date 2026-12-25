@@ -18,6 +18,19 @@ export const ID_WORD = /^[A-Za-z0-9_-]+$/
 
 export const frameIdOf = (block: string): string => `runbook-block-${block.replaceAll("-", "_")}`
 
+interface Electron {
+  readonly BrowserWindow: { readonly prototype: { show: () => void; showInactive: () => void } }
+}
+
+/** Playwright sends it to the app as source text, so it names nothing outside itself. */
+export function startHidden({ BrowserWindow }: Electron): void {
+  BrowserWindow.prototype.show = () => {}
+  BrowserWindow.prototype.showInactive = () => {}
+  const start: unknown = Reflect.get(globalThis, "runbooksE2eStart")
+  if (typeof start !== "function") throw new Error("e2e/start-gate.mjs did not load")
+  start()
+}
+
 const ENABLED_MS = 10_000
 
 export interface Clock {

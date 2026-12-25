@@ -80,7 +80,7 @@ function Group({
       <span className="issues-lines">
         {spots.slice(0, MAX_LINES_SHOWN).map(({ label, block }) =>
           block === undefined ? (
-            <span key={label} className="issues-line">
+            <span key={label} className="issues-line" data-testid="issues-line">
               {label}
             </span>
           ) : (
@@ -88,6 +88,7 @@ function Group({
               key={label}
               type="button"
               className="issues-line"
+              data-testid="issues-line"
               title="Scroll to this block"
               onClick={() => go(block, group.severity === "error")}
             >
@@ -134,7 +135,7 @@ export function IssuesBar({
   }
 
   const counts = (
-    <span className="issues-counts">
+    <span className="issues-counts" data-testid="issues-counts">
       {errorCount > 0 ? (
         <span className="issues-errors">
           <XCircle aria-hidden="true" />

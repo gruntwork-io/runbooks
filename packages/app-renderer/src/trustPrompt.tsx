@@ -171,7 +171,10 @@ export function TrustPrompt({
   if (asked === undefined && remember) setRemember(false)
   if (asked !== undefined && !shownOnce) setShownOnce(true)
   // Where the notice was: what Tab reaches from here stood under it.
-  if (asked === undefined) return shownOnce ? <div className="trust-after" tabIndex={-1} /> : null
+  if (asked === undefined)
+    return shownOnce ? (
+      <div className="trust-after" data-testid="trust-after" tabIndex={-1} />
+    ) : null
   const { trust, trusting, changed, blocks, configured } = asked
   const { failed } = trusting
   const declaring = configured.filter(

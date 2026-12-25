@@ -182,7 +182,12 @@ export const PORTED_AS: Readonly<Record<string, Port>> = {
   "session:set-env refuses a var an <AwsAuth> block doesn't write, and sets nothing": {
     file: "packages/core/src/credential/plugin.test.ts",
     name: "refuses an env value with a name configure did not declare",
-    why: "The new tree has no session:set-env: no window writes a credential block's variables. They come only from the block's provider, and the credential client (packages/core/src/credential/plugin.ts) fails the provider's whole env when it returns a name the plugin did not declare, so nothing is set. The old test's PATH and BASH_ENV from a source are refused, nothing run, by env.test.ts's \"refuses names no auth block passes, before creating or spawning anything\", which already stands for executor.test.ts's test of that name.",
+    why: "The new tree has no session:set-env: no window writes a credential block's variables. They come only from the block's provider, and the credential client (packages/core/src/credential/plugin.ts) fails the provider's whole env when it returns a name the plugin did not declare, so nothing is set. The old test's PATH and BASH_ENV from a source are refused, nothing run, by credentials.test.ts's \"refuses names no auth block passes, before creating or spawning anything\", which already stands for executor.test.ts's test of that name.",
+  },
+  "refuses an override that isn't an auth block's, and runs nothing": {
+    file: "packages/core/src/engine/credentials.test.ts",
+    name: "refuses names no auth block passes, before creating or spawning anything",
+    why: "The new tree has no override a caller passes to a run: variables come only from a credential block's provider. The test gives a run names its sign-in does not declare, and shows the run fail naming them, with nothing started.",
   },
   "strips inherited AWS credentials for a runbook with <AwsAuth>, and only for it": {
     file: "blocks/aws-auth/block.test.ts",

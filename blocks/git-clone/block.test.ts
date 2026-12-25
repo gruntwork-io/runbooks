@@ -2293,7 +2293,10 @@ describe("a clone", () => {
     const found = (files: Record<string, string>, url = REPO_URL) =>
       Effect.runPromise(
         emptyClone("/work/s/infra", url).pipe(
-          Effect.provideService(FileSystem, testFileSystem(files, ["/work/s/infra", git])),
+          Effect.provideService(
+            FileSystem,
+            testFileSystem(files, ["/work/s/infra", git, `${git}/refs/heads`]),
+          ),
           Effect.map(Option.getOrUndefined),
         ),
       )

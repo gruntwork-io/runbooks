@@ -109,6 +109,7 @@ export function SyntaxText({
   return (
     <span
       className="files-text"
+      data-testid="files-text"
       data-colour={
         language === undefined
           ? undefined

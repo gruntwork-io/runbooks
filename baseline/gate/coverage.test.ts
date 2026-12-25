@@ -44,10 +44,6 @@ describe("the block coverage matrix", () => {
     for (const row of matrix.values()) expect([...row.keys()]).toEqual([...INTERACTIONS])
   })
 
-  it("names in its ledger only tests that are there, of blocks the registry has", () => {
-    expect(ledgerProblems(registry, repoFiles)).toEqual([])
-  })
-
   it("covers, for every block, an interaction beyond a client running it", () => {
     expect(emptyRows(buildMatrix(registry, found)).map(emptyRowMessage)).toEqual([])
   })

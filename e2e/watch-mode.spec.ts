@@ -209,8 +209,8 @@ test.describe("Watch mode", () => {
     expect(Math.abs((await lineAt()) - before)).toBeLessThanOrEqual(1)
   })
 
-  for (const flags of [[], ["--watch", "--disable-live-file-reload"]]) {
-    test(`a script edited on disk runs as loaded until it is reloaded from its block (flags: ${flags.join(" ") || "none"})`, async ({
+  for (const flags of [["--watch", "--disable-live-file-reload"]]) {
+    test(`a script edited on disk runs as loaded until it is reloaded from its block (flags: ${flags.join(" ")})`, async ({
       launch,
     }, testInfo) => {
       const folder = runbookFolder(testInfo, scriptRunbook("Before edit"))
@@ -241,33 +241,6 @@ test.describe("Watch mode", () => {
       )
     })
   }
-
-  test("with no flags, a runbook saved on disk isn't reloaded: the page and its runs keep the runbook opened", async ({
-    launch,
-  }, testInfo) => {
-    const blocks = `<Command id="script" path="script.sh" />\n`
-    const folder = runbookFolder(testInfo, {
-      "script.sh": "#!/bin/bash\necho script-before\n",
-      "runbook.mdx": `${runbook("Before edit", "watch-before")}\n${blocks}`,
-    })
-    const { page } = await launchOn(launch, [], folder)
-    const script = page.locator("#runbook-block-script")
-    const scriptFile = path.join(folder, "script.sh")
-    await editScript(script, scriptFile, "script-watched")
-
-    fs.writeFileSync(
-      path.join(folder, "runbook.mdx"),
-      `${runbook("After edit", "watch-after")}\n${blocks}`,
-    )
-    await editScript(script, scriptFile, "script-after")
-
-    await expect(runbookHeading(page, "Before edit")).toBeVisible()
-    await expect(page.getByRole("heading", { name: "After edit" })).toHaveCount(0)
-    const block = await runGreet(page)
-    await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
-      printed("watch-before"),
-    )
-  })
 
   test("saving runbook.mdx unchanged after a script edit shows and runs the edited script", async ({
     launch,

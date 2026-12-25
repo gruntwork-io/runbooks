@@ -4,18 +4,11 @@ import { useEffect, useEffectEvent, useState } from "react"
 import type { View } from "@runbooks/blocks/viewMap"
 import type { LookedUp } from "@runbooks/ui/lookup"
 import { BlockView, DocumentBlock } from "@runbooks/core/protocol"
-import type { Following } from "./following.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 import { makeLiveStore } from "./live.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
-import { makeTrustingStore } from "./trust.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -79,32 +72,9 @@ function drawn(
   const asked: Asked[] = []
   const live = makeLiveStore()
   live.set({ blocks: new Map([[shown.block, shown]]) })
-  const following: Following = {
+  const following = fakeFollowing({
     live,
     settings: makeSettingsStore(SETTINGS),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    notKept: makeNotKeptStore(),
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    nextFiles: NO_NEXT_FILES,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
     lookup: (id, request) =>
       Effect.gen(function* () {
         const gate = yield* Deferred.make<LookedUp>()
@@ -125,7 +95,7 @@ function drawn(
           ),
         )
       }),
-  }
+  })
   render(
     <FollowingContext value={following}>
       <ViewsContext value={{ Example: Own }}>
@@ -263,9 +233,9 @@ describe("a block's own view, drawing after a section of its block's form", () =
     drawn(After, block, sectioned)
     const node = screen.getByText("files to commit")
     expect(screen.queryByRole("textbox", { name: /Branch/ })).toBeNull()
-    expect(node.closest(".form-section")).toBeNull()
-    expect(node.closest("[data-section-slot]")?.previousElementSibling?.className).toBe(
-      "form-section",
+    expect(node.closest('[data-testid="form-section"]')).toBeNull()
+    expect(node.closest("[data-section-slot]")?.previousElementSibling).toBe(
+      screen.getByTestId("form-section"),
     )
   })
 

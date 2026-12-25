@@ -13,6 +13,7 @@ import {
   Stdio,
   Terminal,
 } from "effect"
+import { TerminalCapabilities } from "effect/cli"
 import { ChildProcessSpawner } from "effect/process"
 import * as inProcessProviders from "@runbooks/blocks/inProcess"
 import type { Registry } from "@runbooks/blocks-core/registry"
@@ -106,6 +107,12 @@ export async function runCliForTest(
       ),
     ),
     Effect.provideService(Console.Console, console),
+    // Else help takes its colour from the terminal the tests run in.
+    Effect.provideService(TerminalCapabilities.TerminalCapabilities, {
+      canColor: false,
+      canAnimate: false,
+      canPrompt: false,
+    }),
   )
   const code = await Effect.runPromise(
     options.clock === undefined ? run : Effect.provideService(run, Clock.Clock, options.clock),

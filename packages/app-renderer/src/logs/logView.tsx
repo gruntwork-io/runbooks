@@ -151,7 +151,7 @@ function NoRunLog({
 }) {
   const id = useId()
   return (
-    <div className="block-logs">
+    <div className="block-logs" data-testid="block-logs">
       <div className="block-logs-bar" {...FIND_IGNORE}>
         <ViewLogsToggle
           open={open}
@@ -470,6 +470,7 @@ function RunLog({
     <div
       ref={rootRef}
       className="block-logs"
+      data-testid="block-logs"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented || !find.open) return
         if (event.nativeEvent.isComposing) return

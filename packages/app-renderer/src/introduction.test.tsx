@@ -4,17 +4,10 @@ import type { View } from "@runbooks/blocks/viewMap"
 import { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
-import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
-import { makeSettingsStore } from "./settings.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
+import { partIn, partsIn } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
-import { makeTrustingStore } from "./trust.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
@@ -148,34 +141,7 @@ async function page(
 ): Promise<ReturnType<typeof makeWindowCommands>> {
   const live = makeLiveStore()
   live.set({ blocks: new Map(), document: shown, shown: new Map() })
-  const following: Following = {
-    live,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  const following = fakeFollowing({ live })
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
   const engine = await Effect.runPromise(
@@ -205,9 +171,9 @@ async function page(
   return commands
 }
 
-const wrappers = () => [...document.querySelectorAll(".runbook-intro")]
+const wrappers = () => partsIn(document, "runbook-intro")
 const folded = () => wrappers().map((each) => each.hasAttribute("hidden"))
-const line = () => document.querySelector<HTMLElement>(".runbook-intro-line")
+const line = () => partIn(document, "runbook-intro-line")
 const button = () => screen.getByRole("button", { name: "Introduction" })
 const goOn = () => fireEvent.click(screen.getByRole("button", { name: /^Next part/ }))
 const goBack = () => fireEvent.click(screen.getByRole("button", { name: /^Previous part/ }))
@@ -236,14 +202,14 @@ describe("the introduction of a runbook with chapters", () => {
     ])
     expect(folded()).toEqual([false, false])
     expect(line()).toBeNull()
-    expect(document.querySelector(".runbook-intro-end")).toBeNull()
+    expect(partIn(document, "runbook-intro-end")).toBeNull()
 
     goOn()
     expect(folded()).toEqual([true, true])
     for (const kept of screen.getAllByText("A block of its own"))
-      expect(kept.closest("[hidden], .runbook-intro")).toBeNull()
+      expect(kept.closest('[hidden], [data-testid="runbook-intro"]')).toBeNull()
     for (const shown of ["Between.", "After."])
-      expect(screen.getByText(shown).closest("[hidden], .runbook-intro")).toBeNull()
+      expect(screen.getByText(shown).closest('[hidden], [data-testid="runbook-intro"]')).toBeNull()
     expect(line()!.nextElementSibling).toBe(wrappers()[0]!)
   })
 
@@ -251,7 +217,7 @@ describe("the introduction of a runbook with chapters", () => {
     const user = userEvent.setup()
     await page()
     goOn()
-    const title = () => line()!.querySelector(".runbook-intro-title")!
+    const title = () => partIn(line(), "runbook-intro-title")!
     expect(line()!.textContent).toBe("Launch a service›Introduction")
     expect(title().tagName).toBe("H1")
     expect(button().getAttribute("aria-expanded")).toBe("false")
@@ -263,11 +229,13 @@ describe("the introduction of a runbook with chapters", () => {
     expect(button().getAttribute("aria-expanded")).toBe("true")
     expect(button().title).toBe("Hide the introduction")
     expect(title().tagName).toBe("SPAN")
-    expect(wrappers().at(-1)!.nextElementSibling!.className).toBe("runbook-intro-end")
+    expect(wrappers().at(-1)!.nextElementSibling!.getAttribute("data-testid")).toBe(
+      "runbook-intro-end",
+    )
 
     await user.click(button())
     expect(folded()).toEqual([true, true])
-    expect(document.querySelector(".runbook-intro-end")).toBeNull()
+    expect(partIn(document, "runbook-intro-end")).toBeNull()
   })
 
   it("opens once for Enter held down on its button, and folds at the next press", async () => {
@@ -324,7 +292,7 @@ describe("the introduction of a runbook with chapters", () => {
   ])("names the runbook on its line by %s", async (_, name, intro, title) => {
     await page(documentOf([...intro, words("Text."), ...CHAPTERS], title))
     goOn()
-    expect(line()!.querySelector(".runbook-intro-title")!.textContent).toBe(name)
+    expect(partIn(line(), "runbook-intro-title")!.textContent).toBe(name)
   })
 
   it.each([
@@ -404,7 +372,7 @@ describe("the introduction of a runbook with chapters", () => {
     expect(screen.getByText("Part 2 of 2")).toBeDefined()
   })
 
-  const status = () => screen.getByRole("search").querySelector(".find-status")!.textContent
+  const status = () => screen.getByTestId("find-status").textContent
   const type = async (value: string) => {
     await act(async () => {
       find("open")

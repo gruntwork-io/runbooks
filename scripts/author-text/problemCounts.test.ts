@@ -86,7 +86,7 @@ async function inTheWindow(
         }),
       )
       for (let waited = 0; waited < 8_000; waited += 20) {
-        const counts = globalThis.document.querySelector(".issues-counts")
+        const counts = globalThis.document.querySelector('[data-testid="issues-counts"]')
         if (counts !== null) return [...counts.children].map((count) => count.textContent)
         yield* Effect.promise(() => act(() => Bun.sleep(20)))
       }

@@ -168,13 +168,11 @@ describe("installing over the command an earlier version installed", () => {
       const file = path.join(tmp, "runbooks")
       fs.writeFileSync(file, olderUnix(app), { mode: 0o755 })
       const current = currentLauncherContent(host, resolveLaunchTarget(host))
-      const state = () => classifyLauncher(probeLauncher(file), current)
-      expect(state()).toBe("stale")
+      expect(classifyLauncher(probeLauncher(file), current)).toBe("stale")
       const commands: string[] = []
       const { shown, dialogs } = showing({
         host,
-        checkCliInstall: () =>
-          Promise.resolve({ installed: state() === "installed", platform: host.platform }),
+        checkCliInstall: (at) => checkCliInstall(at, file),
         installCli: async () => {
           await installUnixLauncher(file, current, async (command) => {
             commands.push(command)

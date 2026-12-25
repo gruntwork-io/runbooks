@@ -1,23 +1,15 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Effect, Schema } from "effect"
+import { Schema } from "effect"
 import type { View } from "@runbooks/blocks/viewMap"
 import { DocumentView, SessionSummary } from "@runbooks/core/protocol"
-import type { Following } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
-import { makeReloadingStore } from "../reload.ts"
-import { NO_NEXT_FILES } from "../nextFiles.ts"
-import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
-import { NOTHING_PRESSED } from "../pressed.ts"
-import { makeSettingsStore } from "../settings.ts"
+import { fakeFollowing } from "../test-utils/fakeFollowing.ts"
 import { installDom } from "../testDom.ts"
-import { makeTrustingStore } from "../trust.ts"
 import { sectionsOf, shownSections } from "./sections.ts"
-import { makeNotKeptStore } from "../hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { cleanup, render } = await import("@testing-library/react")
+const { cleanup, render, screen } = await import("@testing-library/react")
 const { FollowingContext } = await import("../following.ts")
 const { ViewsContext } = await import("../frame.tsx")
 const { Runbook } = await import("../runbook.tsx")
@@ -196,34 +188,7 @@ describe("the runbook's sections", () => {
   it("give each heading its id in the window, and no other heading an id", () => {
     const live = makeLiveStore()
     live.set({ blocks: new Map(), document: DOCUMENT })
-    const following: Following = {
-      live,
-      settings: makeSettingsStore(undefined),
-      trusting: makeTrustingStore(),
-      reloading: makeReloadingStore(),
-      scriptFiles: NO_SCRIPT_FILES,
-      nextFiles: NO_NEXT_FILES,
-      sessionFolder: NO_SESSION_FOLDER,
-      pressed: NOTHING_PRESSED,
-      act: () => Effect.succeed(undefined),
-      enterOutput: () => Effect.succeed(undefined),
-      markDone: () => Effect.succeed(undefined),
-      tick: () => Effect.void,
-      enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-      resolve: () => Effect.succeed(undefined),
-      trust: () => Effect.void,
-      forgetTrust: () => Effect.void,
-      reload: () => Effect.void,
-      reloadRunbook: () => {},
-      hide: () => Effect.void,
-      notKept: makeNotKeptStore(),
-      keepWidth: () => Effect.void,
-      pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-      previewMarkdown: () =>
-        Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-      lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-      suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-    }
+    const following = fakeFollowing({ live })
     const Content: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
       <section>{children}</section>
     )
@@ -242,7 +207,7 @@ describe("the runbook's sections", () => {
       </FollowingContext>,
     )
     const headings = [
-      ...globalThis.document.querySelectorAll(".runbook-body :is(h1, h2, h3, h4, h5, h6)"),
+      ...screen.getByTestId("runbook-body").querySelectorAll("h1, h2, h3, h4, h5, h6"),
     ]
     expect(headings.map((each) => [each.textContent, each.id])).toEqual([
       ["Intro x", "runbook-section-0"],

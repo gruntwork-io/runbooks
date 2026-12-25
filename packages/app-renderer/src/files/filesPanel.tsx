@@ -292,6 +292,7 @@ export function FilesSplit({
         <FilesRevealContext value={reveals}>
           <div
             className="app-columns"
+            data-testid="app-columns"
             data-contents={beside ? "shown" : "hidden"}
             data-listed={listed ? "" : undefined}
           >
@@ -306,6 +307,7 @@ export function FilesSplit({
             <div
               ref={split}
               className="files-split"
+              data-testid="files-split"
               data-files={shown ? "shown" : "hidden"}
               data-narrow={narrow}
               data-sized={width === null ? undefined : ""}
@@ -775,7 +777,9 @@ function Generated({
           )
         })}
         {kept.length === 0 ? null : <KeptCards kept={kept} />}
-        {marks.size > 0 ? <div className="files-review-room" aria-hidden /> : null}
+        {marks.size > 0 ? (
+          <div className="files-review-room" data-testid="files-review-room" aria-hidden />
+        ) : null}
       </TreeSplit>
     </section>
   )

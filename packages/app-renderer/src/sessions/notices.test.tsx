@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Effect, Schema } from "effect"
+import { Schema } from "effect"
 import {
   BlockView,
   DocumentView,
@@ -8,20 +8,14 @@ import {
   SessionView,
   ShownView,
 } from "@runbooks/core/protocol"
-import { type Following, FollowingContext, OpeningContext } from "../following.ts"
+import { FollowingContext, OpeningContext } from "../following.ts"
 import { type Live, makeLiveStore, type Opened } from "../live.ts"
 import { type Opening, type OpeningState, SETTLED } from "../opening.ts"
 import { makeStore } from "../store.ts"
-import { makeReloadingStore } from "../reload.ts"
-import { NO_NEXT_FILES } from "../nextFiles.ts"
-import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
-import { NOTHING_PRESSED } from "../pressed.ts"
-import { makeSettingsStore } from "../settings.ts"
-import { makeTrustingStore } from "../trust.ts"
 import type { SessionRequests } from "./requests.ts"
+import { fakeFollowing } from "../test-utils/fakeFollowing.ts"
+import { partIn } from "../test-utils/parts.ts"
 import { installDom } from "../testDom.ts"
-import { makeNotKeptStore } from "../hidden.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
@@ -93,34 +87,7 @@ const noticeOf = async (
   const opening = makeStore<OpeningState>({ at, known: true, late: false })
   const store = makeLiveStore()
   store.set({ blocks: new Map(), ...live })
-  const following: Following = {
-    live: store,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  const following = fakeFollowing({ live: store })
   const requests = makeSessionRequests()
   render(
     <FollowingContext value={following}>
@@ -176,8 +143,8 @@ const ago = (millis: number) => new Date(Date.now() - millis).toISOString()
 const resumed = (fields: Record<string, unknown> = {}, lastUsed = ago(3 * HOUR)) =>
   openedFrom({ resumed: { lastUsed, problems: [], ...fields } })
 
-const notice = () => document.querySelector(".session-notice")
-const paragraph = () => notice()?.querySelector(".session-notice-title + p")?.textContent
+const notice = () => document.querySelector("section[data-notice]")
+const paragraph = () => partIn(notice(), "session-notice-title")?.nextElementSibling?.textContent
 const items = () => Array.from(notice()?.querySelectorAll("li") ?? [], (item) => item.textContent)
 const spoken = () => screen.getByRole("status").textContent
 
@@ -457,8 +424,8 @@ describe("the notice of how the session opened", () => {
   })
 
   const NEXT: Opening = { _tag: "Next", step: 1, trusted: false }
-  const title = () => notice()?.querySelector(".session-notice-title")?.textContent
-  const above = () => screen.getByTestId("above").querySelector(".session-notice")
+  const title = () => partIn(notice(), "session-notice-title")?.textContent
+  const above = () => screen.getByTestId("above").querySelector("section[data-notice]")
   const running = (block: string) => viewOf(block, { status: { _tag: "Running" } })
 
   it("says above the page where it resumed, naming the step, and has a screen reader hear both", async () => {
@@ -659,7 +626,7 @@ describe("the notice of how the session opened", () => {
 
   const rects = () => {
     Element.prototype.getBoundingClientRect = function (this: Element) {
-      if (this.matches(".app-main")) return DOMRect.fromRect({ y: 0, height: 500 })
+      if (this.matches("main")) return DOMRect.fromRect({ y: 0, height: 500 })
       const index = Number(this.getAttribute("data-block-index") ?? 0)
       return DOMRect.fromRect({ y: index * 100 - 150, height: 90 })
     }

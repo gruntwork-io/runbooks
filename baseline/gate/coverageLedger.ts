@@ -104,11 +104,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "blocks/command/block.test.ts",
     "is refused before the session is trusted, having written and spawned nothing, and read only inside the runbook's folder, but for the home folder's real path, which it compares the folder with",
   ),
-  of(["Command"])(
-    ["trust"],
-    "e2e/trust.spec.ts",
-    "lists a Command's effects, and once trusted the Command is Ready and offers Run, having run nothing",
-  ),
   of(["Command", "Inputs"])(
     ["resetRerun", "reloadEdit"],
     "e2e/sessions.spec.ts",
@@ -215,11 +210,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     ["trust"],
     "blocks/template-inline/block.test.ts",
     "renders nothing before trust, then its file once trusted, its name filled, each value as data and a sensitive one <redacted>",
-  ),
-  of(["TemplateInline"])(
-    ["trust"],
-    "e2e/trust.spec.ts",
-    "is shown for a runbook whose only block previews a file, and once trusted the file renders, written nowhere",
   ),
   of(["TemplateInline"])(
     ["waits"],

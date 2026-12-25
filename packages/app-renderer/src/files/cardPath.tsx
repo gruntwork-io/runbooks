@@ -6,7 +6,11 @@ const RIGHT_TO_LEFT = /[\p{sc=Arab}\p{sc=Hebr}\p{sc=Syrc}\p{sc=Thaa}\p{sc=Nkoo}\
 
 export function CardPath({ path }: { readonly path: string }) {
   return (
-    <span className="files-card-path files-card-cut" title={markedOneLine(path)}>
+    <span
+      className="files-card-path files-card-cut"
+      data-testid="files-card-path"
+      title={markedOneLine(path)}
+    >
       <bdi dir="ltr">
         {RIGHT_TO_LEFT.test(path) ? (
           path.split("/").map((name, at, names) => (

@@ -10,18 +10,14 @@ import {
   Settings,
   TrustState,
 } from "@runbooks/core/protocol"
-import { type Following, FollowingContext } from "./following.ts"
+import { FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore, type Trusting } from "./trust.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
+import { unstyled } from "./test-utils/parts.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -34,6 +30,7 @@ afterEach(cleanup)
 const RUNBOOK = "/work/demo/runbook.mdx"
 const UNTIL = "Trust this runbook until it changes, in all its sessions, new ones too."
 const HASH = `sha256:${"0".repeat(64)}`
+const OFF = ':disabled, [aria-disabled="true"], [inert]'
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 
 const session = Schema.decodeUnknownSync(SessionSummary)({
@@ -138,36 +135,14 @@ const pageOf = (
   })
   const store = makeTrustingStore()
   store.set(trusting)
-  const following: Following = {
+  const following = fakeFollowing({
     live,
     settings: makeSettingsStore(
       Schema.decodeUnknownSync(Settings)({ ...SETTINGS, instructionMode }),
     ),
     trusting: store,
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
     trust: onTrust,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  })
   const document = Schema.decodeUnknownSync(DocumentView)({
     hash: HASH,
     tree: {
@@ -197,7 +172,7 @@ const listedIn = (markup: string): ReadonlyArray<string> => {
 const noticeIn = (markup: string): string => {
   const box = document.createElement("div")
   box.innerHTML = markup
-  return box.querySelector(".trust")?.textContent ?? ""
+  return box.querySelector('[aria-label="Trust this runbook"]')?.textContent ?? ""
 }
 
 const NEW_TEXT: Trusting = {
@@ -241,9 +216,7 @@ describe("the trust prompt", () => {
       { ...COMMAND, id: "deploy", title: "ok\u202Eevil\nthe tools\tfirst" },
     ])
     const prompt =
-      /<section class="trust[^"]*" aria-label="Trust this runbook">.*?<\/section>/s.exec(
-        shown,
-      )?.[0] ?? ""
+      /<section [^>]*aria-label="Trust this runbook">.*?<\/section>/s.exec(shown)?.[0] ?? ""
     expect(prompt).toContain("What trusting it allows")
     for (const text of [hostile, "set-up", "set_up", "deploy", "evil", "the tools", "<q>", "Shell"])
       expect(prompt).not.toContain(text)
@@ -261,8 +234,8 @@ describe("the trust prompt", () => {
         }),
       ),
     )
-    const button = screen.getByRole("button", { name: "I trust this runbook" }) as HTMLButtonElement
-    expect(button.disabled).toBe(false)
+    const button = screen.getByRole("button", { name: "I trust this runbook" })
+    expect(button.closest(OFF) === null).toBe(true)
     await user.click(button)
     expect(asked).toBe(0)
     expect(globalThis.document.activeElement).toBe(button)
@@ -622,7 +595,7 @@ describe("the trust prompt", () => {
       `${NETWORK} (1 step)`,
       `${BROWSER} (1 step)`,
     ])
-    expect(shown).toContain('<button type="button" class="trust-yes">I trust this runbook</button>')
+    expect(unstyled(shown)).toContain('<button type="button">I trust this runbook</button>')
   })
 
   it("says its parts in their order: what a runbook is, what its steps can do, then the advice, the button and the box with its note", () => {
@@ -802,7 +775,7 @@ describe("the trust prompt", () => {
     const shown = page([COMMAND])
     const prompt = shown.indexOf('aria-label="Trust this runbook"')
     expect(prompt).toBeGreaterThan(-1)
-    expect(prompt).toBeLessThan(shown.indexOf('class="runbook-body"'))
+    expect(prompt).toBeLessThan(shown.indexOf('data-testid="runbook-body"'))
   })
 
   it.each([
@@ -864,7 +837,7 @@ describe("the trust prompt", () => {
       },
     })
     expect(listedIn(shown)).toEqual([`${PUSH} (1 step)`])
-    expect(shown).toContain('<p class="trust-changed" role="alert">')
+    expect(unstyled(shown)).toContain('<p role="alert">This runbook changed since')
   })
 
   it("lists the page's blocks, and says nothing changed, once the page draws another runbook than the one it asked over", () => {
@@ -885,8 +858,10 @@ describe("the trust prompt", () => {
     const line =
       "Runbooks stopped responding, so nothing was trusted. Quit and open it again. Details: The window couldn't send its request."
     const shown = page([COMMAND], { trusting: { failed: line } })
-    const said = `<p class="trust-failed" role="alert">${line.replace("'", "&#x27;")}</p>`
-    expect(shown).toContain(`${said}<div class="trust-do">`)
+    const said = `<p role="alert">${line.replace("'", "&#x27;")}</p>`
+    expect(unstyled(shown)).toContain(
+      `${said}<div><button type="button">I trust this runbook</button>`,
+    )
   })
 
   it("empties its box whenever it stops showing, and keeps the tick through a try that failed", async () => {
@@ -914,7 +889,7 @@ describe("Open runbook folder in the trust notice", () => {
     )
     return { asks, pageWith }
   }
-  const link = () => screen.getByRole<HTMLButtonElement>("button", { name: "Open runbook folder" })
+  const link = () => screen.getByRole("button", { name: "Open runbook folder" })
   const alerts = () => screen.queryAllByRole("alert")
 
   it("says why the folder did not open as an alert, and the link keeps the focus and is never disabled", async () => {
@@ -922,12 +897,12 @@ describe("Open runbook folder in the trust notice", () => {
     const { asks, pageWith } = stand()
     render(pageWith())
     await user.click(link())
-    expect(link().disabled).toBe(false)
+    expect(link().closest(OFF) === null).toBe(true)
     await asks[0]?.("Runbooks can't find it.")
     expect(alerts().map((alert) => alert.textContent)).toEqual(["Runbooks can't find it."])
     expect(alerts()[0]?.className).toBe("trust-failed")
     expect(globalThis.document.activeElement).toBe(link())
-    expect(link().disabled).toBe(false)
+    expect(link().closest(OFF) === null).toBe(true)
   })
 
   it("takes the text away at the next press, so that the same failure again is a new alert", async () => {

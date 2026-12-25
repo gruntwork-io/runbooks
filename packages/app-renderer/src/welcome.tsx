@@ -49,7 +49,7 @@ export function Welcome({
         {returning ? null : (
           <>
             <InstallCliWay cli={cli} />
-            <div className="welcome-way">
+            <div className="welcome-way" data-testid="welcome-way">
               <Mouse />
               <div>
                 <p className="welcome-way-title">Drag &amp; drop</p>

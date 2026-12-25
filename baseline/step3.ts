@@ -112,7 +112,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     how: "with a real git and a stand-in for GitHub's API",
     unopened: {
       "gitlab-merge-request":
-        "Its GitLabAuth signs in with a fake GITLAB_TOKEN, which the app would check with gitlab.com, and git-pull-request.spec.ts stands in for GitHub's API only: blocks/git-pull-request/cli.test.ts runs it through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP with the fake providers on, each taking the token at face value.",
+        "Its GitLabAuth signs in with a fake GITLAB_TOKEN, which the app would check with gitlab.com, and git-pull-request.spec.ts stands in for GitHub's API only: baseline/step3Fixtures.test.ts runs it through `runbooks test` and over MCP with the fake providers on, each taking the token at face value.",
     },
   },
   iframe: {
@@ -132,10 +132,10 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     openedBy: { "suggest-from": "inputs-suggestions.spec.ts" },
     unopened: {
       "float-values":
-        "It checks the type a template sees for each number, which the window doesn't show: blocks/template/cli.test.ts runs this fixture through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP.",
-      bits: "It checks the bytes and the executable bit of what Generate wrote, which the window doesn't show: its check script compares them, run through `runbooks test` by blocks/template/cli.test.ts, and over MCP by baseline/step3Fixtures.test.ts. Generate's click is template.spec.ts's.",
+        "It checks the type a template sees for each number, which the window doesn't show: baseline/step3Fixtures.test.ts runs this fixture through `runbooks test` and over MCP.",
+      bits: "It checks the bytes and the executable bit of what Generate wrote, which the window doesn't show: its check script compares them, run through `runbooks test` and over MCP by baseline/step3Fixtures.test.ts. Generate's click is template.spec.ts's.",
       "linked-defaults":
-        "The window draws a field that holds a linked default as chips, and a field whose options wait as a line, and this spec types only into a text box: e2e/template-defaults.spec.ts and e2e/options-waiting.spec.ts drive each in a demo of its own, blocks/template/cli.test.ts runs this fixture through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP.",
+        "The window draws a field that holds a linked default as chips, and a field whose options wait as a line, and this spec types only into a text box: e2e/template-defaults.spec.ts and e2e/options-waiting.spec.ts drive each in a demo of its own, baseline/step3Fixtures.test.ts runs this fixture through `runbooks test` and over MCP.",
     },
   },
   "template-inline": {

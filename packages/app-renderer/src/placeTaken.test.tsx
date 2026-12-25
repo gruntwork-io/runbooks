@@ -16,14 +16,14 @@ const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
 const { keepPlace, takePlace } = await import("./place.ts")
 
 // jsdom loads no app.css, and the place is measured in what scrolls the runbook.
-document.head.insertAdjacentHTML("beforeend", "<style>.app-main { overflow-y: auto }</style>")
+document.head.insertAdjacentHTML("beforeend", "<style>main { overflow-y: auto }</style>")
 
 // jsdom gives every element no height, as a covered runbook has.
 const { prototype } = window.HTMLElement
 Object.defineProperty(prototype, "clientHeight", {
   configurable: true,
   get(this: HTMLElement) {
-    return this.matches(".app-main") ? 500 : 0
+    return this.matches("main") ? 500 : 0
   },
 })
 afterAll(() => void Reflect.deleteProperty(prototype, "clientHeight"))
@@ -118,16 +118,14 @@ async function windowOn(sessions: string[]) {
   )
   render(<App engine={engine} commands={commands} version="0.31.0" />)
   await waitFor(() =>
-    expect(document.querySelector("article.runbook, .welcome") !== null).toBe(true),
+    expect(document.querySelector("main article, main section") !== null).toBe(true),
   )
   return commands
 }
 
 const onChapter = (number: number) =>
   waitFor(() =>
-    expect(document.querySelector(".page-position")?.textContent).toStartWith(
-      `Part ${number} of 3`,
-    ),
+    expect(document.querySelector("nav > p")?.textContent).toStartWith(`Part ${number} of 3`),
   )
 
 const stored = (session: string) => keepPlace({ session, page: 2, at: { _tag: "PageStart" } })

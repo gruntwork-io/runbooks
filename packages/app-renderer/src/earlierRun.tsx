@@ -10,7 +10,7 @@ export function EarlierRunHint({
   readonly onPage: ReadonlySet<string>
 }) {
   return (
-    <p className="form-earlier-run">
+    <p className="form-earlier-run" data-testid="form-earlier-run">
       <History aria-hidden="true" />
       From an earlier run of{" "}
       {blocks.map((block, index) => (

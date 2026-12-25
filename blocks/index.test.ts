@@ -23,7 +23,7 @@ import type { TreeNode } from "@runbooks/core/document/tree"
 import { IDENTIFIER } from "@runbooks/core/document/envName"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
-import { markdownTree } from "@runbooks/core/document/markdown"
+import { drawsAsMarkdown, markdownTree } from "@runbooks/core/document/markdown"
 import { parseRunbook, writtenProps } from "@runbooks/core/document/parse"
 import { type FakeScript, fakeCredentialProviders, fakeName } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
@@ -468,6 +468,10 @@ describe("every credential block's sign-in methods", () => {
   for (const block of choosing)
     it(`${block.name}: takes defaultTab and methods, if it takes either, each refused when it names no method of the block, or lists none`, () => {
       expect(refusal(block, {})).toBeUndefined()
+      const read = "{{ .inputs.Tab }}"
+      expect(
+        Schema.decodeUnknownSync(block.props)({ title: "Sign in", defaultTab: read }),
+      ).toMatchObject({ defaultTab: read })
       expect(refusal(block, { defaultTab: "no-such-tab" })).toContain(
         "the method the block opens on",
       )
@@ -753,6 +757,82 @@ describe("every credential block's provider", () => {
   })
 })
 
+const CREDENTIAL_FIXTURES = testdataBlocks().then((blocks) =>
+  blocks.flatMap(({ runbook, node, block }) =>
+    block.class === "credential" ? [{ block, runbook, props: node.props as object }] : [],
+  ),
+)
+
+describe("every credential block's sign-in form", () => {
+  it("answers each question in few enough characters to be drawn as markdown, with no props and as each fixture writes it", async () => {
+    const bare = CREDENTIAL_BLOCKS.map((block) => ({
+      block,
+      runbook: "no props",
+      props: { title: "Sign in" },
+    }))
+    const answers = [...bare, ...(await CREDENTIAL_FIXTURES)].flatMap(({ block, runbook, props }) =>
+      Object.values(
+        block.request(Schema.decodeUnknownSync(block.props)(props)).methodLooks ?? {},
+      ).flatMap(({ help = [] }) =>
+        help.map(({ question, answer }) => ({
+          asked: `${block.name}, ${runbook}: ${question}`,
+          drawn: drawsAsMarkdown(answer),
+        })),
+      ),
+    )
+    expect(answers.length).toBeGreaterThan(CREDENTIAL_BLOCKS.length)
+    expect(answers.filter(({ drawn }) => !drawn)).toEqual([])
+  })
+})
+
+describe("every credential block's title", () => {
+  const titled = Object.keys(registry).flatMap((tag) =>
+    blocksOf(registry, tag).flatMap((block) =>
+      block.class === "credential" &&
+      isStruct(block.props) &&
+      Object.hasOwn(block.props.fields, "title")
+        ? [[tag, block.name] as const]
+        : [],
+    ),
+  )
+
+  it("are asked of every sign-in tag whose frozen props list title", () => {
+    const frozen = JSON.parse(
+      readFileSync(path.join(import.meta.dirname, "../baseline/props.json"), "utf8"),
+    ) as Record<string, ReadonlyArray<string>>
+    const listed = Object.keys(registry).filter(
+      (tag) =>
+        frozen[tag]?.includes("title") &&
+        blocksOf(registry, tag).some((block) => block.class === "credential"),
+    )
+    expect(listed).not.toEqual([])
+    expect(listed.filter((tag) => !titled.some(([asked]) => asked === tag))).toEqual([])
+  })
+
+  it.each(titled)(
+    "%s needs a title with text in it, and takes the one it offers, which its docs use",
+    (tag, name) => {
+      const errorsOf = (title: string) =>
+        configErrors(
+          parseRunbook(`<${tag} id="login"${title} />`, registry, {
+            file: "r.mdx",
+            appVersion: "0.31.0",
+          }),
+        ).map(({ code, location, message }) => [code, location.prop, message] as const)
+      expect(errorsOf("")).toEqual([["badProp", "title", `<${tag}> needs the \`title\` prop.`]])
+      const blank = errorsOf(' title="  "')
+      const said = `the \`title\` prop of <${tag}>: it holds no text: name it, such as`
+      expect(blank).toEqual([["badProp", "title", expect.stringContaining(said)]])
+      const example = blank[0]?.[2].slice(said.length) ?? ""
+      expect(example).toMatch(/^ title="[^"]+"$/)
+      expect(errorsOf(example)).toEqual([])
+      const page = `${folderOf(name)}/docs.mdx`
+      const docs = readFileSync(path.join(import.meta.dir, page), "utf8")
+      expect(docs.includes(example.trim()), `blocks/${page} uses ${example.trim()}`).toBe(true)
+    },
+  )
+})
+
 describe("every credential block's text props", () => {
   const refuses = (block: (typeof CREDENTIAL_BLOCKS)[number], props: unknown) =>
     Result.isFailure(Schema.decodeUnknownResult(block.props)(props))
@@ -760,15 +840,11 @@ describe("every credential block's text props", () => {
     Result.map(Schema.decodeUnknownResult(block.props)(props), (decoded) =>
       inspect(block.request(decoded), { depth: 20, sorted: true }),
     )
-  const written = testdataBlocks().then((blocks) =>
-    blocks.flatMap(({ runbook, node, block }) =>
-      block.class !== "credential"
-        ? []
-        : Object.entries(node.props as Readonly<Record<string, unknown>>).flatMap(([prop, text]) =>
-            typeof text !== "string" || prop === "title"
-              ? []
-              : [{ block, runbook, prop, text, props: node.props as object }],
-          ),
+  const written = CREDENTIAL_FIXTURES.then((fixtures) =>
+    fixtures.flatMap(({ block, runbook, props }) =>
+      Object.entries(props).flatMap(([prop, text]: [string, unknown]) =>
+        typeof text !== "string" || prop === "title" ? [] : [{ block, runbook, prop, text, props }],
+      ),
     ),
   )
 
@@ -814,18 +890,40 @@ describe("every credential block's detectCredentials", () => {
     (block) => isStruct(block.props) && Object.hasOwn(block.props.fields, "detectCredentials"),
   )
 
+  const idsOf = (block: (typeof CREDENTIAL_BLOCKS)[number], detectCredentials: unknown) => {
+    const reference = block.references["detectCredentials"]
+    if (reference === undefined || typeof reference === "string") throw new Error("not nested")
+    const read: object = Schema.decodeUnknownSync(block.props)({
+      title: "Sign in",
+      detectCredentials,
+    })
+    return "detectCredentials" in read
+      ? reference.ids(read.detectCredentials).map(String)
+      : undefined
+  }
+
   for (const block of detecting)
-    it(`${block.name}: refuses a prefix no provider reads, and a second block, and takes a good prefix`, () => {
-      for (const prefix of ["", "prod_", "PROD", "1PROD_", "MY-APP_", "{{ .inputs.c }}"])
+    it(`${block.name}: refuses a source of no known form, a wrong prefix and a second block, takes a good prefix, and names the block a source reads`, () => {
+      for (const source of ["nope", 5, null, { foo: 1 }])
+        expect(issues(block, [source])).toMatch(
+          /Expected "env".*, \{ env: .* or \{ block: "some-id" \}/,
+        )
+      for (const prefix of ["", "prod_", "PROD", "1PROD_", "_CI_", "MY-APP_", "{{ .inputs.c }}"])
         expect({ prefix, issue: issues(block, [{ env: { prefix } }]) }).toEqual({
           prefix,
           issue: expect.stringContaining("a prefix is upper-case letters, digits and `_`"),
         })
-      expect(issues(block, [{ env: { prefix: "PROD_" } }])).toBeUndefined()
+      for (const prefix of ["PROD_", "A_", "MY_APP_2_"])
+        expect(issues(block, [{ env: { prefix } }])).toBeUndefined()
       expect(issues(block, [{ block: "a" }, "env"])).toBeUndefined()
-      expect(issues(block, [{ block: "a" }, { block: "b" }])).toContain(
-        "it names more than one block",
+      const two = issues(block, [{ block: "a" }, { block: "b" }])
+      expect(two).toContain(
+        "it names more than one block: a sign-in block reads one block's outputs at most",
       )
+      expect(two).toContain('["detectCredentials"]')
+      expect(block.references["detectCredentials"]).toMatchObject({ capability: "run" })
+      const read = [false, ["env", { env: { prefix: "CI_" } }], ["env", { block: "keys" }]]
+      expect(read.map((sources) => idsOf(block, sources))).toEqual([[], [], ["keys"]])
     })
 })
 

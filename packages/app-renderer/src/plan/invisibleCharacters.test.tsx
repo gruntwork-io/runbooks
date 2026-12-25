@@ -8,6 +8,7 @@ import {
 } from "@runbooks/core/protocol"
 import type { ReactNode } from "react"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
+import { marksIn } from "../test-utils/parts.ts"
 import { installClipboard, installDom } from "../testDom.ts"
 
 const uninstall = installDom()
@@ -230,8 +231,7 @@ describe("a plan whose text hides characters", () => {
     const user = renderHostile()
     await user.click(rows()[0]!)
     const detail = document.getElementById(rows()[0]!.getAttribute("aria-controls") ?? "")!
-    const names = (root: Element) =>
-      [...root.querySelectorAll("mark.next-run-invisible")].map((mark) => mark.textContent)
+    const names = (root: Element) => marksIn(root).map((mark) => mark.textContent)
     const four = ["U+202E", "U+200B", "U+0000", "U+000A"]
     expect(names(rows()[0]!)).toEqual([...four, ...four])
     await user.click(within(detail).getByRole("tab", { name: "1 to change" }))

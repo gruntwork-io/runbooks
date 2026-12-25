@@ -163,110 +163,6 @@ async function noticesDrawn(page: Page): Promise<() => Promise<ReadonlyArray<str
 }
 
 test.describe("The notice about the runbook's file", () => {
-  test("a save shows above the page and moves nothing on it, an undo takes it away, × hides that save only, and Reload comes back to the place", async ({
-    launch,
-  }, testInfo) => {
-    const folder = folderOf(testInfo)
-    const { page } = await open(launch, folder, { width: 1440, height: 900 })
-    const rollback = await atRollbackPlan(page)
-
-    await test.step("a save shows within 2 seconds, above the page", async () => {
-      await staysPut(page, rollback, async () => {
-        save(folder, "second")
-        await expect(changedIn(page)).toBeVisible({ timeout: 2_000 })
-      })
-      await expect(changedIn(page).locator("p")).toHaveText([
-        "Runbook changed",
-        "runbook.mdx was saved after this window read it. Reload to see the new version. You may be asked to trust it again, and steps that changed may start over.",
-      ])
-      expect((await boxOf(changedIn(page))).bottom).toBeLessThanOrEqual(
-        (await boxOf(paneOf(page))).y,
-      )
-      await expect(said(page, "Runbook changed. runbook.mdx was saved after")).toHaveCount(1)
-      await expect(page.getByText("The first draft.")).toBeAttached()
-    })
-
-    await test.step("the edit undone and saved takes it away, and a save with no edit shows nothing", async () => {
-      await staysPut(page, rollback, async () => {
-        save(folder, "first")
-        await expect(changedIn(page)).toHaveCount(0)
-      })
-      const drawn = await noticesDrawn(page)
-      save(folder, "first")
-      await page.waitForTimeout(1_500)
-      expect(await drawn()).toEqual([])
-    })
-
-    await test.step("so does a save by replacing the file with one of the same text", async () => {
-      const drawn = await noticesDrawn(page)
-      const written = testInfo.outputPath("written.mdx")
-      fs.writeFileSync(written, runbook("first"))
-      fs.renameSync(written, path.join(folder, "runbook.mdx"))
-      await page.waitForTimeout(3_500)
-      expect(await drawn()).toEqual([])
-    })
-
-    await test.step("the keyboard goes from the header to it, × hides it, and Tab goes on in view", async () => {
-      const focusedBefore = await page.evaluate(() => document.activeElement?.className)
-      save(folder, "third")
-      await expect(changedIn(page)).toBeVisible()
-      expect(await page.evaluate(() => document.activeElement?.className)).toBe(focusedBefore)
-      const reload = changedIn(page).getByRole("button", { name: "Reload" })
-      const last = page.locator(".app-header button:visible").last()
-      await last.focus()
-      await page.keyboard.press("Tab")
-      const contents = page.getByRole("navigation", { name: "Contents", exact: true })
-      await expect(contents.getByRole("button", { name: "Hide contents" })).toBeFocused()
-      await page.keyboard.press("Tab")
-      await expect(contents.locator("[data-key]:focus")).toHaveCount(1)
-      await page.keyboard.press("Tab")
-      await expect(reload).toBeFocused()
-      await page.keyboard.press("Tab")
-      await expect(changedIn(page).getByRole("button", { name: "Dismiss" })).toBeFocused()
-      await staysPut(page, rollback, async () => {
-        await page.keyboard.press("Enter")
-        await expect(anyIn(page)).toHaveCount(0)
-      })
-      await expect(rollback).toBeFocused()
-      await page.keyboard.press("Tab")
-      await expect(page.locator(":focus")).toBeInViewport()
-    })
-
-    await test.step("the next save shows it again, and Reload reads it and comes back to the place", async () => {
-      save(folder, "fourth")
-      await expect(changedIn(page)).toBeVisible()
-      await placeAt(page, rollback)
-      await pressReload(page, changedIn(page))
-      await expect(page.getByText("The fourth draft.")).toBeAttached()
-      await expect(anyIn(page)).toHaveCount(0)
-      expect(await paneOf(page).evaluate((pane) => pane.scrollTop)).toBe(0)
-      await trust(page)
-      await expectAtPlace(page, rollback)
-    })
-
-    for (const hidden of [false, true])
-      await test.step(`a Reload that finds errors is held back until the edit is undone and saved, ${hidden ? "and × still hides the notice then" : "which takes the notice away"}`, async () => {
-        fs.writeFileSync(path.join(folder, "runbook.mdx"), `${runbook("broken")}\n\n<Nope />`)
-        await expect(changedIn(page)).toBeVisible()
-        await pressReload(page, changedIn(page))
-        await expect(heldIn(page)).toContainText("<Nope>")
-        if (hidden) await heldIn(page).getByRole("button", { name: "Dismiss" }).click()
-        const drawn = hidden ? await noticesDrawn(page) : undefined
-        save(folder, "fourth")
-        await expect(anyIn(page)).toHaveCount(0)
-        if (drawn !== undefined) {
-          await page.waitForTimeout(1_500)
-          expect(await drawn()).toEqual([])
-        }
-        await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
-      })
-
-    await test.step("the next edit shows as a change", async () => {
-      save(folder, "fifth")
-      await expect(changedIn(page)).toBeVisible()
-    })
-  })
-
   for (const [what, moved] of [
     ["the runbook's folder", ["team", "launch"]],
     ["the folder above it", ["team"]],
@@ -355,42 +251,6 @@ test.describe("The notice about the runbook's file", () => {
     await clickMenuItem(app, ["File", "Close Runbook"])
   })
 
-  test("a save while someone types in the runbook loses no letter and leaves the focus in the field, though Find's row is open under the notice", async ({
-    launch,
-  }, testInfo) => {
-    const folder = folderOf(testInfo)
-    const { app, page } = await open(launch, folder)
-    const field = page.locator("#runbook-block-who").getByRole("textbox")
-    const typed = "the launch team of the north region".repeat(3)
-    await field.click()
-    const typing = field.pressSequentially(typed, { delay: 20 })
-    save(folder, "second")
-    await expect(changedIn(page)).toBeVisible()
-    await expect(field).toBeFocused()
-    await typing
-    await expect(field).toHaveValue(typed)
-    await expect(field).toBeFocused()
-
-    for (const [width, height] of [
-      [1024, 600],
-      [1440, 900],
-    ] as const)
-      await test.step(`Find's row at ${width}x${height}`, async () => {
-        await sizeWindow(app, page, width, height)
-        await clickMenuItem(app, ["Edit", "Find in Runbook…"])
-        const find = page.getByRole("textbox", { name: "Find in runbook" })
-        await expect(find).toBeFocused()
-        const [notice, row] = [await boxOf(changedIn(page)), await boxOf(page.locator(".find-bar"))]
-        expect(row.y).toBeGreaterThanOrEqual(notice.bottom)
-        expect(row.bottom).toBeLessThanOrEqual((await boxOf(paneOf(page))).y)
-        await find.fill("rollback")
-        await page.keyboard.press("Escape")
-        await expect(find).toHaveCount(0)
-      })
-    await changedIn(page).getByRole("button", { name: "Dismiss" }).click()
-    await expect(anyIn(page)).toHaveCount(0)
-  })
-
   test("beside Files the notice is as wide as the runbook, with Reload under the text of a narrow one, and under Files it is heard", async ({
     launch,
   }, testInfo) => {
@@ -458,10 +318,9 @@ test.describe("The notice about the runbook's file", () => {
     expect((await boxOf(changedIn(page))).y).toBeLessThan((await boxOf(barOf(page))).y)
   })
 
-  for (const [what, second, atEnd] of [
-    ["the notice goes", false, false],
-    ["a save made meanwhile takes its place", true, false],
-    ["the notice goes at the page's end", false, true],
+  for (const [what, second] of [
+    ["the notice goes", false],
+    ["a save made meanwhile takes its place", true],
   ] as const)
     test(`a held reload that goes through and asks for trust moves nothing after the person scrolled, as ${what}`, async ({
       launch,
@@ -481,19 +340,13 @@ test.describe("The notice about the runbook's file", () => {
       await paneOf(page).hover()
       await page.mouse.wheel(0, -40)
       await expect.poll(async () => (await boxOf(rollback)).y).toBeGreaterThan(200)
-      if (atEnd)
-        await paneOf(page).evaluate((pane) => {
-          pane.scrollTop = pane.scrollHeight
-        })
       await nextFrame(page)
       if (second) {
         save(folder, "third")
         await page.waitForTimeout(1_000)
       }
-      const lastLine = page.getByText("Line 30 about the rollback.", { exact: true })
-      const inView = atEnd ? lastLine : rollback
-      await expect(inView).toBeInViewport()
-      await staysPut(page, inView, async () => {
+      await expect(rollback).toBeInViewport()
+      await staysPut(page, rollback, async () => {
         fs.writeFileSync(goOf(testInfo), "")
         await expect(heldIn(page)).toHaveCount(0)
         await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(1)

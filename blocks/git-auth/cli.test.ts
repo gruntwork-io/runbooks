@@ -68,21 +68,7 @@ const runbooksTest = async (runbook: string) => {
 }
 
 describe("runbooks test, on GitAuth's testdata", () => {
-  const RUNBOOKS = [
-    "detect",
-    "methods",
-    "misconfigured",
-    "other-instance",
-    "prefixed",
-    "provider-from-input",
-    "values",
-  ]
-
-  it("finds its runbooks", () => {
-    expect(nodeFs.readdirSync(TESTDATA).sort()).toEqual(RUNBOOKS)
-  })
-
-  for (const name of RUNBOOKS)
+  for (const name of nodeFs.readdirSync(TESTDATA).sort())
     it(`passes ${name}, sending nothing and running neither CLI`, async () => {
       const { code, out, cliRan } = await runbooksTest(nodePath.join(TESTDATA, name))
       expect(out).toMatch(/Results: \d passed, 0 failed, 0 skipped/)

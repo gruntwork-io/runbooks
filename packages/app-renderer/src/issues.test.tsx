@@ -160,9 +160,11 @@ describe("the issues bar", () => {
     bar({ blocks: places.map((one, i) => misconfigured(i, `b${i}`, [one])) })
     const [group] = within(screen.getByRole("list", { name: "Errors" })).getAllByRole("listitem")
     expect(
-      [...(group?.querySelectorAll(".issues-line") ?? [])].map((line) => line.textContent),
+      within(group!)
+        .getAllByTestId("issues-line")
+        .map((line) => line.textContent),
     ).toEqual(["line 10", "line 11", "line 12", "line 13", "line 14"])
-    expect(group?.querySelector(".issues-more")?.textContent).toBe("and 2 more")
+    expect(within(group!).getByText("and 2 more")).toBeDefined()
   })
 
   it("shows all of 5 places with no more to say", () => {

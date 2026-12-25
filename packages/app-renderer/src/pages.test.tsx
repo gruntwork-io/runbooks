@@ -10,18 +10,11 @@ import {
   type ShownView,
   TrustState,
 } from "@runbooks/core/protocol"
-import type { Following } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
-import { makeReloadingStore } from "./reload.ts"
-import { NO_NEXT_FILES } from "./nextFiles.ts"
-import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
-import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
-import { NOTHING_PRESSED } from "./pressed.ts"
-import { makeSettingsStore } from "./settings.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
-import { makeTrustingStore } from "./trust.ts"
-import { makeNotKeptStore } from "./hidden.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -170,34 +163,7 @@ function page(
 ) {
   const live = makeLiveStore()
   live.set({ blocks, document, shown })
-  const following: Following = {
-    live,
-    settings: makeSettingsStore(undefined),
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    nextFiles: NO_NEXT_FILES,
-    sessionFolder: NO_SESSION_FOLDER,
-    pressed: NOTHING_PRESSED,
-    act: () => Effect.succeed(undefined),
-    enterOutput: () => Effect.succeed(undefined),
-    markDone: () => Effect.succeed(undefined),
-    tick: () => Effect.void,
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    forgetTrust: () => Effect.void,
-    reload: () => Effect.void,
-    reloadRunbook: () => {},
-    hide: () => Effect.void,
-    notKept: makeNotKeptStore(),
-    keepWidth: () => Effect.void,
-    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
-    previewMarkdown: () =>
-      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
-    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
-  }
+  const following = fakeFollowing({ live })
   render(
     <WindowCommandsContext value={makeWindowCommands(ENGINE, [])}>
       <FollowingContext value={following}>
@@ -217,7 +183,7 @@ const pages = () => [...globalThis.document.querySelectorAll("[data-runbook-page
 
 const hidden = () => pages().map((each) => each.hasAttribute("hidden"))
 
-const start = () => globalThis.document.querySelector<HTMLElement>(".page-start")
+const start = () => screen.queryByTestId("page-start")
 
 const inFocus = () => globalThis.document.activeElement
 
@@ -230,14 +196,19 @@ const settled = () =>
   )
 
 const bar = () => screen.getByRole("navigation", { name: "Parts" })
-const position = () => bar().querySelector(".page-position")?.textContent
+const position = () => bar().querySelector("p")?.textContent
+
+const pageLink = (name: RegExp) =>
+  within(screen.getByRole("navigation", { name: "Previous and next part" })).getByRole("button", {
+    name,
+  })
 
 const chapterRows = () =>
   within(screen.getByRole("navigation", { name: "Contents" }))
     .getAllByRole("button")
     .filter((item) => item.dataset["key"] !== undefined && item.dataset["kind"] !== "step")
 
-const ticked = (item: Element | undefined) => item?.querySelector(".contents-tick") != null
+const ticked = (item: Element | undefined) => item?.querySelector("[data-done] > svg") != null
 
 async function scrolls(during: () => Promise<void> | void) {
   const asked: Array<readonly [string, unknown]> = []
@@ -291,14 +262,24 @@ describe("a runbook's pages", () => {
     const live = page()
     const trust = Schema.decodeUnknownSync(TrustState)({ trusted: false, hash: THREE.hash })
     const article = bar().closest("article")
-    const first = (count: number) =>
-      [...article!.children].slice(0, count).map((each) => each.classList[0])
+    const places = (...parts: ReadonlyArray<HTMLElement | null>) =>
+      parts.map((wanted) => [...article!.children].findIndex((each) => each.contains(wanted)))
     act(() => live.set({ ...live.get(), trust }))
-    expect(first(4)).toEqual(["page-bar", "page-start", "trust", "issues"])
+    expect(
+      places(
+        bar(),
+        start(),
+        screen.getByRole("region", { name: "Trust this runbook" }),
+        screen.getByText("This runbook has issues:"),
+      ),
+    ).toEqual([0, 1, 2, 3])
     act(() => live.set({ ...live.get(), ended: "The session has ended." }))
-    expect(first(3)).toEqual(["page-bar", "page-start", "ended"])
+    const ended = screen.getByText("The session has ended.")
+    expect(places(bar(), start(), ended)).toEqual([0, 1, 2])
     act(() => live.set({ ...live.get(), instructionMode: true }))
-    expect(first(4)).toEqual(["page-bar", "page-start", "ended", "instruction-mode"])
+    expect(places(bar(), start(), ended, screen.getByText(/instruction mode/i))).toEqual([
+      0, 1, 2, 3,
+    ])
   })
 
   it("names each page and where the focus goes by its place, and ‹ and › say where they go", async () => {
@@ -333,7 +314,7 @@ describe("a runbook's pages", () => {
   it("gives the bar's place its title as a tooltip only while it is cut", async () => {
     const user = userEvent.setup()
     page()
-    const place = bar().querySelector<HTMLElement>(".page-position")!
+    const place = bar().querySelector("p")!
     let needed = 300
     Object.defineProperties(place, {
       scrollWidth: { get: () => needed },
@@ -377,6 +358,19 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 2 of 3 · Part 2")
     expect(fireEvent.keyDown(inFocus()!, { key: "Enter", repeat: true })).toBe(false)
     expect(fireEvent.keyDown(inFocus()!, { key: "Enter" })).toBe(true)
+  })
+
+  it.each([
+    ["Previous", "Part 1 of 3 · One"],
+    ["Next", "Part 3 of 3 · Three"],
+  ])("takes no second click of a double click on %s at a page's foot", async (link, to) => {
+    const user = userEvent.setup()
+    page()
+    await user.click(screen.getByRole("button", { name: /^Next part/ }))
+    expect(secondClickArrives()).toBe(true)
+    await user.click(pageLink(new RegExp(link)))
+    expect(position()).toBe(to)
+    expect(secondClickArrives()).toBe(false)
   })
 
   it("moves with the links, the bar's buttons and Contents, and puts focus on the page shown, or at the start of the first", async () => {
@@ -635,7 +629,7 @@ describe("a runbook's pages", () => {
       expect(scrolled).toEqual([["2", { block: "start" }, 0]])
       await press("Previous part: Part 2")
       await press("Previous part: One")
-      expect([scrolled, scrollTop, inFocus()]).toEqual([[], 0, start()])
+      expect([scrolled, scrollTop, inFocus() === start()]).toEqual([[], 0, true])
 
       pageTop = 240
       await press("Next part: Part 2")

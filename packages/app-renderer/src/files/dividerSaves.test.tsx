@@ -5,6 +5,7 @@ import { type EngineBridge, makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
+import { partIn } from "../test-utils/parts.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS as DEFAULTS } from "../test-utils/settings.ts"
 import { DRAG_THRESHOLD, KEY_STEP, MIN_RUNBOOK_WIDTH, PANEL_ROOM } from "./width.ts"
@@ -200,12 +201,12 @@ async function play(seed: number, newestFirst = false): Promise<Played> {
   const { container } = render(
     <FollowingContext value={following}>
       <FilesSplit engine={engine} session={SESSION} document={OPENED}>
-        <main className="app-main">The runbook</main>
+        <main>The runbook</main>
       </FilesSplit>
     </FollowingContext>,
   )
-  const split = container.querySelector<HTMLElement>(".files-split")
-  const runbook = split?.querySelector<HTMLElement>(".app-main")
+  const split = partIn(container, "files-split")
+  const runbook = split?.querySelector("main")
   if (split === null || runbook === null || runbook === undefined) throw new Error("no split")
   const divider = screen.getByRole("separator", { name: "Resize the runbook" })
   const shown = (): Width =>

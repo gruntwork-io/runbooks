@@ -1931,13 +1931,9 @@ describe("release.yml's electron-builder runs", () => {
     expect(runs.filter((line) => !line.includes("--publish never"))).toEqual([])
   })
 
-  it("package macOS one arch at a time in one job: no matrix, and --arm64 and --x64 in separate passes", () => {
+  it("package macOS in one job, with no matrix", () => {
+    expect(jobs).toHaveProperty("build-macos")
     expect(at(at(at(jobs, "build-macos"), "strategy"), "matrix")).toBeUndefined()
-    const passes = runsOf("build-macos").filter((line) => line.startsWith("package --"))
-    expect(
-      passes.map((line) => ["--arm64", "--x64"].filter((arch) => line.includes(arch))),
-    ).toEqual([["--arm64"], ["--x64"]])
-    expect(passes.filter((line) => !line.includes("--mac"))).toEqual([])
   })
 })
 
@@ -2145,7 +2141,7 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     "APPLE_TEAM_ID",
   ]
 
-  const packageFor = (certificate: string) => {
+  const packaging = (certificate: string) => {
     const run = mkdtempSync(path.join(scratch, "run-"))
     const calls = path.join(run, "calls")
     const bin = path.join(run, "bin")
@@ -2187,6 +2183,13 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
       const args = argv.slice(0, -1)
       return { call: args.join(" "), args, env }
     })
+  }
+
+  const recorded = new Map<string, ReturnType<typeof packaging>>()
+  const packageFor = (certificate: string) => {
+    const calls = recorded.get(certificate) ?? packaging(certificate)
+    recorded.set(certificate, calls)
+    return calls
   }
 
   const heldBy = (env: ReadonlyMap<string, string>) =>
@@ -2263,6 +2266,27 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
         APPLE_APP_SPECIFIC_PASSWORD: fake("APPLE_APP_SPECIFIC_PASSWORD"),
         APPLE_TEAM_ID: fake("APPLE_TEAM_ID"),
       })
+  })
+
+  it("packages one arch at a time, each in a pass after its own boilerplate, plugins and runbooks-test are fetched and checked", () => {
+    let ready: string[] = []
+    const passes: Array<{ readonly ready: string[]; readonly builder: string | undefined }> = []
+    for (const { call } of packageFor("")) {
+      if (isBuilder(call)) {
+        passes.push({ ready, builder: call.split("electron-builder ")[1] })
+        ready = []
+      } else if (/^just [\w-]+ darwin[ -]\w+$/.test(call)) ready.push(call)
+    }
+    const readyFor = (arch: string) => [
+      `just fetch-boilerplate darwin ${arch}`,
+      `just fetch-plugins darwin-${arch}`,
+      `just check-plugins darwin-${arch}`,
+      `just compile-test-cli darwin ${arch}`,
+    ]
+    expect(passes).toEqual([
+      { ready: readyFor("arm64"), builder: "--mac --arm64 --publish never" },
+      { ready: readyFor("amd64"), builder: "--mac --x64 --publish never" },
+    ])
   })
 
   it("runs each package's runbooks-test in a step with no secret, the macOS one on the arm64 package the runner can run", () => {

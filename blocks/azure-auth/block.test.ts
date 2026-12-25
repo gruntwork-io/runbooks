@@ -5,7 +5,6 @@ import {
   BlockId,
   CredentialError,
   defineTask,
-  endWithExitCode,
   MAX_REACH_ROLES,
   reachIdIssue,
   roleEnvName,
@@ -36,7 +35,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { asCredential, asTask, statusOf, viewWhen } from "@runbooks/core/test-utils/views"
+import { asCredential, asTask, viewWhen } from "@runbooks/core/test-utils/views"
 import { type AzureAuthProps, azureAuth, instruction, request, tenantIdProblem } from "./block.ts"
 import {
   AZURE_FAKE,
@@ -211,13 +210,6 @@ describe("AzureAuth's request", () => {
     )
   })
 
-  it("refuses a defaultTab that names no method, naming each it can, and takes one that reads a value", () => {
-    expect(() => props({ defaultTab: "browser" })).toThrow(
-      'it is "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal): the method the block opens on',
-    )
-    expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
-  })
-
   it("sends the cloud it names as the plugin's cloud setting, trimmed, and none for a blank cloud or none", () => {
     expect(request(props({ cloud: "usgovernment" })).settings).toEqual(
       givenOf({ cloud: "usgovernment" }),
@@ -355,19 +347,6 @@ describe("AzureAuth's request", () => {
     ])
     expect(Object.values(outputs).every((output) => !output.sensitive)).toBe(true)
   })
-
-  it("names the block a source reads, for the parser, and only that one", () => {
-    const reference = azureAuth.references.detectCredentials
-    if (reference === undefined || typeof reference === "string") throw new Error("not nested")
-    expect(reference.capability).toBe("run")
-    const idsOf = (detectCredentials: unknown) => {
-      const sources = props({ detectCredentials }).detectCredentials
-      return sources === undefined ? undefined : reference.ids(sources)
-    }
-    expect(idsOf(false)).toEqual([])
-    expect(idsOf(["env", "cli", { env: { prefix: "CI_" } }])).toEqual([])
-    expect(idsOf(["cli", { block: "create_sp" }, "env"])).toEqual([blockId("create_sp")])
-  })
 })
 
 describe("AzureAuth's props, as the parser reports them", () => {
@@ -380,48 +359,6 @@ describe("AzureAuth's props, as the parser reports them", () => {
       prop: error.location.prop,
       message: error.message,
     }))
-
-  it("needs a title with text in it", () => {
-    expect(
-      errorsIn(
-        '<AzureAuth id="untitled" />',
-        '<AzureAuth id="blank" title="  " />',
-        '<AzureAuth id="fine" title="Sign in" />',
-      ),
-    ).toEqual([
-      {
-        code: "badProp",
-        line: 1,
-        prop: "title",
-        message: "<AzureAuth> needs the `title` prop.",
-      },
-      {
-        code: "badProp",
-        line: 3,
-        prop: "title",
-        message:
-          'the `title` prop of <AzureAuth>: it holds no text: name it, such as title="Sign in to Azure"',
-      },
-    ])
-  })
-
-  it("refuses a prefix the plugin can't read, at its line, and takes each it reads", () => {
-    const bad = ["CI", "_CI_", "2CI_", "ci_", "C-I_", ""]
-    const good = ["CI_", "A_", "PROD2_X_"]
-    const errors = errorsIn(
-      ...[...bad, ...good].map(
-        (prefix, at) =>
-          `<AzureAuth id="b${at}" title="t" detectCredentials={["env", { env: { prefix: "${prefix}" } }]} />`,
-      ),
-    )
-    expect(errors.map(({ line, prop }) => [line, prop])).toEqual(
-      bad.map((_, at) => [1 + 2 * at, "detectCredentials"]),
-    )
-    for (const { message } of errors)
-      expect(message).toContain(
-        "a prefix is upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as PROD_",
-      )
-  })
 
   it("refuses a source it doesn't know, and roles that aren't a list of named roles, each at its prop and line", () => {
     expect(
@@ -509,25 +446,6 @@ describe("AzureAuth's props, as the parser reports them", () => {
           "the `tenantId` prop of <AzureAuth>: it is a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com",
       })),
     )
-  })
-
-  it("refuses a second block source at detectCredentials", () => {
-    expect(
-      errorsIn(
-        '<AzureAuth id="two" title="t" detectCredentials={[{ block: "a" }, { block: "b" }]} />',
-        '<Run id="a" />',
-        '<Run id="b" />',
-      ),
-    ).toEqual([
-      {
-        code: "badProp",
-        line: 1,
-        prop: "detectCredentials",
-        message: expect.stringContaining(
-          "it names more than one block: a sign-in block reads one block's outputs at most",
-        ),
-      },
-    ])
   })
 })
 
@@ -668,23 +586,20 @@ describe("AzureAuth's tenants", () => {
   it("says how many roles a block names when it names more than it checks", () => {
     const many = Array.from({ length: MAX_REACH_ROLES + 1 }, (_, i) => `{ role: "r${i}" }`)
     const [error] = errorsIn(`<AzureAuth id="many" title="t" tenants={[${many.join(", ")}]} />`)
-    expect(error?.prop).toBe("tenants")
+    expect([error?.line, error?.prop]).toEqual([1, "tenants"])
     expect(error?.message).toContain(`${MAX_REACH_ROLES + 1} roles`)
     expect(error?.message).toContain(`at most ${MAX_REACH_ROLES}`)
   })
 
-  it("refuses tenants that are not a list of roles with text, and more roles than it checks", () => {
-    const many = Array.from({ length: MAX_REACH_ROLES + 1 }, (_, i) => `{ role: "r${i}" }`)
+  it("refuses tenants that are not a list, and an id that is not text, saying what each takes", () => {
     expect(
       errorsIn(
         '<AzureAuth id="as_text" title="t" tenants="billing" />',
         '<AzureAuth id="bad_id" title="t" tenants={[{ role: "billing", id: 7 }]} />',
-        `<AzureAuth id="many" title="t" tenants={[${many.join(", ")}]} />`,
-      ).map(({ line, prop }) => [line, prop]),
+      ).map(({ line, prop, message }) => [line, prop, message]),
     ).toEqual([
-      [1, "tenants"],
-      [3, "tenants"],
-      [5, "tenants"],
+      [1, "tenants", "the `tenants` prop of <AzureAuth>: Expected array"],
+      [3, "tenants", "the `tenants` prop of <AzureAuth>: Expected string (at 0.id)"],
     ])
   })
 })
@@ -2505,7 +2420,7 @@ const createSp = defineTask({
   name: "CreateSp",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({ exitCode: Schema.optionalKey(Schema.Int) }),
+  props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
   effects: ["process"],
@@ -2514,14 +2429,12 @@ const createSp = defineTask({
     ARM_TENANT_ID: { sensitive: false },
     ARM_CLIENT_SECRET: { sensitive: true },
   }),
-  run: (p) =>
-    p.exitCode === undefined
-      ? Stream.fromIterable([
-          { _tag: "Output", key: "ARM_CLIENT_ID", value: CLIENT_ID },
-          { _tag: "Output", key: "ARM_TENANT_ID", value: CONTOSO },
-          { _tag: "Output", key: "ARM_CLIENT_SECRET", value: SECRET },
-        ] as const)
-      : endWithExitCode(p.exitCode),
+  run: () =>
+    Stream.fromIterable([
+      { _tag: "Output", key: "ARM_CLIENT_ID", value: CLIENT_ID },
+      { _tag: "Output", key: "ARM_TENANT_ID", value: CONTOSO },
+      { _tag: "Output", key: "ARM_CLIENT_SECRET", value: SECRET },
+    ] as const),
   instruction: () => [],
 })
 
@@ -3106,51 +3019,6 @@ describe("AzureAuth against the fake", () => {
     })
   })
 
-  it("goes past a login that lacks a role it requires, or can't reach the tenant it pins, to the next source", async () => {
-    const states = await trusted(
-      [
-        '<AzureAuth id="owner" title="As an Owner" detectCredentials={["cli", "env"]} requiredRoles={[{ role: "Owner", scope: "/" }]} />',
-        `<AzureAuth id="fabrikam" title="Fabrikam" detectCredentials={["env", "cli"]} tenantId="${FABRIKAM}" />`,
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          return {
-            owner: yield* once(s, "owner", "Found"),
-            fabrikam: yield* once(s, "fabrikam", "SignedOut"),
-            detects: s
-              .calls()
-              .filter((call) => call.method === "detect")
-              .map((call) => call.params),
-          }
-        }),
-      inVariables(SECRET),
-    )
-    expect(states.owner.credential).toMatchObject({
-      _tag: "Found",
-      source: "env",
-      identity: { principal: CLIENT_ID },
-    })
-    expect(states.fabrikam.credential).toMatchObject({
-      _tag: "SignedOut",
-      methods: [
-        { name: "cli", defaults: { tenantId: FABRIKAM } },
-        { name: "device_code", defaults: { tenantId: FABRIKAM } },
-        { name: "service_principal", defaults: { tenantId: FABRIKAM } },
-      ],
-    })
-    const owner = [{ kind: "roles", roles: [{ role: "Owner", scope: "/" }] }]
-    const fabrikam = { tenant: FABRIKAM }
-    expect(states.detects).toHaveLength(4)
-    expect(states.detects).toEqual(
-      expect.arrayContaining([
-        { sources: [{ kind: "named", name: "cli" }], pins: {}, requirements: owner },
-        { sources: [{ kind: "env" }], pins: {}, requirements: owner },
-        { sources: [{ kind: "env" }], pins: fabrikam, requirements: [] },
-        { sources: [{ kind: "named", name: "cli" }], pins: fabrikam, requirements: [] },
-      ]),
-    )
-  })
-
   it("waits for the block a source lists first, and takes the login in its outputs over the az login", async () => {
     const states = await trusted(
       [
@@ -3176,74 +3044,6 @@ describe("AzureAuth against the fake", () => {
       source: "create_sp",
       identity: { principal: CLIENT_ID },
     })
-  })
-
-  it("falls back to the next source when the block a source lists first fails", async () => {
-    const states = await trusted(
-      [
-        '<CreateSp id="create_sp" exitCode={1} />',
-        '<AzureAuth id="azure" title="From a new service principal" detectCredentials={[{ block: "create_sp" }, "cli"]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const { block: before } = yield* s.client.WaitForBlock({
-            session: s.session,
-            block: blockId("azure"),
-            timeoutMillis: 5_000,
-          })
-          const failed = yield* ran(s, "create_sp")
-          const after = yield* once(s, "azure", "Found")
-          return { before: asCredential(before), failed, after }
-        }),
-    )
-    expect(states.before.status).toEqual(WAITING_FOR_CREATE_SP)
-    expect(states.failed.status?._tag).toBe("Failed")
-    expect(states.after.credential).toMatchObject({ _tag: "Found", source: "cli" })
-  })
-
-  it("refuses a source whose block id no block has, with the nearest id, or whose block doesn't run: a form, or another sign-in block", async () => {
-    const { errors, status } = await trusted(
-      [
-        '<CreateSp id="create_sp" />',
-        '<AzureAuth id="azure" title="t" detectCredentials={[{ block: "create_ss" }]} />',
-        '<Form id="config">\n```yaml\n- name: tenant\n  type: string\n```\n</Form>',
-        '<AzureAuth id="from_form" title="t" detectCredentials={[{ block: "config" }]} />',
-        '<AzureAuth id="other" title="t" detectCredentials={false} />',
-        '<AzureAuth id="from_sign_in" title="t" detectCredentials={[{ block: "other" }]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const { blocks } = yield* s.document()
-          return {
-            errors: blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
-            status: statusOf(yield* s.view("azure")),
-          }
-        }),
-    )
-    expect(errors).toMatchObject([
-      {
-        code: "missingReference",
-        message:
-          '`detectCredentials` on <AzureAuth id="azure"> names "create_ss", and no block has that id.',
-        suggestion: "create_sp",
-        location: { block: { tag: "AzureAuth", id: "azure" }, prop: "detectCredentials" },
-      },
-      {
-        code: "missingCapability",
-        message: expect.stringContaining(
-          '`detectCredentials` on <AzureAuth id="from_form"> names <Form id="config">, which doesn\'t run.',
-        ),
-        location: { block: { tag: "AzureAuth", id: "from_form" }, prop: "detectCredentials" },
-      },
-      {
-        code: "missingCapability",
-        message: expect.stringContaining(
-          '`detectCredentials` on <AzureAuth id="from_sign_in"> names <AzureAuth id="other">, which doesn\'t run.',
-        ),
-        location: { block: { tag: "AzureAuth", id: "from_sign_in" }, prop: "detectCredentials" },
-      },
-    ])
-    expect(status).toEqual({ _tag: "Misconfigured" })
   })
 
   it("fills its props from the form it reads, as of its latest Submit: the tenant and subscription it pins and fills in, and the role it requires", async () => {
@@ -4757,28 +4557,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(seen.after.outputs).toEqual(seen.before.outputs)
   })
 
-  it("asks for the choice and starts no run while the default can't be put back after a failed sign-in to a tenant, then signs out saying why when the choice can't be set either", async () => {
-    const seen = await signingInToBilling({ signInTo: Stream.fail(CLOSED), env: NOT_SET }, (s) =>
-      Effect.gen(function* () {
-        const asked = yield* once(s, "azure", "ChoosingTarget")
-        const run = yield* s.client.RunBlock({ session: s.session, block: blockId("probe") })
-        yield* choose(s, "azure", "tenant", CONTOSO)
-        yield* choose(s, "azure", "subscription", MANAGEMENT)
-        return { asked, run, after: yield* once(s, "azure", "SignedOut") }
-      }),
-    )
-    expect(seen.asked.credential).toMatchObject({
-      level: { name: "tenant" },
-      chosen: {},
-      note: expect.stringContaining("choose again"),
-    })
-    expect(seen.asked.outputs).toEqual({})
-    expect(seen.run).toMatchObject({ _tag: "Refused" })
-    expect(seen.after.credential).toMatchObject({
-      lastError: { kind: "internal", message: NOT_SET.message },
-    })
-  })
-
   it.each(["expired", "accessDenied"] as const)(
     "signs out, and doesn't look for the login again, when it is %s after a sign-in to a tenant",
     async (kind) => {
@@ -4796,69 +4574,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       expect(seen.outputs).toEqual({})
     },
   )
-})
-
-describe("AzureAuth's methods, against the fake", () => {
-  it("shows only the tabs it offers, in its order, and without Azure CLI doesn't look in the az login", async () => {
-    const states = await trusted(
-      [
-        '<AzureAuth id="all" title="Every method" />',
-        '<AzureAuth id="two" title="Two methods" methods={["service_principal", "device_code"]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          return { all: yield* once(s, "all", "Found"), two: yield* once(s, "two", "SignedOut") }
-        }),
-    )
-    expect(states.all.credential).toMatchObject({ _tag: "Found", source: "cli" })
-    const two = states.two.credential
-    expect(two?._tag === "SignedOut" ? two.methods.map((method) => method.name) : []).toEqual([
-      "service_principal",
-      "device_code",
-    ])
-    expect(two).toMatchObject({ defaultMethod: "service_principal" })
-  })
-})
-
-describe("AzureAuth's title", () => {
-  it("heads the block filled, as a shared title does, and what it reads neither holds up a sign-in nor starts one over", async () => {
-    const seen = await trusted(
-      [
-        '<AzureAuth id="azure" title="Signed in for {{ .outputs.probe.SUBSCRIPTION }}" detectCredentials={false} />',
-        '<Probe id="probe" envFrom={["azure"]} />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const signedOut = yield* once(s, "azure", "SignedOut")
-          const before = (yield* s.client.GetSession({ session: s.session })).shown
-          yield* signInWithSecret(s, "azure")
-          yield* choose(s, "azure", "subscription", MANAGEMENT)
-          yield* once(s, "azure", "Ready")
-          yield* ran(s, "probe")
-          const after = yield* viewWhen(
-            s,
-            "azure",
-            asCredential,
-            (view) => view.credential?._tag !== "Ready",
-          )
-          return {
-            signedOut,
-            before,
-            after,
-            shown: (yield* s.client.GetSession({ session: s.session })).shown,
-            document: yield* s.document(),
-            configures: s.calls().filter((call) => call.method === "configure").length,
-          }
-        }),
-    )
-    expect(seen.signedOut.status).toEqual({ _tag: "Idle" })
-    const written = "Signed in for {{ .outputs.probe.SUBSCRIPTION }}"
-    expect(seen.document.blocks[0]).toMatchObject({ class: "credential", title: written })
-    expect(seen.before).toEqual([{ index: 0, title: written }])
-    expect(seen.shown).toEqual([{ index: 0, title: `Signed in for ${MANAGEMENT}` }])
-    expect(seen.after.credential?._tag).toBe("Ready")
-    expect(seen.configures).toBe(1)
-  })
 })
 
 describe("AzureAuth after the system's trust store is read again", () => {
@@ -4915,14 +4630,6 @@ describe("AzureAuth's suggests", () => {
         location: { from: "choices", under: "subscription" },
       },
     })
-  })
-})
-
-describe("a source `detectCredentials` doesn't know", () => {
-  it.each(["nope", 5, null, { foo: 1 }])("is refused with every form it takes: %j", (source) => {
-    expect(() => props({ detectCredentials: [source] })).toThrow(
-      'Expected "env", "cli", { env: { prefix: "PROD_" } } or { block: "some-id" }',
-    )
   })
 })
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { filledName } from "./nameLookups.ts"
+import { Result } from "effect"
+import { filledName, nameLookups } from "./nameLookups.ts"
 
 const values: Readonly<Record<string, string>> = { ".A": "a", ".B": "b", ".Braces": "{{ .A }}" }
 const filled = (text: string) => filledName(text, (code) => values[code])
@@ -18,5 +19,17 @@ describe("a name filled in before rendering", () => {
     for (const text of [".. {{- .A }}/f", "{{ .A -}} /f", "{{{ .A }}", "{{{{ .A }}"])
       expect(filled(text)).toBeUndefined()
     expect(filled("{{ .A }}}")).toBe("a}")
+  })
+})
+
+describe("the names of a template that use a value", () => {
+  it("passes over those in a folder the template skips, and no other", () => {
+    const texts = new Map(
+      ["{{ .Token }}.txt", "parts/{{ .Token }}.txt", "parts2/{{ .Token }}.txt"]
+        .map((file): [string, string] => [`t/${file}`, "body"])
+        .concat([["t/boilerplate.yml", "skip_files:\n  - path: parts/**\n"]]),
+    )
+    const names = Result.getOrThrow(nameLookups("t", texts))
+    expect(names.map(({ text }) => text)).toEqual(["{{ .Token }}.txt", "parts2/{{ .Token }}.txt"])
   })
 })

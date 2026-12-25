@@ -22,5 +22,12 @@ export function sayWhatIsDrawn(): void {
   }).observe(document, { childList: true, subtree: true, attributeFilter: ["aria-label"] })
 }
 
+/**
+ * In frames: how long the page must stand still to be at rest, and how long a look waits for that. A
+ * link's smooth scroll stands still for two at most, and one that the app cuts off goes on within six.
+ * A step whose scroll may start later must expect something that changes with it.
+ */
+export const REST = { still: 10, within: 120 }
+
 /** The notice that a line of the console names. */
 export const drawnIn = (line: string): string | undefined => /^walk drew (.*)$/u.exec(line)?.[1]

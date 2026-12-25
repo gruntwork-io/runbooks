@@ -393,6 +393,17 @@ describe("a boilerplate config's form", () => {
     )
   })
 
+  it("gives a list with `x-options` the text of a number in its default, and any other list the number", () => {
+    const { spec } = read(
+      [
+        "variables:",
+        '  - { name: Fixed, type: list, x-options: ["10", "20"], default: [10] }',
+        "  - { name: Free, type: list, default: [10] }",
+      ].join("\n"),
+    )
+    expect(spec.fields.map((field) => field.default)).toEqual([["10"], [10]])
+  })
+
   it("takes options from a block's output, which the engine reads once the block runs", () => {
     const { spec, problems } = read(
       [

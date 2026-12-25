@@ -477,7 +477,7 @@ function SessionRow({
             </span>
           ) : null}
         </span>
-        <span className="sessions-row-used">
+        <span className="sessions-row-used" data-testid="sessions-row-used">
           {progress === undefined ? (
             `Used ${used}`
           ) : (

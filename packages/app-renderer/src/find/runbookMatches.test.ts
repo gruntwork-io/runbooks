@@ -27,7 +27,7 @@ const chapter = (number: number, title: string, inner: string, shown = number ==
 function mount(body: string, files = "<p>needle in a file</p>"): void {
   document.body.innerHTML = `
     <p>needle in the header</p>
-    <div class="files-split">
+    <div>
       <div class="runbook-column">
         <div><p>needle in a notice above the page</p></div>
         <main class="app-main">

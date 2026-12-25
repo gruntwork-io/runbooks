@@ -108,7 +108,7 @@ export function TreeSplit({
             </button>
           </div>
         ) : null}
-        <div className="files-viewer-scroll" ref={scrollRef}>
+        <div className="files-viewer-scroll" data-testid="files-viewer-scroll" ref={scrollRef}>
           {children}
         </div>
       </div>

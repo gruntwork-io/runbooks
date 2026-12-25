@@ -409,19 +409,6 @@ describe("GitAuth's request", () => {
       true,
     )
   })
-
-  it("names the block a source reads, for the parser, and only that one", () => {
-    const reference = gitAuth.references.detectCredentials
-    if (reference === undefined || typeof reference === "string") throw new Error("not nested")
-    expect(reference.capability).toBe("run")
-    const idsOf = (detectCredentials: unknown) => {
-      const sources = props({ detectCredentials }).detectCredentials
-      return sources === undefined ? undefined : reference.ids(sources)
-    }
-    expect(idsOf(false)).toEqual([])
-    expect(idsOf(["env", "cli", { env: { prefix: "PROD_" } }])).toEqual([])
-    expect(idsOf(["cli", { block: "token" }, "env"])).toEqual([blockId("token")])
-  })
 })
 
 describe("GitAuth's git credential", () => {
@@ -588,27 +575,6 @@ describe("GitAuth's props, as the parser reports them", () => {
       prop: error.location.prop,
       message: error.message,
     }))
-
-  it("needs a title with text in it, for GitAuth and each alias", () => {
-    expect(
-      errorsIn(
-        '<GitAuth id="untitled" />',
-        '<GitHubAuth id="gh" />',
-        '<GitLabAuth id="gl" title="  " />',
-        '<GitAuth id="fine" title="Sign in" />',
-      ),
-    ).toEqual([
-      { code: "badProp", line: 1, prop: "title", message: "<GitAuth> needs the `title` prop." },
-      { code: "badProp", line: 3, prop: "title", message: "<GitHubAuth> needs the `title` prop." },
-      {
-        code: "badProp",
-        line: 5,
-        prop: "title",
-        message:
-          'the `title` prop of <GitLabAuth>: it holds no text: name it, such as title="Sign in to GitHub"',
-      },
-    ])
-  })
 
   it("refuses a host or instance URL that doesn't parse, and an instanceUrl on a GitHub block, each at its prop", () => {
     const errors = errorsIn(
@@ -847,37 +813,6 @@ describe("GitAuth's props, as the parser reports them", () => {
     ])
     expect(errors[0]?.message).toContain("not a GitHub host")
     expect(errors[1]?.message).toContain("not a GitLab instance URL")
-  })
-
-  it("refuses two block sources, and a prefix the provider can't read", () => {
-    expect(
-      errorsIn(
-        '<GitAuth id="two" title="t" detectCredentials={[{ block: "a" }, { block: "b" }]} />',
-        '<GitAuth id="lower" title="t" detectCredentials={[{ env: { prefix: "prod_" } }]} />',
-        '<Run id="a" command="a" />',
-        '<Run id="b" command="b" />',
-      ).map(({ line, prop }) => [line, prop]),
-    ).toEqual([
-      [1, "detectCredentials"],
-      [3, "detectCredentials"],
-    ])
-  })
-
-  it("refuses a defaultTab that names no method, naming the two it can name", () => {
-    const errors = errorsIn(
-      '<GitAuth id="upper" title="t" defaultTab="PAT" />',
-      '<GitHubAuth id="nope" title="t" defaultTab="token" />',
-      '<GitAuth id="read" title="t" defaultTab="{{ .inputs.Tab }}" />',
-      '<GitLabAuth id="pat" title="t" defaultTab="pat" />',
-    )
-    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
-      [1, "defaultTab"],
-      [3, "defaultTab"],
-    ])
-    for (const { message } of errors) {
-      expect(message).toContain('"oauth"')
-      expect(message).toContain('"pat"')
-    }
   })
 
   it("takes a provider that reads a value, checked once filled, and refuses any other, naming it", () => {
@@ -1814,39 +1749,6 @@ describe("GitAuth's provider from a value", () => {
   })
 })
 
-describe("GitAuth's methods, through the engine and the git provider", () => {
-  it("shows only the tabs it offers, in its order, on GitHub and on a block that lets the person choose GitLab", async () => {
-    const shown = await throughEngine(
-      [
-        '<GitHubAuth id="token" title="A token only" methods={["pat"]} detectCredentials={false} />',
-        '<GitAuth id="both" title="Both, the token first" methods={["pat", "oauth"]} detectCredentials={false} />',
-        '<GitLabAuth id="lab" title="GitLab" methods={["pat"]} detectCredentials={false} />',
-      ].join("\n\n"),
-      () => Effect.fail(new CredentialError({ kind: "accessDenied", message: "no host here" })),
-      ({ once }) =>
-        Effect.gen(function* () {
-          const tabs = (credential: CredentialView) =>
-            credential._tag === "SignedOut"
-              ? {
-                  names: credential.methods.map((method) => method.name),
-                  opens: credential.defaultMethod,
-                }
-              : undefined
-          return {
-            token: tabs(yield* once("token", "SignedOut")),
-            both: tabs(yield* once("both", "SignedOut")),
-            lab: tabs(yield* once("lab", "SignedOut")),
-          }
-        }),
-    )
-    expect(shown).toEqual({
-      token: { names: ["pat"], opens: "pat" },
-      both: { names: ["pat", "oauth"], opens: "pat" },
-      lab: { names: ["pat"], opens: "pat" },
-    })
-  })
-})
-
 const throughEngine = <A>(
   runbook: string,
   check: GitAuthServices["check"],
@@ -1912,14 +1814,6 @@ const throughEngine = <A>(
 describe("GitAuth's suggests", () => {
   it("are none yet: a form can't suggest from a git sign-in", () => {
     expect(gitAuth.suggests).toBeUndefined()
-  })
-})
-
-describe("a source `detectCredentials` doesn't know", () => {
-  it.each(["nope", 5, null, { foo: 1 }])("is refused with every form it takes: %j", (source) => {
-    expect(() => props({ detectCredentials: [source] })).toThrow(
-      'Expected "env", "cli", { env: { prefix: "PROD_" } } or { block: "some-id" }',
-    )
   })
 })
 

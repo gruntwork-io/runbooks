@@ -24,6 +24,35 @@ function untilTimersAreDue(): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, TIMERS_DUE_IN_MS)
 }
 
+/** Bun gives this to each module a test loads: a file of the kit's own can't import bun:test. */
+declare const expect: (value: unknown) => object
+
+const COMPARES_BY_SHAPE = ["toEqual", "toStrictEqual", "toContainEqual"] as const
+
+/** These compare what two elements hold, not which they are: two different ones can pass, and two that React drew can keep the test busy for minutes. */
+function refuseElementsByShape({ Node }: typeof globalThis): () => void {
+  const holdsElement = (value: unknown, depth = 3): boolean => {
+    if (value instanceof Node) return true
+    if (depth === 0) return false
+    const plain = Object.prototype.toString.call(value) === "[object Object]"
+    const parts = Array.isArray(value) ? value : plain ? Object.values(Object(value)) : []
+    return parts.some((part: unknown) => holdsElement(part, depth - 1))
+  }
+  const matchers: unknown = Object.getPrototypeOf(expect(undefined))
+  const own = COMPARES_BY_SHAPE.map((name) => [name, Reflect.get(Object(matchers), name)] as const)
+  for (const [name, compare] of own)
+    Reflect.set(Object(matchers), name, function (this: unknown, wanted: unknown) {
+      if (holdsElement(wanted))
+        throw new Error(
+          `${name} doesn't tell one element from another. Compare each with toBe, or compare their texts.`,
+        )
+      return Reflect.apply(compare, this, [wanted])
+    })
+  return () => {
+    for (const [name, compare] of own) Reflect.set(Object(matchers), name, compare)
+  }
+}
+
 export function installDom(): () => Promise<void> {
   if (installed !== undefined)
     throw new Error(
@@ -51,7 +80,9 @@ export function installDom(): () => Promise<void> {
   for (const key of EVENTS) Reflect.set(globalThis, key, Reflect.get(window, key))
   // React's `act` warns unless the test environment says it uses it.
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
+  const compareAsBefore = refuseElementsByShape(window)
   return async () => {
+    compareAsBefore()
     await eventLoopTurns()
     untilTimersAreDue()
     await eventLoopTurns()

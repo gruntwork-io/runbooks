@@ -14,9 +14,10 @@ import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
+import type { CredentialAction } from "@runbooks/core/credential/lifecycle"
 import type { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
 import type { PathPicker } from "@runbooks/core/domain/system/pathPicker"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
@@ -170,6 +171,10 @@ const DERIVED_FIXTURE = path.resolve(
 )
 
 const AWS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/aws-auth/testdata/detect")
+const SIGN_IN_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/aws-auth/testdata/sign-in",
+)
 const LOCK = path.resolve(import.meta.dirname, "../../../resources/plugins.lock")
 const PLATFORM = Schema.decodeUnknownSync(Platform)(
   `${process.platform === "win32" ? "windows" : process.platform}-${process.arch === "x64" ? "amd64" : process.arch}`,
@@ -720,6 +725,47 @@ describe("the app's engine", () => {
       problems: [{ _tag: "Unreadable", blocks: [CONFIG, Schema.decodeSync(BlockId)("who")] }],
       name: undefined,
     })
+  })
+
+  it("signs a block in again with its saved login once the engine starts again, and leaves it signed out after a sign-out", async () => {
+    const principals = (action?: CredentialAction) =>
+      withClient(
+        (client) =>
+          Effect.gen(function* () {
+            const session = yield* openTrusted(client, SIGN_IN_FIXTURE)
+            const login = { session, block: Schema.decodeSync(BlockId)("keys") }
+            const deploy = { session, block: Schema.decodeSync(BlockId)("deploy") }
+            const settled = Effect.gen(function* () {
+              for (;;) {
+                const { block } = yield* client.WaitForBlock({ ...login, timeoutMillis: 1_000 })
+                const { credential, status } = asCredential(block)
+                if (credential?._tag === "Ready") return credential.identity.principal
+                if (status._tag !== "Running") return credential?._tag
+              }
+            })
+            const first = yield* settled
+            if (action !== undefined) yield* client.ActOnCredential({ ...login, action })
+            const last = yield* settled
+            const asked = yield* client.RunBlock(deploy)
+            const ran = yield* client.WaitForBlock({ ...deploy, timeoutMillis: 10_000 })
+            const deployed = asked._tag === "Started" ? statusOf(ran.block)._tag : asked._tag
+            return [first, last, deployed]
+          }),
+        { env: { RUNBOOKS_FAKE_CREDENTIALS: "1" }, packaged: false },
+      )
+    const user = "arn:aws:iam::111111111111:user/fake-dev"
+    const typed = {
+      accessKeyId: Redacted.make("AKIAFAKE0001"),
+      secretAccessKey: Redacted.make("fake-aws-secret-0001"),
+    }
+    expect(await principals({ _tag: "SignIn", method: "credentials", fields: typed })).toEqual([
+      "SignedOut",
+      user,
+      "Done",
+    ])
+    expect(await principals()).toEqual([user, user, "Done"])
+    expect(await principals({ _tag: "SignOut" })).toEqual([user, "SignedOut", "Refused"])
+    expect(await principals()).toEqual(["SignedOut", "SignedOut", "Refused"])
   })
 
   it("keeps and resumes its sessions in a user data folder that holds the sessions.db 0.35 wrote, and leaves that file as it was", async () => {

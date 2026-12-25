@@ -313,13 +313,22 @@ describe("runbooks test", () => {
       "file_exists",
       "dir_exists",
       "file_contains",
+      "file_not_contains",
+      "file_matches",
+      "file_equals",
     ]
+    const takes: Readonly<Record<string, string>> = {
+      file_contains: ", contains: x",
+      file_not_contains: ", contains: x",
+      file_matches: ", pattern: '.*'",
+      file_equals: ", value: x",
+    }
     runbook(
       '<Note id="intro" title="About" />',
       `version: 1\ntests:\n${types
         .map(
           (type) =>
-            `  - name: ${type}\n    assertions:\n      - { type: ${type}, path: "${at}"${type === "file_contains" ? ", contains: x" : ""} }\n`,
+            `  - name: ${type}\n    assertions:\n      - { type: ${type}, path: "${at}"${takes[type] ?? ""} }\n`,
         )
         .join("")}`,
     )
@@ -330,6 +339,29 @@ describe("runbooks test", () => {
     ).toEqual(types.map((type) => [type, [false]]))
     for (const test of report.runbooks[0]!.tests)
       expect(test.assertions[0]!.message).toStartWith(`${at} can't be read: ELOOP`)
+  })
+
+  it("fails each check of a file's text where there is no such file, file_not_contains too", async () => {
+    const takes = {
+      file_contains: "contains: x",
+      file_not_contains: "contains: x",
+      file_matches: "pattern: '.*'",
+      file_equals: "value: ''",
+    }
+    runbook(
+      '<Note id="intro" title="About" />',
+      `version: 1\ntests:\n${Object.entries(takes)
+        .map(
+          ([type, given]) =>
+            `  - name: ${type}\n    assertions:\n      - { type: ${type}, path: gone.txt, ${given} }\n`,
+        )
+        .join("")}`,
+    )
+    const { stdout } = await runTest(["rb", "--output", "json"])
+    const { tests } = decodeReport(JSON.parse(stdout)).runbooks[0]!
+    expect(
+      tests.flatMap(({ assertions }) => assertions.map((a) => [a.type, a.passed, a.message])),
+    ).toEqual(Object.keys(takes).map((type) => [type, false, "gone.txt does not exist."]))
   })
 
   it("runs a passing runbook's steps in order and checks their assertions", async () => {
@@ -736,6 +768,13 @@ tests:
       actual: "success",
       passed: false,
     })
+  })
+
+  it("fails a step that ends in a warning where it expects success", async () => {
+    runbook(BUILD, `version: 1\ntests:\n  - name: one\n    steps:\n      - block: lint\n`)
+    const { code, stdout } = await runTest(["rb"])
+    expect(code).toBe(1)
+    expect(stdout).toContain("✗ lint: warn (expected success")
   })
 
   it("expects success of a step that does not say", async () => {
@@ -1560,13 +1599,27 @@ tests:
   it("fails a credential step when no credential provider opens", async () => {
     runbook(
       '# Git\n\n<GitLogin id="git" />\n',
-      "version: 1\ntests:\n  - name: signs in\n  - name: fails\n    steps:\n      - block: git\n        expect: fail\n",
+      [
+        "version: 1",
+        "tests:",
+        "  - name: signs in",
+        "  - name: fails",
+        "    steps:",
+        "      - block: git",
+        "        expect: fail",
+        "  - name: skips",
+        "    steps:",
+        "      - block: git",
+        "        expect: skip",
+      ].join("\n"),
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"])
     expect(code).toBe(1)
-    const [signsIn, fails] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    const [signsIn, fails, skips] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
     expect(signsIn!.outcome).toBe("failed")
     expect(fails!.outcome).toBe("passed")
+    expect(skips!.outcome).toBe("failed")
+    expect(skips!.steps).toMatchObject([{ block: "git", actual: "fail", passed: false }])
   })
 
   it("signs a credential block in with the providers it is given: confirms a login it finds, and skips one with none", async () => {
@@ -1933,19 +1986,6 @@ tests:
         ["deploy", "blocked", true, "Waiting for cloud"],
       ])
       expect(seen.runs).toBe(0)
-    })
-
-    it("that expects skip fails when it can't look, as its provider doesn't open", async () => {
-      runbook(
-        '# Git\n\n<GitLogin id="git" />\n',
-        "version: 1\ntests:\n  - name: skips\n    steps:\n      - block: git\n        expect: skip\n",
-      )
-      const { code, stdout } = await runTest(["rb", "--output", "json"])
-      expect(code).toBe(1)
-      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
-      expect(test!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
-        ["git", "fail", false],
-      ])
     })
 
     it("fails, naming the provider's error, when the provider refuses the login it found once the step confirms it", async () => {

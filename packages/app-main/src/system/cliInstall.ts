@@ -302,9 +302,11 @@ export interface CliInstallStatus {
   platform: string
 }
 
-export async function checkCliInstall(host: CliHost): Promise<CliInstallStatus> {
+export async function checkCliInstall(
+  host: CliHost,
+  launcherPath = getLauncherPath(host),
+): Promise<CliInstallStatus> {
   const platform = host.platform
-  const launcherPath = getLauncherPath(host)
 
   let target: string | undefined
   try {
