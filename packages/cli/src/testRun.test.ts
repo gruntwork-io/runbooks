@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Clock, DateTime, Deferred, Effect, Result, Schema } from "effect"
+import { Arbitrary, Clock, DateTime, Deferred, Effect, Result, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import {
@@ -16,6 +16,7 @@ import {
   SAVE_MILLIS,
   savingFakeSession,
 } from "@runbooks/core/test-utils/fakeSession"
+import { anyOf, between, holds, oneOf } from "@runbooks/core/test-utils/holds"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { statusOf } from "@runbooks/core/test-utils/views"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
@@ -888,6 +889,55 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       ],
       total: 30_000,
     })
+  })
+
+  it("prints each line still held, and counts each other one, once and in order, however the lines are split and dropped", () => {
+    const inputs = Arbitrary.all({
+      events: Arbitrary.array(
+        Arbitrary.all({ lines: between(1, 8), dropped: oneOf([false, false, true]) }),
+        { minLength: 1, maxLength: 8 },
+      ),
+      heldFrom: anyOf(oneOf([0]), between(0, 40)),
+    })
+    return holds(
+      inputs,
+      { runs: 400, size: 20, least: { "a line only the block holds": 100 } },
+      async ({ events, heldFrom }) => {
+        const ends: number[] = []
+        for (const { lines } of events) ends.push((ends.at(-1) ?? 0) + lines)
+        const total = ends.at(-1)!
+        const start = Math.min(heldFrom, total)
+        const seen = events.flatMap(({ lines, dropped }, at) =>
+          dropped ? [] : [{ at, from: ends[at]! - lines, lines }],
+        )
+        const last = seen.at(-1)
+        if (last === undefined) return undefined
+        const { printed } = await printedOf(
+          seen.map(({ at, from, lines }) => [
+            at,
+            logged("deploy", "r1", from, linesFrom(from, lines)),
+          ]),
+          { deploy: { run: "r1", start, lines: linesFrom(start, total - start) } },
+        )
+        let next = 0
+        const shown = new Set<number>()
+        for (const segment of segmentsOf(printed)) {
+          if ("lines" in segment) {
+            expect(segment.lines[0]).toBe(next)
+            for (; next <= segment.lines[1]; next++) shown.add(next)
+          } else if ("dropped" in segment) next += segment.dropped
+          else throw new Error(segment.other)
+        }
+        const read = last.from + last.lines
+        const held = Array.from({ length: Math.max(0, read - start) }, (_, at) => start + at)
+        expect(held.filter((line) => !shown.has(line))).toEqual([])
+        expect(next).toBeGreaterThanOrEqual(read)
+        expect(next).toBeLessThanOrEqual(total)
+        return held.some((line) => events[ends.findIndex((end) => line < end)]?.dropped)
+          ? "a line only the block holds"
+          : undefined
+      },
+    )
   })
 
   it("says how many lines are missing where the block ran again since, and prints none of the later run's in their place", async () => {
