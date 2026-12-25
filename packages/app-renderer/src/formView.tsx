@@ -696,7 +696,11 @@ function FormField({
           />
         )}
         <ValueNote value={value} />
-        {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
+        {field.error === undefined ? null : (
+          <p className="form-error" data-testid="form-error">
+            {field.error}
+          </p>
+        )}
       </div>
     )
   const checkBox = field.type === "bool" && !field.sensitive
@@ -727,11 +731,15 @@ function FormField({
         <div className="form-description">{description}</div>
       )}
       {notPicked === undefined ? null : (
-        <p role="alert" className="form-error">
+        <p role="alert" className="form-error" data-testid="form-error">
           {notPicked}
         </p>
       )}
-      {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
+      {field.error === undefined ? null : (
+        <p className="form-error" data-testid="form-error">
+          {field.error}
+        </p>
+      )}
       <SlotMount field={field.name} />
     </div>
   )

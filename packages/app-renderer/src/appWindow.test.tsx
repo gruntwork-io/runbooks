@@ -125,7 +125,7 @@ describe("a session that closed while on screen", () => {
     }
     const main = fakeMain((tag) => answers[tag], STREAMS)
     const commands = windowOn(main)
-    const ended = () => document.querySelector(".ended")
+    const ended = () => document.querySelector("article > p")
     await waitFor(() => expect(main.asked.some(({ tag }) => tag === "Events")).toBe(true))
     await act(async () => {
       main.stream("Events", [
@@ -138,7 +138,7 @@ describe("a session that closed while on screen", () => {
       ])
       await Bun.sleep(20)
     })
-    await waitFor(() => expect(ended() !== null).toBe(true))
+    await waitFor(() => expect(ended()?.textContent).toStartWith("This session is closed"))
 
     act(() => commands.sessions.switchSession())
     const dialog = await screen.findByRole("dialog")

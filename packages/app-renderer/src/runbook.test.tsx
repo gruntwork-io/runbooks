@@ -104,7 +104,7 @@ describe("the runbook page", () => {
   it("holds the walked body, with no heading of its own, nor the front matter's title", () => {
     const shown = page({ title: "Deploy the VPC" })
     expect(shown).toContain(
-      '<div class="runbook-body" style="display:flow-root;overflow-y:clip">' +
+      '<div class="runbook-body" data-testid="runbook-body" style="display:flow-root;overflow-y:clip">' +
         '<div style="transform:translate(0)"><p>Body.</p></div></div>',
     )
     expect(shown).not.toContain("Deploy the VPC")

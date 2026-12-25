@@ -20,6 +20,7 @@ import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore, type Trusting } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { unstyled } from "./test-utils/parts.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
@@ -197,7 +198,7 @@ const listedIn = (markup: string): ReadonlyArray<string> => {
 const noticeIn = (markup: string): string => {
   const box = document.createElement("div")
   box.innerHTML = markup
-  return box.querySelector(".trust")?.textContent ?? ""
+  return box.querySelector('[aria-label="Trust this runbook"]')?.textContent ?? ""
 }
 
 const NEW_TEXT: Trusting = {
@@ -241,9 +242,7 @@ describe("the trust prompt", () => {
       { ...COMMAND, id: "deploy", title: "ok\u202Eevil\nthe tools\tfirst" },
     ])
     const prompt =
-      /<section class="trust[^"]*" aria-label="Trust this runbook">.*?<\/section>/s.exec(
-        shown,
-      )?.[0] ?? ""
+      /<section [^>]*aria-label="Trust this runbook">.*?<\/section>/s.exec(shown)?.[0] ?? ""
     expect(prompt).toContain("What trusting it allows")
     for (const text of [hostile, "set-up", "set_up", "deploy", "evil", "the tools", "<q>", "Shell"])
       expect(prompt).not.toContain(text)
@@ -622,7 +621,7 @@ describe("the trust prompt", () => {
       `${NETWORK} (1 step)`,
       `${BROWSER} (1 step)`,
     ])
-    expect(shown).toContain('<button type="button" class="trust-yes">I trust this runbook</button>')
+    expect(unstyled(shown)).toContain('<button type="button">I trust this runbook</button>')
   })
 
   it("says its parts in their order: what a runbook is, what its steps can do, then the advice, the button and the box with its note", () => {
@@ -802,7 +801,7 @@ describe("the trust prompt", () => {
     const shown = page([COMMAND])
     const prompt = shown.indexOf('aria-label="Trust this runbook"')
     expect(prompt).toBeGreaterThan(-1)
-    expect(prompt).toBeLessThan(shown.indexOf('class="runbook-body"'))
+    expect(prompt).toBeLessThan(shown.indexOf('data-testid="runbook-body"'))
   })
 
   it.each([
@@ -864,7 +863,7 @@ describe("the trust prompt", () => {
       },
     })
     expect(listedIn(shown)).toEqual([`${PUSH} (1 step)`])
-    expect(shown).toContain('<p class="trust-changed" role="alert">')
+    expect(unstyled(shown)).toContain('<p role="alert">This runbook changed since')
   })
 
   it("lists the page's blocks, and says nothing changed, once the page draws another runbook than the one it asked over", () => {
@@ -885,8 +884,10 @@ describe("the trust prompt", () => {
     const line =
       "Runbooks stopped responding, so nothing was trusted. Quit and open it again. Details: The window couldn't send its request."
     const shown = page([COMMAND], { trusting: { failed: line } })
-    const said = `<p class="trust-failed" role="alert">${line.replace("'", "&#x27;")}</p>`
-    expect(shown).toContain(`${said}<div class="trust-do">`)
+    const said = `<p role="alert">${line.replace("'", "&#x27;")}</p>`
+    expect(unstyled(shown)).toContain(
+      `${said}<div><button type="button">I trust this runbook</button>`,
+    )
   })
 
   it("empties its box whenever it stops showing, and keeps the tick through a try that failed", async () => {

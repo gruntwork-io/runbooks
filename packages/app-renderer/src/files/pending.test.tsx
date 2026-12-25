@@ -18,6 +18,7 @@ import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
 import { NOTHING_PRESSED } from "../pressed.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
+import { partIn, partsIn } from "../test-utils/parts.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { makeTrustingStore } from "../trust.ts"
 import { PendingContext } from "./pendingStore.ts"
@@ -163,9 +164,9 @@ const draw = (
 
 const group = () => screen.getByRole("region", { name: "Pending in The VPC" })
 const entry = (path: string) => screen.getByTestId(`pending-file-vpc-${path}`)
-const statusLine = () => group().querySelector(".pending-status")?.textContent
-const why = () => group().querySelector(".pending-why")?.textContent
-const noteOf = (path: string) => entry(path).querySelector(".pending-file-note")?.textContent
+const statusLine = () => partIn(group(), "pending-status")?.textContent
+const why = () => group().querySelector('[role="status"]')?.textContent
+const noteOf = (path: string) => partIn(entry(path), "pending-file-note")?.textContent
 const buttonsOf = (path: string) =>
   within(entry(path))
     .queryAllByRole("button")
@@ -173,16 +174,16 @@ const buttonsOf = (path: string) =>
     .filter((name) => name !== null && !name.startsWith(path))
 const badges = () =>
   Array.from(
-    group().querySelectorAll(".pending-tag[data-tone='held'], .pending-mark"),
+    group().querySelectorAll('[role="tree"] :is([data-tone="held"], [data-change])'),
     (badge) => badge.textContent,
   )
 const sides = (path: string) =>
-  Array.from(entry(path).querySelectorAll(".pending-side"), (side) => [
+  Array.from(entry(path).querySelectorAll("article[data-side]"), (side) => [
     side.getAttribute("data-side"),
     Array.from(
       side.querySelectorAll("li"),
       (line) =>
-        `${line.hasAttribute("data-differs") ? "*" : ""}${line.querySelector(".pending-text")?.textContent}`,
+        `${line.hasAttribute("data-differs") ? "*" : ""}${line.querySelector("span:not([aria-hidden])")?.textContent}`,
     ),
   ])
 
@@ -262,7 +263,7 @@ describe("the Pending tab", () => {
     })
     expect(noteOf("old.tf")).toBe("You changed it, and the template no longer makes it.")
     expect(sides("old.tf")).toEqual([["yours", ["gone"]]])
-    expect(entry("old.tf").querySelector(".pending-missing")?.textContent).toBe(
+    expect(entry("old.tf").querySelector("article ~ p")?.textContent).toBe(
       "The template's: no file. It no longer makes old.tf, so using the template's removes it.",
     )
     await user.click(screen.getByRole("button", { name: "Remove it, as the template does" }))
@@ -283,9 +284,7 @@ describe("the Pending tab", () => {
       { settings: { editedFiles: "ask" } },
     )
     expect(noteOf("gone.tf")).toBe("You deleted it.")
-    expect(entry("gone.tf").querySelector(".pending-missing")?.textContent).toBe(
-      "Yours: no file. You deleted it.",
-    )
+    expect(entry("gone.tf").querySelector("p")?.textContent).toBe("Yours: no file. You deleted it.")
     expect(sides("gone.tf")).toEqual([["template", ["*env"]]])
     expect(buttonsOf("gone.tf")).toEqual(["Keep my file", "Use the template's file"])
   })
@@ -304,7 +303,7 @@ describe("the Pending tab", () => {
     )
     expect(statusLine()).toBe("1 file held · Runbooks can't read it")
     expect(noteOf("main.tf")).toBeUndefined()
-    expect(entry("main.tf").querySelector(".pending-unreadable")?.textContent).toBe(
+    expect(entry("main.tf").querySelector("p")?.textContent).toBe(
       "Runbooks can't read this file (permission denied), so it can't show how it differs.",
     )
   })
@@ -321,7 +320,7 @@ describe("the Pending tab", () => {
       ]),
       { settings: { editedFiles: "ask" } },
     )
-    expect(entry("main.tf").querySelector(".pending-unreadable")?.textContent).toBe(
+    expect(entry("main.tf").querySelector("p")?.textContent).toBe(
       `Runbooks can't read this file${cause}, so it can't show how it differs.`,
     )
   })
@@ -448,7 +447,7 @@ describe("the Pending tab", () => {
       ),
       { roots: ["/elsewhere"], settings: { editedFiles: "mine", autoAccept: false } },
     )
-    expect(group().querySelector(".pending-kept h3")?.textContent).toBe("Kept as you changed them")
+    expect(within(group()).getByRole("heading", { name: "Kept as you changed them" })).toBeDefined()
     expect(noteOf("main.tf")).toBe("Yours stays. The template's, not written:")
     expect(sides("main.tf")).toEqual([["template", ['*name = "edge"', "cidr"]]])
     await user.click(
@@ -464,7 +463,7 @@ describe("the Pending tab", () => {
       }),
       { settings: { editedFiles: "mine", autoAccept: false } },
     )
-    expect(group().querySelector(".pending-kept")).toBeNull()
+    expect(within(group()).queryByText("Kept as you changed them")).toBeNull()
     expect(screen.queryByTestId("pending-file-vpc-main.tf")).toBeNull()
   })
 })
@@ -472,9 +471,8 @@ describe("the Pending tab", () => {
 describe("a file the template changes, in the Pending tab", () => {
   const rowsOf = (path: string) =>
     Array.from(
-      entry(path).querySelectorAll("tbody tr"),
-      (row) =>
-        `${row.querySelector(".files-diff-prefix")?.textContent ?? ""}${row.querySelector(".files-diff-text")?.textContent ?? ""}`,
+      entry(path).querySelectorAll<HTMLTableRowElement>("tbody tr"),
+      (row) => `${row.cells[2]?.textContent ?? ""}${row.cells[3]?.textContent ?? ""}`,
     )
 
   it("shows its lines, which its header folds", async () => {
@@ -495,22 +493,24 @@ describe("a file the template changes, in the Pending tab", () => {
     }
     draw(nextOf([big, MAIN_TF], { waits: "autoAcceptOff", total: 503 }))
     expect(statusLine()).toBe("503 changes wait")
-    expect(entry("big.bin").querySelector(".files-note")?.textContent).toBe(
+    expect(entry("big.bin").querySelector("article > p")?.textContent).toBe(
       "A version of this file is larger than 512.0 KB, too large to diff inline.",
     )
-    expect(group().querySelector(".next-files-note")?.textContent).toBe(
-      "501 more files it would change aren't shown: the view lists at most 500.",
-    )
+    expect(
+      within(group()).getByText(
+        "501 more files it would change aren't shown: the view lists at most 500.",
+      ),
+    ).toBeDefined()
   })
 
   it("says how many lines of a file it lists no more of, and why a file whose lines don't fit has none", () => {
     const cut = { ...MAIN_TF, path: "long.log", diff: { ...MAIN_TF.diff, more: 4_999 } }
     const skipped = { ...PROD, path: "later.log", diff: { _tag: "Skipped" } }
     draw(nextOf([cut, skipped], { waits: "autoAcceptOff" }))
-    expect(entry("long.log").querySelector(".files-note")?.textContent).toBe(
+    expect(entry("long.log").querySelector("article > p")?.textContent).toBe(
       "4,999 more lines of this file aren't shown: the view lists at most 5,000 lines of a file.",
     )
-    expect(entry("later.log").querySelector(".files-note")?.textContent).toBe(
+    expect(entry("later.log").querySelector("article > p")?.textContent).toBe(
       "The view shows at most 20,000 lines and 1.0 MB of diffs at once, so this file's isn't shown.",
     )
   })
@@ -529,7 +529,7 @@ describe("a file the template changes, in the Pending tab", () => {
       ),
     )
     expect(
-      REASONS.map((_, at) => entry(`${at}.tf`).querySelector(".files-note")?.textContent),
+      REASONS.map((_, at) => entry(`${at}.tf`).querySelector("article > p")?.textContent),
     ).toEqual([
       "Can't show this file's diff: permission denied.",
       "Can't show this file's diff: it is not a file.",
@@ -562,9 +562,11 @@ describe("a file the template changes, in the Pending tab", () => {
         waits: "autoAcceptOff",
       }),
     )
-    expect(
-      Array.from(group().querySelectorAll(".pending-file-path"), (path) => path.textContent),
-    ).toEqual(["evil[U+202E]txt.exe", "plain.txt", "two[U+000A]lines.txt"])
+    expect(partsIn(group(), "pending-file-path").map((path) => path.textContent)).toEqual([
+      "evil[U+202E]txt.exe",
+      "plain.txt",
+      "two[U+000A]lines.txt",
+    ])
     expect(group().textContent).not.toContain(OVERRIDE)
     expect(group().textContent).not.toContain("\n")
   })

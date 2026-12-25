@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ScriptFiles } from "@runbooks/core/protocol"
 import type { ScriptFilesShown } from "./scriptFiles.ts"
+import { unstyled } from "./test-utils/parts.ts"
 import { linesIn, ScriptFacts, SourceCode } from "./sourceView.tsx"
 
 const READ = Schema.decodeUnknownSync(ScriptFiles)({
@@ -29,16 +30,18 @@ if (TRICKY === undefined) throw new Error("TRICKY names a file")
 const textOf = (markup: string) => markup.replace(/<[^>]+>/g, "")
 
 const drawn = (open: boolean, shown: ScriptFilesShown | undefined, path = GREET_SH) =>
-  renderToStaticMarkup(<SourceCode path={path} open={open} shown={shown} onToggle={() => {}} />)
+  unstyled(
+    renderToStaticMarkup(<SourceCode path={path} open={open} shown={shown} onToggle={() => {}} />),
+  )
 
 describe("a block's source view", () => {
   it("is closed at first: a bar, its toggle and the file's path, and none of its text", () => {
     const shown = drawn(false, { _tag: "Read", files: READ.files })
-    expect(shown).toContain('<section class="source-view" aria-label="Source of greet.sh">')
+    expect(shown).toContain('<section aria-label="Source of greet.sh">')
     expect(shown).toMatch(
       /<button type="button" aria-expanded="false"><svg [^>]*class="lucide lucide-chevron-right[^"]*" aria-hidden="true">.*?<\/svg><svg [^>]*class="lucide lucide-file-text[^"]*" aria-hidden="true">.*?<\/svg>View Source Code<\/button>/,
     )
-    expect(shown).toContain('<span class="source-view-path">Path: <code>greet.sh</code></span>')
+    expect(shown).toContain("<span>Path: <code>greet.sh</code></span>")
     expect(shown).not.toContain("echo")
     expect(shown).not.toContain("Language")
   })
@@ -47,10 +50,10 @@ describe("a block's source view", () => {
     const shown = drawn(true, { _tag: "Read", files: READ.files })
     expect(shown).toContain('aria-expanded="true"')
     expect(shown).toContain(
-      '<dl class="source-view-facts"><dt>Language</dt><dd><code>bash</code></dd><dt>Lines</dt><dd>2</dd></dl>',
+      "<dl><dt>Language</dt><dd><code>bash</code></dd><dt>Lines</dt><dd>2</dd></dl>",
     )
     expect(shown).toContain(
-      '<pre class="source-view-code" aria-label="Source code"><code class="language-bash">#!/bin/bash\necho &quot;{{ .inputs.token }}&quot; &lt;done&gt;\n</code></pre>',
+      '<pre aria-label="Source code"><code class="language-bash">#!/bin/bash\necho &quot;{{ .inputs.token }}&quot; &lt;done&gt;\n</code></pre>',
     )
     expect(shown).not.toContain("echo util")
   })
@@ -60,37 +63,37 @@ describe("a block's source view", () => {
     ["while the window reads it", { _tag: "Reading" } as const],
   ])("says it is reading the script %s", (_, read) => {
     const shown = drawn(true, read)
-    expect(shown).toContain('<p class="source-view-note">Reading the script.</p>')
-    expect(shown).not.toContain("source-view-code")
+    expect(shown).toContain("<p>Reading the script.</p>")
+    expect(shown).not.toContain("<pre")
   })
 
   it("says why it shows no script when the window could not read it", () => {
     const line =
       "This session is closed, so its script files can't be shown. Open it again with Switch Session."
     expect(drawn(true, { _tag: "Failed", line })).toContain(
-      '<p class="source-view-note">This session is closed, so its script files can&#x27;t be shown. Open it again with Switch Session.</p>',
+      "<p>This session is closed, so its script files can&#x27;t be shown. Open it again with Switch Session.</p>",
     )
   })
 
   it('says "The block no longer names this file." when what the window read lacks it', () => {
     const shown = drawn(true, { _tag: "Read", files: [UTIL] })
-    expect(shown).toContain('<p class="source-view-note">The block no longer names this file.</p>')
+    expect(shown).toContain("<p>The block no longer names this file.</p>")
   })
 
   it("marks each invisible character, tab and line break in the file's path, in its bar and in its label", () => {
     const shown = drawn(false, undefined, TRICKY)
     expect(shown).not.toMatch(/[\u202E\t\n]/u)
     expect(shown).toContain('aria-label="Source of de[U+202E]ploy[U+0009]it[U+000A]now.sh"')
-    const bar = shown.match(/<span class="source-view-path">.*?<\/span>/)?.[0] ?? ""
+    const bar = shown.match(/<span>Path: .*?<\/span>/)?.[0] ?? ""
     expect(textOf(bar)).toBe("Path: deU+202EployU+0009itU+000Anow.sh")
-    expect(bar.match(/<mark class="next-run-invisible"/g)).toHaveLength(3)
+    expect(bar.match(/<mark [^>]*data-code-point=/g)).toHaveLength(3)
   })
 
   it("marks each invisible character, tab and line break in the path a next run says over its buttons", () => {
     const shown = renderToStaticMarkup(<ScriptFacts path={TRICKY} language="bash" lines={1} />)
     expect(shown).not.toMatch(/[\u202E\t\n]/u)
     expect(textOf(shown)).toBe("Language:bashLines:1Path:deU+202EployU+0009itU+000Anow.sh")
-    expect(shown.match(/<mark class="next-run-invisible"/g)).toHaveLength(3)
+    expect(shown.match(/<mark [^>]*data-code-point=/g)).toHaveLength(3)
   })
 
   it.each([

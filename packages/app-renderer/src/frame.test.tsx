@@ -35,6 +35,7 @@ import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installClipboard, installDom } from "./testDom.ts"
+import { marksIn, partIn, saysItIsCut, unstyled } from "./test-utils/parts.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
@@ -102,8 +103,10 @@ const text = (value: string): TreeNode => ({
   children: [{ type: "text", value }],
 })
 
+const markupOf = (node: ReactNode) => unstyled(renderToStaticMarkup(node))
+
 const framed = (block: DocumentBlock, ...children: TreeNode[]) =>
-  renderToStaticMarkup(
+  markupOf(
     <Markdown
       document={{
         tree: { type: "root", children: [{ type: "block", index: 0, children }] },
@@ -161,24 +164,24 @@ describe("a block's frame", () => {
     const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
     const line = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
     const prose = (word: string) => `${word}U+202EaU+200Bb\tc\nd`
-    const drawn = (markup: string, selector: string) => {
+    const boxOf = (markup: string) => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = markup
-      const element = box.querySelector(selector)
-      return [element?.textContent, element?.querySelectorAll("mark.next-run-invisible").length]
+      return box
     }
+    const drawn = (element: Element | null) => [element?.textContent, marksIn(element).length]
     const deploy = (status: Record<string, unknown>, fields: Record<string, unknown> = {}) =>
       page(followingViews(view("deploy", status)), placed({ id: "deploy", ...fields }))
 
     it("marks each invisible character in its title, tab and line break too, and in its description, keeping its line breaks", () => {
       const shown = deploy({ _tag: "Idle" }, { title: odd("Deploy"), description: odd("Runs") })
-      expect(drawn(shown, ".block-title")).toEqual([line("Deploy"), 4])
-      expect(drawn(shown, ".block-description")).toEqual([prose("Runs"), 2])
+      expect(drawn(partIn(boxOf(shown), "block-title"))).toEqual([line("Deploy"), 4])
+      expect(drawn(partIn(boxOf(shown), "block-description"))).toEqual([prose("Runs"), 2])
     })
 
     it("marks each invisible character in a failure's message, in its own message for a status, and in a configuration error, as one line", () => {
       const failed = (error: Record<string, unknown>, fields?: Record<string, unknown>) =>
-        drawn(deploy({ _tag: "Failed", error }, fields), ".block-status")
+        drawn(partIn(boxOf(deploy({ _tag: "Failed", error }, fields)), "block-status"))
       expect(failed({ _tag: "TaskFailed", message: odd("tofu") })).toEqual([
         `Failed: ${prose("tofu")}`,
         2,
@@ -206,10 +209,9 @@ describe("a block's frame", () => {
           ],
         }),
       )
-      expect(drawn(misconfigured, '[aria-label="Configuration errors"] li')).toEqual([
-        `Line 3: ${line("set")}`,
-        4,
-      ])
+      expect(
+        drawn(boxOf(misconfigured).querySelector('[aria-label="Configuration errors"] li')),
+      ).toEqual([`Line 3: ${line("set")}`, 4])
     })
 
     it("draws at most 1,000 marks of each, then says the rest isn't drawn", () => {
@@ -218,15 +220,11 @@ describe("a block's frame", () => {
         { _tag: "Failed", error: { _tag: "TaskFailed", message: long } },
         { title: long, description: long },
       )
-      const box = globalThis.document.createElement("div")
-      box.innerHTML = shown
+      const box = boxOf(shown)
       expect(
-        [".block-title", ".block-description", ".block-status"].map((selector) => {
-          const element = box.querySelector(selector)
-          return [
-            element?.querySelectorAll("mark.next-run-invisible").length,
-            element?.querySelector(".next-run-cut") !== null,
-          ]
+        ["block-title", "block-description", "block-status"].map((id) => {
+          const element = partIn(box, id)
+          return [marksIn(element).length, saysItIsCut(element)]
         }),
       ).toEqual([
         [MAX_MARKS, true],
@@ -285,7 +283,7 @@ describe("a block's frame", () => {
         { type: "footnoteDefinition", identifier: "n", label: hostile, children: [text(hostile)] },
       ]
       const box = globalThis.document.createElement("div")
-      box.innerHTML = renderToStaticMarkup(
+      box.innerHTML = markupOf(
         <FollowingContext
           value={followingViews(
             view("deploy", { _tag: "Failed", error: { _tag: "TaskFailed", message: hostile } }),
@@ -326,7 +324,7 @@ describe("a block's frame", () => {
       const attributes = Array.from(box.querySelectorAll("*"), (element) =>
         Array.from(element.attributes, (attribute) => `${attribute.name}=${attribute.value}`),
       ).flat()
-      expect(box.querySelectorAll("mark.next-run-invisible").length).toBeGreaterThan(30)
+      expect(marksIn(box).length).toBeGreaterThan(30)
       expect([...texts, ...attributes].filter((said) => INVISIBLE_CHARACTER.test(said))).toEqual([])
     })
   })
@@ -337,7 +335,7 @@ describe("a block's frame", () => {
 
   it("draws a task's markdown in its body", () => {
     expect(framed(placed({ id: "setup" }), text("Runs the setup."))).toContain(
-      '<div class="block-body"><p>Runs the setup.</p></div>',
+      "<div><p>Runs the setup.</p></div>",
     )
   })
 
@@ -348,7 +346,7 @@ describe("a block's frame", () => {
   })
 
   const credentialShown = (fields: Record<string, unknown>) =>
-    renderToStaticMarkup(
+    markupOf(
       <FollowingContext
         value={followingViews(
           view("cloud", { _tag: "Done", outcome: "success" }, { class: "credential", ...fields }),
@@ -378,8 +376,8 @@ describe("a block's frame", () => {
       outputs: { region: { _tag: "Shown", value: "eu-west-1" } },
     })
     expect(ready).toMatch(/Sign in first\..*Signed in\..*dev@example\.com.*eu-west-1/)
-    expect(ready).not.toContain('<p class="block-status">Done</p>')
-    expect(credentialShown({})).toContain('<p class="block-status">Done</p>')
+    expect(ready).not.toContain('<p data-testid="block-status">Done</p>')
+    expect(credentialShown({})).toContain('<p data-testid="block-status">Done</p>')
   })
 
   it("draws a credential block's Check again only while its view lists CheckAgain", () => {
@@ -402,26 +400,26 @@ describe("a block's frame", () => {
       text("Greets."),
     )
     expect(shown).toContain(
-      '<div class="block-body"><p>Greets.</p></div><div class="block-foot"><section class="source-view" aria-label="Source of greet.sh">',
+      '<div><p>Greets.</p></div><div data-testid="block-foot"><section aria-label="Source of greet.sh">',
     )
-    expect(shown).toContain('<section class="source-view" aria-label="Source of lib/util.sh">')
-    expect(shown.match(/class="source-view"/g)).toHaveLength(2)
+    expect(shown).toContain('<section aria-label="Source of lib/util.sh">')
+    expect(shown.match(/aria-label="Source of /g)).toHaveLength(2)
     expect(shown.match(/<\/svg>View Source Code<\/button>/g)).toHaveLength(2)
     const inline = framed(placed({ id: "greet", props: { command: "echo hi" } }))
-    expect(inline).not.toContain("source-view")
+    expect(inline).not.toContain("Source of ")
   })
 
   it("draws a display block's markdown, with no status and no step", () => {
     const shown = framed(placed({ class: "display", step: false }), text("Read this first."))
     expect(shown).toContain("Read this first.")
-    expect(shown).not.toContain("can&#x27;t show")
+    expect(shown).not.toMatch(/<header|data-block-index/)
   })
 
   it("gives a view the window's one-line drawing: each invisible character, tab and line break a mark", () => {
     const Named: View<Schema.Json, Schema.Json, Schema.Json> = ({ oneLine }) => (
-      <p className="named">{oneLine("a\u202Eb\tc\nd")}</p>
+      <p data-testid="named">{oneLine("a\u202Eb\tc\nd")}</p>
     )
-    const shown = renderToStaticMarkup(
+    const shown = markupOf(
       <ViewsContext value={{ Example: Named }}>
         <Markdown
           document={{
@@ -433,20 +431,20 @@ describe("a block's frame", () => {
         />
       </ViewsContext>,
     )
-    const named = shown.match(/<p class="named">.*?<\/p>/)?.[0] ?? ""
+    const named = shown.match(/<p data-testid="named">.*?<\/p>/)?.[0] ?? ""
     expect(named).not.toMatch(/[\u202E\t\n]/u)
     expect(named.replace(/<[^>]+>/g, "")).toBe("aU+202EbU+0009cU+000Ad")
-    expect(named.match(/<mark class="next-run-invisible"/g)).toHaveLength(3)
+    expect(named.match(/<mark [^>]*data-code-point=/g)).toHaveLength(3)
   })
 
-  const displayed = (block: DocumentBlock) => {
+  const displayed = (block: DocumentBlock, drawn = markupOf) => {
     const Note: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children }) =>
       props === "gone" ? null : (
-        <div className="note">
+        <div data-testid="note">
           {JSON.stringify(props)} {children}
         </div>
       )
-    return renderToStaticMarkup(
+    return drawn(
       <ViewsContext value={{ Example: Note }}>
         <Markdown
           document={{
@@ -464,22 +462,21 @@ describe("a block's frame", () => {
   }
 
   it("lets a display block's view draw all of it: the frame draws no header and no description around it", () => {
-    const shown = displayed(
-      placed({
-        id: "careful",
-        class: "display",
-        step: false,
-        title: "Careful",
-        description: "Read this.",
-        props: { title: "Careful" },
-      }),
-    )
-    expect(shown).toContain('<section class="block-bare"')
+    const careful = placed({
+      id: "careful",
+      class: "display",
+      step: false,
+      title: "Careful",
+      description: "Read this.",
+      props: { title: "Careful" },
+    })
+    expect(displayed(careful, renderToStaticMarkup)).toContain('<section class="block-bare"')
+    const shown = displayed(careful)
     expect(shown).toContain('id="runbook-block-careful"')
     expect(shown).toContain(
-      '<div class="note">{&quot;title&quot;:&quot;Careful&quot;} <p>Its markdown.</p></div>',
+      '<div data-testid="note">{&quot;title&quot;:&quot;Careful&quot;} <p>Its markdown.</p></div>',
     )
-    expect(shown).not.toContain("block-header")
+    expect(shown).not.toContain("<header")
     expect(shown).not.toContain("Read this.")
     const gone = displayed(
       placed({ class: "display", step: false, title: "Careful", props: "gone" }),
@@ -491,9 +488,9 @@ describe("a block's frame", () => {
   it("draws a chooser's block with the view for its class, which the map holds under its name and class", () => {
     const named =
       (name: string): View<Schema.Json, Schema.Json, Schema.Json> =>
-      ({ props }) => <div className={name}>{JSON.stringify(props)}</div>
+      ({ props }) => <div data-testid={name}>{JSON.stringify(props)}</div>
     const drawnWith = (block: DocumentBlock) =>
-      renderToStaticMarkup(
+      markupOf(
         <ViewsContext
           value={{
             Example: named("own"),
@@ -512,35 +509,34 @@ describe("a block's frame", () => {
         </ViewsContext>,
       )
     const shown = drawnWith(placed({ class: "display", step: false, props: { a: 1 } }))
-    expect(shown).toContain('<div class="variant">{&quot;a&quot;:1}</div>')
-    expect(shown).not.toContain('class="own"')
-    expect(drawnWith(placed({ props: { a: 1 } }))).toContain('<div class="own">')
+    expect(shown).toContain('<div data-testid="variant">{&quot;a&quot;:1}</div>')
+    expect(shown).not.toContain('data-testid="own"')
+    expect(drawnWith(placed({ props: { a: 1 } }))).toContain('<div data-testid="own">')
   })
 
   it("draws a misconfigured display block in the frame: its header, its description, its errors, and its markdown under them", () => {
-    const shown = displayed(
-      placed({
-        _tag: "Misconfigured",
-        class: "display",
-        step: false,
-        title: "Careful",
-        description: "Read this.",
-        errors: [
-          {
-            _tag: "ConfigError",
-            code: "badProp",
-            message: "the `type` prop of <Example>: unknown",
-            location: { file: RUNBOOK, span: SPAN },
-          },
-        ],
-      }),
-    )
-    expect(shown).toContain('<section class="block-frame"')
-    expect(shown).toContain('<span class="block-title">Careful</span>')
-    expect(shown).toContain('<p class="block-description">Read this.</p>')
+    const careful = placed({
+      _tag: "Misconfigured",
+      class: "display",
+      step: false,
+      title: "Careful",
+      description: "Read this.",
+      errors: [
+        {
+          _tag: "ConfigError",
+          code: "badProp",
+          message: "the `type` prop of <Example>: unknown",
+          location: { file: RUNBOOK, span: SPAN },
+        },
+      ],
+    })
+    expect(displayed(careful, renderToStaticMarkup)).toContain('<section class="block-frame"')
+    const shown = displayed(careful)
+    expect(shown).toContain('<span data-testid="block-title">Careful</span>')
+    expect(shown).toContain('<p data-testid="block-description">Read this.</p>')
     expect(shown).toContain("Line 3: the `type` prop of &lt;Example&gt;: unknown")
     expect(shown).toContain("</ul><p>Its markdown.</p></section>")
-    expect(shown).not.toContain('class="note"')
+    expect(shown).not.toContain('data-testid="note"')
   })
 
   it("gives a view what the person hid in its own runbook, and asks to hide a key there", () => {
@@ -562,7 +558,7 @@ describe("a block's frame", () => {
       ),
       hide: (key) => Effect.sync(() => asked.push(key)),
     }
-    const shown = renderToStaticMarkup(
+    const shown = markupOf(
       <ViewsContext value={{ Example: Hides }}>
         <FollowingContext value={following}>
           <Markdown
@@ -767,7 +763,7 @@ const documentOf = (blocks: ReadonlyArray<DocumentBlock>): DocumentView => ({
   warnings: [],
 })
 
-const page = (following: Following, ...blocks: DocumentBlock[]) =>
+const styledPage = (following: Following, ...blocks: DocumentBlock[]) =>
   renderToStaticMarkup(
     <FollowingContext value={following}>
       <TrustAsked document={documentOf(blocks)}>
@@ -775,6 +771,8 @@ const page = (following: Following, ...blocks: DocumentBlock[]) =>
       </TrustAsked>
     </FollowingContext>,
   )
+
+const page = (...args: Parameters<typeof styledPage>) => unstyled(styledPage(...args))
 
 describe("a block's frame, as the engine has the block", () => {
   describe("the text it draws with, against the styles around it", () => {
@@ -884,7 +882,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("is styled by a class of its own: app.css has no rule for `block`, which is Tailwind's", () => {
-    expect(page(followingViews(), placed({ id: "deploy" }))).toContain('class="block-frame"')
+    expect(styledPage(followingViews(), placed({ id: "deploy" }))).toContain('class="block-frame"')
     const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
     expect(css.match(/\.block(?![\w-]).*/g) ?? []).toEqual([])
   })
@@ -896,7 +894,7 @@ describe("a block's frame, as the engine has the block", () => {
     ]) {
       const shown = page(followingViews(view("setup", status)), placed({ id: "setup" }))
       expect(shown).toContain(`data-status="${status._tag}"`)
-      expect(shown).not.toContain('class="block-status"')
+      expect(shown).not.toContain('data-testid="block-status"')
     }
   })
 
@@ -954,14 +952,14 @@ describe("a block's frame, as the engine has the block", () => {
     [{ _tag: "Misconfigured" }, "Its configuration has errors, so it doesn&#x27;t run."],
   ])("shows the status %j as %s", (status, shown) => {
     expect(page(followingViews(view("setup", status)), placed({ id: "setup" }))).toContain(
-      `<p class="block-status">${shown}</p>`,
+      `<p data-testid="block-status">${shown}</p>`,
     )
   })
 
   it("says its block's own word for a run done with a pass, and keeps the frame's for a warning", () => {
     const labels = { run: "Generate", running: "Generating", again: "Update", done: "Up to date" }
     const said = (outcome: string) =>
-      /<p class="block-status">(.*?)<\/p>/.exec(
+      /<p data-testid="block-status">(.*?)<\/p>/.exec(
         page(
           followingViews(view("setup", { _tag: "Done", outcome }, { labels })),
           placed({ id: "setup" }),
@@ -978,7 +976,7 @@ describe("a block's frame, as the engine has the block", () => {
       failure: "Fix what is marked.",
     }
     const said = (status: Record<string, unknown>) =>
-      /<p class="block-status">(.*?)<\/p>/.exec(
+      /<p data-testid="block-status">(.*?)<\/p>/.exec(
         page(followingViews(view("setup", status, { labels })), placed({ id: "setup" })),
       )?.[1]
     const failed = (error: Record<string, unknown>) =>
@@ -1009,7 +1007,7 @@ describe("a block's frame, as the engine has the block", () => {
   it("says a block cancelled after a done run gives that run's outputs to the blocks that read it, and may have changed things", () => {
     const cancelled = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
     const shown = (fields: Record<string, unknown>) =>
-      /<p class="block-status">(.*?)<\/p>/.exec(
+      /<p data-testid="block-status">(.*?)<\/p>/.exec(
         page(followingViews(view("setup", cancelled, fields)), placed({ id: "setup" })),
       )?.[1]
     expect([shown({ keptOutputs: true }), shown({})]).toEqual([
@@ -1035,7 +1033,7 @@ describe("a block's frame, as the engine has the block", () => {
     const deploy = (fields: Record<string, unknown> = {}) =>
       placed({ id: "deploy", props: PROPS, messages: MESSAGES, ...fields })
     const statusOf = (status: Record<string, unknown>, block: DocumentBlock = deploy()) =>
-      /<p class="block-status">(.*?)<\/p>/.exec(
+      /<p data-testid="block-status">(.*?)<\/p>/.exec(
         page(followingViews(view("deploy", status)), block),
       )?.[1]
 
@@ -1107,7 +1105,7 @@ describe("a block's frame, as the engine has the block", () => {
       })
       const done = view("deploy", { _tag: "Done", outcome: "success" })
       expect(page(followingViews(done), written)).toContain(
-        '<p class="block-status">Deployed <strong>{{ .inputs.name }}</strong></p>',
+        '<p data-testid="block-status">Deployed <strong>{{ .inputs.name }}</strong></p>',
       )
       const live = makeLiveStore()
       live.set({
@@ -1130,15 +1128,17 @@ describe("a block's frame, as the engine has the block", () => {
         ]),
       })
       expect(page({ ...followingViews(), live }, written)).toContain(
-        '<p class="block-status">Deployed <strong>web</strong> with &lt;redacted&gt;</p>',
+        '<p data-testid="block-status">Deployed <strong>web</strong> with &lt;redacted&gt;</p>',
       )
     })
   })
 
   it("shows no status for a block the engine has not sent yet, or one with no lifecycle", () => {
-    expect(page(followingViews(), placed({ id: "setup" }))).not.toContain("block-status")
+    expect(page(followingViews(), placed({ id: "setup" }))).not.toContain(
+      'data-testid="block-status"',
+    )
     expect(page(followingViews(), placed({ class: "display", step: false }))).not.toContain(
-      "block-status",
+      'data-testid="block-status"',
     )
   })
 
@@ -1233,7 +1233,7 @@ describe("a block's frame, as the engine has the block", () => {
         placed({ id: "render", title: "Render" }),
       )
       expect(box.querySelector("section > header")?.innerHTML).toBe(
-        '<span class="block-title">Render</span>',
+        '<span data-testid="block-title">Render</span>',
       )
     }
   })
@@ -1255,43 +1255,37 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "config", class: "form" }),
     )
     expect(shown).toContain(
-      '<p>Nothing runs until you trust this runbook. <button type="button" class="trust-link">Go to the trust notice</button></p>',
+      '<p>Nothing runs until you trust this runbook. <button type="button">Go to the trust notice</button></p>',
     )
     expect(shown).toContain("Waiting for:")
-    expect(shown).toContain(
-      '<a href="#runbook-block-build" class="block-link">build</a> to run successfully',
-    )
+    expect(shown).toContain('<a href="#runbook-block-build">build</a> to run successfully')
     expect(shown).toContain("Waiting for input values:")
-    expect(shown).toContain(
-      '<li><a href="#runbook-block-config" class="block-link">config</a></li>',
-    )
+    expect(shown).toContain('<li><a href="#runbook-block-config">config</a></li>')
   })
 
   it("draws a task's log bar at its foot, under its icon column, before any run, and none for a task that runs no process, unless its run wrote lines", () => {
     const foot = (block: DocumentBlock, status: Record<string, unknown>, fields = {}) => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = page(followingViews(view(block.id ?? "", status, fields)), block)
-      return box.querySelector("section > .block-foot")
+      return box.querySelector('section > [data-testid="block-foot"]')
     }
     const script = placed({ id: "greet", effects: ["process"], icon: "square-terminal" })
     const ready = foot(script, { _tag: "Idle" })
     expect(ready?.parentElement?.lastElementChild).toBe(ready ?? null)
-    expect(ready?.querySelector(".block-logs-bar button")?.textContent).toBe("View Logs")
-    expect(ready?.querySelector(".block-logs-bar button")?.getAttribute("aria-expanded")).toBe(
-      "false",
-    )
+    expect(ready?.querySelector("button")?.textContent).toBe("View Logs")
+    expect(ready?.querySelector("button")?.getAttribute("aria-expanded")).toBe("false")
     const done = { _tag: "Done", outcome: "success" }
     const template = placed({ id: "render", effects: ["files"] })
     const silent = { run: "run-1", offset: 0, total: 0, lines: [] }
-    expect(foot(template, done, { log: silent })?.querySelector(".block-logs") ?? null).toBeNull()
-    expect(foot(template, { _tag: "Idle" })?.querySelector(".block-logs") ?? null).toBeNull()
+    expect(partIn(foot(template, done, { log: silent }), "block-logs")).toBeNull()
+    expect(partIn(foot(template, { _tag: "Idle" }), "block-logs")).toBeNull()
     const skipped = {
       stream: "stderr",
       text: "Runbooks did not write a: a symbolic link.",
       at: LOGGED_AT,
     }
     const warned = { run: "run-1", offset: 0, total: 1, lines: [skipped] }
-    expect(foot(template, done, { log: warned })?.querySelector(".block-logs")).not.toBeNull()
+    expect(partIn(foot(template, done, { log: warned }), "block-logs")).not.toBeNull()
   })
 
   it("says which form's changes it waits for, and leads to the form", () => {
@@ -1305,7 +1299,7 @@ describe("a block's frame, as the engine has the block", () => {
         placed({ id: "size", class: "form" }),
         placed({ id: "owner", class: "form" }),
       )
-      const waiting = box.querySelector("#runbook-block-deploy .block-blockers")
+      const waiting = partIn(box.querySelector("#runbook-block-deploy"), "block-blockers")
       return {
         lines: Array.from(waiting?.querySelectorAll("p, li") ?? [], (line) => line.textContent),
         links: Array.from(waiting?.querySelectorAll("a") ?? [], (link) =>
@@ -1354,15 +1348,14 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "config", class: "form" }),
     )
     const step = box.querySelector("#runbook-block-deploy")
-    const lines = Array.from(step?.querySelectorAll(".block-blockers p") ?? [])
+    const waiting = partIn(step, "block-blockers")
+    const lines = Array.from(waiting?.querySelectorAll("p") ?? [])
     expect(lines.map((line) => line.textContent)).toEqual([
       "config has changes that aren't submitted. Submit it first, or change it back.",
     ])
-    expect(step?.querySelector(".block-blockers a")?.getAttribute("href")).toBe(
-      "#runbook-block-config",
-    )
+    expect(waiting?.querySelector("a")?.getAttribute("href")).toBe("#runbook-block-config")
     const following = globalThis.Node.DOCUMENT_POSITION_FOLLOWING
-    const said = step?.querySelector(".block-status")
+    const said = partIn(step, "block-status")
     expect((said?.compareDocumentPosition(lines[0]!) ?? 0) & following).toBe(following)
   })
 
@@ -1379,9 +1372,9 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "deploy", effects: ["process"] }),
       placed({ id: "build" }),
     )
-    const waiting = box.querySelector("#runbook-block-deploy .block-blockers")
-    expect(waiting?.parentElement?.className).toBe("block-body")
-    expect(waiting?.nextElementSibling?.className).toBe("block-actions")
+    const waiting = partIn(box.querySelector("#runbook-block-deploy"), "block-blockers")
+    expect(waiting?.parentElement?.parentElement?.id).toBe("runbook-block-deploy")
+    expect(waiting?.nextElementSibling?.getAttribute("data-testid")).toBe("block-actions")
   })
 
   it("names the fields a task waits for by their labels, in the form that holds them, and says to fill them in", () => {
@@ -1407,7 +1400,7 @@ describe("a block's frame, as the engine has the block", () => {
     )
     const box = globalThis.document.createElement("div")
     box.innerHTML = shown
-    const waiting = box.querySelector("#runbook-block-deploy .block-blockers")
+    const waiting = partIn(box.querySelector("#runbook-block-deploy"), "block-blockers")
     expect(
       Array.from(waiting?.querySelectorAll("p, li") ?? [], (line) => line.textContent),
     ).toEqual([
@@ -1418,7 +1411,7 @@ describe("a block's frame, as the engine has the block", () => {
       "Fill them in to run this block.",
     ])
     expect(shown).toContain(
-      '<code>Project Name</code>, <code>Author</code> in <a href="#runbook-block-project" class="block-link">project</a>',
+      '<code>Project Name</code>, <code>Author</code> in <a href="#runbook-block-project">project</a>',
     )
   })
 
@@ -1443,10 +1436,11 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "project", class: "form" }),
       placed({ id: "config", class: "form" }),
     )
-    const names = Array.from(
-      box.querySelectorAll("#runbook-block-deploy .block-blockers li > code"),
-      (code) => [code.textContent, code.querySelectorAll("mark.next-run-invisible").length],
-    )
+    const waiting = partIn(box.querySelector("#runbook-block-deploy"), "block-blockers")
+    const names = Array.from(waiting?.querySelectorAll("li > code") ?? [], (code) => [
+      code.textContent,
+      marksIn(code).length,
+    ])
     expect(names).toEqual([
       ["RegionU+202Ename", 1],
       ["TagsU+200B ×2.env", 1],
@@ -1475,13 +1469,11 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "project", class: "form" }),
       placed({ id: "config", class: "form" }),
     )
-    const names = Array.from(
-      box.querySelectorAll("#runbook-block-deploy .block-blockers li > code"),
-      (code) => [
-        code.querySelectorAll("mark.next-run-invisible").length,
-        code.querySelector(".next-run-cut") !== null,
-      ],
-    )
+    const waiting = partIn(box.querySelector("#runbook-block-deploy"), "block-blockers")
+    const names = Array.from(waiting?.querySelectorAll("li > code") ?? [], (code) => [
+      marksIn(code).length,
+      saysItIsCut(code),
+    ])
     expect(names).toEqual([
       [MAX_MARKS, true],
       [MAX_MARKS, true],
@@ -1504,11 +1496,9 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "build" }),
     )
     expect(shown).toContain("Waiting for:")
+    expect(shown).toContain('<a href="#runbook-block-migrate">migrate</a> to finish: it runs alone')
     expect(shown).toContain(
-      '<a href="#runbook-block-migrate" class="block-link">migrate</a> to finish: it runs alone',
-    )
-    expect(shown).toContain(
-      '<a href="#runbook-block-build" class="block-link">build</a> to finish: this block runs alone',
+      '<a href="#runbook-block-build">build</a> to finish: this block runs alone',
     )
   })
 
@@ -1552,7 +1542,7 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "deploy" }),
       placed({ id: "azure", class: "credential" }),
     )
-    const link = '<a href="#runbook-block-azure" class="block-link">azure</a>'
+    const link = '<a href="#runbook-block-azure">azure</a>'
     expect(shown).toContain(`${link} to reach the Billing tenant, which needs MFA`)
     expect(shown).toContain(`${link} to reach the audit tenant, which needs a sign-in`)
     expect(shown).toContain(
@@ -1612,10 +1602,10 @@ describe("a block's frame, as the engine has the block", () => {
     )
     const consumer = document.getElementById("runbook-block-consumer")
     if (consumer === null) throw new Error("The page drew no frame for consumer.")
-    const waiting = Array.from(consumer.querySelectorAll(".block-blockers li"), (li) => [
-      li.querySelector(".block-link")?.textContent,
-      li.querySelector("button")?.textContent,
-    ])
+    const waiting = Array.from(
+      screen.getByTestId("block-blockers").querySelectorAll("li"),
+      (li) => [li.querySelector("a, code")?.textContent, li.querySelector("button")?.textContent],
+    )
     expect(waiting).toEqual([
       ["config", undefined],
       ["producer", "Cancel producer"],
@@ -1624,7 +1614,7 @@ describe("a block's frame, as the engine has the block", () => {
     ])
     await user.click(screen.getByRole("button", { name: "Cancel producer" }))
     expect(asked).toEqual(["CancelBlock producer"])
-    expect(consumer.querySelector(".block-said")?.textContent).toBe(
+    expect(partIn(consumer, "block-said")?.textContent).toBe(
       "It wasn't running, so nothing was cancelled.",
     )
   })
@@ -1686,9 +1676,9 @@ describe("a block's frame, as the engine has the block", () => {
         },
       ],
     ])
-    expect(document.querySelector(".block-said")).toBeNull()
+    expect(screen.queryByTestId("block-said")).toBeNull()
     await user.click(screen.getByRole("button", { name: "gitlab.com (https://gitlab.com)" }))
-    expect(document.querySelector(".block-said")?.textContent).toBe(refusal)
+    expect(screen.queryByTestId("block-said")?.textContent).toBe(refusal)
   })
 
   it("offers no Cancel for a block it waits for in instruction mode, where it runs nothing", () => {
@@ -1709,9 +1699,7 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "config", class: "form" }),
       placed({ id: "producer" }),
     )
-    expect(shown).toContain(
-      '<a href="#runbook-block-producer" class="block-link">producer</a> to run successfully',
-    )
+    expect(shown).toContain('<a href="#runbook-block-producer">producer</a> to run successfully')
     expect(shown).not.toContain("Cancel producer")
   })
 
@@ -1732,7 +1720,7 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "git", class: "credential" }),
     )
     expect(shown).toContain(
-      '<p class="block-status">Failed: The login at git has expired or is about to. Sign in again there, then run this block again. It relies on <a href="#runbook-block-git" class="block-link">git</a>.</p>',
+      '<p data-testid="block-status">Failed: The login at git has expired or is about to. Sign in again there, then run this block again. It relies on <a href="#runbook-block-git">git</a>.</p>',
     )
   })
 
@@ -1752,7 +1740,7 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "git", class: "credential" }),
     )
     expect(shown).toContain(
-      '<p class="block-status">Failed: git could not give the run its git credential: git is no longer signed in. It relies on <a href="#runbook-block-git" class="block-link">git</a>.</p>',
+      '<p data-testid="block-status">Failed: git could not give the run its git credential: git is no longer signed in. It relies on <a href="#runbook-block-git">git</a>.</p>',
     )
   })
 
@@ -1766,7 +1754,7 @@ describe("a block's frame, as the engine has the block", () => {
       ),
       placed({ id: "deploy" }),
     )
-    expect(shown).toContain('<code class="block-link">gone</code> to run successfully')
+    expect(shown).toContain("<code>gone</code> to run successfully")
   })
 
   it("scrolls a block's frame to the middle of the window", () => {
@@ -1971,7 +1959,7 @@ describe("a block's frame, as the engine has the block", () => {
         />
       </FollowingContext>,
     )
-    const said = () => globalThis.document.querySelector(".block-said")?.textContent
+    const said = () => screen.queryByTestId("block-said")?.textContent
     await user.click(screen.getByRole("button", { name: "Reset" }))
     expect(said()).toBe(refusal)
     set({ _tag: "Idle" }, ["run"])
@@ -2030,7 +2018,7 @@ describe("a block's frame, as the engine has the block", () => {
 
   it("says nothing under a block whose view has no notices", () => {
     const shown = page(followingViews(view("repo", { _tag: "Idle" })), placed({ id: "repo" }))
-    expect(shown).not.toContain("block-notice")
+    expect(shown.match(/<section /g)).toHaveLength(1)
   })
 
   it("does not fold a block that is not done, one that doesn't ask to, or a form", () => {
@@ -2060,7 +2048,7 @@ describe("a block's frame, as the engine has the block", () => {
 
   it("draws each block's title and description, and a display block's props, as the engine filled them, and as written where it filled none", () => {
     const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props }) => (
-      <div className="toy">{JSON.stringify(props)}</div>
+      <div data-testid="toy">{JSON.stringify(props)}</div>
     )
     const live = makeLiveStore()
     live.set({
@@ -2073,7 +2061,7 @@ describe("a block's frame, as the engine has the block", () => {
       ]),
     })
     const following = { ...followingViews(), live }
-    const shown = renderToStaticMarkup(
+    const shown = markupOf(
       <ViewsContext value={{ Note: Toy }}>
         <FollowingContext value={following}>
           <Markdown
@@ -2104,11 +2092,11 @@ describe("a block's frame, as the engine has the block", () => {
         </FollowingContext>
       </ViewsContext>,
     )
-    expect(shown).toContain('<div class="toy">{&quot;kind&quot;:&quot;Hi Ada&quot;}</div>')
-    expect(shown).toContain('<span class="block-title">Ship /out</span>')
-    expect(shown).toContain('<p class="block-description">Key &lt;redacted&gt;</p>')
-    expect(shown).toContain('<span class="block-title">Plain {{.Names}}</span>')
-    expect(shown).toContain('<p class="block-description">As is</p>')
+    expect(shown).toContain('<div data-testid="toy">{&quot;kind&quot;:&quot;Hi Ada&quot;}</div>')
+    expect(shown).toContain('<span data-testid="block-title">Ship /out</span>')
+    expect(shown).toContain('<p data-testid="block-description">Key &lt;redacted&gt;</p>')
+    expect(shown).toContain('<span data-testid="block-title">Plain {{.Names}}</span>')
+    expect(shown).toContain('<p data-testid="block-description">As is</p>')
     expect(shown).not.toContain(".outputs")
   })
 
@@ -2139,16 +2127,16 @@ describe("a block's frame, as the engine has the block", () => {
     }
     const written = { description: "**Bold** and `code`", descriptionTree: tree("Bold") }
     expect(withShown(undefined, written)).toContain(
-      '<p class="block-description"><strong>Bold</strong> and <code>code</code></p>',
+      '<p data-testid="block-description"><strong>Bold</strong> and <code>code</code></p>',
     )
     expect(
       withShown({ description: "**Ada** and `x`", descriptionTree: tree("Ada") }, written),
-    ).toContain('<p class="block-description"><strong>Ada</strong> and <code>code</code></p>')
+    ).toContain('<p data-testid="block-description"><strong>Ada</strong> and <code>code</code></p>')
     expect(withShown({ description: "**Ada** and `x`" }, written)).toContain(
-      '<p class="block-description">**Ada** and `x`</p>',
+      '<p data-testid="block-description">**Ada** and `x`</p>',
     )
     expect(withShown(undefined, { description: "**Bold**" })).toContain(
-      '<p class="block-description">**Bold**</p>',
+      '<p data-testid="block-description">**Bold**</p>',
     )
   })
 
@@ -2156,7 +2144,7 @@ describe("a block's frame, as the engine has the block", () => {
     "gives a display block's and a form's view the values the engine passed it, and none to another, with instruction mode %p",
     (instructionMode) => {
       const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, viewData }) => (
-        <div className="toy">{JSON.stringify([props, viewData ?? "none"])}</div>
+        <div data-testid="toy">{JSON.stringify([props, viewData ?? "none"])}</div>
       )
       const passed = (data: Schema.Json) => ({ _tag: "Read", data, passed: true }) as const
       const live = makeLiveStore()
@@ -2171,7 +2159,7 @@ describe("a block's frame, as the engine has the block", () => {
         instructionMode,
       })
       const following = { ...followingViews(), live }
-      const shown = renderToStaticMarkup(
+      const shown = markupOf(
         <ViewsContext value={{ Note: Toy, Ask: Toy }}>
           <FollowingContext value={following}>
             <Markdown
@@ -2204,7 +2192,7 @@ describe("a block's frame, as the engine has the block", () => {
           </FollowingContext>
         </ViewsContext>,
       )
-      const toys = Array.from(shown.matchAll(/<div class="toy">([^<]*)<\/div>/g), (m) =>
+      const toys = Array.from(shown.matchAll(/<div data-testid="toy">([^<]*)<\/div>/g), (m) =>
         JSON.parse(m[1]!.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">")),
       )
       expect(toys).toEqual([
@@ -2217,7 +2205,7 @@ describe("a block's frame, as the engine has the block", () => {
 
   it("gives a display, form or task block's view the view data the engine sent it, and none to another", () => {
     const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, viewData }) => (
-      <div className="toy">{JSON.stringify([props, viewData ?? "none"])}</div>
+      <div data-testid="toy">{JSON.stringify([props, viewData ?? "none"])}</div>
     )
     const rendered = { _tag: "Rendered", file: "a.txt", text: "<redacted>" }
     const live = makeLiveStore()
@@ -2234,7 +2222,7 @@ describe("a block's frame, as the engine has the block", () => {
       ]),
     })
     const following = { ...followingViews(), live }
-    const shown = renderToStaticMarkup(
+    const shown = markupOf(
       <ViewsContext value={{ Note: Toy, Run: Toy, Pick: Toy }}>
         <FollowingContext value={following}>
           <Markdown
@@ -2274,7 +2262,7 @@ describe("a block's frame, as the engine has the block", () => {
         </FollowingContext>
       </ViewsContext>,
     )
-    const toys = Array.from(shown.matchAll(/<div class="toy">([^<]*)<\/div>/g), (m) =>
+    const toys = Array.from(shown.matchAll(/<div data-testid="toy">([^<]*)<\/div>/g), (m) =>
       JSON.parse(m[1]!.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">")),
     )
     expect(toys).toEqual([
@@ -2292,7 +2280,7 @@ describe("a block's frame, as the engine has the block", () => {
       shown: new Map([[0, { index: 0, viewData: { _tag: "Read", data: { entries: 3 } } }]]),
     })
     const following = { ...followingViews(), live }
-    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = () => <div className="toy" />
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = () => <div data-testid="toy" />
     const note = (index: number, reads: boolean) =>
       placed({
         index,
@@ -2302,7 +2290,7 @@ describe("a block's frame, as the engine has the block", () => {
         props: {},
         ...(reads ? { viewDataDoes: "count the files in the runbook's folder" } : {}),
       })
-    const shown = renderToStaticMarkup(
+    const shown = markupOf(
       <ViewsContext value={{ Note: Toy }}>
         <FollowingContext value={following}>
           <Markdown
@@ -2333,9 +2321,9 @@ describe("a block's frame, as the engine has the block", () => {
       { _tag: "WaitingFor", block: "gone", capability: "run" },
     ])
     const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ blockers }) => (
-      <div className="toy">{blockers === undefined ? "none" : blockers(by)}</div>
+      <div data-testid="toy">{blockers === undefined ? "none" : blockers(by)}</div>
     )
-    const shown = renderToStaticMarkup(
+    const shown = markupOf(
       <ViewsContext value={{ Note: Toy, Run: Toy }}>
         <FollowingContext
           value={followingViews(
@@ -2363,21 +2351,17 @@ describe("a block's frame, as the engine has the block", () => {
       </ViewsContext>,
     )
     const times = (drawn: string) => shown.split(drawn).length - 1
-    expect(times('<div class="toy">none</div>')).toBe(0)
+    expect(times('<div data-testid="toy">none</div>')).toBe(0)
     expect(times("Waiting for:")).toBe(2)
-    expect(
-      times('<code>ID</code> in <a href="#runbook-block-config" class="block-link">config</a>'),
-    ).toBe(2)
-    expect(
-      times('<a href="#runbook-block-build" class="block-link">build</a> to run successfully'),
-    ).toBe(2)
+    expect(times('<code>ID</code> in <a href="#runbook-block-config">config</a>')).toBe(2)
+    expect(times('<a href="#runbook-block-build">build</a> to run successfully')).toBe(2)
     expect(times(">Cancel build</button>")).toBe(2)
-    expect(times('<code class="block-link">gone</code> to run successfully')).toBe(2)
+    expect(times("<code>gone</code> to run successfully")).toBe(2)
   })
 
   it("gives a display block's view each of its markdown props drawn inline: the engine's filled trees, the written ones where it filled none, and none where its shown props have none", () => {
     const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ markdown }) => (
-      <div className="toy">
+      <div data-testid="toy">
         {Object.entries<ReactNode>(markdown).map(([name, drawn]) => (
           <span key={name} data-prop={name}>
             {drawn}
@@ -2417,7 +2401,7 @@ describe("a block's frame, as the engine has the block", () => {
       ]),
     })
     const following = { ...followingViews(), live }
-    const shown = renderToStaticMarkup(
+    const shown = markupOf(
       <ViewsContext value={{ Note: Toy }}>
         <FollowingContext value={following}>
           <Markdown
@@ -2464,19 +2448,19 @@ describe("a block's frame, as the engine has the block", () => {
       </ViewsContext>,
     )
     expect(shown).toContain(
-      '<div class="toy"><span data-prop="kind"><strong>Hi</strong> [Ada](https://evil)</span></div>',
+      '<div data-testid="toy"><span data-prop="kind"><strong>Hi</strong> [Ada](https://evil)</span></div>',
     )
     expect(shown).toContain(
-      '<div class="toy"><span data-prop="kind"><em>As</em> <a href="https://example.com/">written</a><a href="https://example.com/ref">Twice</a></span></div>',
+      '<div data-testid="toy"><span data-prop="kind"><em>As</em> <a href="https://example.com/">written</a><a href="https://example.com/ref">Twice</a></span></div>',
     )
-    expect(shown).toContain('<div class="toy"></div>')
+    expect(shown).toContain('<div data-testid="toy"></div>')
     expect(shown).not.toContain("<p>")
     expect(shown).not.toContain(".inputs")
   })
 
   it("gives a task's view the markdown nested in a prop it shows, under its key, as the engine filled it or as written", () => {
     const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ markdown }) => (
-      <div className="toy">
+      <div data-testid="toy">
         {Object.entries<ReactNode>(markdown).map(([name, drawn]) => (
           <span key={name} data-key={name}>
             {drawn}
@@ -2509,7 +2493,7 @@ describe("a block's frame, as the engine has the block", () => {
         ],
       ]),
     })
-    const shown = renderToStaticMarkup(
+    const shown = markupOf(
       <ViewsContext value={{ Example: Toy }}>
         <FollowingContext value={{ ...followingViews(), live }}>
           <Markdown
@@ -2527,10 +2511,10 @@ describe("a block's frame, as the engine has the block", () => {
       </ViewsContext>,
     )
     expect(shown).toContain(
-      '<div class="toy"><span data-key="steps.0.note">Install Ada</span></div>',
+      '<div data-testid="toy"><span data-key="steps.0.note">Install Ada</span></div>',
     )
     expect(shown).toContain(
-      '<div class="toy"><span data-key="steps.0.note">Install {{ .inputs.name }}</span></div>',
+      '<div data-testid="toy"><span data-key="steps.0.note">Install {{ .inputs.name }}</span></div>',
     )
   })
 })
@@ -2560,7 +2544,7 @@ const QUIET = {
 const rowOf = (markup: string) => {
   const box = globalThis.document.createElement("div")
   box.innerHTML = markup
-  return Array.from(box.querySelectorAll(".block-actions button"), (b) => ({
+  return Array.from(box.querySelectorAll('[data-testid="block-actions"] button'), (b) => ({
     label: b.textContent,
     off: b.hasAttribute("disabled"),
     icon: b.querySelector("svg")?.classList.contains("lucide-square") === true ? "square" : "",
@@ -2797,7 +2781,7 @@ describe("a task's default view", () => {
     expect(ready).toContain(button("Probe", OUTLINE))
     expect(ready).not.toContain(">Run<")
     const running = shown({ _tag: "Running" }, ["cancel", "reset"])
-    expect(running).toContain('<p class="block-status">Probing...</p>')
+    expect(running).toContain('<p data-testid="block-status">Probing...</p>')
     expect(running).not.toContain(">Running")
     expect(rowOf(running).map(({ label, off }) => [label, off])).toEqual([
       ["Probe", true],
@@ -2805,7 +2789,7 @@ describe("a task's default view", () => {
     ])
     expect(
       page(followingViews(view("setup", { _tag: "Running" })), placed({ id: "setup" })),
-    ).toContain('<p class="block-status">Running...</p>')
+    ).toContain('<p data-testid="block-status">Running...</p>')
   })
 
   it("says a run once one has ended in its block's word for another, done or failed, and its run word before", () => {
@@ -2851,10 +2835,10 @@ describe("a task's default view", () => {
       ),
       placed({ id: "config", class: "form" }),
     )
-    expect(shown).toContain('<p class="block-status">Done</p>')
+    expect(shown).toContain('<p data-testid="block-status">Done</p>')
     expect(shown).toContain('value="eu-west-1"')
     expect(shown).toContain(
-      `<div class="block-actions">${button("Submit", { variant: "default", size: "default" })}${button("Undo Submit", OUTLINE)}</div>`,
+      `<div data-testid="block-actions">${button("Submit", { variant: "default", size: "default" })}${button("Undo Submit", OUTLINE)}</div>`,
     )
     expect(shown.indexOf('data-testid="field-region"')).toBeLessThan(shown.indexOf(">Submit<"))
     const submitOf = (status: Record<string, unknown>, held: Record<string, unknown>) =>
@@ -2904,7 +2888,7 @@ describe("a task's default view", () => {
         },
       ],
     }
-    const shown = page(
+    const shown = styledPage(
       followingViews(
         view(
           "config",
@@ -2923,12 +2907,12 @@ describe("a task's default view", () => {
 
   it("draws a form's own view in place of its markdown, which it gets, above its fields and Submit, with its fields", () => {
     const Picks: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, fields, children }) => (
-      <div className="picks">
+      <div data-testid="picks">
         {JSON.stringify(props)} {fields?.map((field) => field.name).join(",")} {children}
       </div>
     )
     const configured = (props: Record<string, unknown>, more: Record<string, unknown> = {}) =>
-      renderToStaticMarkup(
+      markupOf(
         <ViewsContext value={{ Example: Picks }}>
           <FollowingContext
             value={followingViews(
@@ -2955,10 +2939,10 @@ describe("a task's default view", () => {
       )
     const shown = configured({ props: { label: "Env" } })
     expect(shown).toContain(
-      '<div class="picks">{&quot;label&quot;:&quot;Env&quot;} region <p>Its markdown.</p></div>',
+      '<div data-testid="picks">{&quot;label&quot;:&quot;Env&quot;} region <p>Its markdown.</p></div>',
     )
     const order = [
-      '<div class="picks">',
+      '<div data-testid="picks">',
       "<p>Its markdown.</p>",
       'data-testid="field-region"',
       ">Submit<",
@@ -2967,11 +2951,13 @@ describe("a task's default view", () => {
     expect(at.every((place) => place >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
     expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
-    expect(configured({})).toContain('<div class="picks">{} region <p>Its markdown.</p></div>')
+    expect(configured({})).toContain(
+      '<div data-testid="picks">{} region <p>Its markdown.</p></div>',
+    )
   })
 
   it("draws a task's own form inside the task, with no header, status or Submit", () => {
-    const shown = renderToStaticMarkup(
+    const shown = markupOf(
       <FollowingContext
         value={followingViews(
           view("deploy", { _tag: "Idle" }, { actions: ["run"] }),
@@ -3008,8 +2994,8 @@ describe("a task's default view", () => {
     const form = shown.indexOf('id="runbook-block-settings"')
     expect([task < form, form < shown.indexOf('data-testid="field-region"')]).toEqual([true, true])
     expect(shown.indexOf('data-testid="field-region"')).toBeLessThan(shown.indexOf(">Run</button>"))
-    expect(shown.match(/class="block-header"/g)).toHaveLength(1)
-    expect(shown).not.toContain('class="block-status"')
+    expect(shown.match(/<header/g)).toHaveLength(1)
+    expect(shown).not.toContain('data-testid="block-status"')
     expect(shown).not.toContain(">Submit<")
   })
 
@@ -3092,7 +3078,7 @@ describe("a task's default view", () => {
       expect(question.querySelector("strong")?.textContent).toBe("Local path already exists")
       expect(question.querySelector("code")?.getAttribute("title")).toBe("/work/s/infra")
       expect(question.textContent).not.toContain("AI agent")
-      const buttons = screen.getAllByRole("button").filter((b) => b.className !== "block-id")
+      const buttons = screen.getAllByRole("button").filter((b) => b.ariaLabel !== "Copy block ID")
       expect(buttons.map((b) => b.textContent)).toEqual([
         "Delete & Clone",
         "Use existing",
@@ -3239,7 +3225,7 @@ describe("a task's default view", () => {
       "It didn't run: the question you answered had changed or gone by then, so it asks again."
     askingAbout("person", () => Effect.succeed(again))
     await userEvent.setup().click(screen.getByRole("button", { name: "Use existing" }))
-    expect(document.querySelector(".block-said")?.textContent).toBe(again)
+    expect(screen.queryByTestId("block-said")?.textContent).toBe(again)
   })
 
   it("opens again for the same subject asked by another: an agent's run meeting the person's question", async () => {
@@ -3358,7 +3344,7 @@ describe("a task's default view", () => {
       const lines = [...(body?.querySelectorAll("[data-log-line]") ?? [])]
       return {
         lines: lines.map((line) => line.textContent).join(""),
-        part: host.querySelector(".block-log-part")?.textContent,
+        part: host.querySelector('[data-testid="block-logs"] p')?.textContent,
       }
     }
     expect(drawn(log(0, 2, ["one", "two"]))).toEqual({ lines: "one\ntwo\n", part: undefined })
@@ -3406,7 +3392,7 @@ describe("a task's default view", () => {
         </FollowingContext>,
       )
       const reserved = globalThis.document.querySelector<HTMLElement>(
-        '.block-outputs-box[aria-hidden="true"]',
+        '[data-testid="block-outputs-box"][aria-hidden="true"]',
       )
       return {
         logOpen: screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded"),
@@ -3415,8 +3401,9 @@ describe("a task's default view", () => {
           reserved.style.visibility === "hidden" &&
           reserved.hasAttribute("inert"),
         bars: screen.queryAllByRole("button", { name: /^View Outputs/ }).length,
-        bar: Array.from(globalThis.document.querySelectorAll(".block-outputs-bar *"), (element) =>
-          [element.localName, element.getAttribute("class")].join("."),
+        bar: Array.from(
+          globalThis.document.querySelectorAll('[data-testid="block-outputs-bar"] *'),
+          (element) => [element.localName, element.getAttribute("class")].join("."),
         ),
       }
     }
@@ -3451,7 +3438,7 @@ describe("a task's default view", () => {
         </FollowingContext>,
       )
       return Array.from(
-        globalThis.document.querySelectorAll<HTMLElement>(".block-frame > .block-status"),
+        globalThis.document.querySelectorAll<HTMLElement>('section > [data-testid="block-status"]'),
         (line) =>
           line.getAttribute("aria-live") === "polite" &&
           line.getAttribute("aria-hidden") === null &&
@@ -3639,14 +3626,14 @@ describe("a task's default view", () => {
 
     it("is first at its foot, above its log, once its run has written one", () => {
       drawn()
-      const foot = document.querySelector(".block-foot")
-      expect(foot?.firstElementChild?.getAttribute("data-testid")).toBe("view-plan")
-      expect(foot?.querySelector(".block-logs")).not.toBeNull()
+      const foot = screen.getByTestId("block-foot")
+      expect(foot.firstElementChild?.getAttribute("data-testid")).toBe("view-plan")
+      expect(partIn(foot, "block-logs")).not.toBeNull()
     })
 
     it("has no View Plan for a run that wrote no plan, and draws its log", () => {
       drawnWith({ log })
-      expect(document.querySelector(".block-logs")).not.toBeNull()
+      expect(screen.queryByTestId("block-logs")).not.toBeNull()
       expect(screen.queryByTestId("view-plan")).toBeNull()
       expect(screen.queryByText("View Plan")).toBeNull()
     })
@@ -3654,9 +3641,9 @@ describe("a task's default view", () => {
     it("draws the marks of a unit's invisible characters inside the block's card", async () => {
       const hostile = { ...creates("live/a\u202eb"), counts: counts({ add: 1 }) }
       drawnWith({ log, plan: { summary: { units: [hostile], totals: counts({ add: 1 }) } } })
-      const marks = [...document.querySelectorAll("mark.next-run-invisible")]
+      const marks = marksIn(document)
       expect(marks.map((mark) => mark.textContent)).toEqual(["U+202E"])
-      for (const mark of marks) expect(mark.closest(".block-frame")).not.toBeNull()
+      for (const mark of marks) expect(mark.closest("section[data-class]")).not.toBeNull()
     })
 
     it("draws no part of its plan with the class of a block's frame", async () => {
@@ -3697,7 +3684,7 @@ describe("a task's default view", () => {
         ),
         placed({ id: "setup", effects: ["process"] }),
       )
-      const foot = /class="block-foot"(?: data-panel-tone="([a-z]+)")?/.exec(markup)
+      const foot = /data-testid="block-foot"(?: data-panel-tone="([a-z]+)")?/.exec(markup)
       return foot === null ? "no foot" : (foot[1] ?? "none")
     }
     expect(toneOf({ _tag: "Done", outcome: "success" })).toBe("success")
@@ -3749,9 +3736,9 @@ describe("a task's default view", () => {
       token: { _tag: "Hidden" },
     })
     for (const part of [
-      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd><span class="block-output-value">us-east-1</span><button',
-      '<dt>banner</dt><dd><span class="block-output-value">&lt;b&gt;bold&lt;/b&gt;</span><button',
-      '<dt>token</dt><dd class="block-output-hidden" title="Sensitive value hidden"><span aria-hidden="true">••••••••</span><span class="sr-only">Sensitive value hidden</span></dd></dl>',
+      '<dl aria-label="Outputs"><dt>region</dt><dd><span>us-east-1</span><button',
+      "<dt>banner</dt><dd><span>&lt;b&gt;bold&lt;/b&gt;</span><button",
+      '<dt>token</dt><dd title="Sensitive value hidden"><span aria-hidden="true">••••••••</span><span class="sr-only">Sensitive value hidden</span></dd></dl>',
     ])
       expect(markup).toContain(part)
     expect(shown({})).not.toContain("Outputs")
@@ -3782,11 +3769,7 @@ describe("a task's default view", () => {
     )
     return {
       asked,
-      errors: () =>
-        Array.from(
-          globalThis.document.querySelectorAll(".form-error"),
-          (error) => error.textContent,
-        ),
+      errors: () => Array.from(screen.queryAllByTestId("form-error"), (error) => error.textContent),
       count: () =>
         screen.queryByText(/above\. Please fix (it|them) before generating\.$/)?.textContent,
     }
@@ -4068,11 +4051,11 @@ describe("a task's default view", () => {
         />
       </FollowingContext>,
     )
-    const box = document.querySelector<HTMLElement>(".block-outputs-box")
-    const head = box?.querySelector<HTMLElement>(".block-outputs-head")
+    const box = screen.getByTestId("block-outputs-box")
+    const head = partIn(box, "block-outputs-head")
     expect([...(head?.children ?? [])].map((cell) => cell.textContent)).toEqual(["Name", "Value"])
     expect(head?.getAttribute("aria-hidden")).toBe("true")
-    const values = [...document.querySelectorAll<HTMLElement>(".block-output-value")]
+    const values = [...document.querySelectorAll<HTMLElement>("dd > span:first-child")]
     expect(values.map((value) => [value.textContent, value.title])).toEqual([
       ["session/infra", `${FOLDER}/infra`],
       ["/Users/me/src/infra", ""],
@@ -4172,7 +4155,7 @@ describe("a task's default view", () => {
     expect(bar.getAttribute("aria-expanded")).toBe("true")
     const outputs = document.querySelector<HTMLElement>('[aria-label="Outputs"]')
     const long = screen.getByTitle("x".repeat(120))
-    expect([long.className, long.textContent]).toEqual(["block-output-value", "x".repeat(120)])
+    expect([long.parentElement?.tagName, long.textContent]).toEqual(["DD", "x".repeat(120)])
     expect(screen.getByText("us-east-1").title).toBe("")
     expect(
       screen.getAllByRole("button", { name: /^Copy value of / }).map((b) => b.ariaLabel),
@@ -4220,15 +4203,13 @@ describe("a task's default view", () => {
         />
       </FollowingContext>,
     )
-    const values = [...document.querySelectorAll<HTMLElement>(".block-output-value")]
+    const values = [...document.querySelectorAll<HTMLElement>("dd > span:first-child")]
     expect(values.map((value) => value.textContent)).toEqual([
       "aU+202Eb",
       "oneU+200BtwoU+000Athree",
       `cU+2066${"y".repeat(120)}`,
     ])
-    expect(values.map((value) => value.querySelectorAll("mark.next-run-invisible").length)).toEqual(
-      [1, 2, 1],
-    )
+    expect(values.map((value) => marksIn(value).length)).toEqual([1, 2, 1])
     expect(values.map((value) => value.title)).toEqual(["", "", `c[U+2066]${"y".repeat(120)}`])
     expect(document.body.innerHTML).not.toMatch(/[\u202E\u200B\u2066]/u)
     const user = userEvent.setup()
@@ -4255,14 +4236,14 @@ describe("a task's default view", () => {
       expect(times(html, WORDS)).toBe(2)
       expect(times(html, `title="${TITLE}"`)).toBe(2)
       expect(html).toMatch(
-        /<p class="block-status">Done<\/p><div class="block-earlier-run"><span class="earlier-run-badge"[^>]*>.*?From an earlier run/,
+        /<p data-testid="block-status">Done<\/p><div><span title=[^>]*>.*?From an earlier run/,
       )
-      expect(html).toMatch(/View Outputs \(1\) <span class="earlier-run-badge"/)
+      expect(html).toMatch(/View Outputs \(1\) <span title="This was restored/)
     })
 
     it("says nothing of outputs a run of this session made", () => {
       expect(times(drawn({}), WORDS)).toBe(0)
-      expect(drawn({})).not.toContain("earlier-run")
+      expect(drawn({})).not.toContain(TITLE)
     })
 
     it("keeps the badge on the outputs' bar when the bar folds them", async () => {
@@ -4290,7 +4271,7 @@ describe("a task's default view", () => {
 
   it("draws a task's own view in place of its markdown, which it gets, with its props and status, and its run and log below", () => {
     const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, status, children }) => (
-      <div className="toy">
+      <div data-testid="toy">
         {JSON.stringify(props)} {status?._tag} {children}
       </div>
     )
@@ -4299,7 +4280,7 @@ describe("a task's default view", () => {
       props: Record<string, unknown> = {},
       more: Record<string, unknown> = {},
     ) =>
-      renderToStaticMarkup(
+      markupOf(
         <ViewsContext value={{ Example: Own }}>
           <FollowingContext
             value={followingViews(
@@ -4336,30 +4317,30 @@ describe("a task's default view", () => {
       )
     const shown = drawn(Toy, { props: { command: "echo hi" } })
     expect(shown).toContain(
-      '<div class="toy">{&quot;command&quot;:&quot;echo hi&quot;} Done <p>Its markdown.</p></div>',
+      '<div data-testid="toy">{&quot;command&quot;:&quot;echo hi&quot;} Done <p>Its markdown.</p></div>',
     )
     expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
-    expect(shown).toContain('<p class="block-status">Done</p>')
-    const order = ['<div class="toy">', ">Run<", ">Reset<", ">View Logs<"]
+    expect(shown).toContain('<p data-testid="block-status">Done</p>')
+    const order = ['<div data-testid="toy">', ">Run<", ">Reset<", ">View Logs<"]
     const at = order.map((part) => shown.indexOf(part))
     expect(at.every((place) => place >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
-    expect(drawn(Toy)).toContain('<div class="toy">{} Done <p>Its markdown.</p></div>')
-    expect(drawn(() => <div className="quiet" />)).not.toContain("Its markdown.")
+    expect(drawn(Toy)).toContain('<div data-testid="toy">{} Done <p>Its markdown.</p></div>')
+    expect(drawn(() => <div data-testid="quiet" />)).not.toContain("Its markdown.")
     const Fields: View<Schema.Json, Schema.Json, Schema.Json> = ({ fields }) => (
-      <div className="fields">{String(fields?.length)}</div>
+      <div data-testid="fields">{String(fields?.length)}</div>
     )
     const withForm = drawn(Fields, {}, { fields: [REGION] })
-    expect(withForm).toContain('<div class="fields">1</div>')
+    expect(withForm).toContain('<div data-testid="fields">1</div>')
     expect(withForm).toContain('data-testid="field-region"')
-    expect(drawn(Fields)).toContain('<div class="fields">undefined</div>')
+    expect(drawn(Fields)).toContain('<div data-testid="fields">undefined</div>')
     const Found: View<Schema.Json, Schema.Json, Schema.Json> = ({ findings }) => (
-      <div className="found">{JSON.stringify(findings) ?? "none"}</div>
+      <div data-testid="found">{JSON.stringify(findings) ?? "none"}</div>
     )
     expect(drawn(Found, {}, { findings: { tools: ["git"] } })).toContain(
-      '<div class="found">{&quot;tools&quot;:[&quot;git&quot;]}</div>',
+      '<div data-testid="found">{&quot;tools&quot;:[&quot;git&quot;]}</div>',
     )
-    expect(drawn(Found)).toContain('<div class="found">none</div>')
+    expect(drawn(Found)).toContain('<div data-testid="found">none</div>')
   })
 })
 
@@ -4403,8 +4384,8 @@ describe("a block's show condition", () => {
       { label: "&lt;Example&gt; block", hidden: true },
       { label: "&lt;Other&gt; block", hidden: false },
     ])
-    expect(shown).toContain('<p class="block-status">Done</p>')
-    expect(shown).not.toContain("block-condition")
+    expect(shown).toContain('<p data-testid="block-status">Done</p>')
+    expect(shown).not.toMatch(/<p>(?:Only when|<\/p>)/)
   })
 
   it("names a block it hides, or one inside it, as text where a link to it would be, and links it again once it shows, or in instruction mode", () => {
@@ -4450,7 +4431,7 @@ describe("a block's show condition", () => {
     const { rerender } = render(drawn({ ...views, live }))
     const named = () =>
       Array.from(
-        globalThis.document.querySelectorAll(".block-link"),
+        screen.getByTestId("block-blockers").querySelectorAll("li > :is(a, code)"),
         (link) => `${link.tagName.toLowerCase()} ${link.textContent}`,
       )
     const linked = () => screen.getByRole("status").textContent
@@ -4488,10 +4469,10 @@ describe("a block's show condition", () => {
     )
     expect(sections(shown).map((section) => section.hidden)).toEqual([false, false])
     expect(shown).toContain(
-      'aria-description="fix">ID</button></div><p class="block-condition">Only when check_plan fails:</p>',
+      'aria-description="fix">ID</button></div><p>Only when check_plan fails:</p>',
     )
     expect(shown).toContain(
-      '<section class="block-bare" aria-label="&lt;Note&gt; block" data-folded="false" data-class="display" style="position:relative;z-index:1;clip-path:inset(0 calc(-1px * infinity) -4px);color:var(--fgColor-default);font-family:var(--fontStack-sansSerif);font-size:1rem;font-style:normal;font-weight:400;line-height:1.5;overflow-wrap:break-word;text-align:start;white-space:normal"><p class="block-condition">Only when git_auth.GIT_PROVIDER is &quot;gitlab&quot;:</p>',
+      '<section aria-label="&lt;Note&gt; block" data-folded="false" data-class="display" style="position:relative;z-index:1;clip-path:inset(0 calc(-1px * infinity) -4px);color:var(--fgColor-default);font-family:var(--fontStack-sansSerif);font-size:1rem;font-style:normal;font-weight:400;line-height:1.5;overflow-wrap:break-word;text-align:start;white-space:normal"><p>Only when git_auth.GIT_PROVIDER is &quot;gitlab&quot;:</p>',
     )
   })
 })
@@ -5017,11 +4998,8 @@ describe("a block's frame, following the engine", () => {
           return {
             before,
             after: asked(),
-            errors: Array.from(
-              globalThis.document.querySelectorAll(".form-error"),
-              (error) => error.textContent,
-            ),
-            said: globalThis.document.querySelector(".block-said")?.textContent,
+            errors: Array.from(screen.queryAllByTestId("form-error"), (error) => error.textContent),
+            said: screen.queryByTestId("block-said")?.textContent,
           }
         }),
       ).pipe(Effect.timeout("2 seconds")),
@@ -5306,11 +5284,11 @@ describe("a block's frame, following the engine", () => {
     )
     const [ready, running, done] = seen
     expect(ready).toContain('data-status="Idle"')
-    expect(ready).not.toContain('class="block-status"')
+    expect(ready).not.toContain('data-testid="block-status"')
     expect(ready).toContain(">Run</button>")
-    expect(running).toContain('<p class="block-status">Running...</p>')
+    expect(running).toContain('<p data-testid="block-status">Running...</p>')
     expect(running).toContain("Stop</button>")
-    expect(done).toContain('<p class="block-status">Done</p>')
+    expect(done).toContain('<p data-testid="block-status">Done</p>')
   })
 
   it("says the words a task's own field picks for its run once the engine says the field changed, reading the block again", async () => {
@@ -5404,11 +5382,9 @@ describe("instruction mode", () => {
       placed({ id: "deploy" }),
     )
     expect(shown).toContain("<p>Run this command:</p>")
-    expect(shown).toContain(
-      '<pre class="block-command"><code class="language-bash">tofu apply</code></pre>',
-    )
+    expect(shown).toContain('<pre><code class="language-bash">tofu apply</code></pre>')
     expect(shown).not.toContain(">Run</button>")
-    expect(shown).not.toContain("block-status")
+    expect(shown).not.toContain('data-testid="block-status"')
   })
 
   it("offers no run in a task's own words either, nor says it runs", () => {
@@ -5474,7 +5450,7 @@ describe("instruction mode", () => {
         followingViews(view("deploy", { _tag: "Idle" }, { actions: ["run"], instruction: DEPLOY })),
         on,
       )
-    expect(page(following(true), deploy)).not.toContain("source-view")
+    expect(page(following(true), deploy)).not.toContain("Source of deploy.sh")
     expect(page(following(false), deploy)).toContain('aria-label="Source of deploy.sh"')
   })
 
@@ -5535,7 +5511,6 @@ describe("instruction mode", () => {
     expect(shown).toContain("<p>Sign in to the account you use.</p>")
     expect(shown).toContain('<a href="https://console.example.com/">The cloud&#x27;s console</a>')
     expect(shown).toContain("A local file (file:///etc/passwd)")
-    expect(shown).not.toContain("this sign-in yet")
     expect(shown).toContain('data-testid="field-region"')
     expect(shown).not.toContain(">Submit</button>")
   })
@@ -5557,7 +5532,7 @@ describe("instruction mode", () => {
       },
     })
     const drawn = (on: boolean, block: DocumentBlock) =>
-      renderToStaticMarkup(
+      markupOf(
         <ViewsContext value={{ Example: Asks }}>
           <FollowingContext value={following(on)}>
             <Markdown
@@ -5587,7 +5562,7 @@ describe("instruction mode", () => {
       act({ _tag: "ResetBlock" })
       return <p>A form.</p>
     }
-    renderToStaticMarkup(
+    markupOf(
       <ViewsContext value={{ Example: Enters }}>
         <FollowingContext
           value={{
@@ -5637,7 +5612,7 @@ describe("instruction mode", () => {
       ...following.live.get(),
       shown: new Map(shown === undefined ? [] : [[0, { index: 0, ...shown }]]),
     })
-    return renderToStaticMarkup(
+    return markupOf(
       <ViewsContext value={{ Run: Own }}>
         <FollowingContext value={{ ...following, live, act, sessionFolder }}>
           <Markdown
@@ -5657,7 +5632,7 @@ describe("instruction mode", () => {
     viewData === undefined ? (
       <p>No view data.</p>
     ) : (
-      <div className="toy">
+      <div data-testid="toy">
         {viewData._tag === "Read" ? JSON.stringify(viewData.data) : viewData._tag}
         {viewData._tag === "Waiting" ? blockers?.(viewData.by) : null}
       </div>
@@ -5667,13 +5642,13 @@ describe("instruction mode", () => {
     const shown = instructedTask(Previews, {
       viewData: { _tag: "Read", data: "name = edge" },
     })
-    expect(shown).toContain('<div class="toy">&quot;name = edge&quot;</div>')
+    expect(shown).toContain('<div data-testid="toy">&quot;name = edge&quot;</div>')
     expect(shown.indexOf("name = edge")).toBeLessThan(shown.indexOf("Save the file above"))
     expect(shown).not.toContain(">Run</button>")
     const waiting = instructedTask(Previews, {
       viewData: waitingOn([{ _tag: "WaitingFor", block: "gone", capability: "run" }]),
     })
-    expect(waiting).toContain('<code class="block-link">gone</code> to run successfully')
+    expect(waiting).toContain("<code>gone</code> to run successfully")
   })
 
   it("sends nothing the view of a task with view data asks for but a form's values: no run, reset or cancel", () => {
@@ -5703,10 +5678,10 @@ describe("instruction mode", () => {
 
   it("tells a block's own view whether the window is in instruction mode, a display's and a task's drawn above its instruction", () => {
     const Says: View<Schema.Json, Schema.Json, Schema.Json> = ({ instructionMode }) => (
-      <p className="toy">{instructionMode ? "instruction mode" : "not instruction mode"}</p>
+      <p data-testid="toy">{instructionMode ? "instruction mode" : "not instruction mode"}</p>
     )
     const display = (on: boolean) =>
-      renderToStaticMarkup(
+      markupOf(
         <ViewsContext value={{ Example: Says }}>
           <FollowingContext value={inInstructionMode(followingViews(), on)}>
             <Markdown
@@ -5720,12 +5695,12 @@ describe("instruction mode", () => {
           </FollowingContext>
         </ViewsContext>,
       )
-    expect(display(true)).toContain('<p class="toy">instruction mode</p>')
-    expect(display(false)).toContain('<p class="toy">not instruction mode</p>')
+    expect(display(true)).toContain('<p data-testid="toy">instruction mode</p>')
+    expect(display(false)).toContain('<p data-testid="toy">not instruction mode</p>')
     expect(instructedTask(Says, { viewData: { _tag: "Read", data: "a" } })).toContain(
-      '<p class="toy">instruction mode</p>',
+      '<p data-testid="toy">instruction mode</p>',
     )
-    const task = renderToStaticMarkup(
+    const task = markupOf(
       <ViewsContext value={{ Run: Says }}>
         <FollowingContext value={followingViews(view("gen", { _tag: "Idle" }))}>
           <Markdown
@@ -5739,20 +5714,20 @@ describe("instruction mode", () => {
         </FollowingContext>
       </ViewsContext>,
     )
-    expect(task).toContain('<p class="toy">not instruction mode</p>')
+    expect(task).toContain('<p data-testid="toy">not instruction mode</p>')
   })
 
   const SaysFolder: View<Schema.Json, Schema.Json, Schema.Json> = ({ sessionFolder }) => (
-    <p className="toy">{sessionFolder ?? "no folder yet"}</p>
+    <p data-testid="toy">{sessionFolder ?? "no folder yet"}</p>
   )
   const FOLDER = "/work/sessions/s1"
   const folderOf = (folder: string | undefined): Following["sessionFolder"] => ({
     get: () => folder,
     subscribe: () => () => undefined,
   })
-  const toy = (said: string) => `<p class="toy">${said}</p>`
+  const toy = (said: string) => `<p data-testid="toy">${said}</p>`
   const drawnIn = (block: ReturnType<typeof placed>, tag: string, folder: string | undefined) =>
-    renderToStaticMarkup(
+    markupOf(
       <ViewsContext value={{ [tag]: SaysFolder }}>
         <FollowingContext
           value={{
@@ -5815,12 +5790,12 @@ describe("instruction mode", () => {
         "Blocked",
       )
       expect(box.textContent).not.toContain(TRUST_LINE)
-      expect(box.querySelector(".block-blockers")).toBeNull()
+      expect(partIn(box, "block-blockers")).toBeNull()
     })
 
     it("draws no box for a task's own view that asks for one", () => {
       const shown = instructedTask(Previews, { viewData: waitingOn([{ _tag: "Untrusted" }]) })
-      expect(shown).toContain('<div class="toy">Waiting</div>')
+      expect(shown).toContain('<div data-testid="toy">Waiting</div>')
     })
 
     it("keeps each other reason, without the trust line", () => {
@@ -5839,7 +5814,7 @@ describe("instruction mode", () => {
       )
       expect(
         Array.from(
-          box.querySelectorAll("#runbook-block-config .block-blockers :is(p, li)"),
+          box.querySelectorAll('#runbook-block-config [data-testid="block-blockers"] :is(p, li)'),
           (line) => line.textContent,
         ),
       ).toEqual([
@@ -5868,12 +5843,12 @@ describe("instruction mode", () => {
         </FollowingContext>,
       )
       const block = screen.getByRole("region", { name: "<Example> block" })
-      expect(block.querySelector(".block-blockers")).toBeNull()
+      expect(partIn(block, "block-blockers")).toBeNull()
       turn(false)
       expect(screen.getByRole("region", { name: "<Example> block" })).toBe(block)
-      expect(block.querySelector(".block-blockers")?.textContent).toBe(TRUST_LINE)
+      expect(partIn(block, "block-blockers")?.textContent).toBe(TRUST_LINE)
       turn(true)
-      expect(block.querySelector(".block-blockers")).toBeNull()
+      expect(partIn(block, "block-blockers")).toBeNull()
     })
   })
 
@@ -5885,7 +5860,7 @@ describe("instruction mode", () => {
       return <p>A view that asks.</p>
     }
     const drawn = (on: boolean) =>
-      renderToStaticMarkup(
+      markupOf(
         <ViewsContext value={{ Example: Asks }}>
           <FollowingContext
             value={{
@@ -6143,7 +6118,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     const on = shown(true)
     expect(offers(on)).toBe(3)
     expect(on).toContain(
-      '<div class="block-corner"><button type="button" class="block-mark" aria-pressed="false" aria-label="Mark as done: deploy">',
+      '<div><button type="button" aria-pressed="false" aria-label="Mark as done: deploy">',
     )
     expect(on).toContain("Mark as done</button>")
     expect(on).not.toContain("data-completed")
@@ -6163,7 +6138,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     expect(on).toContain("Done</button>")
     const off = shown(false)
     expect(off).not.toContain("data-completed")
-    expect(off).not.toContain("block-mark")
+    expect(off).not.toContain("aria-pressed")
     expect(appliedBy('.block-frame[data-status][data-completed="true"]')).toContain(
       "border-success/30 bg-success-muted",
     )
@@ -6178,7 +6153,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
         inInstructionMode(followingViews(deploy(fields))),
         placed({ id: "deploy", ...(title === undefined ? {} : { title }) }),
       )
-      return /class="block-mark"[^>]* aria-label="([^"]*)"/.exec(shown)?.[1]
+      return / aria-pressed="[^"]*" aria-label="([^"]*)"/.exec(shown)?.[1]
     }
     expect(labelOf("Deploy the app")).toBe("Mark as done: Deploy the app")
     expect(labelOf("Deploy the app", { markedDone: true })).toBe("Mark as done: Deploy the app")
@@ -6307,7 +6282,7 @@ describe("instruction mode's script", () => {
     )
 
   const box = (container: HTMLElement) => {
-    const pre = container.querySelector("pre.block-command")
+    const pre = container.querySelector("pre")
     const code = pre?.querySelector("code")
     if (!(pre instanceof HTMLElement) || !(code instanceof HTMLElement))
       throw new Error("no command box drawn")
@@ -6398,7 +6373,7 @@ describe("instruction mode's script", () => {
     const { container } = instructed(long)
     const { pre, code } = box(container)
     expect(code.querySelectorAll("mark")).toHaveLength(MAX_MARKS)
-    expect(code.querySelector(".next-run-cut")).not.toBeNull()
+    expect(saysItIsCut(code)).toBe(true)
     globalThis.document.getSelection()?.selectAllChildren(pre)
     expect(copying(pre).text).toBe(long)
   })

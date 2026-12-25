@@ -25,6 +25,7 @@ import { makeLiveStore } from "../live.ts"
 import { type OpeningStore, SETTLED } from "../opening.ts"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
+import { marksIn, partIn, saysItIsCut } from "../test-utils/parts.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { secondClickArrives } from "../test-utils/secondClick.ts"
 import { quickTimers, realTimers } from "../test-utils/quickTimers.ts"
@@ -34,6 +35,7 @@ afterAll(uninstall)
 const { FilesSplit } = await import("./filesPanel.tsx")
 const { FilesRevealContext } = await import("./reveal.ts")
 const { FilesButton } = await import("./filesButton.tsx")
+const { RunbookColumn } = await import("../runbookColumn.tsx")
 const { makeStore } = await import("../store.ts")
 const { pathCopying } = await import("../system/pathCopying.ts")
 const { ColourerContext, makeWindowColourer } = await import("./syntax.tsx")
@@ -164,9 +166,7 @@ const shown = async (given: Main = {}) => {
             <FilesButton commands={commands} />
             <OpeningContext value={given.opening ?? SETTLED}>
               <FilesSplit engine={engine} session={SESSION} document={OPENED}>
-                <div className="runbook-column">
-                  <main className="app-main">The runbook{given.runbook}</main>
-                </div>
+                <RunbookColumn findWords={makeStore("")}>The runbook{given.runbook}</RunbookColumn>
               </FilesSplit>
             </OpeningContext>
           </WindowCommandsContext>
@@ -174,7 +174,7 @@ const shown = async (given: Main = {}) => {
       </FollowingContext>
     </PathCopyingContext>,
   )
-  const split = container.querySelector<HTMLElement>(".files-split")
+  const split = partIn(container, "files-split")
   if (split === null) throw new Error("no split")
   const changes = () =>
     main.asked.flatMap(({ tag, payload }) =>
@@ -189,8 +189,8 @@ const shown = async (given: Main = {}) => {
 }
 
 const headerButton = () => {
-  const button = document.querySelector<HTMLElement>(".header-files")
-  if (button === null) throw new Error("no Files button")
+  const button = screen.queryByText("Files", { selector: "button > span" })?.closest("button")
+  if (!button) throw new Error("no Files button")
   return button
 }
 const hideIcon = () =>
@@ -198,6 +198,8 @@ const hideIcon = () =>
     name: "Hide files",
   })
 const APPEAR = "No files. Files that steps make, and repositories they clone, show here."
+
+const fileText = (path: string) => partIn(screen.getByTestId(`code-file-${path}`), "files-text")
 
 const tree = () => screen.getByRole("tree", { name: "Generated files" })
 const items = () =>
@@ -214,7 +216,7 @@ describe("the Files panel", () => {
     const show = headerButton()
     expect(show.getAttribute("aria-label")).toBe("Show files")
     expect([...(show.querySelector("svg")?.classList ?? [])]).toContain("lucide-panel-right")
-    expect(show.querySelector(".header-files-badge")).toBeNull()
+    expect(show.querySelector("span + span")).toBeNull()
     await userEvent.click(show)
     expect(split.dataset.files).toBe("shown")
     expect(show.getAttribute("aria-label")).toBe("Hide files")
@@ -272,8 +274,9 @@ describe("the Files panel", () => {
       "lucide-file-code",
     ])
     const copy = within(card).getByRole("button", { name: "Copy full path" })
-    expect(copy.parentElement).toBe(fold.parentElement)
-    expect(copy.parentElement?.classList.contains("files-card-name")).toBe(true)
+    expect(copy.previousElementSibling).toBe(fold)
+    expect(copy.parentElement?.children).toHaveLength(2)
+    expect(copy.parentElement?.parentElement).toBe(card.querySelector("header"))
     await userEvent.click(copy)
     expect(written).toEqual([`${FOLDER}/README.md`])
     expect(card.querySelector("header")?.textContent).toContain("3 lines")
@@ -299,10 +302,8 @@ describe("the Files panel", () => {
       },
     })
     const card = await screen.findByTestId("code-file-a.txt")
-    expect(
-      Array.from(card.querySelectorAll("mark.next-run-invisible"), (mark) => mark.textContent),
-    ).toEqual(["U+202E", "U+200B"])
-    expect(card.querySelector(".files-text")?.textContent).toBe("echo U+202EhiU+200B\n")
+    expect(marksIn(card).map((mark) => mark.textContent)).toEqual(["U+202E", "U+200B"])
+    expect(partIn(card, "files-text")?.textContent).toBe("echo U+202EhiU+200B\n")
     expect(screen.getByTestId("code-file-b.sh").textContent).toContain(
       "Can't show this file: No such file: b[U+202E].sh",
     )
@@ -317,11 +318,11 @@ describe("the Files panel", () => {
     const card = await screen.findByTestId(`code-file-${markedOneLine(odd)}`, {
       normalizer: (id) => id,
     })
-    const path = card.querySelector(".files-card-path")
+    const path = partIn(card, "files-card-path")
     const item = within(tree()).getAllByRole("treeitem")[1]
     const name = item?.querySelector(":scope > span")
     expect([
-      [path?.textContent, path?.querySelectorAll("mark.next-run-invisible").length],
+      [path?.textContent, marksIn(path).length],
       [name?.textContent, item?.getAttribute("aria-label")],
     ]).toEqual([
       ["inU+202EfraU+200BxU+0009yU+000Az.sh", 4],
@@ -338,11 +339,8 @@ describe("the Files panel", () => {
     })
     const longItem = within(tree()).getAllByRole("treeitem")[0]
     expect(
-      [longCard.querySelector(".files-card-path"), longItem?.querySelector(":scope > span")].map(
-        (drawn) => [
-          drawn?.querySelectorAll("mark.next-run-invisible").length,
-          drawn?.querySelector(".next-run-cut") !== null,
-        ],
+      [partIn(longCard, "files-card-path"), longItem?.querySelector(":scope > span")].map(
+        (drawn) => [marksIn(drawn).length, saysItIsCut(drawn)],
       ),
     ).toEqual([
       [MAX_MARKS, true],
@@ -729,7 +727,7 @@ describe("the Files panel's repository", () => {
     await waitFor(() =>
       expect(
         Array.from(
-          screen.getByTestId("code-file-main.tf").querySelectorAll(".files-text .token.string"),
+          screen.getByTestId("code-file-main.tf").querySelectorAll("pre .token.string"),
           (token) => token.textContent,
         ),
       ).toEqual(['"us-east-1"']),
@@ -972,11 +970,11 @@ const reviewing = () => ({
 
 const marks = (card: HTMLElement) => ({
   changed: Array.from(
-    card.querySelectorAll<HTMLElement>(".files-line-mark[data-changed]"),
+    card.querySelectorAll<HTMLElement>("pre [data-changed]"),
     (mark) => mark.dataset.changed,
   ),
   removedBefore: Array.from(
-    card.querySelectorAll<HTMLElement>(".files-line-mark[data-removed-before]"),
+    card.querySelectorAll<HTMLElement>("pre [data-removed-before]"),
     (mark) => mark.dataset.removedBefore,
   ),
 })
@@ -1227,7 +1225,7 @@ describe("the Files panel as the generated folder is read again", () => {
     const picked = screen.getByRole("treeitem", { name: "app.yaml" })
     await userEvent.click(picked)
     picked.focus()
-    const panel = split.querySelector<HTMLElement>(".files-panel")!
+    const panel = within(split).getByRole("complementary", { name: "Files" })
     panel.scrollTop = 40
     await act(() => Effect.runPromise(Effect.sleep("20 millis")))
     const changed: MutationRecord[] = []
@@ -1256,9 +1254,9 @@ describe("the Files panel as the generated folder is read again", () => {
     await userEvent.click(screen.getByRole("treeitem", { name: "static.txt" }))
     const focused = screen.getByRole("treeitem", { name: "app.yaml" })
     focused.focus()
-    const panel = split.querySelector<HTMLElement>(".files-panel")!
+    const panel = within(split).getByRole("complementary", { name: "Files" })
     panel.scrollTop = 40
-    const readme = screen.getByTestId("code-file-README.md").querySelector(".files-text")!
+    const readme = fileText("README.md")!
     getSelection()?.selectAllChildren(readme)
     const selected = getSelection()?.toString()
     expect(selected).toContain("This line stays the same.")
@@ -1269,12 +1267,10 @@ describe("the Files panel as the generated folder is read again", () => {
     }
     await readAgain(live, reads)
     expect(items()).toEqual(["config@1", "app.yaml@2", "README.md@1"])
-    expect(
-      screen.getByTestId("code-file-config/app.yaml").querySelector(".files-text")?.textContent,
-    ).toBe("name: beta\n")
+    expect(fileText("config/app.yaml")?.textContent).toBe("name: beta\n")
     expect(document.activeElement).toBe(focused)
     expect(panel.scrollTop).toBe(40)
-    expect(screen.getByTestId("code-file-README.md").querySelector(".files-text")).toBe(readme)
+    expect(fileText("README.md")).toBe(readme)
     expect(getSelection()?.toString()).toBe(selected)
 
     await userEvent.click(focused)
@@ -1417,7 +1413,7 @@ describe("the generated files' review marks", () => {
       "README.mdAddedMark as reviewed1 line",
     )
     expect(card("config/app.yaml").dataset.change).toBe("Modified")
-    expect(card("config/app.yaml").querySelector(".files-card-summary")?.textContent).toBe(
+    expect(card("config/app.yaml").querySelector("header [data-change]")?.textContent).toBe(
       "Modified +1 -2",
     )
     expect(card("config/static.txt").dataset.change).toBeUndefined()
@@ -1488,11 +1484,11 @@ describe("the generated files' review marks", () => {
     })
     const button = await screen.findByRole("button", { name: "Generated files 3" })
     expect(button.getAttribute("aria-description")).toBe("Some files aren't reviewed")
-    expect(button.querySelector(".files-dot")).not.toBeNull()
+    expect(within(button).queryByTitle("Some files aren't reviewed")).not.toBeNull()
     await userEvent.click(button)
     await userEvent.click(screen.getByRole("button", { name: "Mark all as reviewed" }))
     expect(button.getAttribute("aria-description")).toBeNull()
-    expect(button.querySelector(".files-dot")).toBeNull()
+    expect(within(button).queryByTitle("Some files aren't reviewed")).toBeNull()
   })
 
   it("brings a modified file's first change into view as it is picked, and an added file's card", async () => {
@@ -1625,9 +1621,10 @@ describe("scrolling down past the generated files' marks", () => {
       },
     })
     await screen.findByText("2 not reviewed")
-    const panel = screen
-      .getByRole("complementary", { name: "Files" })
-      .querySelector<HTMLElement>(".files-viewer-scroll")
+    const panel = partIn(
+      screen.getByRole("complementary", { name: "Files" }),
+      "files-viewer-scroll",
+    )
     if (panel === null) throw new Error("the Files panel drew no viewer to scroll")
     // jsdom lays nothing out: the viewer's top is at 100, and each element ends where `ends` says.
     Object.defineProperty(panel, "scrollTop", { value: 0, writable: true, configurable: true })
@@ -1655,7 +1652,7 @@ describe("scrolling down past the generated files' marks", () => {
       "generated-file-config/app.yaml": 800,
       "generated-file-config/static.txt": 900,
     })
-    expect(panel.querySelector(".files-review-room") === null).toBe(false)
+    expect(partIn(panel, "files-review-room") === null).toBe(false)
 
     await scrollTo(400, { byWheel: false })
     await scrollTo(250, { byWheel: false })
@@ -1669,7 +1666,7 @@ describe("scrolling down past the generated files' marks", () => {
     expect(reviews().at(-1)).toEqual([{ path: "config/app.yaml", hash: hashOf("b") }])
     // Not an element: printing one hangs bun's diff.
     await waitFor(() => expect(screen.queryByText(/^\d+ changed$/) === null).toBe(true))
-    expect(panel.querySelector(".files-review-room") === null).toBe(true)
+    expect(partIn(panel, "files-review-room") === null).toBe(true)
     expect(reviews()).toHaveLength(2)
   })
 
@@ -1709,7 +1706,7 @@ describe("scrolling down past the generated files' marks", () => {
 /** jsdom lays nothing out and has no pointer capture: this gives the split widths and the divider capture. */
 const laidOut = async (given: Main = {}, pane = 637, width = 1280) => {
   const split = await shown(given)
-  const runbook = split.split.querySelector<HTMLElement>(".runbook-column")
+  const runbook = split.split.querySelector("main")?.parentElement ?? null
   const divider = screen.getByRole("separator", { name: "Resize the runbook" })
   if (runbook === null) throw new Error("no pane")
   runbook.getBoundingClientRect = () => {
@@ -2056,13 +2053,12 @@ describe("a card's syntax colours", () => {
   const hclOf = (length: number) => HCL.repeat(Math.ceil(length / HCL.length)).slice(0, length)
   const colours = () =>
     waitFor(
-      () =>
-        expect(document.querySelectorAll('.files-text[data-colour="colouring"]')).toHaveLength(0),
+      () => expect(document.querySelectorAll('pre [data-colour="colouring"]')).toHaveLength(0),
       { timeout: 5000 },
     )
   const tokens = (path: string, kind = "token") =>
     Array.from(
-      screen.getByTestId(`code-file-${path}`).querySelectorAll(`.files-text .token.${kind}`),
+      screen.getByTestId(`code-file-${path}`).querySelectorAll(`pre .token.${kind}`),
       (token) => token.textContent,
     )
 
@@ -2087,7 +2083,7 @@ describe("a card's syntax colours", () => {
     const code = screen.getByTestId("code-file-live/terragrunt.hcl").querySelector("code")
     expect(code?.dataset.numbers?.split("\n")).toHaveLength(10)
     expect(code?.textContent).toBe(HCL)
-    const shownText = code?.querySelector(".files-text")
+    const shownText = fileText("live/terragrunt.hcl")
     expect(
       Array.from(shownText?.querySelectorAll("*") ?? [], (element) => element.className).filter(
         (name) => !name.startsWith("token "),
@@ -2140,10 +2136,10 @@ describe("a card's syntax colours", () => {
   })
 
   const drawnTokens = (path: string) =>
-    Array.from(
-      screen.getByTestId(`code-file-${path}`).querySelectorAll(".files-text .token"),
-      (token) => [token.className, token.textContent],
-    )
+    Array.from(screen.getByTestId(`code-file-${path}`).querySelectorAll("pre .token"), (token) => [
+      token.className,
+      token.textContent,
+    ])
 
   it("colours .tofu as HCL, and .bash, .zsh and .fish as shell, each token as that grammar gives it", async () => {
     const hcl = [
@@ -2225,7 +2221,7 @@ describe("a card's syntax colours", () => {
     await screen.findByTestId("code-file-notes.txt")
     await colours()
     for (const [path, body] of Object.entries(plain)) {
-      const shownText = screen.getByTestId(`code-file-${path}`).querySelector(".files-text")
+      const shownText = fileText(path)
       expect([path, shownText?.childNodes.length, shownText?.textContent]).toEqual([path, 1, body])
     }
   })
@@ -2370,9 +2366,7 @@ describe("a card's syntax colours", () => {
     await screen.findByTestId("code-file-big.tf")
     await colours()
     expect(tokens("big.tf")).toEqual([])
-    expect(screen.getByTestId("code-file-big.tf").querySelector(".files-text")?.textContent).toBe(
-      big,
-    )
+    expect(fileText("big.tf")?.textContent).toBe(big)
   })
 
   it("draws each hidden character in a coloured text as a mark that says where it is in the file, and keeps the colours around it", async () => {
@@ -2385,8 +2379,8 @@ describe("a card's syntax colours", () => {
     await screen.findByTestId("code-file-hidden.tf")
     await colours()
     const card = screen.getByTestId("code-file-hidden.tf")
-    expect(card.querySelector('.files-text[data-colour="coloured"]')).not.toBeNull()
-    const drawnMarks = Array.from(card.querySelectorAll("mark.next-run-invisible"))
+    expect(fileText("hidden.tf")?.dataset.colour).toBe("coloured")
+    const drawnMarks = marksIn(card)
     expect(drawnMarks.map((mark) => mark.textContent)).toEqual([
       "U+200B",
       "U+202E",
@@ -2402,7 +2396,7 @@ describe("a card's syntax colours", () => {
     expect(tokens("hidden.tf", "string").join("")).toBe('"ab"')
     expect(tokens("hidden.tf", "comment").join("")).toBe("# note")
     expect(tokens("hidden.tf", "number")).toEqual(["3"])
-    expect(card.querySelector(".files-text")?.textContent).toBe(
+    expect(fileText("hidden.tf")?.textContent).toBe(
       'name =U+200B "aU+202Eb" # noteU+200B ×2\nnum = 3U+2066\n',
     )
     expect(document.body.innerHTML).not.toMatch(/[\u200B\u202E\u2066]/u)
@@ -2565,7 +2559,7 @@ describe("colouring a card off the window's thread", () => {
   }
 
   const shownText = (path: string) => {
-    const found = screen.getByTestId(`code-file-${path}`).querySelector<HTMLElement>(".files-text")
+    const found = fileText(path)
     if (found === null) throw new Error(`no text in ${path}'s card`)
     return found
   }
@@ -2819,7 +2813,7 @@ describe("copying from the Files panel", () => {
   })
 
   it("draws a file's path as one text, read left to right and whole in its tooltip, to be cut at its start", async () => {
-    const path = (await generatedCard()).querySelector(".files-card-path")
+    const path = partIn(await generatedCard(), "files-card-path")
     expect(path?.classList.contains("files-card-cut")).toBe(true)
     expect(path?.getAttribute("title")).toBe(LISTED)
     const drawn = path?.querySelector(":scope > bdi[dir=ltr]")
@@ -2829,7 +2823,7 @@ describe("copying from the Files panel", () => {
 
   it("keeps each name of a right-to-left path in its own place, the text itself in the path's order", async () => {
     const hebrew = "\u05D0/\u05D1/c.txt"
-    const path = (await generatedCard(hebrew)).querySelector(".files-card-path")
+    const path = partIn(await generatedCard(hebrew), "files-card-path")
     expect(path?.textContent).toBe(hebrew)
     expect(Array.from(path?.querySelectorAll("bdi bdi") ?? [], (name) => name.textContent)).toEqual(
       ["\u05D0", "\u05D1", "c.txt"],
@@ -2849,7 +2843,7 @@ describe("a folder the Files panel draws", () => {
     const written = installClipboard()
     const { split } = await shown({ generated: { folder: ODD, files: TEMPLATE } })
     await screen.findByText("3 files generated")
-    const path = split.querySelector<HTMLElement>(".files-path")
+    const path = partIn(split, "files-path")
     if (path === null) throw new Error("no folder")
     const name = path.querySelector("span[title]")
     expect([name?.getAttribute("title"), name?.textContent]).toEqual([
@@ -2874,17 +2868,18 @@ describe("a folder the Files panel draws", () => {
       info: () => ({ folder: ODD, ref: "re\u202Elease", refType: "branch" }),
     })
     const section = await screen.findByTestId("filetree-repository")
-    await waitFor(() => expect(section.querySelector(".files-checkout-ref")).not.toBeNull())
-    const folder = section.querySelector(".files-path span[title]")
+    const branch = await within(section).findByRole("img", { name: "Branch" })
+    const checkout = partIn(section, "files-checkout")
+    const folder = partIn(section, "files-path")?.querySelector("span[title]")
     expect([
-      section.querySelector(".files-checkout-name")?.textContent,
-      section.querySelector(".files-checkout-ref")?.textContent,
+      checkout?.querySelector("span")?.textContent,
+      branch.parentElement?.textContent,
       folder?.textContent,
       folder?.getAttribute("title"),
     ]).toEqual([DRAWN, "reU+202Elease", `./${DRAWN}`, MARKED])
     expect(within(section).getByRole("button", { name: "Copy folder path" })).toBeDefined()
-    expect(hiddenIn(section.querySelector(".files-checkout")?.innerHTML)).toEqual([])
-    expect(hiddenIn(section.querySelector(".files-path")?.innerHTML)).toEqual([])
+    expect(hiddenIn(checkout?.innerHTML)).toEqual([])
+    expect(hiddenIn(partIn(section, "files-path")?.innerHTML)).toEqual([])
   })
 
   it("marks them in the name of a repository linked to its web page", async () => {
@@ -2900,14 +2895,10 @@ describe("a folder the Files panel draws", () => {
       }),
     })
     const section = await screen.findByTestId("filetree-repository")
-    await waitFor(() => expect(section.querySelector("a.files-checkout-name")).not.toBeNull())
-    const link = section.querySelector("a.files-checkout-name")
-    expect([link?.textContent, link?.querySelectorAll("mark.next-run-invisible").length]).toEqual([
-      "acU+202Eme/inU+001B[31mfra",
-      2,
-    ])
-    expect(hiddenIn(link?.textContent)).toEqual([])
-    expect(link?.getAttribute("href")).toBe("https://git.example.com/ac%E2%80%AEme/in%1B[31mfra")
+    const link = await within(section).findByRole("link")
+    expect([link.textContent, marksIn(link).length]).toEqual(["acU+202Eme/inU+001B[31mfra", 2])
+    expect(hiddenIn(link.textContent ?? undefined)).toEqual([])
+    expect(link.getAttribute("href")).toBe("https://git.example.com/ac%E2%80%AEme/in%1B[31mfra")
   })
 
   it("marks them in the dropdown of a session's repositories", async () => {
@@ -3547,7 +3538,7 @@ describe("what the person used last in the runbook, as the Files panel comes and
   let wide = true
   const widthFollowers = new Set<() => void>()
 
-  const split = () => document.querySelector<HTMLElement>(".files-split")!
+  const split = () => screen.getByTestId("files-split")
   const files = () => split().dataset.files as "shown" | "hidden"
   // The narrower column wraps the text above a thing into more lines, so it stands a fifth lower.
   const down = (element: Element) =>
@@ -3559,8 +3550,8 @@ describe("what the person used last in the runbook, as the Files panel comes and
     wide = true
     prototype.getBoundingClientRect = function (this: Element) {
       measured++
-      if (this.matches(".app-main")) return DOMRect.fromRect({ y: VIEW_TOP, height: VIEW_HEIGHT })
-      if (this.matches(".page-bar")) return DOMRect.fromRect({ y: VIEW_TOP, height: BAR_HEIGHT })
+      if (this.matches("main")) return DOMRect.fromRect({ y: VIEW_TOP, height: VIEW_HEIGHT })
+      if (this.matches("nav")) return DOMRect.fromRect({ y: VIEW_TOP, height: BAR_HEIGHT })
       const tall = Number(this.getAttribute("data-tall") ?? 20)
       return DOMRect.fromRect({ y: VIEW_TOP + down(this) - scrollTop, height: tall })
     }
@@ -3591,7 +3582,7 @@ describe("what the person used last in the runbook, as the Files panel comes and
 
   const opened = async (given: Main = {}, steps = 1, content = laidOutRunbook(steps)) => {
     const panel = await shown(Object.assign(given, { runbook: content }))
-    const runbook = panel.split.querySelector<HTMLElement>(".app-main")!
+    const runbook = panel.split.querySelector("main")!
     Object.defineProperty(runbook, "scrollTop", {
       configurable: true,
       get: () => scrollTop,
@@ -3929,7 +3920,7 @@ describe("what the person used last in the runbook, as the Files panel comes and
         </>
       ),
     })
-    const runbook = panel.split.querySelector<HTMLElement>(".app-main")!
+    const runbook = panel.split.querySelector("main")!
     Object.defineProperty(runbook, "scrollTop", {
       configurable: true,
       get: () => scrollTop,
@@ -4358,7 +4349,7 @@ describe("the Files button's badge, and where it opens Files", () => {
   })
   const RENDERED = { _tag: "Rendered", version: V1 } as const
   const said = () => headerButton().getAttribute("aria-label")
-  const badge = () => headerButton().querySelector<HTMLElement>(".header-files-badge")
+  const badge = () => headerButton().querySelector<HTMLElement>("span + span")
   const drawn = () => [badge()?.textContent, badge()?.dataset.tone]
   const tab = (name: RegExp) =>
     within(screen.getByRole("complementary", { name: "Files" })).getByRole("button", { name })

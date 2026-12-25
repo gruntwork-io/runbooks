@@ -59,7 +59,7 @@ export function FolderPath({
   readonly text?: string
 }) {
   return (
-    <div className="files-path">
+    <div className="files-path" data-testid="files-path">
       <Folder aria-hidden />
       <span title={markedOneLine(folder)}>
         <ScriptText text={text ?? `${within}/${folder.split(/[\\/]/).at(-1) ?? ""}`} oneLine />

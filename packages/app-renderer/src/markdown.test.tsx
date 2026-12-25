@@ -676,7 +676,9 @@ describe("the walk", () => {
     ])
     expect(shown).toContain("&lt;Example&gt;")
     expect(shown).toContain('aria-description="setup">ID</button>')
-    expect(shown).toContain('<span class="block-title">Literal title</span>')
+    expect(shown).toContain(
+      '<span class="block-title" data-testid="block-title">Literal title</span>',
+    )
     expect(shown).toContain("No substitutions here")
     expect(shown).toContain('<div class="block-body"><p>Runs the setup.</p></div>')
   })

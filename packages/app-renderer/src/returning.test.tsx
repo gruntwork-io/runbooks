@@ -18,11 +18,12 @@ import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { partIn } from "./test-utils/parts.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen } = await import("@testing-library/react")
+const { act, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext, OpeningContext } = await import("./following.ts")
 const { makeOpening, SETTLED } = await import("./opening.ts")
@@ -116,6 +117,7 @@ const THREE = documentOf(...intro, chapterOne, chapterTwo, chapterThree, ...afte
 
 const SCROLLER = 100
 const BAR = 40
+const CHAPTER_BAR = 'nav[aria-label="Parts"]'
 const CHAPTER = 300
 const offsets = new Map<string, number>()
 let covered = false
@@ -152,7 +154,8 @@ const moveTo = (top: number) => {
 const offsetOf = (element: Element): number =>
   element.hasAttribute("data-runbook-page") ? CHAPTER : (offsets.get(element.id) ?? 0)
 // In a low window, a held reload's notice is in the page and pushes what is under it down.
-const pushed = () => (pane.querySelector(".reload-held") === null ? 0 : 200)
+const HELD_NOTICE = '[data-notice="file"]'
+const pushed = () => (pane.querySelector(HELD_NOTICE) === null ? 0 : 200)
 const topOf = (element: Element) => SCROLLER + offsetOf(element) + pushed() + rewrapped - scrollTop
 
 const resized = new Set<() => void>()
@@ -183,14 +186,14 @@ Object.assign(prototype, {
   getBoundingClientRect(this: Element) {
     if (this === pane) return DOMRect.fromRect({ y: SCROLLER, height: scrollable() })
     if (covered) return DOMRect.fromRect({})
-    if (this.matches(".trust, .reload-held"))
+    if (this.matches(`[aria-label="Trust this runbook"], ${HELD_NOTICE}`))
       return DOMRect.fromRect({ y: SCROLLER - scrollTop, height: 200 })
-    if (this.matches(".page-bar")) return DOMRect.fromRect({ y: SCROLLER, height: BAR })
+    if (this.matches(CHAPTER_BAR)) return DOMRect.fromRect({ y: SCROLLER, height: BAR })
     return DOMRect.fromRect({ y: topOf(this), height: 20 })
   },
   scrollIntoView(this: Element) {
     // The window's scroll padding, which a runbook with a chapter bar has.
-    moveTo(offsetOf(this) - (pane.querySelector(".page-bar") === null ? 0 : BAR + 8))
+    moveTo(offsetOf(this) - (pane.querySelector(CHAPTER_BAR) === null ? 0 : BAR + 8))
   },
   checkVisibility(this: Element) {
     if (covered || !this.isConnected) return false
@@ -319,8 +322,7 @@ function reload(opening: Opening = {}) {
   return { place, change: open({ ...opening, place }) }
 }
 
-const chapter = () =>
-  globalThis.document.querySelector(".page-position")?.textContent?.split(" of ")[0]
+const chapter = () => screen.queryByText(/^Part \d+ of \d+$/)?.textContent?.split(" of ")[0]
 const focused = () => {
   const active = globalThis.document.activeElement
   if (active === null || active === globalThis.document.body) return undefined
@@ -721,7 +723,7 @@ describe("a notice about the reload comes first", () => {
       trust: untrusted,
     })
     returned()
-    expect(pane.querySelector(".trust")).not.toBeNull()
+    expect(screen.getByRole("region", { name: "Trust this runbook" })).toBeDefined()
     expect(heard).toEqual(["Make sure you trust this runbook"])
     unhear()
   })
@@ -820,7 +822,7 @@ describe("a notice about the reload comes first", () => {
   it("keeps the place through a click that goes nowhere, and a look-alike notice in the runbook", async () => {
     const change = open({ place, live: { trust: untrusted } })
     await userEvent.setup().click(screen.getByRole("heading", { name: "Welcome" }))
-    pane.querySelector(".runbook-body")!.insertAdjacentHTML("beforeend", '<p class="trust"></p>')
+    inRunbook().insertAdjacentHTML("beforeend", '<p class="trust"></p>')
     change({ trust: trusted })
     returned()
   })
@@ -845,7 +847,7 @@ const press = (init: KeyboardEventInit) =>
 const wheel = () => pane.dispatchEvent(new window.Event("wheel"))
 const pointer = (on: Element) =>
   on.dispatchEvent(new window.Event("pointerdown", { bubbles: true }))
-const inRunbook = () => pane.querySelector(".runbook-body")!
+const inRunbook = () => partIn(pane, "runbook-body")!
 
 describe("moving on one's own after the runbook is redrawn", () => {
   const redrawn = () => {
@@ -1198,7 +1200,9 @@ describe("after you trust", () => {
   const notTrusted: Partial<Live> = { trust: untrusted, blocks: waits() }
   const button = () => screen.getByRole("button", { name: "I trust this runbook" })
   const linkOf = (id: string) =>
-    globalThis.document.querySelector<HTMLButtonElement>(`#runbook-block-${id} .trust-link`)!
+    within(globalThis.document.getElementById(`runbook-block-${id}`)!).getByRole("button", {
+      name: "Go to the trust notice",
+    })
 
   // The link's landing on the notice scrolls to it.
   const toNotice = async (id: string) => {
@@ -1318,8 +1322,10 @@ describe("after you trust", () => {
     button().focus()
     await trustNow(change)
     expect(scrollTop).toBe(0)
-    expect(globalThis.document.activeElement?.className).toBe("trust-after")
-    expect(globalThis.document.activeElement?.nextElementSibling?.className).toBe("runbook-body")
+    expect(globalThis.document.activeElement).toBe(partIn(pane, "trust-after"))
+    expect(globalThis.document.activeElement?.nextElementSibling?.getAttribute("data-testid")).toBe(
+      "runbook-body",
+    )
     expect(said).toEqual(["Runbook trusted"])
     expect(landed).toEqual([])
   })
@@ -1377,7 +1383,7 @@ describe("after you trust", () => {
     open()
     expect(said).toEqual([])
     expect(landed).toEqual([])
-    expect(pane.querySelector(".trust-after")).toBeNull()
+    expect(partIn(pane, "trust-after")).toBeNull()
   })
 })
 

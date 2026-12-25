@@ -134,7 +134,11 @@ export function Runbook({
             {`This window can't show ${hidden === 1 ? "1 part" : `${hidden} parts`} of the runbook yet, so it shows their text: ${unknown.map(([label, count]) => `${label} (${count})`).join(", ")}.`}
           </p>
         )}
-        <div className="runbook-body" style={{ display: "flow-root", overflowY: "clip" }}>
+        <div
+          className="runbook-body"
+          data-testid="runbook-body"
+          style={{ display: "flow-root", overflowY: "clip" }}
+        >
           <div style={{ transform: "translate(0)" }}>
             <TrustAsked document={document}>
               <PlacesContext value={places}>

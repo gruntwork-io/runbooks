@@ -262,6 +262,7 @@ export function usePages(
       <PageBar entries={entries} current={current} goTo={goTo} />
       <div
         className="page-start"
+        data-testid="page-start"
         tabIndex={-1}
         role="group"
         aria-label={placeOf(entries, current)}

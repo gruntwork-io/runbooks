@@ -190,7 +190,11 @@ function PendingGroupView({
         </div>
       )}
       <div className="pending-status-row">
-        <p className="pending-status" data-tone={status.heldOnly ? "held" : undefined}>
+        <p
+          className="pending-status"
+          data-testid="pending-status"
+          data-tone={status.heldOnly ? "held" : undefined}
+        >
           <b>{status.count}</b>
           {status.rest === undefined ? null : (
             <>
@@ -387,8 +391,14 @@ function NextFileEntry({
       data-testid={entryId(block, shown)}
     >
       <div className="pending-file-row">
-        <span className="pending-file-path">{markedOneLine(shown)}</span>
-        {note === undefined ? null : <span className="pending-file-note">{note}</span>}
+        <span className="pending-file-path" data-testid="pending-file-path">
+          {markedOneLine(shown)}
+        </span>
+        {note === undefined ? null : (
+          <span className="pending-file-note" data-testid="pending-file-note">
+            {note}
+          </span>
+        )}
         <span className="pending-file-actions">
           {treatment === "held" ? (
             <Button

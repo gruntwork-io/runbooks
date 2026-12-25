@@ -218,7 +218,7 @@ const pages = () => [...globalThis.document.querySelectorAll("[data-runbook-page
 
 const hidden = () => pages().map((each) => each.hasAttribute("hidden"))
 
-const start = () => globalThis.document.querySelector<HTMLElement>(".page-start")
+const start = () => screen.queryByTestId("page-start")
 
 const inFocus = () => globalThis.document.activeElement
 
@@ -231,7 +231,7 @@ const settled = () =>
   )
 
 const bar = () => screen.getByRole("navigation", { name: "Parts" })
-const position = () => bar().querySelector(".page-position")?.textContent
+const position = () => bar().querySelector("p")?.textContent
 
 const pageLink = (name: RegExp) =>
   within(screen.getByRole("navigation", { name: "Previous and next part" })).getByRole("button", {
@@ -243,7 +243,7 @@ const chapterRows = () =>
     .getAllByRole("button")
     .filter((item) => item.dataset["key"] !== undefined && item.dataset["kind"] !== "step")
 
-const ticked = (item: Element | undefined) => item?.querySelector(".contents-tick") != null
+const ticked = (item: Element | undefined) => item?.querySelector("[data-done] > svg") != null
 
 async function scrolls(during: () => Promise<void> | void) {
   const asked: Array<readonly [string, unknown]> = []
@@ -297,14 +297,24 @@ describe("a runbook's pages", () => {
     const live = page()
     const trust = Schema.decodeUnknownSync(TrustState)({ trusted: false, hash: THREE.hash })
     const article = bar().closest("article")
-    const first = (count: number) =>
-      [...article!.children].slice(0, count).map((each) => each.classList[0])
+    const places = (...parts: ReadonlyArray<HTMLElement | null>) =>
+      parts.map((wanted) => [...article!.children].findIndex((each) => each.contains(wanted)))
     act(() => live.set({ ...live.get(), trust }))
-    expect(first(4)).toEqual(["page-bar", "page-start", "trust", "issues"])
+    expect(
+      places(
+        bar(),
+        start(),
+        screen.getByRole("region", { name: "Trust this runbook" }),
+        screen.getByText("This runbook has issues:"),
+      ),
+    ).toEqual([0, 1, 2, 3])
     act(() => live.set({ ...live.get(), ended: "The session has ended." }))
-    expect(first(3)).toEqual(["page-bar", "page-start", "ended"])
+    const ended = screen.getByText("The session has ended.")
+    expect(places(bar(), start(), ended)).toEqual([0, 1, 2])
     act(() => live.set({ ...live.get(), instructionMode: true }))
-    expect(first(4)).toEqual(["page-bar", "page-start", "ended", "instruction-mode"])
+    expect(places(bar(), start(), ended, screen.getByText(/instruction mode/i))).toEqual([
+      0, 1, 2, 3,
+    ])
   })
 
   it("names each page and where the focus goes by its place, and ‹ and › say where they go", async () => {
@@ -339,7 +349,7 @@ describe("a runbook's pages", () => {
   it("gives the bar's place its title as a tooltip only while it is cut", async () => {
     const user = userEvent.setup()
     page()
-    const place = bar().querySelector<HTMLElement>(".page-position")!
+    const place = bar().querySelector("p")!
     let needed = 300
     Object.defineProperties(place, {
       scrollWidth: { get: () => needed },
@@ -654,7 +664,7 @@ describe("a runbook's pages", () => {
       expect(scrolled).toEqual([["2", { block: "start" }, 0]])
       await press("Previous part: Part 2")
       await press("Previous part: One")
-      expect([scrolled, scrollTop, inFocus()]).toEqual([[], 0, start()])
+      expect([scrolled, scrollTop, inFocus() === start()]).toEqual([[], 0, true])
 
       pageTop = 240
       await press("Next part: Part 2")

@@ -37,7 +37,7 @@ const lowChanged = new Set<() => void>()
 const tall = (element: Element): number =>
   [...element.querySelectorAll<HTMLElement>("[data-tall]")].reduce(
     (sum, each) => sum + Number(each.dataset.tall),
-    element.querySelector(":scope > .find-bar") === null ? 0 : ROW,
+    element.querySelector(':scope > [role="search"]') === null ? 0 : ROW,
   )
 
 const above = (page: Element): number => {
@@ -64,8 +64,9 @@ beforeEach(() => {
     removeEventListener: (_: string, changed: () => void) => lowChanged.delete(changed),
   }))
   Element.prototype.getBoundingClientRect = function (this: Element) {
-    if (this.matches(".app-main")) return DOMRect.fromRect({ y: above(this) })
-    if (this.matches(".runbook-column-notice")) return DOMRect.fromRect({ height: tall(this) })
+    if (this.matches("main")) return DOMRect.fromRect({ y: above(this) })
+    if (this.firstElementChild?.matches('[data-testid="notice"]'))
+      return DOMRect.fromRect({ height: tall(this) })
     return DOMRect.fromRect()
   }
 })
@@ -151,13 +152,17 @@ const openFind = () =>
 const field = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
 const closeFind = () => fireEvent.keyDown(field(), { key: "Escape" })
 const inColumn = (page: HTMLElement) =>
-  [...page.parentElement!.children].map((child) => child.className)
+  [...page.parentElement!.children].map((child) => {
+    if (child === page) return "page"
+    if (child.contains(screen.getByRole("search"))) return "find"
+    return child.contains(screen.getByTestId("notice")) ? "notice" : child.outerHTML
+  })
 
 describe("the place above the page", () => {
   it("has a notice above the page, and Find's row between the two", async () => {
     const { page } = setUp(40)
     await openFind()
-    expect(inColumn(page())).toEqual(["runbook-column-notice", "runbook-column-find", "app-main"])
+    expect(inColumn(page())).toEqual(["notice", "find", "page"])
     expect(page().parentElement!.firstElementChild!.textContent).toBe("A notice")
     expect(page().textContent).toBe("alpha one")
   })
@@ -166,12 +171,12 @@ describe("the place above the page", () => {
     low = true
     const { page } = setUp(40)
     await openFind()
-    expect(inColumn(page())).toEqual(["runbook-column-find", "app-main"])
+    expect(inColumn(page())).toEqual(["find", "page"])
     expect(page().firstElementChild!.textContent).toBe("A notice")
 
     low = false
     act(() => lowChanged.forEach((changed) => changed()))
-    expect(inColumn(page())[0]).toBe("runbook-column-notice")
+    expect(inColumn(page())[0]).toBe("notice")
     expect(page().textContent).toBe("alpha one")
   })
 })

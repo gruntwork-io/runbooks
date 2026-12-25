@@ -22,6 +22,7 @@ import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
+import { partIn, unstyled } from "./test-utils/parts.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
@@ -154,16 +155,13 @@ const pageOf = (
 
 const page = (...args: Parameters<typeof pageOf>) => renderToStaticMarkup(pageOf(...args))
 
-const diffOf = (markup: string) =>
-  (
-    /data-testid="script-change-diff">(.*?)<\/div><div class="script-change-actions">/s.exec(
-      markup,
-    )?.[1] ?? ""
-  )
-    .replaceAll(/<[^>]+>/g, "")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&#x27;", "'")
+const diffIn = (markup: string) => {
+  const box = document.createElement("div")
+  box.innerHTML = markup
+  return partIn(box, "script-change-diff")
+}
+
+const diffOf = (markup: string) => diffIn(markup)?.textContent ?? ""
 
 describe("a block's Script changed notice", () => {
   it("asks the engine to reload the block's files at the hash it shows when the person clicks Reload script", async () => {
@@ -294,9 +292,6 @@ describe("a block's Script changed notice", () => {
   })
 })
 
-const actionsOf = (markup: string) =>
-  /<div class="script-change-actions">.*?<\/section>/s.exec(markup)?.[0] ?? ""
-
 const reload = (disabled: boolean) =>
   renderToStaticMarkup(
     <button
@@ -308,14 +303,23 @@ const reload = (disabled: boolean) =>
       Reload script
     </button>,
   )
-const BUTTON = reload(false)
-const OFF = reload(true)
+const BUTTON = "[Reload script]"
+const OFF = "[Reload script, disabled]"
+
+const actionsOf = (markup: string) => {
+  const drawn = markup.replace(reload(false), BUTTON).replace(reload(true), OFF)
+  const after: string[] = []
+  let next = diffIn(drawn)?.nextElementSibling
+  while (next) {
+    after.push(next.outerHTML)
+    next = next.nextElementSibling
+  }
+  return unstyled(after.join(""))
+}
 
 describe("the notice's Reload script button", () => {
   it("offers to reload the files the block shows, and says nothing else", () => {
-    expect(actionsOf(page({ files: [MODIFIED] }))).toBe(
-      `<div class="script-change-actions">${BUTTON}</div></section>`,
-    )
+    expect(actionsOf(page({ files: [MODIFIED] }))).toBe(`<div>${BUTTON}</div>`)
   })
 
   it.each([
@@ -326,7 +330,7 @@ describe("the notice's Reload script button", () => {
     ],
   ] as const)("is off %s", (_, answer) => {
     expect(actionsOf(page({ files: [MODIFIED] }, placed(), { reloaded: { answer } }))).toBe(
-      `<div class="script-change-actions">${OFF}</div></section>`,
+      `<div>${OFF}</div>`,
     )
   })
 
@@ -336,8 +340,8 @@ describe("the notice's Reload script button", () => {
         page({ files: [MODIFIED] }, placed(), { reloaded: { answer: { _tag: "NotShown" } } }),
       ),
     ).toBe(
-      `<div class="script-change-actions">${BUTTON}</div>` +
-        '<p class="script-change-said">The files changed again. The newer change shows here once Runbooks reads it.</p></section>',
+      `<div>${BUTTON}</div>` +
+        "<p>The files changed again. The newer change shows here once Runbooks reads it.</p>",
     )
   })
 
@@ -349,9 +353,9 @@ describe("the notice's Reload script button", () => {
       }),
     )
     expect(shown).toBe(
-      `<div class="script-change-actions">${BUTTON}</div>` +
-        '<div class="script-change-said"><p>The script didn&#x27;t reload: nothing reloads while a block runs. Reload it once these stop:</p>' +
-        '<ul><li><a href="#runbook-block-deploy" class="block-link">deploy</a></li><li><code class="block-link">cleanup</code></li></ul></div></section>',
+      `<div>${BUTTON}</div>` +
+        "<div><p>The script didn't reload: nothing reloads while a block runs. Reload it once these stop:</p>" +
+        '<ul><li><a href="#runbook-block-deploy">deploy</a></li><li><code>cleanup</code></li></ul></div>',
     )
   })
 
@@ -368,7 +372,7 @@ describe("the notice's Reload script button", () => {
   const SECOND = nameTooLong(4, "The second name is too long.")
   const invalid = (errors: ReadonlyArray<unknown>) =>
     Schema.decodeUnknownSync(ReloadFilesResult)({ _tag: "Invalid", errors })
-  const SAID = "The script wasn&#x27;t reloaded, so this block still uses the old version."
+  const SAID = "The script wasn't reloaded, so this block still uses the old version."
   const listedAt = (line: number, name: string) =>
     `<li>vars/boilerplate.yml, line ${line}: The ${name} name is too long.</li>`
 
@@ -380,9 +384,9 @@ describe("the notice's Reload script button", () => {
     (_, errors, count, items) => {
       const answer = invalid(errors)
       expect(actionsOf(page({ files: [MODIFIED] }, placed(), { reloaded: { answer } }))).toBe(
-        `<div class="script-change-actions">${BUTTON}</div>` +
-          `<div class="script-change-said"><p>${SAID} The new one has ${count}:</p>` +
-          `<ul>${items.join("")}</ul></div></section>`,
+        `<div>${BUTTON}</div>` +
+          `<div><p>${SAID} The new one has ${count}:</p>` +
+          `<ul>${items.join("")}</ul></div>`,
       )
     },
   )
@@ -395,7 +399,7 @@ describe("the notice's Reload script button", () => {
           reloaded: { answer, hash: `sha256:${"5".repeat(64)}` },
         }),
       ),
-    ).toBe(`<div class="script-change-actions">${BUTTON}</div></section>`)
+    ).toBe(`<div>${BUTTON}</div>`)
   })
 
   it("says why nothing was reloaded when the ask failed", () => {
@@ -408,8 +412,8 @@ describe("the notice's Reload script button", () => {
         }),
       ),
     ).toBe(
-      `<div class="script-change-actions">${BUTTON}</div>` +
-        '<p class="script-change-said">This session is closed, so nothing was reloaded. Open it again with Switch Session.</p></section>',
+      `<div>${BUTTON}</div>` +
+        "<p>This session is closed, so nothing was reloaded. Open it again with Switch Session.</p>",
     )
   })
 
@@ -420,13 +424,13 @@ describe("the notice's Reload script button", () => {
     for (const answer of [{ _tag: "Reloaded" }, { _tag: "NotShown" }] as const)
       expect(
         actionsOf(page({ files: [MODIFIED] }, placed(), { reloaded: { answer, ...asked } })),
-      ).toBe(`<div class="script-change-actions">${BUTTON}</div></section>`)
+      ).toBe(`<div>${BUTTON}</div>`)
   })
 
   it("says beside it when the diff is cut, and that it takes the whole change", () => {
     expect(actionsOf(page({ files: [MODIFIED], truncated: true }))).toBe(
-      `<div class="script-change-actions">${BUTTON}` +
-        '<span class="script-change-cut">The diff is cut short. Reload script takes the whole change, the part not shown too.</span></div></section>',
+      `<div>${BUTTON}` +
+        "<span>The diff is cut short. Reload script takes the whole change, the part not shown too.</span></div>",
     )
   })
 
@@ -437,8 +441,8 @@ describe("the notice's Reload script button", () => {
     expect(
       actionsOf(page({ files: [MODIFIED], truncated: true }, block, { instructionMode: true })),
     ).toBe(
-      '<div class="script-change-actions"><p>Turn off instruction mode to reload the script.</p>' +
-        '<span class="script-change-cut">The diff is cut short: the change goes on past it.</span></div></section>',
+      "<div><p>Turn off instruction mode to reload the script.</p>" +
+        "<span>The diff is cut short: the change goes on past it.</span></div>",
     )
   })
 })

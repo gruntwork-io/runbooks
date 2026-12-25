@@ -498,7 +498,7 @@ export function BlockFrame({
   const stoppedSaid = said === STOPPED_LINE
   const saying =
     said === undefined ? null : (
-      <p className="block-said" role={stoppedSaid ? undefined : "status"}>
+      <p className="block-said" data-testid="block-said" role={stoppedSaid ? undefined : "status"}>
         {said}
       </p>
     )
@@ -527,7 +527,9 @@ export function BlockFrame({
           <header className="block-header">
             <StatusIcon kind={block.class} icon={ifClass(block, "task")?.icon} status={status} />
             {block.title === undefined ? null : (
-              <span className="block-title">{oneLine(block.title)}</span>
+              <span className="block-title" data-testid="block-title">
+                {oneLine(block.title)}
+              </span>
             )}
           </header>
           <div className="block-corner">
@@ -573,7 +575,7 @@ export function BlockFrame({
       {folded ? null : (
         <>
           {bare || block.description === undefined ? null : (
-            <p className="block-description">
+            <p className="block-description" data-testid="block-description">
               {block.descriptionTree === undefined ? (
                 <ScriptText text={block.description} />
               ) : (
@@ -825,7 +827,7 @@ function Status({
 }) {
   const live = holdsRoom ? ({ "aria-live": "polite" } as const) : {}
   const held = holdsRoom ? (
-    <p className="block-status" {...live}>
+    <p className="block-status" data-testid="block-status" {...live}>
       {"\u00a0"}
     </p>
   ) : null
@@ -837,26 +839,30 @@ function Status({
       return blockersAtActions ? held : <Blockers by={status.by} onPage={onPage} cancel={cancel} />
     case "Running":
       return (
-        <p className="block-status" {...live}>
+        <p className="block-status" data-testid="block-status" {...live}>
           {message ?? `${words.running}...`}
         </p>
       )
     case "Done":
       return (
-        <p className="block-status" {...live}>
+        <p className="block-status" data-testid="block-status" {...live}>
           {message ?? doneWords(status, words)}
         </p>
       )
     case "Failed":
       return (
-        <p className="block-status" {...live}>
+        <p className="block-status" data-testid="block-status" {...live}>
           {message ??
             (failedByWhatItRan(status.error) ? words.failure : undefined) ??
             failure(status.error, kept, onPage)}
         </p>
       )
     case "Misconfigured":
-      return <p className="block-status">Its configuration has errors, so it doesn't run.</p>
+      return (
+        <p className="block-status" data-testid="block-status">
+          Its configuration has errors, so it doesn't run.
+        </p>
+      )
     default: {
       const unhandled: never = status
       throw new Error(`The frame has no words for the status ${JSON.stringify(unhandled)}.`)
@@ -1083,7 +1089,7 @@ function Blockers({
   const waits = waiting.length > 0 || checking.length > 0
   if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && !waits) return null
   const strip = (
-    <div className="block-blockers">
+    <div className="block-blockers" data-testid="block-blockers">
       <AlertTriangle aria-hidden="true" />
       <div>
         {asksForTrust ? (
@@ -1244,7 +1250,7 @@ function Foot({
   if (task === undefined && (id === undefined || scriptFiles.length === 0)) return null
   const quiet = holdsSize(block)
   return (
-    <div className="block-foot" data-panel-tone={toneOf(task?.status)}>
+    <div className="block-foot" data-testid="block-foot" data-panel-tone={toneOf(task?.status)}>
       {log && task?.plan !== undefined ? (
         <FootPlan block={task.block} page={task.log} plan={task.plan} logs={logs} />
       ) : null}
@@ -1693,7 +1699,7 @@ function Actions({
 }) {
   if (buttons.length === 0) return null
   return (
-    <div className="block-actions">
+    <div className="block-actions" data-testid="block-actions">
       {buttons.map(({ label, request, look: { icon, ...look }, off }) => (
         <Button key={label} type="button" {...look} disabled={off} onClick={() => act(request)}>
           {icon === undefined ? null : createElement(icon, { "aria-hidden": "true" })}
@@ -1900,11 +1906,12 @@ function Outputs({
   return (
     <div
       className="block-outputs-box"
+      data-testid="block-outputs-box"
       aria-hidden={held ? "true" : undefined}
       style={held ? UNSEEN : undefined}
       inert={held || undefined}
     >
-      <div className="block-outputs-bar">
+      <div className="block-outputs-bar" data-testid="block-outputs-bar">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
           <Database aria-hidden="true" />
@@ -1938,7 +1945,12 @@ function Outputs({
         </p>
       ) : null}
       <div className="block-outputs-list">
-        <div className="block-outputs-head" aria-hidden="true" hidden={!open || held}>
+        <div
+          className="block-outputs-head"
+          data-testid="block-outputs-head"
+          aria-hidden="true"
+          hidden={!open || held}
+        >
           <span>Name</span>
           <span>Value</span>
         </div>
