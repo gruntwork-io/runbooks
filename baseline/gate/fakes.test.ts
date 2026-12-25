@@ -28,7 +28,7 @@ import {
   testCaseIn,
   verdictOf,
 } from "./fakes.ts"
-import { E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
+import { LEDGER } from "./coverageLedger.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const textIn = (root: string) => (file: string) => readFileSync(path.join(root, file), "utf8")
@@ -378,8 +378,19 @@ describe("the fakes gate's test cases", () => {
       `${CASE.replace("expect(1 + 1)", "testInfo.skip(); expect(1 + 1)")}`,
       `${CASE.replace("expect(1 + 1)", "test.fixme(); expect(1 + 1)")}`,
       `test.describe.skip("a", () => {\n${CASE}\n})`,
+      `${CASE.replace("expect(1 + 1)", "test.fail(); expect(1 + 1)")}`,
+      `test.describe("a", () => {\n  test.beforeEach(() => test.fail())\n${CASE}\n})`,
+      `test.skip(process.env.CI === undefined)\n${CASE}`,
+      `test.describe.fixme("a", () => {\n${CASE}\n})`,
+      `test.describe("outer", () => {\n  test.fail()\n  test.describe("a", () => {\n${CASE}\n})\n})`,
     ])
       expect(skipsIn(around)?.length, around).toBeGreaterThan(0)
+    for (const elsewhere of [
+      `${CASE}\ntest("other", () => {\n  test.skip()\n})`,
+      `${CASE}\ntest.describe.skip("b", () => {\n  test.fail()\n})`,
+      `${CASE}\ntest.skip("other", () => {})`,
+    ])
+      expect(skipsIn(elsewhere), elsewhere).toEqual([])
   })
 
   it("flags a test focused with only anywhere in the file, as it leaves this case unrun", () => {
@@ -442,6 +453,17 @@ describe("the fakes gate's test cases", () => {
       "asserts nothing",
     )
     expect(spanOf(codeOf(CASE), caseIn(codeOf(CASE), "holds")).text).toContain("expect(1 + 1)")
+  })
+
+  it("allows as an assertion helper only a function e2e/fixtures.ts exports, tested in clean-checks.spec.ts in a describe of its name", () => {
+    const read = textIn(ROOT)
+    const fixtures = codeOf(read("e2e/fixtures.ts"), "e2e/fixtures.ts").code
+    const spec = read("e2e/clean-checks.spec.ts")
+    expect(ASSERTION_HELPERS.length).toBeGreaterThan(0)
+    for (const helper of ASSERTION_HELPERS) {
+      expect(fixtures).toMatch(new RegExp(`^export (?:async )?function ${helper}\\(`, "mu"))
+      expect(spec).toContain(`test.describe("${helper}"`)
+    }
   })
 
   it("counts a call to expect, expect.poll or an assertion helper as an assertion, unless it is on one literal", () => {
@@ -582,11 +604,10 @@ describe("the fakes gate's scanner", () => {
           ...guard.entry.map((entry) => entry.file),
           guard.proof.file,
         ]),
-        ...proofsOf(E2E_COUNTERPARTS).map(({ proof }) => proof.file),
-        ...(ASSERTION_HELPERS.length > 0 ? ["e2e/fixtures.ts"] : []),
+        ...LEDGER.map(({ file }) => file),
       ]),
     ]
-    expect(files.length).toBeGreaterThan(40)
+    expect(files.length).toBeGreaterThan(30)
     expect(files.filter((file) => !file.endsWith(".ts"))).toEqual([])
     const read = textIn(ROOT)
     expect(

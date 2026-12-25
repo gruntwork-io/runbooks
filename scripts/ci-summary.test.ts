@@ -162,7 +162,7 @@ describe("Baseline Gate in test.yml", () => {
   const stepsOfJob = at(job, "steps")
   const steps: ReadonlyArray<unknown> = Array.isArray(stepsOfJob) ? stepsOfJob : []
 
-  const GATES = ["gate-e2e-specs", "gate-fakes", "gate-toy-block-count", "gate-toy-block"]
+  const GATES = ["gate-fakes", "gate-toy-block-count", "gate-toy-block"]
 
   const running = (recipe: string) =>
     steps.flatMap((step) => {

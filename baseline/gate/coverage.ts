@@ -30,11 +30,11 @@ import {
   STEP_3_FIXTURES,
 } from "../step3.ts"
 import { LEDGER, type LedgerEntry, OPENS_EVERY_BLOCK } from "./coverageLedger.ts"
-import { playwrightRuns } from "./e2eSpecs.ts"
 import { caseFaultOf, caseIn, caseNamingFaultOf, codeOf, reachedBy } from "./fakes.ts"
 import { patchedFixtures } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
+const E2E = path.join(ROOT, "e2e")
 
 export const INTERACTIONS = [
   "reads",
@@ -376,6 +376,24 @@ const fixtureEvidence = Effect.fnUntraced(function* (reg: Registry, gateRoot: st
 export interface TestFiles {
   readonly text: (file: string) => string | undefined
   readonly runs: (file: string) => boolean
+}
+
+async function playwrightRuns(): Promise<(file: string) => boolean> {
+  const config: {
+    readonly default: { readonly testDir?: string; readonly testMatch?: string }
+  } = await import(path.join(E2E, "playwright.config.ts"))
+  const { testDir = ".", testMatch } = config.default
+  if (typeof testMatch !== "string")
+    throw new Error("e2e/playwright.config.ts has no testMatch string to read the specs it runs.")
+  const matches = new Bun.Glob(testMatch)
+  return (file) => {
+    const full = path.join(ROOT, file)
+    return (
+      path.dirname(full) === E2E &&
+      existsSync(full) &&
+      matches.match(path.relative(path.join(E2E, testDir), full))
+    )
+  }
 }
 
 export async function repoTestFiles(): Promise<TestFiles> {

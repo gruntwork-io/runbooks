@@ -553,6 +553,16 @@ describe("the ledger's check of each test it names", () => {
     expect(problems).toHaveLength(1)
     expect(problems[0]).toContain("Playwright")
   })
+
+  it("runs a spec only if it is in e2e/, is there, and the config of `just test-e2e-run` matches it", () => {
+    const recipe = /^test-e2e-run \*args:.*\n((?: {4}.*\n)+)/m.exec(
+      readFileSync(path.join(import.meta.dir, "../..", "justfile"), "utf8"),
+    )?.[1]
+    expect(recipe).toContain("playwright test --config e2e/playwright.config.ts")
+    expect(repoFiles.runs(SPEC)).toBe(true)
+    for (const file of ["e2e/fixtures.ts", "e2e/none.spec.ts", UNIT])
+      expect(repoFiles.runs(file), file).toBe(false)
+  })
 })
 
 describe("a fixture's cells", () => {

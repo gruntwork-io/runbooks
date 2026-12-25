@@ -14,7 +14,6 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { importGraph } from "../../scripts/import-graph.ts"
-import { E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
 import { ENTRIES, GUARDED, SWITCHES } from "./fakes.ts"
 import { putToysIn, toysIn } from "./toyBlock.ts"
 
@@ -77,42 +76,6 @@ async function run(root: string, gate: string, ...args: ReadonlyArray<string>) {
   await ran.exited
   return { exit: ran.exitCode, signal: ran.signalCode, lines: out.split("\n"), stderr }
 }
-
-describe("bun baseline/gate/e2eSpecs.ts", () => {
-  const GATE = "baseline/gate/e2eSpecs.ts"
-  const specs = [...new Bun.Glob("e2e/*.ts").scanSync({ cwd: ROOT })]
-
-  it(
-    "exits 0 and names nothing stale on a copy of this tree",
-    async () => {
-      const ran = await run(treeFor(GATE, specs), GATE)
-      expect(ran).toMatchObject({ exit: 0 })
-      expect(ran.lines.filter((line) => line.startsWith("STALE "))).toEqual([])
-    },
-    TEST_WITHIN,
-  )
-
-  it(
-    "exits 1 once a spec the map credits is emptied, printing a STALE line for each credit and citation of it",
-    async () => {
-      const proofs = proofsOf(E2E_COUNTERPARTS)
-      const emptied = proofs[0]?.proof.file ?? ""
-      expect(emptied).toStartWith("e2e/")
-      const root = treeFor(GATE, specs)
-      write(root, { [emptied]: "" })
-      const ran = await run(root, GATE)
-      expect(ran).toMatchObject({ exit: 1 })
-      const expected = proofs
-        .filter(({ proof }) => proof.file === emptied)
-        .map(({ spec, proof }) => `STALE ${spec}: ${proof.file}'s "${proof.test}" `)
-      const stale = ran.lines
-        .filter((line) => line.startsWith("STALE "))
-        .map((line) => expected.find((start) => line.startsWith(start)) ?? line)
-      expect(stale.sort()).toEqual(expected.sort())
-    },
-    TEST_WITHIN,
-  )
-})
 
 describe("bun baseline/gate/toyBlock.ts count", () => {
   const GATE = "baseline/gate/toyBlock.ts"

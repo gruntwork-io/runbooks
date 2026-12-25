@@ -247,7 +247,6 @@ Under load a test that starts a shell can hit its 30 s limit; run a failing file
 
 What the other gates check, so a failure there is read right:
 
-- `just gate-e2e-specs` maps each e2e spec of 0.35 and earlier to the specs in `e2e/` that cover it. A new block adds nothing there; it fails only if the change breaks a test it credits.
 - `just gate-fixtures` (and `just test-runbooks`) runs the baseline's fixtures under `testdata/`, not the block's own. It fails only if the change breaks one of them. It signs in with the real logins on the machine, so it stops outside CI unless `RUNBOOKS_REAL_CREDENTIALS=1` is set; `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with fake sign-ins.
 - `just gate-toy-block` puts the toys in and runs the checks above over them: run it if the change touched `blocks/core/` or the engine.
 

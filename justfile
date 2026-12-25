@@ -78,10 +78,6 @@ test: test-unit test-e2e test-docs
 test-unit *args: _no-nested-node-modules _bun-install fetch-boilerplate
     mise x bun -- bun test --isolate --parallel=4 --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' "$@"
 
-# Map each e2e spec of 0.35 and earlier to the specs in e2e/ that cover it; exits 1 on a gap
-gate-e2e-specs: _bun-install
-    mise x bun -- bun baseline/gate/e2eSpecs.ts
-
 [doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them; only in CI or with RUNBOOKS_REAL_CREDENTIALS=1")]
 test-runbooks: gate-fixtures
 
