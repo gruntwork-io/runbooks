@@ -1822,7 +1822,7 @@ function BlockQuestion({
             <code title={subject}>{subjectLabel ?? subject}</code>
           </p>
           <p className="block-question-message">{message}</p>
-          <div className="block-actions">
+          <div className="block-actions" data-testid="block-actions">
             {choices.map((choice) => (
               <Button
                 key={choice.key}

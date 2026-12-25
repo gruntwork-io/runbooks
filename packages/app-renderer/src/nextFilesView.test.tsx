@@ -174,10 +174,9 @@ const said = () =>
   ])
 
 const buttonNames = () =>
-  Array.from(partIn(frame(), "block-actions")?.querySelectorAll("button") ?? [], (button) => [
-    button.textContent,
-    button.disabled,
-  ])
+  partsIn(frame(), "block-actions")
+    .flatMap((actions) => [...actions.querySelectorAll("button")])
+    .map((button) => [button.textContent, button.disabled])
 
 describe("what a task's block says of its files, above its buttons", () => {
   const WROTE = Schema.decodeUnknownSync(BlockView)({
