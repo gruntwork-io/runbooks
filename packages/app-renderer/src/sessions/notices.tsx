@@ -350,7 +350,11 @@ export function SessionNotice({
     >
       <Icon aria-hidden />
       <div className="session-notice-text">
-        {title === undefined ? null : <p className="session-notice-title">{title}</p>}
+        {title === undefined ? null : (
+          <p className="session-notice-title" data-testid="session-notice-title">
+            {title}
+          </p>
+        )}
         <p>{text}</p>
         {children}
       </div>

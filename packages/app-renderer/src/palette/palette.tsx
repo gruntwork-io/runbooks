@@ -175,7 +175,7 @@ function placeRow(key: string, place: Place, select: () => void): Row {
         </span>
         {again === 1 ? null : <span className="palette-place-again">({again})</span>}
         {where === undefined ? null : (
-          <span className="palette-place-where">
+          <span className="palette-place-where" data-testid="palette-place-where">
             <ScriptText text={where} oneLine />
           </span>
         )}
@@ -393,7 +393,7 @@ function PaletteBody({
           </>
         )}
       </CommandList>
-      <div className="palette-keys">
+      <div className="palette-keys" data-testid="palette-keys">
         <Key keys="↑↓">Navigate</Key>
         <Key keys="↵">{list === undefined ? "Run" : list.verb}</Key>
         {list === undefined ? null : <Key keys="⌫">Back</Key>}

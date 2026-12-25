@@ -191,7 +191,7 @@ describe("how a run went, in the window", () => {
       await inTheWindow(tools("tools", attributes), on, (window) =>
         Effect.gen(function* () {
           yield* shows("tools", ["\u00a0"])
-          const line = frameOf("tools")?.querySelector(".block-status")
+          const line = frameOf("tools")?.querySelector('[data-testid="block-status"]')
           expect(line?.getAttribute("aria-live")).toBe("polite")
           const run = (lines: ReadonlyArray<string>) =>
             Effect.andThen(start(window, "tools"), shows("tools", lines))
@@ -211,7 +211,9 @@ describe("how a run went, in the window", () => {
           on.lookup = "cannotStart"
           yield* run([NO_LOOK])
 
-          expect(frameOf("tools")?.querySelector(".block-status") === line).toBe(true)
+          expect(frameOf("tools")?.querySelector('[data-testid="block-status"]') === line).toBe(
+            true,
+          )
         }),
       )
     },
@@ -240,7 +242,7 @@ describe("how a run went, in the window", () => {
         yield* until(atStep)
         expect(atStep()).toBe(true)
 
-        const line = frameOf("first")!.querySelector(".block-status")!
+        const line = frameOf("first")!.querySelector('[data-testid="block-status"]')!
         const others = () =>
           regions()
             .filter((region) => region !== line)
@@ -283,7 +285,8 @@ describe("how a run went, in the window", () => {
     await inTheWindow(check, on, (window) =>
       Effect.gen(function* () {
         yield* until(() => frameOf("disk") !== null)
-        const status = () => frameOf("disk")?.querySelector(".block-status")?.textContent
+        const status = () =>
+          frameOf("disk")?.querySelector('[data-testid="block-status"]')?.textContent
         yield* start(window, "disk")
         yield* until(() => status() === "Free some space")
         expect(status()).toBe("Free some space")

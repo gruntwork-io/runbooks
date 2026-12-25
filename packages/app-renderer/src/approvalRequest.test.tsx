@@ -203,7 +203,7 @@ describe("an agent's request in its block's frame", () => {
         ),
         { block: placed("credential") },
       )
-      expect(request()?.querySelector(".block-approval-target dd:last-of-type")?.textContent).toBe(
+      expect(request()?.querySelector("dl > dd:last-of-type")?.textContent).toBe(
         "Held <redacted> (<redacted>)",
       )
       cleanup()
@@ -294,7 +294,9 @@ describe("an agent's request in its block's frame", () => {
     await user.click(screen.getByRole("button", { name: "Deny" }))
     expect(answered.map(({ approve }) => approve)).toEqual([true])
     await act(() => Effect.runPromise(Deferred.succeed(answering, "Runbooks stopped responding.")))
-    expect(screen.getByText("Runbooks stopped responding.").className).toBe("block-approval-said")
+    expect(screen.getByTestId("block-approval-said").textContent).toBe(
+      "Runbooks stopped responding.",
+    )
     expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", false)
     act(() =>
       live.set({
@@ -356,8 +358,8 @@ describe("an agent's request in its block's frame", () => {
       })
     const frame = () => document.getElementById("runbook-block-deploy")
     const drawnIn = () =>
-      Array.from(frame()?.querySelectorAll(".next-run") ?? [], (drawn) =>
-        drawn.closest(".block-approval") === null ? "body" : "request",
+      Array.from(frame()?.querySelectorAll("[data-next-run]") ?? [], (drawn) =>
+        request()?.contains(drawn) !== true ? "body" : "request",
       )
 
     it("draws the next run it asks to approve in the request, by Approve, in place of the body's, and the body's again once it goes", async () => {
@@ -367,7 +369,7 @@ describe("an agent's request in its block's frame", () => {
         shown: nextRunAt(ASKED, "Ada"),
       })
       expect(drawnIn()).toEqual(["request"])
-      expect(request()?.querySelector(".next-run-vars")?.textContent).toBe("NAMEAda")
+      expect(request()?.querySelector("section dl")?.textContent).toBe("NAMEAda")
       expect(request()?.querySelector("pre")?.textContent).toBe('echo "Hello, $NAME"')
       await user.click(screen.getByRole("button", { name: "Approve" }))
       expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: true }])
@@ -432,7 +434,7 @@ describe("an agent's request in its block's frame", () => {
       })
       page(viewOf({ ...RUN, nextRunVersion: ASKED }), { block: SCRIPTED, shown: reading })
       expect(drawnIn()).toEqual(["request"])
-      const chip = request()?.querySelector(".next-run-vars dd > [data-state]")
+      const chip = request()?.querySelector("section dd > [data-state]")
       expect([chip?.tagName, chip?.getAttribute("data-state"), chip?.textContent]).toEqual([
         "SPAN",
         "linked",

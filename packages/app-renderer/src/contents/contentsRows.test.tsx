@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import type { WindowCommands } from "../palette/windowCommands.ts"
+import { partIn } from "../test-utils/parts.ts"
 import { installDom } from "../testDom.ts"
 import type { ContentsRow } from "./rows.ts"
 
@@ -117,7 +118,7 @@ describe("the contents list's rows", () => {
   it("puts a tick in place of the number of a chapter whose steps are all done", () => {
     const { rows } = draw([{ ...chapter, done: 2 }])
     expect(rows[0]?.textContent).toBe("Plan2/2")
-    expect(rows[0]?.querySelector("svg.contents-tick")).not.toBeNull()
+    expect(rows[0]?.querySelector("svg.lucide-circle-check")).not.toBeNull()
   })
 
   it("say which row the reader is at, and which chapter is on screen", () => {
@@ -146,7 +147,7 @@ describe("the contents list's rows", () => {
     fireEvent.pointerEnter(open!)
     expect([waiting?.title, open?.title]).toEqual(["Waits for Plan", ""])
     for (const row of rows)
-      Object.defineProperties(row.querySelector(".contents-title"), {
+      Object.defineProperties(partIn(row, "contents-title"), {
         scrollHeight: { value: 54 },
         clientHeight: { value: 36 },
       })

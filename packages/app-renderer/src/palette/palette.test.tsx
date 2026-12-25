@@ -104,7 +104,7 @@ async function streamSettings(main: FakeMain, settings: Partial<typeof SETTINGS>
 }
 
 const palette = () => screen.queryByRole("dialog", { name: "Command Palette" })
-const keys = () => globalThis.document.querySelector(".palette-keys")?.textContent
+const keys = () => screen.queryByTestId("palette-keys")?.textContent
 
 const focused = () =>
   waitFor(() => expect(globalThis.document.activeElement).toBe(screen.getByRole("combobox")))
@@ -1047,7 +1047,7 @@ async function chaptersCommanded(title = "Chapters") {
 }
 
 const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
-const findStatus = () => screen.getByRole("search").querySelector(".find-status")!.textContent
+const findStatus = () => screen.getByTestId("find-status").textContent
 
 describe("the palette in the window, over a runbook in chapters", () => {
   it("starts afresh when opened again while it is closing, Go to Chapter… among its commands", async () => {
@@ -1592,7 +1592,9 @@ describe("the runbook's rows for what is typed", () => {
     const row = optionNamed("Run it, not done, Set up")
     fireEvent.pointerEnter(row)
     expect(row.title).toBe("")
-    Object.defineProperty(row.querySelector(".palette-place-where"), "scrollWidth", { value: 90 })
+    Object.defineProperty(within(row).getByTestId("palette-place-where"), "scrollWidth", {
+      value: 90,
+    })
     fireEvent.pointerEnter(row)
     expect(row.title).toBe("Run it\nSet up")
   })
@@ -1910,7 +1912,7 @@ describe("the field of the palette", () => {
     }
     expect(prevented(screen.getAllByRole("option")[0])).toBe(true)
     expect(prevented(globalThis.document.querySelector("[cmdk-group-heading]"))).toBe(true)
-    expect(prevented(globalThis.document.querySelector(".palette-keys kbd"))).toBe(true)
+    expect(prevented(screen.getByTestId("palette-keys").querySelector("kbd"))).toBe(true)
     expect(prevented(screen.getByRole("combobox"))).toBe(false)
   })
 })

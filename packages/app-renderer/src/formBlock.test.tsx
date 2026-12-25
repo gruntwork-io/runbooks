@@ -30,7 +30,7 @@ const placed = (kind: "form" | "task") =>
   })
 
 const actionButtons = () =>
-  screen.queryAllByRole("button").filter((b) => b.closest(".block-corner") === null)
+  screen.queryAllByRole("button").filter((b) => b.closest('[data-testid="block-corner"]') === null)
 
 const regionField = (value?: string) => ({
   name: "region",
@@ -109,7 +109,7 @@ describe("a form block's frame", () => {
     const { asked } = page(
       viewOf({ _tag: "Done", outcome: "success" }, ["run", "reset", "setValues"]),
     )
-    expect(screen.getByText("Done").className).toBe("block-status")
+    expect(screen.getByTestId("block-status").textContent).toBe("Done")
     await user.type(screen.getByRole("textbox", { name: "Region*" }), "eu")
     await user.click(screen.getByRole("button", { name: "Submit" }))
     await user.click(screen.getByRole("button", { name: "Undo Submit" }))
@@ -134,7 +134,7 @@ describe("a form block's frame", () => {
     const user = userEvent.setup()
     page(viewOf({ _tag: "Idle" }, ["run", "setValues"]), false, "region: It is read-only.")
     await user.type(screen.getByRole("textbox", { name: "Region*" }), "e")
-    expect(screen.getByText("region: It is read-only.").className).toBe("block-said")
+    expect(screen.getByTestId("block-said").textContent).toBe("region: It is read-only.")
   })
 
   it.each(["form", "task"])(

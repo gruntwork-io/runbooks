@@ -119,7 +119,7 @@ describe("the welcome screen with no recent session", () => {
 
   it("says, in a card after the command's, that a runbook dropped onto the window opens", async () => {
     const region = await empty()
-    const card = within(region).getByText("Drag & drop").closest(".welcome-way")
+    const card = within(region).getByText("Drag & drop").closest('[data-testid="welcome-way"]')
     if (card === null) throw new Error("Drag & drop is in no card.")
     expect(card.textContent).toBe("Drag & dropDrop a runbook file or its folder onto this window")
     expect(card.tagName).not.toBe("BUTTON")
@@ -178,7 +178,7 @@ describe("the welcome screen with recent sessions", () => {
       "Open from URL…Paste a GitHub or GitLab URL to a runbook",
       "Install the runbooks command",
     ])
-    const section = container.querySelector("section.welcome")
+    const section = container.querySelector("section")
     expect([...(section?.children ?? [])].map((part) => part.textContent).slice(3)).toEqual([
       expect.stringContaining("Open Runbook…"),
       "Or drop a runbook file or its folder onto this window.",

@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { useState } from "react"
+import { partIn } from "../test-utils/parts.ts"
 import { installDom } from "../testDom.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
 
@@ -62,7 +63,7 @@ function renderPage() {
 const input = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
 // Not a role query: those leave out what a modal hides, which is the failure tested.
 const barDrawn = () => document.querySelector('[role="search"]') !== null
-const count = () => screen.getByRole("search").querySelector<HTMLElement>(".find-status")!
+const count = () => screen.getByTestId("find-status")
 const status = () => count().textContent
 const activeText = () => [...(registry.get(FIND_ACTIVE_HIGHLIGHT) ?? [])].map((r) => r.toString())
 const type = (text: string) => fireEvent.change(input(), { target: { value: text } })
@@ -178,7 +179,7 @@ describe("the find bar", () => {
     type("zzz")
     expect(counted().textContent).toBe(`Not found in this runbook. ${second}`)
     expect(counted().title).toBe(second)
-    expect(counted().querySelector(".find-none-more")?.textContent).toBe(`. ${second}`)
+    expect(partIn(counted(), "find-none-more")?.textContent).toBe(`. ${second}`)
     type("alpha")
     expect(counted().title).toBe("")
   })

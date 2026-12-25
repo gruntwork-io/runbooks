@@ -14,6 +14,7 @@ import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import type { ScriptFilesShown, ScriptFilesStore } from "./scriptFiles.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
+import { partIn } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { copyFired } from "./test-utils/copy.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
@@ -127,7 +128,7 @@ const frameOf = (id: string): HTMLElement => {
 }
 
 const variablesIn = (id: string) => {
-  const list = frameOf(id).querySelector(".next-run-vars")
+  const list = frameOf(id).querySelector("[data-next-run] section dl")
   return Array.from(list?.querySelectorAll("dt") ?? [], (name) => [
     name.textContent,
     name.nextElementSibling?.textContent,
@@ -179,7 +180,7 @@ describe("a task's next run, in its frame", () => {
       ["BLANK", "(empty)"],
       ["ZONE", "b"],
     ])
-    const chips = Array.from(frameOf("greet").querySelectorAll(".next-run-ref"), (chip) => [
+    const chips = Array.from(frameOf("greet").querySelectorAll("dd span[data-state]"), (chip) => [
       chip.getAttribute("data-state"),
       chip.getAttribute("title"),
     ])
@@ -258,7 +259,7 @@ describe("a task's next run, in its frame", () => {
       ["REGION", "Region waits for a value in config"],
       ["ZONE", "Zone waits for a value"],
     ])
-    const env = linksIn(frameOf("deploy").querySelector(".next-run-vars"))
+    const env = linksIn(frameOf("deploy").querySelector("[data-next-run] section dl"))
     expect(env.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       ["build", "#runbook-block-build"],
       ["config", "#runbook-block-config"],
@@ -581,7 +582,7 @@ describe("a task's next run, in its frame", () => {
     const script = screen.getByLabelText("Script")
     expect(script.textContent).toBe('echo "{{ .inputs.Name }}"\nexit 0')
     expect(script.querySelector("code")?.className).toBe("language-bash")
-    expect(frameOf("greet").querySelector(".next-run-facts")).toBeNull()
+    expect(frameOf("greet").querySelector("dl")).toBeNull()
     expect(screen.queryByRole("region", { name: "Environment variables" })).toBeNull()
   })
 
@@ -620,18 +621,17 @@ describe("a task's next run, in its frame", () => {
       ),
       placed({ id: "consume", scriptFiles: ["scripts/consume.sh", "scripts/lib.sh"] }),
     )
-    const sources = Array.from(frameOf("consume").querySelectorAll(".source-view"), (one) =>
-      one.getAttribute("aria-label"),
+    const sources = Array.from(
+      frameOf("consume").querySelectorAll('section[aria-label^="Source of "]'),
+      (one) => one.getAttribute("aria-label"),
     )
     expect(sources).toEqual(["Source of scripts/consume.sh", "Source of scripts/lib.sh"])
     const source = screen.getByRole("region", { name: "Source of scripts/consume.sh" })
     const run = screen.getByRole("button", { name: "Run" })
     expect(run.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(source.closest(".block-foot")).not.toBeNull()
-    expect(source.querySelector(".source-view-head")?.textContent).toBe(
-      "View Source CodePath: scripts/consume.sh",
-    )
-    expect(frameOf("consume").querySelector(".next-run-script")?.textContent).toBe(
+    expect(source.closest('[data-testid="block-foot"]')).not.toBeNull()
+    expect(source.firstElementChild?.textContent).toBe("View Source CodePath: scripts/consume.sh")
+    expect(partIn(frameOf("consume"), "next-run-script")?.textContent).toBe(
       "Language:bashLines:6Path:scripts/consume.sh",
     )
     expect(
@@ -645,7 +645,7 @@ describe("a task's next run, in its frame", () => {
     live.set({ ...with_.live.get(), instructionMode: true })
     drawn({ ...with_, live }, GREET)
     expect(screen.queryByLabelText("Script")).toBeNull()
-    expect(frameOf("greet").querySelector(".next-run")).toBeNull()
+    expect(frameOf("greet").querySelector("[data-next-run]")).toBeNull()
   })
 })
 
@@ -686,7 +686,7 @@ describe("the invisible characters in a next run's script", () => {
       "An invisible character, U+E0100, at line 3, column 6",
     ])
     expect(rawIn(frameOf("greet"))).toEqual([])
-    expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toBe(
+    expect(partIn(frameOf("greet"), "next-run-invisible-note")?.textContent).toBe(
       "The script holds 3 invisible characters, which draw as nothing or change how the text around them reads. Each is marked below by its code point, such as U+202E.",
     )
   })
@@ -734,7 +734,7 @@ describe("the invisible characters in a next run's script", () => {
         `${COUNT.format(fillers)} invisible characters, each U+200B, from line 1, column 1`,
         "An invisible character, U+202E, at line 2, column 8",
       ])
-      expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toBe(
+      expect(partIn(frameOf("greet"), "next-run-invisible-note")?.textContent).toBe(
         `The script holds ${COUNT.format(fillers + 1)} invisible characters, which draw as nothing or change how the text around them reads. Each is marked below by its code point, such as U+200B.`,
       )
     },
@@ -787,7 +787,7 @@ describe("the invisible characters in a next run's script", () => {
       "U+202E",
     ])
     expect(
-      Array.from(env.querySelectorAll(".next-run-ref, button[data-state]"), (chip) =>
+      Array.from(env.querySelectorAll("dd :is(span, button)[data-state]"), (chip) =>
         chip.getAttribute("title"),
       ),
     ).toEqual([
@@ -857,7 +857,7 @@ describe("the invisible characters in a next run's script", () => {
       ),
       placed({ id: "greet", props: { command: text } }),
     )
-    expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toBe(
+    expect(partIn(frameOf("greet"), "next-run-invisible-note")?.textContent).toBe(
       "The script holds 1,006 invisible characters, which draw as nothing or change how the text around them reads. The first 1,000 marks are drawn below by code point, such as U+200B. 6 more invisible characters aren't drawn.",
     )
     cleanup()
@@ -868,7 +868,7 @@ describe("the invisible characters in a next run's script", () => {
       ),
       placed({ id: "greet", props: { command: "\u200B".repeat(MAX_MARKS + 6) } }),
     )
-    expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toContain(
+    expect(partIn(frameOf("greet"), "next-run-invisible-note")?.textContent).toContain(
       "Each is marked below by its code point, such as U+200B.",
     )
   })
@@ -876,7 +876,7 @@ describe("the invisible characters in a next run's script", () => {
   it("draws a text with none as it is, and no note", () => {
     drawn(following([view("greet", READY)], [shownAt(0, { scripts: [inline(1)] })]), GREET)
     expect(screen.getByLabelText("Script").querySelectorAll("mark")).toHaveLength(0)
-    expect(frameOf("greet").querySelector(".next-run-invisible-note")).toBeNull()
+    expect(partIn(frameOf("greet"), "next-run-invisible-note")).toBeNull()
     expect(renderToStaticMarkup(<ScriptText text={"plain\ntext"} />)).toBe("plain\ntext")
   })
 
@@ -912,13 +912,13 @@ describe("the invisible characters in a next run's script", () => {
       ),
       placed({ id: "x", scriptFiles: ["scripts/x.sh"] }),
     )
-    expect(frameOf("x").querySelector(".next-run-invisible-note")?.textContent).toBe(
+    expect(partIn(frameOf("x"), "next-run-invisible-note")?.textContent).toBe(
       "The script holds 1 invisible character, which draws as nothing or changes how the text around it reads. It is marked in its source by its code point, U+202E.",
     )
     await user.click(screen.getByRole("button", { name: "View Source Code" }))
     const code = screen.getByLabelText("Source code")
     expect(code.textContent).toBe("echo U+202Ehi\n")
-    expect(frameOf("x").querySelectorAll(".source-view-facts")).toHaveLength(1)
+    expect(frameOf("x").querySelectorAll("dl")).toHaveLength(1)
   })
 })
 
@@ -935,7 +935,7 @@ describe("a Run of the next run its frame drew", () => {
       },
     })
   const signalled = (id: string) =>
-    frameOf(id).querySelector(".next-run")?.getAttribute("data-next-run")
+    frameOf(id).querySelector("[data-next-run]")?.getAttribute("data-next-run")
 
   it("sends the version of the next run each frame draws with a run only, and none for a block that draws none or a form's Submit", async () => {
     const user = userEvent.setup()
@@ -1065,12 +1065,12 @@ describe("a Run of the next run its frame drew", () => {
     )
     expect(variablesIn("greet")).toEqual([["NAME", "Bob"]])
     expect(signalled("greet")).toBe(OTHER)
-    expect(frameOf("greet").querySelector(".block-said")?.textContent).toBe(refused)
+    expect(partIn(frameOf("greet"), "block-said")?.textContent).toBe(refused)
     await user.click(screen.getByRole("button", { name: "Run" }))
     expect(asked).toEqual([
       { _tag: "RunBlock", nextRunVersion: VERSION },
       { _tag: "RunBlock", nextRunVersion: OTHER },
     ])
-    expect(frameOf("greet").querySelector(".block-said")).toBeNull()
+    expect(partIn(frameOf("greet"), "block-said")).toBeNull()
   })
 })

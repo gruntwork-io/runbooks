@@ -1275,7 +1275,7 @@ describe("the step count and the progress bar", () => {
     const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: one })
     expect(count()).toBe("0 of 1 step done")
     const counted = screen.getByTestId("runbook-progress-count")
-    const mark = "svg:not(.progress-count-panel)"
+    const mark = "svg:not(.lucide-panel-left)"
     expect([counted.hasAttribute("data-finished"), counted.querySelectorAll(mark).length]).toEqual([
       false,
       0,
@@ -1325,7 +1325,7 @@ describe("the step count and the progress bar", () => {
   it("shows a spinner and says how many steps run, in any chapter", async () => {
     const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
     const spinner = () =>
-      screen.getByTestId("runbook-progress-count").querySelector(".progress-spinner")
+      screen.getByTestId("runbook-progress-count").querySelector(".lucide-loader-circle")
     expect(spinner()).toBeNull()
     act(() => store.set({ ...store.get(), blocks: viewsOf({ check: { _tag: "Running" } }) }))
     expect(spinner()?.getAttribute("aria-hidden")).toBe("true")

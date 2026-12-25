@@ -97,7 +97,7 @@ describe("the welcome screen's buttons", () => {
 
   it("waits for main's answer: Install the runbooks command is disabled until it comes, with a spinner only meanwhile", async () => {
     const user = userEvent.setup()
-    const marks = () => installButton().querySelectorAll(".welcome-way-title svg").length
+    const marks = () => installButton().querySelectorAll("p svg").length
     let answer: (value: unknown) => void = () => {}
     const main = await welcome(
       null,

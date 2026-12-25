@@ -14,6 +14,7 @@ import { type Opening, type OpeningState, SETTLED } from "../opening.ts"
 import { makeStore } from "../store.ts"
 import type { SessionRequests } from "./requests.ts"
 import { fakeFollowing } from "../test-utils/fakeFollowing.ts"
+import { partIn } from "../test-utils/parts.ts"
 import { installDom } from "../testDom.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
 
@@ -142,8 +143,8 @@ const ago = (millis: number) => new Date(Date.now() - millis).toISOString()
 const resumed = (fields: Record<string, unknown> = {}, lastUsed = ago(3 * HOUR)) =>
   openedFrom({ resumed: { lastUsed, problems: [], ...fields } })
 
-const notice = () => document.querySelector(".session-notice")
-const paragraph = () => notice()?.querySelector(".session-notice-title + p")?.textContent
+const notice = () => document.querySelector("section[data-notice]")
+const paragraph = () => partIn(notice(), "session-notice-title")?.nextElementSibling?.textContent
 const items = () => Array.from(notice()?.querySelectorAll("li") ?? [], (item) => item.textContent)
 const spoken = () => screen.getByRole("status").textContent
 
@@ -423,8 +424,8 @@ describe("the notice of how the session opened", () => {
   })
 
   const NEXT: Opening = { _tag: "Next", step: 1, trusted: false }
-  const title = () => notice()?.querySelector(".session-notice-title")?.textContent
-  const above = () => screen.getByTestId("above").querySelector(".session-notice")
+  const title = () => partIn(notice(), "session-notice-title")?.textContent
+  const above = () => screen.getByTestId("above").querySelector("section[data-notice]")
   const running = (block: string) => viewOf(block, { status: { _tag: "Running" } })
 
   it("says above the page where it resumed, naming the step, and has a screen reader hear both", async () => {
@@ -625,7 +626,7 @@ describe("the notice of how the session opened", () => {
 
   const rects = () => {
     Element.prototype.getBoundingClientRect = function (this: Element) {
-      if (this.matches(".app-main")) return DOMRect.fromRect({ y: 0, height: 500 })
+      if (this.matches("main")) return DOMRect.fromRect({ y: 0, height: 500 })
       const index = Number(this.getAttribute("data-block-index") ?? 0)
       return DOMRect.fromRect({ y: index * 100 - 150, height: 90 })
     }

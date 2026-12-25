@@ -135,7 +135,7 @@ describe("the dialog for a runbook that can't be opened", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     expect(sent()).toEqual(["closeLaunchNotice"])
     // Back at the start screen's first button.
-    expect(document.activeElement).toBe(document.querySelector(".app-main button"))
+    expect(document.activeElement).toBe(document.querySelector("main button"))
   })
 
   it.each([

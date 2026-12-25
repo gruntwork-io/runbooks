@@ -306,7 +306,7 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
     case "Prop": {
       const text = propText(block, source.prop)
       return (
-        <div className="next-run-script">
+        <div className="next-run-script" data-testid="next-run-script">
           <InvisibleNote script={script} where="below" text={text} />
           {text === undefined ? null : (
             <ScriptCode text={text} language={language} className="next-run-code" label="Script" />
@@ -316,7 +316,7 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
     }
     case "File":
       return (
-        <div className="next-run-script">
+        <div className="next-run-script" data-testid="next-run-script">
           <InvisibleNote script={script} where="in its source" />
           <ScriptFacts path={source.path} language={language} lines={lines} />
         </div>
@@ -357,7 +357,7 @@ function InvisibleNote({
         ? `The first ${COUNT.format(MAX_MARKS)} marks are drawn ${where} by code point, such as ${name}. ${COUNT.format(undrawn)} more invisible ${undrawn === 1 ? "character" : "characters"} aren't drawn.`
         : `Each is marked ${where} by its code point, such as ${name}${upTo}.`
   return (
-    <p className="next-run-invisible-note">
+    <p className="next-run-invisible-note" data-testid="next-run-invisible-note">
       <AlertTriangle aria-hidden="true" />
       <span>{`${what} ${marked}`}</span>
     </p>

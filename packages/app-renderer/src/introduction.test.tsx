@@ -6,6 +6,7 @@ import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
 import { makeLiveStore } from "./live.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
+import { partIn, partsIn } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 
@@ -170,9 +171,9 @@ async function page(
   return commands
 }
 
-const wrappers = () => [...document.querySelectorAll(".runbook-intro")]
+const wrappers = () => partsIn(document, "runbook-intro")
 const folded = () => wrappers().map((each) => each.hasAttribute("hidden"))
-const line = () => document.querySelector<HTMLElement>(".runbook-intro-line")
+const line = () => partIn(document, "runbook-intro-line")
 const button = () => screen.getByRole("button", { name: "Introduction" })
 const goOn = () => fireEvent.click(screen.getByRole("button", { name: /^Next part/ }))
 const goBack = () => fireEvent.click(screen.getByRole("button", { name: /^Previous part/ }))
@@ -201,14 +202,14 @@ describe("the introduction of a runbook with chapters", () => {
     ])
     expect(folded()).toEqual([false, false])
     expect(line()).toBeNull()
-    expect(document.querySelector(".runbook-intro-end")).toBeNull()
+    expect(partIn(document, "runbook-intro-end")).toBeNull()
 
     goOn()
     expect(folded()).toEqual([true, true])
     for (const kept of screen.getAllByText("A block of its own"))
-      expect(kept.closest("[hidden], .runbook-intro")).toBeNull()
+      expect(kept.closest('[hidden], [data-testid="runbook-intro"]')).toBeNull()
     for (const shown of ["Between.", "After."])
-      expect(screen.getByText(shown).closest("[hidden], .runbook-intro")).toBeNull()
+      expect(screen.getByText(shown).closest('[hidden], [data-testid="runbook-intro"]')).toBeNull()
     expect(line()!.nextElementSibling).toBe(wrappers()[0]!)
   })
 
@@ -216,7 +217,7 @@ describe("the introduction of a runbook with chapters", () => {
     const user = userEvent.setup()
     await page()
     goOn()
-    const title = () => line()!.querySelector(".runbook-intro-title")!
+    const title = () => partIn(line(), "runbook-intro-title")!
     expect(line()!.textContent).toBe("Launch a service›Introduction")
     expect(title().tagName).toBe("H1")
     expect(button().getAttribute("aria-expanded")).toBe("false")
@@ -228,11 +229,13 @@ describe("the introduction of a runbook with chapters", () => {
     expect(button().getAttribute("aria-expanded")).toBe("true")
     expect(button().title).toBe("Hide the introduction")
     expect(title().tagName).toBe("SPAN")
-    expect(wrappers().at(-1)!.nextElementSibling!.className).toBe("runbook-intro-end")
+    expect(wrappers().at(-1)!.nextElementSibling!.getAttribute("data-testid")).toBe(
+      "runbook-intro-end",
+    )
 
     await user.click(button())
     expect(folded()).toEqual([true, true])
-    expect(document.querySelector(".runbook-intro-end")).toBeNull()
+    expect(partIn(document, "runbook-intro-end")).toBeNull()
   })
 
   it("opens once for Enter held down on its button, and folds at the next press", async () => {
@@ -289,7 +292,7 @@ describe("the introduction of a runbook with chapters", () => {
   ])("names the runbook on its line by %s", async (_, name, intro, title) => {
     await page(documentOf([...intro, words("Text."), ...CHAPTERS], title))
     goOn()
-    expect(line()!.querySelector(".runbook-intro-title")!.textContent).toBe(name)
+    expect(partIn(line(), "runbook-intro-title")!.textContent).toBe(name)
   })
 
   it.each([
@@ -369,7 +372,7 @@ describe("the introduction of a runbook with chapters", () => {
     expect(screen.getByText("Part 2 of 2")).toBeDefined()
   })
 
-  const status = () => screen.getByRole("search").querySelector(".find-status")!.textContent
+  const status = () => screen.getByTestId("find-status").textContent
   const type = async (value: string) => {
     await act(async () => {
       find("open")

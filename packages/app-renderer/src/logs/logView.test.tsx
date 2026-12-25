@@ -168,7 +168,7 @@ const withLog = (
         const view = (isRunning: boolean, ran = true) => (
           <RunLogContext value={store}>
             <button type="button">Elsewhere</button>
-            <div className="block-frame">
+            <div>
               <LogView
                 ref={ref}
                 block={BLOCK}

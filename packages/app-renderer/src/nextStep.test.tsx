@@ -140,7 +140,7 @@ async function page(live: Partial<Live> = READ, fresh = false) {
 const next = () => screen.queryByRole("button", { name: /next step/i })
 const menu = () => screen.getByRole("button", { name: "Menu" })
 const frame = (id: string) => document.getElementById(`runbook-block-${id}`)!
-const notice = () => document.querySelector<HTMLElement>(".runbook > .trust")!
+const notice = () => screen.getByRole("region", { name: "Trust this runbook" })
 const focused = () => document.activeElement
 const press = (init: KeyboardEventInit = {}) => {
   let taken = false
@@ -170,7 +170,7 @@ describe("Next step", () => {
     await page({ ...READ, blocks: viewsOf({ one: FAILED }) })
     const user = userEvent.setup()
     const nameOf = (at: Element | null) => at?.getAttribute("aria-label") ?? at?.textContent
-    const buttons = [...document.querySelectorAll("header.app-header button")].map(nameOf)
+    const buttons = [...document.querySelectorAll("header button")].map(nameOf)
     const stops: typeof buttons = []
     for (const _ of buttons) {
       await user.tab()
@@ -182,7 +182,7 @@ describe("Next step", () => {
 
   it("stands before Menu, after the runbook's name, the count, what failed and the session", async () => {
     await page({ ...READ, blocks: viewsOf({ one: FAILED }) })
-    const header = document.querySelector("header.app-header")!
+    const header = document.querySelector("header")!
     const names = [...header.querySelectorAll("button")].map(
       (button) => button.getAttribute("aria-label") ?? button.textContent,
     )

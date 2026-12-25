@@ -250,7 +250,7 @@ async function opened(given: Given = {}) {
       <AgentAccess control={agents} foot={commands.contentsFoot} />
     </>,
   )
-  await waitFor(() => expect(globalThis.document.querySelector("article.runbook")).not.toBeNull())
+  await waitFor(() => expect(globalThis.document.querySelector("main article")).not.toBeNull())
   await later()
   const changes = () =>
     main.asked.flatMap(({ tag, payload }) =>
@@ -272,15 +272,15 @@ async function opened(given: Given = {}) {
 const panel = () => screen.queryByRole("navigation", { name: "Contents" })
 const thePanel = () => screen.getByRole("navigation", { name: "Contents" })
 const menu = () => screen.queryByRole("menu", { name: "Contents" })
-const barButton = () =>
-  globalThis.document.querySelector<HTMLElement>('.page-bar [data-contents="bar"]')
-const icon = () => globalThis.document.querySelector<HTMLElement>(".contents-show")
+const barButton = () => globalThis.document.querySelector<HTMLElement>('nav [data-contents="bar"]')
+const icon = () => globalThis.document.querySelector<HTMLElement>('[aria-label="Show contents"]')
 const hide = () => within(thePanel()).getByRole("button", { name: "Hide contents" })
 const isOver = () => panel()?.hasAttribute("data-over") === true
 const count = () => screen.getByTestId("runbook-progress-count")
-const filesButton = () => globalThis.document.querySelector<HTMLElement>(".header-files")!
-const split = () => globalThis.document.querySelector<HTMLElement>(".files-split")!
-const columns = () => globalThis.document.querySelector<HTMLElement>(".app-columns")!
+const filesButton = () =>
+  screen.getByText("Files", { selector: "button > span" }).closest("button")!
+const split = () => screen.getByTestId("files-split")
+const columns = () => screen.getByTestId("app-columns")
 const active = () => globalThis.document.activeElement as HTMLElement
 const rows = () => [...thePanel().querySelectorAll<HTMLElement>("[data-key]")]
 const row = (name: string) =>
@@ -385,7 +385,7 @@ describe("the icon in the panel's place", () => {
     expect(panel()).toBeNull()
     expect(columns().hasAttribute("data-listed")).toBe(true)
     expect(icon()!.parentElement!.firstElementChild).toBe(icon()!)
-    expect(icon()!.parentElement!.className).toBe("runbook-column")
+    expect(icon()!.parentElement).toBe(screen.getByRole("main").parentElement)
     expect(icon()!.getAttribute("aria-label")).toBe("Show contents")
     expect(icon()!.title).toBe(`Show contents (${onMac() ? "⌘" : "Ctrl+"}B)`)
     await user.click(icon()!)
@@ -442,7 +442,7 @@ describe("Files and the panel", () => {
     const { user } = await opened({ generated: FILES })
     expect(panel()).not.toBeNull()
     expect(split().dataset.files).toBe("hidden")
-    expect(filesButton().querySelector(".header-files-badge")?.textContent).toBe("1")
+    expect(filesButton().querySelector("[data-tone]")?.textContent).toBe("1")
     await resize(1700)
     await later()
     expect(split().dataset.files).toBe("hidden")
@@ -713,7 +713,7 @@ describe("the page beside it", () => {
     await user.click(filesButton())
     await user.click(row("Hand over"))
     const place = active()
-    const main = globalThis.document.querySelector<HTMLElement>(".app-main")!
+    const main = screen.getByRole("main")
     main.scrollTop = 400
     fireEvent.scroll(main)
     main.getBoundingClientRect = () => DOMRect.fromRect({ y: 100, height: 600 })
@@ -781,7 +781,7 @@ describe("over the page", () => {
     const { user, changes } = await roomless(at)
     for (const [name, place] of [
       ["Hand over", () => screen.getByRole("heading", { name: "Hand over" })],
-      ["Chapter 1: Plan", () => globalThis.document.querySelector(".page-start")],
+      ["Chapter 1: Plan", () => screen.getByTestId("page-start")],
       ["First step", () => globalThis.document.getElementById("runbook-block-first")],
     ] as const) {
       await commandB()
@@ -874,7 +874,7 @@ describe("over the page", () => {
   it("closes on a press where nothing takes the focus, and as the runbook has no list any more", async () => {
     const { user, commands } = await roomless(ROOMLESS[0]!)
     await commandB()
-    await user.click(globalThis.document.querySelector(".app-main")!)
+    await user.click(screen.getByRole("main"))
     expect(panel()).toBeNull()
     expect(active()).toBe(globalThis.document.body)
 
@@ -1028,7 +1028,7 @@ describe("the flash", () => {
   beforeEach(() => {
     flashed.length = 0
     Element.prototype.animate = function flashes(this: Element) {
-      flashed.push(this.className)
+      flashed.push(this.getAttribute("aria-label") ?? this.tagName)
       return {} as Animation
     }
   })
@@ -1038,23 +1038,23 @@ describe("the flash", () => {
     width = 1280
     const { user } = await opened()
     await user.click(count())
-    expect(flashed.splice(0)).toEqual(["contents-panel"])
+    expect(flashed.splice(0)).toEqual(["Contents"])
     await user.click(hide())
     await user.click(count())
     expect(flashed.splice(0)).toEqual([])
     await user.click(filesButton())
-    expect(flashed.splice(0)).toEqual(["contents-show"])
+    expect(flashed.splice(0)).toEqual(["Show contents"])
     await user.click(icon()!)
     await user.click(hide())
     expect(flashed.splice(0)).toEqual([])
     await user.click(filesButton())
     expect(flashed.splice(0)).toEqual([])
     await resize(1200)
-    expect(flashed.splice(0)).toEqual(["contents-show"])
+    expect(flashed.splice(0)).toEqual(["Show contents"])
     await commandB()
     expect(flashed.splice(0)).toEqual([])
     await user.click(barButton()!)
-    expect(flashed.splice(0)).toEqual(["contents-panel"])
+    expect(flashed.splice(0)).toEqual(["Contents"])
   })
 })
 
@@ -1121,7 +1121,7 @@ describe("the panel's rows", () => {
   it("marks a row of the same chapter, and scrolls to it, but not under the focus or the pointer", async () => {
     width = 1280
     await opened()
-    const list = thePanel().querySelector<HTMLElement>(".contents-list")!
+    const list = within(thePanel()).getByTestId("contents-list")
     const size = (box: HTMLElement, sizes: Record<string, number>) => {
       for (const [name, value] of Object.entries(sizes))
         Object.defineProperty(box, name, { configurable: true, value })
@@ -1154,7 +1154,7 @@ describe("the panel's rows", () => {
     width = 1280
     const read = Promise.withResolvers<void>()
     await opened({ settings: { contentsWithChapters: false }, read: read.promise })
-    const column = () => globalThis.document.querySelector(".runbook-column")!
+    const column = () => screen.getByRole("main").parentElement!
     expect(column().hasAttribute("data-opening")).toBe(true)
     await commandB()
     expect(column().hasAttribute("data-opening")).toBe(false)
@@ -1168,7 +1168,7 @@ describe("the panel's rows", () => {
     width = 1280
     const held = Promise.withResolvers<void>()
     await opened({ read: held.promise })
-    const list = () => thePanel().querySelector(".contents-list")!
+    const list = () => within(thePanel()).getByTestId("contents-list")
     expect(list().hasAttribute("data-opening")).toBe(true)
     expect(rows()).toEqual([])
     expect(columns().dataset.contents).toBe("shown")

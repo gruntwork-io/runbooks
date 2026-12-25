@@ -208,10 +208,10 @@ describe("the common auth view", () => {
     const { sent, move } = lived({ _tag: "Found", identity: IDENTITY, source: "env" })
     await click("Use this login")
     move({ _tag: "Confirming", identity: IDENTITY, source: "env" })
-    expect(document.querySelector(".auth-found .block-status")?.textContent).toBe("Confirming…")
-    expect(
-      document.querySelector('.auth-found dl[aria-label="Signed in as"] dd')?.textContent,
-    ).toBe("arn:aws:iam::111111111111:user/dev")
+    expect(screen.getByTestId("block-status").textContent).toBe("Confirming…")
+    expect(document.querySelector('dl[aria-label="Signed in as"] dd')?.textContent).toBe(
+      "arn:aws:iam::111111111111:user/dev",
+    )
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel"])
     await click("Cancel")
     expect(actions(sent)).toEqual(["Confirm", "Cancel"])
@@ -220,8 +220,8 @@ describe("the common auth view", () => {
   it("says where it found a login: the environment, a block's outputs, the login it had, or a source of the provider's", () => {
     const said = (source: string) => {
       drawn({ _tag: "Found", identity: IDENTITY, source })
-      const line = document.querySelector(".block-status")
-      const words = { text: line?.textContent, links: line?.querySelectorAll("a").length }
+      const line = screen.getByTestId("block-status")
+      const words = { text: line.textContent, links: line.querySelectorAll("a").length }
       cleanup()
       return words
     }
@@ -1990,14 +1990,13 @@ describe("the common auth view", () => {
         interaction,
       },
     })
-    const said = () =>
-      Array.from(document.querySelectorAll("p.block-status"), (line) => line.textContent)
+    const said = () => screen.queryAllByTestId("block-status").map((line) => line.textContent)
     drawn(wanting({ level: "tenant", id: "T-2", name: "Fake Fabrikam" }))
     expect(said()).toEqual(["Sign in to Fake Fabrikam below."])
     cleanup()
     drawn(wanting({ level: "tenant", id: "T-2", name: "Fake\u202eFabrikam" }))
     expect(said()).toEqual(["Sign in to FakeU+202EFabrikam below."])
-    expect(document.querySelector("p.block-status mark")?.textContent).toBe("U+202E")
+    expect(screen.getByTestId("block-status").querySelector("mark")?.textContent).toBe("U+202E")
     cleanup()
     drawn(wanting({ level: "tenant", id: "contoso.example" }))
     expect(said()).toEqual([])
@@ -2510,9 +2509,9 @@ describe("the common auth view", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "The login lacks what the block requires: scopes repo.",
     )
-    const words = document.querySelector(".auth-provider-words")
-    expect(words?.querySelectorAll("b, a, img, h1, li")).toHaveLength(0)
-    expect([...(words?.querySelectorAll("mark") ?? [])].map((mark) => mark.textContent)).toEqual([
+    const words = screen.getByTestId("auth-provider-words")
+    expect(words.querySelectorAll("b, a, img, h1, li")).toHaveLength(0)
+    expect([...words.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual([
       "U+001B",
       "U+001B",
       "U+202E",
@@ -2524,14 +2523,14 @@ describe("the common auth view", () => {
 
     const note = "… cut here: the provider's text is 1,048,000 characters long."
     drawn({ _tag: "RequirementNotMet", unmet, message: "x".repeat(1_048_000) })
-    expect(document.querySelector(".auth-provider-words")?.textContent).toBe(
+    expect(screen.getByTestId("auth-provider-words").textContent).toBe(
       `${"x".repeat(PAGE_LENGTH - note.length)}${note}`,
     )
     cleanup()
 
     const straddling = `${"x".repeat(PAGE_LENGTH - note.length - 1)}\u{1f600}${"x".repeat(1_048_000)}`
     drawn({ _tag: "RequirementNotMet", unmet, message: straddling })
-    expect(document.querySelector(".auth-provider-words")?.textContent).toBe(
+    expect(screen.getByTestId("auth-provider-words").textContent).toBe(
       `${"x".repeat(PAGE_LENGTH - note.length - 1)}… cut here: the provider's text is ${(PAGE_LENGTH - note.length + 1_048_000).toLocaleString("en-US")} characters long.`,
     )
   })
@@ -2610,7 +2609,7 @@ describe("the common auth view", () => {
         ],
       })
       drawn(unusable(HOSTILE))
-      const reason = () => screen.getByRole("tabpanel").querySelector(".form-error")
+      const reason = () => screen.getByTestId("form-error")
       expectDrawn(reason(), "AWS SSO can't be used: ", "")
       cleanup()
       drawn(unusable(MEGABYTE))
@@ -3159,7 +3158,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(reload.getAttribute("title")).toBe(
       "Re-read the CLI's config, refresh trust, and re-check credentials",
     )
-    expect(document.querySelector(".auth-check-again")?.textContent).toBe(
+    expect(screen.getByTestId("auth-check-again").textContent).toBe(
       "No existing credentials found. Sign in below, set GITLAB_TOKEN, or run 'glab auth login' (install the GitLab CLI first if you don't have it).",
     )
     const tabs = screen.getByRole("tablist")
@@ -3218,7 +3217,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     ])
     expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
-    expect(document.querySelector(".auth-check-again")).toBeNull()
+    expect(screen.queryByTestId("auth-check-again")).toBeNull()
   })
 
   it("signs in at the host picked, or at the Instance URL typed in its place, and shows the engine's refusal of a typed one at its field", async () => {
@@ -3422,7 +3421,9 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       expect((picker("Group:") as HTMLSelectElement).value).toBe("")
       const reloads = screen.getAllByRole("button", { name: "Reload" })
       expect(reloads).toHaveLength(1)
-      expect(reloads[0]?.closest(".auth-choice")).toBe(picker("Group:").closest(".auth-choice"))
+      expect(reloads[0]?.closest('[data-testid="auth-choice"]')).toBe(
+        picker("Group:").closest('[data-testid="auth-choice"]'),
+      )
     })
 
     it("keeps Authenticate off until each level that offers several shows a target, and sends each level's", async () => {
@@ -3568,7 +3569,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
   })
 
   it("says how many targets the listing left out, and where to type one of them", () => {
-    const noted = () => document.querySelector(".auth-choice .auth-more")?.textContent
+    const noted = () => screen.queryByTestId("auth-more")?.textContent
     lived({ ...GITLAB, choices: [{ ...GITLAB_HOST, optionsMore: 20 }] })
     expect(noted()).toBe("and 20 more not listed: type one in the GitLab Instance URL field")
     cleanup()
@@ -3684,7 +3685,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
 
     it("draws the form with the login it has, starting on the host the block has, with no Reload, and Cancel", async () => {
       const { sent } = lived(SWITCHING)
-      expect(document.querySelector(".block-status")?.textContent).toBe(
+      expect(screen.getByTestId("block-status").textContent).toBe(
         "Sign in at another GitLab host below. The login you have stays until the new sign-in is accepted.",
       )
       expect(
@@ -4236,7 +4237,7 @@ describe("the auth view while the login signs out", () => {
 
   const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
   const signOut = () => buttons().find((button) => button.textContent === "Sign out")!
-  const line = () => document.querySelector<HTMLElement>(".auth-leaving")
+  const line = () => screen.queryByTestId("auth-leaving")
   const unseen = (element: Element) => {
     const part = element.closest<HTMLElement>("[inert]")
     return part !== null && part.style.visibility === "hidden"
@@ -4255,15 +4256,16 @@ describe("the auth view while the login signs out", () => {
     const inLine = line()?.parentElement
     if (kept === undefined) {
       expect(inLine?.className).toBe("auth-over")
-      expect(inLine?.nextElementSibling?.className).toBe("block-actions")
+      expect(inLine?.nextElementSibling?.getAttribute("data-testid")).toBe("block-actions")
     } else {
-      expect(inLine?.className).toBe("block-status auth-holds")
+      expect(inLine?.dataset["testid"]).toBe("block-status")
+      expect(inLine?.classList.contains("auth-holds")).toBe(true)
       const old = inLine?.firstElementChild as HTMLElement
       expect([old.textContent, old.style.visibility]).toEqual([kept, "hidden"])
     }
     const prompt = screen.queryByText("Code:", { exact: false })
     if (prompt !== null) expect(unseen(prompt)).toBe(true)
-    const targets = document.querySelector(".auth-targets")
+    const targets = screen.queryByTestId("auth-targets")
     if (targets !== null) expect(unseen(targets)).toBe(true)
   }
 

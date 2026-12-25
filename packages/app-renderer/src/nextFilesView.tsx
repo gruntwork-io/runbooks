@@ -74,7 +74,7 @@ export function NextFilesView({
   const line = written === undefined ? "" : writtenLine(written, next)
   const summary =
     block === undefined || line === "" ? null : (
-      <div className="block-written-row" role="status">
+      <div className="block-written-row" data-testid="block-written-row" role="status">
         <CheckIcon aria-hidden />
         <span>{line}</span>
         <Button
@@ -116,7 +116,12 @@ function NoticeRow({
   const reveals = useContext(FilesRevealContext)
   const Icon = tone === "kept" ? Info : Clock
   return (
-    <div className="block-written-row" data-tone={tone} role="status">
+    <div
+      className="block-written-row"
+      data-testid="block-written-row"
+      data-tone={tone}
+      role="status"
+    >
       <Icon aria-hidden />
       <span>{text}</span>
       {action === undefined ? null : action === "accept" ? (
@@ -154,13 +159,16 @@ function NextFilesNote({
   switch (state._tag) {
     case "Rendering":
       return (
-        <p className="next-files-note" role="status">
+        <p className="next-files-note" data-testid="next-files-note" role="status">
           {CHECKING}
         </p>
       )
     case "Failed":
       return (
-        <p className="next-files-note">{`Can't show what the template would change: ${state.message}`}</p>
+        <p
+          className="next-files-note"
+          data-testid="next-files-note"
+        >{`Can't show what the template would change: ${state.message}`}</p>
       )
     case "Rendered":
       return <Read shown={shown} summarized={summarized} />
@@ -180,14 +188,19 @@ function Read({
 }) {
   if (shown === undefined || shown._tag === "Reading")
     return (
-      <p className="next-files-note" role="status">
+      <p className="next-files-note" data-testid="next-files-note" role="status">
         {CHECKING}
       </p>
     )
-  if (shown._tag === "Failed") return <p className="next-files-note">{shown.line}</p>
+  if (shown._tag === "Failed")
+    return (
+      <p className="next-files-note" data-testid="next-files-note">
+        {shown.line}
+      </p>
+    )
   const { files, folder } = shown.next
   return files.length === 0 && !summarized ? (
-    <p className="next-files-note" role="status">
+    <p className="next-files-note" data-testid="next-files-note" role="status">
       {`Nothing to update: the files in ${folder} are as it would write them.`}
     </p>
   ) : null
@@ -195,7 +208,7 @@ function Read({
 
 export function MoreNextFiles({ more }: { readonly more: number }) {
   return more > 0 ? (
-    <p className="next-files-note">
+    <p className="next-files-note" data-testid="next-files-note">
       {`${plural(more, "more file", "more files")} it would change ${more === 1 ? "isn't" : "aren't"} shown: the view lists at most ${LIMITS.maxNextFiles}.`}
     </p>
   ) : null

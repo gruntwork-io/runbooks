@@ -77,7 +77,7 @@ const RUN_LABELS = ["run.stdout", "run.stderr"]
 const OUTPUT_LABEL = "run.output"
 const OUTPUT_END = "RUN_OUTPUT_END"
 
-const ONE_LINE = [".block-output-value"]
+const ONE_LINE = ["dl[aria-label='Outputs'] dd"]
 
 const TOOLTIP_MAX = 200
 
@@ -233,7 +233,7 @@ function rawIn(box: Element, labels: ReadonlyArray<string>): ReadonlyArray<strin
   }
   for (const element of box.querySelectorAll(ONE_LINE.join(",")))
     if (/[\r\n]/u.test(element.textContent ?? ""))
-      found.add(`line break in <${element.tagName.toLowerCase()} class="${element.className}">`)
+      found.add(`line break in <${element.tagName.toLowerCase()}>`)
   for (const tip of box.querySelectorAll("[role='tooltip']"))
     if ((tip.textContent ?? "").length > TOOLTIP_MAX)
       found.add(`a tooltip of ${tip.textContent?.length} characters, over ${TOOLTIP_MAX}`)
@@ -424,7 +424,7 @@ function drawn(
           const box = body.querySelector(selector)
           parts[part] = `${parts[part] ?? ""}${box === null ? "" : shownIn(box)}`
         }
-        scanPart("the contents beside the page", ".contents-panel:not([data-over])")
+        scanPart("the contents beside the page", "nav[aria-label='Contents']:not([data-over])")
         const resize = (next: number) =>
           act(() => {
             width = next
@@ -435,7 +435,7 @@ function drawn(
         for (const contents of buttons(/^Contents$/u)) {
           yield* Effect.promise(() => user.click(contents))
           yield* settle
-          scanPart("the contents over the page", ".contents-panel[data-over]")
+          scanPart("the contents over the page", "nav[aria-label='Contents'][data-over]")
           yield* Effect.promise(() => user.keyboard("{Escape}"))
         }
         resize(1280)
@@ -478,7 +478,7 @@ function drawn(
       }
       const suggested: string[][] = []
       const boxes = [
-        ...body.querySelectorAll<HTMLElement>(".form-field[data-testid] [role='combobox']"),
+        ...body.querySelectorAll<HTMLElement>("[data-testid^='field-'] [role='combobox']"),
       ]
       if (boxes.length > 0) {
         yield* targetsChosen(client, session.session.session)

@@ -12,6 +12,7 @@ import {
 import type { FieldValue } from "./formView.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
 import type { Previewed } from "./previewMarkdown.ts"
+import { partIn, saysItIsCut } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
@@ -236,7 +237,7 @@ describe("FormView", () => {
       new Set(["read_landing_zone"]),
     ).page()
     const hint = (name: string) =>
-      screen.getByTestId(`field-${name}`).querySelector(".form-earlier-run")?.textContent
+      partIn(screen.getByTestId(`field-${name}`), "form-earlier-run")?.textContent
     expect(hint("subscription")).toBe(
       "From an earlier run of read_landing_zone. Run it again to refresh.",
     )
@@ -270,9 +271,9 @@ describe("FormView", () => {
     expect(inside(name).getByRole("note").textContent).toBe(
       "This value holds characters no one can see: web[U+202E]s",
     )
-    expect(
-      [name, size].map((card) => card.querySelector(".form-earlier-run")?.textContent),
-    ).toEqual(Array(2).fill("From an earlier run of read_landing_zone. Run it again to refresh."))
+    expect([name, size].map((card) => partIn(card, "form-earlier-run")?.textContent)).toEqual(
+      Array(2).fill("From an earlier run of read_landing_zone. Run it again to refresh."),
+    )
     expect(
       [...inside(size).getByRole<HTMLSelectElement>("combobox").options].map(
         (option) => option.value,
@@ -321,7 +322,7 @@ describe("FormView", () => {
       field("port", "int", { value: shown(0), error: "Must be between 1 and 10" }),
     ]
     const shownError = (name: string) =>
-      screen.getByTestId(`field-${name}`).querySelector(".form-error")?.textContent
+      partIn(screen.getByTestId(`field-${name}`), "form-error")?.textContent
     const invalid = (name: string) =>
       screen.getByTestId(`field-${name}`).querySelector("input")?.getAttribute("aria-invalid")
     const each = () => ["gitUrl", "ref", "port"].map((name) => [shownError(name), invalid(name)])
@@ -358,7 +359,7 @@ describe("FormView", () => {
       }),
     ]).page()
     const shownError = () =>
-      screen.getByTestId("field-bucketName").querySelector(".form-error")?.textContent
+      partIn(screen.getByTestId("field-bucketName"), "form-error")?.textContent
     await user.click(screen.getByRole("textbox", { name: /^Bucket Name/ }))
     await user.tab({ shift: true })
     expect(document.activeElement).toBe(
@@ -414,9 +415,9 @@ describe("FormView", () => {
       ],
       1,
     )
-    expect(
-      screen.getByTestId("field-localCheckout").querySelector(".form-error")?.textContent,
-    ).toBe("Local Checkout is a folder in the session's working folder.")
+    expect(partIn(screen.getByTestId("field-localCheckout"), "form-error")?.textContent).toBe(
+      "Local Checkout is a folder in the session's working folder.",
+    )
   })
 
   it("enters nothing when the person cancels the dialog, and says why when no path came, under the field, until a path is picked", async () => {
@@ -2234,7 +2235,7 @@ describe("FormView's labels", () => {
     ])
     const several = "one per line[U+202E]a[U+200B]b\tc\nd"
     expect([
-      Array.from(document.querySelectorAll(".form-section-name"), (name) => name.textContent),
+      screen.getAllByRole("heading", { level: 3 }).map((name) => name.textContent),
       screen.getByRole("textbox", { name: "Note" }).getAttribute("placeholder"),
       screen.getByRole("textbox", { name: "Notes" }).getAttribute("placeholder"),
     ]).toEqual([[drawn("Where"), drawn("Advanced")], said("e.g."), several])
@@ -2285,7 +2286,7 @@ describe("FormView's labels", () => {
         parts,
       }),
     ]).page()
-    const description = screen.getByTestId("field-region").querySelector(".form-description")
+    const description = partIn(screen.getByTestId("field-region"), "form-description")
     const bucket = screen.getByTestId("field-bucket")
     const piece = bucket.querySelector(".whitespace-pre-wrap")
     expect([
@@ -2306,11 +2307,11 @@ describe("FormView's labels", () => {
     lateEngine([
       field("region", "string", { description: described("a\u200B".repeat(50 * MAX_MARKS)) }),
     ]).page()
-    const description = screen.getByTestId("field-region").querySelector(".form-description")
-    expect([
-      description?.querySelectorAll("mark").length,
-      description?.querySelector(".next-run-cut") !== null,
-    ]).toEqual([MAX_MARKS, true])
+    const description = partIn(screen.getByTestId("field-region"), "form-description")
+    expect([description?.querySelectorAll("mark").length, saysItIsCut(description)]).toEqual([
+      MAX_MARKS,
+      true,
+    ])
   })
 })
 
@@ -3401,7 +3402,7 @@ describe("FormView while its step runs", () => {
     ],
   }
 
-  const form = () => document.querySelector<HTMLElement>(".form")!
+  const form = () => screen.getByTestId("form")
   const onScreen = () => [
     form().textContent,
     Array.from(form().querySelectorAll("input, textarea, select"), (each) => [
@@ -3413,7 +3414,7 @@ describe("FormView while its step runs", () => {
       each.getAttribute("aria-checked"),
     ]),
   ]
-  const STILL_WORKS = ".form-tip, .form-section-folds button, .form-markdown-tabs button"
+  const STILL_WORKS = '[aria-label^="More information about "], h3 button, [role="tab"]'
   const open = () =>
     Array.from(form().querySelectorAll<HTMLInputElement>("input, textarea, select, button"))
       .filter((each) => !each.matches(STILL_WORKS))

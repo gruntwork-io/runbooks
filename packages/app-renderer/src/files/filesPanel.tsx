@@ -292,6 +292,7 @@ export function FilesSplit({
         <FilesRevealContext value={reveals}>
           <div
             className="app-columns"
+            data-testid="app-columns"
             data-contents={beside ? "shown" : "hidden"}
             data-listed={listed ? "" : undefined}
           >

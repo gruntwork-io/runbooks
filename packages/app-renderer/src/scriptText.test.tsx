@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { INVISIBLE_CHARACTER, MAX_MARKS, ScriptFiles } from "@runbooks/core/protocol"
 import { copyFired } from "./test-utils/copy.ts"
+import { saysItIsCut } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 
 const uninstall = installDom()
@@ -44,7 +45,7 @@ function scriptOf(random: () => number, parts: number): string {
 }
 
 const drawn = (text: string) => {
-  const view = render(<ScriptCode text={text} language="bash" className="block-command" />)
+  const view = render(<ScriptCode text={text} language="bash" className="script" />)
   const pre = view.container.querySelector("pre") as HTMLElement
   const code = pre.querySelector("code") as HTMLElement
   return { ...view, pre, code }
@@ -230,8 +231,8 @@ describe("a copy of a script's box", () => {
   it("is the script to its end for a range that reaches the note that the rest isn't drawn", () => {
     const script = `${"x\u200B".repeat(MAX_MARKS + 5)}\u202E end\n`
     const { pre, code } = drawn(script)
-    const note = code.querySelector(".next-run-cut")
-    expect(note).not.toBeNull()
+    const note = [...code.children].find(saysItIsCut)
+    expect(note).toBeDefined()
     globalThis.document.getSelection()?.selectAllChildren(pre)
     expect(copying(pre).text).toBe(script)
     select([note!.firstChild!, 3], [note!.firstChild!, 10])
@@ -319,7 +320,7 @@ describe("a text drawn in colours", () => {
       ["", text.slice(half)],
     ])
     expect(box.querySelectorAll("mark")).toHaveLength(MAX_MARKS)
-    expect(box.querySelector(".next-run-cut")).not.toBeNull()
+    expect(saysItIsCut(box)).toBe(true)
     expect(box.innerHTML.match(INVISIBLE_EACH)).toBeNull()
     expect(box.textContent).toBe(coloured(text, undefined).textContent)
   })

@@ -532,7 +532,7 @@ export function BlockFrame({
               </span>
             )}
           </header>
-          <div className="block-corner">
+          <div className="block-corner" data-testid="block-corner">
             {marks && block.id !== undefined ? (
               <MarkDoneButton
                 marked={marked}

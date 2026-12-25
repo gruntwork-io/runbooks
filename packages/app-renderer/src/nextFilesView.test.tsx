@@ -20,6 +20,7 @@ import { makeLiveStore } from "./live.ts"
 import { NO_NEXT_FILES, type NextFilesShown, type NextFilesStore } from "./nextFiles.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
+import { partIn, partsIn } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 
@@ -167,15 +168,15 @@ const frame = () => {
 }
 
 const said = () =>
-  Array.from(frame().querySelectorAll(".block-written-row"), (row) => [
+  partsIn(frame(), "block-written-row").map((row) => [
     row.getAttribute("data-tone"),
     row.textContent,
   ])
 
 const buttonNames = () =>
-  Array.from(frame().querySelectorAll(".block-actions button"), (button) => [
+  Array.from(partIn(frame(), "block-actions")?.querySelectorAll("button") ?? [], (button) => [
     button.textContent,
-    (button as HTMLButtonElement).disabled,
+    button.disabled,
   ])
 
 describe("what a task's block says of its files, above its buttons", () => {
@@ -211,7 +212,7 @@ describe("what a task's block says of its files, above its buttons", () => {
     )
     expect(screen.getByRole("region", { name: "What the block wrote" })).toBeDefined()
     expect(said()).toEqual([[null, "Wrote 2 files · removed 1Changed files"]])
-    expect(frame().querySelector(".next-files-note")).toBeNull()
+    expect(partIn(frame(), "next-files-note")).toBeNull()
     expect(buttonNames()).toEqual([])
     await user.click(screen.getByRole("button", { name: "Changed files" }))
     expect(reveals).toEqual([{ block: VPC, tab: "changed", file: `${FOLDER}/main.tf` }])
@@ -270,7 +271,9 @@ describe("what a task's block says of its files, above its buttons", () => {
       [null, "Wrote 2 files · removed 1Changed files"],
       ["waits", "2 changes wait: Auto-accept is off.Accept all"],
     ])
-    expect(frame().querySelector(".files-diff, [data-testid^='next-file-']")).toBeNull()
+    expect(
+      frame().querySelector("[data-testid^='diff-file-'], [data-testid^='next-file-']"),
+    ).toBeNull()
     expect(buttonNames()).toEqual([])
     await user.click(screen.getByRole("button", { name: "Accept all" }))
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
@@ -440,7 +443,7 @@ describe("what a task's block says of its files, above its buttons", () => {
         storeShowing({ _tag: "Read", next: nextOf(V1, []) }),
       ),
     )
-    expect(frame().querySelector(".next-files-note")?.textContent).toBe(
+    expect(partIn(frame(), "next-files-note")?.textContent).toBe(
       `Nothing to update: the files in ${FOLDER} are as it would write them.`,
     )
     expect(buttonNames()).toEqual([])
@@ -454,14 +457,14 @@ describe("what a task's block says of its files, above its buttons", () => {
       [{ _tag: "Rendered", version: V1 }, undefined],
     ] as const) {
       draw(following(state, storeShowing(shown)))
-      expect(frame().querySelector(".next-files-note")?.textContent).toBe(checking)
+      expect(partIn(frame(), "next-files-note")?.textContent).toBe(checking)
       expect(buttonNames()).toEqual([["Update", true]])
       cleanup()
     }
     const line =
       "This session is closed, so what the template would write can't be shown. Open it again with Switch Session."
     draw(following({ _tag: "Rendered", version: V1 }, storeShowing({ _tag: "Failed", line })))
-    expect(frame().querySelector(".next-files-note")?.textContent).toBe(line)
+    expect(partIn(frame(), "next-files-note")?.textContent).toBe(line)
     expect(buttonNames()).toEqual([["Update", true]])
   })
 
@@ -475,7 +478,7 @@ describe("what a task's block says of its files, above its buttons", () => {
         asked,
       ),
     )
-    expect(frame().querySelector(".next-files-note")?.textContent).toBe(
+    expect(partIn(frame(), "next-files-note")?.textContent).toBe(
       "Can't show what the template would change: The template could not be rendered: no such key",
     )
     await user.click(screen.getByRole("button", { name: "Update" }))
@@ -506,7 +509,7 @@ describe("what a task's block says of its files, above its buttons", () => {
         RESET_VIEW,
       ),
     )
-    expect(frame().querySelector(".next-files-note")?.textContent).toBe(
+    expect(partIn(frame(), "next-files-note")?.textContent).toBe(
       `Nothing to update: the files in ${FOLDER} are as it would write them.`,
     )
     await user.click(screen.getByRole("button", { name: "Update" }))
@@ -518,7 +521,7 @@ describe("what a task's block says of its files, above its buttons", () => {
     const asked: ViewRequest[] = []
     const opened: string[] = []
     draw(following(undefined, storeShowing(undefined, opened), asked))
-    expect(frame().querySelector(".next-files, .next-files-note")).toBeNull()
+    expect(frame().querySelector("[data-testid^='next-file']")).toBeNull()
     await user.click(screen.getByRole("button", { name: "Update" }))
     expect(asked).toEqual([{ _tag: "RunBlock" }])
     expect(opened).toEqual([])

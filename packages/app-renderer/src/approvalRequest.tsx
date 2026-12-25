@@ -91,7 +91,11 @@ export function ApprovalRequest({
           Deny
         </Button>
       </div>
-      {said === undefined ? null : <p className="block-approval-said">{said}</p>}
+      {said === undefined ? null : (
+        <p className="block-approval-said" data-testid="block-approval-said">
+          {said}
+        </p>
+      )}
     </section>
   )
 }

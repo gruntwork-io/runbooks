@@ -233,9 +233,9 @@ describe("a block's own view, drawing after a section of its block's form", () =
     drawn(After, block, sectioned)
     const node = screen.getByText("files to commit")
     expect(screen.queryByRole("textbox", { name: /Branch/ })).toBeNull()
-    expect(node.closest(".form-section")).toBeNull()
-    expect(node.closest("[data-section-slot]")?.previousElementSibling?.className).toBe(
-      "form-section",
+    expect(node.closest('[data-testid="form-section"]')).toBeNull()
+    expect(node.closest("[data-section-slot]")?.previousElementSibling).toBe(
+      screen.getByTestId("form-section"),
     )
   })
 

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { Effect, Exit, Scope } from "effect"
 import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fakeMain } from "../fakeMain.ts"
+import { partIn } from "../test-utils/parts.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
@@ -136,9 +137,12 @@ const groupRows = (heading: string) => {
 const closed = () =>
   waitFor(() => expect(screen.queryByRole("dialog", { name: "Command Palette" })).toBeNull())
 
+const filesButton = () =>
+  screen.queryByText("Files", { selector: "button > span" })?.closest("button") ?? null
+
 describe("Show Files", () => {
   const headerButton = () => {
-    const button = globalThis.document.querySelector<HTMLElement>(".header-files")
+    const button = filesButton()
     if (button === null) throw new Error("no Files button")
     return button
   }
@@ -153,7 +157,7 @@ describe("Show Files", () => {
       }, STREAMS),
       "Open a runbook to get started.",
     )
-    expect(globalThis.document.querySelector(".header-files")).toBeNull()
+    expect(filesButton()).toBeNull()
     await user.keyboard("{Control>}k{/Control}")
     expect(groupRows("Navigate")).toEqual([])
   })
@@ -161,9 +165,9 @@ describe("Show Files", () => {
   it("when wide, shows the Files panel after Find in Runbook…, and Hide Files hides it", async () => {
     layout(true)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
-    const split = () => container.querySelector<HTMLElement>(".files-split")!
+    const split = () => partIn(container, "files-split")!
     expect(split().dataset.files).toBe("hidden")
-    expect(headerButton().nextElementSibling?.classList.contains("header-menu")).toBe(true)
+    expect(headerButton().nextElementSibling).toBe(screen.getByRole("button", { name: "Menu" }))
     await user.keyboard("{Control>}k{/Control}")
     const rows = groupRows("Navigate")
     expect(rows.slice(rows.indexOf("Find in Runbook…Ctrl+F"))).toEqual([
@@ -191,7 +195,7 @@ describe("Show Files", () => {
   it("when narrow, covers the runbook and focuses the heading once the palette has closed, then the button", async () => {
     layout(false)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
-    const split = () => container.querySelector<HTMLElement>(".files-split")!
+    const split = () => partIn(container, "files-split")!
     await user.keyboard("{Control>}k{/Control}")
     expect(groupRows("Navigate").at(-1)).toBe("Show Files")
     await user.keyboard("artifacts{Enter}")
@@ -218,7 +222,7 @@ describe("Show Files", () => {
   it("when narrow and showing the files, Jump to Section or Step… brings the runbook back before it scrolls to the heading", async () => {
     layout(false)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
-    const split = () => container.querySelector<HTMLElement>(".files-split")!
+    const split = () => partIn(container, "files-split")!
     await user.click(headerButton())
     expect(split().dataset.narrow).toBe("files")
     const prototype = globalThis.window.Element.prototype

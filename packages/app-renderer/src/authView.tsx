@@ -264,14 +264,19 @@ function StateView({
       ),
     }
   }
-  if (state === undefined) return line === undefined ? null : <p className="block-status">{line}</p>
+  if (state === undefined)
+    return line === undefined ? null : (
+      <p className="block-status" data-testid="block-status">
+        {line}
+      </p>
+    )
   switch (state._tag) {
     case "Detecting":
       return <StateLine leaving={line}>Looking for a login.</StateLine>
     case "Found":
       return (
         <div className="auth-found">
-          <p className="block-status">
+          <p className="block-status" data-testid="block-status">
             <FoundIn source={state.source} block={block} onPage={onPage} /> Use it?
           </p>
           <IdentityCard identity={state.identity} />
@@ -288,7 +293,9 @@ function StateView({
     case "Confirming":
       return (
         <div className="auth-found">
-          <p className="block-status">Confirming…</p>
+          <p className="block-status" data-testid="block-status">
+            Confirming…
+          </p>
           <IdentityCard identity={state.identity} />
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </div>
@@ -318,14 +325,14 @@ function StateView({
             </p>
           )}
           {state.lastError?.interaction?.name === undefined ? null : (
-            <p className="block-status">
+            <p className="block-status" data-testid="block-status">
               {"Sign in to "}
               <ProviderText text={state.lastError.interaction.name} />
               {" below."}
             </p>
           )}
           {state.nothingFound !== true && !again ? null : (
-            <div className="auth-check-again">
+            <div className="auth-check-again" data-testid="auth-check-again">
               {state.nothingFound === true ? (
                 <span>{`No existing credentials found. ${state.nothingFoundHint ?? "Sign in below."}`}</span>
               ) : null}
@@ -351,7 +358,7 @@ function StateView({
       const where = state.choices[0]?.look.label
       return (
         <>
-          <p className="block-status">
+          <p className="block-status" data-testid="block-status">
             {where === undefined ? "Sign in again below." : `Sign in at another ${where} below.`}{" "}
             The login you have stays until the new sign-in is accepted.
           </p>
@@ -396,7 +403,11 @@ function StateView({
       return (
         <>
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
-          {state.note === undefined ? null : <p className="block-status">{state.note}</p>}
+          {state.note === undefined ? null : (
+            <p className="block-status" data-testid="block-status">
+              {state.note}
+            </p>
+          )}
           <Replaced by={line}>
             <Targets
               key={state.level.name}
@@ -464,7 +475,7 @@ function StateView({
             <ReachRows rows={state.reach} noun={noun} onPage={onPage} />
           )}
           {cannotSignIn ? (
-            <p className="block-status">
+            <p className="block-status" data-testid="block-status">
               {`${machine} can't sign in to another ${noun.one} here. Give it access to the ${noun.many} it needs, then Check again.`}
             </p>
           ) : null}
@@ -570,7 +581,7 @@ function SigningOut({
     }
   }, [signOutId])
   return (
-    <span ref={line} className="auth-leaving" onFocus={onFocus}>
+    <span ref={line} className="auth-leaving" data-testid="auth-leaving" onFocus={onFocus}>
       <Loader2 aria-hidden="true" className="animate-spin" />
       {SIGNING_OUT}
     </span>
@@ -585,7 +596,10 @@ function StateLine({
   readonly children: ReactNode
 }) {
   return (
-    <p className={leaving === undefined ? "block-status" : "block-status auth-holds"}>
+    <p
+      className={leaving === undefined ? "block-status" : "block-status auth-holds"}
+      data-testid="block-status"
+    >
       {leaving === undefined ? (
         children
       ) : (
@@ -648,7 +662,12 @@ function Buttons({
   readonly unseen?: boolean
 }) {
   return (
-    <div className="block-actions" style={unseen ? UNSEEN : undefined} inert={unseen}>
+    <div
+      className="block-actions"
+      data-testid="block-actions"
+      style={unseen ? UNSEEN : undefined}
+      inert={unseen}
+    >
       {buttons.map(([label, action, shown], index) => (
         <Button
           key={label}
@@ -736,6 +755,7 @@ function Targets({
       role="group"
       aria-label={`Choose the ${level.label}`}
       className="auth-targets"
+      data-testid="auth-targets"
     >
       <p className="form-label">{`Choose the ${level.label}:`}</p>
       {state.hint === undefined ? null : <p className="auth-field-help">{state.hint}</p>}
@@ -1037,7 +1057,7 @@ function MethodForm({
         </p>
       )}
       {note === undefined ? null : (
-        <p className="auth-provider-words" role="note">
+        <p className="auth-provider-words" data-testid="auth-provider-words" role="note">
           <ProviderText text={note.message} />
         </p>
       )}
@@ -1086,7 +1106,7 @@ function MethodForm({
           </Button>
         </div>
       ) : (
-        <p className="form-error">
+        <p className="form-error" data-testid="form-error">
           {`${method.label} can't be used: `}
           <ProviderText text={unusable.message} />
         </p>
@@ -1639,7 +1659,11 @@ function Prompt({
           </code>
         </p>
       )}
-      {waiting ? <p className="block-status">Waiting for you to finish signing in.</p> : null}
+      {waiting ? (
+        <p className="block-status" data-testid="block-status">
+          Waiting for you to finish signing in.
+        </p>
+      ) : null}
     </>
   )
 }
@@ -1813,7 +1837,7 @@ function ProviderText({
 
 function ProviderWords({ text }: { readonly text: string }) {
   return (
-    <p className="auth-provider-words">
+    <p className="auth-provider-words" data-testid="auth-provider-words">
       <ProviderText text={text} />
     </p>
   )

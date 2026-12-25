@@ -159,7 +159,7 @@ async function page(shown: DocumentView = DOCUMENT) {
   return commands
 }
 
-const status = () => screen.getByRole("search").querySelector(".find-status")!.textContent
+const status = () => screen.getByTestId("find-status").textContent
 
 describe("find in page over a runbook", () => {
   it("searches every part, its title and what is outside them, and leaves out the title bar, the part bar and the links", async () => {

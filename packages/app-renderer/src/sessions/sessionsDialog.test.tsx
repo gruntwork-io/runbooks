@@ -891,8 +891,10 @@ describe("what the Sessions dialog says of each runbook and session", () => {
     const item = within(dialog())
       .getByRole("button", { name: `Delete ${name}` })
       .closest("li")!
-    expect(item.querySelector(".sessions-row-name > span")?.textContent).toBe(line)
-    expect(item.querySelector(".sessions-row-used")?.textContent).toBe(`${name} · used 1 hour ago`)
+    expect(within(item).getByTitle(line).textContent).toBe(line)
+    expect(within(item).getByTestId("sessions-row-used").textContent).toBe(
+      `${name} · used 1 hour ago`,
+    )
   })
 
   it("narrows to a runbook's sessions as its title is typed", async () => {

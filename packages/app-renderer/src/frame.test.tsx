@@ -6053,7 +6053,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     const on = shown(true)
     expect(offers(on)).toBe(3)
     expect(on).toContain(
-      '<div><button type="button" aria-pressed="false" aria-label="Mark as done: deploy">',
+      '<div data-testid="block-corner"><button type="button" aria-pressed="false" aria-label="Mark as done: deploy">',
     )
     expect(on).toContain("Mark as done</button>")
     expect(on).not.toContain("data-completed")

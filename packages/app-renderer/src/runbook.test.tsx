@@ -71,7 +71,7 @@ describe("the runbook page", () => {
   it("holds the walked body, with no heading of its own, nor the front matter's title", () => {
     const shown = page({ title: "Deploy the VPC" })
     expect(shown).toContain(
-      '<div class="runbook-body" data-testid="runbook-body" style="display:flow-root;overflow-y:clip">' +
+      ' data-testid="runbook-body" style="display:flow-root;overflow-y:clip">' +
         '<div style="transform:translate(0)"><p>Body.</p></div></div>',
     )
     expect(shown).not.toContain("Deploy the VPC")
@@ -94,7 +94,7 @@ describe("the runbook page", () => {
     })
     expect(shown.indexOf('aria-label="Warnings"')).toBeGreaterThan(-1)
     expect(shown.indexOf('aria-label="Warnings"')).toBeLessThan(
-      shown.indexOf('class="runbook-body"'),
+      shown.indexOf('data-testid="runbook-body"'),
     )
   })
 
@@ -117,10 +117,10 @@ describe("the runbook page", () => {
         })}
       />,
     )
-    const bar = screen.getByRole("status").closest(".issues")
-    const body = window.document.querySelector(".runbook-body")
-    expect(bar?.closest("article.runbook")).not.toBeNull()
-    expect(bar?.compareDocumentPosition(body!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    const bar = screen.getByRole("status")
+    const body = screen.getByTestId("runbook-body")
+    expect(bar.closest("article")).not.toBeNull()
+    expect(bar.compareDocumentPosition(body)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(screen.getByRole("list", { name: "Warnings" })).toBeDefined()
     await userEvent
       .setup()
@@ -318,7 +318,7 @@ describe("the runbook page", () => {
       "Instruction mode is on, so Runbooks runs nothing. Each step shows the command for you to copy and run."
     const shown = inMode(true)
     expect(shown).toContain(banner)
-    expect(shown.indexOf(banner)).toBeLessThan(shown.indexOf('class="runbook-body"'))
+    expect(shown.indexOf(banner)).toBeLessThan(shown.indexOf('data-testid="runbook-body"'))
     expect(inMode(false)).not.toContain(banner)
   })
 })
@@ -350,12 +350,12 @@ describe("Turn off in Instruction mode's banner", () => {
   }
   const heldEnterGoesThrough = () =>
     fireEvent.keyDown(globalThis.document.activeElement!, { key: "Enter", repeat: true })
-  const focusOn = (selector: string) =>
-    waitFor(() =>
-      expect(
-        globalThis.document.activeElement === globalThis.document.querySelector(selector),
-      ).toBe(true),
-    )
+  const focusOn = (find: () => HTMLElement) =>
+    waitFor(() => {
+      const found = find()
+      expect(globalThis.document.activeElement === found).toBe(true)
+      expect(found.parentElement?.tagName).toBe("ARTICLE")
+    })
 
   it("turns the mode off and puts the focus on the trust notice, and a held Enter does nothing more", async () => {
     const { asked, button, saved, user } = inInstructionMode(false)
@@ -365,7 +365,7 @@ describe("Turn off in Instruction mode's banner", () => {
     expect(heldEnterGoesThrough()).toBe(false)
     saved()
     expect(screen.queryByRole("button", { name: "Turn off Instruction mode" }) === null).toBe(true)
-    await focusOn(".runbook > .trust")
+    await focusOn(() => screen.getByRole("region", { name: "Trust this runbook" }))
     expect(heldEnterGoesThrough()).toBe(false)
     await user.keyboard("{/Enter}")
     expect(asked).toHaveLength(1)
@@ -376,7 +376,7 @@ describe("Turn off in Instruction mode's banner", () => {
     button.focus()
     await user.keyboard("{Enter}")
     saved()
-    await focusOn(".runbook > .runbook-body")
+    await focusOn(() => screen.getByTestId("runbook-body"))
   })
 
   it("keeps the banner and the focus while the setting is not saved", async () => {

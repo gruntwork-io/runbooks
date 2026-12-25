@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { markedOneLine, RepositoryChanges } from "@runbooks/core/protocol"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
+import { partIn } from "../test-utils/parts.ts"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
 
@@ -260,7 +261,7 @@ describe("a repository's changed files", () => {
     expect(
       screen.getByText("The repository has 900 changed files: the panel lists the first 5."),
     ).toBeDefined()
-    const said = (path: string) => card(path).querySelector(".files-note")?.textContent
+    const said = (path: string) => card(path).querySelector(":scope > p")?.textContent
     expect(said("a.png")).toBe("Binary file: its diff isn't shown.")
     expect(said("b.bin")).toBe(
       "A version of this file is larger than 512.0 KB, too large to diff inline.",
@@ -338,7 +339,7 @@ describe("a repository's changed files", () => {
   it("marks an invisible character in a diff card's path, which is whole in its tooltip and cut at its start", () => {
     const path = "dir/a\u202Eb.txt"
     render(<ChangedFiles changes={changesOf([{ ...EDITED[0], path }])} />)
-    const drawn = card(markedOneLine(path)).querySelector(".files-card-path")
+    const drawn = partIn(card(markedOneLine(path)), "files-card-path")
     expect([
       drawn?.classList.contains("files-card-cut"),
       drawn?.getAttribute("title"),

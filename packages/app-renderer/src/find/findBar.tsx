@@ -277,12 +277,16 @@ export function FindBar({
       />
       <span
         className="find-status"
+        data-testid="find-status"
         data-none={none ? "" : undefined}
         title={none ? NOT_SEARCHED : undefined}
       >
         {none ? (
           <>
-            Not found in this runbook<span className="find-none-more">. {NOT_SEARCHED}</span>
+            Not found in this runbook
+            <span className="find-none-more" data-testid="find-none-more">
+              . {NOT_SEARCHED}
+            </span>
           </>
         ) : query.trim() === "" ? null : (
           <>

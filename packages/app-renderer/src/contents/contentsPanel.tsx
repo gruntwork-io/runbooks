@@ -152,6 +152,7 @@ export function ContentsPanel({
       <ul
         ref={list}
         className="contents-list"
+        data-testid="contents-list"
         data-opening={drawn ? undefined : ""}
         onKeyDown={moveBy}
         onPointerEnter={() => {

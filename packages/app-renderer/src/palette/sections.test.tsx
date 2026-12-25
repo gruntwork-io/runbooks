@@ -9,7 +9,7 @@ import { sectionsOf, shownSections } from "./sections.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { cleanup, render } = await import("@testing-library/react")
+const { cleanup, render, screen } = await import("@testing-library/react")
 const { FollowingContext } = await import("../following.ts")
 const { ViewsContext } = await import("../frame.tsx")
 const { Runbook } = await import("../runbook.tsx")
@@ -207,7 +207,7 @@ describe("the runbook's sections", () => {
       </FollowingContext>,
     )
     const headings = [
-      ...globalThis.document.querySelectorAll(".runbook-body :is(h1, h2, h3, h4, h5, h6)"),
+      ...screen.getByTestId("runbook-body").querySelectorAll("h1, h2, h3, h4, h5, h6"),
     ]
     expect(headings.map((each) => [each.textContent, each.id])).toEqual([
       ["Intro x", "runbook-section-0"],
