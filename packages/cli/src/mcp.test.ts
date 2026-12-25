@@ -1089,6 +1089,23 @@ describe("runbooks mcp, open_session", () => {
     })
   }, 30_000)
 
+  it("runs no block on a value set_inputs set until its form is submitted", async () => {
+    const fixture = path.resolve(import.meta.dirname, "../../../blocks/inputs/testdata/merge")
+    await withNamed(async (call) => {
+      const [{ path: file }] = await call("list_sessions")
+      const { session } = (await call("open_session", { path: file })).session
+      const picked = () => call("run_block", { session, block: "merged" })
+      await call("set_inputs", { session, block: "defaults", values: { color: "red" } })
+      await call("set_inputs", { session, block: "overrides", values: { size: "small" } })
+      const forms = ["defaults", "overrides"]
+      for (const block of forms) await call("confirm_inputs", { session, block })
+      expect(await picked()).toMatchObject({ _tag: "Refused", reason: { _tag: "Blocked" } })
+      for (const block of forms)
+        expect(await call("run_block", { session, block })).toEqual({ _tag: "Submitted" })
+      expect(await picked()).toMatchObject({ _tag: "Started" })
+    }, fixture)
+  }, 30_000)
+
   it("gives an untrusted session, which runs nothing, once a script the runbook names changed, and the trusted one again when it is put back", async () => {
     await withNamed(async (call) => {
       const [listed] = await call("list_sessions")
