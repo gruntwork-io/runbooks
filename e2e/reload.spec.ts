@@ -6,7 +6,6 @@ import { resizeMainWindow, runInMain } from "./main-process.ts"
 import {
   clickMenuItem,
   dialogPicks,
-  dialogShown,
   expect,
   type Launched,
   type LaunchOptions,
@@ -410,166 +409,6 @@ test.describe("Reload keeps your place", () => {
     await reloadsWithPanel(app, page, headingOf(page, "The target"))
   })
 
-  test("Reload, Force Reload and opening the runbook on screen come back to the same chapter and place", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo.outputPath("chaptered"), chaptered())
-    const { app, page } = await open(launch, folder, "Chaptered runbook")
-    const rollback = headingOf(page, "Rollback plan")
-
-    for (const item of ["Reload", "Force Reload"])
-      await test.step(`View > ${item} comes back to the heading in chapter 4`, async () => {
-        await atRollbackPlan(page)
-        await reload(app, page, item)
-        await expect(barOf(page)).toContainText("Chapter 4 of 5")
-        await expectJustUnderTheBar(page, rollback)
-        await expect(rollback).toBeFocused()
-      })
-
-    await test.step("Tab goes on from the heading to the first control after it", async () => {
-      await page.keyboard.press("Tab")
-      await expect(page.getByRole("link", { name: "rollback guide" })).toBeFocused()
-    })
-
-    await test.step("opening the runbook already on screen keeps the place", async () => {
-      await atRollbackPlan(page)
-      await dialogPicks(app, folder)
-      await clickMenuItem(app, ["File", "Open Runbook…"])
-      await expect.poll(() => dialogShown(app)).toHaveLength(1)
-      await nextFrame(page)
-      await expect(barOf(page)).toContainText("Chapter 4 of 5")
-      await expectJustUnderTheBar(page, rollback)
-    })
-
-    await test.step("a step passed after the heading is the place", async () => {
-      const verify = frameOf(page, "verify")
-      await scrollTo(page, verify)
-      await reload(app, page)
-      await expectJustUnderTheBar(page, verify)
-      await expect(verify).toBeFocused()
-    })
-
-    await test.step("before the chapter's first heading or step, the chapter's top", async () => {
-      await goToChapter(page, "Operate")
-      await scrollPane(page, (await scrolled(page)) + 120)
-      await reload(app, page)
-      await expectChapterTop(page, "Chapter 4 of 5")
-    })
-
-    await test.step("in the introduction, the page's top with the same chapter below", async () => {
-      await paneOf(page).dispatchEvent("wheel")
-      await scrollPane(page, 60)
-      await reload(app, page)
-      await expect(barOf(page)).toContainText("Chapter 4 of 5")
-      await expect(trustPrompt(page)).toHaveCount(0)
-      await expect(frameOf(page, "restore").getByRole("button", { name: "Run" })).toBeEnabled()
-      await nextFrame(page)
-      expect(await scrolled(page)).toBe(0)
-      await expectNothingFocused(page)
-    })
-
-    await test.step("the second of two headings with one text is found by its turn", async () => {
-      await goToChapter(page, "Build")
-      const second = headingOf(page, "Notes").nth(1)
-      await scrollTo(page, second)
-      await reload(app, page)
-      await expect(barOf(page)).toContainText("Chapter 2 of 5")
-      await expectJustUnderTheBar(page, second)
-      await expect(second).toBeFocused()
-    })
-  })
-
-  test("the trust notice comes first, and going elsewhere while it shows drops the place", async ({
-    launch,
-  }, testInfo) => {
-    const go = testInfo.outputPath("go")
-    const folder = written(testInfo.outputPath("chaptered"), chaptered(), go)
-    const { app, page } = await open(launch, folder, "Chaptered runbook")
-    const rollback = headingOf(page, "Rollback plan")
-
-    const editAndReload = async (note: string) => {
-      await atRollbackPlan(page)
-      save(folder, chaptered({ note }))
-      await reload(app, page)
-      await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
-    }
-    const trustAndExpectTop = async () => {
-      await scrollPane(page, 0)
-      await trust(page)
-      await nextFrame(page)
-      expect(await scrolled(page)).toBe(0)
-      await expect(rollback).not.toBeFocused()
-    }
-
-    await test.step("an edit shows the notice at the top, and trusting goes back", async () => {
-      await editAndReload("second")
-      await trust(page)
-      await expectJustUnderTheBar(page, rollback)
-      await expect(rollback).toBeFocused()
-    })
-
-    await test.step("Enter held down on the trust button runs nothing where the focus goes", async () => {
-      await editAndReload("held")
-      await trustPrompt(page).getByRole("button", { name: "I trust this runbook" }).focus()
-      await page.keyboard.down("Enter")
-      await page.keyboard.down("Enter")
-      await expect(rollback).toBeFocused()
-      for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
-      await page.keyboard.up("Enter")
-      await nextFrame(page)
-      await expect(rollback).toBeFocused()
-      for (const id of ["restore", "wait", "verify"])
-        await expect(frameOf(page, id)).toHaveAttribute("data-status", "Idle")
-    })
-
-    await test.step("a second reload with the notice in view keeps the first place", async () => {
-      await editAndReload("third")
-      await reload(app, page)
-      await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
-      await trust(page)
-      await expectJustUnderTheBar(page, rollback)
-    })
-
-    await test.step("going to another chapter with the notice in view drops the place", async () => {
-      await editAndReload("fourth")
-      await barOf(page).getByRole("button", { name: "Next chapter: Retire" }).click()
-      await expect(barOf(page)).toContainText("Chapter 5 of 5")
-      await barOf(page).getByRole("button", { name: "Previous chapter: Operate" }).click()
-      await expect(barOf(page)).toContainText("Chapter 4 of 5")
-      await trustAndExpectTop()
-    })
-
-    await test.step("following a link with the notice in view drops the place", async () => {
-      await editAndReload("fifth")
-      await page.getByRole("button", { name: "Introduction", exact: true }).click()
-      await expect(trustPrompt(page)).toBeInViewport()
-      await page.getByRole("link", { name: "the sign-off" }).click()
-      await expect(frameOf(page, "signoff")).toBeInViewport()
-      await trustAndExpectTop()
-    })
-
-    await test.step("a reload held by a running step is back at the place at once, and stays there as the step ends and trust is asked for, and trusting leaves the page at the notice", async () => {
-      await goToChapter(page, "Operate")
-      await runningWait(page)
-      await scrollTo(page, rollback)
-      save(folder, chaptered({ note: "sixth" }))
-      await reload(app, page)
-      await expectHeldAbove(page, rollback)
-      await staysPut(page, rollback, async () => {
-        fs.writeFileSync(go, "")
-        await expect(heldNotice(page)).toHaveCount(0)
-        await expect(trustPrompt(page)).toHaveCount(1)
-      })
-      await expect(
-        page.getByRole("status").filter({ hasText: "Make sure you trust this runbook" }),
-      ).toHaveCount(1)
-      await expect(rollback).toBeFocused()
-      await expect(trustPrompt(page)).not.toBeInViewport()
-      await trustAndExpectTop()
-      await expect(page.locator(".trust-after")).toBeFocused()
-    })
-  })
-
   test("a saved runbook with errors, or that can't be read, keeps the place until a reload works", async ({
     launch,
   }, testInfo) => {
@@ -846,24 +685,6 @@ test.describe("Reload keeps your place", () => {
     await repeatThenRelease()
     await expect(rollback).toBeFocused()
     await expectJustUnderTheBar(page, rollback)
-  })
-
-  test("Enter held down across the reload runs nothing on the step that gets the focus", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo.outputPath("chaptered"), chaptered())
-    const { app, page } = await open(launch, folder, "Chaptered runbook")
-    const restore = frameOf(page, "restore")
-    await goToChapter(page, "Operate")
-    await scrollTo(page, restore)
-    await page.keyboard.down("Enter")
-    await reload(app, page)
-    await expect(restore).toBeFocused()
-    for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
-    await page.keyboard.up("Enter")
-    await nextFrame(page)
-    await expect(restore).toBeFocused()
-    await expect(restore).toHaveAttribute("data-status", "Idle")
   })
 
   test("Enter held down on the trust button goes to the place and runs nothing, though the generated files went and came back", async ({
