@@ -64,6 +64,11 @@ export const SKIPPED_ON_LINUX: ReadonlyArray<Skip> = [
     title: "runs a read-only script file whose `path` differs in case from its name on disk",
     why: FOLDS,
   },
+  {
+    file: "packages/core/src/engine/signInOrders.test.ts",
+    title: "a sign-in in the orders that `just sign-in-orders` asks for",
+    why: "It takes minutes, or goes one way that a failure printed: a person runs it by hand.",
+  },
 ]
 
 export interface Ran {

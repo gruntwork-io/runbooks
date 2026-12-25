@@ -152,6 +152,10 @@ check: lint fmt-check knip typecheck
 comment-budget *args: _bun-install
     mise x bun -- bun scripts/comment-budget.ts {{args}}
 
+# Try the sign-in machine in the larger sets of orders, which CI doesn't run, or go one way that a failure of signInOrders.test.ts printed
+sign-in-orders $RUNBOOKS_SIGN_IN_ORDERS="all": _bun-install
+    mise x bun -- bun test packages/core/src/engine/signInOrders.test.ts
+
 # Build the app into app-out/
 build: _bun-install
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
