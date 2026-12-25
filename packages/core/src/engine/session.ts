@@ -6714,9 +6714,10 @@ const openSession = Effect.fnUntraced(function* (
               unsubmitted === undefined
                 ? undefined
                 : ({ _tag: "Refused", reason: unsubmitted } as const)
-            if (trust._tag === "Trusted") {
+            const runner = trustedRunner()
+            if (runner !== undefined) {
               const verdict = questionVerdict(
-                yield* questionMet(slot, runnable, trust.runner),
+                yield* questionMet(slot, runnable, runner),
                 answer,
                 takenBy(askingOf(slot.id)),
               )
@@ -7065,11 +7066,12 @@ const openSession = Effect.fnUntraced(function* (
           const state = credentials.stateOf(slot.index)
           const approved = asks ? approvedAction(action, state) : undefined
           if (approved !== undefined && options.opener === "agent") return OPENED_BY_AGENT
-          if (trust._tag === "Untrusted") return { _tag: "NotAllowed", state: "Blocked" } as const
+          const runner = trustedRunner()
+          if (runner === undefined) return { _tag: "NotAllowed", state: "Blocked" } as const
           const refused = actRefusal(slot, action, origin)
           if (refused !== undefined) return refused
           if (approved === undefined)
-            return yield* credentials.act(slot.index, action, trust.runner.openProvider, origin)
+            return yield* credentials.act(slot.index, action, runner.openProvider, origin)
           return yield* ask(slot, approved, { _tag: "act", action, state })
         }),
       ),
@@ -7106,12 +7108,13 @@ const openSession = Effect.fnUntraced(function* (
               approve && asked._tag === "run" && asked.nextFilesVersion !== undefined
                 ? yield* nextFilesFor(slot, "person", asked.nextFilesVersion)
                 : undefined
+            const runner = trustedRunner()
             const questionStale =
-              approve && asked._tag === "run" && trust._tag === "Trusted"
+              approve && asked._tag === "run" && runner !== undefined
                 ? !questionHolds(
                     asked,
                     questionVerdict(
-                      yield* questionMet(slot, asked.runnable, trust.runner),
+                      yield* questionMet(slot, asked.runnable, runner),
                       asked.answer,
                       asked.answer === undefined || "ahead" in asked.answer
                         ? undefined
@@ -7190,16 +7193,18 @@ const openSession = Effect.fnUntraced(function* (
                     )
                     return
                   }
-                  case "act":
-                    if (trust._tag === "Untrusted")
+                  case "act": {
+                    const acting = trustedRunner()
+                    if (acting === undefined)
                       return yield* bugInRunbooks("an approval held in an untrusted session")
                     yield* credentials.act(
                       slot.index,
                       approved.action,
-                      trust.runner.openProvider,
+                      acting.openProvider,
                       "agent",
                     )
                     return
+                  }
                   case "stop":
                     yield* stopWaiting(slot, approved.action)
                     yield* approved.action === "cancel" ? stop(slot, "keep") : reset(slot)
