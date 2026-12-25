@@ -188,6 +188,7 @@ import {
   describeHidden,
   enclosingConditions,
 } from "../document/showCondition.ts"
+import { configuredAs, inheritsFields, inputsReadBy, lookupOrder } from "./nodeReads.ts"
 import {
   type ActResult,
   type Approval,
@@ -431,7 +432,7 @@ const LOG_FLUSH_INTERVAL: Duration.Input = "250 millis"
 
 const QUESTION_TIMEOUT: Duration.Input = "2 seconds"
 
-type TaskOf<B> = Extract<B, { readonly class: "task" }>
+export type TaskOf<B> = Extract<B, { readonly class: "task" }>
 
 export interface Runner {
   readonly start: (
@@ -528,7 +529,7 @@ const EVENT_LOG: WindowBounds<EventEnvelope> = {
   charsOf: envelopeChars,
 }
 
-interface Wait {
+export interface Wait {
   readonly target: number
   readonly blocker: Extract<Blocker, { _tag: "WaitingFor" }>
   readonly outputsOnly: boolean
@@ -766,14 +767,14 @@ const outputsByOf = (run: Run | undefined): Origin | undefined => {
   }
 }
 
-type Submit =
+export type Submit =
   | { readonly state: "never" }
   | { readonly state: "submitted"; readonly last: Form; readonly by: Origin | undefined }
   | { readonly state: "reset"; readonly last: Form }
 
 const NEVER_SUBMITTED: Submit = { state: "never" }
 
-interface BlockForm {
+export interface BlockForm {
   now: Form
   readonly start: Form
   submit: Submit
@@ -1372,15 +1373,6 @@ function withOutputFields(
   return { node: read.node, form: Option.none(), props: Option.none(), problems }
 }
 
-const configuredAs = <C extends BlockNode["class"]>(node: BlockNode, only: C) =>
-  node._tag === "Configured" ? ifClass(node, only) : undefined
-
-const inheritsFields = (node: BlockNode): boolean =>
-  configuredAs(node, "task")?.block.inheritsFields === true
-
-const lookupOrder = <A>(node: BlockNode, own: A, named: ReadonlyArray<A>): ReadonlyArray<A> =>
-  inheritsFields(node) ? [own, ...named] : [...named, own]
-
 const KEYLESS_TYPE: Record<Exclude<Field["type"], "map">, string> = {
   string: "a string",
   int: "an int",
@@ -1895,13 +1887,6 @@ function blockIndicesOf(document: RunbookDocument): ReadonlyMap<BlockId, number>
   return indices
 }
 
-function inputsReadBy(node: BlockNode, indices: ReadonlyMap<BlockId, number>): Slot["reads"] {
-  return Array.from(new Set(node.shared.inputsId)).flatMap((id) => {
-    const index = indices.get(id)
-    return index === undefined ? [] : [{ index, id }]
-  })
-}
-
 /** The blocks that can wait for a prefill: by their own form, or by one they read, however far. */
 function blocksReachingPrefill(
   document: RunbookDocument,
@@ -2003,7 +1988,7 @@ function walkedBy(node: BlockNode): ReadonlySet<BlockId> {
   )
 }
 
-interface ConfiguredCredential extends PlacedSlot {
+export interface ConfiguredCredential extends PlacedSlot {
   readonly node: ConfiguredNode<"credential">
 }
 
@@ -2555,7 +2540,7 @@ interface StopAsked {
   readonly markedDone: boolean
 }
 
-interface Press {
+export interface Press {
   readonly documents: number
   readonly forms: ReadonlyMap<
     number,
@@ -2593,7 +2578,7 @@ export interface RequestOrder {
   readonly follows?: Follows | undefined
 }
 
-interface WaitingRun {
+export interface WaitingRun {
   readonly asked: RunPress | undefined
   readonly values: SubmitPress | undefined
   readonly submit: PressedSubmit | undefined
@@ -2678,7 +2663,7 @@ const askingIn = (request: PersonRequest): ReadonlyArray<Asking> => {
   }
 }
 
-type ReadSource = Form | CredentialState | ReadonlyMap<string, Held<string>> | undefined
+export type ReadSource = Form | CredentialState | ReadonlyMap<string, Held<string>> | undefined
 
 type SameForm = (now: Form | undefined, then: Form | undefined) => boolean
 
@@ -2696,7 +2681,7 @@ interface WalkedReads {
   readonly names: ReadonlyMap<number, ReadonlySet<string>>
 }
 
-interface Upstream {
+export interface Upstream {
   readonly credential: CredentialState | undefined
   readonly roleIds: Readonly<Record<string, string>>
   readonly form: Form | undefined

@@ -643,7 +643,7 @@ type DisplayViewData<P, V, R> =
       readonly templates: Templates<P>
     }
 
-interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
+export interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
   readonly class: "display"
   readonly references: OptionalReferences<P>
   readonly shown?: { readonly markdown?: ReadonlyArray<StringPropOf<P>> }
