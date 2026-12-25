@@ -90,7 +90,7 @@ export function GitPullRequestView({
   readonly props: typeof gitPullRequestShape.props.Type
   readonly status: BlockStatus | undefined
   readonly findings?: PullRequestFindings
-  readonly act: (request: Request) => void
+  readonly act: (request: Request, next?: Request) => void
   readonly instructionMode: boolean
   readonly oneLine: (text: string) => ReactNode
   readonly lookup: Lookup
@@ -155,13 +155,14 @@ export function GitPullRequestView({
         known={known}
         oneLine={oneLine}
         push={() => {
-          const pushNow = () => {
-            act({
-              _tag: "SetValues",
-              values: { [BRANCH_NAME]: opened.branch, [REPLACE_BRANCH]: false },
-            })
-            act({ _tag: "RunBlock" })
-          }
+          const pushNow = () =>
+            act(
+              {
+                _tag: "SetValues",
+                values: { [BRANCH_NAME]: opened.branch, [REPLACE_BRANCH]: false },
+              },
+              { _tag: "RunBlock" },
+            )
           if (stateAsk === undefined) return pushNow()
           setChecking(true)
           lookup(stateAsk, (outcome) => {
@@ -178,10 +179,9 @@ export function GitPullRequestView({
             pushNow()
           })
         }}
-        another={() => {
-          act({ _tag: "SetValues", values: { [BRANCH_NAME]: "" } })
-          act({ _tag: "ResetBlock" })
-        }}
+        another={() =>
+          act({ _tag: "SetValues", values: { [BRANCH_NAME]: "" } }, { _tag: "ResetBlock" })
+        }
         open={pushOpen}
         onToggle={() => setPushOpen(!pushOpen)}
         changes={changes}

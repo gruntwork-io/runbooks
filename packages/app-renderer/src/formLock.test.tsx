@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
+import { readFileSync } from "node:fs"
 import { DateTime, Effect, Exit, Schema, Scope } from "effect"
 import {
   BlockView,
@@ -1050,5 +1051,105 @@ describe("what somebody typed and the step didn't take", () => {
     expect(refusedLine()).toBe(`zone: ${NOT_SENT}`)
     await press("Run")
     expect(screen.queryByTestId("block-refused")).toBeNull()
+  })
+})
+
+const PAGES: { readonly pullRequest: { readonly plain: string } } = JSON.parse(
+  readFileSync(`${import.meta.dir}/followedRuns/pages.json`, "utf8"),
+)
+/** The block that offers Git Push, read from a page so that the window names no block. */
+const PUSHER = /<(\w+) id="gen"/.exec(PAGES.pullRequest.plain)![1]!
+
+const pushField = (name: string, kind: string, value: unknown) => ({
+  ...field(name, ""),
+  type: kind,
+  value: { _tag: "Shown", value },
+})
+
+const opened = task({
+  block: "open",
+  status: { _tag: "Done", outcome: "success" },
+  actions: ["run", "reset", "setValues"],
+  findings: {
+    provider: "github",
+    number: 42,
+    url: "https://github.com/acme/infra/pull/42",
+    branch: "runbook/1",
+    alreadyOpen: false,
+    changed: true,
+  },
+  fields: [pushField("branchName", "string", ""), pushField("replaceExistingBranch", "bool", true)],
+})
+
+describe("Git Push, which enters its values and then runs", () => {
+  const push = async (
+    button_: string,
+    options: Omit<Options, "views" | "blocks"> & { readonly view?: Raw } = {},
+  ) => {
+    const { view = opened, ...rest } = options
+    const engine = await page({
+      ...rest,
+      views: [view],
+      blocks: [{ ...placed(0, "open", "task"), tag: PUSHER, block: PUSHER }],
+    })
+    const state = { _tag: "State", state: "open", branchLocal: true }
+    await turns()
+    await engine.answer("Lookup", state)
+    await press(button_)
+    if (engine.holds("Lookup")) await engine.answer("Lookup", state)
+    const sent = () =>
+      ["SetValues", "RunBlock", "ResetBlock"].flatMap((tag) => engine.asked(tag).map(() => tag))
+    return { engine, sent }
+  }
+  const REASON = "Not entered, because open is running. Try again when the run ends."
+  const answers = {
+    refused: () => ({ ...TAKEN, rejected: { branchName: REASON }, sequence: 2 }),
+    failed: () => fails({ _tag: "UnknownSession", session: SESSION }),
+  }
+
+  it.each([
+    ["Git Push", "RunBlock"],
+    ["or create another PR", "ResetBlock"],
+  ])("%s asks for nothing more until its values are taken", async (name, next) => {
+    const later = answeredLater()
+    const { sent } = await push(name, { values: later.values })
+    expect(sent()).toEqual(["SetValues"])
+    await act(async () => later.answer({ ...TAKEN, sequence: 2 }))
+    await turns()
+    expect(sent()).toEqual(["SetValues", next])
+  })
+
+  it.each(["Git Push", "or create another PR"])(
+    "%s does nothing when a value is refused, and says why",
+    async (name) => {
+      const { sent } = await push(name, { values: answers.refused })
+      expect(sent()).toEqual(["SetValues"])
+      expect(refusedLine()).toBe(`branchName: ${REASON}`)
+    },
+  )
+
+  it.each(["Git Push", "or create another PR"])(
+    "%s does nothing when its values can't be asked for, and says why",
+    async (name) => {
+      const { sent } = await push(name, { values: answers.failed })
+      expect(sent()).toEqual(["SetValues"])
+      expect(screen.getByTestId("block-said").textContent).not.toBe("")
+    },
+  )
+
+  it("sends nothing while the engine takes no values, and says why of each", async () => {
+    const { sent } = await push("Git Push", {
+      view: { ...opened, actions: ["run", "reset"] },
+    })
+    expect(sent()).toEqual([])
+    expect(refusedLine()).toBe(`branchName: ${NOT_SENT} replaceExistingBranch: ${NOT_SENT}`)
+  })
+
+  it("sends the two once for a second click while the values are on their way", async () => {
+    const { engine, sent } = await push("Git Push", { values: () => new Promise(() => {}) })
+    fireEvent.click(button("Git Push"), { detail: 2 })
+    await turns()
+    expect(engine.holds("Lookup")).toBe(false)
+    expect(sent()).toEqual(["SetValues"])
   })
 })

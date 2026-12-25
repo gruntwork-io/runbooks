@@ -360,19 +360,32 @@ export function BlockFrame({
       )
     })
   }
-  const ask = (request: ViewRequest): Effect.Effect<void> =>
+  const asking = (request: ViewRequest): Effect.Effect<string | undefined> =>
     block.id === undefined || (instructionMode && !takenInInstructionMode(request))
-      ? Effect.void
-      : Effect.asVoid(sayingAnswer(block.id, read(request)))
-  const act = (request: ViewRequest) => {
-    if (request._tag === "SetValues" && formLocked(following, { id: block.id }))
-      return sayNotSent(request.values, request.parts)
+      ? Effect.succeed(undefined)
+      : sayingAnswer(block.id, read(request))
+  const ask = (request: ViewRequest): Effect.Effect<void> => Effect.asVoid(asking(request))
+  /** Nothing where the run waits for input, and so isn't asked for. */
+  const readied = (request: ViewRequest): Effect.Effect<string | undefined> | undefined => {
     if (request._tag === "RunBlock") {
       const held = runNeedsInputOf(view) && answeredView
       setRevealed(held ? HELD : PRESSED)
-      if (held) return
+      if (held) return undefined
     } else if (request._tag === "ResetBlock") setRevealed(NONE_LEFT)
-    Effect.runFork(ask(request))
+    return asking(request)
+  }
+  const act = (request: ViewRequest, next?: ViewRequest) => {
+    if (request._tag === "SetValues" && formLocked(following, { id: block.id }))
+      return sayNotSent(request.values, request.parts)
+    const sent = readied(request)
+    if (sent === undefined) return
+    // Both are readied at the press, so it holds back a second click before anything is answered.
+    const then = next === undefined ? undefined : readied(next)
+    Effect.runFork(
+      then === undefined
+        ? sent
+        : Effect.flatMap(sent, (line) => (line === undefined ? then : Effect.succeed(line))),
+    )
   }
   const lookup = (request: Schema.Json, done: (outcome: LookedUp) => void): (() => void) => {
     const id = block.id

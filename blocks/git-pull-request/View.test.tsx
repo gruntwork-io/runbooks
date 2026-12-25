@@ -83,7 +83,7 @@ const draw = (
       {...(now.findings === undefined ? {} : { findings: now.findings })}
       instructionMode={now.instructionMode}
       oneLine={oneLine}
-      act={(request) => void acted.push(request)}
+      act={(...requests) => void acted.push(requests)}
       lookup={look.lookup}
       fields={[baseField(now.base)]}
       slot={(field, { node, placeholder, options }) => (
@@ -689,11 +689,13 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
   })
 
   const PUSHED = [
-    {
-      _tag: "SetValues",
-      values: { branchName: "runbook/1764400000", replaceExistingBranch: false },
-    },
-    { _tag: "RunBlock" },
+    [
+      {
+        _tag: "SetValues",
+        values: { branchName: "runbook/1764400000", replaceExistingBranch: false },
+      },
+      { _tag: "RunBlock" },
+    ],
   ]
   const stateReply = (state: "open" | "merged" | "closed" | undefined, branchLocal = true) =>
     replied({ _tag: "State", ...(state === undefined ? {} : { state }), branchLocal })
@@ -737,8 +739,7 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
       expect(button(PUSH_NAME)).toBeNull()
       fireEvent.click(screen.getByRole("button", { name: "Create another PR" }))
       expect(view.acted).toEqual([
-        { _tag: "SetValues", values: { branchName: "" } },
-        { _tag: "ResetBlock" },
+        [{ _tag: "SetValues", values: { branchName: "" } }, { _tag: "ResetBlock" }],
       ])
     }
   })
@@ -863,8 +864,7 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     const view = draw(makeLookup(), DONE, false, undefined, OPENED)
     fireEvent.click(screen.getByRole("button", { name: "or create another PR" }))
     expect(view.acted).toEqual([
-      { _tag: "SetValues", values: { branchName: "" } },
-      { _tag: "ResetBlock" },
+      [{ _tag: "SetValues", values: { branchName: "" } }, { _tag: "ResetBlock" }],
     ])
   })
 
