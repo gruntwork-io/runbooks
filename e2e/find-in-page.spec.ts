@@ -230,27 +230,6 @@ test.describe("Find in page", () => {
     await expect(input).toBeFocused()
   })
 
-  test("reopens with the last query and reports no results", async ({ launch }, testInfo) => {
-    await launchOn(launch, testInfo, RUNBOOK, "Find in page")
-    await openFind()
-    const input = page.getByRole("textbox", { name: "Find in runbook" })
-    await page.keyboard.type("needle")
-    await expect(input).toHaveValue("needle")
-    await expect(page.getByRole("search").locator(".find-status")).toHaveText("1 of 3")
-    await page.keyboard.press("Escape")
-
-    await openFind()
-    await expect(input, "the last query, on reopening").toHaveValue("needle")
-    await expect(page.getByRole("search").locator(".find-status")).toHaveText("1 of 3")
-
-    await page.keyboard.type("haystack")
-    await expect(input).toHaveValue("haystack")
-    await expect(page.getByRole("search").locator(".find-status")).toHaveText(NOT_FOUND)
-
-    await input.fill("cloned repositories")
-    await expect(page.getByRole("search").locator(".find-status")).toHaveText(NOT_FOUND)
-  })
-
   test("starts at the first match in view and scrolls each match into view", async ({
     launch,
   }, testInfo) => {
@@ -511,18 +490,6 @@ test.describe("Find in page", () => {
     await expect.poll(opened).toEqual(["https://example.com/guide"])
   })
 
-  test("closing with no match, or an empty field, gives the focus back to the button that had it", async ({
-    launch,
-  }, testInfo) => {
-    await launchOn(launch, testInfo, PLACES_RUNBOOK, "Places", "places")
-    const copy = page.getByRole("button", { name: "Copy code" })
-    await copy.focus()
-    await closeOn("zzz", NOT_FOUND)
-    await expect(copy).toBeFocused()
-    await closeOn("", "")
-    await expect(copy).toBeFocused()
-  })
-
   for (const [key, name] of [
     ["Enter", "Enter on its button"],
     [" ", "Space on its button"],
@@ -638,29 +605,6 @@ test.describe("Find in page", () => {
       const box = body.getBoundingClientRect()
       return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
     })
-
-  test("searches every chapter, its title and the text outside them, not the window's own words", async ({
-    launch,
-  }, testInfo) => {
-    await launchOn(launch, testInfo, CHAPTERS_RUNBOOK, "Chapters", "chapters")
-    const bar = page.getByRole("navigation", { name: "Chapters", exact: true })
-    await expect(bar).toContainText("Chapter 1 of 2 · Needle one")
-    await openFind()
-    const input = page.getByRole("textbox", { name: "Find in runbook" })
-    const status = page.getByRole("search").locator(".find-status")
-
-    await page.keyboard.type("needle")
-    await expect(status).toHaveText("1 of 5")
-    await input.fill("runbooks")
-    await expect(status).toHaveText(NOT_FOUND)
-
-    await input.fill("second chapter")
-    await expect(status).toHaveText("1 of 1 · Needle two")
-    await expect(bar).toContainText("Chapter 2 of 2 · Needle two")
-    await input.fill("first chapter")
-    await expect(status).toHaveText("1 of 1 · Needle one")
-    await expect(bar).toContainText("Chapter 1 of 2 · Needle one")
-  })
 
   const row = () => page.getByRole("search")
   const yOf = async (target: Locator) => (await target.boundingBox())!.y

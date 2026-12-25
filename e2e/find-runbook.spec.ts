@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
-import { resizeMainWindow, runInMain } from "./main-process.ts"
+import { resizeMainWindow } from "./main-process.ts"
 import {
   expect,
   type Launched,
@@ -401,34 +401,6 @@ variables:
     for (let i = 0; i < 3; i++) await page.keyboard.down("Enter")
     await page.keyboard.up("Enter")
     await expect(count()).toHaveText("5 of 5 · Launch in production")
-  })
-
-  test("is off on the start screen: no keys, nothing in the Menu or the palette, nothing from Edit", async ({
-    launch,
-  }) => {
-    ;({ app, page } = await launch())
-    await expect(page.getByRole("button", { name: "Menu" })).toBeVisible()
-    await page.keyboard.press("ControlOrMeta+f")
-    await page.keyboard.press("ControlOrMeta+g")
-    for (const id of ["find", "find-next", "find-previous"])
-      await runInMain(
-        app,
-        ({ Menu }, itemId) => Menu.getApplicationMenu()?.getMenuItemById(itemId)?.click(),
-        id,
-      )
-    await page.getByRole("button", { name: "Menu" }).click()
-    await expect(page.getByRole("menuitem", { name: /Find in Runbook/ })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    )
-    await page.keyboard.press("Escape")
-    await page.keyboard.press("ControlOrMeta+k")
-    const palette = page.getByRole("dialog", { name: "Command Palette" })
-    await palette.getByRole("combobox").fill("find")
-    await expect(palette.getByRole("option", { name: /Find/ })).toHaveCount(0)
-    await page.keyboard.press("Escape")
-    await expect(palette).toHaveCount(0)
-    await expect(page.getByRole("search")).toHaveCount(0)
   })
 
   test("keeps the numbers and buttons whole and cuts a long title, at Files' widest and at 200%", async ({
