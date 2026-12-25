@@ -231,7 +231,6 @@ import {
   hasPrefill,
   keptValues,
   reloadedValues,
-  sameEntered,
   isReadOnly,
   isUntouched,
   fieldsReading,
@@ -256,6 +255,7 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeChangedReads } from "./sessionNextFiles/readsChanged.ts"
 import { makeKeptRenders } from "./sessionNextFiles/kept.ts"
 import { makeNextFilesFacts } from "./sessionNextFiles/facts.ts"
 import { makeRequests } from "./sessionRequests.ts"
@@ -289,15 +289,7 @@ import {
   versioned,
   type Versioned,
 } from "./nextRun.ts"
-import {
-  type Held,
-  hold,
-  outputsView,
-  reveal,
-  sameOutput,
-  sameOutputs,
-  shownValue,
-} from "./held.ts"
+import { type Held, hold, outputsView, reveal, sameOutputs, shownValue } from "./held.ts"
 import { type LinkLookup, type ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
@@ -312,7 +304,6 @@ import {
   outputOf,
   ownedIn,
   placeIn,
-  readsKey,
   renderFailure,
   renderKey,
   wasCut,
@@ -1635,13 +1626,6 @@ function runnableOf(written: BlockNode): Option.Option<Runnable> {
   })
 }
 
-const sourceChanged = (had: ReadSource, now: ReadSource): boolean => {
-  if (had === now) return false
-  if (now instanceof Map) return !(had instanceof Map) || !sameOutputs(had, now)
-  if (Array.isArray(now)) return !Array.isArray(had) || !sameEntered(had, now)
-  return had instanceof Map || Array.isArray(had)
-}
-
 const sameOutputsEntered = (a: EnteredOutputs | undefined, b: EnteredOutputs | undefined) =>
   a === b ||
   (a !== undefined &&
@@ -2343,7 +2327,6 @@ const openSession = Effect.fnUntraced(function* (
   let runbookSeen: RunbookSeen | undefined
   let runbookOnDiskShown: RunbookOnDisk | undefined
   const disk = new Map<RunbookPath, FileFact>()
-  let agentAsked = false
   let reloadHold:
     | {
         readonly _tag: "Refused"
@@ -3418,78 +3401,6 @@ const openSession = Effect.fnUntraced(function* (
     return { key, block: task.block, props: task.props, reads, at, named, written: wrote.written }
   }
 
-  const noteReadsChanged = (by: Origin | undefined) =>
-    inOnePass(() => {
-      for (const node of runbook().document.blocks) {
-        const blockRecord = records.get(node.index)
-        if (blockRecord === undefined) continue
-        const slot = runbook().slotAt.get(node.index)
-        // Trusted or not: a record dropped while untrusted would forget an agent's change.
-        if (
-          (blockRecord.run === undefined && blockRecord.wrote === undefined) ||
-          slot === undefined ||
-          !declaresRender(node)
-        ) {
-          blockRecord.readsChanged = undefined
-          continue
-        }
-        const reads = readsFor(slot)
-        const seen = readsKey(reads)
-        const had = blockRecord.readsChanged
-        const walked = walkReads(slot)
-        const sources = readsOf(slot, walked).map((read, i) => {
-          const before = had?.sources[i]
-          return read === undefined && before instanceof Map ? before : read
-        })
-        const ref = Option.getOrUndefined(repositoryFor(slot))
-        const repository = ref === undefined ? had?.repository : JSON.stringify(ref)
-        const signIns = new Map(had?.signIns)
-        let signedIn = false
-        for (const [index, names] of walked.names) {
-          const signIn = runbook().slotAt.get(index)?.id
-          const now = runbook().credentialSlotAt.has(index) ? credentials.outputs(index) : undefined
-          if (signIn === undefined || now === undefined) continue
-          const before = signIns.get(signIn)
-          const moved = Array.from(names).filter(
-            (name) => !sameOutput(before?.get(name), now.get(name)),
-          )
-          // Nothing tells who moved a sign-in, so after an agent's step its change waits.
-          if (agentAsked && (before === undefined || moved.length > 0)) signedIn = true
-          // Only values that were read are known, so a name's first read counts as moved.
-          const known = new Map(before)
-          for (const name of moved) {
-            const given = now.get(name)
-            if (given === undefined) known.delete(name)
-            else known.set(name, given)
-          }
-          signIns.set(signIn, known)
-        }
-        if (had === undefined) {
-          blockRecord.readsChanged = { seen, sources, repository, signIns, by: new Set() }
-          continue
-        }
-        const credited =
-          had.seen !== seen ||
-          (by === "agent" &&
-            (had.repository !== repository ||
-              had.sources.length !== sources.length ||
-              sources.some((read, i) => sourceChanged(had.sources[i], read))))
-        blockRecord.readsChanged = {
-          ...(had.seen === seen ? had : {}),
-          seen,
-          sources,
-          repository,
-          signIns,
-          by: new Set<Origin>([
-            ...had.by,
-            ...(signedIn ? (["agent"] as const) : []),
-            // An untrusted session shows nobody what trusting it would write.
-            ...(credited && (by === "agent" || (by === "person" && trusted())) ? [by] : []),
-          ]),
-        }
-      }
-    })
-
   const nextFilesToRender = (): ReadonlyArray<number> =>
     inOnePass(() => {
       const asking = runbook().document.blocks.flatMap((node) => {
@@ -3880,7 +3791,7 @@ const openSession = Effect.fnUntraced(function* (
   const { emptyInputsIn, stillRendering, unsubmittedReadBy } = sessionReads
   const { unsubmittedHolding, blockersOf, usersRunning } = sessionReads
   const { notReady, statusOf, lifecycleStatusOf } = sessionReads
-  const { repositoryRunOf, repositoryFor, readsFor, walkReads, readsOf } = sessionReads
+  const { repositoryRunOf, repositoryFor, readsFor } = sessionReads
   const { sensitiveNameRefusal } = sessionReads
 
   const saving = yield* makeSaving({
@@ -4677,6 +4588,15 @@ const openSession = Effect.fnUntraced(function* (
     autoAcceptable,
   })
 
+  const { askedBy, noteReadsChanged } = makeChangedReads({
+    ...sessionReads,
+    runbook,
+    records,
+    credentials,
+    trusted,
+    declaresRender,
+  })
+
   const sessionRequests = makeRequests({
     ...sessionReads,
     runReadsOf,
@@ -4801,10 +4721,6 @@ const openSession = Effect.fnUntraced(function* (
         yield* editedFilesChanged(was.editedFiles)
       if (!was.autoAccept && (yield* options.autoAccept)) yield* autoAcceptShown
     })
-
-  const askedBy: Session["askedBy"] = (origin) => {
-    if (origin === "agent") agentAsked = true
-  }
 
   const session: Session = {
     id,
