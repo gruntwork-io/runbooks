@@ -21,9 +21,9 @@ import type { SessionRuns } from "./sessionRuns.ts"
 
 type NextFilesRecord = Pick<
   BlockRecord,
-  "nextFiles" | "nextFilesStarted" | "readsChanged" | "held" | "wroteNothing"
+  "nextFiles" | "nextFilesStarted" | "readsChanged" | "held" | "wroteNothing" | "keptElsewhere"
 > &
-  Readonly<Pick<BlockRecord, "run" | "wrote" | "keptElsewhere">>
+  Readonly<Pick<BlockRecord, "run" | "wrote">>
 
 export interface NextFilesHost
   extends
