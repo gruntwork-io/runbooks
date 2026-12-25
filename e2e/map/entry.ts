@@ -19,6 +19,8 @@ export interface On {
     | "tab"
     | "textbox"
   readonly name: string
+  /** Its name goes on, with what differs by run or by system. */
+  readonly more?: true
   /** The id of the step it is in, or none for the window's own. */
   readonly step?: string
 }
@@ -44,10 +46,17 @@ export type Do =
   /** Into what has the focus, if not said. */
   | { readonly do: "type"; readonly into?: On; readonly text: string }
   | { readonly do: "scroll"; readonly to: string }
+  /** As a hand does, which ends the app's hold on the place a reload came back to. */
+  | { readonly do: "wheel"; readonly to: string }
+  | { readonly do: "wheel"; readonly by: number }
   | { readonly do: "resize"; readonly width: number; readonly height: number }
-  | { readonly do: "save"; readonly file: string; readonly as: string }
+  | { readonly do: "save"; readonly file: string; readonly as: string; readonly replacing?: true }
   | { readonly do: "move"; readonly file: string; readonly to: string }
   | { readonly do: "pick"; readonly file: string }
+  /** By the file manager. */
+  | { readonly do: "open"; readonly file: string }
+  /** Of a step whose script waits for the file `ended` in the app's home. */
+  | { readonly do: "end"; readonly step: string }
 
 /** A look is text, so that a record of it can be compared. */
 export type Seen = Readonly<Record<string, string | boolean | ReadonlyArray<string>>>
@@ -66,6 +75,7 @@ export interface Leg<Look extends Seen> {
   readonly id: string
   /** The runbook's files, by path, as the leg finds them. */
   readonly files: Readonly<Record<string, string>>
+  readonly flags?: ReadonlyArray<"--watch">
   /** Whether a fake GitHub serves acme/runbooks, with a runbook in its walk/. */
   readonly github?: true
   /** The other texts a step saves, by the name `as` gives. */
@@ -81,7 +91,12 @@ export interface Entry<Look extends Seen> {
   readonly legs: ReadonlyArray<Leg<Look>>
 }
 
-const named = ({ name, step }: On) => `"${name}"${step === undefined ? "" : ` in step ${step}`}`
+const named = ({ name, more, step }: On) =>
+  `"${name}${more === undefined ? "" : "…"}"${step === undefined ? "" : ` in step ${step}`}`
+
+/** A file by its path from the runbook's folder. */
+const placed = (file: string) =>
+  ({ ".": "the runbook's folder", "..": "the folder above the runbook's" })[file] ?? file
 
 function words(each: Do): string {
   switch (each.do) {
@@ -107,14 +122,20 @@ function words(each: Do): string {
       return `type "${each.text}"${each.into === undefined ? "" : ` into ${named(each.into)}`}`
     case "scroll":
       return `scroll to ${each.to}`
+    case "wheel":
+      return "to" in each ? `turn the wheel to ${each.to}` : `turn the wheel by ${each.by}`
     case "resize":
       return `make the window ${each.width} by ${each.height}`
     case "save":
-      return `save ${each.file} as "${each.as}"`
+      return `save ${each.file} as "${each.as}"${each.replacing === undefined ? "" : ", by putting a new file in its place"}`
     case "move":
-      return `move ${each.file} to ${each.to}`
+      return `move ${placed(each.file)} to ${placed(each.to)}`
     case "pick":
       return `pick ${each.file} in the open dialog`
+    case "open":
+      return `open ${each.file} from the file manager`
+    case "end":
+      return `let step ${each.step} end`
   }
 }
 

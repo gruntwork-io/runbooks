@@ -14,7 +14,7 @@ test.use({ screenshot: "off" })
 for (const { entry, legs } of WALKS)
   for (const { leg, play } of legs)
     test(`${entry.feature}: ${leg.id}`, async ({ launch }, testInfo) => {
-      const made = testInfo.outputPath("runbook")
+      const made = testInfo.outputPath("team", "runbook")
       for (const [file, text] of Object.entries(leg.files)) {
         fs.mkdirSync(path.dirname(path.join(made, file)), { recursive: true })
         fs.writeFileSync(path.join(made, file), text)
@@ -46,7 +46,7 @@ for (const { entry, legs } of WALKS)
         return { app, page }
       }
       const world: World = {
-        ...(await opened([])),
+        ...(await opened(leg.flags ?? [])),
         folder,
         home: environment.HOME,
         launch: opened,
