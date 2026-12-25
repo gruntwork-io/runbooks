@@ -20,7 +20,7 @@ import type { Origin, Refusal } from "../protocol.ts"
 import type { Slot } from "../session.ts"
 import type { ReadsHost } from "../sessionReads.ts"
 import type { ConditionsRead } from "./conditions.ts"
-import type { FormReads } from "./forms.ts"
+import type { FormAt, FormReads } from "./forms.ts"
 import type { OutputReads } from "./outputs.ts"
 import type { ReadPass } from "./pass.ts"
 import type { SignInReads } from "./signIns.ts"
@@ -43,7 +43,6 @@ interface InputReadsHost
     Pick<ConditionsRead, "conditionOf" | "hiddenAt"> {}
 
 type ReadsForms = ReadonlyArray<{ readonly index: number; readonly id: BlockId }>
-type FormAt = (index: number) => Form | undefined
 type BlockedRefusal = Extract<Refusal, { readonly _tag: "Blocked" }>
 
 export interface InputReads {
@@ -93,7 +92,7 @@ export const makeInputReads = (host: InputReadsHost): InputReads => {
       block: BlockId,
       index: number,
       form: Form | undefined,
-      formAt: (index: number) => Form | undefined,
+      formAt: FormAt,
       named?: ReadonlySet<string | undefined>,
     ) => {
       if (form === undefined || named?.size === 0) return
@@ -236,7 +235,7 @@ export const makeInputReads = (host: InputReadsHost): InputReads => {
 
   const formsLastFirst = (
     reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
-    formAt: (index: number) => Form | undefined,
+    formAt: FormAt,
   ) =>
     [...reads].reverse().flatMap((read) => {
       const form = formAt(read.index)
@@ -254,7 +253,7 @@ export const makeInputReads = (host: InputReadsHost): InputReads => {
   const waitingInputsIn = (
     reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
     inputs: ReadonlyArray<string>,
-    formAt: (index: number) => Form | undefined,
+    formAt: FormAt,
   ): ReadonlyArray<Blocker> => {
     const lastFirst = formsLastFirst(reads, formAt)
     const forms = new Set(
@@ -273,7 +272,7 @@ export const makeInputReads = (host: InputReadsHost): InputReads => {
   const emptyInputsIn = (
     reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
     inputs: ReadonlyArray<string>,
-    formAt: (index: number) => Form | undefined,
+    formAt: FormAt,
   ): ReadonlyArray<Blocker> => {
     const lastFirst = formsLastFirst(reads, formAt)
     return inputs.flatMap((input) => {

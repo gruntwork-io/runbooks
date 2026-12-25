@@ -2,17 +2,10 @@ import { type BlockId, ifClass, roleKey } from "@runbooks/blocks-core/contract"
 import { Blocker } from "@runbooks/blocks-core/status"
 import { Array as Arr, Option, Schema } from "effect"
 import { holdsRun } from "../../credential/lifecycle.ts"
-import {
-  fieldOutputsOf,
-  type Form,
-  isReadable,
-  optionsWaitFor,
-  prefillWaits,
-  typedWaits,
-} from "../form.ts"
+import { fieldOutputsOf, isReadable, optionsWaitFor, prefillWaits, typedWaits } from "../form.ts"
 import type { ConfiguredCredential, Run, Slot, Wait } from "../session.ts"
 import type { ReadsHost } from "../sessionReads.ts"
-import type { FormReads } from "./forms.ts"
+import type { FormAt, FormReads } from "./forms.ts"
 import type { InputReads } from "./inputs.ts"
 import type { OutputReads } from "./outputs.ts"
 import type { ReadPass } from "./pass.ts"
@@ -51,10 +44,7 @@ export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
   const { outputKeysHeld, heldByInputs, emptyInputsOf, waitingInputsIn, emptyInputsIn } = host
   const { renderingRead, isDone } = host
 
-  const isSatisfied = (
-    { target, blocker, outputsOnly }: Wait,
-    formAt: (index: number) => Form | undefined,
-  ): boolean => {
+  const isSatisfied = ({ target, blocker, outputsOnly }: Wait, formAt: FormAt): boolean => {
     switch (blocker.capability) {
       case "values": {
         const form = formAt(target)

@@ -134,7 +134,7 @@ interface AsksHost
   extends
     Pick<RequestsHost, "options" | "records" | "recordAt" | "credentials" | "update">,
     Pick<RequestsHost, "hiddenAt" | "readsFor" | "repositoryFor">,
-    Pick<OpenRequests, "requestOf" | "askingOf" | "unasked" | "dismissed">,
+    Pick<OpenRequests, "requestOf" | "askingOf" | "endAsking" | "endApproval">,
     Pick<Asked, "stopAsked"> {}
 
 type AwaitsApproval =
@@ -174,7 +174,7 @@ export interface Asks {
 export const makeAsks = (host: AsksHost): Asks => {
   const { options, records, recordAt, credentials, update } = host
   const { hiddenAt, readsFor, repositoryFor } = host
-  const { requestOf, askingOf, unasked, dismissed, stopAsked } = host
+  const { requestOf, askingOf, endAsking, endApproval, stopAsked } = host
   const { roots } = options
 
   let nextRequestOrder = 0
@@ -201,7 +201,7 @@ export const makeAsks = (host: AsksHost): Asks => {
   const withdrawAsking = (slot: Slot): Effect.Effect<boolean> =>
     update((emit) => {
       const held = askingOf(slot.id)
-      if (held !== undefined) emit(unasked(held))
+      if (held !== undefined) emit(endAsking(held))
       return held !== undefined
     })
 
@@ -209,7 +209,7 @@ export const makeAsks = (host: AsksHost): Asks => {
     update((emit) => {
       const held = askingOf(slot.id)
       if (held?.question.subject === subject) {
-        emit(unasked(held))
+        emit(endAsking(held))
         return true
       }
       const request = requestOf(slot.id)
@@ -253,7 +253,7 @@ export const makeAsks = (host: AsksHost): Asks => {
       let held: Extract<PersonRequest, { readonly _tag: "Asking" }> | undefined
       switch (request?._tag) {
         case "Approval":
-          emit(dismissed(request.pending))
+          emit(endApproval(request.pending))
           held = request.pending.replaced
           break
         case "Asking":
@@ -300,12 +300,12 @@ export const makeAsks = (host: AsksHost): Asks => {
             const held = request.pending
             if (sameAsked(held.asked, asked)) return held.approval.approval
             replaced = held.replaced
-            emit(dismissed(held))
+            emit(endApproval(held))
             break
           }
           case "Asking":
             if (request.asking.metByPerson) replaced = request
-            emit(unasked(request.asking))
+            emit(endAsking(request.asking))
             break
           case undefined:
             break

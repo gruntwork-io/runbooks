@@ -10,6 +10,7 @@ import {
 } from "../domain/files/nextFiles.ts"
 import { bugInRunbooks } from "../errors/bug.ts"
 import { type EditedFiles, LIMITS, NextFilesVersion } from "./protocol.ts"
+import type { ReadsChanged } from "./session.ts"
 
 const toVersion = Schema.decodeSync(NextFilesVersion)
 
@@ -56,6 +57,11 @@ export const readsKey = (reads: TaskReads): string =>
   createHash("sha256")
     .update(JSON.stringify(setBySomeone(reads)))
     .digest("hex")
+
+export const withoutPerson = (changed: ReadsChanged | undefined): ReadsChanged | undefined =>
+  changed?.by.has("person") === true
+    ? { ...changed, by: new Set([...changed.by].filter((by) => by !== "person")) }
+    : changed
 
 const MAX_LEFT_REMOVALS = LIMITS.maxRenderedFiles
 

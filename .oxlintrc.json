@@ -1404,7 +1404,6 @@
         "packages/core/src/domain/vcs/forgeCli.ts",
         "packages/core/src/engine/engine.ts",
         "packages/core/src/engine/linked.ts",
-        "packages/core/src/engine/session.ts",
         "packages/core/src/engine/settings.ts",
         "packages/core/src/plugin/memory.ts",
         "packages/core/src/remote-source.ts",

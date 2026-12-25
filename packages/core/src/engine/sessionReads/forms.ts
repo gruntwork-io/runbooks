@@ -18,7 +18,7 @@ import type { BlockForm, Slot, Submit } from "../session.ts"
 import type { ReadsHost } from "../sessionReads.ts"
 import type { ReadPass } from "./pass.ts"
 
-type FormAt = (index: number) => Form | undefined
+export type FormAt = (index: number) => Form | undefined
 
 interface FormReadsHost
   extends
@@ -76,7 +76,7 @@ export const makeFormReads = (host: FormReadsHost): FormReads => {
       : submit.last
   }
 
-  const formReaderOf = (kind: BlockNode["class"]): ((index: number) => Form | undefined) => {
+  const formReaderOf = (kind: BlockNode["class"]): FormAt => {
     switch (kind) {
       case "credential":
         return signInFormAt
@@ -112,10 +112,7 @@ export const makeFormReads = (host: FormReadsHost): FormReads => {
     return node !== undefined && inheritsFields(node)
   }
 
-  const formSourcesOf = (
-    index: number,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ): FormSources => {
+  const formSourcesOf = (index: number, formAt: FormAt = readFormAt): FormSources => {
     const node = runbook().document.blocks[index]
     return {
       inherits: inheritsAt(index),
@@ -163,7 +160,7 @@ export const makeFormReads = (host: FormReadsHost): FormReads => {
 
   const readingFrom = <A>(
     index: number,
-    formAt: (index: number) => Form | undefined,
+    formAt: FormAt,
     work: (read: {
       readonly values: (index: number) => ReadonlyMap<string, Linked<Held<FieldValue>>> | undefined
       readonly outputs: (slot: Slot) => FormOutputs | undefined
@@ -192,10 +189,7 @@ export const makeFormReads = (host: FormReadsHost): FormReads => {
       }),
     )
 
-  const formValuesOf = (
-    node: BlockNode,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ) => {
+  const formValuesOf = (node: BlockNode, formAt: FormAt = readFormAt) => {
     const values = new Map<string, Held<FieldValue>>()
     const pending = new Set<string>()
     for (const index of valueSourcesOf(node)) {
@@ -211,10 +205,7 @@ export const makeFormReads = (host: FormReadsHost): FormReads => {
     return { values, pending }
   }
 
-  const fillSourcesOf = (
-    node: BlockNode,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ): FillSources => {
+  const fillSourcesOf = (node: BlockNode, formAt: FormAt = readFormAt): FillSources => {
     const { values, pending } = formValuesOf(node, formAt)
     return {
       input: ([name, ...keys], decides) => {
