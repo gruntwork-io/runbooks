@@ -34,7 +34,7 @@ Write exactly one of `command` and `path`: both, or neither, is a configuration 
 | `command` | `string` | No |  | No | The script itself. It runs under bash, unless its shebang names another interpreter. Write `command` or `path`, not both. |
 | `path` | `string` | No |  | No | A script file, relative to the runbook's folder, such as `scripts/deploy.sh`. A path that leaves the folder, such as `../deploy.sh`, is a configuration error. Write `command` or `path`, not both. |
 | `outputs` | `string[]` | No |  | No | The names of the outputs the script writes to `$RUNBOOK_OUTPUT`, such as `outputs={["account_id"]}`. Runbooks keeps only these, and other blocks can read only these. A name is at most 100 letters, digits and `_`, and doesn't start with a digit. |
-| `timeoutMs` | `number` | No | `3600000` | No | How long the script may run, in milliseconds, before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead. |
+| `timeoutMs` | `number` | No | `3600000` | No | How long the script may run, in milliseconds, before it is stopped and the block fails. On macOS and Linux the processes it started are stopped with it, but for one in a process group of its own. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead. |
 | `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done, and if that block is done but made no repository, the block fails without running its script. |
 | `successMessage` | `string` | No |  | Yes | What the block's status line says once the script exits 0, in place of "Done". Inline markdown. |
 | `failMessage` | `string` | No |  | Yes | What the status line says once the script exits with any code but 0 or 2, in place of "Failed:" and the exit code. Inline markdown. |
@@ -559,7 +559,7 @@ A block finishes once its script has exited and no process it started still has 
 nohup kubectl port-forward svc/web 8080:80 > /tmp/port-forward.log 2>&1 &
 ```
 
-Without the redirect, the block keeps waiting on the background process until `timeoutMs` stops it. Stopping a running block, or letting it hit `timeoutMs`, terminates the script together with every process it started. They have 5 seconds to end, which a `trap` can use to clean up, with the logging functions and `$RUNBOOK_OUTPUT` still working; then Runbooks kills whatever is left. Quitting Runbooks while a block is running sends them the same termination signal.
+Without the redirect, the block keeps waiting on the background process until `timeoutMs` stops it. Stopping a running block, or letting it hit `timeoutMs`, terminates the script together with every process it started, but for one in a process group of its own, as `set -m` makes. They have 5 seconds to end, which a `trap` can use to clean up, with the logging functions and `$RUNBOOK_OUTPUT` still working; then Runbooks kills whatever is left. Quitting Runbooks while a block is running sends them the same termination signal. On Windows, stopping, a timeout and quitting end only the script's own process, at once: no `trap` runs, and the processes it started aren't ended.
 
 ### Examples
 

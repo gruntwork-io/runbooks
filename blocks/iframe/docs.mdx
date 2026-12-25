@@ -88,7 +88,7 @@ my-runbook/
 
 Relative references such as `<script src="app.js">` or `href="./style.css"` resolve against the page's own folder. A path that starts with `/` resolves against the `assets/` folder instead, so `/app.js` in the example above loads `assets/app.js`, not `assets/dashboard/app.js`. Build the site with relative paths. For a Vite build, set `base: './'`.
 
-A local page can only load files inside the runbook's `assets/` folder. It can't read `runbook.mdx`, generated files, or anything else in the runbook's folder.
+A local page's own files come from the runbook's `assets/` folder. It can't read `runbook.mdx`, generated files, or anything else in the runbook's folder. Its scripts can still reach the network, so they can send what the page gets, a form's values among it, to any https site.
 
 `assets/` must be a real folder. If `assets` is a symlink, Runbooks serves nothing from it, so local pages, images and videos all fail to load. A symlink to a file inside `assets/` works as long as it points to another file inside `assets/`.
 
