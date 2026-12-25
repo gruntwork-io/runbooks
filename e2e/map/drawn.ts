@@ -40,7 +40,8 @@ export function keepWhatIsHeard(): void {
   const last = new WeakMap<Element, string>()
   new MutationObserver(() => {
     for (const region of document.querySelectorAll("[role=status], [aria-live=polite]")) {
-      if (!region.checkVisibility() || region.closest("[aria-hidden=true]") !== null) continue
+      if (!region.checkVisibility({ visibilityProperty: true })) continue
+      if (region.closest("[aria-hidden=true]") !== null) continue
       const words = (region.textContent ?? "").replace(/\s+/gu, " ").trim()
       if (last.get(region) === words) continue
       last.set(region, words)
@@ -53,7 +54,14 @@ export function keepWhatIsHeard(): void {
 export function stepBegins(): void {
   const kept: Kept = Reflect.get(globalThis, "walkKept")
   kept.from = kept.read
-  kept.was = kept.at
+  const was = (kept.was = kept.at)
+  // In each frame: what slides back never stands still elsewhere, so no look finds it there.
+  const drawn = () => {
+    if (was === undefined || kept.was !== was) return
+    if (Math.abs(was.element.getBoundingClientRect().top - was.top) > 1) kept.was = undefined
+    else requestAnimationFrame(() => setTimeout(drawn))
+  }
+  drawn()
 }
 
 /**

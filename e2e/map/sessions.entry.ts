@@ -175,6 +175,7 @@ export const sessions: Entry<SessionsLook> = {
           id: "reloaded",
           why: "a reload brings you back to where you were reading, not to the next step, and doesn't tell you again",
           do: [
+            { do: "hold", keys: "Enter", repeats: 5 },
             { do: "release", keys: "Enter" },
             { do: "wheel", to: "After the release" },
             { do: "menu", menu: "View", item: "Reload" },

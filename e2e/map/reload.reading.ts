@@ -176,7 +176,7 @@ const openIn = async (page: Page) =>
 /** The names of a window's sessions, in the order they opened: they differ by run, so a look has a name's place here. */
 const sessions = new WeakMap<Page, Set<string>>()
 
-async function sessionShown(page: Page): Promise<string> {
+async function numberShown(page: Page): Promise<string> {
   const names = sessions.get(page) ?? new Set()
   sessions.set(page, names)
   for (const { name } of await openIn(page)) names.add(name)
@@ -259,7 +259,7 @@ export const reloadReading: Reading<ReloadLook> = {
     const look = {
       elsewhere,
       ...(await page.evaluate(seenOnPage, REST)),
-      session: await sessionShown(page),
+      session: await numberShown(page),
       loads: String(loads()),
       ran: linesOf(path.join(home, "ran.txt")),
       dialogs: String(await dialogsOf(app)),

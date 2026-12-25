@@ -498,13 +498,14 @@ describe("the notice of how the session opened", () => {
       ),
     ],
   ])("goes by itself above the page once %s", async (_, blocks) => {
-    const { store } = await noticeOf(
-      { opened: resumed(), blocks: viewsOf(viewOf("greet")) },
-      { at: NEXT },
-    )
+    const opened = resumed()
+    const { store } = await noticeOf({ opened, blocks: viewsOf(viewOf("greet")) }, { at: NEXT })
     act(() => store.set({ ...store.get(), name: "prod-deploy" }))
     expect(notice()).not.toBeNull()
     act(() => store.set({ ...store.get(), blocks }))
+    expect(notice()).toBeNull()
+    cleanup()
+    await noticeOf({ opened, blocks }, { at: NEXT })
     expect(notice()).toBeNull()
   })
 

@@ -180,7 +180,8 @@ async function seenOnPage(rest: typeof REST) {
         focus: focusOf(),
         steps: [...document.querySelectorAll<HTMLElement>(TASK)].map((step) => {
           const run = [...step.querySelectorAll("button")].find((each) => RUN.test(text(each)))
-          const button = run === undefined ? "" : `, Run ${run.matches(":disabled") ? "off" : "on"}`
+          const barred = run?.closest(':disabled, [aria-disabled="true"], [inert]') !== null
+          const button = run === undefined ? "" : `, Run ${barred ? "off" : "on"}`
           const { status } = step.dataset
           const word = status === "Done" ? text(step.querySelector(".block-status")) : status
           return `${idOf(step)} ${word}${button}`

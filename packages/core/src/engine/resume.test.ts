@@ -601,6 +601,24 @@ describe("resuming a session", () => {
     expect(resumed).toEqual({ _tag: "Done", outcome: "success" })
   })
 
+  it("says when the session was last used before it was opened, also once a step ran again", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    await start(on, fillAndDeploy)
+    await lastUseIsPast(on)
+    const [last] = on.database.sessions()
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        expect(rb.view.resumed?.lastUsed.epochMilliseconds).toBe(last?.usedAt)
+        yield* rb.run("deploy")
+        const { resumed } = yield* engine.getSession({ session: rb.view.session })
+        expect(resumed).toEqual(rb.view.resumed)
+      }),
+    )
+  })
+
   it("saves no value a block's env gave its process, only the outputs it read", async () => {
     const on = machine(
       `${DEPLOY}\n\n<Run id="use" command="use" env={{ AUTH: "Bearer {{ .outputs.deploy.secretToken }}", URL: "{{ .outputs.deploy.url }}/x" }} />`,
