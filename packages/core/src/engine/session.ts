@@ -2921,6 +2921,9 @@ const openSession = Effect.fnUntraced(function* (
     Array.from(records.values())
       .flatMap(({ request }) => (request === undefined ? [] : [request]))
       .sort((a, b) => a.order - b.order)
+  const withdrawAtReload = () => {
+    withdrawnByReload = requestsAsked()
+  }
   const approvalsAsked = (): ReadonlyArray<Pending> => requestsAsked().flatMap(approvalIn)
   const askingsAsked = (): ReadonlyArray<Asking> => requestsAsked().flatMap(askingIn)
   const requestOf = (block: BlockId): PersonRequest | undefined => {
@@ -6038,7 +6041,7 @@ const openSession = Effect.fnUntraced(function* (
               formsChanged.push(slot)
             return [node.index, made] as const
           })
-          withdrawnByReload = requestsAsked()
+          withdrawAtReload()
           documentsTaken += 1
           // While a person's Reload waits, the watcher's read can hold the save it was asked for.
           const takenFor = by === "watcher" && rereadsAsked > 0 ? "reread" : by
