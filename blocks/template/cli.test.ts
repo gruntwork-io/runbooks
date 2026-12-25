@@ -5,11 +5,8 @@ import * as os from "node:os"
 import * as nodePath from "node:path"
 
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
-const GENERATE = nodePath.resolve(import.meta.dirname, "testdata/generate")
 const LINKED_DEFAULTS = nodePath.resolve(import.meta.dirname, "testdata/linked-defaults")
-const BITS = nodePath.resolve(import.meta.dirname, "testdata/bits")
 const MODES = nodePath.resolve(import.meta.dirname, "testdata/modes")
-const FLOAT_VALUES = nodePath.resolve(import.meta.dirname, "testdata/float-values")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-template-cli-"),
 )
@@ -196,14 +193,6 @@ describe("runbooks validate, on a template wrong in more than one place", () => 
 })
 
 describe("runbooks test, on a runbook with a template", () => {
-  it("generates the testdata's module with the values the test gives", () => {
-    const { code, out, home } = runbooksTest(GENERATE)
-    expect(out).toContain("✓ generate")
-    expect(out).toContain("Results: 1 passed, 0 failed")
-    expect(code).toBe(0)
-    expect(nodeFs.readdirSync(home)).toEqual([])
-  })
-
   it("never runs the template's hooks", () => {
     const hook = (when: string) =>
       [
@@ -238,13 +227,6 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
-  })
-
-  it("generates the testdata's script with its executable bit, and its binary files byte for byte", () => {
-    const { code, out } = runbooksTest(BITS)
-    expect(out).toContain("✓ bits")
-    expect(out).toContain("Results: 1 passed, 0 failed")
-    expect(code).toBe(0)
   })
 
   // Git holds only a file's executable bit, so the test sets the other permission bits on a copy of the testdata.
@@ -416,12 +398,6 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
-  })
-
-  it("renders the testdata's config whose defaults use other values and whose options come from an output, or have labels", () => {
-    const { code, out } = runbooksTest(LINKED_DEFAULTS)
-    expect(out).toContain("Results: 5 passed, 0 failed")
-    expect(code).toBe(0)
   })
 
   // Probed: the CLI's error quotes a value in 9 of 15 shapes, as given or as Go quotes it.
@@ -801,11 +777,6 @@ describe("runbooks test, on a template with a `float` field given a whole number
       },
       "float-undeclared",
     )
-    expect(out).toContain("Results: 1 passed, 0 failed")
-  })
-
-  it("renders so the testdata's values from a form and from another block's output", () => {
-    const { out } = runbooksTest(FLOAT_VALUES)
     expect(out).toContain("Results: 1 passed, 0 failed")
   })
 

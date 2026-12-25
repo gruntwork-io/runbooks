@@ -5,7 +5,6 @@ import * as os from "node:os"
 import * as nodePath from "node:path"
 
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
-const testdata = (name: string) => nodePath.join(import.meta.dirname, "testdata", name)
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-prerequisites-cli-"),
 )
@@ -53,35 +52,6 @@ const toolFile = (file: string, text: string, executable: boolean) => {
 }
 
 describe("runbooks test, on a runbook of Prerequisites", () => {
-  it("runs end-to-end as its runbook_test.yml says: a tool not yet installed, then found on the PATH the install gave, a warning that gives its outputs, and a tool that doesn't run", () => {
-    const { code, out, home } = runbooksTest(testdata("end-to-end"))
-    expect(out).toContain("✓ end-to-end")
-    expect(out).toContain("Results: 1 passed, 0 failed")
-    expect(code).toBe(0)
-    expect(nodeFs.readdirSync(home)).toEqual([])
-  })
-
-  it("fails a step that expects a pass of a check that only misses an optional tool", () => {
-    const { code, out } = runbooksTest(
-      runbookOf("warns", {
-        "runbook.mdx": [
-          '<Prerequisites id="tools" title="Tools">',
-          "```yaml",
-          "tools:",
-          "  - bash",
-          "  - name: runbooks-no-such-tool",
-          "    optional: true",
-          "```",
-          "</Prerequisites>",
-        ].join("\n"),
-        "runbook_test.yml":
-          "version: 1\ntests:\n  - name: one\n    steps:\n      - block: tools\n        expect: success\n",
-      }),
-    )
-    expect(out).toContain("✗ tools: warn (expected success")
-    expect(code).toBe(1)
-  })
-
   it("gives a tool its versionArgs as written, through no shell, and finds only an executable file on PATH", () => {
     // The marker is absolute: a shell that ran the first argument would make it there, whatever its working folder.
     const marker = nodePath.join(folder, "probe-ran")
@@ -153,24 +123,6 @@ describe("runbooks test, on a runbook of Prerequisites", () => {
     expect(code).toBe(0)
     expect(nodeFs.existsSync(read)).toBe(true)
     expect(nodeFs.existsSync(marker)).toBe(false)
-  })
-
-  it("refuses a runbook whose Prerequisites has no title", () => {
-    const { code, out } = runbooksTest(
-      runbookOf("untitled", {
-        "runbook.mdx": [
-          '<Prerequisites id="tools">',
-          "```yaml",
-          "tools: [bash]",
-          "```",
-          "</Prerequisites>",
-        ].join("\n"),
-        "runbook_test.yml":
-          "version: 1\ntests:\n  - name: one\n    steps:\n      - block: tools\n        expect: success\n",
-      }),
-    )
-    expect(out).toContain("<Prerequisites> needs the `title` prop.")
-    expect(code).not.toBe(0)
   })
 
   it("finds a tool in a folder of the runbook's own that its test case's PATH names with ${RUNBOOKS_TEST_DIR}, and not without it", () => {

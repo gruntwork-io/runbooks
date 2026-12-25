@@ -5,7 +5,6 @@ import * as os from "node:os"
 import * as nodePath from "node:path"
 
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
-const TESTDATA = nodePath.resolve(import.meta.dirname, "testdata")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-template-inline-cli-"),
 )
@@ -38,17 +37,6 @@ const runbooksTest = (runbook: string | Record<string, string>, name = "runbook"
 }
 
 describe("runbooks test, on a runbook with an inline template", () => {
-  it("generates the testdata's files with the values each test gives, and passes its misconfigured runbook", () => {
-    const { code, out, home } = runbooksTest(`${TESTDATA}/...`)
-    expect(out).toContain("✓ generate")
-    expect(out).toContain("✓ generate-the-default")
-    expect(out).toContain("✓ misconfigured")
-    expect(out).toContain("✓ values")
-    expect(out).toContain("Results: 5 passed, 0 failed")
-    expect(code).toBe(0)
-    expect(nodeFs.readdirSync(home)).toEqual([])
-  }, 60_000)
-
   it("stops a Generate whose template never ends at the test's time limit, and writes nothing", () => {
     const { code, out, took } = runbooksTest(
       {

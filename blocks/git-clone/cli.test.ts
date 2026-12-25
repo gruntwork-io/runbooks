@@ -69,26 +69,6 @@ const runbookOf = (name: string, files: Record<string, string>) => {
 }
 
 describe("runbooks test, on a runbook of clones", () => {
-  it("runs end-to-end as its runbook_test.yml says: a clone, a block in it, a sparse clone, a local checkout and a failed clone", async () => {
-    const { code, out, home } = await runbooksTest(testdata("end-to-end"))
-    expect(out).toContain("✓ end-to-end")
-    expect(out).toContain("Results: 1 passed, 0 failed")
-    expect(code).toBe(0)
-    expect(nodeFs.readdirSync(home)).toEqual([])
-  })
-
-  it("runs existing-folder as its runbook_test.yml says: a clone into a folder already there uses it, deletes it, or fails with no choice or another repository's URL, and Use existing runs nothing a checkout's config names", async () => {
-    const { code, out, home } = await runbooksTest(testdata("existing-folder"))
-    expect(out).toContain("✓ use-existing")
-    expect(out).toContain("✓ delete-and-clone")
-    expect(out).toContain("✓ no-choice")
-    expect(out).toContain("✓ another-repository")
-    expect(out).toContain("✓ use-hostile")
-    expect(out).toContain("Results: 5 passed, 0 failed")
-    expect(code).toBe(0)
-    expect(nodeFs.readdirSync(home)).toEqual([])
-  })
-
   it("fails a step whose clone meets its folder already there and doesn't answer, naming the answers, and deletes nothing", async () => {
     const { code, out } = await runbooksTest(
       runbookOf("unsaid", {
@@ -116,15 +96,6 @@ describe("runbooks test, on a runbook of clones", () => {
       /Local path already exists: \/.*\/infra\. The step doesn't answer it: give it answer: delete or use\./,
     )
     expect(code).toBe(1)
-  })
-
-  it("runs empty-repository as its runbook_test.yml says: a clone of a repository with no commits fails and keeps its empty clone, and the next run asks about it", async () => {
-    const { code, out, home } = await runbooksTest(testdata("empty-repository"))
-    expect(out).toContain("✓ kept")
-    expect(out).toContain("✓ asks")
-    expect(out).toContain("Results: 2 passed, 0 failed")
-    expect(code).toBe(0)
-    expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
   it("refuses a GitClone that names a checkout outside the working folder, as a configuration error", async () => {
@@ -350,15 +321,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
           `${nodeFs.lstatSync(file).mode.toString(8)} ${nodeFs.readFileSync(file, "base64")}`,
         ]),
     )
-
-  it("runs adopt as its runbook_test.yml says: a path that isn't a full one, and one with no checkout, fail before any clone", async () => {
-    const { code, out, home } = await runbooksTest(testdata("adopt"))
-    expect(out).toContain("✓ not-a-full-path")
-    expect(out).toContain("✓ no-checkout-there")
-    expect(out).toContain("Results: 2 passed, 0 failed")
-    expect(code).toBe(0)
-    expect(nodeFs.readdirSync(home)).toEqual([])
-  })
 
   it("refuses a partial clone however it says so, and fails a clone that lacks objects with no sign of one, cloning nothing that stays, and running no command its config names to fetch what it lacks", async () => {
     const marks = nodePath.join(folder, "partial-marks")

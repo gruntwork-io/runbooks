@@ -106,21 +106,6 @@ const errorsByBlock = (out: string, runbook: string) => {
 }
 
 describe("a template whose written name reads a sensitive value, through runbooks test and validate", () => {
-  it("passes its fixtures: a configuration error for each name a sensitive field fills, a failed run for each an output marked sensitive fills, and each plain value rendered", () => {
-    const ran = [LOAD, RUN].map((fixture) => {
-      const { code, out } = runbooks("test", fixtureFiles(fixture), nodePath.basename(fixture))
-      return {
-        fixture: nodePath.basename(fixture),
-        passed: out.includes("Results: 1 passed, 0 failed"),
-        code,
-      }
-    })
-    expect(ran).toEqual([
-      { fixture: "sensitive-names", passed: true, code: 0 },
-      { fixture: "sensitive-output-names", passed: true, code: 0 },
-    ])
-  }, 120_000)
-
   it("writes nothing for a run it refuses, not even the template's files whose names read no value", () => {
     const files = fixtureFiles(RUN)
     files["runbook_test.yml"] = [

@@ -1,6 +1,6 @@
 # GitClone, end to end
 
-`runbooks test` runs this runbook with a real git and no network (`blocks/git-clone/cli.test.ts`), and the window runs it in `e2e/git-clone.spec.ts`.
+`runbooks test` runs this runbook with a real git and no network (`baseline/step3Fixtures.test.ts`), and the window runs it in `e2e/git-clone.spec.ts`.
 
 `origin` makes a repository with one commit, `origin.git` in the working folder, and has git read `https://git.example.com/acme/infra.git` as that folder: a block that names `origin` in `envFrom` clones the folder when it clones the URL.
 
