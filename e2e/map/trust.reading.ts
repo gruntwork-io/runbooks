@@ -280,6 +280,20 @@ function misplaced(): ReadonlyArray<string> {
       wrong.push("something covers the trust button")
   } else if (scroller?.scrollTop === 0 && window.innerHeight >= 600)
     wrong.push("the trust button is out of the window")
+  const laidOut = () =>
+    [notice, ...notice.querySelectorAll("*")]
+      .map((each) => {
+        const box = each.getBoundingClientRect()
+        const isSeen = each.checkVisibility({ visibilityProperty: true })
+        return [box.x, box.y, box.width, box.height, each.scrollWidth, isSeen].join(" ")
+      })
+      .join("; ")
+  const scheme = document.documentElement.classList
+  const asDrawn = laidOut()
+  scheme.toggle("dark")
+  const inTheOther = laidOut()
+  scheme.toggle("dark")
+  if (inTheOther !== asDrawn) wrong.push("the notice is laid out otherwise in the other colours")
   return wrong
 }
 

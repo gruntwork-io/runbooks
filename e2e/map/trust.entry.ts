@@ -663,7 +663,7 @@ export const trust: Entry<TrustLook> = {
     "names-what-changed":
       "The notice names the files the engine found changed, and its box is empty each time it comes.",
     "in-reach":
-      "Nothing covers the button, and no word stands outside the notice, or the notice outside the window.",
+      "Nothing covers the button, and no word stands outside the notice, or the notice outside the window. In light colours and in dark the notice shows the same things in the same places.",
     "never-in-passing": "The notice isn't drawn and taken away again.",
     "stays-put": "The page moves only when you move it.",
   },
