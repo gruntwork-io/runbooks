@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Logger, Schema } from "effect"
+import { Deferred, Effect, Fiber, Layer, Logger, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import type { DocumentHash } from "../document/document.ts"
@@ -9,6 +9,7 @@ import { testCredentialProviders } from "../test-utils/TestCredentialProviders.t
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import {
+  makeHold,
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
@@ -21,6 +22,7 @@ import {
   LIMITS,
   type Origin,
   type SessionId,
+  SessionName,
   type TrustChange,
   type TrustChanges,
 } from "./protocol.ts"
@@ -31,6 +33,7 @@ const sourceOf = (clone: string) => `https://git.example.com/acme${clone}`
 const blockId = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
 const contentHash = Schema.decodeSync(ContentHash)
+const sessionName = Schema.decodeSync(SessionName)
 const hashOf = (digit: string) => contentHash(`sha256:${digit.repeat(64)}`)
 const sha256Of = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`
 
@@ -276,6 +279,37 @@ describe("trusting a runbook until it changes", () => {
     expect(on.database.rememberedTrust()).toEqual([])
     const again = await start(on, open)
     expect(again.result.trust).toEqual({ trusted: false, hash })
+    expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
+  })
+
+  it("forgets the trust in the store and in each open session of the runbook, though the caller goes meanwhile", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        yield* trust(session, true)
+        const other = yield* open
+        const hold = makeHold()
+        on.database.holding.set("putSession", hold)
+        const now = { startImmediately: true }
+        const saving = yield* Effect.forkChild(
+          engine.renameSession({ session, name: sessionName("renamed") }),
+          now,
+        )
+        yield* Deferred.await(hold.reached)
+        const forgetting = yield* Effect.forkChild(engine.forgetTrust({ session }), now)
+        const gone = yield* Effect.forkChild(Fiber.interrupt(forgetting), now)
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(gone)
+        yield* Fiber.join(saving)
+        return { session: yield* trustOf(session), other: yield* trustOf(other.session) }
+      }),
+    )
+    const hash = result.session.hash
+    expect(result).toEqual({ session: { trusted: true, hash }, other: { trusted: true, hash } })
+    expect(on.database.rememberedTrust()).toEqual([])
     expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
   })
 

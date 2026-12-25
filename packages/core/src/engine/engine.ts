@@ -1154,15 +1154,21 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           forgetTrust: Effect.fn("Engine.forgetTrust")(function* ({ session }) {
             const file = (yield* lookup(session)).summary().path
-            yield* store
-              .forgetTrust(file)
-              .pipe(
-                Effect.mapError((error) => new TrustNotForgotten({ message: problemOf(error) })),
-              )
-            yield* Effect.forEach(
-              openEntries().filter((open) => open.session.summary().path === file),
-              (open) => open.session.forgetTrust,
-              { discard: true },
+            yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                yield* store
+                  .forgetTrust(file)
+                  .pipe(
+                    Effect.mapError(
+                      (error) => new TrustNotForgotten({ message: problemOf(error) }),
+                    ),
+                  )
+                yield* Effect.forEach(
+                  openEntries().filter((open) => open.session.summary().path === file),
+                  (open) => open.session.forgetTrust,
+                  { discard: true },
+                )
+              }),
             )
           }),
 
