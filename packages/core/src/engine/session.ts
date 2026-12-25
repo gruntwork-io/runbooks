@@ -223,10 +223,7 @@ import {
   type PartValues,
   heldValuesOf,
   hasPrefill,
-  keptValues,
-  reloadedValues,
   isReadOnly,
-  isUntouched,
   fieldsReading,
   namesSecret,
   readsOthers,
@@ -235,7 +232,6 @@ import {
   makeForm,
   sectionsOf,
   resumeValues,
-  samePrefills,
   sameUneditedPrefills,
   unreviewedOf,
 } from "./form.ts"
@@ -250,6 +246,7 @@ import {
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
 import { makeNextFiles } from "./sessionNextFiles.ts"
+import { type Before, giveTimeAgain, NEW, reloadedRecord } from "./sessionReload/records.ts"
 import { makeRequests } from "./sessionRequests.ts"
 import { makeRuns } from "./sessionRuns.ts"
 import { decodeRunId } from "./sessionRuns/start.ts"
@@ -286,14 +283,7 @@ import { type LinkLookup, type ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
 import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
-import {
-  type Keeps,
-  NOTHING_KEPT,
-  NOTHING_OWNED,
-  placeIn,
-  withoutPerson,
-  type Written,
-} from "./nextFiles.ts"
+import { type Keeps, NOTHING_KEPT, NOTHING_OWNED, placeIn, type Written } from "./nextFiles.ts"
 import type { RunRoots } from "./roots.ts"
 import {
   fileHashesOf,
@@ -536,8 +526,6 @@ export type Submit =
   | { readonly state: "submitted"; readonly last: Form; readonly by: Origin | undefined }
   | { readonly state: "reset"; readonly last: Form }
 
-const NEVER_SUBMITTED: Submit = { state: "never" }
-
 export interface BlockForm {
   now: Form
   readonly start: Form
@@ -546,16 +534,10 @@ export interface BlockForm {
   confirmations?: number
 }
 
-interface FieldRenders {
+export interface FieldRenders {
   spentMillis: number
   held: number
   readonly lock: Semaphore.Semaphore
-}
-
-const giveTimeAgain = (fieldRenders: Map<string, FieldRenders>): void => {
-  for (const [field, queue] of fieldRenders)
-    if (queue.held === 0) fieldRenders.delete(field)
-    else queue.spentMillis = 0
 }
 
 interface ViewDataAsk {
@@ -612,85 +594,6 @@ export interface BlockRecord {
 }
 
 export type EnteredOutputs = ReadonlyMap<string, ReadonlyMap<string, Held<string>>>
-
-type Before =
-  | { readonly _tag: "New" }
-  | {
-      readonly _tag: "Kept" | "StartsOver"
-      readonly record: BlockRecord
-      readonly stays: boolean
-    }
-
-const keptForm = ({ now, start, submit }: BlockForm, fresh: Form): BlockForm => {
-  if (samePrefills(start, fresh)) return { now, start: fresh, submit }
-  return {
-    now: keptValues(fresh, now),
-    start: fresh,
-    submit: submit.state === "never" ? submit : { ...submit, last: keptValues(fresh, submit.last) },
-  }
-}
-
-const reloadedRecord = (
-  before: Before,
-  fresh: Form | undefined,
-  hasSubmit = false,
-): BlockRecord => {
-  const kept = before._tag === "Kept" ? before.record : undefined
-  const had = before._tag === "New" ? undefined : before.record
-  const values = had?.form?.now
-  const untouched = hasSubmit && had?.form?.submit.state === "never" && isUntouched(had.form.now)
-  const fieldRenders = kept?.fieldRenders ?? new Map<string, FieldRenders>()
-  giveTimeAgain(fieldRenders)
-  return {
-    run: kept?.run,
-    wrote: kept?.wrote,
-    form:
-      fresh === undefined
-        ? undefined
-        : kept?.form !== undefined
-          ? keptForm(kept.form, fresh)
-          : {
-              now: values === undefined || untouched ? fresh : reloadedValues(fresh, values),
-              start: fresh,
-              submit: NEVER_SUBMITTED,
-            },
-    notices: kept?.notices,
-    fieldRenders,
-    published: had?.published,
-    statusLogged: had?.statusLogged,
-    actionsLogged: had?.actionsLogged,
-    fieldsLogged: had?.fieldsLogged,
-    onDisk: had?.onDisk,
-    viewData:
-      had?.viewData === undefined
-        ? undefined
-        : {
-            shown: had.viewData.shown,
-            asked:
-              before._tag !== "New" && (before.stays || had.viewData.asked?.ended === true)
-                ? had.viewData.asked
-                : undefined,
-          },
-    viewDataStarted: had?.viewDataStarted,
-    viewDataFailuresLogged: had?.viewDataFailuresLogged,
-    nextFiles: undefined,
-    nextFilesStarted: had?.nextFilesStarted,
-    readsChanged: withoutPerson(kept?.readsChanged),
-    held: NOTHING_KEPT,
-    wroteNothing: kept?.wroteNothing ?? false,
-    keptElsewhere: kept?.keptElsewhere ?? new Map<string, Keeps>(),
-    shownLogged: undefined,
-    markdownFilled: new Map(),
-    nextRun: undefined,
-    nextRunScripts: undefined,
-    readPlaces: undefined,
-    request: undefined,
-    entered: had?.entered,
-    markedDone: had?.markedDone ?? false,
-  }
-}
-
-const NEW: Before = { _tag: "New" }
 
 const RECORD_FIELDS = Object.keys(reloadedRecord(NEW, undefined))
 
