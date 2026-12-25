@@ -1287,6 +1287,29 @@ describe("Engine", () => {
     )
   })
 
+  it("never stops a run asked for after a cancel, though both wait for the session's lock", async () => {
+    const stopping = makeHold()
+    await withEngine(
+      '<Run id="a" command="slow" />\n\n<Run id="b" command="hang" />',
+      { slow: slowToStop(stopping), hang: hanging().script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* Effect.forkChild(rb.cancel("a"))
+        yield* Deferred.await(stopping.reached)
+        const cancelling = yield* Effect.forkChild(rb.cancel("b"))
+        yield* settle
+        const running = yield* Effect.forkChild(rb.run("b"))
+        yield* settle
+        yield* Deferred.succeed(stopping.release, undefined)
+        expect(yield* Fiber.join(cancelling)).toBe("notRunning")
+        expect((yield* Fiber.join(running))._tag).toBe("Started")
+        expect((yield* rb.status("b"))?._tag).toBe("Running")
+      }).pipe(Effect.ensuring(Deferred.succeed(stopping.release, undefined))),
+    )
+  })
+
   it("ends an event stream asked for after SessionClosed, and a page after it does not wait", async () => {
     const database = memorySessionDatabase()
     const saving = makeHold()

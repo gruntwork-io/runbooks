@@ -1302,6 +1302,25 @@ describe("two Submits of one form, the second ending first", () => {
       }),
     ))
 
+  it("keeps an agent's open request to reset the form through the second", () =>
+    test(
+      src,
+      (rb) =>
+        Effect.gen(function* () {
+          yield* world.renders.hold("api")
+          yield* rb.set("src", { Name: "api" })
+          const first = yield* rb.submit("src", 1)
+          const asked = yield* asAgent(rb.engine.resetBlock(rb.target("src")))
+          expect(asked).toMatchObject({ _tag: "AwaitingApproval" })
+          yield* rb.set("src", { Name: "web" })
+          expect(yield* answer(yield* rb.submit("src", 2))).toBe("Submitted")
+          waiting(first)
+          const { events } = yield* rb.engine.readEvents({ session: rb.session, timeoutMillis: 0 })
+          expect(events.filter(({ event }) => event._tag === "ApprovalResolved")).toEqual([])
+        }),
+      { confirmAgentRuns: true },
+    ))
+
   it("doesn't give a run that follows the first the value of the second", () =>
     test(page(src, read("src")), (rb) =>
       Effect.gen(function* () {

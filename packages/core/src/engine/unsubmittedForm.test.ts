@@ -75,6 +75,15 @@ const lasts = defineTask({
   run: () => Stream.fromEffectDrain(Effect.suspend(() => Deferred.await(ends))),
 })
 
+const stopsSlowly = defineTask({
+  ...TOY_REGISTRY.Run,
+  name: "StopsSlowly",
+  run: () =>
+    Stream.fromEffectDrain(
+      Effect.onInterrupt(Effect.never, () => Effect.suspend(() => Deferred.await(ends))),
+    ),
+})
+
 const marks = defineTask({
   ...TOY_REGISTRY.Run,
   name: "Marks",
@@ -219,6 +228,7 @@ const run = <A, E>(
             Writer: writer,
             Fails: fails,
             Lasts: lasts,
+            StopsSlowly: stopsSlowly,
             Marks: marks,
             Emits: emits,
             Gives: gives,
@@ -1907,6 +1917,31 @@ describe("a run that waits, while a form nobody submitted is typed in", () => {
           }),
         ))
   }
+
+  it("checks no sign-in once its render ends when its cancel was sent before", () => {
+    const wait = WAITS["a render and then a sign-in's check"]
+    return waits(
+      wait,
+      (rb, renders) =>
+        Effect.gen(function* () {
+          ends = yield* Deferred.make<void>()
+          yield* rb.start("long")
+          const { running, rendered } = yield* pressed(rb, renders, wait)
+          const before = reach.checked
+          yield* forked(rb.engine.cancelBlock(rb.target("long")))
+          yield* forked(rb.engine.cancelBlock(rb.target("deploy")))
+          yield* rendered
+          yield* Deferred.succeed(ends, undefined)
+          yield* settle
+          expect([yield* answered(running), reach.checked, ran]).toEqual([
+            waitsForValues("a"),
+            before,
+            [],
+          ])
+        }),
+      [A, B, SIGN_IN, step("Holds", SIGNED_IN), '<StopsSlowly id="long" />'],
+    )
+  })
 
   it("writes accepted template changes behind a Submit", () => {
     const wait = { check: false, render: true, submits: true, approval: false }
