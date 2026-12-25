@@ -180,8 +180,11 @@ export const reload: Entry<ReloadLook> = {
         },
         {
           id: "A4-script-saved",
-          why: "a script saved under you shows in its step, and isn't taken",
-          do: [{ do: "save", file: "tag.sh", as: "the new script" }],
+          why: "a script saved under you shows in its step, and isn't taken; a new file with the runbook's own text says nothing",
+          do: [
+            { do: "save", file: "runbook.mdx", as: "the first draft", replacing: true },
+            { do: "save", file: "tag.sh", as: "the new script" },
+          ],
           changes: {
             scriptChange: [
               '-echo "tag, as opened" >> "$HOME/ran.txt"',
