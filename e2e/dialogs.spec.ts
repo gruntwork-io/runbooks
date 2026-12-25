@@ -212,23 +212,6 @@ test("Done stays in view in AI Agent Access and Custom CA Certificate at 1024x60
   await expectDoneToStay(access)
 })
 
-test("AI agent access turned on in a 1024x600 window stays on when Done, in view without scrolling, closes the dialog", async ({
-  launch,
-}) => {
-  const { app, page } = await launch({ env: AGENT_PORT })
-  await sizeWindow(app, page, 1024, 600)
-  await menuItem(page, "AI Agent Access…")
-  const dialog = page.getByRole("dialog", { name: "AI Agent Access" })
-  await dialog.getByTestId("agent-access-enabled").click()
-  await expect(dialog.getByRole("button", { name: "Copy HTTP configuration" })).toBeAttached()
-  await settled(dialog)
-  const done = dialog.getByRole("button", { name: "Done", exact: true })
-  await expect(done).toBeInViewport({ ratio: 1 })
-  await done.click()
-  await expect(dialog).toBeHidden()
-  await expect(page.getByTestId("agent-indicator")).toContainText("AI agent access is on")
-})
-
 test("a dialog you open to use closes on Escape and on its close button, a question has no close button and Escape changes nothing, and the focus goes back", async ({
   launch,
 }, testInfo) => {

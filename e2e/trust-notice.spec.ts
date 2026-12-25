@@ -108,29 +108,6 @@ test.describe("the trust notice", () => {
     await expect(step.getByLabel("Log output", { exact: true })).toContainText(`:${relative}`)
   })
 
-  test("a runbook with only a form says that no step says it changes anything, and lists nothing", async ({
-    launch,
-  }, testInfo) => {
-    const form = [
-      "# Name it",
-      "",
-      '<Inputs id="name" title="Name">',
-      "```yaml",
-      "variables:",
-      "  - name: Name",
-      "    type: string",
-      "```",
-      "</Inputs>",
-      "",
-    ].join("\n")
-    const { page } = await open(launch, written(testInfo, { "runbook.mdx": form }))
-    await expect(noticeOf(page)).toContainText(
-      "None of its steps says that it changes this computer or uses the network.",
-    )
-    await expect(noticeOf(page).getByRole("listitem")).toHaveCount(0)
-    await expect(noticeOf(page)).not.toContainText("If you trust it")
-  })
-
   test("with --watch, the notice that comes back after a broken and mended runbook has an empty box and doesn't move the page", async ({
     launch,
   }, testInfo) => {

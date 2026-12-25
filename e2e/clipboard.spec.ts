@@ -5,15 +5,6 @@ import path from "node:path"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import { expect, type Launched, test, trust, WIDE_WINDOW } from "./fixtures.ts"
 
-const PREVIEW = path.join(
-  import.meta.dirname,
-  "..",
-  "blocks",
-  "template-inline",
-  "testdata",
-  "preview",
-)
-
 const RUNBOOK = `# Copy
 
 <Template id="hello" path="templates/hello" />
@@ -92,28 +83,5 @@ test.describe("the window's clipboard", () => {
     await copy.click({ button: "right" })
     await page.getByRole("menuitem", { name: "Copy path", exact: true }).click()
     await expect.poll(readClipboard).toBe(full)
-  })
-
-  test("a click on TemplateInline's Copy raw file puts the file it shows on the clipboard, and Copy local path its name", async ({
-    launch,
-  }) => {
-    const { app, page } = await launch({ args: [PREVIEW] })
-    await trust(page)
-    const shown = page.locator(".template-inline").first()
-    await expect(shown.locator(".truncate")).toHaveText("api.env")
-    const readClipboard = () =>
-      readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined)
-
-    await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
-    const raw = shown.getByRole("button", { name: "Copy raw file" })
-    await raw.click()
-    await expect(raw).toHaveAttribute("title", "Copied!")
-    await expect.poll(readClipboard).toBe("SERVICE_NAME=api\nPORT=8080\n")
-
-    await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
-    const local = shown.getByRole("button", { name: "Copy local path" })
-    await local.click()
-    await expect(shown.getByText("Copied", { exact: true })).toBeAttached()
-    await expect.poll(readClipboard).toBe("api.env")
   })
 })

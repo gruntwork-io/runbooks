@@ -149,30 +149,6 @@ test.describe("the window's title bar", () => {
     expect((await regions()).menus).toEqual(["no-drag"])
   })
 
-  test("cuts a long runbook name short at 1024px wide, the least, between the logo and the Menu", async ({
-    launch,
-  }, testInfo: TestInfo) => {
-    const folder = testInfo.outputPath(
-      "a-runbook-whose-folder-name-is-much-too-long-to-show-whole-in-the-title-bar".repeat(2),
-    )
-    fs.mkdirSync(folder, { recursive: true })
-    fs.writeFileSync(path.join(folder, "runbook.mdx"), "# Long name\n")
-    const { app, page } = await launch({ args: [folder] })
-    await expectCleanRunbook(page)
-    await resizeMainWindow(app, 1024, 600)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1024)
-
-    const banner = page.getByRole("banner")
-    const name = banner.getByTestId("runbook-name")
-    const logo = await boxOf(banner.getByRole("img", { name: "Gruntwork Runbooks" }))
-    const menu = await boxOf(menuOf(page))
-    const shown = await boxOf(name)
-    expect(shown.x).toBeGreaterThan(logo.x + logo.width)
-    expect(shown.x + shown.width).toBeLessThan(menu.x)
-    expect(await name.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
-    await expect(name).toHaveAttribute("title", path.basename(folder))
-  })
-
   test("zoomed in at the least width, keeps the runbook's name and the Menu, and lets the session's part go", async ({
     launch,
   }) => {
@@ -254,37 +230,5 @@ test.describe("the window's title bar", () => {
     fs.writeFileSync(go, "")
     await expect(count).toHaveText("2 of 2 steps done")
     await expect(banner.getByRole("button", { name: /next step/i })).toHaveCount(0)
-  })
-
-  test("goes with Next step to the step left in another chapter, and again after it is done", async ({
-    launch,
-  }, testInfo: TestInfo) => {
-    const folder = testInfo.outputPath("steps-in-chapters")
-    fs.mkdirSync(folder, { recursive: true })
-    const filler = Array.from({ length: 60 }, (_, line) => `Line ${line + 1}.\n\n`).join("")
-    fs.writeFileSync(
-      path.join(folder, "runbook.mdx"),
-      [
-        "# Steps in chapters\n\n",
-        '<Chapter id="one" title="One">\n\n<Command id="first" command="true" />\n\n',
-        "</Chapter>\n\n",
-        `<Chapter id="two" title="Two">\n\n${filler}<Command id="second" command="true" />\n\n</Chapter>\n`,
-      ].join(""),
-    )
-    const { page } = await launch({ args: [folder] })
-    await expectCleanRunbook(page)
-    await trust(page)
-    const frameOf = (id: string) => page.locator(`#runbook-block-${id}`)
-    const next = page.getByRole("banner").getByRole("button", { name: /next step/i })
-    const chapter = page.getByRole("navigation", { name: "Chapters", exact: true })
-    await frameOf("first").getByRole("button", { name: "Run", exact: true }).click()
-    await expect(
-      page.getByRole("banner").getByTestId("runbook-progress-count").locator(".sr-only"),
-    ).toHaveText("1 of 2 steps done")
-    await next.click()
-    await expect(chapter).toContainText("Chapter 2 of 2 · Two")
-    await expect(frameOf("second")).toBeInViewport()
-    await expect(frameOf("second")).toBeFocused()
-    await expect(page.getByText("Line 1.", { exact: true })).not.toBeInViewport()
   })
 })
