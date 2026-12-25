@@ -8,7 +8,7 @@
 //
 // Its tests run under bun test, and tsconfig.test.json checks them with
 // Bun's types and these paths. The two test entries are for them alone:
-// no-test-import-outside-tests keeps them out of the window.
+// import-outside-package-reads keeps them out of the window.
 {
   "extends": "../../tsconfig.packages.json",
   "compilerOptions": {

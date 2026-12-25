@@ -82,7 +82,7 @@ Runbooks runs `git` itself to clone repositories and to look at a checkout alrea
 
 The settings above are passed through the environment, after any git config the block's variables pass, so they win over the folder's config and over those variables.
 
-A path in a variable such as `GIT_SSL_CAINFO` or `GIT_SSH_COMMAND` has to be absolute, since git doesn't run in the folder you started Runbooks in.
+A path in a variable such as `GIT_SSL_CAINFO` or `GIT_SSH_COMMAND` has to be absolute, since git may run in another folder than the one you started Runbooks in.
 
 This covers the `git` commands Runbooks runs. A script that runs `git` gets your own git configuration, and the settings that `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` pass in the environment Runbooks started in. From that environment it gets none of the other variables that `git rev-parse --local-env-vars` lists, `GIT_DIR`, `GIT_CONFIG` and `GIT_NO_REPLACE_OBJECTS` among them, and none of `GIT_NAMESPACE`, `GIT_REFERENCE_BACKEND` and `GIT_QUARANTINE_PATH`, so a script of a runbook that a hook starts works in the folder it runs in, not in the hook's repository. One that a block's `env`, a block it names in `envFrom` or a test file's `env` sets does reach the script.
 
