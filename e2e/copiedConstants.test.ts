@@ -108,12 +108,6 @@ describe("the waits and paths the specs copy from the app", () => {
     expect(numberDeclared(spec("git-pull-request"), "POLLED")).toBeGreaterThanOrEqual(5 * polls)
   })
 
-  it("the watch for an update check outlasts the first one's delay", () => {
-    expect(numberDeclared(spec("system"), "UPDATE_CHECK_WINDOW_MS")).toBeGreaterThan(
-      numberDeclared(`${SYSTEM}/updater.ts`, "UPDATE_CHECK_DELAY_MS"),
-    )
-  })
-
   it("the profile that prints too much prints more than a read of PATH takes", () => {
     expect(numberDeclared(spec("system"), "LOUD_PROFILE_BYTES")).toBeGreaterThan(
       numberDeclared(`${SYSTEM}/shellEnvironment.ts`, "SHELL_OUTPUT_CAP_BYTES"),

@@ -434,26 +434,6 @@ export async function expectCleanRunbook(
   ).toHaveText([])
 }
 
-export async function recordSentToPage(app: ElectronApplication): Promise<() => Promise<string[]>> {
-  await runInMain(
-    app,
-    ({ BrowserWindow }) => {
-      const [appWindow] = BrowserWindow.getAllWindows()
-      if (!appWindow) throw new Error("the app has no window")
-      const sent: string[] = []
-      Object.assign(globalThis, { sentToPage: sent })
-      const send = appWindow.webContents.send.bind(appWindow.webContents)
-      appWindow.webContents.send = (channel, ...args) => {
-        sent.push(String(args[0]))
-        send(channel, ...args)
-      }
-    },
-    undefined,
-  )
-  return () =>
-    readFromMain(app, () => [...(Reflect.get(globalThis, "sentToPage") as string[])], undefined)
-}
-
 export interface Received {
   readonly via: "message" | "invoke" | "sendSync"
   readonly channel: string

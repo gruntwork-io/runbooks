@@ -110,13 +110,15 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "git-clone": {
     spec: "git-clone.spec.ts",
-    opens: ["adopt", "end-to-end", "existing-folder", "untrusted-folders"],
+    opens: ["end-to-end", "existing-folder", "untrusted-folders"],
     how: "with a real git, and the trust prompt's words for a clone",
     openedBy: {
       browsers: "git-clone-browsers.spec.ts",
       "empty-repository": "git-clone-empty-repository.spec.ts",
     },
     unopened: {
+      adopt:
+        "Its cases are what fails before any clone, since a test file can't name a checkout made outside its run: baseline/step3Fixtures.test.ts runs them through `runbooks test`, and blocks/git-clone/cli.test.ts adopts a checkout with a real git.",
       selected:
         "packages/app-main/src/engine.test.ts runs it across two starts of the app's engine, changing its checkouts in between.",
       "credential-helper":
