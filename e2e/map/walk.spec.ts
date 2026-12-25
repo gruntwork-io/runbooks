@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "../fixtures.ts"
+import { githubOnDisk } from "../github-on-disk.ts"
 import { drawnIn, sayWhatIsDrawn } from "./drawn.ts"
 import { walkEnvironment } from "./environment.ts"
 import { askedOfOthers, standInForOthers } from "./others.ts"
@@ -19,7 +20,10 @@ for (const { entry, legs } of WALKS)
         fs.writeFileSync(path.join(made, file), text)
       }
       const folder = fs.realpathSync(made)
-      const environment = walkEnvironment(testInfo.outputPath("environment"))
+      const environment = walkEnvironment(
+        testInfo.outputPath("environment"),
+        leg.github && githubOnDisk(testInfo).env,
+      )
       const drew: string[] = []
       let loads = 0
       const opened = async (flags: ReadonlyArray<string>) => {

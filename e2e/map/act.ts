@@ -20,7 +20,9 @@ async function actOnce(world: World, leg: Leg<Seen>, each: Do): Promise<void> {
     case "quit":
       return app.close()
     case "menu":
-      return clickMenuItem(app, [each.menu, each.item])
+      for (let at = 0; at < (each.times ?? 1); at++)
+        await clickMenuItem(app, [each.menu, each.item])
+      return
     case "key":
       return page.keyboard.press(each.keys)
     case "hold":
@@ -30,8 +32,12 @@ async function actOnce(world: World, leg: Leg<Seen>, each: Do): Promise<void> {
       return page.keyboard.up(each.keys)
     case "click":
       return located(page, each.on).click()
+    case "focus":
+      return located(page, each.on).focus()
     case "type":
-      return located(page, each.into).pressSequentially(each.text)
+      return each.into === undefined
+        ? page.keyboard.type(each.text)
+        : located(page, each.into).pressSequentially(each.text)
     case "scroll":
       return page.getByRole("heading", { name: each.to, exact: true }).evaluate(async (heading) => {
         // The app puts a new chapter in its place twice, the second time a frame later.
