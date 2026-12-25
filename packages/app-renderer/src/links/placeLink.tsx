@@ -128,7 +128,6 @@ function nearest(anchor: Element, id: string): HTMLElement | undefined {
   return undefined
 }
 
-/** A footnote's number, in a runbook's text. */
 export function FootnoteLink({
   id,
   own,

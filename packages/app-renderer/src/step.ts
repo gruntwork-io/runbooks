@@ -59,7 +59,6 @@ function reach(
   return true
 }
 
-/** The page at its top, with the focus on what stands below the bar. */
 function toTop(): void {
   const body = globalThis.document.querySelector<HTMLElement>(".runbook-body")
   if (body === null) return

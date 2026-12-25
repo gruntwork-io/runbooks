@@ -91,7 +91,6 @@ export function* actionSpans(text: string): Generator<ActionSpan | UnclosedActio
 
 export const holdsAction = (text: string): boolean => text.includes("{{")
 
-/** Either end of an action, closed or not. */
 export const holdsBraces = (text: string): boolean => holdsAction(text) || text.includes("}}")
 
 /** The text as a template that renders it, its braces and all. */

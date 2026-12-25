@@ -109,7 +109,6 @@ export type PaletteCommand = Action | Choices | Search
 export interface Navigation {
   readonly pages: PageMoves | undefined
   readonly showHidden: Pages["show"]
-  /** Where a block is, to land on it. */
   readonly blockAt?: (index: number) => Destination
 }
 

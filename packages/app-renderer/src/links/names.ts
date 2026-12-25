@@ -3,7 +3,6 @@ import { BlockId, type DocumentView } from "@runbooks/core/protocol"
 import { rootPages } from "../contents/rows.ts"
 import type { Heading, Sections } from "../palette/sections.ts"
 
-/** Where a link inside the runbook goes. */
 export type LinkPlace =
   | { readonly _tag: "Heading"; readonly heading: Heading }
   | { readonly _tag: "Block"; readonly index: number }
