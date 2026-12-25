@@ -189,7 +189,7 @@ dev-runbook path="testdata/sample-runbooks/my-first-runbook": (dev path)
 test-e2e: build test-e2e-run
 
 [positional-arguments]
-[doc("Run the Playwright specs (e2e/) against the build in app-out/, without building first; arguments go to playwright test, such as --shard=1/3")]
+[doc("Run the Playwright specs (e2e/) against the build in app-out/, without building first; arguments go to playwright test, such as --shard=1/4")]
 test-e2e-run *args: _bun-install fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts "$@"
 
