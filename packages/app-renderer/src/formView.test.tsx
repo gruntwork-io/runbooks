@@ -2688,6 +2688,24 @@ describe("FormView's templates as chips", () => {
     expect(chips("Bucket Name")).toEqual([["linked", "acme"]])
   })
 
+  it.each([1, 2])(
+    "shows another writer's value for a part typed over in a view read at or after the answer to it, here %d, and not before",
+    async (at) => {
+      const user = userEvent.setup()
+      const engine = lateEngine([bucket(ready("acme"))])
+      engine.page()
+      await user.click(
+        inside(group("Bucket Name")).getByRole("button", { name: "Project Name: acme" }),
+      )
+      await user.keyboard("web{Enter}")
+      await engine.answer()
+      await engine.show([bucket(typedIn("other"))], 0)
+      expect(chips("Bucket Name")).toEqual([["entered", "web"]])
+      await engine.show([bucket(typedIn("other"))], at)
+      expect(chips("Bucket Name")).toEqual([["entered", "other"]])
+    },
+  )
+
   it("draws a part that can't come to a value red, an empty value as (empty) in italics, and one typed over with a pencil, a locked field's too", () => {
     lateEngine([
       linked("Alias", "string", "{{ .Name }}-{{ .Region }}", {

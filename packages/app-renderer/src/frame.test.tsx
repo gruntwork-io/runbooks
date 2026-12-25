@@ -4977,7 +4977,7 @@ describe("a block's frame, following the engine", () => {
             Effect.gen(function* () {
               while (following.live.get().blocks.get("config")?.sequence !== sequence)
                 yield* Effect.sleep("5 millis")
-            })
+            }).pipe(Effect.timeout("1 second"))
           yield* viewAt(2)
           render(
             <FollowingContext value={following}>
@@ -5124,7 +5124,7 @@ describe("a block's frame, following the engine", () => {
             Effect.gen(function* () {
               while (following.live.get().blocks.get("config")?.sequence !== sequence)
                 yield* Effect.sleep("5 millis")
-            })
+            }).pipe(Effect.timeout("1 second"))
           yield* viewAt(2)
           render(
             <FollowingContext value={following}>

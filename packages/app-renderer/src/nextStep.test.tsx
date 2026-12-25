@@ -200,6 +200,20 @@ describe("Next step", () => {
     await waitFor(() => expect(said()).toEqual(["At step 2 of 3: Second[U+200B]"]))
   })
 
+  it("leaves a stop of Tab for each button of the header", async () => {
+    await page({ ...READ, blocks: viewsOf({ one: FAILED }) })
+    const user = userEvent.setup()
+    const nameOf = (at: Element | null) => at?.getAttribute("aria-label") ?? at?.textContent
+    const buttons = [...document.querySelectorAll("header.app-header button")].map(nameOf)
+    const stops: typeof buttons = []
+    for (const _ of buttons) {
+      await user.tab()
+      stops.push(nameOf(focused()))
+    }
+    expect(stops).toEqual(buttons)
+    expect(stops).toContain("Go to next step: First")
+  })
+
   it("stands before Menu, after the runbook's name, the count, what failed and the session", async () => {
     await page({ ...READ, blocks: viewsOf({ one: FAILED }) })
     const header = document.querySelector("header.app-header")!

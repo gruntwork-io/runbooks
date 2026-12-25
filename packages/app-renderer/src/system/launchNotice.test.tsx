@@ -401,6 +401,21 @@ describe("the dialog for a runbook that can't be opened", () => {
     expect(commands.run("openFromUrl")).toBe(false)
   })
 
+  it("comes up over Open from URL, which keeps its text and has the focus after", async () => {
+    const { commands, change } = await launched(null)
+    const user = userEvent.setup()
+    act(() => void commands.run("openFromUrl"))
+    const url = await screen.findByRole<HTMLInputElement>("textbox", { name: "Runbook URL" })
+    await user.type(url, "https://github.com/acme/runbooks")
+    await change(notOpened())
+    const shown = await screen.findByRole("dialog", { name: /Can't open/ })
+    await waitFor(() => expect(focused()).toBe("Try again"))
+    await user.click(button(shown, "Close"))
+    await waitFor(() => expect(document.activeElement).toBe(url))
+    expect(screen.queryByRole("dialog", { name: /Can't open/ })).toBeNull()
+    expect(url.value).toBe("https://github.com/acme/runbooks")
+  })
+
   it("closes the header's menu as it opens", async () => {
     const { commands, change } = await launched(null)
     act(() => commands.setMenu(true))

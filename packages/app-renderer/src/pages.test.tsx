@@ -22,6 +22,7 @@ import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -232,6 +233,11 @@ const settled = () =>
 const bar = () => screen.getByRole("navigation", { name: "Parts" })
 const position = () => bar().querySelector(".page-position")?.textContent
 
+const pageLink = (name: RegExp) =>
+  within(screen.getByRole("navigation", { name: "Previous and next part" })).getByRole("button", {
+    name,
+  })
+
 const chapterRows = () =>
   within(screen.getByRole("navigation", { name: "Contents" }))
     .getAllByRole("button")
@@ -377,6 +383,19 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 2 of 3 · Part 2")
     expect(fireEvent.keyDown(inFocus()!, { key: "Enter", repeat: true })).toBe(false)
     expect(fireEvent.keyDown(inFocus()!, { key: "Enter" })).toBe(true)
+  })
+
+  it.each([
+    ["Previous", "Part 1 of 3 · One"],
+    ["Next", "Part 3 of 3 · Three"],
+  ])("takes no second click of a double click on %s at a page's foot", async (link, to) => {
+    const user = userEvent.setup()
+    page()
+    await user.click(screen.getByRole("button", { name: /^Next part/ }))
+    expect(secondClickArrives()).toBe(true)
+    await user.click(pageLink(new RegExp(link)))
+    expect(position()).toBe(to)
+    expect(secondClickArrives()).toBe(false)
   })
 
   it("moves with the links, the bar's buttons and Contents, and puts focus on the page shown, or at the start of the first", async () => {

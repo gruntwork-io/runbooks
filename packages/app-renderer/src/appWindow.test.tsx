@@ -27,6 +27,14 @@ const HASH = `sha256:${"0".repeat(64)}`
 const PATH = "/work/demo/runbook.mdx"
 const summary = { session: SESSION, name: "brave-badger", path: PATH, blocks: 0 }
 
+const STREAMS = new Set([
+  "Events",
+  "WatchSettings",
+  "WatchAgentListener",
+  "WatchWindowCommands",
+  "WatchLoginPath",
+])
+
 function windowOn(main: FakeMain) {
   const scope = Effect.runSync(Scope.make())
   scopes.push(scope)
@@ -52,6 +60,37 @@ describe("the window as it starts", () => {
     expect(page()).toBe("")
     act(() => void jest.advanceTimersByTime(1))
     expect(page()).toBe("Opening…")
+  })
+})
+
+describe("a runbook that changed on disk", () => {
+  it("says so in the window, whose Reload asks main to reload it", async () => {
+    const view = {
+      ...summary,
+      trust: { trusted: true, hash: HASH },
+      blocks: [],
+      shown: [],
+      warnings: [],
+      runbookOnDisk: { _tag: "Changed", hash: `sha256:${"1".repeat(64)}` },
+    }
+    const answers: Record<string, unknown> = {
+      ListSessions: [{ ...summary, openedBy: "person" }],
+      GetDocument: { hash: HASH, tree: { type: "root", children: [] }, blocks: [], warnings: [] },
+      GetSettings: SETTINGS_VIEW,
+      GetSession: view,
+      ListSavedSessions: { sessions: [], more: false },
+      SendAppCommand: null,
+    }
+    const main = fakeMain((tag) => answers[tag], STREAMS)
+    windowOn(main)
+    const notice = await screen.findByRole("region", { name: "Runbook changed" })
+    await userEvent.setup().click(within(notice).getByRole("button", { name: "Reload" }))
+    await waitFor(() =>
+      expect(main.asked).toContainEqual({
+        tag: "SendAppCommand",
+        payload: { command: "reloadRunbook" },
+      }),
+    )
   })
 })
 
@@ -84,16 +123,7 @@ describe("a session that closed while on screen", () => {
         more: false,
       },
     }
-    const main = fakeMain(
-      (tag) => answers[tag],
-      new Set([
-        "Events",
-        "WatchSettings",
-        "WatchAgentListener",
-        "WatchWindowCommands",
-        "WatchLoginPath",
-      ]),
-    )
+    const main = fakeMain((tag) => answers[tag], STREAMS)
     const commands = windowOn(main)
     const ended = () => document.querySelector(".ended")
     await waitFor(() => expect(main.asked.some(({ tag }) => tag === "Events")).toBe(true))

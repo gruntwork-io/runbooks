@@ -29,8 +29,9 @@ const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { pageSources } = await import("../pageSources.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { makeDialogOpener } = await import("../system/customCaDialog.tsx")
-const { FindBar } = await import("./findBar.tsx")
+const { FIND_BAR_WAITS, FindBar } = await import("./findBar.tsx")
 const { find } = await import("./commands.ts")
+const { CommandPalette } = await import("../palette/palette.tsx")
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -187,8 +188,10 @@ async function page(shown: DocumentView = DOCUMENT) {
         <Runbook session={session} document={shown} />
       </ViewsContext>
       <FindBar />
+      <CommandPalette commands={commands} />
     </FollowingContext>,
   )
+  return commands
 }
 
 const status = () => screen.getByRole("search").querySelector(".find-status")!.textContent
@@ -221,6 +224,24 @@ describe("find in page over a runbook", () => {
     type("first part")
     expect(status()).toBe("1 of 1 · Needle one")
     await screen.findByText("Part 1 of 2")
+  })
+
+  it("waits behind the command palette, and has the focus again at the same match", async () => {
+    const commands = await page()
+    await act(async () => {
+      find("open")
+    })
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
+    fireEvent.change(field, { target: { value: "needle" } })
+    fireEvent.keyDown(field, { key: "Enter" })
+    expect(status()).toBe("2 of 6 · Needle one")
+    act(() => commands.setPalette(true))
+    const palette = await screen.findByRole("dialog", { name: "Command Palette" })
+    for (const mark of Object.keys(FIND_BAR_WAITS)) expect(palette.hasAttribute(mark)).toBe(true)
+    await waitFor(() => expect(palette.contains(document.activeElement)).toBe(true))
+    act(() => commands.setPalette(false))
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    expect(status()).toBe("2 of 6 · Needle one")
   })
 
   it("finds a chapter's title by the words on screen, marks and all, and paints it in the bar", async () => {

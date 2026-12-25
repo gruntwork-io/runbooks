@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
 import { BlockId, DocumentView, LIMITS, SessionId, TickKey } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
@@ -232,13 +232,21 @@ describe("ticking a task-list item, as the person", () => {
   })
 
   it("says nothing when the engine refuses it, as for a session that closed or a command it takes from no window", async () => {
-    expect(await ticking(fails({ _tag: "UnknownSession", session: SESSION }), true)).toHaveLength(1)
-    expect(
-      await ticking(
-        fails({ _tag: "Forbidden", command: "TickItem", origin: "agent", reason: "personOnly" }),
-        true,
-      ),
-    ).toHaveLength(1)
+    const printed: unknown[] = []
+    const methods = ["debug", "error", "info", "log", "warn"] as const
+    const watched = methods.map((method) =>
+      spyOn(console, method).mockImplementation((...given) => void printed.push(given)),
+    )
+    try {
+      for (const refusal of [
+        { _tag: "UnknownSession", session: SESSION },
+        { _tag: "Forbidden", command: "TickItem", origin: "agent", reason: "personOnly" },
+      ])
+        expect(await ticking(fails(refusal), true)).toHaveLength(1)
+    } finally {
+      for (const each of watched) each.mockRestore()
+    }
+    expect(printed).toEqual([])
   })
 })
 

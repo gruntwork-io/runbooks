@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test"
-import { Effect, Queue, Schema } from "effect"
+import { DateTime, Effect, Queue, Schema } from "effect"
 import { BlockView, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
@@ -44,7 +44,9 @@ describe("what changes when a block may have written the generated folder", () =
     const created = [{ path: `${FOLDER}/a.txt`, change: "created" }]
     expect(writesKey(blocksOf(view("gen", { files: created })))).not.toBe(idle)
     expect(writesKey(blocksOf(view("gen", { status: { _tag: "Running" } })))).not.toBe(idle)
-    expect(writesKey(blocksOf(view("gen")))).toBe(idle)
+    const line = { stream: "stdout", text: "made a.txt", at: DateTime.makeUnsafe(0) }
+    const log = { run: "r-1", offset: 0, total: 1, lines: [line] }
+    expect(writesKey(blocksOf(view("gen", { log })))).toBe(idle)
   })
 })
 
