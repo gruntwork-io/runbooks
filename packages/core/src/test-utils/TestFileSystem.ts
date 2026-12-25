@@ -166,9 +166,11 @@ export const testFileSystem = (
       }),
 
     readFileRange: (path, start, end) =>
-      Stream.fromEffect(read(path)).pipe(
-        Stream.map((content) => bytesOf(content).subarray(start, end + 1)),
-      ),
+      end < start
+        ? Stream.die(new RangeError(`a range from ${start} ends before it, at ${end}`))
+        : Stream.fromEffect(read(path)).pipe(
+            Stream.map((content) => bytesOf(content).subarray(start, end + 1)),
+          ),
 
     exists: (path) => Effect.sync(() => holds(path)),
 

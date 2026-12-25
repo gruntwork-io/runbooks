@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Effect, Fiber, Option, Stream } from "effect"
+import { Effect, Exit, Fiber, Option, Stream } from "effect"
 import type { FileSystemShape, FolderUse, WatchEvent } from "../services/FileSystem.ts"
 import { eventually, POLL_MILLIS } from "./eventually.ts"
 
@@ -150,6 +150,14 @@ export function fileSystemContract(
       ])
       await Effect.runPromise(fs.rm(at("lib/deep"), { recursive: true }))
       expect(await listed(at("lib"))).toEqual([])
+    })
+
+    it("refuses a range that ends before it starts, and reads no bytes for it", async () => {
+      const { fs, root } = make()
+      const file = path.join(root, "empty")
+      await Effect.runPromise(fs.writeFile(file, ""))
+      const read = await Effect.runPromiseExit(Stream.runCollect(fs.readFileRange(file, 0, -1)))
+      expect(Exit.isFailure(read)).toBe(true)
     })
 
     it("fails with a read error to walk a folder that isn't there", async () => {

@@ -313,13 +313,22 @@ describe("runbooks test", () => {
       "file_exists",
       "dir_exists",
       "file_contains",
+      "file_not_contains",
+      "file_matches",
+      "file_equals",
     ]
+    const takes: Readonly<Record<string, string>> = {
+      file_contains: ", contains: x",
+      file_not_contains: ", contains: x",
+      file_matches: ", pattern: '.*'",
+      file_equals: ", value: x",
+    }
     runbook(
       '<Note id="intro" title="About" />',
       `version: 1\ntests:\n${types
         .map(
           (type) =>
-            `  - name: ${type}\n    assertions:\n      - { type: ${type}, path: "${at}"${type === "file_contains" ? ", contains: x" : ""} }\n`,
+            `  - name: ${type}\n    assertions:\n      - { type: ${type}, path: "${at}"${takes[type] ?? ""} }\n`,
         )
         .join("")}`,
     )
@@ -330,6 +339,29 @@ describe("runbooks test", () => {
     ).toEqual(types.map((type) => [type, [false]]))
     for (const test of report.runbooks[0]!.tests)
       expect(test.assertions[0]!.message).toStartWith(`${at} can't be read: ELOOP`)
+  })
+
+  it("fails each check of a file's text where there is no such file, file_not_contains too", async () => {
+    const takes = {
+      file_contains: "contains: x",
+      file_not_contains: "contains: x",
+      file_matches: "pattern: '.*'",
+      file_equals: "value: ''",
+    }
+    runbook(
+      '<Note id="intro" title="About" />',
+      `version: 1\ntests:\n${Object.entries(takes)
+        .map(
+          ([type, given]) =>
+            `  - name: ${type}\n    assertions:\n      - { type: ${type}, path: gone.txt, ${given} }\n`,
+        )
+        .join("")}`,
+    )
+    const { stdout } = await runTest(["rb", "--output", "json"])
+    const { tests } = decodeReport(JSON.parse(stdout)).runbooks[0]!
+    expect(
+      tests.flatMap(({ assertions }) => assertions.map((a) => [a.type, a.passed, a.message])),
+    ).toEqual(Object.keys(takes).map((type) => [type, false, "gone.txt does not exist."]))
   })
 
   it("runs a passing runbook's steps in order and checks their assertions", async () => {

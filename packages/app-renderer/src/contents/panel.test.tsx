@@ -200,6 +200,17 @@ async function opened(given: Given = {}) {
             shown: [],
             warnings: [],
           }))
+        case "ResetSession":
+          return {
+            _tag: "Opened",
+            session: {
+              ...summary,
+              blocks: [FIRST_VIEW],
+              trust: { trusted: true, hash: HASH },
+              shown: [],
+              warnings: [],
+            },
+          }
         case "GetBlock":
           return FIRST_VIEW
         case "GetGeneratedFiles":
@@ -526,6 +537,24 @@ describe("opening and closing it", () => {
     await user.keyboard("{Enter}")
     expect(panel()).not.toBeNull()
     expect(rows()).toContain(active())
+  })
+
+  it("leaves the focus on the page as it folds, in a session started again", async () => {
+    width = 1280
+    const { commands } = await opened()
+    const before = globalThis.document.querySelector("main article")
+    act(() => commands.sessions.resetSession())
+    await waitFor(() => {
+      const now = globalThis.document.querySelector("main article")
+      expect(now !== null && now !== before).toBe(true)
+    })
+    await later()
+    expect(panel()).not.toBeNull()
+    act(() => screen.getByRole("button", { name: "Next chapter: Ship" }).focus())
+    const focused = active()
+    await commandB()
+    expect(panel()).toBeNull()
+    expect(active()).toBe(focused)
   })
 
   it("goes into the panel with the count, however often, and never closes it", async () => {

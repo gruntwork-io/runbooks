@@ -80,6 +80,17 @@ describe("the scrolls of an element the person makes", () => {
     ])
   })
 
+  it("are none for a press let go outside its scrollbar, in the pane or beside it", () => {
+    const { scrolls, scrollTo } = setUp()
+    for (const name of ["Elsewhere", "Inside"]) {
+      const button = screen.getByRole("button", { name })
+      fireEvent.pointerDown(button)
+      fireEvent.pointerUp(button)
+    }
+    scrollTo(100)
+    expect(scrolls).toEqual([])
+  })
+
   it("end with a key that doesn't scroll: Tab moving focus scrolls the element, not the person", () => {
     const { scrolls, pane, scrollTo } = setUp()
     fireEvent.wheel(pane)

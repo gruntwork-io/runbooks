@@ -316,10 +316,11 @@ describe("summarizing a repository's changes with real git", () => {
     nodeFs.writeFileSync(at("repo", "small.log"), "a line of a short log\n".repeat(1_000))
     nodeFs.writeFileSync(at("repo", "blob.bin"), Buffer.from([0x89, 0x50, 0x00, 0x01]))
     nodeFs.writeFileSync(at("repo", "main.tf"), MAIN_TF.replace("us-east-1", "eu-west-1"))
+    nodeFs.writeFileSync(at("repo", "empty.keep"), "")
     const summary = await summarize(undefined)
     expect(summary).toMatchObject({
-      files: 4,
-      counted: 4,
+      files: 5,
+      counted: 5,
       additions: 40_000 + 1_000 + 1,
       deletions: 1,
     })

@@ -8859,6 +8859,32 @@ describe("changing a ready block's target", () => {
     )
   })
 
+  it("signs out at once when Cancel gives up a first choice the provider is still taking", async () => {
+    const called = Effect.runSync(Deferred.make<void>())
+    const give = Effect.runSync(Deferred.make<void>())
+    const slow = (config: ProviderConfig) => ({
+      ...selecting(CLOUD_INFO, roleNotChosen)(config),
+      select: () =>
+        Deferred.succeed(called, undefined).pipe(
+          Effect.andThen(Deferred.await(give)),
+          Effect.as(who("111", "ReadOnly")),
+        ),
+    })
+    await withCloud(BLOCK, { cloud: slow }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "ChoosingTarget")
+        yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+        yield* Deferred.await(called)
+        const cancel = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }))
+        yield* settle
+        expect(cancel.pollUnsafe()).toEqual(Exit.succeed({ _tag: "Accepted" }))
+        expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+          lastError: { kind: "cancelled" },
+        })
+      }),
+    )
+  })
+
   it("refuses a level chosen before sign-in, naming none it may change", async () => {
     await withCloud(
       '<GitLogin id="git" />',

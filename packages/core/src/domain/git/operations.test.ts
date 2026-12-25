@@ -395,21 +395,23 @@ describe("a new branch with nothing new", () => {
 
 describe("the commit's fallback author", () => {
   const checkedAt: string[] = []
-  const git = {
-    getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
-    status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
-    createBranch: () => Effect.void,
-    stageAll: () => Effect.void,
-    commit: () => Effect.void,
-    push: () => Effect.void,
-  }
+  const authors: Array<string | undefined> = []
+  let displayName: string | undefined
   const layer = makeTestLayer({
-    git,
+    git: {
+      getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
+      status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
+      createBranch: () => Effect.void,
+      stageAll: () => Effect.void,
+      commit: (_path, _message, options) =>
+        Effect.sync(() => void authors.push(options?.author?.name)),
+      push: () => Effect.void,
+    },
     github: {
       validateToken: (_token, host) =>
         Effect.sync(() => {
           checkedAt.push(`github ${host}`)
-          return { user: { login: "octocat" } }
+          return { user: { login: "octocat", name: displayName } }
         }),
       createPullRequest: (_token, p) =>
         Effect.succeed({
@@ -422,7 +424,7 @@ describe("the commit's fallback author", () => {
       validateToken: (_token, host) =>
         Effect.sync(() => {
           checkedAt.push(`gitlab ${host}`)
-          return { user: { login: "tanuki" } }
+          return { user: { login: "tanuki", name: displayName } }
         }),
       createPullRequest: (_token, p) =>
         Effect.succeed({
@@ -444,16 +446,18 @@ describe("the commit's fallback author", () => {
     host: "ghes.acme.com",
   }
 
-  const flows: ReadonlyArray<readonly [string, () => Promise<unknown>, string]> = [
+  const flows: ReadonlyArray<readonly [string, () => Promise<unknown>, string, string]> = [
     [
       "a pull request",
       () => Effect.runPromise(createPullRequest("tok", request).pipe(Effect.provide(layer))),
       "github ghes.acme.com",
+      "octocat",
     ],
     [
       "a merge request",
       () => Effect.runPromise(createMergeRequest("tok", request).pipe(Effect.provide(layer))),
       "gitlab https://gitlab.acme.com",
+      "tanuki",
     ],
   ]
 
@@ -462,6 +466,18 @@ describe("the commit's fallback author", () => {
     await flow()
     expect(checkedAt).toEqual([expected])
   })
+
+  it.each(flows)(
+    "for %s is the user's login when their display name is missing or only spaces",
+    async (_, flow, _host, login) => {
+      authors.length = 0
+      for (const name of [undefined, "  "]) {
+        displayName = name
+        await flow()
+      }
+      expect(authors).toEqual([login, login])
+    },
+  )
 })
 
 describe("the commit's fallback author, when the token's check fails", () => {
