@@ -44,6 +44,7 @@ const through = (place: Place) =>
   })
 
 const renderedInto: string[] = []
+const renderThereAtRunEnd: boolean[] = []
 let startFails = false
 
 const writer = defineTask({
@@ -81,6 +82,11 @@ const writer = defineTask({
         const fs = yield* FileSystem
         const { rendered } = input
         if (rendered === undefined) return yield* Effect.die("A Writer's run is given its render.")
+        yield* Effect.addFinalizer(() =>
+          Effect.flatMap(Effect.orDie(fs.exists(rendered.folder)), (there) =>
+            Effect.sync(() => void renderThereAtRunEnd.push(there)),
+          ),
+        )
         yield* through("run")
         const events: TaskEvent<never>[] = []
         for (const at of rendered.files) {
@@ -608,9 +614,27 @@ describe("the render an accept takes", () => {
           yield* Fiber.join(pressed)
           yield* settle
           expect(yield* rb.onDisk).toEqual(who.accepted)
+          expect(yield* rb.renders).not.toContain(renderedInto[made - 1])
         }),
       )
     })
+
+  it("is there until a stopped run has let go, and is let go as the run ends", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        renderThereAtRunEnd.length = 0
+        const taken = renderedInto.at(-1)
+        gates.set("run", yield* Deferred.make<void>())
+        expect((yield* rb.acceptAll)._tag).toBe("Started")
+        yield* settle
+        expect(yield* rb.engine.cancelBlock(rb.target("gen"))).toBe("cancelled")
+        yield* settle
+        expect(renderThereAtRunEnd).toEqual([true])
+        expect(yield* rb.renders).not.toContain(taken)
+      }),
+    )
+  })
 
   for (const who of WHO)
     it(`is let go when the run can't start: ${who.name}`, async () => {

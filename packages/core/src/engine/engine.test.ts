@@ -6325,6 +6325,52 @@ describe("the step count, from what the engine sends", () => {
 })
 
 describe("a run's resources", () => {
+  it("are released before the run's end is told: the block is Running until they are", async () => {
+    const releasing = makeHold()
+    const hold = defineTask({
+      ...TOY_REGISTRY.Run,
+      run: () =>
+        Stream.fromEffectDrain(
+          Effect.acquireRelease(Effect.void, () =>
+            Effect.andThen(
+              Deferred.succeed(releasing.reached, undefined),
+              Deferred.await(releasing.release),
+            ),
+          ),
+        ),
+    })
+    await runOnQuickClock(
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* Deferred.await(releasing.reached)
+        yield* settle
+        expect(yield* rb.status("a")).toEqual({ _tag: "Running" })
+        yield* Deferred.succeed(releasing.release, undefined)
+        expect(statusOf((yield* rb.wait("a")).block)).toEqual({ _tag: "Done", outcome: "success" })
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(releasing.release, undefined)),
+        Effect.provide(
+          Engine.layer({
+            registry: { ...TOY_REGISTRY, Run: hold },
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: {},
+          }),
+        ),
+        Effect.provide(testCredentialProviders({}, [])),
+        Effect.provide(testSettingsStore()),
+        Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
+        Effect.provide(testSessionStore()),
+        Effect.provide(makeTestFileSystem({ [RUNBOOK]: '<Run id="a" command="hold" />' })),
+        Effect.provideService(Caller, { origin: "person" }),
+      ),
+    )
+  })
+
   it("are released when the run ends, not when the engine does", async () => {
     const released: string[] = []
     const hold = defineTask({

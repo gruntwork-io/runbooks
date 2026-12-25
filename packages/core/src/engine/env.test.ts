@@ -18,6 +18,7 @@ import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { anyOf, holds, oneOf } from "../test-utils/holds.ts"
+import { settle } from "../test-utils/settle.ts"
 import { asTask } from "../test-utils/views.ts"
 import {
   baseEnvironment,
@@ -993,6 +994,41 @@ describe("a run's generated files", () => {
     )
     expect(result.view.files).toBeUndefined()
     expect(Object.keys(files).filter((file) => file.startsWith(result.generated))).toEqual([])
+  })
+
+  it("are gone from the run's own folder before its end is told: the block is Running until they are", async () => {
+    const files: Record<string, string> = {
+      [RUNBOOK]: '<Script id="s" label="s" writesGenerated={[["main.tf", "resource"]]} />',
+    }
+    const base = testFileSystem(files)
+    const removing = Deferred.makeUnsafe<void>()
+    const removed = Deferred.makeUnsafe<void>()
+    const seen = await withEnvSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        processEnvironment: {},
+        fileSystem: Layer.succeed(FileSystem, {
+          ...base,
+          rm: (path, options) =>
+            Effect.andThen(
+              Effect.andThen(Deferred.succeed(removing, undefined), Deferred.await(removed)),
+              base.rm(path, options),
+            ),
+        }),
+        spawner: makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.start("s")
+          yield* Deferred.await(removing)
+          yield* settle
+          const during = yield* rb.status("s")
+          yield* Deferred.succeed(removed, undefined)
+          return { during, ended: yield* rb.wait("s") }
+        }).pipe(Effect.ensuring(Deferred.succeed(removed, undefined))),
+    )
+    expect(seen).toEqual({ during: { _tag: "Running" }, ended: done })
   })
 
   it("are copied from a run that warned (exit 2), as its outputs are kept", async () => {
