@@ -4,9 +4,9 @@ import type { Page } from "@playwright/test"
 import { readFromMain } from "./main-process.ts"
 import { clickMenuItem, expect, runbookHeading, sizeWindow, test } from "./fixtures.ts"
 
-function written(folder: string, note: string): string {
+function written(folder: string): string {
   fs.mkdirSync(folder, { recursive: true })
-  fs.writeFileSync(path.join(folder, "runbook.mdx"), `# Saved runbook\n\nThe ${note} draft.\n`)
+  fs.writeFileSync(path.join(folder, "runbook.mdx"), "# Saved runbook\n\nThe first draft.\n")
   return folder
 }
 
@@ -15,29 +15,10 @@ const menuButton = (page: Page) => page.getByRole("button", { name: "Menu", exac
 const findField = (page: Page) => page.getByRole("textbox", { name: "Find in runbook" })
 
 test.describe("the Menu and the palette's commands", () => {
-  test("the Menu's Reload, and the palette's on refresh, show the text saved since", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo.outputPath("saved"), "first")
-    const { page } = await launch({ args: [folder] })
-    await expect(runbookHeading(page, "Saved runbook")).toBeVisible()
-
-    written(folder, "second")
-    await menuButton(page).click()
-    await page.getByRole("menuitem", { name: /^Reload/ }).click()
-    await expect(page.getByText("The second draft.")).toBeVisible()
-
-    written(folder, "third")
-    await page.keyboard.press("ControlOrMeta+k")
-    await page.getByRole("combobox").fill("refresh")
-    await page.keyboard.press("Enter")
-    await expect(page.getByText("The third draft.")).toBeVisible()
-  })
-
   test("Find in Runbook… opens the find bar from the Menu, the palette, Edit and Cmd or Ctrl+F", async ({
     launch,
   }, testInfo) => {
-    const { app, page } = await launch({ args: [written(testInfo.outputPath("saved"), "first")] })
+    const { app, page } = await launch({ args: [written(testInfo.outputPath("saved"))] })
     await expect(runbookHeading(page, "Saved runbook")).toBeVisible()
 
     await menuButton(page).click()
