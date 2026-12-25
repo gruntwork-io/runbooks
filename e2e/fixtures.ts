@@ -724,14 +724,6 @@ export async function recordBrowserOpens(
   return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
 }
 
-export async function renewing(block: Locator, action: () => Promise<unknown>): Promise<void> {
-  const nextRun = block.locator(".next-run")
-  const before = await nextRun.getAttribute("data-next-run")
-  if (before === null) throw new Error("The block draws no next run.")
-  await action()
-  await expect(nextRun).not.toHaveAttribute("data-next-run", before)
-}
-
 /** Lets Linux's hardcoded key encrypt, where there is no secret service. */
 export const INSECURE_SESSION_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
 
@@ -801,16 +793,3 @@ export const savedSetting = (userDataDir: string, setting: string): unknown => {
 
 export const cardOf = (page: Page, id: string): Locator =>
   page.locator(`#runbook-block-${id}`).getByLabel("Signed in as").locator("dt, dd")
-
-export const pageHolds = (page: Page, value: string, besides?: string): Promise<boolean> =>
-  page.evaluate(
-    ([held, left]) => {
-      const copy = document.documentElement.cloneNode(true) as Element
-      if (left !== undefined) for (const node of copy.querySelectorAll(left)) node.remove()
-      const typed = [...document.querySelectorAll("input, textarea, select")]
-        .filter((field) => left === undefined || field.closest(left) === null)
-        .map((field) => (field as HTMLInputElement).value)
-      return [document.title, copy.outerHTML, ...typed].some((text) => text.includes(held))
-    },
-    [value, besides] as const,
-  )

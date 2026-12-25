@@ -58,6 +58,16 @@ export interface NotDriven {
 
 const NOT_OPENED_YET = "No spec opens it in the window yet."
 
+const heldBy = (holds: string): string =>
+  `No spec of its own opens it in the window: baseline/step3Fixtures.test.ts runs its cases through \`runbooks test\` and over MCP, and ${holds}.`
+
+const ERRORS = heldBy(
+  "packages/app-renderer/src/frame.test.tsx and markdown.test.tsx hold how the window lists a block's errors",
+)
+const RUNS = heldBy(
+  "packages/app-renderer/src/frame.test.tsx holds how the window shows a run, how it ended and its outputs",
+)
+
 export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   chapter: {
     spec: "chapter.spec.ts",
@@ -71,11 +81,12 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "dir-picker": {
     spec: "dir-picker.spec.ts",
-    opens: ["misconfigured", "root-dir"],
+    opens: ["root-dir"],
     how: "picking through the folder dropdowns",
     unopened: {
       links:
         "Its symbolic links are made by packages/cli/src/mcp.test.ts, which reads its folders through `runbooks mcp`: a repository can't hold a loop of links or a folder of mode 000.",
+      misconfigured: ERRORS,
     },
   },
   finish: {
@@ -119,8 +130,9 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   iframe: {
     spec: "iframe.spec.ts",
-    opens: ["misconfigured", "pages", "picker"],
+    opens: ["pages", "picker"],
     how: "where a frame's page sets its outputs, as no step here can",
+    unopened: { misconfigured: ERRORS },
   },
   prerequisites: {
     spec: "prerequisites.spec.ts",
@@ -129,10 +141,15 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   template: {
     spec: "template.spec.ts",
-    opens: ["cloned", "generate", "sensitive-names", "sensitive-output-names"],
+    opens: ["generate"],
     how: "its form filled in and Generate clicked",
-    openedBy: { "suggest-from": "inputs-suggestions.spec.ts" },
     unopened: {
+      cloned: ERRORS,
+      "sensitive-names": ERRORS,
+      "sensitive-output-names": RUNS,
+      "suggest-from": heldBy(
+        "blocks/suggest.test.ts holds that Generate waits for what the sign-in gives, and packages/app-renderer/src/suggestInput.test.tsx how a field shows its suggestions",
+      ),
       "float-values":
         "It checks the type a template sees for each number, which the window doesn't show: baseline/step3Fixtures.test.ts runs this fixture through `runbooks test` and over MCP.",
       bits: "It checks the bytes and the executable bit of what Generate wrote, which the window doesn't show: its check script compares them, run through `runbooks test` and over MCP by baseline/step3Fixtures.test.ts. Generate's click is template.spec.ts's.",
@@ -142,9 +159,13 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "template-inline": {
     spec: "template-inline.spec.ts",
-    opens: ["preview", "sensitive-path"],
+    opens: ["preview"],
     how: "each file rendered once trusted and written only on Generate",
-    unopened: { misconfigured: NOT_OPENED_YET, values: NOT_OPENED_YET },
+    unopened: {
+      misconfigured: NOT_OPENED_YET,
+      "sensitive-path": ERRORS,
+      values: NOT_OPENED_YET,
+    },
   },
 }
 
