@@ -1,20 +1,13 @@
 import { type BlockId, ifClass, type OutputDecls } from "@runbooks/blocks-core/contract"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { Option, Result } from "effect"
-import {
-  enteredRead,
-  type Form,
-  type FormOutputs,
-  inputReader,
-  outputReadOf,
-  outputsOf,
-} from "../form.ts"
+import { enteredRead, type FormOutputs, inputReader, outputReadOf, outputsOf } from "../form.ts"
 import type { Held } from "../held.ts"
 import type { ReadReference, ReferenceRead } from "../nextRun.ts"
 import { configuredAs } from "../nodeReads.ts"
 import type { Press, Run, Slot } from "../session.ts"
 import type { ReadsHost } from "../sessionReads.ts"
-import type { FormReads } from "./forms.ts"
+import type { FormAt, FormReads } from "./forms.ts"
 import type { ReadPass } from "./pass.ts"
 import type { SignInReads } from "./signIns.ts"
 
@@ -47,16 +40,10 @@ interface OutputReadsHost
 
 export interface OutputReads {
   readonly outputsPublished: (slot: Slot) => Outputs | undefined
-  readonly outputsAsRead: (
-    slot: Slot,
-    formAt: (index: number) => Form | undefined,
-  ) => FormOutputs | undefined
+  readonly outputsAsRead: (slot: Slot, formAt: FormAt) => FormOutputs | undefined
   readonly outputRead: (block: BlockId, key: string, decides?: boolean) => ReferenceRead
   readonly enteredOf: (slot: Slot, block: BlockId, key: string) => Held<string> | undefined
-  readonly referenceReaderOf: (
-    slot: Slot,
-    formAt?: (index: number) => Form | undefined,
-  ) => ReadReference
+  readonly referenceReaderOf: (slot: Slot, formAt?: FormAt) => ReadReference
   readonly declaredOutputsOf: (target: Slot) => OutputDecls<string>
   readonly declaresSensitive: (target: Slot, key: string) => boolean
   readonly derivedOutputs: (slot: Slot) => Outputs | undefined
@@ -70,10 +57,7 @@ export const makeOutputReads = (host: OutputReadsHost): OutputReads => {
   const { worldRead, inOnePass, formNowAt, readFormAt, formSourcesOf } = host
   const { credentialRequestOf, statusOf, notReady } = host
 
-  const outputsAsRead = (
-    slot: Slot,
-    formAt: (index: number) => Form | undefined,
-  ): FormOutputs | undefined => {
+  const outputsAsRead = (slot: Slot, formAt: FormAt): FormOutputs | undefined => {
     const given = outputsPublished(slot)
     if (given === undefined || ifClass(slot.node, "form") === undefined) return given
     const form = formAt(slot.index)
@@ -128,10 +112,7 @@ export const makeOutputReads = (host: OutputReadsHost): OutputReads => {
     return entered?.get(block)?.get(key)
   }
 
-  const referenceReaderOf = (
-    slot: Slot,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ): ReadReference => {
+  const referenceReaderOf = (slot: Slot, formAt: FormAt = readFormAt): ReadReference => {
     let readers: ReadonlyArray<ReturnType<typeof inputReader>> | undefined
     const readersOf = () =>
       (readers ??= [...slot.reads, slot].reverse().flatMap(({ index }) => {
