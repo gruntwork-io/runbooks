@@ -3022,7 +3022,8 @@ const openSession = Effect.fnUntraced(function* (
   const resume = Option.getOrUndefined(options.resume)
   const previousFinished = Option.getOrUndefined(options.previousFinished)
   const tally = yield* SessionWork
-  let instructionMode = false
+  let instructionModeNow = false
+  const instructionMode = () => instructionModeNow
   let editedPolicy: EditedFiles = "template"
   let autoAccepting = false
   const policyAndAccepting = Effect.zip(options.editedFiles, options.autoAccept)
@@ -3482,7 +3483,7 @@ const openSession = Effect.fnUntraced(function* (
       runbook().documentView,
       views,
       (index) => (onceTrusted ? hiddenAt(index) : shownAt(index)?.hidden === true),
-      instructionMode,
+      instructionMode(),
     )
     const following =
       next === undefined
@@ -3574,7 +3575,7 @@ const openSession = Effect.fnUntraced(function* (
   const signInFormAt = (index: number): Form | undefined => {
     if (typeof world !== "string") return world.forms.get(index)?.signIn
     const submit = formHeld(index)?.submit
-    return instructionMode ||
+    return instructionMode() ||
       options.formValues === "live" ||
       submit === undefined ||
       submit.state === "never"
@@ -3606,10 +3607,10 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const readsLive = (index: number): boolean => instructionMode || submittedOrLive(index)
+  const readsLive = (index: number): boolean => instructionMode() || submittedOrLive(index)
 
   const unsubmittedReadBy = (slot: Slot): ReadonlyArray<Blocker> => {
-    if (instructionMode || ifClass(slot.node, "form") !== undefined) return []
+    if (instructionMode() || ifClass(slot.node, "form") !== undefined) return []
     const found: Blocker[] = []
     const seen = new Set<number>()
     const visit = (form: { readonly index: number; readonly id: BlockId }): void => {
@@ -5593,7 +5594,9 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const readsAsSubmitted = (slot: Slot): boolean =>
-    instructionMode && configuredAs(slot.node, "form") !== undefined && notReady(slot) === undefined
+    instructionMode() &&
+    configuredAs(slot.node, "form") !== undefined &&
+    notReady(slot) === undefined
 
   const derivedOutputChanges = (): ReadonlyArray<EngineEvent> => {
     const sentTo = Array.from(valuesSentTo)
@@ -5769,7 +5772,7 @@ const openSession = Effect.fnUntraced(function* (
   const startWith = (index: number): HeldRequest | undefined => {
     const slot = runbook().slotAt.get(index)
     if (
-      instructionMode ||
+      instructionMode() ||
       closing() ||
       reloading ||
       slot === undefined ||
@@ -5787,7 +5790,7 @@ const openSession = Effect.fnUntraced(function* (
   ): ReadonlyArray<readonly [BlockId, Effect.Effect<void>]> =>
     runbook().slots.flatMap((slot) => {
       if (
-        instructionMode ||
+        instructionMode() ||
         !runbook().credentialSlotAt.has(slot.index) ||
         startingOver.has(slot.id)
       )
@@ -5856,7 +5859,7 @@ const openSession = Effect.fnUntraced(function* (
     | "rendering"
     | undefined => {
     if (node._tag === "Misconfigured") return undefined
-    if (trust._tag === "Trusted" || instructionMode) {
+    if (trust._tag === "Trusted" || instructionMode()) {
       const passed = passedViewDataFor(node)
       if (passed !== undefined) return passed
     }
@@ -6130,7 +6133,7 @@ const openSession = Effect.fnUntraced(function* (
         if (now === undefined || now === "rendering") {
           unkeep(node.index)
           blockRecord.nextFiles =
-            now === undefined || instructionMode
+            now === undefined || instructionMode()
               ? undefined
               : { asked: undefined, shown: { _tag: "Rendering" }, kept: undefined }
           return []
@@ -6138,7 +6141,7 @@ const openSession = Effect.fnUntraced(function* (
         if (now.key === blockRecord.nextFiles?.asked?.key && !readsAny(node.index, movedPlaces))
           return []
         unkeep(node.index)
-        if (instructionMode) {
+        if (instructionMode()) {
           blockRecord.nextFiles = undefined
           return []
         }
@@ -6351,7 +6354,7 @@ const openSession = Effect.fnUntraced(function* (
   ): Effect.Effect<{ readonly result: A; readonly sequence?: number }> =>
     Effect.clockWith((clock) =>
       Effect.zipWith(options.instructionMode, policyAndAccepting, (on, [policy, accepting]) => {
-        instructionMode = on
+        instructionModeNow = on
         editedPolicy = policy
         autoAccepting = accepting
         const events: EngineEvent[] = []
@@ -6364,7 +6367,7 @@ const openSession = Effect.fnUntraced(function* (
         events.push(...inOnePass(() => derivedOutputChanges()))
         const restarted = restarts(emit)
         const started = credentials.enter(startWith, emit)
-        const asked = credentials.syncRows(emit, !instructionMode)
+        const asked = credentials.syncRows(emit, !instructionMode())
         const reread = viewDataToRead()
         noteReadsChanged(by)
         const rerenderFiles = nextFilesToRender()
@@ -6436,7 +6439,7 @@ const openSession = Effect.fnUntraced(function* (
           : credentials.begin(started, trust.runner.openProvider),
       ),
       Effect.tap(() =>
-        trust._tag === "Trusted" && !instructionMode ? checkResumed(trust.runner) : Effect.void,
+        trust._tag === "Trusted" && !instructionMode() ? checkResumed(trust.runner) : Effect.void,
       ),
       Effect.tap(({ asked }) => credentials.check(asked)),
       Effect.tap(({ reread }) =>
