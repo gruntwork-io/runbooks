@@ -2,7 +2,7 @@ import fs from "node:fs"
 import { isDeepStrictEqual } from "node:util"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { expect, test } from "../fixtures.ts"
-import { inWords, type Entry, type Leg, type Seen } from "./entry.ts"
+import { inWords, type Entry, type Leg, type Seen, type Step } from "./entry.ts"
 import { act } from "./act.ts"
 import { type Line, variesIn } from "./record.ts"
 
@@ -34,6 +34,9 @@ export interface Reading<Look extends Seen> {
 
 /** The most a step waits for what it changes: on a slow runner a file event comes late. */
 const WITHIN = 15_000
+
+/** A leg stops there: one fault fails most steps after it, and each waits its limits out. */
+const MOST_WRONG = 3
 
 const failureOf = (does: Promise<unknown>): Promise<string | undefined> =>
   does.then(
@@ -81,47 +84,60 @@ async function walk<Look extends Seen>(
   testInfo: TestInfo,
 ): Promise<void> {
   const record = testInfo.outputPath("record.jsonl")
-  fs.writeFileSync(record, `${JSON.stringify({ feature: entry.feature, leg: leg.id })}\n`)
-  // A step that fails waits its limits out, and those after it still run.
-  testInfo.setTimeout(testInfo.timeout + 2 * WITHIN * leg.steps.length)
+  const write = (line: unknown) => fs.appendFileSync(record, `${JSON.stringify(line)}\n`)
+  fs.writeFileSync(record, "")
+  write({ feature: entry.feature, leg: leg.id })
+  // A wrong step waits its limits out, and those after it still run.
+  testInfo.setTimeout(testInfo.timeout + 2 * WITHIN * MOST_WRONG)
   let was = leg.from
-  let pictured = false
-  for (const step of leg.steps)
-    await test.step(`${step.id}: ${step.why}`, async () => {
-      const wrong: string[] = []
-      const softly = (name: string, failure: string | undefined, rule: string) => {
-        if (failure !== undefined) wrong.push(name)
-        expect.soft(failure, `${step.id}: ${name}: ${rule}`).toBeUndefined()
-      }
-      const did = inWords(step)
-      softly("do", await failureOf(act(world, leg, step.do)), did)
+  let wrongSteps = 0
 
-      const expected: Look = { ...was, ...step.changes }
-      const { seen, unread } = await lookedFor(expected, reading, world)
-      softly("look", unread, "the look can be read")
-      const looked = seen ?? expected
-      wrong.push(
-        ...Object.keys({ ...expected, ...looked }).filter(
-          (part) => !isDeepStrictEqual(looked[part], expected[part]),
-        ),
-      )
-      expect.soft(looked, `${step.id}: what is seen`).toEqual(expected)
+  const play = async (step: Step<Look>) => {
+    const wrong: string[] = []
+    const softly = (name: string, failure: string | undefined, rule: string) => {
+      if (failure !== undefined) wrong.push(name)
+      expect.soft(failure, `${step.id}: ${name}: ${rule}`).toBeUndefined()
+    }
+    const did = inWords(step)
+    softly("do", await failureOf(act(world, leg, step.do)), did)
 
-      for (const [name, rule] of Object.entries(reading.rules)) {
-        let why: string | undefined
-        const failed = await failureOf(rule(world, looked).then((said) => (why = said)))
-        softly(name, failed ?? why, entry.holds[name] ?? "")
-      }
-      if (step.still === true || (wrong.length > 0 && !pictured)) {
-        pictured ||= wrong.length > 0
-        const failure = await failureOf(still(world, step.id, testInfo))
-        if (step.still === true) softly("still", failure, "a still is taken")
-      }
-      const line: Line = { step: step.id, did, seen: seen ?? {}, wrong }
-      expect.soft(variesIn(line), `${step.id}: what would differ by run`).toEqual([])
-      fs.appendFileSync(record, `${JSON.stringify(line)}\n`)
-      was = looked
-    })
+    const expected: Look = { ...was, ...step.changes }
+    const { seen, unread } = await lookedFor(expected, reading, world)
+    softly("look", unread, "the look can be read")
+    const looked = seen ?? expected
+    wrong.push(
+      ...Object.keys({ ...expected, ...looked }).filter(
+        (part) => !isDeepStrictEqual(looked[part], expected[part]),
+      ),
+    )
+    expect.soft(looked, `${step.id}: what is seen`).toEqual(expected)
+
+    for (const [name, rule] of Object.entries(reading.rules)) {
+      let why: string | undefined
+      const failed = await failureOf(rule(world, looked).then((said) => (why = said)))
+      softly(name, failed ?? why, entry.holds[name] ?? "")
+    }
+    const first = wrong.length > 0 && wrongSteps === 0
+    if (step.still === true || first) {
+      const failure = await failureOf(still(world, step.id, testInfo))
+      if (step.still === true) softly("still", failure, "a still is taken")
+    }
+    const line: Line = { step: step.id, did, seen: seen ?? {}, wrong }
+    expect.soft(variesIn(line), `${step.id}: what would differ by run`).toEqual([])
+    write(line)
+    was = looked
+    if (wrong.length > 0) wrongSteps++
+  }
+
+  for (const [at, step] of leg.steps.entries()) {
+    if (wrongSteps === MOST_WRONG) {
+      const stopped = `stopped after ${wrongSteps} wrong steps; ${leg.steps.length - at} steps not walked`
+      write({ stopped })
+      expect.soft(stopped, leg.id).toBeUndefined()
+      return
+    }
+    await test.step(`${step.id}: ${step.why}`, () => play(step))
+  }
 }
 
 /** An entry with its reading. The two look at the same parts, which `paired` checks and a list of them needn't know. */
