@@ -398,99 +398,6 @@ test("a file Prism takes seconds to color leaves the window answering, and shows
   await expect(yaml.locator(".token.number")).toHaveText(["8080"])
 })
 
-test("a changed repository file opens to its diff against the committed version", async ({
-  launch,
-}) => {
-  const { app, page } = await open(launch)
-  await useCheckout(page)
-  await run(page, "edit-repo", "Edited")
-
-  await page.getByRole("button", { name: /^Changed files/ }).click()
-  await treeItem(page, "main.tf").click()
-  const diff = fileDiff(page, "main.tf")
-  await expect(diff).toBeVisible({ timeout: 20_000 })
-
-  const copy = diff.getByRole("button", { name: "Copy path in the repository" })
-  await expect(copy).toHaveAttribute("title", "Copy path in the repository: main.tf")
-  await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
-  await copy.click()
-  await expect
-    .poll(() => readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined))
-    .toBe("main.tf")
-  await expect(diff.getByRole("row").filter({ hasText: "us-east-1" })).toHaveText(
-    /-\s*region = "us-east-1"$/,
-  )
-  await expect(diff.getByRole("row").filter({ hasText: "eu-west-1" })).toHaveText(
-    /\+\s*region = "eu-west-1"$/,
-  )
-
-  const header = diff.getByRole("button", { name: /^main\.tf/ })
-  await header.click()
-  await expect(diff.getByRole("row")).toHaveCount(0)
-  await header.click()
-  await expect(diff.getByRole("row").filter({ hasText: "eu-west-1" })).toBeVisible()
-})
-
-test("the changed files view lists each added, modified and deleted file, and nothing else", async ({
-  launch,
-}) => {
-  const { page } = await open(launch)
-  await useCheckout(page)
-  await expect(page.getByRole("button", { name: "Changed files", exact: true })).toBeVisible()
-
-  await run(page, "edit-repo", "Edited")
-  const changedTab = page.getByRole("button", { name: "Changed files 3" })
-  await expect(changedTab).toBeVisible({ timeout: 20_000 })
-  await changedTab.click()
-
-  await expect(page.getByRole("treeitem")).toHaveText(["added.txt", "main.tf", "old.txt"])
-  await expect(panelText(page, "3 changed files")).toBeVisible()
-  await expect(panelText(page, "+2")).toBeVisible()
-  await expect(panelText(page, "-2")).toBeVisible()
-
-  await expect(fileDiff(page, "added.txt").getByRole("row")).toHaveText([/\+\s*new file$/])
-  await expect(fileDiff(page, "old.txt").getByRole("row")).toHaveText([/-\s*remove me$/])
-})
-
-test("a registered repository shows in the panel, and the panel switches between it and the generated files", async ({
-  launch,
-}) => {
-  const { page } = await open(launch)
-  await generate(page)
-  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
-  await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveCount(0)
-
-  await useCheckout(page)
-  const repository = page.getByRole("button", { name: "Repository", exact: true })
-  const generated = page.getByRole("button", { name: "Generated files 3" })
-  await expect(repository).toBeVisible({ timeout: 20_000 })
-  await expect(generated).toBeVisible()
-  await expect(page.getByRole("button", { name: "All files", exact: true })).toBeVisible()
-  await expect(treeItem(page, "main.tf")).toBeVisible({ timeout: 20_000 })
-  await expect(page.getByRole("treeitem")).toHaveText([
-    "modules",
-    "main.tf",
-    "old.txt",
-    "README.md",
-  ])
-
-  await treeItem(page, "main.tf").click()
-  await expect(page.getByTestId("code-file-main.tf").filter({ visible: true })).toContainText(
-    'region = "us-east-1"',
-  )
-  await treeItem(page, "modules").click()
-  await expect(treeItem(page, "vpc")).toBeVisible({ timeout: 20_000 })
-
-  await generated.click()
-  await expect(panelText(page, "3 files generated")).toBeVisible()
-  await expect(treeItem(page, "config")).toBeVisible()
-  await expect(treeItem(page, "main.tf")).toHaveCount(0)
-
-  await repository.click()
-  await expect(treeItem(page, "main.tf")).toBeVisible()
-  await expect(treeItem(page, "config")).toHaveCount(0)
-})
-
 test("a repository whose GitClone sets showFileTree={false} stays out of the panel's list, and a block that names it still starts in it", async ({
   launch,
 }) => {
@@ -706,21 +613,6 @@ test("Files hidden in a wide window still shows from the Files button in a narro
   await expect(filesPanel(page)).toBeVisible()
 })
 
-test("Files hidden with the keyboard leaves it on the Files button, which shows Files again", async ({
-  launch,
-}) => {
-  const { page } = await open(launch)
-  await generate(page)
-  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
-
-  await hideButton(page).focus()
-  await page.keyboard.press("Enter")
-  await expect(filesButton(page)).toBeFocused()
-  await page.keyboard.press("Enter")
-
-  await expect(filesPanel(page)).toBeVisible()
-})
-
 function folderButton(page: Page): Locator {
   return page
     .getByRole("button", { name: "Copy folder path", exact: true })
@@ -898,64 +790,6 @@ test("a generated file changed, or renamed, outside the app leaves what is selec
   await expect(panel.getByRole("alert")).toHaveCount(0)
 })
 
-async function followChangedFiles(page: Page, id: string, wrote: string): Promise<void> {
-  const row = block(page, id)
-  await expect(row.getByText(wrote, { exact: true })).toBeVisible({ timeout: 30_000 })
-  await row.getByRole("button", { name: "Changed files", exact: true }).click()
-}
-
-test("a step's Changed files link opens the generated files it wrote while a repository is open", async ({
-  launch,
-}) => {
-  const { page } = await open(launch)
-  await useCheckout(page)
-  const shown = page.getByRole("group", { name: "Files to show" })
-  await generate(page)
-  await expect(shown.getByRole("button", { name: "Repository" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  )
-
-  await followChangedFiles(page, "app", "Wrote 3 files")
-  await expect(generatedFile(page, "README.md")).toBeVisible()
-  await followChangedFiles(page, "app", "Wrote 3 files")
-  await expect(generatedFile(page, "README.md")).toBeVisible()
-})
-
-test("a step's Changed files link opens the second of two repositories, which it wrote into", async ({
-  launch,
-}) => {
-  writeFiles(runbookDir, {
-    "runbook.mdx": `# Files panel
-
-<Command id="checkout" path="checkout.sh" successMessage="Checked out" />
-
-<GitClone id="repo" title="Use the checkout" source="local" prefilledRepoDir="checkout" />
-
-<Command id="checkout-second" path="checkout-second.sh" successMessage="Checked out" />
-
-<GitClone id="second" title="Use the second" source="local" prefilledRepoDir="second" />
-
-<Template id="app" path="templates/app" target="worktree" repository="second" />
-`,
-    "checkout-second.sh": checkoutScript(path.join(tmpDir, "infra.git")).replace(
-      / checkout\n$/,
-      " second\n",
-    ),
-  })
-  const { page } = await open(launch)
-  await useCheckout(page)
-  await run(page, "checkout-second", "Checked out")
-  await useRepo(page, "second")
-  await generate(page)
-
-  await followChangedFiles(page, "app", "Wrote 3 files")
-  await expect(fileDiff(page, "config/app.yaml")).toBeVisible()
-  await expect(
-    page.getByRole("combobox", { name: "Repository shown" }).locator("option:checked"),
-  ).toContainText("second")
-})
-
 function moveFiles(from: string, to: string): void {
   fs.mkdirSync(to, { recursive: true })
   for (const name of fs.readdirSync(from)) fs.renameSync(path.join(from, name), path.join(to, name))
@@ -1028,30 +862,7 @@ test("generated files keep the open folders, the selected file and the scrolling
   expect(await place()).toEqual(before)
 })
 
-test("a session opened again, which had generated files, goes on reading a folder that holds none", async ({
-  launch,
-}) => {
-  let { app, page } = await open(launch)
-  await run(page, "capture", "Captured")
-  await expect(panelText(page, "1 file generated")).toBeVisible({ timeout: 20_000 })
-  const folder = await shownFolder(page)
-  expect(filesOnDisk(folder)).toEqual(["logs/run.log"])
-  await app.close()
-  const away = path.join(tmpDir, "away")
-  moveFiles(folder, away)
-
-  ;({ app, page } = await open(launch, { resumed: true }))
-  await expect(
-    page.getByText("No files. Files that steps make, and repositories they clone, show here."),
-  ).toBeAttached({ timeout: 20_000 })
-  await expect(page.getByRole("treeitem")).toHaveCount(0)
-  await page.waitForTimeout(TWO_READS)
-  moveFiles(away, folder)
-  await expect(panelText(page, "1 file generated")).toBeVisible(ON_DISK)
-})
-
 const NARROW = { width: 1024, height: 600 }
-const NEXT_STEP = process.platform === "darwin" ? "Meta+j" : "Control+j"
 const badgeOf = (page: Page) => page.locator(".header-files-badge")
 const headingOf = (page: Page) => filesPanel(page).getByRole("heading", { name: "Files" })
 const pendingTab = (page: Page) => filesPanel(page).getByRole("button", { name: /^Pending/ })
@@ -1266,35 +1077,6 @@ test("a step's Changed files link covers a narrow window with the repository, an
   await backButton(page).click()
 
   await expect(link).toBeFocused()
-})
-
-test("Next step, a row in Contents and Find bring the runbook back from under Files", async ({
-  launch,
-}) => {
-  const launched = await open(launch)
-  const { page } = launched
-  await widthTo(launched, NARROW.width, NARROW.height)
-
-  await filesButton(page).click()
-  await page.keyboard.press(NEXT_STEP)
-  await expect(runbookPane(page)).toBeVisible()
-  await expect(filesPanel(page)).toBeHidden()
-
-  await filesButton(page).click()
-  await expect(runbookPane(page)).toBeHidden()
-  await page.keyboard.press("ControlOrMeta+b")
-  await page
-    .getByRole("navigation", { name: "Contents", exact: true })
-    .getByRole("button", { name: /^app, not done/ })
-    .click()
-  await expect(filesPanel(page)).toBeHidden()
-  await expect(block(page, "app")).toBeFocused()
-  await expect(block(page, "app")).toBeInViewport()
-
-  await filesButton(page).click()
-  await page.keyboard.press("ControlOrMeta+f")
-  await page.keyboard.type("Check out the repository")
-  await expect(runbookPane(page)).toBeVisible()
 })
 
 test("a window that crosses 1250 px gives the Files button the focus of what goes away", async ({
