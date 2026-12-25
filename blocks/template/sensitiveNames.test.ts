@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test"
+import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
@@ -8,6 +8,7 @@ import {
   DYNAMIC_TEMPLATE,
   dynamicTemplateFolders,
 } from "@runbooks/core/test-utils/dynamicTemplateFolders"
+import { testReport, validateReport } from "@runbooks/core/test-utils/runbooksReport"
 
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const LOAD = nodePath.resolve(import.meta.dirname, "testdata/sensitive-names")
@@ -29,30 +30,72 @@ const fixtureFiles = (fixture: string): Record<string, string> =>
       }),
   )
 
-const runbooks = (command: "test" | "validate", files: Record<string, string>, name: string) => {
-  const at = nodePath.join(folder, name)
-  for (const [file, text] of Object.entries(files)) {
-    nodeFs.mkdirSync(nodePath.dirname(nodePath.join(at, file)), { recursive: true })
-    nodeFs.writeFileSync(nodePath.join(at, file), text)
-  }
+/** One `runbooks` over every runbook the file writes, with a HOME and a TMPDIR of its own. */
+const runbooks = (command: "test" | "validate", paths: ReadonlyArray<string>) => {
   const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
   const ran = spawnSync(
     "/bin/bash",
     [
       "-c",
-      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$5" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" "$3" "$4"',
+      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$2" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$3" "$4" "${@:5}"',
       "-",
       home,
+      tmp,
       MAIN,
       command,
-      at,
-      tmp,
+      ...paths,
     ],
-    { encoding: "utf8", timeout: 100_000 },
+    { encoding: "utf8", timeout: 200_000, cwd: folder, maxBuffer: 64 * 1024 * 1024 },
   )
-  return { code: ran.status, out: ran.stdout + ran.stderr }
+  return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr, home, tmp }
 }
+
+const toValidate: Array<string> = []
+const toTest: Array<string> = []
+
+const writeRunbook = (name: string, files: Record<string, string>) => {
+  for (const [file, text] of Object.entries(files)) {
+    const at = nodePath.join(folder, name, file)
+    nodeFs.mkdirSync(nodePath.dirname(at), { recursive: true })
+    nodeFs.writeFileSync(at, text)
+  }
+}
+
+/** Writes a runbook for `runbooks validate`, and gives its folder's name. */
+const validated = (name: string, files: Record<string, string>) => {
+  writeRunbook(name, files)
+  toValidate.push(name)
+  return name
+}
+
+/** Writes a runbook for `runbooks test`, and gives its path as the report shows it. */
+const tested = (name: string, files: Record<string, string>) => {
+  writeRunbook(name, files)
+  const at = `${name}/runbook.mdx`
+  toTest.push(at)
+  return at
+}
+
+let validation: ReturnType<typeof runbooks>
+let testing: ReturnType<typeof runbooks>
+let validateSaid: ReturnType<typeof validateReport>
+let testSaid: ReturnType<typeof testReport>
+
+beforeAll(() => {
+  validation = runbooks("validate", toValidate)
+  validateSaid = validateReport(validation)
+  testing = runbooks(
+    "test",
+    toTest.map((at) => nodePath.dirname(at)),
+  )
+  testSaid = testReport(testing)
+}, 420_000)
+
+const saidOf = (name: string) => validateSaid.of(name).join("\n")
+const validLine = (name: string) => [`${name}/runbook.mdx: valid`]
+const everything = () =>
+  [validation.stdout, validation.stderr, testing.stdout, testing.stderr].join("\n")
 
 const AT_LOAD: Readonly<
   Record<
@@ -105,51 +148,135 @@ const errorsByBlock = (out: string, runbook: string) => {
   return found
 }
 
+const refusedFiles = fixtureFiles(RUN)
+refusedFiles["runbook_test.yml"] = [
+  "version: 1",
+  "tests:",
+  "  - name: refused",
+  "    steps:",
+  "      - block: mint",
+  "        expect: success",
+  ...Object.keys(AT_RUN).flatMap((id) => [
+    `      - block: ${id}`,
+    "        expect: fail",
+    "        assertions:",
+    "          - type: file_not_exists",
+    `            path: a-${id}.txt`,
+    "          - type: file_not_exists",
+    "            path: keys",
+  ]),
+  "",
+].join("\n")
+const refused = tested("nothing-written", refusedFiles)
+const askedFiles = fixtureFiles(RUN)
+askedFiles["runbook_test.yml"] = [
+  "version: 1",
+  "tests:",
+  ...Object.keys(AT_RUN).flatMap((id) => [
+    `  - name: ${id}`,
+    "    steps:",
+    "      - block: mint",
+    "        expect: success",
+    `      - block: ${id}`,
+    "        expect: success",
+  ]),
+  "",
+].join("\n")
+const asked = tested("messages-run", askedFiles)
+const yamlValue = `Yaml-s3cr3t-${3 + 4}`
+const yamlFiles = {
+  "runbook.mdx": '# Only a boilerplate.yaml\n\n<Template id="app" path="templates/app" />\n',
+  "runbook_test.yml": [
+    "version: 1",
+    "settings:",
+    "  use_temp_working_dir: true",
+    "tests:",
+    "  - name: a dependency boilerplate won't render",
+    "    steps:",
+    "      - block: app",
+    "        expect: fail",
+    "        assertions:",
+    "          - type: file_not_exists",
+    "            path: a-app.txt",
+    "          - type: file_not_exists",
+    "            path: dep",
+    "",
+  ].join("\n"),
+  "templates/app/boilerplate.yml": [
+    "variables:",
+    "  - name: Token",
+    "    type: string",
+    `    default: ${yamlValue}`,
+    "    sensitive: true",
+    "dependencies:",
+    "  - name: dep",
+    '    template-url: "{{ templateFolder }}/../dep"',
+    "    output-folder: dep",
+    "",
+  ].join("\n"),
+  "templates/app/a-app.txt": "plain\n",
+  "templates/dep/boilerplate.yaml": "variables: []\n",
+  "templates/dep/{{ .Token }}.txt": "named\n",
+}
+const onlyYaml = validated("yaml-validate", yamlFiles)
+const onlyYamlRun = tested("yaml-test", yamlFiles)
+const { "templates/dep/boilerplate.yaml": config, ...rest } = yamlFiles
+const yml = validated("yml-validate", { ...rest, "templates/dep/boilerplate.yml": config ?? "" })
+const CHECKS_EVERY = "can't check every name"
+const runbook = `# Many folders\n\n<Template id="app" path="${DYNAMIC_TEMPLATE}" />\n`
+const many = {
+  "runbook.mdx": runbook,
+  "runbook_test.yml": [
+    "version: 1",
+    "settings:",
+    "  use_temp_working_dir: true",
+    "tests:",
+    "  - name: more folders than Runbooks checks",
+    "    steps:",
+    "      - block: app",
+    "        expect: config_error",
+    `        error_contains: "${CHECKS_EVERY}"`,
+    "",
+  ].join("\n"),
+  ...dynamicTemplateFolders(400),
+}
+const manyValidate = validated("many-validate", many)
+const manyTest = tested("many-test", many)
+const few = validated("few-validate", { "runbook.mdx": runbook, ...dynamicTemplateFolders(10) })
+const plain = validated("plain-validate", {
+  "runbook.mdx": runbook,
+  ...dynamicTemplateFolders(400, { sensitive: false }),
+})
+
+const load = fixtureFiles(LOAD)
+const atLoadRunbook = validated("load", load)
+const atRunRunbook = validated("run", fixtureFiles(RUN))
+
+describe("the one `runbooks validate` and the one `runbooks test` these tests read", () => {
+  it("validate exits 1, says something of every runbook, and leaves HOME and TMPDIR empty", () => {
+    expect(validation.status).toBe(1)
+    expect(validateSaid.summary).toStartWith(`${toValidate.length} checked: `)
+    for (const name of toValidate) validateSaid.of(name)
+    expect(nodeFs.readdirSync(validation.home)).toEqual([])
+    expect(nodeFs.readdirSync(validation.tmp)).toEqual([])
+  })
+
+  it("test exits 1, has a section for every runbook, and leaves HOME and TMPDIR empty", () => {
+    expect(testing.status).toBe(1)
+    expect(testSaid.runbooks).toEqual([...toTest].sort())
+    expect(nodeFs.readdirSync(testing.home)).toEqual([])
+    expect(nodeFs.readdirSync(testing.tmp)).toEqual([])
+  })
+})
+
 describe("a template whose written name reads a sensitive value, through runbooks test and validate", () => {
   it("writes nothing for a run it refuses, not even the template's files whose names read no value", () => {
-    const files = fixtureFiles(RUN)
-    files["runbook_test.yml"] = [
-      "version: 1",
-      "tests:",
-      "  - name: refused",
-      "    steps:",
-      "      - block: mint",
-      "        expect: success",
-      ...Object.keys(AT_RUN).flatMap((id) => [
-        `      - block: ${id}`,
-        "        expect: fail",
-        "        assertions:",
-        "          - type: file_not_exists",
-        `            path: a-${id}.txt`,
-        "          - type: file_not_exists",
-        "            path: keys",
-      ]),
-      "",
-    ].join("\n")
-    const { code, out } = runbooks("test", files, "nothing-written")
-    expect(out).toContain("Results: 1 passed, 0 failed")
-    expect(code).toBe(0)
-  }, 120_000)
+    expect(testSaid.of(refused).cases).toEqual(["✓ refused"])
+  })
 
   it("says, for each, the name as written, its template folder, the value it reads and that it is sensitive, never the value", () => {
-    const load = fixtureFiles(LOAD)
-    const validated = runbooks("validate", load, "messages-load")
-    const atLoad = errorsByBlock(validated.out, load["runbook.mdx"] ?? "")
-    const files = fixtureFiles(RUN)
-    files["runbook_test.yml"] = [
-      "version: 1",
-      "tests:",
-      ...Object.keys(AT_RUN).flatMap((id) => [
-        `  - name: ${id}`,
-        "    steps:",
-        "      - block: mint",
-        "        expect: success",
-        `      - block: ${id}`,
-        "        expect: success",
-      ]),
-      "",
-    ].join("\n")
-    const { out } = runbooks("test", files, "messages-run")
+    const atLoad = errorsByBlock(saidOf(atLoadRunbook), load["runbook.mdx"] ?? "")
+    const { out } = testSaid.of(asked)
     const failed = (id: string) =>
       out
         .split("\n")
@@ -179,125 +306,47 @@ describe("a template whose written name reads a sensitive value, through runbook
     expect(seen).toEqual(
       [...Object.keys(AT_LOAD), ...Object.keys(AT_RUN)].map((id) => ({ id, missing: [] })),
     )
-    expect(out).not.toContain(RUN_VALUE)
-  }, 120_000)
+    expect(everything()).not.toContain(RUN_VALUE)
+  })
 
   it("passes validate, and fails the run writing nothing, for a dependency folder that has only a boilerplate.yaml, which boilerplate won't render", () => {
-    const value = `Yaml-s3cr3t-${3 + 4}`
-    const files = {
-      "runbook.mdx": '# Only a boilerplate.yaml\n\n<Template id="app" path="templates/app" />\n',
-      "runbook_test.yml": [
-        "version: 1",
-        "settings:",
-        "  use_temp_working_dir: true",
-        "tests:",
-        "  - name: a dependency boilerplate won't render",
-        "    steps:",
-        "      - block: app",
-        "        expect: fail",
-        "        assertions:",
-        "          - type: file_not_exists",
-        "            path: a-app.txt",
-        "          - type: file_not_exists",
-        "            path: dep",
-        "",
-      ].join("\n"),
-      "templates/app/boilerplate.yml": [
-        "variables:",
-        "  - name: Token",
-        "    type: string",
-        `    default: ${value}`,
-        "    sensitive: true",
-        "dependencies:",
-        "  - name: dep",
-        '    template-url: "{{ templateFolder }}/../dep"',
-        "    output-folder: dep",
-        "",
-      ].join("\n"),
-      "templates/app/a-app.txt": "plain\n",
-      "templates/dep/boilerplate.yaml": "variables: []\n",
-      "templates/dep/{{ .Token }}.txt": "named\n",
-    }
-    const validated = runbooks("validate", files, "yaml-validate")
-    const tested = runbooks("test", files, "yaml-test")
-    const { "templates/dep/boilerplate.yaml": config, ...rest } = files
-    const yml = runbooks(
-      "validate",
-      { ...rest, "templates/dep/boilerplate.yml": config },
-      "yml-validate",
-    )
     expect({
-      yml: yml.code,
-      validated: validated.code,
-      valid: validated.out.includes("1 checked: 1 valid"),
-      tested: tested.code,
-      passed: tested.out.includes("Results: 1 passed, 0 failed"),
-      shown: [validated.out, tested.out].some((out) => out.includes(value)),
-    }).toEqual({ yml: 1, validated: 0, valid: true, tested: 0, passed: true, shown: false })
-  }, 120_000)
+      yml: saidOf(yml).includes(": error "),
+      valid: validateSaid.of(onlyYaml),
+      passed: testSaid.of(onlyYamlRun).cases,
+      shown: everything().includes(yamlValue),
+    }).toEqual({
+      yml: true,
+      valid: validLine(onlyYaml),
+      passed: ["✓ a dependency boilerplate won't render"],
+      shown: false,
+    })
+  })
 
   it("validates with one configuration error, a bad prop, for each name a sensitive field fills, and none for the rest or for a name an output fills", () => {
-    const load = fixtureFiles(LOAD)
-    const loaded = runbooks("validate", load, "validate-load")
-    const run = runbooks("validate", fixtureFiles(RUN), "validate-run")
-    const atLoad = errorsByBlock(loaded.out, load["runbook.mdx"] ?? "")
+    const atLoad = errorsByBlock(saidOf(atLoadRunbook), load["runbook.mdx"] ?? "")
     expect({
       errors: Object.fromEntries(
         [...atLoad].map(([id, listed]) => [id, listed.map(({ code }) => code)]),
       ),
-      code: loaded.code,
-      run: { code: run.code, errors: errorsByBlock(run.out, "").size },
+      run: validateSaid.of(atRunRunbook),
     }).toEqual({
       errors: Object.fromEntries(Object.keys(AT_LOAD).map((id) => [id, ["badProp"]])),
-      code: 1,
-      run: { code: 0, errors: 0 },
+      run: validLine(atRunRunbook),
     })
-  }, 120_000)
+  })
 
   it("refuses at load a template whose dynamic template-urls could render more folders than Runbooks checks when a value it reads is sensitive, so its test can only expect that error, validates one where none is, and names the sensitive name when the folders are few", () => {
-    const CHECKS_EVERY = "can't check every name"
-    const runbook = `# Many folders\n\n<Template id="app" path="${DYNAMIC_TEMPLATE}" />\n`
-    const many = {
-      "runbook.mdx": runbook,
-      "runbook_test.yml": [
-        "version: 1",
-        "settings:",
-        "  use_temp_working_dir: true",
-        "tests:",
-        "  - name: more folders than Runbooks checks",
-        "    steps:",
-        "      - block: app",
-        "        expect: config_error",
-        `        error_contains: "${CHECKS_EVERY}"`,
-        "",
-      ].join("\n"),
-      ...dynamicTemplateFolders(400),
-    }
-    const validated = runbooks("validate", many, "many-validate")
-    const tested = runbooks("test", many, "many-test")
-    const few = runbooks(
-      "validate",
-      { "runbook.mdx": runbook, ...dynamicTemplateFolders(10) },
-      "few-validate",
-    )
-    const plain = runbooks(
-      "validate",
-      { "runbook.mdx": runbook, ...dynamicTemplateFolders(400, { sensitive: false }) },
-      "plain-validate",
-    )
-    const atMany = errorsByBlock(validated.out, runbook).get("app") ?? []
-    const atFew = errorsByBlock(few.out, runbook).get("app") ?? []
+    const atMany = errorsByBlock(saidOf(manyValidate), runbook).get("app") ?? []
+    const atFew = errorsByBlock(saidOf(few), runbook).get("app") ?? []
     expect({
       many: {
-        code: validated.code,
         codes: atMany.map(({ code }) => code),
         says: atMany.map(({ message }) => message.includes(CHECKS_EVERY)),
-        tested: tested.code,
-        passed: tested.out.includes("Results: 1 passed, 0 failed"),
+        passed: testSaid.of(manyTest).cases,
       },
-      plain: { code: plain.code, valid: plain.out.includes("1 checked: 1 valid") },
+      plain: validateSaid.of(plain),
       few: {
-        code: few.code,
         codes: atFew.map(({ code }) => code),
         missing: missingFrom(atFew.map(({ message }) => message).join("\n"), [
           "{{ .__each__ }}.txt",
@@ -306,12 +355,16 @@ describe("a template whose written name reads a sensitive value, through runbook
           "sensitive",
         ]),
       },
-      shown: [validated.out, tested.out, few.out].some((out) => out.includes(DYNAMIC_SECRET)),
+      shown: everything().includes(DYNAMIC_SECRET),
     }).toEqual({
-      many: { code: 1, codes: ["badProp"], says: [true], tested: 0, passed: true },
-      plain: { code: 0, valid: true },
-      few: { code: 1, codes: ["badProp"], missing: [] },
+      many: {
+        codes: ["badProp"],
+        says: [true],
+        passed: ["✓ more folders than Runbooks checks"],
+      },
+      plain: validLine(plain),
+      few: { codes: ["badProp"], missing: [] },
       shown: false,
     })
-  }, 120_000)
+  })
 })
