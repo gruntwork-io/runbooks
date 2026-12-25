@@ -4,6 +4,7 @@ import { BlockId, type BlockOutputs } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { bigOverSmall } from "../test-utils/linear.ts"
 import { allStrings } from "../test-utils/allStrings.ts"
+import { holds, textOf } from "../test-utils/holds.ts"
 import { fill } from "./fill.ts"
 import {
   type ActionSpan,
@@ -587,17 +588,27 @@ describe("the actions of a template, where a scan from each `{{` found them", ()
     expect(readDifferently(allStrings(["{", "}", "/", "*", '"'], 9))).toEqual([])
   })
 
-  it("are the same in 300,000 texts of up to 40 characters of all of them, the same each run", () => {
-    const alphabet = ["{", "{", "}", "}", '"', "'", "`", "\\", "/", "*", "-", " ", " ", "\n"]
-    let seed = 11
-    const next = () => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
-      return seed
-    }
-    const texts = Array.from({ length: 300_000 }, () =>
-      Array.from({ length: next() % 40 }, () => alphabet[next() % alphabet.length]).join(""),
+  it("are the same in longer texts of all of them, and of the marks they make", () => {
+    const signs = [
+      ..." {}\"'`\\/*-\n".split(""),
+      "{{",
+      "}}",
+      "{{",
+      "}}",
+      "{{- ",
+      " -}}",
+      "/*",
+      "*/",
+    ]
+    return holds(
+      textOf(signs, 30),
+      { runs: 25_000, size: 40, least: { closed: 4_000, unclosed: 6_000 } },
+      (text) => {
+        const spans = written(actionSpans(text))
+        expect(spans).toBe(written(actionSpansByScanning(text)))
+        return /^\d/.test(spans) ? "closed" : spans === "" ? undefined : "unclosed"
+      },
     )
-    expect(readDifferently(texts)).toEqual([])
   })
 })
 

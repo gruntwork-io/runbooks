@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Arbitrary, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -40,6 +40,7 @@ import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
+import { anyOf, between, holds, oneOf, textOf } from "@runbooks/core/test-utils/holds"
 import type { RenderBounds } from "@runbooks/core/services/WasmRuntime"
 import {
   shownPreview,
@@ -726,37 +727,37 @@ describe("TemplateInline's render of its file", () => {
   })
 
   it("shows the longest start whose whole data fits as JSON, with the file's own text only when nothing is cut", () => {
-    const pieces = ['"', "\\", "\n", "\u0007", "\u200B", "\uD83D", "\u{1F600}", "a", "9"]
-    let seed = 7
-    const next = (below: number) => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
-      return Math.floor(seed / 65_536) % below
-    }
-    const kinds = { whole: 0, raw: 0, cut: 0 }
-    for (let round = 0; round < 400; round++) {
-      const text = Array.from({ length: next(12) }, () => pieces[next(pieces.length)]).join("")
-      const length = text.length + (next(3) === 0 ? next(20) : 0)
-      const room = 45 + next(80)
-      const pad = "x".repeat(LIMITS.maxViewDataChars - room)
-      const shownAt = (end: number) => {
-        const kept = text.slice(0, end)
-        const shown = markedInvisible(kept)
-        if (end < length) return { text: shown, cut: length - end }
-        return shown === kept ? { text: shown } : { text: shown, raw: kept }
-      }
-      const ends = Array.from({ length: text.length + 1 }, (_, end) => end).filter(
-        (end) =>
-          !/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(Math.max(0, end - 1), end + 1)) &&
-          JSON.stringify({ pad: "", ...shownAt(end) }).length <= room,
-      )
-      const expected = shownAt(ends.at(-1)!)
-      kinds["cut" in expected ? "cut" : "raw" in expected ? "raw" : "whole"]++
-      expect(shownPreview(text, length, (shown) => ({ pad, ...shown }))).toEqual({
-        pad,
-        ...expected,
-      })
-    }
-    for (const count of Object.values(kinds)) expect(count).toBeGreaterThan(20)
+    const pieces = ["a", '"', "\\", "\n", "\u0007", "\u200B", "\uD83D", "\u{1F600}", "9"]
+    const inputs = Arbitrary.all({
+      text: textOf(pieces, 11),
+      leftOut: anyOf(oneOf([0]), oneOf([0]), between(0, 19)),
+      room: between(45, 124),
+    })
+    return holds(
+      inputs,
+      { runs: 400, size: 30, least: { whole: 20, raw: 20, cut: 20 } },
+      ({ text, leftOut, room }) => {
+        const length = text.length + leftOut
+        const pad = "x".repeat(LIMITS.maxViewDataChars - room)
+        const shownAt = (end: number) => {
+          const kept = text.slice(0, end)
+          const shown = markedInvisible(kept)
+          if (end < length) return { text: shown, cut: length - end }
+          return shown === kept ? { text: shown } : { text: shown, raw: kept }
+        }
+        const ends = Array.from({ length: text.length + 1 }, (_, end) => end).filter(
+          (end) =>
+            !/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(Math.max(0, end - 1), end + 1)) &&
+            JSON.stringify({ pad: "", ...shownAt(end) }).length <= room,
+        )
+        const expected = shownAt(ends.at(-1)!)
+        expect(shownPreview(text, length, (shown) => ({ pad, ...shown }))).toEqual({
+          pad,
+          ...expected,
+        })
+        return "cut" in expected ? "cut" : "raw" in expected ? "raw" : "whole"
+      },
+    )
   })
 
   it("shows a text of exactly `MAX_PREVIEW_CHARS` whole, with no cut", async () => {

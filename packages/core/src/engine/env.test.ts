@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
+import { Arbitrary, Deferred, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
 import { BLOCK_ENV, BlockId, CredentialError, defineChooser } from "@runbooks/blocks-core/contract"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -17,6 +17,7 @@ import { FileSystem } from "../services/FileSystem.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { anyOf, holds, oneOf } from "../test-utils/holds.ts"
 import { asTask } from "../test-utils/views.ts"
 import {
   baseEnvironment,
@@ -1869,54 +1870,83 @@ describe("a run that sets no name of a sign-in's groups after it", () => {
   const SHAPES = [CLOUD, OTHER]
   const GROUPED = [...REGIONS, "ZONE", "DEFAULT_ZONE"]
   const NAMES = [...CLOUD.envNames, ...OTHER.envNames, "PLAIN", "MORE"]
-  const CASES = 2000
 
-  it(`gets the environment, warnings and sources it got with no groups, over ${CASES} generated layers`, async () => {
-    let seed = 11
-    const next = (bound: number) => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
-      return Math.floor((seed / 2_147_483_648) * bound)
-    }
-    const some = (names: ReadonlyArray<string>, text: string) =>
-      Object.fromEntries(
-        names.filter(() => next(3) === 0).map((name) => [name, `${text}${next(3)}`]),
-      )
-    let ran = 0
-    let leftOut = 0
-    for (let at = 0; at < CASES; at++) {
-      let signedIn = false
-      let omits = false
-      const layers = Array.from({ length: 1 + next(5) }, (_, index) => {
-        if (next(2) === 0) {
-          const shape = SHAPES[next(SHAPES.length)]!
-          const given = some(shape.envNames, "signed")
-          signedIn = true
-          omits ||= shape.envNames.some((name) => given[name] === undefined)
-          const block = blockId(`in${next(3)}`)
-          return (groups: boolean) =>
-            cloudSource(given, block, groups ? shape : { ...shape, envGroups: [] })
-        }
-        const names = signedIn ? NAMES.filter((name) => !GROUPED.includes(name)) : NAMES
-        const given = some(names, `task${index}`)
-        const block = `task${next(3)}`
-        return () => task(block, given)
-      })
-      const own = some(signedIn ? NAMES.filter((name) => !GROUPED.includes(name)) : NAMES, "own")
-      const base = some(["PLAIN", "MORE", "OUTSIDE"], "base")
-      const [grouped, plain] = await Promise.all(
-        [true, false].map((groups) =>
-          layered(
-            layers.map((layer) => layer(groups)),
-            own,
-            base,
-          ),
+  const some = (names: ReadonlyArray<string>, text: string) =>
+    Arbitrary.map(
+      Arbitrary.array(anyOf(oneOf([undefined]), oneOf([undefined]), oneOf([0, 1, 2])), {
+        minLength: names.length,
+        maxLength: names.length,
+      }),
+      (drawn) =>
+        Object.fromEntries(
+          names.flatMap((name, at) => (drawn[at] === undefined ? [] : [[name, text + drawn[at]]])),
         ),
-      )
-      expect(grouped).toEqual(plain!)
-      ran++
-      if (omits) leftOut++
-    }
-    expect(ran).toBe(CASES)
-    expect(leftOut).toBeGreaterThan(CASES / 2)
-  })
+    )
+  const ungrouped = (given: Readonly<Record<string, string>>) =>
+    Object.fromEntries(Object.entries(given).filter(([name]) => !GROUPED.includes(name)))
+
+  type Layer =
+    | {
+        readonly signIn: string
+        readonly shape: (typeof SHAPES)[number]
+        readonly given: Record<string, string>
+      }
+    | { readonly task: string; readonly given: Record<string, string> }
+  const signIn = (shape: (typeof SHAPES)[number]): Arbitrary.Arbitrary<Layer> =>
+    Arbitrary.all({
+      signIn: oneOf(["in0", "in1", "in2"]),
+      shape: oneOf([shape]),
+      given: some(shape.envNames, "signed"),
+    })
+  const layer = anyOf<Layer>(
+    Arbitrary.all({ task: oneOf(["task0", "task1", "task2"]), given: some(NAMES, "task") }),
+    anyOf(...SHAPES.map(signIn)),
+  )
+  const inputs = Arbitrary.map(
+    Arbitrary.all({
+      layers: Arbitrary.array(layer, { minLength: 1, maxLength: 5 }),
+      own: some(NAMES, "own"),
+      base: some(["PLAIN", "MORE", "OUTSIDE"], "base"),
+    }),
+    ({ layers, own, base }) => {
+      const first = layers.findIndex((each) => "signIn" in each)
+      return {
+        layers: layers.map((each, at) =>
+          "task" in each && first !== -1 && at > first
+            ? { ...each, given: ungrouped(each.given) }
+            : each,
+        ),
+        own: first === -1 ? own : ungrouped(own),
+        base,
+      }
+    },
+  )
+
+  it("gets the environment, warnings and sources it got with no groups, whatever the layers", () =>
+    holds(
+      inputs,
+      { runs: 2_000, size: 20, least: { "leaves a name out": 1_000 } },
+      async ({ layers, own, base }) => {
+        const [grouped, plain] = await Promise.all(
+          [true, false].map((groups) =>
+            layered(
+              layers.map((each) =>
+                "task" in each
+                  ? task(each.task, each.given)
+                  : cloudSource(each.given, blockId(each.signIn), {
+                      ...each.shape,
+                      ...(groups ? {} : { envGroups: [] }),
+                    }),
+              ),
+              own,
+              base,
+            ),
+          ),
+        )
+        expect(grouped).toEqual(plain!)
+        const leavesOut = (each: Layer) =>
+          "signIn" in each && each.shape.envNames.some((name) => each.given[name] === undefined)
+        return layers.some(leavesOut) ? "leaves a name out" : undefined
+      },
+    ))
 })
