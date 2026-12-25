@@ -1987,15 +1987,25 @@ export function makeCredentials(
         )
       : Effect.void
 
+  /** A look answered late can sign the provider in to the account the block has left. */
+  const looksOver = (credential: Credential): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (credential.finding === 0) return Effect.void
+      credential.found.closeUnsafe()
+      return Effect.andThen(credential.found.await, looksOver(credential))
+    })
+
   const start = (
     credential: Credential,
     call: (turn: number) => Effect.Effect<Move, CredentialError>,
+    before: Effect.Effect<void> = looksOver(credential),
   ) =>
     Effect.gen(function* () {
       const turn = credential.turn
       const settled = Latch.makeUnsafe(false)
       credential.settled = settled
-      const ended = call(turn).pipe(
+      credential.switched = false
+      const ended = Effect.andThen(before, call(turn)).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
@@ -2233,7 +2243,6 @@ export function makeCredentials(
       const optional = new Set(
         levels.flatMap((level) => (level.optional === true ? [level.name] : [])),
       )
-      credential.switched = false
       const picked: Record<string, Target | null> = {
         ...Object.fromEntries((identity.noTarget ?? []).map((name) => [name, null])),
         ...chosen,
@@ -3760,7 +3769,7 @@ export function makeCredentials(
           }
           if (back !== undefined) {
             yield* stop(credential)
-            yield* start(credential, () => Effect.succeed(back))
+            yield* start(credential, () => Effect.succeed(back), Effect.void)
             return accepted
           }
           return yield* signOut(
