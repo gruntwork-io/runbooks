@@ -60,10 +60,6 @@ export class FoundErrors<Read = void> {
     return this.kept.find((found) => found.code === code)
   }
 
-  hasErrorIn(index: number): boolean {
-    return this.erroredBlocks.has(index)
-  }
-
   refuses(): boolean {
     return this.kept.some(({ code }) => refusesRunbook(code))
   }
