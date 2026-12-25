@@ -532,9 +532,14 @@ tools:
     const home = testInfo.outputPath("home")
     fs.mkdirSync(home, { recursive: true })
     const profile = path.join(home, ".bash_profile")
+    /** By a rename: a focus of the window reads the profile too, and an emptied one reads well. */
+    const writeProfile = (text: string) => {
+      fs.writeFileSync(`${profile}.next`, text)
+      fs.renameSync(`${profile}.next`, profile)
+    }
     const broken = "exit 3\n"
     const loud = `head -c ${LOUD_PROFILE_BYTES} /dev/zero | tr '\\0' x\n`
-    fs.writeFileSync(profile, broken)
+    writeProfile(broken)
     const runbookDir = writeRunbook(
       testInfo,
       "path-notice",
@@ -578,20 +583,20 @@ tools:
     )
     await expect(notice).toContainText("run $SHELL -ilc env in a terminal")
 
-    fs.writeFileSync(profile, "")
+    writeProfile("")
     const again = block.getByRole("button", { name: "Check again", exact: true })
     await again.click()
     await expect(said(noPath)).toHaveCount(0, { timeout: 30_000 })
     await expect(block).toHaveAttribute("data-status", "Done")
     await expect(notice).toHaveCount(0)
 
-    fs.writeFileSync(profile, broken)
+    writeProfile(broken)
     await again.click()
     await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
     await expect(notice).toBeVisible()
     await notice.getByRole("button", { name: "Dismiss" }).click()
     await expect(notice).toHaveCount(0)
-    fs.writeFileSync(profile, loud)
+    writeProfile(loud)
     await again.click()
     await expect(said(tooMuch)).toBeVisible({ timeout: 30_000 })
     await expect(block).toHaveAttribute("data-status", "Done")
@@ -601,7 +606,7 @@ tools:
     await clickMenuItem(app, ["View", "Reload"])
     await reloaded
     await expectRunbook(page, "PATH notice")
-    fs.writeFileSync(profile, broken)
+    writeProfile(broken)
     await again.click()
     await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
     await expect(block).toHaveAttribute("data-status", "Done")
