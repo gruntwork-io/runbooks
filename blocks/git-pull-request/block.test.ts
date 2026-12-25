@@ -1763,6 +1763,25 @@ describe("GitPullRequest's run", () => {
     expect(JSON.stringify([result.events, result.failure])).not.toContain("hunter2")
   })
 
+  it("never shows the password of origin's address where ssh quotes it", async () => {
+    const result = await run(
+      {},
+      {
+        repo: github(),
+        push: () =>
+          Effect.fail(
+            new GitError({
+              command: "git push",
+              stderr: "git:hunter2hunter2@github.com: Permission denied (publickey).",
+              exitCode: 128,
+            }),
+          ),
+      },
+    )
+    expect(result.failure).toContain("Permission denied")
+    expect(JSON.stringify([result.events, result.failure])).not.toContain("hunter2")
+  })
+
   it("sends the token only to the host it is for, and only when that is origin's host", async () => {
     const enterprise: Repo = { ...github(), remote: "https://ghe.acme.com/acme/infra.git" }
     const wrongHost = await run({ provider: "github" }, { repo: enterprise })
