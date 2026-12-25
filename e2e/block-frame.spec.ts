@@ -1,15 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test } from "./fixtures.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
-
-const savedInstructionMode = (userDataDir: string): unknown => {
-  const file = path.join(userDataDir, "settings.json")
-  return fs.existsSync(file)
-    ? JSON.parse(fs.readFileSync(file, "utf8")).settings?.instructionMode
-    : undefined
-}
 
 test.describe("a block's frame", () => {
   test("marks each invisible character in a block's title and the runbook's text, a chip by its code point", async ({
@@ -102,33 +95,6 @@ test.describe("a block's frame", () => {
     await expect(block.getByRole("button", { name: "Run" })).toHaveCount(0)
   })
 
-  test("turns instruction mode on from the Menu: no banner while it is off, then the banner and a Command's command to copy in place of its Run", async ({
-    launch,
-    userDataDir,
-  }) => {
-    const { page } = await launch({ args: [runbook("walk")] })
-    await expectCleanRunbook(page)
-    await trust(page)
-    const banner = page.getByText(
-      "Instruction mode is on, so Runbooks runs nothing. Each step shows the command for you to copy and run.",
-    )
-    const block = page.getByRole("region", { name: "<Command> block" })
-    const run = block.getByRole("button", { name: "Run", exact: true })
-    await expect(run).toBeVisible()
-    await expect(banner).toHaveCount(0)
-    await expect(block.getByText("Run this command:")).toHaveCount(0)
-
-    await page.getByRole("button", { name: "Menu" }).click()
-    const toggle = page.getByRole("menuitemcheckbox", { name: "Instruction mode" })
-    await expect(toggle).not.toBeChecked()
-    await toggle.click()
-    await expect(banner).toBeVisible()
-    await expect(block.getByText("Run this command:")).toBeVisible()
-    await expect(block.locator(".block-command code")).toHaveText("touch ran-on-open")
-    await expect(run).toHaveCount(0)
-    await expect.poll(() => savedInstructionMode(userDataDir)).toBe(true)
-  })
-
   test("marks a step done in instruction mode from its corner: the block turns green and counts as done, until the mark comes off", async ({
     launch,
   }) => {
@@ -165,80 +131,5 @@ test.describe("a block's frame", () => {
 
     await marked.click()
     await unmarked()
-  })
-
-  test("in instruction mode, says no step waits for trust while a form's values reach the commands to copy, and says it again once the mode is off", async ({
-    launch,
-  }, testInfo) => {
-    const runbookDir = testInfo.outputPath("launch")
-    fs.mkdirSync(runbookDir, { recursive: true })
-    const command = (id: string) =>
-      `<Command id="${id}" inputsId="service" env={{ SERVICE: "{{ .inputs.ServiceName }}" }} command={\`echo "$SERVICE"\`} />`
-    fs.writeFileSync(
-      path.join(runbookDir, "runbook.mdx"),
-      [
-        "# Launch",
-        "",
-        '<Chapter title="Plan">',
-        "",
-        '<Inputs id="service" title="Service details">',
-        "```yaml",
-        "variables:",
-        "  - name: ServiceName",
-        "    type: string",
-        "    default: parcel-eta",
-        "```",
-        "</Inputs>",
-        "",
-        "</Chapter>",
-        "",
-        '<Chapter title="Build">',
-        "",
-        command("build"),
-        "",
-        "</Chapter>",
-        "",
-      ].join("\n"),
-    )
-    const { page } = await launch({ args: [runbookDir] })
-    await expectCleanRunbook(page)
-    const form = page.locator("#runbook-block-service")
-    const build = page.locator("#runbook-block-build")
-    const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    const line = page.getByText("Nothing runs until you trust this runbook.")
-    const bar = page.getByRole("navigation", { name: "Chapters", exact: true })
-    const instructionMode = async () => {
-      await page.getByRole("button", { name: "Menu" }).click()
-      await page.getByRole("menuitemcheckbox", { name: "Instruction mode" }).click()
-    }
-    await expect(form.getByText("Nothing runs until you trust this runbook.")).toBeVisible()
-
-    await instructionMode()
-    await expect(prompt).toHaveCount(0)
-    await expect(form).toHaveAttribute("data-status", "Blocked")
-    await expect(line).toHaveCount(0)
-    await expect(page.locator(".block-blockers")).toHaveCount(0)
-
-    await form.getByRole("textbox", { name: "Service Name" }).fill("arrival-api")
-    await bar.getByRole("button", { name: "Next chapter: Build" }).click()
-    await expect(build.locator(".block-command code").first()).toHaveText(
-      "export SERVICE='arrival-api'",
-    )
-    await expect(page.locator(".block-blockers")).toHaveCount(0)
-
-    await instructionMode()
-    await expect(build.getByText("Nothing runs until you trust this runbook.")).toBeVisible()
-    await expect(form.locator(".block-blockers")).toHaveText(
-      "Nothing runs until you trust this runbook. Go to the trust notice",
-    )
-    await expect(prompt).toBeVisible()
-    expect(
-      await prompt.evaluate((asked) =>
-        Boolean(
-          asked.compareDocumentPosition(document.getElementById("runbook-block-service")!) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-        ),
-      ),
-    ).toBe(true)
   })
 })

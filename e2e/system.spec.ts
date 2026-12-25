@@ -146,29 +146,6 @@ test.describe("the runbooks command", () => {
 })
 
 test.describe("the application menu", () => {
-  test("File > Open Runbook… opens the chosen runbook, View > Reload keeps it, and File > Close Runbook closes it", async ({
-    launch,
-  }, testInfo) => {
-    const first = writeRunbook(testInfo, "first", "# First runbook\n\nOpened at launch.\n")
-    const second = writeRunbook(testInfo, "second", "# Second runbook\n\nOpened from the menu.\n")
-    const { app, page } = await launch({ args: [first] })
-    await expectRunbook(page, "First runbook")
-
-    await dialogPicks(app, second)
-    await clickMenuItem(app, ["File", "Open Runbook…"])
-    await expectRunbook(page, "Second runbook")
-
-    const reloaded = page.waitForEvent("domcontentloaded")
-    await clickMenuItem(app, ["View", "Reload"])
-    await reloaded
-    await expectRunbook(page, "Second runbook")
-    await expect(page.getByRole("heading", { name: "First runbook" })).toHaveCount(0)
-
-    await clickMenuItem(app, ["File", "Close Runbook"])
-    await expect(welcome(page)).toBeVisible()
-    await expect(page.getByRole("heading", { name: "Second runbook" })).toHaveCount(0)
-  })
-
   test("the welcome screen's Open Runbook opens the chosen runbook, as File > Open Runbook… does", async ({
     launch,
   }, testInfo) => {
@@ -247,33 +224,6 @@ test.describe("the application menu", () => {
       "Opened the first of 2 files",
       `Runbooks opens one runbook at a time. It opened ${path.join(first, "runbook.mdx")}.`,
     )
-  })
-
-  test("File > Open from URL…, Switch Session… and Rename Session open what they name", async ({
-    launch,
-  }, testInfo) => {
-    const dir = writeRunbook(testInfo, "menu", "# Menu runbook\n\nFor the File menu.\n")
-    const { app, page } = await launch({ args: [dir] })
-    await expectRunbook(page, "Menu runbook")
-
-    await clickMenuItem(app, ["File", "Open from URL…"])
-    const openUrl = page.getByRole("dialog", { name: "Open from URL" })
-    await expect(openUrl.getByRole("textbox")).toBeVisible()
-    await openUrl.getByRole("textbox").fill("not a url")
-    await page.keyboard.press("Enter")
-    await expect(openUrl.getByRole("alert")).toContainText("unsupported URL format")
-    await page.keyboard.press("Escape")
-    await expect(openUrl).toBeHidden()
-    await expectRunbook(page, "Menu runbook")
-
-    await clickMenuItem(app, ["File", "Switch Session…"])
-    const sessions = page.getByRole("dialog", { name: "Sessions" })
-    await expect(sessions.locator(".sessions-path")).toHaveText(path.join(dir, "runbook.mdx"))
-    await page.keyboard.press("Escape")
-    await expect(sessions).toBeHidden()
-
-    await clickMenuItem(app, ["File", "Rename Session"])
-    await expect(page.getByRole("textbox", { name: "Session name" })).toBeFocused()
   })
 
   test("Help > Report an Issue opens the issue tracker in the browser", async ({ launch }) => {

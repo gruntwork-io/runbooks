@@ -3,7 +3,7 @@ settings:
   use_temp_working_dir: true
   timeout: 1m
 # A run of this process is never from an earlier session, so these steps only
-# show that the blocks run; the window's resumed session is e2e/earlier-run.spec.ts's.
+# show that the blocks run; packages/core/src/engine/resume.test.ts resumes a session.
 tests:
   - name: the script reads the sign-in
     env:

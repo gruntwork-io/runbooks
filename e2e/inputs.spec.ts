@@ -28,66 +28,7 @@ async function expectOutputs(block: Locator, outputs: Readonly<Record<string, st
   )
 }
 
-async function expectWaitingFor(block: Locator, waiting: ReadonlyArray<string>) {
-  await expect(block.locator(".block-blockers").getByRole("listitem")).toHaveText([...waiting])
-}
-
 test.describe("Inputs in the window", () => {
-  test("end-to-end: the form in its order, Name's required error once the person leaves it, a Submit Name holds sends nothing, then Submit; deploy reads it, greet its own form", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("end-to-end")] })
-    await expectCleanRunbook(page)
-    const config = page.locator("#runbook-block-config")
-    const deploy = page.locator("#runbook-block-deploy")
-    const greet = page.locator("#runbook-block-greet")
-    await trust(page)
-
-    await expect(config.locator(".form-label")).toHaveText(["Name*", "Region", "Count"])
-    await expect(config.getByRole("combobox", { name: "Region" })).toHaveValue("us-east-1")
-    await expect(config.getByRole("spinbutton", { name: "Count" })).toHaveValue("2")
-    await expect(config).toHaveAttribute("data-status", "NeedsInput")
-    await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveCount(0)
-    await config.getByRole("textbox", { name: "Name" }).focus()
-    await config.getByRole("textbox", { name: "Name" }).blur()
-    await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveText(
-      "Name is required",
-    )
-    await config.getByRole("button", { name: "Submit" }).click()
-    await expect(config.getByRole("alert")).toHaveText(
-      "There is 1 validation error above. Please fix it before generating.",
-    )
-    await expect(config).toHaveAttribute("data-status", "NeedsInput")
-    await expectWaitingFor(deploy, ["Name in config"])
-    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
-
-    await config.getByRole("textbox", { name: "Name" }).fill("web")
-    await config.getByRole("combobox", { name: "Region" }).selectOption("eu-west-1")
-    await expect(config.locator(".form-error")).toHaveCount(0)
-    await expect(config.getByRole("alert")).toHaveCount(0)
-    await expect(config).toHaveAttribute("data-status", "Idle")
-    await config.getByRole("button", { name: "Submit" }).click()
-    await expect(config).toHaveAttribute("data-status", "Done")
-    await expect(config).toHaveAttribute("data-outcome", "success")
-    await expect(config.locator(".block-actions").getByRole("button")).toHaveText([
-      "Submit",
-      "Undo Submit",
-    ])
-
-    await expect(deploy).toHaveAttribute("data-status", "Idle")
-    await run(deploy)
-    await expectOutputs(deploy, { seen: "web/eu-west-1/2" })
-
-    const who = greet.getByRole("region", { name: "<Inputs> block" })
-    await expect(who.getByRole("textbox", { name: "Who" })).toHaveValue("world")
-    await expect(greet.getByRole("button", { name: "Submit" })).toHaveCount(0)
-    await run(greet)
-    await expectOutputs(greet, { said: "hello world" })
-
-    await config.getByRole("button", { name: "Undo Submit" }).click()
-    await expect(config).toHaveAttribute("data-status", "Idle")
-  })
-
   test("rules: a Submit pressed straight from a field that turns invalid takes the press, and its error is not what moves the button out from under it", async ({
     launch,
   }) => {

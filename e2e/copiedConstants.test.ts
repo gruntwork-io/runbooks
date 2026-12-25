@@ -173,12 +173,6 @@ describe("the logins and fixtures the specs copy", () => {
     )
   })
 
-  it("the Azure secret is the one the earlier-run spec gives the environment", () => {
-    expect(textDeclared(spec("earlier-run"), "CI_ARM_CLIENT_SECRET")).toBe(
-      textDeclared(AZURE, "SECRET"),
-    )
-  })
-
   it("the git-auth spec's tokens are the ones the detect runbook spells in two pieces, and none is whole in it", () => {
     const runbook = sourceOf("blocks/git-auth/testdata/detect/runbook.mdx")
     const joined = runbook.replaceAll('""', "")

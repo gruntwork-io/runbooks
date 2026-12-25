@@ -103,9 +103,11 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "azure-auth.spec.ts",
     opens: ["detect", "service-principal-tenants", "sign-in", "tenants"],
     how: "signed in by a person, and by a service principal",
-    openedBy: { "earlier-run": "earlier-run.spec.ts" },
     unopened: {
       cloud: SIGN_INS,
+      "earlier-run": heldBy(
+        "packages/app-renderer/src/frame.test.tsx and formView.test.tsx hold where the window says an output is from an earlier run",
+      ),
       methods: SIGN_INS,
       misconfigured: ERRORS,
       values: SIGN_INS,
@@ -125,8 +127,9 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   command: {
     spec: "command.spec.ts",
-    opens: ["end-to-end", "terragrunt-plan"],
+    opens: ["terragrunt-plan"],
     how: "with the Run button",
+    openedBy: { "end-to-end": "launch.spec.ts" },
     unopened: {
       close: RUNS,
       "git-dir": RUNS,
@@ -207,9 +210,12 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   inputs: {
     spec: "inputs.spec.ts",
-    opens: ["all-types", "end-to-end", "prefilled", "rules"],
+    opens: ["all-types", "prefilled", "rules"],
     how: "its fields typed in and submitted",
-    openedBy: { "suggest-from": "inputs-suggestions.spec.ts" },
+    openedBy: {
+      "end-to-end": "saved-sessions.spec.ts",
+      "suggest-from": "inputs-suggestions.spec.ts",
+    },
     unopened: {
       "derived-secrets": FORMS,
       embedded: FORMS,
